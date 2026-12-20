@@ -11,7 +11,7 @@ use filament_contract_model::{
     CheckedNodeTag, CheckedSelectedFunctionName, CheckedSemanticNodeV2, CheckedTerm,
     ExpressionForm, ValueForm,
 };
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, StorageBudget};
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
@@ -122,6 +122,8 @@ pub(super) fn checked_body_locations(
     dispatch_tables: &[CheckedDispatchCandidateTable],
     source_keys: &super::SourceDeclarationKeys,
     meter: &mut super::OutputMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<
     (
         Vec<CheckedBodySemanticLocation>,
@@ -169,7 +171,7 @@ pub(super) fn checked_body_locations(
         index += 1;
     }
     let origins = functions.iter().map(|function| &function.4).collect();
-    let applications = applications_at(graph, &origins);
+    let applications = applications_at(graph, &origins, bounds, storage)?;
     let mut pending = Vec::new();
     let mut selected_names = Vec::new();
 

@@ -46,7 +46,6 @@ pub use domain::{finite_record_domain, FiniteRecordDomain};
 mod environment_owner_tests;
 #[cfg(test)]
 mod origin_custody_tests;
-pub(crate) use domain::values::metadata::NativeMetadataAdmission;
 pub(crate) mod encode;
 mod footprints;
 pub(crate) use footprints::{universe::UniverseError, FootprintBuildError};
@@ -158,10 +157,7 @@ pub fn from_canonical_bytes_with_budget(
 pub(crate) mod probabilistic;
 mod reference_bindings;
 mod restore;
-pub use restore::{
-    ModelRestoreBudget, ModelRestoreError, ProbabilisticKeyBudgetAdapter,
-    ProbabilisticRestoreBudgetAdapter,
-};
+pub use restore::{ModelRestoreError, ProbabilisticKeyBudgetAdapter, ProbabilisticRestoreBudgetAdapter};
 mod refine;
 mod state_predicate;
 mod symbolic;
@@ -324,7 +320,7 @@ pub use encode::{
     admit_json_payload_ownership, canonical_json, declaration_identity_text, encode_reference,
     package_value_json, parse_reference, reference_canonical_text, run_declaration_name,
     run_value_bytes, typed_value_json, typed_value_json_with_enum_members, value_json, ModelKey,
-    RunValueBudget, RunValueContext, SingleOwnerRunBudget,
+    RunValueContext,
 };
 pub(crate) use footprints::DiagnosticFootprintError;
 pub use footprints::{FootprintError, FootprintViolation, WithinStop};
