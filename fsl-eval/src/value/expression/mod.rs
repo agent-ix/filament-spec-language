@@ -3882,6 +3882,12 @@ pub fn call_checked_package_with_session_limits(
         .functions()
         .callable(name)
         .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
+    // A handle cancelled before the call is the call's cancellation, as the
+    // package route reports it, before any argument or body work.
+    ctx.bounds().poll().map_err(|stop| match stop {
+        filament_exact::Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+        stop => CallFailure::Storage { parameter: 0, stop },
+    })?;
     admit_arguments(
         callable.parameters(),
         &arguments,

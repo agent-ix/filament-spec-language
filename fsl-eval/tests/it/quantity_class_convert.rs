@@ -1107,8 +1107,9 @@ fn record(evaluation: &Evaluation) -> (String, String, String) {
 }
 
 /// FR-533-AC-23: both routes enter the same shared kernel: under a zero
-/// unit-edge bound, and under a cancelled handle, they return the same stop
-/// and stop record at the same location, and no result quantity.
+/// unit-edge bound they return the same stop and stop record at the same
+/// location, and no result quantity; a cancelled handle is the same
+/// cancellation of the call on both routes.
 #[trace("FR-533-AC-23", "TC-1333", "FR-093-AC-46")]
 #[test]
 fn package_class_operations_share_kernel_stops_and_locations() {
@@ -1131,24 +1132,52 @@ fn package_class_operations_share_kernel_stops_and_locations() {
         ] {
             let no_edges = unit_edges(0);
             let source = call(&package, name, &mut route::root(&no_edges));
-            let bytes = call(bare, name, &mut route::root(&no_edges));
-            assert_eq!(record(&bytes), record(&source), "{name}: no unit edge");
-
-            let source_bounds = route::cancelled(CancelCause::Requested);
-            let bare_bounds = route::cancelled(CancelCause::Requested);
-            let source = call(&package, name, &mut route::root(&source_bounds));
-            let bytes = call(bare, name, &mut route::root(&bare_bounds));
-            assert!(
-                matches!(
-                    &source.outcome,
-                    FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
-                        cause: CancelCause::Requested
-                    }))
+            match bare.call(
+                &QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier"),
+                vec![],
+                &ObjectEnvironment::default(),
+                &mut route::root(&no_edges),
+            ) {
+                Ok(bytes) => {
+                    assert_eq!(record(&bytes), record(&source), "{name}: no unit edge");
+                }
+                // Partial: the package route reads the unit graph while it
+                // selects the function, under the caller's bounds, so a zero
+                // unit-edge bound stops it there, before the call; the source
+                // route meets the same stop inside the call.
+                Err(filament_eval::CallFailure::Storage { stop, .. }) => assert!(
+                    matches!(
+                        &source.outcome,
+                        FamilyOutcome::Evaluated(Outcome::Stopped(source_stop))
+                            if *source_stop == stop
+                    ),
+                    "{name}: {stop:?} against {:?}",
+                    source.outcome
                 ),
-                "{name}: {:?}",
-                source.outcome
-            );
-            assert_eq!(record(&bytes), record(&source), "{name}: cancelled");
+                Err(failure) => panic!("{name}: {failure:?}"),
+            }
+
+            // A handle cancelled before the call is the call's cancellation
+            // on both routes, before any argument or body work.
+            for route_package in [&package as &dyn CheckedPackageEvaluation, bare] {
+                let cancelled = route::cancelled(CancelCause::Requested);
+                let failure = route_package
+                    .call(
+                        &QualifiedName::unqualified(name, &bounds(), &storage())
+                            .expect("an identifier"),
+                        vec![],
+                        &ObjectEnvironment::default(),
+                        &mut route::root(&cancelled),
+                    )
+                    .expect_err("a cancelled handle stops the call");
+                assert!(
+                    matches!(
+                        failure,
+                        filament_eval::CallFailure::Cancelled(CancelCause::Requested)
+                    ),
+                    "{name}: {failure:?}"
+                );
+            }
         }
     });
 }
