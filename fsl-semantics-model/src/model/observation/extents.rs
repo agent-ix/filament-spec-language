@@ -10,7 +10,7 @@
 //! binds the manifest, the observation and the type environment".
 
 use super::{admission_record, AdmissionRecordExt};
-use filament_exact::{Bounds, NodeKey, ObjectReference, StorageBudget};
+use filament_exact::{Bounds, NodeKey, ObjectReference, Stop, StorageBudget};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{
@@ -142,7 +142,7 @@ impl RelationshipExtents {
         let table = NavigationRelationshipTable::new(types, navigation, bounds, storage)
             .map_err(table_fault)?;
         let store = RelationshipExtentStore::new(types, &table, extents, bounds, storage)
-            .map_err(|refusal| extent_refusal(types, refusal))?;
+            .map_err(|refusal| extent_refusal(types, refusal, bounds, storage))?;
         let outcome = ClosedPopulationManifest::from_enumerator(
             types, enumerator, row_limit, bounds, storage,
         )
@@ -180,7 +180,7 @@ impl RelationshipExtents {
         let table = NavigationRelationshipTable::new(types, navigation, bounds, storage)
             .map_err(table_fault)?;
         let store = RelationshipExtentStore::new(types, &table, extents, bounds, storage)
-            .map_err(|refusal| extent_refusal(types, refusal))?;
+            .map_err(|refusal| extent_refusal(types, refusal, bounds, storage))?;
         complete_populations.sort();
         for (index, population) in complete_populations.iter().enumerate() {
             bounds.poll()?;
@@ -340,10 +340,16 @@ pub(super) fn end_name(end: EndSide) -> &'static str {
 
 /// The name a type is reported under: its declared name, or its identity
 /// when the model declares no object type of it.
-fn type_name(types: &TypeEnvironment, id: filament_exact::EffectiveId) -> String {
-    types
-        .object_type(id.clone())
-        .map_or_else(|| format!("{id:?}"), |declared| declared.name().to_owned())
+fn type_name(
+    types: &TypeEnvironment,
+    id: filament_exact::EffectiveId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    match types.object_type(id.clone()) {
+        Some(declared) => Ok(declared.name().to_owned()),
+        None => Ok(id.to_debug_text(bounds, storage)?.as_str().to_owned()),
+    }
 }
 
 /// FR-364 "Where each refusal fires": the admission record of one failed
@@ -351,6 +357,8 @@ fn type_name(types: &TypeEnvironment, id: filament_exact::EffectiveId) -> String
 fn extent_refusal(
     types: &TypeEnvironment,
     refusal: ExtentRefusal<DeclarationKey>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> AdmissionFailure {
     match refusal {
         ExtentRefusal::NotNavigationRelationship { relationship, .. } => refuse(
@@ -368,14 +376,22 @@ fn extent_refusal(
             actual_type,
             declared_type,
             ..
-        } => refuse(
-            admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
-                .with("relationship", relationship.node)
-                .with("instance", instance_index.to_string())
-                .with("end", end_name(side))
-                .with("type", type_name(types, actual_type))
-                .with("declared", type_name(types, declared_type)),
-        ),
+        } => {
+            let names = type_name(types, actual_type, bounds, storage)
+                .and_then(|actual| Ok((actual, type_name(types, declared_type, bounds, storage)?)));
+            let (actual, declared) = match names {
+                Ok(names) => names,
+                Err(stop) => return AdmissionFailure::Stopped(stop),
+            };
+            refuse(
+                admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
+                    .with("relationship", relationship.node)
+                    .with("instance", instance_index.to_string())
+                    .with("end", end_name(side))
+                    .with("type", actual)
+                    .with("declared", declared),
+            )
+        }
         ExtentRefusal::DuplicateTriple {
             relationship,
             instance_index,

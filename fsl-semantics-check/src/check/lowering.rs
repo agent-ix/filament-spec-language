@@ -752,7 +752,11 @@ impl SemanticGraph {
     /// # Errors
     ///
     /// The [`Stop`] of a copy.
-    pub(crate) fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let mut nodes = hash_map_for(self.nodes.len())?;
         for (key, node) in &self.nodes {
             bounds.poll()?;
@@ -8804,22 +8808,18 @@ impl<'a> Lowering<'a> {
     ) -> Result<LiteralValue, SemanticCheckRefusal> {
         Ok(match value {
             Value::Boolean(value) => LiteralValue::Boolean(*value),
-            Value::Integer(value) => {
-                LiteralValue::Integer(
-                    exact
-                        .copy(value)
-                        .and_then(|value| exact.retain(value))
-                        .map_err(stopped(location))?,
-                )
-            }
-            Value::Rational(value) => {
-                LiteralValue::Rational(
-                    exact
-                        .copy_rational(value)
-                        .and_then(|value| exact.retain(value))
-                        .map_err(stopped(location))?,
-                )
-            }
+            Value::Integer(value) => LiteralValue::Integer(
+                exact
+                    .copy(value)
+                    .and_then(|value| exact.retain(value))
+                    .map_err(stopped(location))?,
+            ),
+            Value::Rational(value) => LiteralValue::Rational(
+                exact
+                    .copy_rational(value)
+                    .and_then(|value| exact.retain(value))
+                    .map_err(stopped(location))?,
+            ),
             Value::Decimal(value) => LiteralValue::decimal(value, exact.bounds(), exact.storage())
                 .map_err(stopped(location))?,
             Value::Float(value) => match value.width() {
@@ -10248,28 +10248,60 @@ pub fn owned_node_key(
 }
 
 /// An owned key equal to the one `view` borrows, admitted under `exact`'s
-/// bounds.
+/// bounds. Each nested key open on the way down is a frame on a heap stack,
+/// so the copy's call stack does not grow with the key's nesting depth.
 fn owned_key(
     view: filament_exact::NodeKeyView<'_>,
     exact: super::exact_ops::Exact<'_>,
 ) -> Result<NodeKey, filament_exact::Stop> {
-    use filament_exact::{PathSegment, PathSegmentView};
-    let path = view
-        .path()
-        .map(|segment| {
-            Ok(match segment {
-                PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
-                PathSegmentView::Node(nested) => PathSegment::Node(owned_key(nested, exact)?),
-            })
+    use filament_exact::{NodeKeyView, NodePathIter, PathSegment, PathSegmentView};
+    /// A key being copied: its view, its unread segments and the owned
+    /// segments copied so far.
+    struct Frame<'a> {
+        view: NodeKeyView<'a>,
+        segments: NodePathIter<'a>,
+        path: Vec<PathSegment>,
+    }
+    fn open<'a>(
+        view: NodeKeyView<'a>,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Frame<'a>, filament_exact::Stop> {
+        exact.bounds().poll()?;
+        Ok(Frame {
+            view,
+            segments: view.path(),
+            path: Vec::new(),
         })
-        .collect::<Result<Vec<_>, filament_exact::Stop>>()?;
-    NodeKey::construct(
-        view.package().to_owned(),
-        path,
-        view.ordinal(),
-        exact.bounds(),
-        exact.storage(),
-    )
+    }
+    let mut frames = Vec::new();
+    let mut current = open(view, exact)?;
+    loop {
+        match current.segments.next() {
+            Some(PathSegmentView::Text(text)) => {
+                current.path.push(PathSegment::Text(text.to_owned()));
+            }
+            Some(PathSegmentView::Node(nested)) => {
+                let nested = open(nested, exact)?;
+                frames.push(std::mem::replace(&mut current, nested));
+            }
+            None => {
+                let key = NodeKey::construct(
+                    current.view.package().to_owned(),
+                    std::mem::take(&mut current.path),
+                    current.view.ordinal(),
+                    exact.bounds(),
+                    exact.storage(),
+                )?;
+                match frames.pop() {
+                    Some(parent) => {
+                        current = parent;
+                        current.path.push(PathSegment::Node(key));
+                    }
+                    None => return Ok(key),
+                }
+            }
+        }
+    }
 }
 
 /// A literal's text as a path operand.
@@ -10571,8 +10603,8 @@ mod tests;
 #[cfg(test)]
 mod stack_safe {
     use super::*;
-    use crate::check::test_exact::{exact, type_environment};
     use crate::check::family::fixtures::{fixture_source, scope_with};
+    use crate::check::test_exact::{exact, type_environment};
     use crate::small_stack::on_small_stack;
     use filament_checked::CheckedBody;
     use filament_exact::{MapType, PathSegment, Presence};
@@ -10940,9 +10972,10 @@ mod stack_safe {
                     Some(Member::TemporalInterval {
                         interval: Some(interval),
                     }) => walk.text(&interval_spelling(*interval)),
-                    Some(Member::TimedInterval(timed)) => {
-                        walk.text(&timed_interval_spelling(timed, exact()).expect("within the fixture limits"))
-                    }
+                    Some(Member::TimedInterval(timed)) => walk.text(
+                        &timed_interval_spelling(timed, exact())
+                            .expect("within the fixture limits"),
+                    ),
                     // FSpec FR-322 "Named type arguments": the declaration is the
                     // member's operand, and an alias follows it.
                     Some(Member::TypeArgument { declaration, alias }) => {
@@ -11171,8 +11204,12 @@ mod stack_safe {
             ),
             (
                 NodeKind::Literal(CheckedLiteral(
-                    Value::string("s", crate::check::test_exact::bounds(), crate::check::test_exact::storage())
-                        .expect("within the fixture limits"),
+                    Value::string(
+                        "s",
+                        crate::check::test_exact::bounds(),
+                        crate::check::test_exact::storage(),
+                    )
+                    .expect("within the fixture limits"),
                 )),
                 ValueType::String,
             ),
