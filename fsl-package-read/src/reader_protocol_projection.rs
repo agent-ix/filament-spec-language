@@ -5502,49 +5502,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
         let index = self.index;
         let decision = index.equality_decision_ref_using(id, self.preparation)?;
-        if let Some(caller) = self.preparation {
-            caller.storage(256).map_err(BuildError::from)?;
-            for operand in [decision.left(), decision.right()] {
-                caller
-                    .admit_type_copy(operand.source())
-                    .map_err(BuildError::from)?;
-                if let Some(target) = operand.target() {
-                    caller.admit_type_copy(target).map_err(BuildError::from)?;
-                }
-            }
-            caller
-                .retain_enum_members_input(decision.resolved_enum_members())
-                .map_err(BuildError::from)?;
-            // Existing actual outgoing enum-index Arc reference, distinct
-            // from its original payload/root admission above.
-            caller.storage(8).map_err(BuildError::from)?;
-        }
-        if let Some(caller) = self.preparation {
-            preparation::unit_copy::admit(decision, MapFunding::Diagnostic(caller))?;
-            // The original CheckedEquality Clone increments that exact
-            // native enum owner once after its owned fields/UnitTable copy.
-            caller.work(1).map_err(BuildError::from)?;
-        } else if let Some(native) = self.index.native {
-            native
-                .storage(1, std::mem::size_of::<CheckedEquality>())
-                .map_err(BuildError::from)?;
-            native
-                .permit(std::mem::size_of::<CheckedEquality>())
-                .map_err(BuildError::from)?;
-            for operand in [decision.left(), decision.right()] {
-                native
-                    .admit_type_copy(operand.source())
-                    .map_err(BuildError::from)?;
-                if let Some(target) = operand.target() {
-                    native.admit_type_copy(target).map_err(BuildError::from)?;
-                }
-            }
-            native
-                .storage(1, std::mem::size_of::<std::sync::Arc<()>>())
-                .map_err(BuildError::from)?;
-            preparation::unit_copy::admit(decision, MapFunding::Native(native))?;
-            native.work(1).map_err(BuildError::from)?;
-        }
         // The row owns a bounded copy of the admitted equality: operands,
         // unit table and enum member index are reserved under the caller's
         // storage budget, and a stop of the copy is this walk's stop. The

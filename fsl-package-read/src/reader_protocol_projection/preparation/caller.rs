@@ -154,10 +154,6 @@ pub trait ReaderProvision {
         &self,
         build: &mut dyn FnMut() -> Result<ValueType, Stop>,
     ) -> Result<ValueType, AdmissionStopped>;
-    fn retain_enum_members_input(
-        &self,
-        members: &filament_semantic_value::enumeration::EnumMemberIndex,
-    ) -> Result<(), AdmissionStopped>;
     fn admit_type_copy(&self, value: &ValueType) -> Result<(), AdmissionStopped>;
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, AdmissionStopped>;
 }
@@ -499,16 +495,6 @@ impl ReaderProvision for PreparationCaller<'_> {
             Ok(identity.clone())
         })
     }
-    #[implements("FR-226-AC-13")]
-    fn retain_enum_members_input(
-        &self,
-        _members: &filament_semantic_value::enumeration::EnumMemberIndex,
-    ) -> Result<(), AdmissionStopped> {
-        // Shared index retained in the package. The builder separately pays
-        // for its outgoing handle, with no second copy of the entries.
-        self.work(1)
-    }
-
     #[implements("FR-226-AC-13")]
     fn copy_unit(&self, unit: &UnitId) -> Result<UnitId, AdmissionStopped> {
         self.admit_unit_copy(unit)?;

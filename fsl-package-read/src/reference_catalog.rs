@@ -253,10 +253,7 @@ fn text_equal(
     right: &str,
     budget: &mut dyn CatalogBudget,
 ) -> Result<bool, ReferenceCatalogError> {
-    work_len(
-        budget,
-        left.len().max(right.len()),
-    )?;
+    work_len(budget, left.len().max(right.len()))?;
     Ok(left == right)
 }
 
@@ -333,14 +330,8 @@ fn admitted_source_row(
     let package = bare.package();
     // Read the normalized source package prefix without allocating or
     // splitting the complete authored declaration name.
-    work_len(
-        owner,
-        row.original_identity.len(),
-    )?;
-    work_len(
-        owner,
-        row.selected_document.len(),
-    )?;
+    work_len(owner, row.original_identity.len())?;
+    work_len(owner, row.selected_document.len())?;
     let Some(name) = row
         .original_identity
         .strip_prefix("ix://")

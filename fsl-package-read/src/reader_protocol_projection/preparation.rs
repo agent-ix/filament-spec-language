@@ -20,7 +20,6 @@ pub(super) mod node_map;
 pub(super) mod protocol_rows;
 #[doc(hidden)]
 pub mod rational;
-pub(super) mod unit_copy;
 
 use crate::wire_id::WireGraphPreparationError;
 use caller::AdmissionStopped;
