@@ -245,7 +245,7 @@ impl BareSelectionFailure {
     }
 
     /// The caller's stop this failure carries, if the read stopped.
-    pub(crate) fn stop(&self) -> Option<&filament_exact::Stop> {
+    pub fn stop(&self) -> Option<&filament_exact::Stop> {
         match self {
             Self::NativeJoin(failure) => failure.stop(),
             Self::Slot(SlotSelectionFailure::Stopped(stop)) => Some(stop),

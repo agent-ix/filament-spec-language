@@ -12,8 +12,8 @@ use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
 use super::wire::{
-    AdmissionUsage, AdmittedWire, ClauseRunDocument, CounterUsage, Disposition, FrameWitnessRecord,
-    LateWire, RunResultFormat, SupportWire, Usage,
+    AdmissionUsage, AdmittedWire, ClauseRunDocument, Disposition, FrameWitnessRecord, LateWire,
+    RunResultFormat, SupportWire, Usage,
 };
 use super::{
     run_limits, temporal, ClauseItemSource, ExtractionRecord, ItemRecord, NativeClauseRun,
@@ -45,7 +45,8 @@ impl ClauseItemSource for ClauseRunReport {
                 .and_then(|counterexample| counterexample.witness.as_ref())
                 .or(report.witness.as_ref())
                 .map(|witness| {
-                    RecordWire::of(witness).and_then(|wire| Ok(serde_json::to_value(wire)?))
+                    RecordWire::of(witness, &super::wire_limits())
+                        .and_then(|wire| Ok(serde_json::to_value(wire)?))
                 })
                 .transpose()?,
         };
@@ -76,7 +77,7 @@ impl ClauseItemSource for ClauseRunReport {
                     .decisive
                     .as_ref()
                     .map(|decisive| {
-                        fsl_replay_base::result::DecisiveWire::of(decisive)
+                        fsl_replay_base::result::DecisiveWire::of(decisive, &super::wire_limits())
                             .and_then(|wire| Ok(serde_json::to_value(wire)?))
                     })
                     .transpose()?,
@@ -245,11 +246,21 @@ fn write_document(
     extraction: Option<ExtractionRecord>,
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
-    let witness = report.witness.as_ref().map(RecordWire::of).transpose()?;
+    let wire = super::wire_limits();
+    let witness = report
+        .witness
+        .as_ref()
+        .map(|witness| RecordWire::of(witness, &wire))
+        .transpose()?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let ledger = report
         .ledger
         .as_ref()
-        .map(|ledger| fsl_replay_spine::spine::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
+        .map(|ledger| {
+            fsl_replay_spine::spine::write_ledger(ledger, bounds, storage)
+                .map_err(NativeRunResultError::Stopped)?
+                .map_err(NativeRunResultError::Ledger)
+        })
         .transpose()?;
     let window = report.finite_window.as_ref();
     // FR-526: the result's place in its correction chain, settled from the
@@ -284,16 +295,6 @@ fn write_document(
                 objects: report.usage.admission_consumed.objects,
                 values: report.usage.admission_consumed.values,
             },
-            evaluation_admissions: report.usage.evaluation_admissions,
-            evaluation_consumed: report
-                .usage
-                .evaluation_consumed
-                .iter()
-                .map(|(kind, consumed)| CounterUsage {
-                    kind: kind.as_str().to_owned(),
-                    consumed: *consumed,
-                })
-                .collect(),
         },
         basis: report.basis,
         package_id: binding.map(|binding| binding.package_id.clone()),

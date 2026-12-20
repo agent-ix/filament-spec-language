@@ -30,8 +30,10 @@ use ix_trace_rs::implements;
 
 use super::ClauseDisposition;
 use super::{check_clause_admitted, ClauseCheck, CompiledRun};
+use filament_exact::{Bounds, Cancel};
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_eval::context::EvalContext;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::source::Source;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::identity::DefinitionSourceRef;
@@ -48,7 +50,7 @@ use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_engine::compile_entry::recompile;
 use fsl_replay_engine::execute::{
-    check_envelope_target, clone_witness_with_funding, consumed, separate,
+    check_envelope_target, clone_witness_with_funding, separate,
     separating_records_equal_with_funding, settle_separation, wrong_target,
 };
 use fsl_replay_spine::spine::{CallOutcome, CallValue};
@@ -157,14 +159,20 @@ impl StateClauseReplayResult {
 ///
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
-/// The request's accounting limits build the evaluation meter.
+/// The request's value limits and `cancel` bound the run; a value, storage
+/// or deadline stop, or a cancellation, is carried as
+/// [`ReplayRefusal::Stopped`], never as a verdict.
 #[implements("FR-122-AC-1")]
 pub(crate) fn replay_state_clause(
     request: ReplayRequest,
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let PreparedStateClause {
         target,
         source,
@@ -173,7 +181,19 @@ pub(crate) fn replay_state_clause(
         selection,
         mut check,
         mut output_admission,
-    } = prepare_state_clause(request, packages, envelope, replay_limits)?;
+    } = prepare_state_clause(
+        request,
+        packages,
+        envelope,
+        replay_limits,
+        &bounds,
+        &mut ctx,
+    )?;
+    // A stop the check carried is the replay's refusal, never a verdict,
+    // whatever the post snapshot holds.
+    if let Some(stop) = check.report.disposition.take_stop(&ctx) {
+        return Err(stop.map_or_else(ReplayRefusal::Fault, ReplayRefusal::Stopped));
+    }
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
 
@@ -191,7 +211,7 @@ pub(crate) fn replay_state_clause(
         .and_then(|observed| observed.post.as_ref())
         .map(|post| post.out_of_range.clone())
         .unwrap_or_default();
-    let (replayed, mut value) = match &mut check.report.disposition {
+    let (replayed, value) = match &mut check.report.disposition {
         // The violation stands even when the clause's own evaluation broke
         // on the exact value: only the clause's outcome is lost.
         ClauseDisposition::EvaluateFault(_) if !range_violations.is_empty() => {
@@ -266,14 +286,13 @@ pub(crate) fn replay_state_clause(
         }
     };
     if !range_violations.is_empty() {
-        let charges = consumed(&check.meter);
         let result = match envelope.source() {
-            EnvelopeSource::Witness(_) => ReplayResult::Witness(
-                WitnessArmResult::settle_range_violation(value, Vec::new(), charges),
-            ),
-            EnvelopeSource::Input(_) => ReplayResult::Input(
-                InputArmResult::settle_range_violation(value, Vec::new(), charges),
-            ),
+            EnvelopeSource::Witness(_) => {
+                ReplayResult::Witness(WitnessArmResult::settle_range_violation(value, Vec::new()))
+            }
+            EnvelopeSource::Input(_) => {
+                ReplayResult::Input(InputArmResult::settle_range_violation(value, Vec::new()))
+            }
             EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
         };
         return Ok(StateClauseReplayResult {
@@ -292,26 +311,18 @@ pub(crate) fn replay_state_clause(
     // FR-268: an agreeing verdict compares the payload's record with the
     // re-derived one, then checks the record separates the clause.
     let witness = if value == Some(EvaluatedValue::Boolean(false)) {
-        match compare_witness(
+        compare_witness(
             compiled.checked.package(),
             &selection.name,
             &mut check,
             payload.witness.as_ref(),
             &sources,
+            &mut ctx,
             &mut output_admission,
-        )? {
-            Some(check) => check,
-            // An exhausted meter during the separation check settles
-            // `NoValue`, as an exhausted evaluation does (FR-268).
-            None => {
-                value = None;
-                WitnessCheck::Agrees(None)
-            }
-        }
+        )?
     } else {
         WitnessCheck::Agrees(None)
     };
-    let charges = consumed(&check.meter);
     let result = match envelope.source() {
         EnvelopeSource::Witness(_) => ReplayResult::Witness(WitnessArmResult::settle(
             proved,
@@ -320,7 +331,6 @@ pub(crate) fn replay_state_clause(
             value,
             witness,
             Vec::new(),
-            charges,
         )),
         EnvelopeSource::Input(_) => ReplayResult::Input(InputArmResult::settle(
             proved,
@@ -329,7 +339,6 @@ pub(crate) fn replay_state_clause(
             value,
             witness,
             Vec::new(),
-            charges,
         )),
         EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
     };
@@ -353,6 +362,8 @@ pub(crate) fn prepare_state_clause(
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
+    bounds: &Bounds,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<PreparedStateClause, ReplayRefusal> {
     let Some(replay_target) = request.replay_target() else {
         return Err(ReplayRefusal::WrongModelGraphEntry);
@@ -367,14 +378,11 @@ pub(crate) fn prepare_state_clause(
     check_envelope_target(&request, envelope.replay_target())?;
     let limits = request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
+        request.value_limits(),
         replay_limits,
     )?;
-    let output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: request.accounting_limits().work_units,
-        output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
-    });
-    let compiled = recompile(&request, packages, &limits)?;
+    let output_admission = super::output_owner(&limits.spine.package.emit());
+    let compiled = recompile(&request, packages, &limits, ctx.route())?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().checker_record();
@@ -401,7 +409,8 @@ pub(crate) fn prepare_state_clause(
     // own claim occurrence, which remains bound to its declaring unit.
     let graph = compiled.checked.package().checker_record();
     let source_region = graph
-        .occurrences()
+        .occurrences(ctx.bounds(), ctx.builder())
+        .map_err(|stop| fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop))?
         .find_map(|(node, origin, location)| {
             (node == clause.identity().clone() && origin == *clause.claim())
                 .then(|| graph.region(location))
@@ -439,7 +448,7 @@ pub(crate) fn prepare_state_clause(
         input: payload.observation.clone(),
     };
     let run = CompiledRun {
-        cancel: None,
+        bounds,
         consequent_limits: None,
         packages,
         model_limits: limits.spine.model,
@@ -451,14 +460,13 @@ pub(crate) fn prepare_state_clause(
             post_state: PostStateRange::Witness,
             ..limits.observation
         },
-        accounting: request.accounting_limits(),
         package: compiled.checked.package(),
         package_name: compiled.package.as_str(),
         sources: &sources,
         progress_capacity: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         emit: limits.spine.package.emit(),
     };
-    let check = check_clause_admitted(&run, clause, &selection);
+    let check = check_clause_admitted(&run, clause, &selection, ctx);
     Ok(PreparedStateClause {
         target: target.clone(),
         source,
@@ -508,20 +516,20 @@ fn check_identities(
 /// FR-268: compare the payload's record `given` with the re-derived record
 /// `derived` (FSpec FR-351 identity, the deciding element under ADR-013
 /// O-13), and, when both are present and equal, run the separation check
-/// over `observations`, charged to `meter`. `Ok(None)` when the meter is
-/// exhausted during the separation check.
+/// over `observations`, under `ctx`. A stop during the separation check is
+/// carried as [`ReplayRefusal::Stopped`].
 fn compare_witness(
     package: &fsl_package::CheckedPackage,
     clause: &str,
     check: &mut ClauseCheck,
     given: Option<&SeparatingWitnessRecord>,
     sources: &[Source],
+    ctx: &mut EvalContext<'_>,
     output_admission: &mut OutputAdmission,
-) -> Result<Option<WitnessCheck>, ReplayRefusal> {
+) -> Result<WitnessCheck, ReplayRefusal> {
     let ClauseCheck {
         report,
         observations,
-        meter,
         ..
     } = check;
     let observations = observations.as_ref().ok_or_else(|| {
@@ -532,7 +540,7 @@ fn compare_witness(
     })?;
     let derived = report.witness.as_ref();
     match (given, derived) {
-        (None, None) => Ok(Some(WitnessCheck::Agrees(None))),
+        (None, None) => Ok(WitnessCheck::Agrees(None)),
         (None, Some(derived_record)) if derived_record.deciding_comparison.is_some() => {
             let outcome = separate(
                 package,
@@ -540,15 +548,16 @@ fn compare_witness(
                 observations,
                 derived_record,
                 sources,
-                meter,
+                ctx,
                 output_admission,
             )?;
-            settle_separation(outcome, given, derived_record, output_admission)
+            settle_separation(outcome, given, derived_record, ctx, output_admission)
         }
         (Some(given_record), Some(derived_record))
             if separating_records_equal_with_funding(
                 given_record,
                 derived_record,
+                ctx,
                 output_admission,
             )? =>
         {
@@ -558,21 +567,21 @@ fn compare_witness(
                 observations,
                 derived_record,
                 sources,
-                meter,
+                ctx,
                 output_admission,
             )?;
-            settle_separation(outcome, given, derived_record, output_admission)
+            settle_separation(outcome, given, derived_record, ctx, output_admission)
         }
-        _ => Ok(Some(WitnessCheck::Disagrees {
+        _ => Ok(WitnessCheck::Disagrees {
             given: given
-                .map(|record| clone_witness_with_funding(record, output_admission))
+                .map(|record| clone_witness_with_funding(record, ctx, output_admission))
                 .transpose()?
                 .map(Box::new),
             derived: derived
-                .map(|record| clone_witness_with_funding(record, output_admission))
+                .map(|record| clone_witness_with_funding(record, ctx, output_admission))
                 .transpose()?
                 .map(Box::new),
             failure: WitnessFailure::Mismatch,
-        })),
+        }),
     }
 }

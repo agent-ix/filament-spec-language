@@ -16,8 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
-use filament_exact::ValueType;
+use filament_exact::{Stop, ValueType};
 use filament_semantic_value::value_path::ObservationIdentity;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ClaimInstances, ExpansionLimits, ModelSimulationRequest, ModelSystem, NoClaimInstances,
     PopulationUniverse,
@@ -35,7 +36,6 @@ use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
@@ -140,24 +140,35 @@ pub(super) fn universes(
 
 /// The behaviour a model-arm trace supplies, as the counterexample payload
 /// the replay re-executes: the loop's steps follow the prefix's, and a
-/// terminal stutter loop lists no step of its own (ADR-018 SM-4).
+/// terminal stutter loop lists no step of its own (ADR-018 SM-4). The steps
+/// are copied under the route's bounds, their list reserved before it grows.
+///
+/// # Errors
+///
+/// The route's stop while a step is copied or the list is reserved.
 pub(super) fn behaviour_payload(
     prefix: &[fsl_replay_base::model_check::counterexample::ModelStep],
     repeat: &[fsl_replay_base::model_check::counterexample::ModelStep],
     terminal_stutter: bool,
     instance: fsl_eval::model_subject::ModelInstance,
-) -> TemporalCounterexample {
+    ctx: &EvalContext<'_>,
+) -> Result<TemporalCounterexample, Stop> {
     let entry = prefix.len();
-    let mut steps = prefix.to_vec();
-    steps.extend(repeat.iter().cloned());
-    TemporalCounterexample {
+    let count = prefix.len().saturating_add(repeat.len());
+    let mut steps = Vec::new();
+    super::temporal::reserve_items(&mut steps, count)?;
+    for step in prefix.iter().chain(repeat) {
+        steps.push(step.copy_within(ctx.bounds(), ctx.builder())?);
+    }
+    let lasso_entry = if terminal_stutter { steps.len() } else { entry };
+    Ok(TemporalCounterexample {
         initial_state: 0,
-        prefix: steps.clone(),
+        prefix: steps,
         over_binding: Some(instance),
         fairness: Vec::new(),
         kind: CounterexampleKind::Formula,
         lasso: Some(Lasso {
-            entry: if terminal_stutter { steps.len() } else { entry },
+            entry: lasso_entry,
             terminal_stutter,
             terminal_stutter_delay: None,
         }),
@@ -165,7 +176,7 @@ pub(super) fn behaviour_payload(
         refinement: None,
         final_delay: None,
         closure_stutters: Vec::new(),
-    }
+    })
 }
 
 /// FR-330 "Admit" and "Evaluate" for `TraceInput::Model`.
@@ -176,6 +187,7 @@ pub(super) fn run_model(
     node: &CheckedTemporalClauseNode,
     trace: &TraceInput,
     over: Option<&OverObject>,
+    ctx: &mut EvalContext<'_>,
 ) -> ModelRun {
     let TraceInput::Model {
         initial,
@@ -198,8 +210,7 @@ pub(super) fn run_model(
         decisive: None,
         counterexample: None,
     };
-    let cancel = run.cancel.cloned().unwrap_or_default();
-    if let Some(cause) = cancel.cause() {
+    if let Some(cause) = ctx.bounds().cancel().cause() {
         return stopped(
             ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
             admitted,
@@ -232,7 +243,7 @@ pub(super) fn run_model(
     // by FR-106 before the behaviour is simulated over their populations.
     let graph = run.package.checker_record();
     for document in universe_documents {
-        if let Some(cause) = cancel.cause() {
+        if let Some(cause) = ctx.bounds().cancel().cause() {
             return stopped(
                 ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
                 admitted,
@@ -247,6 +258,8 @@ pub(super) fn run_model(
             document,
             run.observation_limits,
             &[],
+            ctx.bounds(),
+            ctx.builder(),
         ) {
             Ok((_, usage)) => {
                 admitted.document_bytes =
@@ -272,12 +285,11 @@ pub(super) fn run_model(
             expansion: ExpansionLimits {
                 max_candidates: *max_candidates,
             },
-            meter: run.accounting,
             emit: run.emit,
         },
     };
-    let system = ModelSystem::new_with_cancel(request, &cancel);
-    let system = match (cancel.cause(), system) {
+    let system = ModelSystem::new(request, ctx);
+    let system = match (ctx.bounds().cancel().cause(), system) {
         (Some(cause), _) => {
             return stopped(
                 ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
@@ -287,7 +299,7 @@ pub(super) fn run_model(
         (None, Ok(system)) => system,
         (None, Err(failure)) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instances = match claim_instances(&system, over_type) {
+    let instances = match claim_instances(&system, over_type, ctx) {
         Ok(instances) => instances,
         Err(disposition) => return stopped(*disposition, admitted),
     };
@@ -308,31 +320,27 @@ pub(super) fn run_model(
             admitted,
         );
     };
-    let letters = match system.clause_letters(node) {
+    let letters = match system.clause_letters(node, ctx) {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(failure)) => {
             return stopped(ClauseDisposition::Admit(failure), admitted);
         }
+        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+            return stopped(super::temporal::carried_stop(ctx, stop), admitted);
+        }
         Err(_) => return faulted_run("model-clause-has-letters"),
     };
-    let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
+    let payload = match behaviour_payload(prefix, repeat, *terminal_stutter, instance, ctx) {
+        Ok(payload) => payload,
+        Err(stop) => return stopped(super::temporal::carried_stop(ctx, stop), admitted),
+    };
     let evaluator_clause = clause;
-    let evaluated = match evaluate_model_trace(
-        &system,
-        &payload,
-        evaluator_clause,
-        &letters,
-        run.accounting,
-        &cancel,
-    ) {
+    let evaluated = match evaluate_model_trace(&system, &payload, evaluator_clause, &letters, ctx) {
         Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
         Ok(ModelTraceEnd::Stopped(stop)) => {
-            return stopped(
-                expansion_stop(&stop, run.accounting, *max_candidates),
-                admitted,
-            );
+            return stopped(expansion_stop(stop, *max_candidates, ctx), admitted);
         }
-        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
+        Err(refusal) => return stopped(replay_refusal(refusal, ctx), admitted),
     };
     let ModelTraceRun {
         bound_over,
@@ -342,7 +350,6 @@ pub(super) fn run_model(
         decisive,
         observation,
         undefined,
-        mut meter,
         ..
     } = evaluated;
     if let Some(failure) = use_failure {
@@ -360,7 +367,7 @@ pub(super) fn run_model(
         outcome,
         run.package.checker_record(),
         run.sources,
-        &mut meter,
+        ctx,
     );
     let violated = matches!(
         disposition,
@@ -387,7 +394,7 @@ pub(super) fn run_model(
                             authority: observed.identity.authority,
                             identity: observed.identity.identity,
                         },
-                        &mut meter,
+                        ctx,
                     ) {
                         Ok(record) => decisive_record = record,
                         Err(stopped_at) => disposition = *stopped_at,
@@ -433,7 +440,10 @@ pub(super) fn run_model(
     ModelRun {
         counterexample,
         disposition,
-        usage: ClauseRunUsage::from_meter(&meter, admitted),
+        usage: ClauseRunUsage {
+            admission_consumed: admitted,
+            ..ClauseRunUsage::default()
+        },
         decisive: decisive_record,
     }
 }
@@ -445,12 +455,13 @@ pub(super) fn run_model(
 /// and its universes are the complete populations the snapshot declares,
 /// each in ascending key order (FR-125 instancing). The caller refuses an
 /// incomplete population before the run; an admission refusal is the run's
-/// disposition.
+/// disposition, and the route's stop is carried.
 pub(super) fn run_behaviours(
     run: &CompiledRun<'_>,
     name: &str,
     initial: &fsl_semantics::model::observation::DocumentRef,
     max_steps: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> ClauseDisposition {
     let graph = run.package.checker_record();
     let Some(node) = graph
@@ -472,6 +483,8 @@ pub(super) fn run_behaviours(
         initial,
         run.observation_limits,
         &[],
+        ctx.bounds(),
+        ctx.builder(),
     ) {
         return ClauseDisposition::Admit(failure);
     }
@@ -494,22 +507,23 @@ pub(super) fn run_behaviours(
             expansion: ExpansionLimits {
                 max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
             },
-            meter: run.accounting,
             emit: run.emit,
         },
     };
-    let system = match ModelSystem::new(request) {
+    let system = match ModelSystem::new(request, ctx) {
         Ok(system) => system,
         Err(failure) => return ClauseDisposition::Admit(failure),
     };
     let clause = node.clause();
-    // This path enumerates every behavior for a package clause. It is not
-    // checking a recorded binding, so an empty list is a valid empty result.
-    let Ok(instances) = system.instances(&clause.over().1) else {
-        return faulted_run("model-instances-are-listed").disposition;
+    let instances = match listed_instances(&system, &clause.over().1, ctx) {
+        Ok(instances) => instances,
+        Err(disposition) => return *disposition,
     };
-    let letters = match system.clause_letters(node) {
+    let letters = match system.clause_letters(node, ctx) {
         Ok(letters) => letters,
+        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+            return super::temporal::carried_stop(ctx, stop);
+        }
         Err(_) => return faulted_run("model-clause-has-letters").disposition,
     };
     let evaluator_clause = clause;
@@ -519,13 +533,35 @@ pub(super) fn run_behaviours(
         &letters,
         &instances,
         max_steps,
-        run.accounting,
+        ctx,
     ) {
-        Ok(behaviours) => ClauseDisposition::TemporalValuation(Box::new(
-            super::TemporalValuation::from_node(node, graph, None, Some(behaviours)),
-        )),
-        Err(refusal) => behaviour_valuation_refusal(refusal),
+        Ok(behaviours) => {
+            match super::TemporalValuation::from_node(node, graph, None, Some(behaviours), ctx) {
+                Ok(valuation) => ClauseDisposition::TemporalValuation(Box::new(valuation)),
+                Err(stop) => super::temporal::carried_stop(ctx, stop),
+            }
+        }
+        Err(refusal) => behaviour_valuation_refusal(refusal, ctx),
     }
+}
+
+/// The instances a behaviour enumeration runs over. This path enumerates
+/// every behaviour of a clause and checks no recorded binding, so an empty
+/// list is a valid empty result. A stop while the instances are listed is
+/// carried.
+fn listed_instances(
+    system: &ModelSystem<'_>,
+    over: &ValueType,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<fsl_eval::model_subject::ModelInstance>, Box<ClauseDisposition>> {
+    system
+        .instances(over, ctx.bounds(), ctx.builder())
+        .map_err(|refusal| match refusal {
+            fsl_eval::simulation::NotSimulated::Stopped(stop) => {
+                Box::new(super::temporal::carried_stop(ctx, stop))
+            }
+            _ => Box::new(faulted_run("model-instances-are-listed").disposition),
+        })
 }
 
 /// FR-931 `cross_evaluate.initial` over a checked package: what
@@ -547,8 +583,10 @@ pub struct PackageBehaviours<'a> {
     pub initial: &'a fsl_semantics::model::observation::DocumentRef,
     /// FR-106's observation limits.
     pub observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    /// The evaluation meter's accounting limits.
-    pub accounting: filament_exact::ScalarLimits,
+    /// The route's value limits.
+    pub accounting: filament_exact::ValueLimits,
+    /// The caller's cancellation handle for the whole route.
+    pub cancel: &'a filament_exact::Cancel,
     /// The longest behaviour, in steps.
     pub max_steps: usize,
     /// The ceiling on the bytes of each package emission the run makes
@@ -564,8 +602,8 @@ pub struct PackageBehaviours<'a> {
 ///
 /// # Errors
 ///
-/// The [`ClauseDisposition`] of an admission refusal, a refused behaviour or a
-/// broken invariant.
+/// The [`ClauseDisposition`] of an admission refusal, a refused behaviour, a
+/// broken invariant or the route's carried stop.
 pub fn run_package_behaviours(
     request: PackageBehaviours<'_>,
 ) -> Result<
@@ -582,9 +620,14 @@ pub fn run_package_behaviours(
         initial,
         observation_limits,
         accounting,
+        cancel,
         max_steps,
         emit,
     } = request;
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let ctx = &mut ctx;
     let Some(mut universes) = universes(snapshots, std::slice::from_ref(initial)) else {
         return Err(Box::new(
             faulted_run("admitted-universe-snapshot-reads").disposition,
@@ -593,34 +636,36 @@ pub fn run_package_behaviours(
     for universe in &mut universes {
         universe.keys.sort();
     }
-    let system = ModelSystem::new(ModelSimulationRequest {
-        input: input.into_inner(),
-        packages,
-        snapshots,
-        initial: vec![initial.clone()],
-        universes,
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: model_limits,
-            observation: observation_limits,
-            expansion: ExpansionLimits {
-                max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
+    let system = ModelSystem::new(
+        ModelSimulationRequest {
+            input: input.into_inner(),
+            packages,
+            snapshots,
+            initial: vec![initial.clone()],
+            universes,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: model_limits,
+                observation: observation_limits,
+                expansion: ExpansionLimits {
+                    max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
+                },
+                emit,
             },
-            meter: accounting,
-            emit,
         },
-    })
+        ctx,
+    )
     .map_err(|failure| Box::new(ClauseDisposition::Admit(failure)))?;
-    // This route enumerates the complete package behavior set. It does not
-    // validate a recorded object binding, and an empty set remains readable.
-    let Ok(instances) = system.instances(&clause.over().1) else {
-        return Err(Box::new(
-            faulted_run("model-instances-are-listed").disposition,
-        ));
-    };
-    let Ok(letters) = system.package_clause_letters(clause, key) else {
-        return Err(Box::new(
-            faulted_run("model-clause-has-letters").disposition,
-        ));
+    let instances = listed_instances(&system, &clause.over().1, ctx)?;
+    let letters = match system.package_clause_letters(clause, key, ctx) {
+        Ok(letters) => letters,
+        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+            return Err(Box::new(super::temporal::carried_stop(ctx, stop)));
+        }
+        Err(_) => {
+            return Err(Box::new(
+                faulted_run("model-clause-has-letters").disposition,
+            ))
+        }
     };
     let evaluator_clause = clause;
     fsl_replay_engine::model_check::trace_engine::behaviour_valuations(
@@ -629,49 +674,46 @@ pub fn run_package_behaviours(
         &letters,
         &instances,
         max_steps,
-        accounting,
+        ctx,
     )
-    .map_err(|refusal| Box::new(behaviour_valuation_refusal(refusal)))
+    .map_err(|refusal| Box::new(behaviour_valuation_refusal(refusal, ctx)))
 }
 
-fn behaviour_valuation_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
+fn behaviour_valuation_refusal(refusal: ReplayRefusal, ctx: &EvalContext<'_>) -> ClauseDisposition {
     match refusal {
-        ReplayRefusal::ObservedTemporalRefusal(refusal @ TemporalRefusal::PopulationRefused { .. }) =>
-            ClauseDisposition::TemporalRefusal(
-                fsl_replay_spine::spine::temporal_verdict::trace_refusal(refusal),
-            ),
-        other => replay_refusal(other),
+        ReplayRefusal::ObservedTemporalRefusal(
+            refusal @ TemporalRefusal::PopulationRefused { .. },
+        ) => ClauseDisposition::TemporalRefusal(
+            fsl_replay_spine::spine::temporal_verdict::trace_refusal(refusal),
+        ),
+        other => replay_refusal(other, ctx),
     }
 }
 
 /// The disposition of an expansion that stopped before the behaviour was
-/// replayed (FR-203, FR-126): the bound it reached, or the `accounting.*`
-/// counter, and its value in the run. A stop that names no bound is a fault,
-/// never a completed run.
+/// replayed (FR-203, FR-126): the candidate bound it reached and its value
+/// in the run, or the kernel stop it carries, carried as the route's stop.
+/// A stop that names neither is a fault, never a completed run.
 pub(super) fn expansion_stop(
-    stop: &ExpansionStop,
-    accounting: filament_exact::ScalarLimits,
+    stop: ExpansionStop,
     max_candidates: u64,
+    ctx: &EvalContext<'_>,
 ) -> ClauseDisposition {
-    let reached = match stop.limit {
-        Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
+    if let Some(ExpansionLimit::MaxCandidates) = stop.limit {
+        return ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(ReachedLimit {
             limit: ModelCheckLimit::MaxCandidates,
             value: max_candidates,
-        },
-        Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
-            limit: ModelCheckLimit::EvaluationMeter { counter },
-            value: meter_bound(&accounting, counter),
-        },
+        }));
+    }
+    match stop.kernel {
+        Some(kernel) => super::temporal::carried_stop(ctx, *kernel),
         None => {
-            return ClauseDisposition::EvaluateFault(
-                filament_semantic_value::catalog::InternalFault::new(
-                    "temporal",
-                    "model-expansion-stops-at-a-named-limit",
-                ),
-            );
+            ClauseDisposition::EvaluateFault(filament_semantic_value::catalog::InternalFault::new(
+                "temporal",
+                "model-expansion-stops-at-a-named-limit",
+            ))
         }
-    };
-    ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached))
+    }
 }
 
 /// FR-330 Outputs: the model-arm counterexample of a `Completed(false)`
@@ -695,9 +737,11 @@ pub(super) fn model_counterexample(
     Option<fsl_replay_base::model_check::counterexample::ModelClauseCounterexample>,
 ) {
     let (at, interval, built) = match &disposition {
-        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => {
-            (*at, fsl_replay_engine::observed_counterexample::step_interval(clause), true)
-        }
+        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => (
+            *at,
+            fsl_replay_engine::observed_counterexample::step_interval(clause),
+            true,
+        ),
         ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, cause })
             if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
         {
@@ -743,35 +787,60 @@ pub(super) fn model_counterexample(
 pub(super) fn claim_instances(
     system: &ModelSystem<'_>,
     over: &ValueType,
+    ctx: &EvalContext<'_>,
 ) -> Result<ClaimInstances, Box<ClauseDisposition>> {
-    system.claim_instances(over).map_err(|refusal| {
-        let refusal = match refusal {
-            NoClaimInstances::NotSimulated(refusal) => {
-                ModelTraceRefusal::NotSimulated(Box::new(refusal))
-            }
-            NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
-                ModelTraceRefusal::OverBinding
-            }
-        };
-        Box::new(replay_refusal(ReplayRefusal::ModelTrace(Box::new(refusal))))
-    })
+    system
+        .claim_instances(over, ctx.bounds(), ctx.builder())
+        .map_err(|refusal| {
+            let refusal = match refusal {
+                NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
+                    stop,
+                )) => return Box::new(super::temporal::carried_stop(ctx, stop)),
+                NoClaimInstances::NotSimulated(refusal) => {
+                    ModelTraceRefusal::NotSimulated(Box::new(refusal))
+                }
+                NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
+                    ModelTraceRefusal::OverBinding
+                }
+            };
+            Box::new(replay_refusal(
+                ReplayRefusal::ModelTrace(Box::new(refusal)),
+                ctx,
+            ))
+        })
 }
 
 /// The disposition of a refused model-arm re-execution: the subject's own
-/// admission failure, or `invalid_runtime_input`/`invalid-value` naming why.
-pub(super) fn replay_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
+/// admission failure, the route's carried stop, or
+/// `invalid_runtime_input`/`invalid-value` naming why.
+pub(super) fn replay_refusal(refusal: ReplayRefusal, ctx: &EvalContext<'_>) -> ClauseDisposition {
     match refusal {
-        ReplayRefusal::Cancelled(cause) => {
-            ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause))
-        }
+        ReplayRefusal::Stopped(record) => match ctx.bounds().cancel().cause() {
+            Some(cause) => ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+            None => ClauseDisposition::Temporal(TemporalVerdict::Incomplete(record)),
+        },
         ReplayRefusal::Admission(failure) => ClauseDisposition::Admit(failure),
-        ReplayRefusal::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { refusal, .. }) => {
+        ReplayRefusal::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused {
+            refusal,
+            ..
+        }) => {
             use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
-            let Some(record) = fsl_foundation::diagnostic::kernel_refusal_record(&refusal, None) else {
-                return faulted_run("population-refusal-has-a-catalog-record").disposition;
+            let record = match fsl_foundation::diagnostic::kernel_refusal_record(
+                &refusal,
+                None,
+                &fsl_foundation::diagnostic::Spelling::new(ctx.bounds(), ctx.builder()),
+            ) {
+                Ok(Some(record)) => record,
+                Ok(None) => {
+                    return faulted_run("population-refusal-has-a-catalog-record").disposition
+                }
+                Err(stop) => return super::temporal::carried_stop(ctx, stop),
             };
             ClauseDisposition::Evaluate(CallOutcome::Refused(CallRefusal::Record {
-                code: record.code(), fields: record.fields().clone(), locus: None, location: None,
+                code: record.code(),
+                fields: record.fields().clone(),
+                locus: None,
+                location: None,
             }))
         }
         ReplayRefusal::ConsumingUse { failure, .. } => ClauseDisposition::UseSource {

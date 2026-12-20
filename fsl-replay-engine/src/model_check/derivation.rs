@@ -436,6 +436,22 @@ pub fn decisive_stop<'e>(
     root: CheckedNode<'_>,
     evaluation: &'e ClauseEvaluation,
 ) -> Result<Option<&'e StopReport>, InternalFault> {
+    Ok(decisive_stop_at(root, evaluation)?.and_then(|at| evaluation.stop(at)))
+}
+
+/// The location of the quantifier [`decisive_stop`]'s walk ends at, or `None`
+/// when it ends at any other node: a caller that owns the evaluation moves
+/// the report out with [`ClauseEvaluation::take_stop`] instead of copying it.
+///
+/// # Errors
+///
+/// An `InternalFault` when a node the walk reaches has no recorded decision.
+#[doc(hidden)]
+#[implements("FR-265-AC-3")]
+pub fn decisive_stop_at<'r>(
+    root: CheckedNode<'r>,
+    evaluation: &ClauseEvaluation,
+) -> Result<Option<&'r ExpressionLocation>, InternalFault> {
     let decision = |node: CheckedNode<'_>| {
         evaluation
             .decision(node.location())
@@ -445,7 +461,7 @@ pub fn decisive_stop<'e>(
     loop {
         match decisive_step(node.kind(), || decision(node))? {
             DecisiveStep::Child(next) => node = node.at(*next),
-            DecisiveStep::Quantifier => return Ok(evaluation.stop(node.location())),
+            DecisiveStep::Quantifier => return Ok(Some(node.location())),
             DecisiveStep::End => return Ok(None),
         }
     }
@@ -460,6 +476,23 @@ pub fn decisive_package_stop<'e>(
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &'e ClauseEvaluation,
 ) -> Result<Option<&'e StopReport>, InternalFault> {
+    Ok(decisive_package_stop_at(projection, evaluation)?.and_then(|at| evaluation.stop(at)))
+}
+
+/// The admitted location of the quantifier [`decisive_package_stop`]'s walk
+/// ends at, or `None` when it ends at any other node: a caller that owns the
+/// evaluation moves the report out with [`ClauseEvaluation::take_stop`].
+///
+/// # Errors
+///
+/// An `InternalFault` when a node the walk reaches has no recorded decision
+/// or the quantifier has no admitted location.
+#[implements("FR-531-AC-71", "FR-265-AC-3")]
+#[doc(hidden)]
+pub fn decisive_package_stop_at<'p>(
+    projection: &'p fsl_package::ReaderProtocolProjection,
+    evaluation: &ClauseEvaluation,
+) -> Result<Option<&'p ExpressionLocation>, InternalFault> {
     let fault = || InternalFault::new("witness", "decision-path-node-recorded");
     let mut node = projection.root();
     loop {
@@ -474,8 +507,7 @@ pub fn decisive_package_stop<'e>(
         })? {
             DecisiveStep::Child(next) => node = *next,
             DecisiveStep::Quantifier => {
-                let location = projection.location(node).ok_or_else(fault)?;
-                return Ok(evaluation.stop(location));
+                return projection.location(node).ok_or_else(fault).map(Some);
             }
             DecisiveStep::End => return Ok(None),
         }
