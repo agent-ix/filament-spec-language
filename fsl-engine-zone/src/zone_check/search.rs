@@ -31,6 +31,7 @@
 //! states through the permutations, as FR-161 lifts EN-1's.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
+use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 
@@ -39,7 +40,7 @@ use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
-use filament_exact::{Cancel, Integer, Rational, StorageBudget, StorageClass, StorageLease};
+use filament_exact::{Bounds, Cancel, Rational, Stop, StorageBudget, StorageClass, StorageLease};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -51,6 +52,9 @@ use fsl_eval::simulation::{
     ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
+use crate::numbers::Numbers;
+use fsl_eval::context::EvalContext;
+use fsl_eval_kernel::automaton::TimedClaimError;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::stop_record::{RoutePosition, StopCause, StopClass, StopRecord};
 use fsl_foundation::{ReductionKind, Setting};
@@ -90,6 +94,7 @@ type ClockBounds = (Vec<Option<BigInt>>, Vec<Option<BigInt>>);
 use super::concretise::{concretise, Concrete, Target};
 use super::divergence::Escape;
 use super::liveness::Liveness;
+use super::scale::scale_refs;
 use super::{scale_constants, Bound, Dbm, DbmError};
 use fsl_engine_kernel::model_check::reduce::{
     admit, closure_under_limit, instance_groups, ClosureRefusal,
@@ -531,6 +536,36 @@ impl From<ZoneCheckRefusal> for Halt {
 impl From<ExpansionStop> for Halt {
     fn from(stop: ExpansionStop) -> Self {
         Self::Refusal(stop.into())
+    }
+}
+
+impl From<Stop> for Halt {
+    fn from(stop: Stop) -> Self {
+        Self::Refusal(ExpansionStop::from(stop).into())
+    }
+}
+
+impl From<TimedClaimError> for Halt {
+    fn from(error: TimedClaimError) -> Self {
+        Self::Refusal(timed_claim(error))
+    }
+}
+
+/// The refusal of a native timed claim's error: its automaton refusal, or
+/// the kernel stop it ended on.
+pub(super) fn timed_claim(error: TimedClaimError) -> ZoneCheckRefusal {
+    match error {
+        TimedClaimError::Automaton(error) => ZoneCheckRefusal::Automaton(error),
+        TimedClaimError::Stopped(stop) => ExpansionStop::from(stop).into(),
+    }
+}
+
+impl From<fsl_eval::simulation::model::ModelKeyError> for Halt {
+    fn from(error: fsl_eval::simulation::model::ModelKeyError) -> Self {
+        match error {
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => stop.into(),
+            _ => Self::Refusal(ZoneCheckRefusal::Fault("model-key")),
+        }
     }
 }
 
@@ -1150,7 +1185,7 @@ pub(super) struct Claim<'r> {
     pub(super) instances: Vec<ModelInstance>,
 }
 
-pub(super) struct Run<'r, 's, 'a> {
+pub(super) struct Run<'r, 's, 'a, 'b> {
     pub(super) timed: &'r TimedSystem<'s, 'a>,
     /// The abstract model's clocks, which share every delay with the
     /// concrete clocks and follow them in each product zone.
@@ -1166,8 +1201,12 @@ pub(super) struct Run<'r, 's, 'a> {
     /// once: under a tick source, one, since the automaton keeps the stamp.
     pub(super) pieces: Vec<(Vec<PlaceConstraint>, Rational)>,
     pub(super) limits: ZoneCheckLimits,
-    pub(super) exec: &'r Exec<'r>,
-    pub(super) cancel: &'r Cancel,
+    /// The route context every subject read runs under. Reads are one at a
+    /// time, so a read borrows it for the call and drops it before the next.
+    ctx: RefCell<&'r mut EvalContext<'b>>,
+    bounds: &'b Bounds,
+    builder: StorageBudget,
+    pub(super) cancel: &'b Cancel,
     /// The byte owner of every zone the run stores, bounded by `max_zone_bytes`.
     zone_storage: StorageBudget,
     zone_lease: Option<StorageLease>,
@@ -1208,17 +1247,17 @@ pub(super) struct Run<'r, 's, 'a> {
     reduced: bool,
 }
 
-impl<'r, 's, 'a> Run<'r, 's, 'a> {
+impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
     pub(super) fn new(
         timed: &'r TimedSystem<'s, 'a>,
         judged: Judged<'r>,
         window: Option<WindowClaim>,
         automaton_constants: &[Rational],
         limits: ZoneCheckLimits,
-        exec: &'r Exec<'r>,
-    ) -> Self {
+        ctx: &'r mut EvalContext<'b>,
+    ) -> Result<Self, Halt> {
         let (scale, mut lower, mut upper) =
-            scaled_bounds(timed, window.as_ref(), automaton_constants);
+            scaled_bounds(timed, window.as_ref(), automaton_constants, ctx)?;
         if matches!(
             judged,
             Judged::StateGraph | Judged::DeadlockFreedom | Judged::TimeLockFreedom
@@ -1236,10 +1275,15 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             }
         }
         let pieces = match (&window, timed.tick_period()) {
-            (Some(window), None) => window.pieces(timed.places().len()),
-            _ => vec![(Vec::new(), zero_stamp())],
+            (Some(window), None) => window
+                .pieces(timed.places().len(), ctx.bounds(), ctx.builder())
+                .map_err(timed_claim)?,
+            _ => vec![(
+                Vec::new(),
+                Numbers::under(ctx.bounds(), ctx.builder()).zero()?,
+            )],
         };
-        Self {
+        Ok(Self {
             timed,
             auxiliary_timed: None,
             judged,
@@ -1247,8 +1291,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             live: None,
             pieces,
             limits,
-            exec,
-            cancel: exec.bounds().cancel(),
+            cancel: ctx.bounds().cancel(),
+            bounds: ctx.bounds(),
+            builder: ctx.builder().clone(),
+            ctx: RefCell::new(ctx),
             zone_storage: StorageBudget::new(StorageClass::Retained, limits.max_zone_bytes),
             zone_lease: None,
             scale,
@@ -1270,7 +1316,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             first_undecided: None,
             group: SymmetryGroup::default(),
             reduced: false,
-        }
+        })
     }
 
     /// Add the abstract model's clocks to the common product-zone scale.
@@ -1338,6 +1384,25 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
     }
 
+    /// The route context, borrowed for one read of the subject.
+    pub(super) fn ctx(&self) -> RefMut<'_, EvalContext<'b>> {
+        RefMut::map(self.ctx.borrow_mut(), |ctx| &mut **ctx)
+    }
+
+    /// Exact arithmetic under the run's bounds and builder storage.
+    pub(super) fn num(&self) -> Numbers<'_> {
+        Numbers::under(self.bounds, &self.builder)
+    }
+
+    /// A kernel stop as the run's halt: a cancellation is the cancel stop,
+    /// any other stop is the refusal that carries it.
+    pub(super) fn kernel<T>(&self, result: Result<T, Stop>) -> Result<T, Halt> {
+        result.map_err(|stop| match stop {
+            Stop::Cancelled { .. } => self.stop(ZoneStop::Cancelled),
+            stop => Halt::from(stop),
+        })
+    }
+
     pub(super) fn stop(&self, cause: ZoneStop) -> Halt {
         Halt::Outcome(Box::new(Searched::Stopped {
             cause,
@@ -1355,7 +1420,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// Record the search position a stop reports: a state, step or
     /// candidate index.
     pub(super) fn at(&self, kind: &'static str, index: usize) {
-        self.exec.set_position(RoutePosition {
+        self.ctx().set_position(RoutePosition {
             kind,
             index: widen(index),
         });
@@ -1391,7 +1456,8 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         bound: u64,
         limit: ZoneCheckLimit,
     ) -> Result<(), Halt> {
-        match counted(self.exec, setting, bound) {
+        let counted = counted(self.ctx().route(), setting, bound);
+        match counted {
             Ok(()) => Ok(()),
             Err(record) if record.cause.class() == StopClass::Interrupted => {
                 Err(self.stop(ZoneStop::Cancelled))
@@ -1427,22 +1493,27 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             fsl_eval::simulation::model::TimedState,
         ) -> Result<Option<T>, Halt>,
     ) -> Result<Option<T>, Halt> {
-        let mut index = 0usize;
-        let exec = self.exec;
-        let result = self
-            .timed
-            .visit_initials(exec, |state| match visit(self, index, state) {
-                Ok(None) => {
-                    index = index
-                        .checked_add(1)
-                        .ok_or_else(|| Err(Halt::from(ZoneCheckRefusal::Fault("initial-index"))))?;
-                    Ok(())
-                }
-                outcome => Err(outcome),
-            });
+        let mut starts = Vec::new();
+        let result = {
+            let ctx = self.ctx();
+            self.timed.visit_initials(
+                |state| {
+                    starts.push(state);
+                    Ok::<(), std::convert::Infallible>(())
+                },
+                &ctx,
+            )
+        };
         match result {
-            Ok(Ok(())) => Ok(None),
-            Ok(Err(outcome)) => outcome,
+            Ok(Ok(())) => {
+                for (index, state) in starts.into_iter().enumerate() {
+                    if let Some(found) = visit(self, index, state)? {
+                        return Ok(Some(found));
+                    }
+                }
+                Ok(None)
+            }
+            Ok(Err(never)) => match never {},
             Err(TimedStop::Expansion(stop)) if stop.limit.is_none() => {
                 self.poll()?;
                 Err(stop.into())
@@ -1451,8 +1522,9 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
     }
 
-    pub(super) fn scaled(&self, value: &Rational) -> BigInt {
-        scaled(value, &self.scale)
+    pub(super) fn scaled(&self, value: &Rational) -> Result<BigInt, Halt> {
+        let scaled = scaled(&self.num(), value, &self.scale);
+        self.kernel(scaled)
     }
 
     /// The dimension of every zone: the reference clock, the clock places
@@ -3313,46 +3385,73 @@ pub(super) fn subtract<E>(
     Ok(parts)
 }
 
+/// The largest of `values`, by the bounded order.
+fn largest<'v>(
+    num: &Numbers<'_>,
+    values: impl IntoIterator<Item = &'v Rational>,
+) -> Result<Option<&'v Rational>, Stop> {
+    let mut greatest: Option<&Rational> = None;
+    for value in values {
+        greatest = match greatest {
+            Some(best) if !num.greater(value, best)? => Some(best),
+            _ => Some(value),
+        };
+    }
+    Ok(greatest)
+}
+
+/// Note `bound` as a lower or upper constant of `clock` by `op`.
+fn record<'m>(
+    lower: &mut [Vec<&'m Rational>],
+    upper: &mut [Vec<&'m Rational>],
+    clock: usize,
+    op: ClockOp,
+    bound: &'m Rational,
+) {
+    if clock >= lower.len() {
+        return;
+    }
+    if matches!(
+        op,
+        ClockOp::Greater | ClockOp::GreaterOrEqual | ClockOp::Equal
+    ) {
+        lower[clock].push(bound);
+    }
+    if matches!(op, ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal) {
+        upper[clock].push(bound);
+    }
+}
+
 /// Each place's `L` and `U` and the scale factor: every constant of the
 /// timed model, with 1, scaled to integers.
 fn scaled_bounds(
     timed: &TimedSystem<'_, '_>,
     window: Option<&WindowClaim>,
     automaton_constants: &[Rational],
-) -> (BigInt, Vec<Option<BigInt>>, Vec<Option<BigInt>>) {
-    let mut constants = vec![Rational::from_integer(filament_exact::Integer::one())];
+    ctx: &EvalContext<'_>,
+) -> Result<(BigInt, Vec<Option<BigInt>>, Vec<Option<BigInt>>), Halt> {
+    let num = Numbers::under(ctx.bounds(), ctx.builder());
+    let one = num.one()?;
+    let mut constants: Vec<&Rational> = vec![&one];
+    let horizon: Vec<Rational> = window.map_or_else(Vec::new, |window| window.constants().to_vec());
     let Some(model) = timed.timed_model() else {
-        constants.extend(automaton_constants.iter().cloned());
-        let factor = scale_constants(&constants).factor().clone();
-        let horizon: Vec<Rational> =
-            window.map_or_else(Vec::new, |window| window.constants().to_vec());
-        let max = |values: &[Rational]| values.iter().max().map(|value| scaled(value, &factor));
+        constants.extend(automaton_constants);
+        let factor = scale_refs(&num, &constants)?.factor().clone();
         let mut lower = Vec::new();
         let mut upper = Vec::new();
         if window.is_some() {
-            lower.push(max(&horizon));
-            upper.push(max(&horizon));
+            let top = largest(&num, &horizon)?
+                .map(|value| scaled(&num, value, &factor))
+                .transpose()?;
+            lower.push(top.clone());
+            upper.push(top);
         }
-        return (factor, lower, upper);
+        return Ok((factor, lower, upper));
     };
     // Per clock field: (lower, upper) constants compared with it.
     let fields = model.clocks().len();
-    let mut lower: Vec<Vec<Rational>> = vec![Vec::new(); fields];
-    let mut upper: Vec<Vec<Rational>> = vec![Vec::new(); fields];
-    let mut record = |clock: usize, op: ClockOp, bound: &Rational| {
-        if clock >= fields {
-            return;
-        }
-        if matches!(
-            op,
-            ClockOp::Greater | ClockOp::GreaterOrEqual | ClockOp::Equal
-        ) {
-            lower[clock].push(bound.clone());
-        }
-        if matches!(op, ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal) {
-            upper[clock].push(bound.clone());
-        }
-    };
+    let mut lower: Vec<Vec<&Rational>> = vec![Vec::new(); fields];
+    let mut upper: Vec<Vec<&Rational>> = vec![Vec::new(); fields];
     // Every guard part, and every part of a quantifier family below one
     // (FR-230 "Quantified reads"): a family's template constrains each slot
     // place of its clock.
@@ -3364,6 +3463,8 @@ fn scaled_bounds(
     while let Some(part) = parts.pop() {
         for constraint in part.clocks() {
             record(
+                &mut lower,
+                &mut upper,
                 constraint.clock().index(),
                 constraint.op(),
                 constraint.bound(),
@@ -3374,6 +3475,8 @@ fn scaled_bounds(
     for invariant in model.invariants() {
         for constraint in invariant.bounds() {
             record(
+                &mut lower,
+                &mut upper,
                 constraint.clock().index(),
                 constraint.op(),
                 constraint.bound(),
@@ -3382,49 +3485,60 @@ fn scaled_bounds(
     }
     for resets in model.resets() {
         for reset in resets.resets() {
-            record(reset.clock().index(), ClockOp::Equal, reset.value());
+            record(
+                &mut lower,
+                &mut upper,
+                reset.clock().index(),
+                ClockOp::Equal,
+                reset.value(),
+            );
         }
     }
-    constants.extend(lower.iter().flatten().cloned());
-    constants.extend(upper.iter().flatten().cloned());
-    let horizon: Vec<Rational> = window.map_or_else(Vec::new, |window| window.constants().to_vec());
-    constants.extend(horizon.iter().cloned());
+    constants.extend(lower.iter().flatten());
+    constants.extend(upper.iter().flatten());
+    constants.extend(&horizon);
     // A timed claim automaton's interval ends are exact at the scale too.
-    constants.extend(automaton_constants.iter().cloned());
-    let factor = scale_constants(&constants).factor().clone();
-    let max = |values: &[Rational]| values.iter().max().map(|value| scaled(value, &factor));
+    constants.extend(automaton_constants);
+    let factor = scale_refs(&num, &constants)?.factor().clone();
     // A clock carried into another field is compared with its constants too.
-    let of_places = |fields: Vec<Vec<Rational>>| -> Vec<Option<BigInt>> {
-        let mut largest: Vec<Option<Rational>> = fields
-            .into_iter()
-            .map(|values| values.into_iter().max())
-            .collect();
-        timed.raise_by_carries(&mut largest);
-        timed
+    let mut of_places = |fields: Vec<Vec<&Rational>>| -> Result<Vec<Option<BigInt>>, Halt> {
+        let mut greatest: Vec<Option<BigInt>> = Vec::with_capacity(fields.len());
+        for values in fields {
+            greatest.push(
+                largest(&num, values)?
+                    .map(|value| scaled(&num, value, &factor))
+                    .transpose()?,
+            );
+        }
+        timed.raise_by_carries_with_budget(
+            &mut greatest,
+            |after, before| Ok(after > before),
+            ctx,
+        )?;
+        Ok(timed
             .places()
             .iter()
-            .map(|place| {
-                largest[place.clock().index()]
-                    .as_ref()
-                    .map(|value| scaled(value, &factor))
-            })
-            .collect()
+            .map(|place| greatest[place.clock().index()].clone())
+            .collect())
     };
-    let mut lower = of_places(lower);
-    let mut upper = of_places(upper);
+    let mut lower = of_places(lower)?;
+    let mut upper = of_places(upper)?;
     // The horizon clock is compared with every interval end, from both
     // sides.
     if window.is_some() {
-        lower.push(max(&horizon));
-        upper.push(max(&horizon));
+        let top = largest(&num, &horizon)?
+            .map(|value| scaled(&num, value, &factor))
+            .transpose()?;
+        lower.push(top.clone());
+        upper.push(top);
     }
-    (factor, lower, upper)
+    Ok((factor, lower, upper))
 }
 
 /// `value` in units of `1 / scale`; exact when `scale` is a multiple of its
 /// denominator.
-pub(super) fn scaled(value: &Rational, scale: &BigInt) -> BigInt {
-    value.numerator().as_big() * scale / value.denominator().as_big()
+pub(super) fn scaled(num: &Numbers<'_>, value: &Rational, scale: &BigInt) -> Result<BigInt, Stop> {
+    Ok(num.to_big(value.numerator())? * scale / num.to_big(value.denominator())?)
 }
 
 /// The bytes a stored zone takes, by its bounds' magnitudes.

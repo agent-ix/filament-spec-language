@@ -37,7 +37,15 @@ impl ScaledConstants {
 ///
 /// The kernel stop of reading a part of a constant under the route `exec`.
 pub fn scale_constants(constants: &[Rational], exec: &Exec<'_>) -> Result<ScaledConstants, Stop> {
-    let num = Numbers::of(exec);
+    let constants: Vec<&Rational> = constants.iter().collect();
+    scale_refs(&Numbers::of(exec), &constants)
+}
+
+/// [`scale_constants`] over borrowed constants, under `num`.
+pub(super) fn scale_refs(
+    num: &Numbers<'_>,
+    constants: &[&Rational],
+) -> Result<ScaledConstants, Stop> {
     let mut parts = Vec::with_capacity(constants.len());
     let mut factor = BigInt::one();
     for constant in constants {
