@@ -254,13 +254,14 @@ impl StateLayout {
         for object in &subject.objects {
             let mut fields = Vec::new();
             for field in &object.fields {
-                let sort = sort_of(&field.value_type, bounds, storage)?.map_err(|NoSort(sort)| {
-                    Refusal::FieldSort {
-                        object: object.key.clone(),
-                        field: field.name.clone(),
-                        sort,
-                    }
-                })?;
+                let sort =
+                    sort_of(&field.value_type, bounds, storage)?.map_err(|NoSort(sort)| {
+                        Refusal::FieldSort {
+                            object: object.key.clone(),
+                            field: field.name.clone(),
+                            sort,
+                        }
+                    })?;
                 fields.push(FieldLayout {
                     name: field.name.clone(),
                     optional: field.optional,
@@ -486,9 +487,13 @@ mod carried_quantity_tests {
     fn a_clock_reference_has_no_sort() {
         let (bounds, storage) = crate::test_support::context();
         assert_eq!(
-            sort_of(&filament_exact::ValueType::ClockReference, &bounds, &storage)
-                .expect("no stop")
-                .err(),
+            sort_of(
+                &filament_exact::ValueType::ClockReference,
+                &bounds,
+                &storage
+            )
+            .expect("no stop")
+            .err(),
             Some(NoSort("a ClockReference"))
         );
     }

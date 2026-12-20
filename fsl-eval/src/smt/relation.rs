@@ -85,7 +85,10 @@ pub(crate) fn conforming_objects(
 ) -> Result<Vec<usize>, filament_exact::Stop> {
     let mut conforming = Vec::new();
     for (index, object) in subject.objects.iter().enumerate() {
-        if subject.types.conforms(&object.type_id, sup, bounds, storage)? {
+        if subject
+            .types
+            .conforms(&object.type_id, sup, bounds, storage)?
+        {
             conforming.push(index);
         }
     }
@@ -262,7 +265,11 @@ impl StepRelation {
     ///
     /// # Errors
     /// The stop of a copy.
-    pub(crate) fn transition(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Term, Stop> {
+    pub(crate) fn transition(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Term, Stop> {
         Ok(Term::any(Term::copies(self.disjuncts(), bounds, storage)?))
     }
 }
@@ -555,7 +562,9 @@ impl<'s, 'a> Application<'s, 'a> {
         views: (&Views, &Views),
         route: (&Bounds, &StorageBudget),
     ) -> Result<Term, SmtEncodingRefusal> {
-        Ok(Term::all(self.conjuncts(subject, layout, copies, views, route)?))
+        Ok(Term::all(
+            self.conjuncts(subject, layout, copies, views, route)?,
+        ))
     }
 
     /// The conjuncts of the application's step disjunct between `from` and `to`: its

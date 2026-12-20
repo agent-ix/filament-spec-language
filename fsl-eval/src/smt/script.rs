@@ -543,7 +543,12 @@ impl<'t> Fold for Copying<'t, '_> {
         kids: &mut Kids<'_, '_, &'t Term>,
     ) -> Result<Entered<&'t Term, Term>, Self::Err> {
         if term.is_leaf() {
-            return Ok(Entered::Done(Term::rebuilt(term, &mut [], self.bounds, self.storage)?));
+            return Ok(Entered::Done(Term::rebuilt(
+                term,
+                &mut [],
+                self.bounds,
+                self.storage,
+            )?));
         }
         kids.extend(term.operands());
         Ok(Entered::Open(term))
@@ -728,24 +733,23 @@ pub(crate) fn grow_text(
     held: &mut StorageLease,
     additional: usize,
 ) -> Result<(), Stop> {
-    let needed = text
-        .len()
-        .checked_add(additional)
-        .ok_or(Stop::Physical(PhysicalStop::Capacity {
-            requested: Needed::Unrepresentable,
-        }))?;
+    let needed =
+        text.len()
+            .checked_add(additional)
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
     if needed <= text.capacity() {
         return Ok(());
     }
     let target = needed.max(text.capacity().saturating_mul(2));
     let others = held.bytes().saturating_sub(length_amount(text.capacity()));
     held.resize(others.saturating_add(length_amount(target)))?;
-    text.try_reserve_exact(target - text.len())
-        .map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: target,
-            })
+    text.try_reserve_exact(target - text.len()).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: target,
         })
+    })
 }
 
 /// A `QF_LIA` script: the declarations and the assertions of one query, kept
@@ -1076,7 +1080,9 @@ mod tests {
     fn a_script_prints_in_canonical_order() {
         let (bounds, storage) = crate::test_support::context();
         let mut script = Script::new(&storage).expect("room for the logic");
-        script.declare("x", Sort::Int).expect("room for a declaration");
+        script
+            .declare("x", Sort::Int)
+            .expect("room for a declaration");
         script
             .assert(&Term::constant("x").equal(Term::int(0)), &bounds, &storage)
             .expect("room for an assertion");
