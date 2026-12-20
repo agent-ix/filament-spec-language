@@ -2,6 +2,7 @@
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_foundation::budget::OutputAdmissionLimits;
     use fsl_semantics::model::state::ModelState;
     use ix_trace_rs::trace;
 
