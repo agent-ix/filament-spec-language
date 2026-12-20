@@ -2619,7 +2619,9 @@ fn run_model_based_value_function(
                     choice: u32::try_from(parameter_index).unwrap_or(u32::MAX),
                 },
                 &count,
-            )
+                ctx.bounds(),
+                ctx.builder(),
+            )?
             .ok_or_else(|| ModelBasedTestError::ValueDomain {
                 parameter: parameter.clone(),
             })?;
