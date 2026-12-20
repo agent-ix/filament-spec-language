@@ -935,6 +935,37 @@ pub mod copy {
         }
     }
 
+    impl crate::model_check::state_graph::ModelPath {
+        /// A bounded copy of the path: its steps are reserved before they are
+        /// copied, and each step's delay is copied under `bounds`.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of a reservation or a delay's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                initial: self.initial,
+                steps: list(&self.steps, bounds, |step| {
+                    step.copy_within(bounds, storage)
+                })?,
+            })
+        }
+    }
+
+    impl crate::model_check::state_graph::ModelLasso {
+        /// A bounded copy of the lasso and its path.
+        ///
+        /// # Errors
+        ///
+        /// The kernel stop of the path's copy.
+        pub fn copy_within(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+            Ok(Self {
+                path: self.path.copy_within(bounds, storage)?,
+                loop_entry: self.loop_entry,
+            })
+        }
+    }
+
     impl ClosureStutter {
         /// A bounded copy of the closure stutter.
         ///

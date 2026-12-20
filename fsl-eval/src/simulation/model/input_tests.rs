@@ -133,10 +133,10 @@ mod tests {
     #[trace("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
     #[test]
     fn actual_claim_context_keeps_equal_declarations_and_raw_formula_uses_distinct() {
-        use crate::value::{CheckedPackageEvaluation, HoldsAtom};
         use crate::context::{EvalContext, StorageSettings};
-        use filament_eval::{StopAtStep, StorageLimits};
-        use filament_exact::{Bounds, Cancel, CancelCause, Value, ValueLimits};
+        use crate::value::{CheckedPackageEvaluation, HoldsAtom};
+        use filament_eval::StorageLimits;
+        use filament_exact::{Bounds, Cancel, Value, ValueLimits};
         use filament_semantic_value::provenance::OccurrenceKey;
         let extra = "record Sample { ok: Boolean; }\n\
             temporal First using ep over (s: Sample) clock \"events\" on origin { holds(1 + 1 = 2) and holds(1 + 1 = 2) }\n\
@@ -182,6 +182,13 @@ mod tests {
             },
             Cancel::new(),
         );
+        let one_bit = Bounds::new(
+            ValueLimits {
+                integer_bits: 1,
+                ..*bounds.limits()
+            },
+            Cancel::new(),
+        );
         let storage = StorageLimits {
             pending_bytes: 1 << 30,
             builder_bytes: 1 << 30,
@@ -217,12 +224,9 @@ mod tests {
                     ))
                 ));
                 // Completed evaluations carry no failure locus. Stop the same
-                // use before its first dispatch to observe its real site.
-                let mut stopped_ctx = EvalContext::route_root(&bounds, storage, settings)
-                    .stopping_at(StopAtStep {
-                        step: std::num::NonZeroU64::MIN,
-                        cause: CancelCause::Requested,
-                    });
+                // use at an integer bound `1 + 1` exceeds, to observe its real
+                // site.
+                let mut stopped_ctx = EvalContext::route_root(&one_bit, storage, settings);
                 let stopped = checked
                     .evaluate_holds_for_use(
                         &atom,
@@ -237,15 +241,16 @@ mod tests {
                 assert!(matches!(
                     stopped.outcome,
                     filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
-                        filament_exact::Stop::Cancelled {
-                            cause: CancelCause::Requested
+                        filament_exact::Stop::ValueLimit {
+                            limit: filament_exact::LimitKind::IntegerBits,
+                            ..
                         }
                     ))
                 ));
                 locations.push(
-                    stopped.location.expect(
-                        "the stopped dispatch retains its actual source site",
-                    ),
+                    stopped
+                        .location
+                        .expect("the stopped dispatch retains its actual source site"),
                 );
             }
         }
@@ -553,8 +558,7 @@ mod tests {
 
     #[trace("FR-940-AC-61")]
     #[test]
-    fn shared_prepared_owners_do_not_authenticate_another_runtime_observation()
-    {
+    fn shared_prepared_owners_do_not_authenticate_another_runtime_observation() {
         use super::super::ModelSystem;
         let (checked, packages) = owner_fixture("", "");
         let snapshots = owner_snapshots();

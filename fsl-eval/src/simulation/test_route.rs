@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The route root the simulation unit tests walk under: generous value limits
 //! over a never-cancelled handle, and the context built over them.
+//!
+//! Other crates' tests reach [`with_ctx`] through the `test-support` feature,
+//! which only dev-dependencies and other `test-support` features enable.
 
 use filament_eval::StorageLimits;
 use filament_exact::{Bounds, Cancel, ValueLimits};
@@ -45,8 +48,9 @@ pub(crate) fn root(bounds: &Bounds) -> EvalContext<'_> {
     EvalContext::route_root(bounds, storage(), SETTINGS)
 }
 
-/// Run `body` under a fresh route-root context over [`bounds`].
-pub(crate) fn with_ctx<R>(body: impl FnOnce(&mut EvalContext<'_>) -> R) -> R {
+/// Run `body` under a fresh route-root context over [`bounds`]: generous
+/// value and storage limits, never cancelled.
+pub fn with_ctx<R>(body: impl FnOnce(&mut EvalContext<'_>) -> R) -> R {
     let bounds = bounds();
     let mut ctx = root(&bounds);
     body(&mut ctx)

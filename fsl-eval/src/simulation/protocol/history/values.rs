@@ -343,12 +343,21 @@ impl<'owner> NativeValues<'owner> {
             Err(crate::simulation::model::ModelKeyExpansionError::Key(key)) => {
                 let original = match key {
                     ModelKeyError::Origins(original) => ProjectionStop::Origins(original),
+                    // A kernel stop under the owner's bounds is the owner's stop.
+                    ModelKeyError::Stopped(stop) => {
+                        ProjectionStop::Owned(fsl_foundation::budget::BudgetStop::from(stop))
+                    }
                     original => ProjectionStop::Native(original),
                 };
                 return Err(ValueConstructionStop::Projection(original));
             }
-            Err(crate::simulation::model::ModelKeyExpansionError::Expansion(original)) => {
-                return Err(ValueConstructionStop::Expansion(original));
+            Err(crate::simulation::model::ModelKeyExpansionError::Expansion(mut original)) => {
+                return Err(match original.kernel.take() {
+                    Some(stop) => ValueConstructionStop::Projection(ProjectionStop::Owned(
+                        fsl_foundation::budget::BudgetStop::from(*stop),
+                    )),
+                    None => ValueConstructionStop::Expansion(original),
+                });
             }
         };
         self.retained
@@ -731,9 +740,9 @@ mod tests {
                 Some(r#""\u0061""#),
             );
             let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("text bounds");
-            let Outcome::Completed(produced) =
-                admit_text(&payload, &kind, owner.bounds(), owner.workspace())
-            else {
+            // Production is fixture setup: it never draws on the grant under test.
+            let kit = crate::simulation::protocol::history::test_kit::kit();
+            let Outcome::Completed(produced) = admit_text(&payload, &kind, &kit.0, &kit.1) else {
                 panic!("actual native text production");
             };
             let original_payload = produced.payload().as_str().as_ptr();
@@ -932,10 +941,10 @@ mod tests {
         let result = values.construct_value(&mut stopped, CONSTRUCTION_SESSION);
         assert!(matches!(
             result,
-            Err(ValueConstructionStop::Projection(ProjectionStop::Native(
-                ModelKeyError::Stopped(filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Deadline
-                })
+            Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
+                fsl_foundation::budget::BudgetStop::Cancelled(
+                    filament_exact::CancelCause::Deadline
+                )
             )))
         ));
         assert_eq!(calls, 1);

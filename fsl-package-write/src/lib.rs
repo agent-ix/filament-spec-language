@@ -36,6 +36,11 @@ mod reader_tests;
 pub(crate) const TEST_PACKAGE_NAME: &str = "pkg";
 #[cfg(test)]
 mod heavy_test;
+/// The roomy-limit wrappers the shared semantics test support calls.
+#[cfg(all(test, feature = "std"))]
+#[path = "../../fsl-semantics/tests/support/kernel.rs"]
+#[allow(dead_code, reason = "shared with the semantics test binaries")]
+mod kernel;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support;

@@ -58,6 +58,7 @@ use filament_exact::NodeKey;
 use filament_exact::PathSegmentView;
 use filament_exact::Stop;
 use filament_exact::StorageBox;
+use filament_exact::StorageLease;
 use filament_exact::{
     admit_quantity_result, compare_text, BoundedQuantityType, ComparisonOperator,
     QuantityResultInterval,
@@ -451,11 +452,10 @@ fn model_query_halt(halt: ModelQueryHalt, ctx: &EvalContext<'_>) -> Halt {
             ModelQueryRefusal::from(*refusal),
         ))),
         ModelQueryHalt::AbsentKey { population, key } => {
-            let binding = match fsl_foundation::node_wire::node_key_to_text(
-                population.node(),
-                ctx.bounds(),
-                ctx.builder(),
-            ) {
+            let binding = match population
+                .node()
+                .to_identity_text(ctx.bounds(), ctx.builder())
+            {
                 Ok(binding) => binding,
                 Err(stop) => return Halt::Stop(stop),
             };
@@ -1197,6 +1197,8 @@ pub(crate) struct Machine<'a, 'm, 'b, N> {
     /// the stack; ordinary clause and expression roots retain zero or their
     /// separately admitted expression-root charge.
     frame_live_occurrences: Vec<u64>,
+    /// Each frame's bytes on the pending owner, `None` for a root frame.
+    frame_leases: Vec<Option<StorageLease>>,
     /// The session's call-frame live-occurrence limit.
     live_occurrences_limit: u64,
     /// The current and peak occurrence counts of this machine's call frames.
@@ -1588,6 +1590,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             frames: Vec::new(),
             frame_reference_origins: Vec::new(),
             frame_live_occurrences: Vec::new(),
+            frame_leases: Vec::new(),
             live_occurrences_limit: native_protocol_session_policy().live_occurrences,
             live_occurrences: 0,
             peak_live_occurrences: 0,
@@ -1657,7 +1660,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
                 let copied = self.native_integer_copy(integer)?;
                 let payload = payload.checked_copy(self.ctx.bounds(), self.ctx.builder())?;
-                Ok(into_stop(OptionValue::construct(
+                // Conformance is admitted above, or by FR-106's witness for an
+                // integer outside the declared payload range.
+                Ok(into_stop(OptionValue::construct_admitted(
                     payload,
                     Some(Value::Integer(copied)),
                     self.ctx.bounds(),
@@ -2402,6 +2407,22 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         Ok(())
     }
 
+    /// The pending-storage lease of one call frame of `slots` slots, held
+    /// until the frame pops, so recursion stops at the caller's bound.
+    fn reserve_frame(&mut self, slots: usize) -> Result<StorageLease, Halt> {
+        let slot = std::mem::size_of::<Option<Value>>()
+            + std::mem::size_of::<bool>()
+            + std::mem::size_of::<ReferenceOrigins>();
+        let fixed = std::mem::size_of::<Vec<Option<Value>>>()
+            + std::mem::size_of::<Vec<bool>>()
+            + std::mem::size_of::<Vec<ReferenceOrigins>>()
+            + std::mem::size_of::<u64>()
+            + std::mem::size_of::<Option<StorageLease>>();
+        let bytes = slots.saturating_mul(slot).saturating_add(fixed);
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        Ok(self.ctx.exec_mut().pending().reserve(bytes)?)
+    }
+
     /// Push a root frame the machine does not count against the live bound.
     fn push_frame(&mut self, frame: Vec<Option<Value>>, provenance: Vec<bool>) -> Result<(), Halt> {
         let mut origins = std::mem::take(&mut self.root_reference_origins);
@@ -2419,6 +2440,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self.frames.push(frame);
         self.frame_guard_provenance.push(provenance);
         self.frame_live_occurrences.push(0);
+        self.frame_leases.push(None);
         Ok(())
     }
 
@@ -2463,6 +2485,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             diagnostic_reserve_additional(&mut provenance, extra_provenance)?;
             diagnostic_reserve_additional(&mut reference_origins, extra_origins)?;
         }
+        let lease = self.reserve_frame(frame.len())?;
         provenance.resize(frame.len(), false);
         reference_origins.resize_with(frame.len(), ReferenceOrigins::default);
         if let Some(record) = record {
@@ -2472,6 +2495,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self.frame_reference_origins.push(reference_origins);
         self.frame_guard_provenance.push(provenance);
         self.frame_live_occurrences.push(occurrences);
+        self.frame_leases.push(Some(lease));
         self.live_occurrences = total;
         self.peak_live_occurrences = self.peak_live_occurrences.max(total);
         Ok(())
@@ -2481,6 +2505,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let Some(occurrences) = self.frame_live_occurrences.pop() else {
             return Err(invariant("evaluation-live-occurrence-frame-missing"));
         };
+        self.frame_leases.pop();
         self.ctx.pop_frame();
         if let Some(context) = self.live_context.as_mut() {
             if occurrences > 0 {

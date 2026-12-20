@@ -1164,6 +1164,9 @@ impl ObservedLetters<'_> {
         let evaluation = match evaluation {
             Ok(evaluation) => evaluation,
             Err(failure) => {
+                if let Some(stop) = super::letters::call_stop(ctx, &failure) {
+                    return Err(stop);
+                }
                 *stopped = Some(HoldsStop::Failed(failure));
                 return Err(stop(failed));
             }

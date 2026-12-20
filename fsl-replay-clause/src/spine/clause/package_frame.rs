@@ -3,8 +3,9 @@
 
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Meter, ScalarLimits, Value};
+use filament_exact::{Cancel, Value};
 use filament_semantic_value::location::{ExpressionOwner, OperationClauseKind};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::input_preparation::{InputPreparation, InputPreparationFailure};
@@ -41,7 +42,7 @@ pub struct PackageFrameRun<'a, 'p> {
     /// The caller's observation limits.
     pub observation_limits: ObservationLimits,
     /// The caller's evaluation limits.
-    pub accounting: ScalarLimits,
+    pub accounting: filament_exact::ValueLimits,
     /// Explicit source provision for diagnostic rendering.
     pub sources: &'a [Source],
     /// The original cancellation token.
@@ -89,7 +90,11 @@ pub fn run_package_frame(
         source: NativeJoinLocusSource::Package,
         form: "native-run-frame",
     };
-    let mut preparation = InputPreparation::new(Some(budget), request.cancel, locus);
+    // The run is its own route root: its value limits and the caller's cancel.
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut preparation = InputPreparation::new(ctx.bounds(), ctx.builder(), locus);
     let Some(identity) = request
         .package
         .model_for_alias(&request.operation.model, &mut preparation)
@@ -101,12 +106,10 @@ pub fn run_package_frame(
         request.package,
         request.packages,
         request.model_limits,
-        request.cancel,
-        Some(budget),
+        budget,
     )
     .map_err(Box::new)?;
     let input = model.input();
-    let mut preparation = InputPreparation::new(Some(budget), request.cancel, locus);
     let Some(context) = find_context(
         &model,
         identity,
@@ -119,7 +122,7 @@ pub fn run_package_frame(
     };
     let name = request.operation.operation.as_str();
     let Some(frame) = model
-        .operation_frame(context, name, &mut preparation)
+        .operation_frame(context, name, ctx.bounds(), ctx.builder())
         .map_err(Box::new)?
     else {
         return Ok(missing());
@@ -132,41 +135,48 @@ pub fn run_package_frame(
         &request.provisions,
         request.invocation,
         request.observation_limits,
+        ctx.bounds(),
+        ctx.builder(),
     ) {
         Ok(admitted) => admitted,
-        Err(failure) => return Ok(report(ClauseDisposition::Admit(failure))),
+        Err(failure) => {
+            return Ok(report(super::admission_disposition(
+                &ctx,
+                failure,
+                ClauseDisposition::Admit,
+            )))
+        }
     };
-    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
-    let mut result = report(frame_disposition(frame.evaluate(&admitted), |evaluation| {
-        convert_outcome_resolving(evaluation, |_| None, request.sources)
-    }));
+    let mut result = report(frame_disposition(
+        frame.evaluate(&admitted, &ctx),
+        &ctx,
+        |evaluation| convert_outcome_resolving(evaluation, |_| None, request.sources, ctx.route()),
+    ));
     if matches!(
         result.disposition,
         ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(true)))
     ) {
-        for view in &model.refinement_model().views {
-            preparation
-                .work(view.view.domain_package().records.len() as u128)
-                .map_err(preparation_failure)?;
+        {
+            let mut preparation = InputPreparation::new(ctx.bounds(), ctx.builder(), locus);
+            for view in &model.refinement_model().views {
+                preparation
+                    .work(view.view.domain_package().records.len() as u128)
+                    .map_err(preparation_failure)?;
+            }
         }
         let declaration = model
             .refinement_model()
             .operation_declaration(frame.owner(), name);
         if let Some(declaration) = declaration {
-            if let Some(disposition) = run_contracts(
-                request,
-                &model,
-                declaration,
-                &admitted,
-                &mut preparation,
-                &mut meter,
-            )? {
+            if let Some(disposition) =
+                run_contracts(request, &model, declaration, &admitted, locus, &mut ctx)?
+            {
                 result.disposition = disposition;
             }
         }
     }
-    result.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
-    settle_frame_report(&mut result, Some(&admitted));
+    result.usage = ClauseRunUsage::from_admission(admitted.usage);
+    settle_frame_report(&mut result, Some(&admitted), &ctx);
     Ok(result)
 }
 
@@ -207,8 +217,8 @@ fn run_contracts(
     model: &PackageModelInput<'_>,
     declaration: &OperationMemberRecord,
     admitted: &AdmittedInvocation<'_>,
-    preparation: &mut InputPreparation<'_>,
-    meter: &mut Meter,
+    locus: NativeJoinLocus,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ClauseDisposition>, PackageFrameFailure> {
     for (kind, clauses) in [
         (OperationClauseKind::Requires, &declaration.requires),
@@ -216,6 +226,7 @@ fn run_contracts(
     ] {
         for source in clauses.iter().filter(|clause| clause.is_filament()) {
             let mut selected = None;
+            let mut preparation = InputPreparation::new(ctx.bounds(), ctx.builder(), locus);
             for clause in model.imported_clauses() {
                 preparation.work(1).map_err(preparation_failure)?;
                 if clause.kind == kind && clause.position == source.position {
@@ -235,7 +246,7 @@ fn run_contracts(
             let evaluation = match model.evaluate_imported_clause(
                 selected,
                 admitted.operation_contract_observations(),
-                meter,
+                ctx,
             ) {
                 Ok(evaluation) => evaluation,
                 Err(fault) => return Ok(Some(ClauseDisposition::EvaluateFault(fault))),
@@ -290,19 +301,32 @@ fn run_contracts(
                 }
                 _ => request.sources,
             };
+            // A stop while resolving a locus is the run's outcome, never a
+            // missing locus.
+            let region_stop = std::cell::RefCell::new(None);
             let outcome = convert_outcome_resolving(
                 evaluation,
-                |location| {
-                    projection
-                        .source_at_location(request.package, location)
-                        .ok()
-                        .flatten()
+                |location| match projection.source_at_location(
+                    request.package,
+                    location,
+                    ctx.bounds(),
+                    ctx.builder(),
+                ) {
+                    Ok(region) => region,
+                    Err(failure) => {
+                        if let fsl_package::OccurrenceSourceRefusal::Stopped(stop) = failure {
+                            region_stop.borrow_mut().get_or_insert(stop);
+                        }
+                        None
+                    }
                 },
                 available,
+                ctx.route(),
             );
-            return Ok(Some(match outcome {
-                Ok(outcome) => ClauseDisposition::Evaluate(outcome),
-                Err(refusal) => match *refusal {
+            return Ok(Some(match (region_stop.into_inner(), outcome) {
+                (Some(stop), _) => super::stopped_disposition(ctx, stop),
+                (None, Ok(outcome)) => ClauseDisposition::Evaluate(outcome),
+                (None, Err(refusal)) => match *refusal {
                     RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
                     other => ClauseDisposition::ArgumentRefusal(Box::new(other)),
                 },

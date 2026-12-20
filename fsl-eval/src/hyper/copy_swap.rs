@@ -120,7 +120,7 @@ impl OrbitMember {
     }
 }
 
-impl HyperProduct<'_, '_, '_> {
+impl HyperProduct<'_, '_> {
     /// The canonical form of `state` under the product of the copy group and
     /// the key symmetry the product was built with, and the permutation that
     /// maps `state` to it (FR-174 "Canonicalisation"): the member of the

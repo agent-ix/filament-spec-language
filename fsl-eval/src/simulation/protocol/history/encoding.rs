@@ -406,16 +406,18 @@ mod tests {
         };
         let (encoded, usage) = run(1_000_000, 1_000_000);
         let encoded = encoded.expect("measured native queue encoding");
-        for bound in [0, usage.retained_bytes - 1] {
+        let least = crate::simulation::protocol::history::test_kit::least_grant(|bound| {
+            run(bound, 1_000_000).0.is_ok()
+        });
+        for bound in [0, least - 1] {
             let (result, actual) = run(bound, 1_000_000);
-            assert!(
-                matches!(result, Err(ProjectionStop::Owned(BudgetStop::Limit(ref stop))) if stop.setting() == Setting::AnalysisRetainedBytes)
-            );
+            assert!(matches!(result, Err(ProjectionStop::Owned(ref stop))
+                    if crate::simulation::protocol::history::test_kit::is_storage_denial(stop, bound)));
             assert!(actual.retained_bytes <= bound);
         }
-        for bound in [usage.retained_bytes, usage.retained_bytes + 1] {
+        for bound in [least, least + 1] {
             let (result, actual) = run(bound, 1_000_000);
-            assert_eq!(result.expect("exact retained bound"), encoded);
+            assert_eq!(result.expect("exact storage bound"), encoded);
             assert_eq!(actual, usage);
         }
         let exact = u64::try_from(encoded.len()).expect("actual encoded length");

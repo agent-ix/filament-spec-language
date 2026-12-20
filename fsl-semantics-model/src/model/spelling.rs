@@ -154,8 +154,22 @@ pub(crate) fn identity_spelling(
 ) -> Result<String, Stop> {
     Ok(format!(
         "resolved:{}",
-        render(value_type, None, None, Render { bounds, storage })?
+        structural_spelling(value_type, bounds, storage)?
     ))
+}
+
+/// A checked type's complete structural spelling, for a diagnostic that has
+/// no source spellings to name it by: every bound, unit, enum case and
+/// reference is written from the type's own parts, never from `Debug`.
+///
+/// # Errors
+/// The kernel stop when the cancel or a bound stops a rendered part.
+pub fn structural_spelling(
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    render(value_type, None, None, Render { bounds, storage })
 }
 
 /// A borrowed value type or quantity carrier used by spelling traversal.

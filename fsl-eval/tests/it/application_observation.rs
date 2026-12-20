@@ -221,8 +221,8 @@ fn opaque_ieee_conversion_retains_losses_and_typed_refusal() {
             )
             .expect("ordinary evaluation");
         assert_eq!(
-            format!("{:?}", report.outcome().expect("actual outcome")),
-            format!("{:?}", ordinary.outcome)
+            crate::support::family_text(report.outcome().expect("actual outcome")),
+            crate::support::family_text(&ordinary.outcome)
         );
         assert_eq!(report.losses(), Some(ordinary.losses.as_slice()));
     }

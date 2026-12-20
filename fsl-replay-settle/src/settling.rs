@@ -67,18 +67,31 @@ pub(crate) fn admit_transfer_context(
     owner.admit_output_materialization(bytes)
 }
 
+/// The checked claim side of a transfer context: the claim, its subject
+/// binding, the abstract initial documents of a refinement, and whether the
+/// run explored the stutter closure.
+pub(crate) struct TransferSubject<'s, 'b> {
+    pub(crate) claim: &'s filament_semantic_value::provenance::OccurrenceKey,
+    pub(crate) binding: &'s fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'b>,
+    pub(crate) abstract_initial: Option<&'s [fsl_semantics::model::observation::DocumentRef]>,
+    pub(crate) stutter_closure: bool,
+}
+
 #[implements("FR-1030-AC-13")]
 pub(crate) fn transfer_context(
     owner: fsl_replay_base::proof_result::transfer_context::TransferOwner,
-    claim: &filament_semantic_value::provenance::OccurrenceKey,
-    binding: &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
-    abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
-    stutter_closure: bool,
+    subject: TransferSubject<'_, '_>,
     value: &TerminalValue,
     kind: filament_checked::model::capability::Capability,
     contract: Option<fsl_replay_base::contract_check::vocabulary::ContractClaim>,
     contract_query: Option<fsl_replay_base::proof_result::certificate_locus::QueryPart>,
 ) -> std::sync::Arc<TransferContext> {
+    let TransferSubject {
+        claim,
+        binding,
+        abstract_initial,
+        stutter_closure,
+    } = subject;
     std::sync::Arc::new(TransferContext {
         owner,
         claim: claim.clone(),
@@ -117,26 +130,34 @@ use fsl_replay_base::result::ReplayResult;
 use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 use ix_trace_rs::implements;
 
-/// Settle the independent coverage decision against the original request.
+/// Settle the independent coverage decision against the original request,
+/// under the replay's `bounds`.
+///
+/// # Errors
+///
+/// The outer error is the replay's own refusal or stop, carried as it was
+/// met; the inner one is the plugin result's refusal.
 pub fn hybrid_plugin_proof_record(
     request_index: RequestIndex,
     plugin: BackendId,
     basis: fsl_replay_base::proof_result::ProofBasis,
     claim: &fsl_semantics::check::CheckedHybridClaim,
-) -> Result<TerminalRecord, fsl_replay_base::proof_result::PluginResultRefusal> {
+    bounds: &fsl_replay_certificate_check::hybrid_replay::HybridReplayBounds,
+) -> Result<
+    Result<TerminalRecord, fsl_replay_base::proof_result::PluginResultRefusal>,
+    fsl_replay_certificate_check::hybrid_replay::HybridReplayRefusal,
+> {
     let decision = fsl_replay_certificate_check::hybrid::hybrid_plugin_proof_record(
         request_index,
         plugin,
         basis,
         claim,
+        bounds,
     )?;
-    let (index, backend, value) = decision.into_parts();
-    Ok(settled_record(
-        index,
-        backend,
-        value,
-        SettledEvidence::default(),
-    ))
+    Ok(decision.map(|decision| {
+        let (index, backend, value) = decision.into_parts();
+        settled_record(index, backend, value, SettledEvidence::default())
+    }))
 }
 
 /// The evidence a first-party proof carries beside its value: the accepted
@@ -169,6 +190,139 @@ pub(crate) struct RetainedProvenance {
 /// `runtime_invariant` diagnostic, the way an invalid not-Markov cause does.
 /// [`refuted_record`] is the only way to a `refuted` record.
 #[implements("FR-289-AC-3")]
+/// The incomplete cause of a kernel stop the settlement carries: a
+/// cancellation as itself, every other route stop as its record, and a
+/// failed allocation as resource exhaustion. `None` is a semantic stop,
+/// which is no route stop: the caller settles it as the broken invariant
+/// it is.
+#[implements("FR-255-AC-1")]
+pub(crate) fn stop_cause(
+    exec: &fsl_foundation::exec::Exec<'_>,
+    stop: filament_exact::Stop,
+) -> Option<fsl_replay_base::result::terminal_data::IncompleteCause> {
+    cause_of(stop, |stop| exec.stop_record(stop))
+}
+
+/// [`stop_cause`] for a stop raised under an evaluator context: its record is
+/// the context's portable record.
+pub(crate) fn ctx_stop_cause(
+    ctx: &fsl_eval::context::EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Option<fsl_replay_base::result::terminal_data::IncompleteCause> {
+    cause_of(stop, |stop| ctx.portable_stop(stop, None))
+}
+
+fn cause_of(
+    stop: filament_exact::Stop,
+    record: impl FnOnce(
+        filament_exact::Stop,
+    ) -> Result<Box<fsl_foundation::stop_record::StopRecord>, fsl_foundation::stop_record::NotAStop>,
+) -> Option<fsl_replay_base::result::terminal_data::IncompleteCause> {
+    use fsl_replay_base::result::terminal_data::IncompleteCause;
+    match stop {
+        filament_exact::Stop::Cancelled { cause } => Some(IncompleteCause::Cancelled { source: cause }),
+        other => match record(other) {
+            Ok(stop) => Some(IncompleteCause::Stopped { stop }),
+            Err(fsl_foundation::stop_record::NotAStop(filament_exact::Stop::Physical(_))) => {
+                Some(IncompleteCause::ResourceExhausted)
+            }
+            Err(_) => None,
+        },
+    }
+}
+
+/// A copy of `subject` for a request that owns its subject: the proof bounds
+/// are copied under `ctx`'s bounds and builder storage, reserved before the
+/// list grows; the binding and the shared identity ledger handle are the
+/// original's.
+#[implements("FR-289-AC-3")]
+pub(crate) fn copy_subject<'a>(
+    subject: &fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>, filament_exact::Stop> {
+    let mut proof_bounds = Vec::new();
+    proof_bounds.try_reserve_exact(subject.proof_bounds.len()).map_err(|_| {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: subject
+                .proof_bounds
+                .len()
+                .saturating_mul(std::mem::size_of::<fsl_foundation::bound::ProofBound>()),
+        })
+    })?;
+    for bound in &subject.proof_bounds {
+        proof_bounds.push(bound.checked_copy(ctx.bounds(), ctx.builder())?);
+    }
+    Ok(fsl_replay_base::certificate::subject::vocabulary::CheckedSubject {
+        package: subject.package,
+        binding: subject.binding.clone(),
+        limits: subject.limits,
+        proof_bounds,
+        reference_budget: subject.reference_budget.clone(),
+    })
+}
+
+/// A copy of a protocol `subject` whose model subject is copied as
+/// [`copy_subject`] copies it.
+pub(crate) fn copy_protocol_subject<'a>(
+    subject: &fsl_eval::model_subject::ProtocolSubjectData<
+        fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>,
+    >,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<
+    fsl_eval::model_subject::ProtocolSubjectData<
+        fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>,
+    >,
+    filament_exact::Stop,
+> {
+    Ok(fsl_eval::model_subject::ProtocolSubjectData {
+        model: copy_subject(&subject.model, ctx)?,
+        protocol: subject.protocol.clone(),
+        over: subject.over.clone(),
+        roles: subject.roles.clone(),
+        capacities: subject.capacities.clone(),
+        memory: subject.memory.clone(),
+    })
+}
+
+/// A copy of a product `subject`: each alias's model subject is copied as
+/// [`copy_subject`] copies it, reserved before the list grows.
+pub(crate) fn copy_product_subject<'a>(
+    subject: &fsl_replay_base::certificate::subject::vocabulary::CheckedProductSubject<'a>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<fsl_replay_base::certificate::subject::vocabulary::CheckedProductSubject<'a>, filament_exact::Stop> {
+    let mut subjects = Vec::new();
+    subjects.try_reserve_exact(subject.subjects.len()).map_err(|_| {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: subject.subjects.len().saturating_mul(std::mem::size_of::<
+                fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>,
+            >()),
+        })
+    })?;
+    for alias in &subject.subjects {
+        ctx.bounds().poll()?;
+        subjects.push(copy_subject(alias, ctx)?);
+    }
+    Ok(fsl_replay_base::certificate::subject::vocabulary::CheckedProductSubject {
+        subjects,
+        claim: subject.claim.clone(),
+        position_limit: subject.position_limit,
+    })
+}
+
+/// The terminal record of a kernel stop: [`stop_cause`], or `failed` for a
+/// stop that is no route stop.
+pub(crate) fn stopped_record(
+    index: RequestIndex,
+    backend: BackendId,
+    exec: &fsl_foundation::exec::Exec<'_>,
+    stop: filament_exact::Stop,
+) -> TerminalRecord {
+    match stop_cause(exec, stop) {
+        Some(cause) => TerminalRecord::incomplete(index, backend, cause),
+        None => TerminalRecord::failed(index, backend),
+    }
+}
+
 pub(crate) fn settled_record(
     request_index: RequestIndex,
     backend: BackendId,

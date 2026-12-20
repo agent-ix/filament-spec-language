@@ -22,12 +22,11 @@ use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::kernel::{self, bounds, built, outcome_text, storage};
 use crate::support::route;
 
 mod collections;
 mod operations;
-pub(crate) mod shown;
 mod text;
 
 fn try_package(functions: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
@@ -398,10 +397,12 @@ fn json_object_equality_and_literals() {
     }
 }
 
-/// A call's outcome with its value rendered by [`shown`], or its refusal.
+pub(crate) use crate::support::family_text;
+
+/// A call's outcome with its value rendered by [`outcome_text`], or its refusal.
 fn debug_of(result: &Result<Outcome<Value>, CallFailure>) -> String {
     match result {
-        Ok(outcome) => shown::outcome(outcome),
+        Ok(outcome) => outcome_text(outcome),
         Err(refusal) => format!("{refusal:?}"),
     }
 }

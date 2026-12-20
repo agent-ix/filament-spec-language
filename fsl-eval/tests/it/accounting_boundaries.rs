@@ -23,7 +23,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-use crate::collection_algebra::same_outcome as same;
+use crate::support::kernel::same_outcome as same;
 use crate::support::{kernel, route};
 
 /// The eight value-size limits of the bounds.
@@ -431,18 +431,13 @@ fn a_cancelled_call_and_evaluate_stop_with_the_cause_and_a_fresh_retry_completes
         matches!(called, Err(CallFailure::Cancelled(CancelCause::Requested))),
         "no completed value under a cancelled handle: {called:?}"
     );
-    // `evaluate` of the argument-free `link0(1)` has nothing to admit: the
-    // cancellation stops its evaluation, returned as the kernel stop.
-    let evaluated = kernel_outcome(
-        evaluate_link0(&package, &cancelled, route::STORAGE_BYTES)
-            .expect("evaluate returns the stop as an outcome"),
-    );
+    // `evaluate` sees a handle cancelled before it at admission too, though
+    // the argument-free `link0(1)` has nothing to admit.
+    let evaluated = evaluate_link0(&package, &cancelled, route::STORAGE_BYTES);
     assert!(
         matches!(
             evaluated,
-            Outcome::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            })
+            Err(CallFailure::Cancelled(CancelCause::Requested))
         ),
         "no completed value under a cancelled handle: {evaluated:?}"
     );

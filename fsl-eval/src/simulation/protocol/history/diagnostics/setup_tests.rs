@@ -380,22 +380,24 @@ fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
             "the next holder is not allocated ahead of its retained-byte admission"
         );
         let outcome = outcome.expect("actual original constructor ran once");
-        if bytes < 528 {
-            assert!(matches!(outcome, Err(BudgetStop::Limit(_))));
-            assert_eq!(
-                owner.usage().retained_bytes,
-                if bytes >= 264 { 264 } else { 0 }
+        if bytes < 264 {
+            assert!(
+                matches!(&outcome, Err(stop)
+                    if super::super::test_kit::is_storage_denial(stop, bytes)),
+                "{bytes}: {:?}",
+                outcome.as_ref().err()
             );
+            assert_eq!(owner.usage().retained_bytes, 0);
         } else {
             assert!(outcome.is_ok());
-            assert_eq!(owner.usage().retained_bytes, 528);
+            assert_eq!(owner.usage().retained_bytes, 264);
         }
         assert_eq!(verdict.tripped(), None);
     }
     // Warm only the existing observer; native fixture construction remains
     // outside every measured diagnostic constructor invocation.
     let _ = crate::test_support::count_allocations(|| {});
-    for (bytes, allocations) in [(0, 0), (264, 1), (527, 1), (528, 2), (529, 2)] {
+    for (bytes, allocations) in [(0, 0), (263, 0), (264, 1), (265, 1)] {
         super::super::over_domain_tests::fixture("Boolean", |source, package| {
             inspect(source.model, bytes, allocations);
             inspect(package.model, bytes, allocations);

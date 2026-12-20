@@ -8,9 +8,28 @@ use serde_json::{json, Value as Json};
 use super::*;
 use crate::outcome::counterexample::{model_transition, state};
 
-fn rational(numerator: i64, denominator: i64) -> Rational {
-    crate::shared_wire::rational_of(&Integer::from(numerator), &Integer::from(denominator))
-        .expect("a nonzero denominator")
+fn stored<T>(value: T) -> filament_exact::StorageBox<T> {
+    filament_exact::StorageBox::admitted(
+        value,
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    )
+    .expect("the fixture value admits")
+}
+
+fn rational(numerator: u64, denominator: u64) -> filament_exact::StorageBox<Rational> {
+    crate::test_support::fixture_boxed_rational(numerator, denominator)
+}
+
+fn spelled(
+    witness: &crate::statistical::SampledWitness,
+    declarations: &dyn WitnessDeclarations,
+) -> Result<Json, UnspelledMember> {
+    let w = fsl_foundation::identity_text::WireLimits::new(
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    );
+    sampled_witness_wire(witness, declarations, &w).expect("the fixture bounds do not stop")
 }
 
 fn key(index: usize) -> StateKey {
@@ -24,7 +43,7 @@ fn key(index: usize) -> StateKey {
 #[test]
 fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
     use crate::statistical::{MeasureValue, SampledWitness, WitnessValue};
-    use filament_exact::{Identifier, Value};
+    use filament_exact::Value;
     use fsl_eval::simulation::model::TransitionId;
     use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledStep};
 
@@ -62,7 +81,13 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
         }
     }
     let types = Plain(
-        filament_semantic_value::declaration::TypeEnvironment::new(Vec::new(), Vec::new())
+        filament_semantic_value::declaration::TypeEnvironment::bounded(
+            Vec::new(),
+            Vec::new(),
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
+        )
             .expect("the empty environment is valid"),
     );
     let identity = |name: &str| {
@@ -75,7 +100,7 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
         .expect("a canonical transition")
     };
     let (reply, timeout) = (identity("reply"), identity("timeout"));
-    let delay = |identity: &ModelTransition, choice: Option<u32>, delay: Rational| Draw {
+    let delay = |identity: &ModelTransition, choice: Option<u32>, delay: filament_exact::StorageBox<Rational>| Draw {
         choice,
         value: DrawValue::Delay {
             identity: identity.clone(),
@@ -90,34 +115,34 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
             delay(&reply, Some(0), rational(1, 1)),
             delay(&timeout, Some(1), rational(5, 2)),
         ],
-        random: Vec::new(),
+        random: stored(Vec::new()),
         probability: rational(1, 2),
-        rewards: Vec::new(),
+        rewards: stored(Vec::new()),
     };
     let stutter = SampledStep {
         transition: TransitionId::Stutter,
         delay: None,
         post_state: key(1),
         draws: Vec::new(),
-        random: Vec::new(),
+        random: stored(Vec::new()),
         probability: rational(1, 1),
-        rewards: vec![(
-            Identifier::new("cost".to_owned()).expect("a reward name"),
+        rewards: stored(vec![(
+            crate::test_support::fixture_identifier("cost"),
             Value::Integer(Integer::from(0_i64)),
-        )],
+        )]),
     };
     let mut rewarded = raced.clone();
     rewarded.draws[1].choice = None;
-    rewarded.rewards = vec![(
-        Identifier::new("cost".to_owned()).expect("a reward name"),
+    rewarded.rewards = stored(vec![(
+        crate::test_support::fixture_identifier("cost"),
         Value::Integer(Integer::from(1_i64)),
-    )];
+    )]);
     let witness = |steps: Vec<SampledStep>, end: Option<SampleEnd>| SampledWitness {
         test: 0,
         trace: 3,
         steps,
         end,
-        path_probability: rational(1, 2),
+        path_probability: crate::test_support::fixture_rational(1, 2),
         value: WitnessValue::Event(false),
         wire: None,
     };
@@ -143,7 +168,7 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
     witnesses.push(witness(vec![rewarded], Some(SampleEnd::Complete)));
     witnesses.push(witness(vec![item], None));
     for witness in &witnesses {
-        let written = sampled_witness_wire(witness, &types).expect("the witness has a spelling");
+        let written = spelled(witness, &types).expect("the witness has a spelling");
         let errors: Vec<String> = match compiled.validate(&written) {
             Ok(()) => Vec::new(),
             Err(errors) => errors.map(|error| error.to_string()).collect(),
@@ -153,7 +178,7 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
             "the witness violates the schema: {errors:?}\n{written}"
         );
     }
-    let first = sampled_witness_wire(&witnesses[0], &types).expect("spelled");
+    let first = spelled(&witnesses[0], &types).expect("spelled");
     assert_eq!(
         first["steps"][0]["draws"],
         json!([
@@ -170,15 +195,15 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
                 "stamp": {"numerator": "7", "denominator": "2"}})
     );
     assert_eq!(witnesses[5].end, None);
-    assert!(sampled_witness_wire(&witnesses[5], &types)
+    assert!(spelled(&witnesses[5], &types)
         .expect("spelled")
         .get("end")
         .is_none());
 
-    let mut missing_horizon = witnesses[0].clone();
+    let mut missing_horizon = witness(vec![raced.clone(), stutter.clone()], Some(SampleEnd::Complete));
     missing_horizon.value = WitnessValue::Measure(MeasureValue::Censored { horizon: None });
     assert_eq!(
-        sampled_witness_wire(&missing_horizon, &types)
+        spelled(&missing_horizon, &types)
             .expect_err("a censored measure without a finite horizon is unspelled")
             .at,
         "/value/horizon"

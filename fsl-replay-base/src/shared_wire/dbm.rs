@@ -88,6 +88,7 @@ mod tests {
     #[trace("FSpec-FR-418")]
     #[test]
     fn a_dbm_entry_is_infinity_or_a_canonical_bound() {
+        let (bounds, storage) = crate::shared_wire::serde_context();
         for (entry, written) in [
             (DbmBound(None), json!("infinity")),
             (
@@ -95,8 +96,8 @@ mod tests {
                 json!({"bound": "-4", "strict": true}),
             ),
         ] {
-            assert_eq!(entry.value(), written);
-            assert_eq!(DbmBound::read(&written), Ok(entry));
+            assert_eq!(entry.value(bounds, storage).unwrap(), written);
+            assert_eq!(DbmBound::read(&written, bounds, storage).unwrap(), Ok(entry));
         }
         for (value, pointer, kind) in [
             (json!("inf"), "", WireDefectKind::WrongKind),
@@ -123,7 +124,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                DbmBound::read(&value),
+                DbmBound::read(&value, bounds, storage).unwrap(),
                 Err(WireDefect {
                     pointer: pointer.to_owned(),
                     kind

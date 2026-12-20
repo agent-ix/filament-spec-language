@@ -16,12 +16,11 @@
 //! the state's bytes.
 
 use filament_checked::model::temporal::FormulaNode;
-use filament_exact::Meter;
+use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{
     descend_positions, push_object, read_object_letter, read_object_stop, ClauseStream,
-    DecisiveAtom, DescentSlice, ObservedRun, StreamStop, TapeEntry, TapeReading,
+    DecisiveAtom, DescentSlice, ObservedRun, TapeEntry, TapeReading,
 };
-use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, DocumentProvision, DocumentRef, Provisions,
@@ -33,12 +32,11 @@ use super::super::temporal::{
     complete_population_over_failure, decisive_over, resolve_over, streamed_sample_report,
     with_decisive_by, OverMiss, SnapshotTape,
 };
-use super::super::NativeConstructionFailure;
 use super::super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, CompiledRun, ConsequentEventRefusal,
     ConsequentSourceEvents, TemporalVerdict,
 };
-use super::{ClauseRefusal, ClauseState, ClauseTraceKind};
+use super::{refusal, ClauseRefusal, ClauseState, ClauseTraceKind};
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_spine::spine::trace_input::TraceInput;
 
@@ -63,6 +61,32 @@ impl SnapshotRead {
     }
 }
 
+/// An `over` resolution whose universe admission stopped is the call's
+/// refusal, never a missed `over`.
+fn carried_over(
+    ctx: &EvalContext<'_>,
+    resolved: Result<filament_exact::ObjectReference, OverMiss>,
+) -> Result<Result<filament_exact::ObjectReference, OverMiss>, ClauseRefusal> {
+    match resolved {
+        Err(OverMiss::Universe(AdmissionFailure::Stopped(stop))) => {
+            Err(refusal::stopped(ctx, stop))
+        }
+        other => Ok(other),
+    }
+}
+
+/// A population failure of `over` whose admission stopped is the call's
+/// refusal, never a failed position.
+fn carried_failure(
+    ctx: &EvalContext<'_>,
+    failure: Option<AdmissionFailure>,
+) -> Result<Option<AdmissionFailure>, ClauseRefusal> {
+    match failure {
+        Some(AdmissionFailure::Stopped(stop)) => Err(refusal::stopped(ctx, stop)),
+        other => Ok(other),
+    }
+}
+
 /// Whether `entry` is a letter with a `holds` atom that reads false there: a
 /// decisive atom reads false at its position.
 fn reads_false(entry: Option<&TapeEntry>) -> bool {
@@ -77,9 +101,13 @@ fn reads_false(entry: Option<&TapeEntry>) -> bool {
 
 impl<'a> ClauseState<'a> {
     /// The compiled run the state's own reads go through.
-    pub(super) fn compiled<'b>(&'b self, provision: &'b DocumentProvision) -> CompiledRun<'b> {
+    pub(super) fn compiled<'b>(
+        &'b self,
+        provision: &'b DocumentProvision,
+        bounds: &'b filament_exact::Bounds,
+    ) -> CompiledRun<'b> {
         CompiledRun {
-            cancel: None,
+            bounds,
             consequent_limits: None,
             packages: self.open.packages,
             model_limits: self.open.limits.model,
@@ -88,7 +116,6 @@ impl<'a> ClauseState<'a> {
                 invocations: provision,
             },
             observation_limits: self.open.limits.observation,
-            accounting: self.open.limits.accounting,
             package: self.package,
             package_name: fsl_package::emitted_package_name(self.package).unwrap_or_default(),
             sources: self.open.sources,
@@ -97,15 +124,17 @@ impl<'a> ClauseState<'a> {
         }
     }
 
-    /// FR-106: admit the snapshot `bytes` of the document `reference`.
+    /// FR-106: admit the snapshot `bytes` of the document `reference`. A
+    /// stop of the call is its refusal, never a failed admission.
     pub(super) fn admit_snapshot(
         &self,
         reference: &DocumentRef,
         bytes: &[u8],
-    ) -> Result<ObjectEnvironment, AdmissionFailure> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Result<ObjectEnvironment, AdmissionFailure>, ClauseRefusal> {
         let graph = self.package.checker_record();
         let provision = DocumentProvision::from([(reference.clone(), bytes.to_vec())]);
-        admit_trace_snapshot(
+        match admit_trace_snapshot(
             graph.model_inputs(),
             graph.scope().types(),
             self.open.packages,
@@ -114,18 +143,29 @@ impl<'a> ClauseState<'a> {
             reference,
             self.open.limits.observation,
             &fsl_semantics::source::named_populations(self.node),
-        )
-        .map(|(environment, _)| environment)
+            ctx.bounds(),
+            ctx.builder(),
+        ) {
+            Ok((environment, _)) => Ok(Ok(environment)),
+            Err(AdmissionFailure::Stopped(stop)) => Err(refusal::stopped(ctx, stop)),
+            Err(failure) => Ok(Err(failure)),
+        }
     }
 
     /// FR-820: admit the snapshot at `index` once and put it on the tape as
     /// its environment; [`Self::read_pending`] reads it into its letter.
-    pub(super) fn push_snapshot(&mut self, index: u64, reference: &DocumentRef, bytes: &[u8]) {
+    pub(super) fn push_snapshot(
+        &mut self,
+        index: u64,
+        reference: &DocumentRef,
+        bytes: &[u8],
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), ClauseRefusal> {
         let timestamped = self.open.kind == ClauseTraceKind::Timestamped;
         if !timestamped && !self.objects.failed.is_empty() {
-            return;
+            return Ok(());
         }
-        match self.admit_snapshot(reference, bytes) {
+        match self.admit_snapshot(reference, bytes, ctx)? {
             Ok(environment) => {
                 self.objects.bytes.insert(index, bytes.to_vec());
                 self.tape.push(TapeEntry::Object(Box::new(environment)));
@@ -138,6 +178,7 @@ impl<'a> ClauseState<'a> {
                     .push(TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()));
             }
         }
+        Ok(())
     }
 
     /// FR-820: read the snapshot positions from `from` on, which the tape
@@ -148,7 +189,7 @@ impl<'a> ClauseState<'a> {
     pub(super) fn read_pending(
         &mut self,
         from: u64,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ClauseRefusal> {
         let admission_failure_at = self
             .objects
@@ -168,12 +209,16 @@ impl<'a> ClauseState<'a> {
                 };
                 let provision = DocumentProvision::new();
                 let resolved = match self.open.over.as_ref() {
-                    Some(over) => resolve_over(
-                        &self.compiled(&provision),
-                        &self.node.clause().over().1,
-                        over,
-                        environment,
-                    ),
+                    Some(over) => carried_over(
+                        ctx,
+                        resolve_over(
+                            &self.compiled(&provision, ctx.bounds()),
+                            &self.node.clause().over().1,
+                            over,
+                            environment,
+                            ctx,
+                        ),
+                    )?,
                     None => Err(OverMiss::Missing),
                 };
                 self.objects.over = Some(resolved);
@@ -201,12 +246,17 @@ impl<'a> ClauseState<'a> {
             if index > 0 && matches!(self.objects.over.as_ref(), Some(Ok(_))) {
                 if let Some(over) = self.open.over.as_ref() {
                     let provision = DocumentProvision::new();
-                    if let Some(failure) = complete_population_over_failure(
-                        &self.compiled(&provision),
-                        &self.node.clause().over().1,
-                        over,
-                        &environment,
-                    ) {
+                    let failure = carried_failure(
+                        ctx,
+                        complete_population_over_failure(
+                            &self.compiled(&provision, ctx.bounds()),
+                            &self.node.clause().over().1,
+                            over,
+                            &environment,
+                            ctx,
+                        ),
+                    )?;
+                    if let Some(failure) = failure {
                         self.objects.failed.insert(index, failure);
                         self.tape.replace(
                             position,
@@ -217,41 +267,15 @@ impl<'a> ClauseState<'a> {
                     }
                 }
             }
-            if let (Some(stream), None) = (self.stream.as_mut(), self.exhausted.as_ref()) {
-                match push_object(
-                    self.package,
-                    self.node,
-                    stream,
-                    (&environment, &over),
-                    meter,
-                ) {
-                    Ok(read) => {
-                        if !read.is_empty() && self.objects.stop.is_none() {
-                            self.objects.stop = Some(index);
-                        }
-                    }
-                    Err(StreamStop::NativeConstruction(outcome)) => {
-                        return Err(ClauseRefusal::NativeConstruction(
-                            NativeConstructionFailure::from_outcome(*outcome),
-                        ))
-                    }
-                    Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
-                    Err(StreamStop::PopulationRefused { at, refusal }) => {
-                        return Err(ClauseRefusal::PopulationRefused {
-                            position: at.index(),
-                            refusal,
-                        })
-                    }
+            if let Some(stream) = self.stream.as_mut() {
+                // A stop of the call is its refusal: the state is unchanged.
+                let read = push_object(self.package, self.node, stream, (&environment, &over), ctx)
+                    .map_err(refusal::stream)?;
+                if !read.is_empty() && self.objects.stop.is_none() {
+                    self.objects.stop = Some(index);
                 }
             }
-            let mut letter_meter = Meter::new(self.open.limits.accounting);
-            let entry = read_object_letter(
-                self.package,
-                self.node,
-                *environment,
-                &over,
-                &mut letter_meter,
-            );
+            let entry = read_object_letter(self.package, self.node, *environment, &over, ctx);
             self.tape.replace(position, entry);
         }
         if let Some(first) = admission_failure_at {
@@ -293,10 +317,7 @@ impl<'a> ClauseState<'a> {
         if self.open.kind == ClauseTraceKind::Timestamped {
             return None;
         }
-        Some(match (&self.stream, &self.exhausted) {
-            (Some(stream), None) => stream.descent_floor(),
-            _ => 0,
-        })
+        Some(self.stream.as_ref().map_or(0, ClauseStream::descent_floor))
     }
 
     /// Keep the bytes of position 0, of positions held as environments, and
@@ -333,7 +354,7 @@ impl<'a> ClauseState<'a> {
         at: u64,
         len: u64,
         silent_from: Option<u64>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<ObservedRun> {
         let Some(Ok(over)) = self.objects.over.as_ref() else {
             return None;
@@ -363,7 +384,7 @@ impl<'a> ClauseState<'a> {
                 from,
             },
             (len, at, silent_from),
-            meter,
+            ctx,
         )?;
         if let (true, Some(Ok(atom))) = (for_good, run.decisive.as_ref()) {
             self.snapshot_cache.replace(Some((at, *atom)));
@@ -376,7 +397,7 @@ impl<'a> ClauseState<'a> {
         &self,
         run: &CompiledRun<'_>,
         atom: DecisiveAtom,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>> {
         let failure = |invariant: &'static str| {
             Box::new(ClauseDisposition::EvaluateFault(
@@ -411,9 +432,19 @@ impl<'a> ClauseState<'a> {
                     .bytes
                     .get(&position)
                     .ok_or_else(|| failure("decisive-position-has-an-environment"))?;
-                admitted = self
-                    .admit_snapshot(&document, bytes)
-                    .map_err(|_| failure("decisive-snapshot-admits-again"))?;
+                // A stop while admitting it again is the run's outcome.
+                admitted = match self.admit_snapshot(&document, bytes, ctx) {
+                    Ok(Ok(admitted)) => admitted,
+                    Ok(Err(_)) => return Err(failure("decisive-snapshot-admits-again")),
+                    Err(ClauseRefusal::Stopped(record)) => {
+                        return Err(Box::new(ClauseDisposition::Temporal(
+                            TemporalVerdict::Incomplete(record),
+                        )))
+                    }
+                    Err(_) => {
+                        return Err(failure("decisive-snapshot-admission-stops-with-a-record"))
+                    }
+                };
                 &admitted
             }
         };
@@ -428,7 +459,7 @@ impl<'a> ClauseState<'a> {
                 authority: document.authority,
                 identity: document.identity,
             },
-            meter,
+            ctx,
         )
     }
 
@@ -436,11 +467,11 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-350-AC-35")]
     pub(super) fn with_snapshot_tape<T>(&self, body: impl FnOnce(SnapshotTape<'_>) -> T) -> T {
         let missing = OverMiss::Missing;
-        let descend = |at: u64, len: u64, silent: Option<u64>, meter: &mut Meter| {
-            self.descend(at, len, silent, meter)
+        let descend = |at: u64, len: u64, silent: Option<u64>, ctx: &mut EvalContext<'_>| {
+            self.descend(at, len, silent, ctx)
         };
-        let record = |run: &CompiledRun<'_>, atom: DecisiveAtom, meter: &mut Meter| {
-            self.record(run, atom, meter)
+        let record = |run: &CompiledRun<'_>, atom: DecisiveAtom, ctx: &mut EvalContext<'_>| {
+            self.record(run, atom, ctx)
         };
         body(SnapshotTape {
             failure: self.objects.failed.values().next(),
@@ -460,8 +491,8 @@ impl<'a> ClauseState<'a> {
     /// resolve, then the stream's verdict with its counterexample and, for a
     /// violation, its decisive record.
     #[implements("FR-350-AC-35")]
-    pub(super) fn snapshot_finite_report(&mut self, meter: &mut Meter) -> ClauseRunReport {
-        let finish = |disposition: ClauseDisposition, meter: &Meter| ClauseRunReport {
+    pub(super) fn snapshot_finite_report(&mut self, ctx: &mut EvalContext<'_>) -> ClauseRunReport {
+        let finish = |disposition: ClauseDisposition| ClauseRunReport {
             binding: None,
             basis: match &disposition {
                 ClauseDisposition::Temporal(verdict) => verdict.basis(),
@@ -473,35 +504,29 @@ impl<'a> ClauseState<'a> {
                 ConsequentSourceEvents::Unavailable
             },
             disposition,
-            usage: ClauseRunUsage::from_meter(meter, Default::default()),
+            usage: ClauseRunUsage::default(),
             ..super::pending_report()
         };
         if let Some((at, failure)) = self.objects.failed.first_key_value() {
-            let mut report = finish(ClauseDisposition::Admit(failure.clone()), meter);
+            let mut report = finish(ClauseDisposition::Admit(failure.clone()));
             report.refused_at = Some(*at);
             return report;
         }
         let over = match (self.objects.over.as_ref(), self.open.over.as_ref()) {
             (Some(Ok(over)), _) => over,
-            (Some(Err(miss)), Some(object)) => return finish(miss.disposition(object), meter),
+            (Some(Err(miss)), Some(object)) => return finish(miss.disposition(object)),
             (None, _) | (Some(Err(_)), None) => {
-                return finish(
-                    ClauseDisposition::EvaluateFault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "clause-state",
-                            "snapshot-state-resolves-over",
-                        ),
+                return finish(ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "clause-state",
+                        "snapshot-state-resolves-over",
                     ),
-                    meter,
-                );
+                ));
             }
         };
-        let result = match (&self.exhausted, &mut self.stream) {
-            (Some(incomplete), _) => Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(
-                fsl_eval::temporal::TemporalOutcome::Incomplete(incomplete.clone()),
-            )),
-            (None, Some(stream)) => stream.outcome(meter),
-            (None, None) => Err(fsl_eval::temporal::TemporalRefusal::Fault(
+        let result = match &mut self.stream {
+            Some(stream) => stream.outcome(ctx),
+            None => Err(fsl_eval::temporal::TemporalRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "clause-state",
                     "snapshot-state-has-its-stream",
@@ -510,7 +535,7 @@ impl<'a> ClauseState<'a> {
         };
         let read = match self.objects.stop.map(|at| (at, self.tape.entry(at))) {
             Some((at, Some(TapeEntry::Object(environment)))) => {
-                read_object_stop(self.package, self.node, (environment, over), at, meter)
+                read_object_stop(self.package, self.node, (environment, over), at, ctx)
             }
             _ => fsl_eval::temporal::SampleStop::default(),
         };
@@ -529,31 +554,30 @@ impl<'a> ClauseState<'a> {
             decisive: None,
             captures: Vec::new(),
         };
-        let usage = ClauseRunUsage::from_meter(meter, Default::default());
         let mut report = streamed_sample_report(
             self.package,
             self.open.sources,
             self.node,
             observed,
-            usage,
-            meter,
+            ClauseRunUsage::default(),
+            ctx,
             || TraceInput::Finite(self.seen.iter().map(|p| p.reference.clone()).collect()),
         );
         if let ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) = report.disposition {
             let len = u64::try_from(self.seen.len()).unwrap_or(u64::MAX);
             let search = self
-                .descend(at, len, None, meter)
+                .descend(at, len, None, ctx)
                 .and_then(|run| run.decisive);
             let provision = DocumentProvision::new();
-            let run = self.compiled(&provision);
+            let run = self.compiled(&provision, ctx.bounds());
             let (disposition, counterexample, decisive) = with_decisive_by(
                 search,
                 report.disposition,
                 report.counterexample.take(),
-                |atom, meter| self.record(&run, atom, meter),
-                meter,
+                |atom, ctx| self.record(&run, atom, ctx),
+                ctx,
             );
-            let mut decided = finish(disposition, meter);
+            let mut decided = finish(disposition);
             decided.counterexample = counterexample;
             decided.decisive = decisive;
             decided.refused_at = report.refused_at;
@@ -573,36 +597,48 @@ impl ClauseState<'_> {
         reference: &DocumentRef,
         document: Option<String>,
         letter: &serde_json::Value,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), ClauseRefusal> {
         let mismatch = || ClauseRefusal::StateMismatch;
-        let mut admitted = document.map(|text| {
-            let bytes = text.into_bytes();
-            let admitted = self.admit_snapshot(reference, &bytes);
-            self.objects.bytes.insert(index, bytes);
-            admitted
-        });
+        let mut admitted = match document {
+            Some(text) => {
+                let bytes = text.into_bytes();
+                let admitted = self.admit_snapshot(reference, &bytes, ctx)?;
+                self.objects.bytes.insert(index, bytes);
+                Some(admitted)
+            }
+            None => None,
+        };
         let failure =
             if let Some(environment) = admitted.as_ref().and_then(|result| result.as_ref().ok()) {
                 if index == 0 {
                     if let Some(over) = self.open.over.as_ref() {
                         let provision = DocumentProvision::new();
-                        self.objects.over = Some(resolve_over(
-                            &self.compiled(&provision),
-                            &self.node.clause().over().1,
-                            over,
-                            Some(environment),
-                        ));
+                        self.objects.over = Some(carried_over(
+                            ctx,
+                            resolve_over(
+                                &self.compiled(&provision, ctx.bounds()),
+                                &self.node.clause().over().1,
+                                over,
+                                Some(environment),
+                                ctx,
+                            ),
+                        )?);
                     }
                     None
                 } else if !letter.is_null() && matches!(self.objects.over.as_ref(), Some(Ok(_))) {
                     if let Some(over) = self.open.over.as_ref() {
                         let provision = DocumentProvision::new();
-                        complete_population_over_failure(
-                            &self.compiled(&provision),
-                            &self.node.clause().over().1,
-                            over,
-                            environment,
-                        )
+                        carried_failure(
+                            ctx,
+                            complete_population_over_failure(
+                                &self.compiled(&provision, ctx.bounds()),
+                                &self.node.clause().over().1,
+                                over,
+                                environment,
+                                ctx,
+                            ),
+                        )?
                     } else {
                         None
                     }
@@ -638,7 +674,7 @@ impl ClauseState<'_> {
         &mut self,
         carried: &str,
         stop: Option<u64>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ClauseRefusal> {
         let mismatch = || ClauseRefusal::StateMismatch;
         if self.objects.failed.is_empty() {
@@ -648,7 +684,7 @@ impl ClauseState<'_> {
                 _ => match (self.seen.first(), self.objects.bytes.get(&0)) {
                     (Some(first), Some(bytes)) => {
                         readmitted = self
-                            .admit_snapshot(&first.reference, bytes)
+                            .admit_snapshot(&first.reference, bytes, ctx)?
                             .map_err(|_| mismatch())?;
                         Some(&readmitted)
                     }
@@ -658,22 +694,22 @@ impl ClauseState<'_> {
             if let (Some(environment), Some(over)) = (environment, self.open.over.as_ref()) {
                 let provision = DocumentProvision::new();
                 let resolved = resolve_over(
-                    &self.compiled(&provision),
+                    &self.compiled(&provision, ctx.bounds()),
                     &self.node.clause().over().1,
                     over,
                     Some(environment),
+                    ctx,
                 );
-                self.objects.over = Some(resolved);
+                self.objects.over = Some(carried_over(ctx, resolved)?);
             }
         }
-        if self.stream.is_some() && self.exhausted.is_none() {
-            let mut stream =
-                ClauseStream::from_state(self.node.clause(), carried.as_bytes(), meter)
-                    .ok_or_else(mismatch)?;
+        if self.stream.is_some() {
+            let mut stream = ClauseStream::from_state(self.node.clause(), carried.as_bytes(), ctx)
+                .ok_or_else(mismatch)?;
             if let (Some(at), Some(Ok(over))) = (stop, self.objects.over.as_ref()) {
                 if let Some(TapeEntry::Object(environment)) = self.tape.entry(at) {
                     let read =
-                        read_object_stop(self.package, self.node, (environment, over), at, meter);
+                        read_object_stop(self.package, self.node, (environment, over), at, ctx);
                     let refused = match &read.stopped {
                         Some(fsl_eval::temporal::HoldsStop::Refused { at, .. }) => Some(*at),
                         _ => None,

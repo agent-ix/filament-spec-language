@@ -464,6 +464,12 @@ impl ReproducedContractViolation {
     pub fn implementation_document(&self) -> Option<&ContractCounterexampleDocument> {
         self.implementation_document.as_deref()
     }
+
+    /// The reproduced counterexample, taken out of the violation.
+    #[implements("FSpec-FR-483-AC-2")]
+    pub fn into_counterexample(self) -> ContractCounterexample {
+        self.counterexample
+    }
 }
 
 /// What reading a received `contract-counterexample` document gave (FSpec

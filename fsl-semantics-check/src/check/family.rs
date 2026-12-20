@@ -68,6 +68,7 @@ use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, Staged};
 // module's own pre-existing `use crate::check::ValueFunctionFamily` already
 // crosses that boundary.
 use super::check::{bind_parameters, Signature, Signatures, Typer};
+use super::exact_ops::Exact;
 use super::facts::{CallSite, Definedness};
 use super::imports::ImportedNames;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
@@ -83,7 +84,6 @@ use filament_exact::QuantityCarrier;
 use filament_exact::RoundingMode;
 use filament_exact::TextProfile;
 use filament_exact::{Stop, ValueType};
-use super::exact_ops::Exact;
 use filament_exact::{UnitDomain, UnitId};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::CompositeShape;
@@ -232,16 +232,24 @@ fn text_profile_tag(profile: TextProfile) -> &'static str {
     }
 }
 
-fn encode_quantity_unit(out: &mut DeclarationMeter, unit: UnitId) {
-    // The unit's own content-addressed identity: a declared unit's node key
-    // or a compound unit's `filament.value.compound-unit/v1` digest (ADR-013
-    // OQ-B), tagged by its domain -- never a re-derivation from the unit's
-    // internal dimension/edge graph, and never `Debug`.
+fn encode_quantity_unit(
+    out: &mut DeclarationMeter,
+    unit: &UnitId,
+    exact: Exact<'_>,
+) -> Result<(), Stop> {
+    // The unit's own identity, tagged by its domain: a declared unit's node
+    // key or a compound unit's ordered `key^exponent` terms, each written by
+    // its canonical bounded spelling -- never a re-derivation from the
+    // unit's internal dimension/edge graph, and never `Debug`.
     out.write_str(match unit.domain() {
         UnitDomain::Declared => "declared",
         UnitDomain::Compound => "compound",
     });
-    out.write_str(&format!("{unit:?}"));
+    out.write_str(&fsl_foundation::diagnostic::unit_spelling(
+        unit,
+        &fsl_foundation::diagnostic::Spelling::new(exact.bounds(), exact.storage()),
+    )?);
+    Ok(())
 }
 
 // The `Int`/`Rational`/`Decimal` bounds below are written as their canonical
@@ -299,11 +307,11 @@ fn encode_value_type(
             }
             ValueType::Quantity(unit) => {
                 out.write_str("quantity");
-                encode_quantity_unit(out, unit.clone());
+                encode_quantity_unit(out, unit, exact)?;
             }
             ValueType::BoundedQuantity(bounded) => {
                 out.write_str("bounded-quantity");
-                encode_quantity_unit(out, bounded.unit().clone());
+                encode_quantity_unit(out, bounded.unit(), exact)?;
                 // Bound presence is part of the type (QExact FR-387).
                 for bound in [bounded.min(), bounded.max()] {
                     match bound {
@@ -317,7 +325,7 @@ fn encode_value_type(
             }
             ValueType::CarriedQuantity(carried) => {
                 out.write_str("carried-quantity");
-                encode_quantity_unit(out, carried.unit().clone());
+                encode_quantity_unit(out, carried.unit(), exact)?;
                 // The carrier is part of the type identity (QExact FR-497).
                 match carried.carrier() {
                     QuantityCarrier::Decimal(decimal) => {
@@ -355,7 +363,11 @@ fn encode_value_type(
                 out.write_str("enum");
                 out.write_bool(shape.is_ordered());
                 for variant in shape.variants() {
-                    out.write_str(&format!("{variant:?}"));
+                    out.write_str(&format!(
+                        "{}::{}",
+                        exact.key_text(variant.owner())?,
+                        variant.case()
+                    ));
                 }
             }
             ValueType::Option(payload) => {
@@ -385,7 +397,7 @@ fn encode_value_type(
             }
             ValueType::Reference(key) => {
                 out.write_str("reference");
-                out.write_str(&format!("{key:?}"));
+                out.write_str(key.to_debug_text(exact.bounds(), exact.storage())?.as_str());
             }
             ValueType::Population(maximum) => {
                 out.write_str("population");
@@ -2149,7 +2161,9 @@ impl<S> DeclarationOccurrences<S> {
             .into_iter()
             .flat_map(move |(identity, roles)| {
                 let spans = roles.get(&role);
-                spans.into_iter().flat_map(move |spans| role_occurrences(identity, spans))
+                spans
+                    .into_iter()
+                    .flat_map(move |spans| role_occurrences(identity, spans))
             }))
     }
 
@@ -2377,8 +2391,8 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
                 declarations.location,
                 Exact::new(cx.exec.bounds(), cx.exec.storage()),
             )
-                .with_source(declarations.source_owner.as_ref())
-                .with_cancel(declarations.cancel),
+            .with_source(declarations.source_owner.as_ref())
+            .with_cancel(declarations.cancel),
         );
         let metrics = match measured {
             Ok(metrics) => metrics,
@@ -2477,10 +2491,9 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
         )
         .map_err(|failure| match failure {
             ClassifyFailure::Limit(exceeded) => located(exceeded),
-            ClassifyFailure::Stopped(stop) => StageFailure::Refused(super::stage_exec::stop_refusal(
-                declarations.location,
-                &stop,
-            )),
+            ClassifyFailure::Stopped(stop) => StageFailure::Refused(
+                super::stage_exec::stop_refusal(declarations.location, &stop),
+            ),
             ClassifyFailure::Fault(fault) => StageFailure::Refused(SemanticCheckRefusal {
                 location: declarations.location.clone(),
                 cause: Box::new(CheckCause::InternalFault(Box::new(
@@ -2632,7 +2645,7 @@ pub(super) mod fixtures {
             &location,
             crate::check::test_exact::exact(),
         )
-            .expect("the fixture's signature resolves");
+        .expect("the fixture's signature resolves");
         let signature = Signature {
             name: declaration.name.clone(),
             parameters,
@@ -2644,7 +2657,7 @@ pub(super) mod fixtures {
             &signature,
             &TargetTypes::new(scope, &location, crate::check::test_exact::exact()),
         )
-            .expect("the fixture's targets resolve")
+        .expect("the fixture's targets resolve")
     }
     /// PR #303 review, finding N7b: shared, not private -- this is
     /// the one real definition `check::mod`'s own test-support
@@ -3504,8 +3517,8 @@ pub(crate) mod checking_tests {
             // owned by one scope or request and its clones, never reachable from a
             // static, and the checked graph that holds the scope must be
             // `Send + Sync`.
-            let per_unit_accumulator = file.ends_with("check/source_facts.rs")
-                || file.ends_with("check/authoring.rs");
+            let per_unit_accumulator =
+                file.ends_with("check/source_facts.rs") || file.ends_with("check/authoring.rs");
             for finding in global_state_findings(&text) {
                 if per_unit_accumulator && (finding == "type Mutex" || finding == "use Mutex") {
                     continue;
@@ -3600,10 +3613,7 @@ pub(crate) mod checking_tests {
                 && !path
                     .file_stem()
                     .and_then(|stem| stem.to_str())
-                    .is_some_and(|stem| {
-                        stem.contains("tests")
-                            || TEST_ONLY_MODULES.contains(&stem)
-                    })
+                    .is_some_and(|stem| stem.contains("tests") || TEST_ONLY_MODULES.contains(&stem))
             {
                 files.push(path);
             }
@@ -4091,7 +4101,10 @@ pub(crate) mod checking_tests {
         let unrecorded = fill_key(9);
         assert!(!map.has(unrecorded.clone()));
         assert_eq!(
-            map.resolve(unrecorded, &crate::check::test_exact::origin("expression", 0)),
+            map.resolve(
+                unrecorded,
+                &crate::check::test_exact::origin("expression", 0)
+            ),
             None
         );
         let past_the_end = crate::check::test_exact::origin("expression", u64::MAX);
@@ -4197,9 +4210,6 @@ pub(crate) mod checking_tests {
 /// source text.
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod locus_tests {
-    use crate::check::test_exact::{
-        bounds, carried_quantity_of, collection_of, exact, map_of, rational_text, storage,
-    };
     use super::fixtures::{
         declaration, declaration_signature, declarations_for, empty_scope, fill_key, limits,
         measure_resolved, root_location,
@@ -4207,6 +4217,9 @@ mod locus_tests {
     use super::*;
     use crate::check::refusal::{CheckingLimitKind, StageLimitCause};
     use crate::check::stage_exec::StageExec;
+    use crate::check::test_exact::{
+        bounds, carried_quantity_of, collection_of, exact, map_of, rational_text, storage,
+    };
     use crate::check::PackageDeclarations;
     use crate::family::{
         CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
@@ -4545,7 +4558,6 @@ mod locus_tests {
         );
         assert_eq!(input.kind, CheckingLimitKind::InputBytes);
         assert_eq!(unit_text(region), declaration);
-
     }
 
     /// The optional type form of `size<N>` is included in both the declaration
@@ -4630,7 +4642,10 @@ mod locus_tests {
         };
         let interval = |low: i64, high: i64| {
             exact()
-                .interval(filament_exact::Integer::from(low), filament_exact::Integer::from(high))
+                .interval(
+                    filament_exact::Integer::from(low),
+                    filament_exact::Integer::from(high),
+                )
                 .expect("a nonempty interval")
         };
         let small = measured(&carried(interval(-2, 2)));
@@ -4649,7 +4664,10 @@ mod locus_tests {
     fn a_rational_carrier_is_encoded_with_its_numerator_and_denominator_bounds() {
         let interval = |low: i64, high: i64| {
             exact()
-                .interval(filament_exact::Integer::from(low), filament_exact::Integer::from(high))
+                .interval(
+                    filament_exact::Integer::from(low),
+                    filament_exact::Integer::from(high),
+                )
                 .expect("a nonempty interval")
         };
         let rational = |numerator: (i64, i64), denominator: (i64, i64)| {
@@ -4727,7 +4745,9 @@ mod locus_tests {
     #[test]
     fn a_map_is_encoded_with_its_tag_values_and_bound() {
         let keyed = |key, bound| {
-            map_of(filament_exact::MapType::new(key, ValueType::Boolean, bound).expect("a leaf key"))
+            map_of(
+                filament_exact::MapType::new(key, ValueType::Boolean, bound).expect("a leaf key"),
+            )
         };
         let map = |bound| keyed(ValueType::Boolean, bound);
         // "map" (3), the key "boolean" (7), the value "boolean" (7) and
