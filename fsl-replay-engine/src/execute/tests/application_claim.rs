@@ -5,6 +5,7 @@
 
 use super::*;
 use filament_exact::{Origin, Role};
+use fsl_replay_base::test_support::prelude::*;
 
 fn unit() -> String {
     format!(
@@ -133,11 +134,14 @@ fn run(
     key: &OccurrenceKey,
     values: &[(NodeKey, WitnessValue)],
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let context = FixtureContext::new();
     let assignments = values
         .iter()
         .map(|(parameter, value)| CanonicalAssignment {
             parameter: parameter.clone(),
-            value: value.clone(),
+            value: value
+                .checked_copy(context.bounds(), context.storage())
+                .expect("the fixture witness value copies within bounds"),
         })
         .collect();
     replay_function_control(

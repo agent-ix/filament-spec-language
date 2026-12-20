@@ -202,7 +202,12 @@ mod tests {
         let preimage = ParityPreimage {
             node: node(),
             occurrence: Origin::construct(
-                filament_exact::Role::from("expression"),
+                filament_exact::Role::construct(
+                    "expression".to_owned(),
+                    &bounds,
+                    exec.storage().budget(),
+                )
+                .expect("a fixture role"),
                 3,
                 &bounds,
                 exec.storage().budget(),

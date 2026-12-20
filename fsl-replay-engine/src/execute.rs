@@ -2790,27 +2790,31 @@ mod carried_quantity_tests {
     use ix_trace_rs::trace;
 
     fn carried() -> filament_exact::ValueType {
-        let unit = filament_exact::UnitId::declared(
-            filament_exact::NodeKey::new(
-                "fixture",
-                vec![filament_exact::PathSegment::Text("unit".into())],
-                5,
-            )
-            .expect("a key"),
-        );
-        let domain = filament_exact::IntegerInterval::spanning(
-            filament_exact::Integer::from(-2_i64),
-            filament_exact::Integer::from(2_i64),
-        );
-        filament_exact::ValueType::CarriedQuantity(std::sync::Arc::new(
-            filament_exact::CarriedQuantityType::new(
+        use fsl_replay_base::test_support::prelude::*;
+
+        let context = FixtureContext::new();
+        let unit = filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(5));
+        let domain = filament_exact::IntegerInterval::construct(
+            fixture_integer_value(-2),
+            fixture_integer_value(2),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("a fixture interval");
+        filament_exact::ValueType::CarriedQuantity(
+            filament_exact::StorageBox::admitted(
+                filament_exact::CarriedQuantityType::new(
                 unit,
                 filament_exact::QuantityCarrier::Integer {
                     domain,
                     rounding: filament_exact::RoundingMode::Exact,
                 },
-            ),
-        ))
+                ),
+                context.bounds(),
+                context.storage(),
+            )
+            .expect("a fixture carried quantity type"),
+        )
     }
 
     /// FR-497: a carried quantity has no native binding, so no witness form;

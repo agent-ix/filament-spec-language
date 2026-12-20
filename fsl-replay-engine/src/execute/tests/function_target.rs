@@ -28,6 +28,7 @@ fn a_function_target_round_trips_its_owner() {
     assert_eq!(target.as_function(), Some(&function));
     let again = decode(
         to_wire(&request, &bounds, exec.storage().budget())
+            .expect("the bounded target converts")
             .expect("external request target converts"),
         fsl_replay_base::bounds::ReplayLimits::default(),
     )

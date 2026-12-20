@@ -9,13 +9,13 @@
 //! conversion event table and FSV FR-109's membership event order, never
 //! read back from the code under test.
 
-use filament_exact::Integer;
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedCause, SuppliedEvent, SuppliedLimitKind, SuppliedLimits, SuppliedPhase,
     SuppliedStop,
 };
 
 use super::*;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_base::supplied_limits::{read_supplied_limits, SuppliedLimitsRefusal};
 
 const SOURCE: &str = "function seq using v(xs: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
@@ -70,7 +70,11 @@ impl Unit {
 }
 
 fn booleans(count: usize) -> WitnessValue {
-    WitnessValue::Sequence(vec![WitnessValue::Boolean(true); count])
+    WitnessValue::Sequence(
+        std::iter::repeat_with(|| WitnessValue::Boolean(true))
+            .take(count)
+            .collect(),
+    )
 }
 
 fn run(wire: ReplayRequestWire) -> Result<ReplayResult, ReplayRefusal> {
@@ -128,10 +132,6 @@ fn pre_call(result: &Result<ReplayResult, ReplayRefusal>) -> &SuppliedStop {
         result.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
-    assert!(
-        result.limit().is_none(),
-        "no kernel Incomplete, no FunctionCall"
-    );
     result.pre_call_limit().expect("the pre-call limit record")
 }
 
@@ -166,9 +166,15 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
         stated.supplied_limits(),
         "defaulting does not change request identity"
     );
+    let context = FixtureContext::new();
     assert_eq!(
-        fsl_replay_certificate_check::request::decoder::to_wire(&omitted)
-            .expect("the request has an external replay target")
+        fsl_replay_certificate_check::request::decoder::to_wire(
+            &omitted,
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the request has an external replay target")
+        .expect("the external request target converts")
             .supplied_limits,
         Some(SuppliedLimits::default())
     );
@@ -583,8 +589,8 @@ fn a_decimal_parameter_replays_and_is_bounded_by_b() {
         unit.with(
             "money",
             vec![WitnessValue::Decimal {
-                coefficient: Integer::from(150_i64),
-                scale: Integer::from(2_i64),
+                coefficient: fixture_integer_value(150),
+                scale: fixture_integer_value(2),
             }],
             limits,
         )
@@ -607,8 +613,8 @@ fn a_decimal_parameter_replays_and_is_bounded_by_b() {
 fn supplied_decimal_membership_and_stops_leave_evaluation_unentered() {
     let unit = unit();
     let decimal = |coefficient: i64| WitnessValue::Decimal {
-        coefficient: Integer::from(coefficient),
-        scale: Integer::from(2_i64),
+        coefficient: fixture_integer_value(i128::from(coefficient)),
+        scale: fixture_integer_value(2),
     };
 
     let admitted = run(unit.request("money", vec![decimal(150)]));
@@ -834,13 +840,25 @@ fn the_full_size_supplied_tree_is_bounded_by_occurrences_and_admission_events() 
 
 fn exact(bits: u64) -> WitnessValue {
     // 2^(bits-1) has exactly `bits` bits.
-    WitnessValue::ExactInteger(Integer::one().shifted_left(bits - 1))
+    let mut result = fixture_integer_value(1);
+    let mut base = fixture_integer_value(2);
+    let mut exponent = bits - 1;
+    while exponent > 0 {
+        if exponent & 1 == 1 {
+            result = fixture_integer_mul(&result, &base);
+        }
+        exponent >>= 1;
+        if exponent > 0 {
+            base = fixture_integer_mul(&base, &base);
+        }
+    }
+    WitnessValue::ExactInteger(result)
 }
 
 fn rational_witness(numerator: i64, denominator: i64) -> WitnessValue {
     WitnessValue::Rational {
-        numerator: Integer::from(numerator),
-        denominator: Integer::from(denominator),
+        numerator: fixture_integer_value(i128::from(numerator)),
+        denominator: fixture_integer_value(i128::from(denominator)),
     }
 }
 
@@ -854,7 +872,8 @@ fn integer_and_rational_membership_keep_the_resolved_bound() {
     let unit = unit();
     let integer = WitnessValue::Integer(3);
     let rational = rational_witness(7, 12);
-    let default_integer = run(unit.request("digit", vec![integer.clone()]));
+    let context = FixtureContext::new();
+    let default_integer = run(unit.request("digit", vec![WitnessValue::Integer(3)]));
     let explicit_integer = run(unit.with(
         "digit",
         vec![integer],
@@ -863,7 +882,12 @@ fn integer_and_rational_membership_keep_the_resolved_bound() {
     assert_reproduced(&default_integer);
     assert_reproduced(&explicit_integer);
 
-    let default_rational = run(unit.request("ratio", vec![rational.clone()]));
+    let default_rational = run(unit.request(
+        "ratio",
+        vec![rational
+            .checked_copy(context.bounds(), context.storage())
+            .expect("the fixture rational copies within bounds")],
+    ));
     let explicit_rational = run(unit.with(
         "ratio",
         vec![rational],

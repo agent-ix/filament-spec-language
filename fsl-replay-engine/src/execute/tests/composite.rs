@@ -3,7 +3,7 @@
 //! replay from an `Input` assignment and from a witness value text, and
 //! refuse by kind, by domain and at the request's limits.
 
-use filament_exact::{Integer, ValueType};
+use filament_exact::ValueType;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedEvent, SuppliedLimitKind, SuppliedPhase, SuppliedStop,
@@ -13,6 +13,7 @@ use ix_trace_rs::trace;
 use super::*;
 use crate::replay_composite::{fixture, fixture_with_raised_limits, int, model_fixture, Fixture};
 use fsl_replay_base::witness::{QuantityMagnitude, WitnessBinding, WitnessField, WitnessSlot};
+use fsl_replay_base::test_support::prelude::*;
 
 fn field(name: &str, slot: WitnessSlot) -> WitnessField {
     WitnessField {
@@ -179,7 +180,7 @@ fn tc_906_a_value_the_declared_type_does_not_admit_refuses_by_kind() {
         ),
     ];
     for (what, value) in cases {
-        for result in fixture.both("p", value.clone()) {
+        for result in fixture.both("p", value) {
             assert_wrong_kind(result, what);
         }
     }
@@ -194,8 +195,8 @@ fn tc_906_a_set_holding_numerically_equal_decimals_refuses() {
         "function g using v(v: Set<Decimal[0, 100; 0, 2; exact]>[0, 3]): Boolean pure { false }\n",
     );
     let decimal = |coefficient: i64, scale: i64| WitnessValue::Decimal {
-        coefficient: Integer::from(coefficient),
-        scale: Integer::from(scale),
+        coefficient: fixture_integer_value(i128::from(coefficient)),
+        scale: fixture_integer_value(i128::from(scale)),
     };
     let texts = |set: WitnessValue| super::bounded_witness_text(&set);
     let duplicated = WitnessValue::Set(vec![decimal(10, 1), decimal(100, 2)]);
@@ -218,9 +219,15 @@ fn tc_906_a_set_holding_numerically_equal_decimals_refuses() {
 /// The smallest `value_occurrences` limit under which `value`'s replay makes
 /// its call, and the result it settles at one below.
 fn occurrence_boundary(fixture: &Fixture, value: &WitnessValue) -> (u64, ReplayResult) {
+    let context = FixtureContext::new();
     let mut below = None;
     for limit in 0..200_u64 {
-        let mut wire = fixture.input("p", value.clone());
+        let mut wire = fixture.input(
+            "p",
+            value
+                .checked_copy(context.bounds(), context.storage())
+                .expect("the fixture value copies within bounds"),
+        );
         wire.value_limits.value_occurrences = limit;
         let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
         let pre_call = result
@@ -305,12 +312,12 @@ fn tc_906_leaf_families_replay_and_refuse_by_kind_and_domain() {
     };
     let text = |value: &str| WitnessValue::Text(value.to_owned());
     let rational = |numerator: i64, denominator: i64| WitnessValue::Rational {
-        numerator: Integer::from(numerator),
-        denominator: Integer::from(denominator),
+        numerator: fixture_integer_value(i128::from(numerator)),
+        denominator: fixture_integer_value(i128::from(denominator)),
     };
     let decimal = |coefficient: i64, scale: i64| WitnessValue::Decimal {
-        coefficient: Integer::from(coefficient),
-        scale: Integer::from(scale),
+        coefficient: fixture_integer_value(i128::from(coefficient)),
+        scale: fixture_integer_value(i128::from(scale)),
     };
 
     let witness = |function: &str, value: WitnessValue| {
@@ -357,12 +364,18 @@ fn convert_one(
     limits: &ValueLimits,
 ) -> Result<filament_exact::Value, argument::Stopped> {
     let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
+    let context = FixtureContext::new().with_limits(*limits);
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        context.bounds().clone(),
+        context.storage().clone(),
+    )
+    .expect("a bounded supplied run");
     let converted = argument::convert_arguments(
         &fixture.compiled.package,
         std::slice::from_ref(declared),
         std::slice::from_ref(value),
-        limits,
-        &mut default_run(),
+        &mut run,
         &argument::ReferenceModel::unselected(),
     );
     converted.map(|mut converted| converted.values.remove(0))
@@ -375,12 +388,12 @@ fn convert_one(
 #[trace("TC-906", "FR-098-AC-10")]
 #[test]
 fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
-    let declared_unit = filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(7));
+    let declared_unit = filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(7));
     let declared = ValueType::Quantity(declared_unit.clone());
     let quantity = |unit: filament_exact::UnitId| WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
-            coefficient: Integer::from(15_i64),
-            scale: Integer::from(1_i64),
+            coefficient: fixture_integer_value(15),
+            scale: fixture_integer_value(1),
         },
         unit,
     };
@@ -391,13 +404,13 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
     };
     assert_eq!(
         converted.magnitude(),
-        &filament_exact::Rational::new(Integer::from(3_i64), Integer::from(2_i64)).unwrap(),
+        &fixture_rational(3, 2),
         "1.5 converts exactly"
     );
     assert_eq!(converted.unit(), &declared_unit);
     let refused = convert_one(
         &declared,
-        &quantity(filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(8))),
+        &quantity(filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(8))),
         &UNLIMITED,
     );
     assert_eq!(
@@ -414,11 +427,11 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
 #[test]
 fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
     let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
-    let declared_unit = filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(7));
+    let declared_unit = filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(7));
     let value = WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
-            coefficient: Integer::from(1_i64),
-            scale: Integer::from(1_000_000_000_i64),
+            coefficient: fixture_integer_value(1),
+            scale: fixture_integer_value(1_000_000_000),
         },
         unit: declared_unit.clone(),
     };
@@ -426,12 +439,18 @@ fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
         scale_expansion: 64,
         ..UNLIMITED
     };
+    let context = FixtureContext::new().with_limits(limits);
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        context.bounds().clone(),
+        context.storage().clone(),
+    )
+    .expect("a bounded supplied run");
     let stopped = argument::convert_arguments(
         &fixture.compiled.package,
         &[ValueType::Quantity(declared_unit)],
         &[value],
-        &limits,
-        &mut default_run(),
+        &mut run,
         &argument::ReferenceModel::unselected(),
     );
     let Err(argument::Stopped::Supplied(
@@ -731,6 +750,7 @@ fn tc_906_a_reference_replays_by_identity_and_a_dereference_completes_no_value()
     ))
     .unwrap();
     let packages = super::bounded_package_input([package_bytes.as_slice()]);
+    let context = FixtureContext::new();
     let universe = fsl_semantics::model::observation::population_universe_for(
         fixture.compiled.package.checked().model_selections(),
         &packages,
@@ -739,6 +759,8 @@ fn tc_906_a_reference_replays_by_identity_and_a_dereference_completes_no_value()
             ValueType::Reference(ref object_type) => object_type.clone(),
             other => panic!("rw takes a reference, not {other:?}"),
         },
+        context.bounds(),
+        context.storage(),
     )
     .expect("the declared object type has a universe");
     let reference =
@@ -1023,19 +1045,18 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
         &fsl_replay_spine::spine::DependencyInput::default(),
         fsl_replay_base::limits::spine_limits::StageLimits::default(),
         ReplayLimits::default(),
-    ))
+    ), &filament_contract_model::NativeJoinBudget::new(1 << 28, 1 << 28))
     .expect("the unit compiles");
     let find = |name: &str| {
         admitted
             .context()
             .composites()
             .find(|composite| composite.qualified_name().last().map(String::as_str) == Some(name))
-            .cloned()
             .expect("an admitted composite")
     };
     let (pair, holder) = (find("Pair"), find("Holder"));
-    let id = |key: filament_exact::NodeKey| key.clone();
-    assert_eq!(id(holder.key().clone()), fixture.record_id("Holder"));
+    let holder_key = holder.key().clone();
+    assert_eq!(holder_key, fixture.record_id("Holder"));
     let value = |pair: NodeKey, holder: NodeKey| WitnessValue::Record {
         declaration: holder,
         fields: vec![
@@ -1049,7 +1070,8 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
             ),
         ],
     };
-    for result in fixture.both("p", value(id(pair.key().clone()), id(holder.key().clone()))) {
+    let pair_key = pair.key().clone();
+    for result in fixture.both("p", value(pair_key, holder_key)) {
         assert_reproduced(result);
     }
 }
@@ -1076,24 +1098,23 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
         &fsl_replay_spine::spine::DependencyInput::default(),
         fsl_replay_base::limits::spine_limits::StageLimits::default(),
         ReplayLimits::default(),
-    ))
+    ), &filament_contract_model::NativeJoinBudget::new(1 << 28, 1 << 28))
     .expect("the unit compiles");
     let shape = admitted
         .context()
         .composites()
         .find(|composite| composite.qualified_name().last().map(String::as_str) == Some("Shape"))
-        .cloned()
         .expect("the admitted union");
     let member = shape.union_members().expect("members")[1]
         .identifier()
         .to_owned();
-    let id = |key: filament_exact::NodeKey| key.clone();
+    let shape_node = shape.node().clone();
     let value = |declaration: NodeKey| WitnessValue::Union {
         declaration,
         member: member.clone(),
         components: vec![int(2)],
     };
-    for result in fixture.both("p", value(id(shape.node().clone()))) {
+    for result in fixture.both("p", value(shape_node)) {
         assert_reproduced(result);
     }
 }
@@ -1122,21 +1143,25 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
         &fsl_replay_spine::spine::DependencyInput::default(),
         fsl_replay_base::limits::spine_limits::StageLimits::default(),
         ReplayLimits::default(),
-    ))
+    ), &filament_contract_model::NativeJoinBudget::new(1 << 28, 1 << 28))
     .expect("the unit compiles");
     let unit_id = |name: &str| {
-        admitted
-            .context()
-            .units()
-            .find(|unit| unit.qualified_name().last().map(Identifier::as_str) == Some(name))
-            .expect("an admitted unit")
-            .id()
-            .clone()
+        filament_exact::UnitId::Declared(
+            admitted
+                .context()
+                .units()
+                .find(|unit| unit.qualified_name().last().map(Identifier::as_str) == Some(name))
+                .expect("an admitted unit")
+                .id()
+                .declared_key()
+                .expect("the admitted unit is declared")
+                .clone(),
+        )
     };
     let quantity = |unit: filament_exact::UnitId| WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
-            coefficient: Integer::from(15_i64),
-            scale: Integer::from(1_i64),
+            coefficient: fixture_integer_value(15),
+            scale: fixture_integer_value(1),
         },
         unit,
     };
@@ -1191,8 +1216,8 @@ fn tc_906_a_replayed_value_beyond_a_unit_bound_refuses_before_the_call() {
             "d",
             WitnessValue::Quantity {
                 magnitude: QuantityMagnitude::Rational {
-                    numerator: Integer::from(magnitude),
-                    denominator: Integer::from(1_i64),
+                    numerator: fixture_integer_value(i128::from(magnitude)),
+                    denominator: fixture_integer_value(1),
                 },
                 unit: ms.clone(),
             },
