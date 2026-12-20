@@ -788,6 +788,7 @@ pub(super) fn write_elapsed_quantile_subsystem(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     #[trace("FR-201-AC-9", "FR-255-AC-1")]
@@ -800,6 +801,7 @@ mod tests {
         document.ranking[0].0 = key.clone();
 
         let cancel = Cancel::new();
+        let fixture = FixtureContext::new();
         let generous = super::super::tests::limits();
         let expected_events = Events {
             document: &document,
@@ -808,7 +810,12 @@ mod tests {
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: &[],
-            text: Text::new(generous, &cancel),
+            text: Text::new(
+                generous,
+                &cancel,
+                fixture.bounds(),
+                fixture.storage().clone(),
+            ),
         };
         let expected = filament_canonical::to_vec(
             &expected_events,
@@ -833,7 +840,7 @@ mod tests {
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: &[],
-            text: Text::new(limits, &cancel),
+            text: Text::new(limits, &cancel, fixture.bounds(), fixture.storage().clone()),
         };
         let actual = encode_events(&streamed_events).unwrap();
 
@@ -844,8 +851,10 @@ mod tests {
     #[test]
     fn bounded_kernel_decimal_output_is_admitted_before_retaining_transport_text() {
         let document = super::super::tests::document();
-        let integer = Integer::power_of_ten(10_000);
         let cancel = Cancel::new();
+        let fixture = FixtureContext::new();
+        let integer = Integer::power_of_ten(10_000, fixture.bounds(), fixture.storage())
+            .expect("large integer fixture is within test limits");
         for (bytes, storage_bytes) in [(3, 1_000_000), (1_000_000, 0)] {
             let events = Events {
                 document: &document,
@@ -862,6 +871,8 @@ mod tests {
                         ..super::super::tests::limits()
                     },
                     cancel: &cancel,
+                    bounds: fixture.bounds(),
+                    storage: fixture.storage().clone(),
                     stopped: RefCell::new(None),
                     texts: std::cell::Cell::new(0),
                 },
@@ -917,14 +928,15 @@ mod tests {
         let cancel = Cancel::new();
         let limits = super::super::tests::limits();
         let integer = Integer::from(42_u64);
-        let text = Text::new(limits, &cancel);
+        let fixture = FixtureContext::new();
+        let text = Text::new(limits, &cancel, fixture.bounds(), fixture.storage().clone());
         let mut output = Vec::new();
         let mut writer = Writer::new(&mut output, filament_canonical::Limits::new(limits.bytes));
         text.integer(&integer, &mut writer).unwrap();
         assert_eq!(text.texts.get(), 1, "admitted decimal text was retained");
         assert_eq!(output, br#""42""#);
 
-        let text = Text::new(limits, &cancel);
+        let text = Text::new(limits, &cancel, fixture.bounds(), fixture.storage().clone());
         let calls = std::cell::Cell::new(0);
         let mut sink = RefusingSink(&calls);
         let mut writer = Writer::new(&mut sink, filament_canonical::Limits::new(limits.bytes));
@@ -949,6 +961,7 @@ mod tests {
         document.ranking[0].0 = key.clone();
         let cancel = Cancel::new();
         let generous = super::super::tests::limits();
+        let fixture = FixtureContext::new();
         let encoded_key = base64::encoded_len(key.as_bytes().len(), false).unwrap() as u64;
         // Refuse an array's second key before encoding it even when only its
         // separator, rather than a character of its payload, exceeds the cap.
@@ -966,6 +979,8 @@ mod tests {
                     ..generous
                 },
                 cancel: &cancel,
+                bounds: fixture.bounds(),
+                storage: fixture.storage().clone(),
                 stopped: RefCell::new(None),
                 texts: std::cell::Cell::new(0),
             },
@@ -1010,6 +1025,8 @@ mod tests {
                         ..generous
                     },
                     cancel: &cancel,
+                    bounds: fixture.bounds(),
+                    storage: fixture.storage().clone(),
                     stopped: RefCell::new(None),
                     texts: std::cell::Cell::new(0),
                 },

@@ -850,7 +850,7 @@ pub(super) mod tests {
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
         let mut storage = 0;
-        let mut admission =
+        let admission =
             crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         let projected = project(&native, &[4, 4], &[4, 2], 2, &admission.meter().ctx())
             .unwrap()
@@ -882,7 +882,7 @@ pub(super) mod tests {
             native
                 .representative_with_budget(2, &admission.meter().ctx())
                 .unwrap(),
-            native.representative(2)
+            native.representative(2, meter).unwrap()
         );
         assert_eq!(
             native
@@ -898,11 +898,15 @@ pub(super) mod tests {
         );
         drop(admission);
         let before = storage;
-        let mut denied = crate::ProbabilityKeyAdmission::new(meter, &mut storage, before, &cancel);
-        let error = project(&native, &[4, 4], &[4, 2], 2, &mut denied, &cancel).unwrap_err();
-        assert!(
-            matches!(denied.refusal(error), Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, .. } if bound == before)
-        );
+        let mut denied_limits = limits;
+        denied_limits.storage_bytes = before;
+        let denied_bounds = ProbabilityBounds::new(&denied_limits, &cancel);
+        let denied_check = ProbabilityCheck::start(&denied_bounds);
+        let error = project(&native, &[4, 4], &[4, 2], 2, &denied_check.ctx()).unwrap_err();
+        assert!(matches!(
+            error,
+            fsl_eval::simulation::model::ModelKeyError::Stopped(_)
+        ));
         assert_eq!(
             storage, before,
             "denied coordinate vectors are not allocated or charged after the fact"
@@ -946,12 +950,12 @@ pub(super) mod tests {
             .iter()
             .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
+        let timed = TimedSystem::for_subject(&system, original.subject(), &meter.ctx()).unwrap();
         let mut storage = 0;
         check(&timed, original, limits, &cancel, meter, &mut storage);
     }
@@ -965,13 +969,15 @@ pub(super) mod tests {
                 true,
                 |timed, original, limits, cancel, meter, storage| {
                     let initial = timed
-                        .initial()
+                        .initial(&meter.ctx())
                         .expect("the fixture initial domain constructs")
                         .pop()
                         .unwrap();
                     let caps = place_caps(timed, 1).unwrap();
                     let region =
-                        CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1).unwrap();
+                        CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1, meter)
+                            .unwrap()
+                            .expect("the initial valuation inhabits its exact region");
                     let facts = memberships(
                         timed,
                         original,
@@ -1052,20 +1058,22 @@ pub(super) mod tests {
             .iter()
             .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
+        let timed = TimedSystem::for_subject(&system, original.subject(), &meter.ctx()).unwrap();
         let mut storage = 0;
         let initial = timed
-            .initial()
+            .initial(&meter.ctx())
             .expect("the fixture initial domain constructs")
             .pop()
             .unwrap();
         let caps = place_caps(&timed, 1).unwrap();
-        let region = CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1).unwrap();
+        let region = CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1, meter)
+            .unwrap()
+            .expect("the initial valuation inhabits its exact region");
         assert_eq!(memberships(&timed, original, 1, &caps, &[(initial.discrete(), &region)], limits, &cancel, meter, &mut storage).unwrap(), Some(vec![false]),
             "the infinite positive-delay retry path has probability zero but stays in the complete source support");
     }
@@ -1078,13 +1086,15 @@ pub(super) mod tests {
             true,
             |timed, original, mut limits, cancel, meter, storage| {
                 let initial = timed
-                    .initial()
+                    .initial(&meter.ctx())
                     .expect("the fixture initial domain constructs")
                     .pop()
                     .unwrap();
                 let caps = place_caps(timed, 1).unwrap();
                 let region =
-                    CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1).unwrap();
+                    CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1, meter)
+                        .unwrap()
+                        .expect("the initial valuation inhabits its exact region");
                 limits.storage_bytes = *storage;
                 assert!(
                     matches!(

@@ -165,9 +165,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
 
     fn admitted<T>(&self, result: Result<T, Stop>) -> Check<T, R::Stop> {
         result.map_err(|stop| match stop {
-            Stop::Allocation => {
-                ReplayStop::Resource(self.resources.allocation())
-            }
+            Stop::Allocation => ReplayStop::Resource(self.resources.allocation()),
             Stop::Work => ReplayStop::Resource(self.resources.denied()),
             Stop::Kernel(stop) => ReplayStop::Resource(self.resources.kernel(stop)),
             Stop::SourceKey(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
@@ -233,7 +231,10 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
     }
 
     fn boxed(&self, value: Rational) -> Check<StorageBox<Rational>, R::Stop> {
-        self.kernel(crate::certificate::exact_ops::boxed(value, self.resources.route()))
+        self.kernel(crate::certificate::exact_ops::boxed(
+            value,
+            self.resources.route(),
+        ))
     }
 
     /// One model evaluation over the caller's context.
@@ -1344,12 +1345,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 TaskProductTransition::TerminalStutter => {
                     let quiescent = self
                         .eval(|ctx| self.source.is_quiescent(state.source.discrete(), ctx))
-                            .map_err(|stop| {
-                                ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop))
-                            })?;
-                    let source = self.eval(|ctx| self.source.steps(&state.source, ctx)).map_err(|stop| {
-                        ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop))
-                    })?;
+                        .map_err(|stop| {
+                            ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop))
+                        })?;
+                    let source = self
+                        .eval(|ctx| self.source.steps(&state.source, ctx))
+                        .map_err(|stop| {
+                            ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop))
+                        })?;
                     if !self.cmp(recorded.delay, &self.zero()?)?.is_gt() {
                         return self.member(
                             Some(at),

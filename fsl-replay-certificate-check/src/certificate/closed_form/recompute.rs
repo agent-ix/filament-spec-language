@@ -12,7 +12,6 @@
 //! before, because the recurrence is monotone: so "that no smaller value
 //! satisfies it" is the chain check, not a second search.
 
-
 use filament_exact::{Identifier, Integer, IntegerArithmetic, Rational, RationalArithmetic, Stop};
 use fsl_eval::context::EvalContext;
 use fsl_foundation::stop_record::{NotAStop, StopRecord};
@@ -258,7 +257,10 @@ fn int(value: u64, exec: &EvalContext<'_>) -> Checked<Rational> {
 }
 
 fn add(left: &Rational, right: &Rational, exec: &EvalContext<'_>) -> Checked<Rational> {
-    kernel(exec, exact_ops::rational(RationalArithmetic::Add(left, right), exec))
+    kernel(
+        exec,
+        exact_ops::rational(RationalArithmetic::Add(left, right), exec),
+    )
 }
 
 fn sub(left: &Rational, right: &Rational, exec: &EvalContext<'_>) -> Checked<Rational> {
@@ -418,8 +420,7 @@ impl Recurrence<'_> {
 /// in the Kani harnesses.
 trait RecurrenceTerm: Sized {
     fn add(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
-    fn ceil_ratio(&self, denominator: &Self, route: &(impl Route + ?Sized))
-        -> Result<Self, Stop>;
+    fn ceil_ratio(&self, denominator: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
     fn mul(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
     fn copy(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
 
@@ -443,11 +444,7 @@ impl RecurrenceTerm for Rational {
         exact_ops::rational(RationalArithmetic::Add(self, other), route)
     }
 
-    fn ceil_ratio(
-        &self,
-        denominator: &Self,
-        route: &(impl Route + ?Sized),
-    ) -> Result<Self, Stop> {
+    fn ceil_ratio(&self, denominator: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
         ceil_of(&ratio_or_zero_of(self, denominator, route)?, route)
     }
 
@@ -724,8 +721,9 @@ fn missing_chain(
         }
         .into());
     };
-    let exceeds =
-        |iterate: &Rational| -> Checked<bool> { greater(&add(iterate, &shift, exec)?, bound, exec) };
+    let exceeds = |iterate: &Rational| -> Checked<bool> {
+        greater(&add(iterate, &shift, exec)?, bound, exec)
+    };
     let mut early = false;
     for iterate in earlier {
         if exceeds(iterate)? {
@@ -864,7 +862,10 @@ fn demand_bound(
     let mut sum = int(0, exec)?;
     for task in subject.task_set().tasks() {
         let elapsed = sub(t, &task.deadline, exec)?;
-        let whole = floor(&ratio_or_zero(&elapsed, task.arrival.interval(), exec)?, exec)?;
+        let whole = floor(
+            &ratio_or_zero(&elapsed, task.arrival.interval(), exec)?,
+            exec,
+        )?;
         let jobs = add(&whole, &int(1, exec)?, exec)?;
         if greater(&jobs, &zero, exec)? {
             sum = add(&sum, &mul(&jobs, task.wcet.hi(), exec)?, exec)?;
@@ -885,7 +886,10 @@ fn busy_period(subject: &ScheduleSubject, exec: &EvalContext<'_>) -> Checked<Rat
         poll(exec)?;
         let mut next = int(0, exec)?;
         for task in tasks {
-            let count = ceil(&ratio_or_zero(&window, task.arrival.interval(), exec)?, exec)?;
+            let count = ceil(
+                &ratio_or_zero(&window, task.arrival.interval(), exec)?,
+                exec,
+            )?;
             next = add(&next, &mul(&count, task.wcet.hi(), exec)?, exec)?;
         }
         if next == window {
@@ -907,7 +911,10 @@ fn deadline_below(
             continue;
         }
         let elapsed = sub(t, &task.deadline, exec)?;
-        let periods = ceil(&ratio_or_zero(&elapsed, task.arrival.interval(), exec)?, exec)?;
+        let periods = ceil(
+            &ratio_or_zero(&elapsed, task.arrival.interval(), exec)?,
+            exec,
+        )?;
         let before = sub(&periods, &int(1, exec)?, exec)?;
         let deadline = add(
             &task.deadline,
@@ -1108,18 +1115,17 @@ mod division_proofs {
 mod arithmetic_tests {
     use super::{ratio_of, ratio_or_zero_of};
     use crate::certificate::exact_ops;
-    use filament_exact::{Integer, Rational};
+    use filament_exact::Integer;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-247-AC-1")]
     fn a_zero_period_has_no_ratio() {
         fsl_eval::simulation::test_route::with_ctx(|exec| {
-            let zero = Rational::from_integer(Integer::zero());
+            let zero = exact_ops::whole(&Integer::zero(), exec).expect("zero fits");
             let one = exact_ops::whole(&Integer::one(), exec).expect("one fits");
-            let no_ratio = exact_ops::whole(&Integer::zero(), exec).expect("zero fits");
             assert_eq!(ratio_of(&one, &zero, exec), Ok(None));
-            assert_eq!(ratio_or_zero_of(&one, &zero, exec), Ok(no_ratio));
+            assert_eq!(ratio_or_zero_of(&one, &zero, exec), Ok(zero));
         });
     }
 }

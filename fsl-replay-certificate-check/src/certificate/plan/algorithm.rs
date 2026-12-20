@@ -215,13 +215,16 @@ pub(crate) fn check<R: PlanRules>(
                 let regions = native_word_regions(system, rules, states, &[], None, &[], exec)?;
                 let viable = match regions {
                     Some(regions) => {
-                        let word = super::timed_regions::policies::history(
-                            exec,
-                            std::iter::once(&start),
-                        )
-                        .map_err(|original| stop_cause(original.into()))?;
+                        let word =
+                            super::timed_regions::policies::history(exec, std::iter::once(&start))
+                                .map_err(|original| stop_cause(original.into()))?;
                         super::timed_regions::policies::viable_prefix(
-                            system, exec, rules, &regions, &[word], Some(policy),
+                            system,
+                            exec,
+                            rules,
+                            &regions,
+                            &[word],
+                            Some(policy),
                         )
                         .map_err(stop_cause)?
                     }
@@ -232,7 +235,10 @@ pub(crate) fn check<R: PlanRules>(
                     break;
                 }
             }
-            match rules.policy_start(policy, &start, exec).map_err(stop_cause)? {
+            match rules
+                .policy_start(policy, &start, exec)
+                .map_err(stop_cause)?
+            {
                 MonitorStep::Continue(monitor) => monitors.push(monitor),
                 MonitorStep::Reject => {
                     start_rejected = true;
@@ -296,12 +302,8 @@ pub(crate) fn check<R: PlanRules>(
                 return reject(CertificateRule::Initial, 0);
             }
             let mut cells = Vec::new();
-            fsl_eval::automaton::grow_policy_storage(
-                &mut cells,
-                entries.len(),
-                exec,
-            )
-            .map_err(|original| stop_cause(original.into()))?;
+            fsl_eval::automaton::grow_policy_storage(&mut cells, entries.len(), exec)
+                .map_err(|original| stop_cause(original.into()))?;
             cells.resize_with(entries.len(), || None);
             let Some(initial) = cells.first_mut() else {
                 return reject(CertificateRule::Initial, 0);
@@ -322,12 +324,8 @@ pub(crate) fn check<R: PlanRules>(
         };
     let mut dense_regions = if weighted.is_none() && rules.dense_timed_system().is_some() {
         let mut cells = Vec::new();
-        fsl_eval::automaton::grow_policy_storage(
-            &mut cells,
-            entries.len(),
-            exec,
-        )
-        .map_err(|original| stop_cause(original.into()))?;
+        fsl_eval::automaton::grow_policy_storage(&mut cells, entries.len(), exec)
+            .map_err(|original| stop_cause(original.into()))?;
         cells.resize_with(entries.len(), || None);
         Some(cells)
     } else {
@@ -336,8 +334,15 @@ pub(crate) fn check<R: PlanRules>(
     for (index, entry) in entries.iter().enumerate() {
         visits.admit(&*exec)?;
         if !entry_has_valid_prefix(
-            system, rules, entries, index, limits, &*exec,
-            weighted.as_ref().map(|(_, cells)| cells.get(index).is_some_and(Option::is_some)),
+            system,
+            rules,
+            entries,
+            index,
+            limits,
+            &*exec,
+            weighted
+                .as_ref()
+                .map(|(_, cells)| cells.get(index).is_some_and(Option::is_some)),
         )? {
             return reject(CertificateRule::Closure, index);
         }
@@ -396,11 +401,18 @@ pub(crate) fn check<R: PlanRules>(
         }
     }
     let goals = check_entry_goals(
-        EntryGoals { system, certificate, lengths, plan_value },
+        EntryGoals {
+            system,
+            certificate,
+            lengths,
+            plan_value,
+        },
         rules,
         &mut visits,
         exec,
-        weighted.as_ref().map(|(timing, cells)| (timing, cells.as_slice())),
+        weighted
+            .as_ref()
+            .map(|(timing, cells)| (timing, cells.as_slice())),
         dense_regions.as_deref_mut(),
     )?;
     if let outcome @ CertificateOutcome::Rejected { .. } = goals {
@@ -408,12 +420,15 @@ pub(crate) fn check<R: PlanRules>(
     }
     if certificate.kind == CertificateKind::Potential {
         let offset = rules
-            .objective_offset(&PlanView {
-                states: std::slice::from_ref(&start),
-                steps: &[],
-                scenarios: &[],
-                probability: None,
-            }, exec)
+            .objective_offset(
+                &PlanView {
+                    states: std::slice::from_ref(&start),
+                    steps: &[],
+                    scenarios: &[],
+                    probability: None,
+                },
+                exec,
+            )
             .map_err(stop_cause)?;
         let initial = match first.value.as_ref().zip(offset) {
             Some((value, offset)) => rules
@@ -477,8 +492,7 @@ fn check_entry_goals<R: PlanRules>(
                     .as_mut()
                     .and_then(|regions| regions.get_mut(index)?.take()),
             };
-            let Some(value) = timed_value(system, rules, timed_entry, visits, exec)?
-            else {
+            let Some(value) = timed_value(system, rules, timed_entry, visits, exec)? else {
                 return reject(CertificateRule::Closure, index);
             };
             value
@@ -526,8 +540,8 @@ fn check_entry_goals<R: PlanRules>(
                     Some(plan) if goal => {
                         let improves = match &value {
                             Some(value) => {
-                                let order = exact_ops::order(value, plan, &*exec)
-                                    .map_err(kernel_cause)?;
+                                let order =
+                                    exact_ops::order(value, plan, &*exec).map_err(kernel_cause)?;
                                 match rules.direction() {
                                     Direction::Minimize => order.is_lt(),
                                     Direction::Maximize => order.is_gt(),
@@ -578,7 +592,10 @@ fn entry_has_valid_prefix<R: PlanRules>(
         if distribution_key(system, &entry.scenarios, limits, exec)? != entry.key.state {
             return Ok(false);
         }
-        let Some(outcome) = entry.scenarios.first().and_then(|scenario| scenario.outcomes.first())
+        let Some(outcome) = entry
+            .scenarios
+            .first()
+            .and_then(|scenario| scenario.outcomes.first())
         else {
             return Ok(false);
         };
@@ -1100,7 +1117,9 @@ fn check_probabilistic_successors<R: PlanRules>(
             exact_ops::growth(&mut variants, original.len(), &*exec).map_err(kernel_cause)?;
             for cell in original {
                 if (0..rules.policy_count()).any(|policy| rules.is_dense_policy(policy)) {
-                    let regions = timing.goal_regions(system, exec, &cell).map_err(region_stop)?;
+                    let regions = timing
+                        .goal_regions(system, exec, &cell)
+                        .map_err(region_stop)?;
                     let parents = super::timed_regions::policies::weighted_histories(
                         exec,
                         cell.history_words()
@@ -1198,20 +1217,23 @@ fn check_probabilistic_successors<R: PlanRules>(
                 (zero(&*exec).map_err(kernel_cause)?, None)
             };
             let state_key = distribution_key(system, &scenarios, limits, exec)?;
-            let found = recorded_successor(entry, entries, &seen, &step, &state_key, |successor| {
-                let Some((timing, _)) = &weighted else {
-                    return Ok(true);
-                };
-                let Some(timed) = rules.dense_timed_system() else {
-                    return Ok(false);
-                };
-                let Some((cell, claimed)) =
-                    cell.as_ref().zip(successor.weighted_clock_cell.as_ref())
-                else {
-                    return Ok(false);
-                };
-                timing.agrees(timed, exec, cell, claimed).map_err(region_stop)
-            })?;
+            let found =
+                recorded_successor(entry, entries, &seen, &step, &state_key, |successor| {
+                    let Some((timing, _)) = &weighted else {
+                        return Ok(true);
+                    };
+                    let Some(timed) = rules.dense_timed_system() else {
+                        return Ok(false);
+                    };
+                    let Some((cell, claimed)) =
+                        cell.as_ref().zip(successor.weighted_clock_cell.as_ref())
+                    else {
+                        return Ok(false);
+                    };
+                    timing
+                        .agrees(timed, exec, cell, claimed)
+                        .map_err(region_stop)
+                })?;
             let Some((record, target, successor)) = found else {
                 return Ok(false);
             };
@@ -1284,8 +1306,9 @@ fn advance_scenario_policies<R: PlanRules>(
                     timing.filter(|_| policy >= next_dense && rules.is_dense_policy(policy))
                 {
                     if dense.is_none() {
-                        let regions =
-                            timing.goal_regions(system, exec, cell).map_err(region_stop)?;
+                        let regions = timing
+                            .goal_regions(system, exec, cell)
+                            .map_err(region_stop)?;
                         let words = super::timed_regions::policies::weighted_histories(
                             exec,
                             cell.history_words(),
@@ -1295,7 +1318,13 @@ fn advance_scenario_policies<R: PlanRules>(
                     }
                     if let Some((regions, words)) = &dense {
                         if !super::timed_regions::policies::advance_prefix(
-                            system, exec, rules, regions, words, policy, &mut viable,
+                            system,
+                            exec,
+                            rules,
+                            regions,
+                            words,
+                            policy,
+                            &mut viable,
                         )
                         .map_err(stop_cause)?
                         {
@@ -1715,8 +1744,8 @@ fn timed_value<R: PlanRules>(
             return Ok(entry.timed_cells.is_empty().then_some(None));
         };
         if dense_policies {
-            let history = super::timed_regions::policies::history(exec, states.iter())
-                .map_err(translate)?;
+            let history =
+                super::timed_regions::policies::history(exec, states.iter()).map_err(translate)?;
             super::timed_regions::policies::from_regions(
                 system,
                 exec,
@@ -1917,8 +1946,7 @@ fn native_word_regions<R: PlanRules>(
     history.extend(last.map(|(_, post)| post));
     let size = size.checked_sub(1).ok_or_else(bad)?;
     let mut calls = Vec::new();
-    grow_policy_storage(&mut calls, size, exec)
-        .map_err(|original| stop_cause(original.into()))?;
+    grow_policy_storage(&mut calls, size, exec).map_err(|original| stop_cause(original.into()))?;
     for step in steps.iter().chain(last.map(|(step, _)| step)) {
         let (receiver, arguments) = step.native_values().ok_or_else(bad)?;
         calls.push((step.invocation(), receiver, arguments));

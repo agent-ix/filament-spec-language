@@ -292,7 +292,9 @@ fn verify(
         charge_work(meter, cancel, 1)?;
         let entry = read_scheduler_choice(bytes, limits, cancel, (meter, storage))?;
         let alternatives = match entry {
-            ProbabilisticSchedulerChoice::Deterministic(action) => vec![(action, meter.integer(1)?)],
+            ProbabilisticSchedulerChoice::Deterministic(action) => {
+                vec![(action, meter.integer(1)?)]
+            }
             ProbabilisticSchedulerChoice::Randomized(alternatives) => alternatives,
         };
         let aliases = graph

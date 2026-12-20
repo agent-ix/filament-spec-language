@@ -122,7 +122,9 @@ pub(super) fn solve(
     if keys.len() != size {
         return Err(refuse(ChainRefusal::Malformed));
     }
-    let mut starts = timed.initial(&meter.ctx()).map_err(|stop| expansion_stop(meter, stop))?;
+    let mut starts = timed
+        .initial(&meter.ctx())
+        .map_err(|stop| expansion_stop(meter, stop))?;
     let (Some(start), None) = (starts.pop(), starts.pop()) else {
         return Err(ProbabilityDocumentError::Unsupported);
     };

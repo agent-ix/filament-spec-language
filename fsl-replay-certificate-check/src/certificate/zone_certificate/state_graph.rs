@@ -546,7 +546,7 @@ fn outside<O>(
 mod tests {
     use std::cell::Cell;
 
-    use filament_exact::Integer;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     use super::{outside, Halt, Step};
@@ -554,11 +554,17 @@ mod tests {
     use crate::certificate::zone_certificate::ZoneCertificateRefusal;
 
     /// `low <= x <= low + 1` over one clock.
-    fn unit(low: i64) -> Zone {
-        let mut zone = Zone::universe(2);
-        zone.constrain(1, 0, &Integer::from(low + 1), false)
-            .expect("an upper bound");
-        zone.constrain(0, 1, &Integer::from(-low), false)
+    fn unit(low: i64, route: &(impl crate::certificate::exact_ops::Route + ?Sized)) -> Zone {
+        let mut zone = Zone::universe(2, route).expect("fixture zone fits");
+        zone.constrain(
+            1,
+            0,
+            &fixture_integer_value(i128::from(low + 1)),
+            false,
+            route,
+        )
+        .expect("an upper bound");
+        zone.constrain(0, 1, &fixture_integer_value(i128::from(-low)), false, route)
             .expect("a lower bound");
         zone
     }
@@ -578,17 +584,24 @@ mod tests {
     #[trace("FR-852-AC-33")]
     #[test]
     fn a_wide_union_is_subtracted_within_its_budget() {
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         // 20,000 held zones, none meeting the point: nothing is split.
-        let held: Vec<Zone> = (0..20_000).map(|index| unit(2 * index + 1)).collect();
-        let point = Zone::zero(2);
+        let held: Vec<Zone> = (0..20_000)
+            .map(|index| unit(2 * index + 1, &exec))
+            .collect();
+        let point = Zone::zero(2, &exec).expect("fixture point fits");
         // Each of the 20,000 pairs it reads is counted.
-        let rest = outside::<()>(&point, &held, &budget(20_000));
-        assert!(matches!(rest, Ok(parts) if parts == vec![point.clone()]));
-        let rest = outside::<()>(&point, &held, &budget(19_999));
+        let rest = outside::<()>(&point, &held, &budget(20_000), &exec);
+        assert!(matches!(rest, Ok(parts) if parts == vec![Zone::zero(2, &exec).unwrap()]));
+        let rest = outside::<()>(&point, &held, &budget(19_999), &exec);
         assert!(matches!(rest, Err(Halt::Refusal(_))));
         // 12,000 held zones that each split the rest stop at the budget.
-        let held: Vec<Zone> = (0..12_000).map(|index| unit(2 * index + 1)).collect();
-        let rest = outside(&Zone::universe(2), &held, &budget(200));
+        let held: Vec<Zone> = (0..12_000)
+            .map(|index| unit(2 * index + 1, &exec))
+            .collect();
+        let universe = Zone::universe(2, &exec).expect("fixture universe fits");
+        let rest = outside(&universe, &held, &budget(200), &exec);
         assert!(matches!(rest, Err(Halt::Refusal(_))));
     }
 }

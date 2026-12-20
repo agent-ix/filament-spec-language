@@ -859,6 +859,7 @@ fn read_positive_integer<E: From<TaskProductShapeRefusal>>(
 
 #[cfg(test)]
 mod tests {
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -909,7 +910,15 @@ mod tests {
     }
 
     fn refusal(value: &Value) -> TaskProductShapeRefusal {
-        task_product_from_wire(value).expect_err("the shape is refused")
+        read(value).expect_err("the shape is refused")
+    }
+
+    fn read(value: &Value) -> Result<TaskProductCertificate, TaskProductShapeRefusal> {
+        task_product_from_wire(value).expect("the fixture is within fixed wire bounds")
+    }
+
+    fn write(value: &TaskProductCertificate) -> Result<Value, TaskProductWireError> {
+        task_product_to_wire(value).expect("the fixture is within fixed wire bounds")
     }
 
     /// The published members read and write back to the published bytes.
@@ -919,9 +928,9 @@ mod tests {
         for id in ["ZC-19", "ZC-23", "ZC-26", "ZC-30"] {
             let document = vector(id)["document"].clone();
             let canonical = vector(id)["canonical_text"].as_str().map(str::to_owned);
-            let read = task_product_from_wire(&document["task_product"])
-                .unwrap_or_else(|error| panic!("{id}: {error}"));
-            let written = task_product_to_wire(&read).expect("writes");
+            let read =
+                read(&document["task_product"]).unwrap_or_else(|error| panic!("{id}: {error}"));
+            let written = write(&read).expect("writes");
             assert_eq!(written, document["task_product"], "{id}");
             if let Some(canonical) = canonical {
                 let text = serde_json::to_string(&written).expect("text");
@@ -1072,7 +1081,7 @@ mod tests {
             value["time_progress"]["closure"] = json!("recompute-all-reachable-successors/v1");
         });
         assert_eq!(refusal(&label).pointer, "/time_progress/closure");
-        assert!(task_product_from_wire(&base).is_ok());
+        assert!(read(&base).is_ok());
     }
 
     /// Counts and integer strings: the 2^53 bound, floats, `-0`, `+1`,
@@ -1082,7 +1091,7 @@ mod tests {
     fn counts_and_integer_strings_follow_the_number_encoding() {
         let base = member_of("ZC-19");
         let jobs = |value: Value| mutated(&base, |doc| doc["queue_bounds"][0]["max_jobs"] = value);
-        assert!(task_product_from_wire(&jobs(json!(9_007_199_254_740_991_u64))).is_ok());
+        assert!(read(&jobs(json!(9_007_199_254_740_991_u64))).is_ok());
         assert_eq!(
             refusal(&jobs(json!(9_007_199_254_740_992_u64))).reason,
             TaskProductShapeReason::NotCanonical
@@ -1110,7 +1119,7 @@ mod tests {
                     json!([{"constant": constant, "left": "a", "operator": "<", "right": "b"}]);
             })
         };
-        assert!(task_product_from_wire(&diagonal("-5")).is_ok());
+        assert!(read(&diagonal("-5")).is_ok());
         assert_eq!(
             refusal(&diagonal("-0")).reason,
             TaskProductShapeReason::NotCanonical
@@ -1157,10 +1166,10 @@ mod tests {
                 {"constant": huge, "left": "a", "operator": ">=", "right": "b"},
             ]);
         });
-        let read = task_product_from_wire(&value).expect("reads");
-        assert_eq!(read.clock_ceilings[0].maximum.to_string(), huge);
-        assert_eq!(read.subtractions[0].constant.to_string(), huge);
-        assert_eq!(task_product_to_wire(&read).expect("writes"), value);
+        let read = read(&value).expect("reads");
+        assert_eq!(read.clock_ceilings[0].maximum.fixture_to_string(), huge);
+        assert_eq!(read.subtractions[0].constant.fixture_to_string(), huge);
+        assert_eq!(write(&read).expect("writes"), value);
         let zero = mutated(&value, |doc| {
             doc["clock_ceilings"][0]["maximum"] = json!("0")
         });

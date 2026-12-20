@@ -5,12 +5,11 @@ use ix_trace_rs::trace;
 fn leaf() -> MeasureProbabilityDocument {
     assemble_measure_probability_document(
         ObligationIdentity::new(
-            filament_exact::NodeKey::new(
+            fsl_replay_base::test_support::fixture_key(
                 "deep",
                 vec![filament_exact::PathSegment::Text("ratio".into())],
                 0,
-            )
-            .unwrap(),
+            ),
             None,
             0,
         ),

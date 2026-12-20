@@ -204,18 +204,18 @@ mod tests {
     use super::*;
     use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay_base::test_support::fixture_key;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
     fn canonical_bound_ordering_stops_at_the_original_owner_denial() {
         let domain = filament_semantic_value::bound::DomainKey::Node {
-            node: filament_exact::NodeKey::new(
+            node: fixture_key(
                 "p",
                 vec![filament_exact::PathSegment::Text("N".to_owned())],
                 0,
-            )
-            .unwrap(),
+            ),
             path: Vec::new(),
         };
         let bounds = [1, 2, 3].map(|maximum| {

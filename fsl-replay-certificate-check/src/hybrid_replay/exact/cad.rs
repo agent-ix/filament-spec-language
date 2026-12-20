@@ -88,7 +88,12 @@ impl Polynomial {
             .max()
     }
 
-    fn coefficient(&self, coordinate: usize, degree: usize, meter: &HybridCheck<'_>) -> Result<Self> {
+    fn coefficient(
+        &self,
+        coordinate: usize,
+        degree: usize,
+        meter: &HybridCheck<'_>,
+    ) -> Result<Self> {
         let mut terms = BTreeMap::new();
         for (powers, c) in &self.0 {
             if powers.get(coordinate).copied().unwrap_or(0) != degree {
@@ -446,9 +451,10 @@ fn run_query<'p>(
                         }
                     }
                 },
-                Query::Trim(polynomial, coordinate) => {
-                    QueryStep::Call(Query::TrimNext(polynomial.as_ref().copy(meter)?, coordinate))
-                }
+                Query::Trim(polynomial, coordinate) => QueryStep::Call(Query::TrimNext(
+                    polynomial.as_ref().copy(meter)?,
+                    coordinate,
+                )),
                 Query::TrimNext(polynomial, coordinate) => {
                     if let Some(degree) = polynomial.degree(coordinate) {
                         meter.poll()?;
@@ -579,7 +585,8 @@ fn run_query<'p>(
                             .as_ref()
                             .degree(coordinate)
                             .expect("a PRS divisor is nonzero");
-                        let lead = Rc::new(divisor.as_ref().coefficient(coordinate, degree, meter)?);
+                        let lead =
+                            Rc::new(divisor.as_ref().coefficient(coordinate, degree, meter)?);
                         let sign = PolynomialArg::Owned(Rc::clone(&lead));
                         pending.push(Resume::RemainderLead(
                             remainder,
@@ -796,12 +803,7 @@ impl<'a> Kernel<'a> {
             let high = self.meter.copy(&radius)?;
             if self.sign_at(&p, coordinate, &Bound::At(&low))? != Ordering::Equal
                 && self.sign_at(&p, coordinate, &Bound::At(&high))? != Ordering::Equal
-                && self.count(
-                    &p,
-                    coordinate,
-                    &Bound::At(&low),
-                    &Bound::At(&high),
-                )? == total
+                && self.count(&p, coordinate, &Bound::At(&low), &Bound::At(&high))? == total
             {
                 break (low, high);
             }
@@ -826,12 +828,7 @@ impl<'a> Kernel<'a> {
                 }
                 _ => {
                     let middle = self.nonroot_between(&p, coordinate, &low, &high)?;
-                    let left = self.count(
-                        &p,
-                        coordinate,
-                        &Bound::At(&low),
-                        &Bound::At(&middle),
-                    )?;
+                    let left = self.count(&p, coordinate, &Bound::At(&low), &Bound::At(&middle))?;
                     self.meter.growth(&mut pending, 2)?;
                     pending.push((self.meter.copy(&middle)?, high, count - left));
                     pending.push((low, middle, left));
@@ -915,8 +912,10 @@ impl<'a> Kernel<'a> {
             return Ok(vec![Coordinate::Rational(zero())]);
         }
         let mut samples = Vec::new();
-        self.meter
-            .growth(&mut samples, roots.len().saturating_mul(2).saturating_add(1))?;
+        self.meter.growth(
+            &mut samples,
+            roots.len().saturating_mul(2).saturating_add(1),
+        )?;
         samples.push(Coordinate::Rational(
             self.sector(None, Some(&roots[0].low))?,
         ));
@@ -1284,7 +1283,9 @@ mod tests {
         let mut kernel = Kernel::new(&time, &mut meter);
         let roots = kernel.roots(&reducible, 1).unwrap();
         assert_eq!(roots.len(), 3, "-sqrt(2), sqrt(2), 3, each distinct");
-        kernel.prefix.push(Coordinate::Root(roots[1].clone()));
+        kernel.prefix.push(Coordinate::Root(
+            roots[1].copy(kernel.meter).expect("copy root under bounds"),
+        ));
         assert_eq!(kernel.sign(&x).unwrap(), Ordering::Greater);
         assert!(
             kernel.roots(&fiber, 2).unwrap().is_empty(),
@@ -1292,7 +1293,9 @@ mod tests {
         );
         let roots = kernel.roots(&lowered, 2).unwrap();
         assert_eq!(roots.len(), 1, "specialized fiber is y+1");
-        kernel.prefix.push(Coordinate::Root(roots[0].clone()));
+        kernel.prefix.push(Coordinate::Root(
+            roots[0].copy(kernel.meter).expect("copy root under bounds"),
+        ));
         let y_plus_one = y.add(&c(1), kernel.meter).unwrap();
         assert_eq!(kernel.sign(&y_plus_one).unwrap(), Ordering::Equal);
         assert_eq!(kernel.sign(&y).unwrap(), Ordering::Less);
@@ -1307,7 +1310,7 @@ mod tests {
     fn cad_correlated_algebraic_tower_preserves_signs_and_root_branches() {
         let time = ExactReal::Rational(n(0));
         let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-        let meter = HybridCheck::replay(&meter_bounds);
+        let mut meter = HybridCheck::replay(&meter_bounds);
         let x = Polynomial::variable(1);
         let y = Polynomial::variable(2);
         let p = square(&x, &mut meter).sub(&c(2), &mut meter).unwrap();
@@ -1322,7 +1325,9 @@ mod tests {
         let mut kernel = Kernel::new(&time, &mut meter);
         let roots = kernel.roots(&p, 1).unwrap();
         assert_eq!(roots.len(), 2);
-        kernel.prefix.push(Coordinate::Root(roots[1].clone()));
+        kernel.prefix.push(Coordinate::Root(
+            roots[1].copy(kernel.meter).expect("copy root under bounds"),
+        ));
         let roots = kernel.roots(&q, 2).unwrap();
         assert_eq!(roots.len(), 2);
         for (root, sign) in roots.into_iter().zip([Ordering::Less, Ordering::Greater]) {
@@ -1373,7 +1378,7 @@ mod tests {
     fn cad_signed_prs_matches_known_roots_with_both_parities_and_leading_signs() {
         let time = ExactReal::Rational(n(0));
         let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-        let meter = HybridCheck::replay(&meter_bounds);
+        let mut meter = HybridCheck::replay(&meter_bounds);
         let x = Polynomial::variable(1);
         let base = x
             .add(&c(2), &mut meter)
@@ -1387,13 +1392,13 @@ mod tests {
             let p = if repeated {
                 square(&base, &mut meter)
             } else {
-                base.clone()
+                base.copy(&meter).expect("copy polynomial under bounds")
             };
             for negative in [false, true] {
                 let p = if negative {
                     p.neg(&mut meter).unwrap()
                 } else {
-                    p.clone()
+                    p.copy(&meter).expect("copy polynomial under bounds")
                 };
                 let mut kernel = Kernel::new(&time, &mut meter);
                 assert_eq!(
@@ -1401,9 +1406,11 @@ mod tests {
                     3
                 );
                 for (low, high, expected) in [(-3, -1, 0), (0, 2, -1), (2, 4, 1)] {
+                    let low = n(low);
+                    let high = n(high);
                     assert_eq!(
                         kernel
-                            .tarski(&p, &q, 1, &Bound::At(n(low)), &Bound::At(n(high)))
+                            .tarski(&p, &q, 1, &Bound::At(&low), &Bound::At(&high))
                             .unwrap(),
                         expected
                     );
@@ -1434,10 +1441,19 @@ mod deep_tests {
         on_small_stack(|| {
             let time = ExactReal::Rational(crate::hybrid_replay::check::q(0));
             let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-            let meter = HybridCheck::replay(&meter_bounds);
+            let mut meter = HybridCheck::replay(&meter_bounds);
             let mut kernel = Kernel::new(&time, &mut meter);
             let one = crate::hybrid_replay::check::q(1);
-            kernel.prefix = vec![Coordinate::Rational(one.clone()); DEPTH];
+            kernel.prefix = (0..DEPTH)
+                .map(|_| {
+                    Coordinate::Rational(
+                        kernel
+                            .meter
+                            .copy(&one)
+                            .expect("copy coordinate under bounds"),
+                    )
+                })
+                .collect();
             // The top coordinate itself, `x_DEPTH`, at 1.
             let mut powers = vec![0; DEPTH + 1];
             powers[DEPTH] = 1;
@@ -1447,7 +1463,7 @@ mod deep_tests {
                 Ordering::Greater
             );
             kernel.prefix.clear();
-            let levels = vec![Vec::new(); DEPTH];
+            let levels: Vec<Vec<Polynomial>> = (0..DEPTH).map(|_| Vec::new()).collect();
             let found = kernel
                 .has_witness(&levels, &mut |kernel| Ok(kernel.prefix.len() == DEPTH))
                 .expect("a search");
@@ -1465,7 +1481,7 @@ mod deep_tests {
     fn a_deep_determinant_expansion_finishes_on_a_small_stack() {
         on_stack(TIGHT_STACK, || {
             let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-            let meter = HybridCheck::replay(&meter_bounds);
+            let mut meter = HybridCheck::replay(&meter_bounds);
             let size = 400;
             let two = Polynomial::constant(crate::hybrid_replay::check::q(2));
             let rows: Vec<Vec<Polynomial>> = (0..size)
@@ -1473,7 +1489,7 @@ mod deep_tests {
                     (0..size)
                         .map(|column| {
                             if row == column {
-                                two.clone()
+                                two.copy(&meter).expect("copy polynomial under bounds")
                             } else {
                                 Polynomial::constant(zero())
                             }
@@ -1483,7 +1499,19 @@ mod deep_tests {
                 .collect();
             let value = determinant(&rows, &mut meter).expect("a determinant");
             assert_eq!(value.constant_sign(), Some(Ordering::Greater));
-            let small: Vec<Vec<Polynomial>> = rows[..3].iter().map(|r| r[..3].to_vec()).collect();
+            let small: Vec<Vec<Polynomial>> = rows[..3]
+                .iter()
+                .map(|row| {
+                    row[..3]
+                        .iter()
+                        .map(|polynomial| {
+                            polynomial
+                                .copy(&meter)
+                                .expect("copy polynomial under bounds")
+                        })
+                        .collect()
+                })
+                .collect();
             let eight = determinant(&small, &mut meter).expect("a determinant");
             assert_eq!(
                 eight,

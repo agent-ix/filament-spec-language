@@ -1339,7 +1339,6 @@ mod tests {
             retain_disabled_states(&candidate, &enabled, &mut admission),
             Err(ProbabilityDocumentError::Stopped(_))
         ));
-
     }
 
     #[trace("TC-3150", "FR-1041-AC-6")]

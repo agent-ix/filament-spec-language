@@ -2,6 +2,7 @@
 //! Formula's native Clone/Debug contract against the prior recursive form.
 
 use super::{Formula, LogicOp, Window};
+use crate::hybrid_replay::{HybridCheck, HybridReplayBounds};
 use ix_trace_rs::trace;
 use std::fmt;
 
@@ -39,7 +40,7 @@ fn derived(node: &Formula) -> Derived {
             universal,
             operand,
         } => Derived::Unary {
-            window: window.clone(),
+            window: copy_window(window),
             past: *past,
             universal: *universal,
             operand: Box::new(derived(operand)),
@@ -51,12 +52,24 @@ fn derived(node: &Formula) -> Derived {
             left,
             right,
         } => Derived::Binary {
-            window: window.clone(),
+            window: copy_window(window),
             past: *past,
             dual: *dual,
             left: Box::new(derived(left)),
             right: Box::new(derived(right)),
         },
+    }
+}
+
+fn copy_window(window: &Window) -> Window {
+    Window {
+        lower: crate::exec_fixture::copy_rational(&window.lower),
+        lower_open: window.lower_open,
+        upper: window
+            .upper
+            .as_ref()
+            .map(crate::exec_fixture::copy_rational),
+        upper_open: window.upper_open,
     }
 }
 
@@ -75,7 +88,7 @@ fn recursive_copy(node: &Formula) -> Formula {
             universal,
             operand,
         } => Formula::Unary {
-            window: window.clone(),
+            window: copy_window(window),
             past: *past,
             universal: *universal,
             operand: Box::new(recursive_copy(operand)),
@@ -87,7 +100,7 @@ fn recursive_copy(node: &Formula) -> Formula {
             left,
             right,
         } => Formula::Binary {
-            window: window.clone(),
+            window: copy_window(window),
             past: *past,
             dual: *dual,
             left: Box::new(recursive_copy(left)),
@@ -169,6 +182,8 @@ impl fmt::Write for RefusedSink {
 #[test]
 #[trace("FR-356-AC-14")]
 fn formula_owned_operations_match_the_prior_shallow_form() {
+    let meter_bounds = HybridReplayBounds::unlimited();
+    let meter = HybridCheck::replay(&meter_bounds);
     let mut samples: Vec<_> = (0..30).map(mixed).collect();
     for past in [false, true] {
         for universal in [false, true] {
@@ -186,7 +201,7 @@ fn formula_owned_operations_match_the_prior_shallow_form() {
         Box::new(Formula::Atom(255)),
     ));
     for node in samples {
-        let copy = node.clone();
+        let copy = node.copy(&meter).expect("bounded formula copy");
         let expected = derived(&node);
         assert_eq!(
             format!("{:?}", derived(&copy)),
@@ -210,7 +225,9 @@ fn formula_deep_clone_preserves_owned_children_on_a_small_stack() {
         .spawn(|| {
             const DEPTH: usize = 100_000;
             let mut original = mixed(DEPTH);
-            let mut copy = original.clone();
+            let meter_bounds = HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&meter_bounds);
+            let mut copy = original.copy(&meter).expect("bounded deep formula copy");
             assert_eq!(*target(&mut original, DEPTH), 17);
             assert_eq!(*target(&mut copy, DEPTH), 17);
             *target(&mut copy, DEPTH) = 18;

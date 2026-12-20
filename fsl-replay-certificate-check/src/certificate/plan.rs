@@ -5,11 +5,11 @@ mod algorithm;
 mod checker;
 mod distribution;
 mod event_window;
+pub(crate) mod reader;
 mod time_expression;
 pub(super) mod timed_regions;
-mod weighted_timed;
-pub(crate) mod reader;
 mod types;
+mod weighted_timed;
 pub(super) use event_window::undefined_outcome;
 pub(crate) use types::RuleStop;
 

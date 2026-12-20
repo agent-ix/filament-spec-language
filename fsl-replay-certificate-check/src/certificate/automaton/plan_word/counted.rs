@@ -213,14 +213,13 @@ impl BaseWord {
             } else {
                 &[]
             };
-            let letter =
-                match reader.base_letter(state, capture, guarded, origin_captures, exec)? {
-                    Ok(letter) => letter,
-                    Err(cause) => {
-                        self.stop.remember(position, cause);
-                        break;
-                    }
-                };
+            let letter = match reader.base_letter(state, capture, guarded, origin_captures, exec)? {
+                Ok(letter) => letter,
+                Err(cause) => {
+                    self.stop.remember(position, cause);
+                    break;
+                }
+            };
             grow_policy_storage(&mut self.truth, 1, exec)?;
             self.truth.push(letter.truth);
             if !origin || position == 0 {

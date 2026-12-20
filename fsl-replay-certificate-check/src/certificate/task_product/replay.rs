@@ -347,12 +347,12 @@ mod tests {
         for interrupt in [false, true] {
             let cancel = Cancel::new();
             let root = Root::with_cancel(&cancel);
-            let exec = root.exec();
-            let resources = CheckerResources {
-                exec: &exec,
+            let mut exec = root.ctx();
+            let mut resources = CheckerResources {
+                exec: &mut exec,
                 identity: IdentityLimits::default(),
             };
-            let scope = Scope::borrow(&resources).unwrap();
+            let scope = Scope::borrow(&mut resources).unwrap();
             let declarations = [("N", "other"), ("M", "own"), ("O", "third")]
                 .into_iter()
                 .inspect(|(_, owner)| {

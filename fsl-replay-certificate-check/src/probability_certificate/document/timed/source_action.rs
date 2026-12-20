@@ -291,10 +291,10 @@ mod tests {
     }
 
     fn receiver() -> ObjectReference {
-        ObjectReference::new(
+        fsl_replay_base::test_support::fixture_object_reference(
             crate::fixture_universe(1),
             crate::fixture_effective(2),
-            ObjectId::new("receiver").expect("a concrete receiver"),
+            "receiver",
         )
     }
 

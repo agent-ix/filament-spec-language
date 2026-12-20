@@ -105,7 +105,8 @@ fn run_with(
 ) -> Result<CertificateOutcome, CertificateRefusal> {
     let claim = claim(unit, name);
     let model = &unit.hybrid_models()[claim.model.get()];
-    let read = read_certificate(model, expect, certificate)?;
+    let read = read_certificate(model, expect, certificate)
+        .expect("certificate reading fits test limits")?;
     Ok(check_certificate(
         &unit.graph,
         claim,
@@ -129,7 +130,9 @@ fn stop_with(
 ) -> fsl_foundation::stop_record::StopRecord {
     let claim = claim(unit, name);
     let model = &unit.hybrid_models()[claim.model.get()];
-    let read = read_certificate(model, expect, certificate).expect("readable");
+    let read = read_certificate(model, expect, certificate)
+        .expect("certificate reading fits test limits")
+        .expect("readable certificate");
     match check_certificate(
         &unit.graph,
         claim,
@@ -138,7 +141,7 @@ fn stop_with(
         trace,
         &super::super::check::test_bounds(count).1,
     ) {
-        Err(HybridReplayRefusal::Stopped { stop }) => stop,
+        Err(HybridReplayRefusal::Stopped { stop }) => *stop,
         other => panic!("expected a stop, got {other:?}"),
     }
 }
@@ -1264,7 +1267,7 @@ fn a_witness_is_accepted_only_over_a_decisive_box() {
         witness_verdict(&low, "Below", &witness(vec![grow_dwell(9)]), &trace),
         rejected(R::WitnessPicard, "/certificate/dwells/0/7")
     );
-    let mut ended = trace.clone();
+    let mut ended = one_state(&unit, "Below", 0, &[("v", "1")]);
     ended.end = Some(TraceBefore {
         time: ExactInterval::new(n(32), n(32)),
         enclosure: vec![ExactInterval::new(n(30), n(33))],
@@ -1556,7 +1559,7 @@ fn structural_mismatches_are_refusals_never_rejections() {
         witness_verdict(&grow, "Below", &witness(vec![with_from]), &trace),
         refused("/certificate/dwells/0/0/from", "invalid-value")
     );
-    let mut looped = trace.clone();
+    let mut looped = one_state(&grow, "Below", 0, &[("v", "1")]);
     looped.loop_to = Some(0);
     assert_eq!(
         witness_verdict(&grow, "Below", &witness(vec![grow_dwell(9)]), &looped),
@@ -1610,7 +1613,9 @@ fn settle_provider(
 ) -> crate::hybrid::HybridSettlement {
     let claim = claim(unit, "Below");
     let model = &unit.hybrid_models()[claim.model.get()];
-    let read = read_certificate(model, Expect::Witness(&trace), certificate).expect("readable");
+    let read = read_certificate(model, Expect::Witness(&trace), certificate)
+        .expect("certificate reading fits test limits")
+        .expect("readable witness");
     let (replay, check) = super::super::check::test_bounds(count);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
@@ -1646,7 +1651,7 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
     let accepted = settle_provider(
         &unit,
         HybridCounterexampleKind::Formula,
-        trace.clone(),
+        one_state(&unit, "Below", 0, &[("v", "1")]),
         &witness(vec![grow_dwell(9)]),
         u64::MAX,
     );
@@ -1665,7 +1670,7 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
     let cut = settle_provider(
         &unit,
         HybridCounterexampleKind::Formula,
-        trace.clone(),
+        one_state(&unit, "Below", 0, &[("v", "1")]),
         &witness(vec![grow_dwell(8)]),
         u64::MAX,
     );
@@ -1700,7 +1705,7 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
     let disagreeing = settle_provider(
         &unit,
         claimed,
-        trace.clone(),
+        one_state(&unit, "Below", 0, &[("v", "1")]),
         &witness(vec![grow_dwell(9)]),
         u64::MAX,
     );
@@ -1742,6 +1747,7 @@ fn provider_witness_retention_denial_is_not_relabelled_as_work_exhaustion() {
         Expect::Witness(&trace),
         &witness(vec![grow_dwell(8)]),
     )
+    .expect("certificate reading fits test limits")
     .expect("readable witness");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {

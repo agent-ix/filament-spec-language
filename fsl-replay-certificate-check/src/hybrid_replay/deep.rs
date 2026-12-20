@@ -60,14 +60,13 @@ pub(super) fn not_chain(depth: usize) -> super::exact::Formula {
 pub(super) fn unary_chain(depth: usize, past: bool) -> super::exact::Formula {
     use super::exact::Formula;
     use super::signal::Window;
-    let one = q(1);
     let mut formula = Formula::Atom(0);
     for _ in 0..depth {
         formula = Formula::Unary {
             window: Window {
                 lower: q(0),
                 lower_open: false,
-                upper: Some(one.clone()),
+                upper: Some(q(1)),
                 upper_open: false,
             },
             past,

@@ -136,31 +136,45 @@ pub fn digital_probability_product_key_with_delay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use crate::{
         digital_probability_product_key, DigitalClockKey, DigitalTail, ProbabilityDocumentError,
     };
-    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use filament_exact::{Cancel, CancelCause};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
     use serde_json::json;
 
     fn input(scale: u64) -> DigitalProductKeyInput {
-        let declaring = NodeKey::new(
-            "fixture",
+        let fixture = FixtureContext::new();
+        let declaring = NodeKey::construct(
+            "fixture".to_owned(),
             ["model", "object_type", "Cell"]
                 .into_iter()
                 .map(|part| filament_exact::PathSegment::Text(part.to_owned()))
                 .collect(),
             0,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
-        let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring).unwrap();
+        let declaring = fsl_foundation::node_wire::node_key_to_json(
+            &declaring,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap();
         DigitalProductKeyInput {
             binding: None,
             discrete: json!({"type":"simulation-state","semantic":null,"control":null,"queues":null,"roles":null,"observations":null,"bounds":null,"memory":null}),
             unit: json!([
                 "declared",
-                fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(2)).unwrap()
+                fsl_foundation::node_wire::node_key_to_json(
+                    &crate::fixture_node(2),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .unwrap()
             ]),
             scale,
             clocks: vec![
@@ -227,8 +241,8 @@ mod tests {
             digital_probability_product_key_with_delay(
                 input(scale),
                 &crate::fixture_node(2),
-                &Rational::new(Integer::from(3_u64), Integer::from(scale)).unwrap(),
-                &Rational::new(Integer::from(5_u64), Integer::from(scale)).unwrap(),
+                &fixture_rational(3, scale),
+                &fixture_rational(5, scale),
                 IdentityLimits::default(),
                 ctx,
             )
@@ -326,8 +340,8 @@ mod tests {
                 digital_probability_product_key_with_delay(
                     value,
                     &crate::fixture_node(2),
-                    &Rational::new(Integer::from(3_u64), Integer::from(1_u64)).unwrap(),
-                    &Rational::new(Integer::from(5_u64), Integer::from(1_u64)).unwrap(),
+                    &fixture_rational(3, 1),
+                    &fixture_rational(5, 1),
                     IdentityLimits::default(),
                     ctx,
                 )
@@ -341,8 +355,17 @@ mod tests {
     fn native_delay_long_decimals_obey_original_scalar_and_identity_limits() {
         let cancel = Cancel::new();
         let digits = "9".repeat(800);
-        let numerator: Integer = digits.parse().unwrap();
-        let amount = Rational::new(numerator.clone(), Integer::from(1_u64)).unwrap();
+        let fixture = FixtureContext::new();
+        let numerator = Integer::parse_canonical(&digits, fixture.bounds(), fixture.storage())
+            .expect("the large fixture integer fits its route");
+        let denominator = fixture_integer_value(1);
+        let amount = Rational::from_parts(
+            &numerator,
+            &denominator,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the large fixture rational fits its route");
         let key = funded(u64::MAX, &cancel, |ctx| {
             digital_probability_product_key_with_delay(
                 input(1),

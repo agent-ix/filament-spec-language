@@ -275,20 +275,19 @@ pub(super) fn joint_draws(
 mod tests {
     use super::*;
     use crate::probability_certificate::document::tests::limits;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use ix_trace_rs::trace;
 
     fn equal_weights(width: usize) -> Vec<ScheduledIdentity> {
         (0..width)
-            .map(|index| {
-                ScheduledIdentity {
-                    operation: format!("op{index}"),
-                    receiver: filament_exact::ObjectReference::new(
-                        crate::fixture_universe(1),
-                        crate::fixture_effective(2),
-                        filament_exact::ObjectId::new("n").expect("a key"),
-                    ),
-                    arguments: Vec::new(),
-                }
+            .map(|index| ScheduledIdentity {
+                operation: format!("op{index}"),
+                receiver: fsl_replay_base::test_support::fixture_object_reference(
+                    crate::fixture_universe(1),
+                    crate::fixture_effective(2),
+                    "n",
+                ),
+                arguments: Vec::new(),
             })
             .collect()
     }
@@ -303,6 +302,7 @@ mod tests {
             let cancel = Cancel::new();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
+            let one = own_check.integer(1).expect("one");
             let meter = &own_check;
             let tied: Vec<_> = tied
                 .iter()
@@ -319,11 +319,12 @@ mod tests {
             let mut out = Vec::new();
             orders(
                 &tied,
-                &meter.integer(1)?,
+                &one,
                 &mut Vec::new(),
                 &mut out,
                 limits.edges,
                 Some(&mut work),
+                meter,
                 |i| i,
             )
             .expect("both orderings fit");
@@ -332,8 +333,10 @@ mod tests {
             // Each identity independently sets its own flag to either value.
             let half = &out[0].1;
             let mut branches = Vec::new();
-            push_branch(&mut branches, Some(&mut work), || Ok((meter.integer(1)?, [false; 2])))
-                .expect("start fits");
+            push_branch(&mut branches, Some(&mut work), || {
+                Ok((meter.integer(1)?, [false; 2]))
+            })
+            .expect("start fits");
             let mut built = 0;
             for &index in &out[0].0 {
                 let mut next = Vec::new();
@@ -343,7 +346,7 @@ mod tests {
                             built += 1;
                             let mut post = flags;
                             post[index] = value;
-                            Ok((probability.mul(half), post))
+                            Ok((meter.mul(&probability, half)?, post))
                         });
                         if let Err(error) = result {
                             return (Some(error), storage, built, next.len());
@@ -380,6 +383,7 @@ mod tests {
             let cancel = Cancel::new();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
+            let one = own_check.integer(1).expect("one");
             let meter = &own_check;
             let tied: Vec<_> = tied
                 .iter()
@@ -390,7 +394,7 @@ mod tests {
             let mut out = Vec::new();
             let stop = orders(
                 &tied,
-                &meter.integer(1)?,
+                &one,
                 &mut Vec::new(),
                 &mut out,
                 limits.edges,
@@ -400,6 +404,7 @@ mod tests {
                     limits,
                     cancel: &cancel,
                 }),
+                meter,
                 |i| i,
             )
             .expect_err("cannot retain all orders");

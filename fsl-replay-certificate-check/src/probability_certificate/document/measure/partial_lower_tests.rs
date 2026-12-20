@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use fsl_replay_base::test_support::prelude::*;
 
 fn limits() -> ProbabilityDocumentLimits {
     ProbabilityDocumentLimits {
@@ -17,7 +18,7 @@ fn unnamed_shifted_successor_uses_negative_level() {
     let root = ProbabilityProductKey::from_canonical_bytes(vec![1]);
     let retained = ProbabilityProductKey::from_canonical_bytes(vec![2]);
     let omitted = ProbabilityProductKey::from_canonical_bytes(vec![3]);
-    let half = Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
+    let half = crate::exec_fixture::fixture_rational(1, 2);
     let mut states = BTreeMap::new();
     states.insert(
         root.clone(),
@@ -28,7 +29,7 @@ fn unnamed_shifted_successor_uses_negative_level() {
             choices: vec![vec![
                 ProbabilityEdge {
                     target: retained.clone(),
-                    probability: half.clone(),
+                    probability: half.fixture_copy(),
                 },
                 ProbabilityEdge {
                     target: omitted.clone(),
@@ -68,12 +69,11 @@ fn unnamed_shifted_successor_uses_negative_level() {
     };
     let mut document = MeasureProbabilityDocument {
         identity: ObligationIdentity::new(
-            filament_exact::NodeKey::new(
+            fsl_replay_base::test_support::fixture_key(
                 "partial",
                 vec![filament_exact::PathSegment::Text("lower".into())],
                 0,
-            )
-            .unwrap(),
+            ),
             None,
             0,
         ),
@@ -83,11 +83,11 @@ fn unnamed_shifted_successor_uses_negative_level() {
         values: vec![
             ExactProbabilityValue {
                 state: root.clone(),
-                value: Rational::new(Integer::from(-1_i64), Integer::from(5_i64)).unwrap(),
+                value: crate::exec_fixture::fixture_rational(-1, 5),
             },
             ExactProbabilityValue {
                 state: retained.clone(),
-                value: Rational::from_integer(Integer::zero()),
+                value: crate::exec_fixture::fixture_rational(0, 1),
             },
         ],
         ranking: vec![(root.clone(), 1), (retained.clone(), 0)],
@@ -97,14 +97,15 @@ fn unnamed_shifted_successor_uses_negative_level() {
             reward: None,
             comparison: Some(MeasureComparison::Lt),
             threshold: None,
-            level: Some(Rational::new(Integer::from(2_i64), Integer::from(5_i64)).unwrap()),
+            level: Some(crate::exec_fixture::fixture_rational(2, 5)),
             optimization: ProbabilityObjective::Minimum,
             fairness: Vec::new(),
             timed: None,
         },
         conditional: None,
     };
-    let floor = document.objective.level.as_ref().unwrap().neg();
+    let floor =
+        fsl_replay_base::test_support::fixture_neg(document.objective.level.as_ref().unwrap());
     let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
     let own_check = ProbabilityCheck::start(&own_bounds);
     let meter = &own_check;
@@ -118,7 +119,7 @@ fn unnamed_shifted_successor_uses_negative_level() {
     )
     .unwrap();
     assert!(matches!(result, Ok(values) if values.get(&root) == Some(&document.values[0].value)));
-    document.values[0].value = Rational::from_integer(Integer::zero());
+    document.values[0].value = crate::exec_fixture::fixture_rational(0, 1);
     let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
     let own_check = ProbabilityCheck::start(&own_bounds);
     let meter = &own_check;
@@ -139,7 +140,7 @@ fn unnamed_shifted_successor_uses_negative_level() {
     // `-1/5` is no longer below the sum.
     document.values.truncate(1);
     document.ranking.truncate(1);
-    document.values[0].value = Rational::new(Integer::from(-1_i64), Integer::from(5_i64)).unwrap();
+    document.values[0].value = crate::exec_fixture::fixture_rational(-1, 5);
     let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
     let own_check = ProbabilityCheck::start(&own_bounds);
     let meter = &own_check;

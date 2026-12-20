@@ -95,7 +95,11 @@ impl Race<'_, '_, '_> {
             }
             (Watch::Source | Watch::Until(_) | Watch::Activation { .. }, _) => {}
             _ => {
-                values.push(rational_units(state.elapsed, self.run.scale, self.run.meter)?);
+                values.push(rational_units(
+                    state.elapsed,
+                    self.run.scale,
+                    self.run.meter,
+                )?);
                 caps.push(self.run.deadline / self.subdivisions + 1);
             }
         }
@@ -148,7 +152,11 @@ impl Race<'_, '_, '_> {
                 .collect::<Result<Vec<_>, _>>()?,
         };
         let mut state = RegionState {
-            timed: TimedState::new(start.timed.discrete().clone(), ClockValuation::new(clocks, self.run.meter.bounds(), self.run.meter.storage()).map_err(|stop| self.run.meter.stop_error(stop))?),
+            timed: TimedState::new(
+                start.timed.discrete().clone(),
+                ClockValuation::new(clocks, self.run.meter.bounds(), self.run.meter.storage())
+                    .map_err(|stop| self.run.meter.stop_error(stop))?,
+            ),
             elapsed: start.elapsed,
             phase: start.phase.clone(),
             tail: start.tail,
@@ -369,8 +377,8 @@ impl Race<'_, '_, '_> {
                     .try_reserve_exact(support.len())
                     .map_err(|_| ProbabilityDocumentError::Malformed)?;
                 for (delay, weight) in support {
-                    let ticks =
-                        time_units(delay, self.base).ok_or(ProbabilityDocumentError::Unsupported)?;
+                    let ticks = time_units(delay, self.base)
+                        .ok_or(ProbabilityDocumentError::Unsupported)?;
                     largest = largest.max(ticks);
                     ticked.push((ticks, weight));
                 }
@@ -609,7 +617,10 @@ impl Race<'_, '_, '_> {
                     .try_reserve_exact(drawn.len())
                     .map_err(|_| ProbabilityDocumentError::Malformed)?;
                 for (identity, delay) in &drawn {
-                    given_row.push((super::super::refutation::copy_scheduled(identity, meter)?, *delay));
+                    given_row.push((
+                        super::super::refutation::copy_scheduled(identity, meter)?,
+                        *delay,
+                    ));
                 }
                 let mut free_row = Vec::new();
                 free_row
@@ -1623,24 +1634,25 @@ impl std::ops::Deref for SelectedGraph<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn native_vector<T>(
-        admission: &mut crate::ProbabilityKeyAdmission<'_>,
+        admission: &mut crate::ProbabilityKeyAdmission<'_, '_>,
         capacity: usize,
     ) -> Result<Vec<T>, ProbabilityDocumentError> {
-        let cancel = admission.cancel();
+        let (bounds, storage) = admission.bounds();
         let result = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            admission,
-            cancel,
+            bounds,
+            storage,
         )
         .vector(capacity);
         result.map_err(|error| admission.refusal(error))
     }
 
     fn native_work(
-        admission: &mut crate::ProbabilityKeyAdmission<'_>,
+        admission: &mut crate::ProbabilityKeyAdmission<'_, '_>,
         amount: usize,
     ) -> Result<(), ProbabilityDocumentError> {
         let amount =
@@ -1654,7 +1666,7 @@ mod tests {
         limit: usize,
         cancel: &Cancel,
         out: &mut Vec<Vec<ClassDelta>>,
-        admission: &mut crate::ProbabilityKeyAdmission<'_>,
+        admission: &mut crate::ProbabilityKeyAdmission<'_, '_>,
     ) -> Result<(), ProbabilityDocumentError> {
         enumerate_classes_with_buffers(
             instants,
@@ -2097,15 +2109,17 @@ mod tests {
         let root = key("root");
         let win = key("win");
         let lose = key("lose");
-        let part =
-            |n: i64, d: i64| Rational::new(n.into(), d.into()).expect("a positive denominator");
+        let part = |n: i64, d: i64| fixture_rational(n, d);
+        let fixture = FixtureContext::new();
         let action = |given: u64, steps: u32| {
             let a = r#"[{"op":"A"},{"o":"1"},[]]"#;
             let b = r#"[{"op":"B"},{"o":"1"},[]]"#;
             let text = format!(
                 r#"["free-delays",[[[[{a},"{given}"]],[[{b},{{"rank":"0","steps":"{steps}"}}]]]]]"#
             );
-            ProductAction::parse(text.as_bytes()).expect("one class row")
+            ProductAction::parse(text.as_bytes(), fixture.bounds(), fixture.storage())
+                .expect("the action fits the bounded route")
+                .expect("one class row")
         };
         let edge = |to: &ProbabilityProductKey, n, d| ProbabilityEdge {
             target: to.clone(),
@@ -2171,9 +2185,9 @@ mod tests {
             let meter = &own_check;
             let certificate = ExactProbabilityCertificate {
                 values: BTreeMap::from([
-                    (root.clone(), value.clone()),
-                    (win.clone(), meter.integer(1)?),
-                    (lose.clone(), meter.integer(0)?),
+                    (root.clone(), value.fixture_copy()),
+                    (win.clone(), fixture_rational(1, 1)),
+                    (lose.clone(), fixture_rational(0, 1)),
                 ])
                 .into_iter()
                 .map(|(state, value)| ExactProbabilityValue { state, value })
@@ -2183,7 +2197,7 @@ mod tests {
                 &graph,
                 &certificate,
                 objective,
-                &Bound::AtMost(meter.integer(1)?),
+                &Bound::AtMost(fixture_rational(1, 1)),
                 super::super::super::super::ValueRelation::Exact,
                 limits,
                 &cancel,

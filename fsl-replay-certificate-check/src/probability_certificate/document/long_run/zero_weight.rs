@@ -320,13 +320,7 @@ pub(super) fn read_pair(
     cx: &mut Context<'_, '_>,
 ) -> Result<LongRunClassPair, ProbabilityDocumentError> {
     let value = ratio(pair.value, cx.limits.scalar_bits, cx.meter, cx.cancel)?;
-    let gain = ratio_checked(
-        pair.gain,
-        cx.limits.scalar_bits,
-        cx.meter,
-        cx.cancel,
-        false,
-    )?;
+    let gain = ratio_checked(pair.gain, cx.limits.scalar_bits, cx.meter, cx.cancel, false)?;
     let bias = read_rows(pair.bias, false, cx)?;
     let mut policy: Vec<LongRunPolicyRow> = Vec::new();
     for row in pair

@@ -2328,11 +2328,14 @@ mod identity_halt_tests {
     #[trace("FR-255-AC-1", "FR-259-AC-7")]
     fn a_witness_encoding_halt_reaches_the_typed_replay_projection() {
         let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let Err(ReplayRefusal::ModelTrace(refusal)) = witness_halt_result(
             Some(HyperProductHalt::Encoding(EncodingRefusal::Limit(
                 limit.clone(),
             ))),
             1,
+            &ctx,
         ) else {
             panic!("the witness halt must refuse with the typed identity limit");
         };

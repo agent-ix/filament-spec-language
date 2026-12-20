@@ -437,7 +437,7 @@ mod randomized_entry_tests {
     use super::*;
 
     fn q(n: i64, d: i64) -> Rational {
-        Rational::new(n.into(), d.into()).expect("positive denominator")
+        fsl_replay_base::test_support::fixture_rational(n, d)
     }
 
     const BITS: u64 = 64;
@@ -549,11 +549,7 @@ mod randomized_entry_tests {
 
     #[test]
     fn randomized_entry_refuses_an_over_limit_weight_by_the_bit_limit() {
-        let huge = Rational::new(
-            filament_exact::Integer::from(1_i64),
-            filament_exact::Integer::from(10_i128.pow(30)),
-        )
-        .expect("positive denominator");
+        let huge = fsl_replay_base::test_support::fixture_rational(1_i128, 10_i128.pow(30));
         let distribution = vec![
             (ProductAction::TerminalStutter, huge),
             (ProductAction::UnitDelay, q(1, 2)),

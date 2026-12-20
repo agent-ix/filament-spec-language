@@ -7,8 +7,8 @@ use std::cell::{Cell, RefCell};
 
 use super::funding::{self, Checked, Funding};
 
-use filament_checked::model::task::{SchedulingPolicy, Wcet};
 use crate::certificate::exact_ops::{self, Route};
+use filament_checked::model::task::{SchedulingPolicy, Wcet};
 use filament_exact::{Integer, Rational, StorageBox};
 use fsl_eval::simulation::model::{
     AutomatonClock, AutomatonDiagonal, CertificationRefusal, ClockRole, TaskAutomatonRefusal,
@@ -87,7 +87,6 @@ pub(in super::super) fn source_maxima(
     funding::spend(funding, 1)?;
     Ok(maxima)
 }
-
 
 impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
     /// Assemble the task layout from checked declarations and independently
@@ -202,8 +201,10 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                 Wcet::Single(work) => work,
                 Wcet::Dual { hi, .. } => hi,
             };
-            let service_ceiling =
-                exact_ops::boxed_copy(exact_ops::larger(maximum_work, task.deadline(), funding.route())?, funding.route())?;
+            let service_ceiling = exact_ops::boxed_copy(
+                exact_ops::larger(maximum_work, task.deadline(), funding.route())?,
+                funding.route(),
+            )?;
             let deadline_ceiling = exact_ops::boxed_copy(task.deadline(), funding.route())?;
             for slot in 0..bound.max_jobs {
                 funding::spend(funding, 1)?;
@@ -227,7 +228,11 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                 )?;
                 for (kind, suffix, ceiling) in [
                     (TaskProductClockKind::Service, "service", &service_ceiling),
-                    (TaskProductClockKind::Deadline, "deadline", &deadline_ceiling),
+                    (
+                        TaskProductClockKind::Deadline,
+                        "deadline",
+                        &deadline_ceiling,
+                    ),
                 ] {
                     funding::spend(
                         funding,
@@ -285,7 +290,8 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
     /// The shared exact `-value`.
     pub(super) fn boxed_negated(&self, value: &Rational) -> Checked<StorageBox<Rational>> {
         let route = self.funding.route();
-        let negated = exact_ops::rational(filament_exact::RationalArithmetic::Negate(value), route)?;
+        let negated =
+            exact_ops::rational(filament_exact::RationalArithmetic::Negate(value), route)?;
         Ok(exact_ops::boxed(negated, route)?)
     }
 
@@ -296,8 +302,10 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
         right: &Rational,
     ) -> Checked<StorageBox<Rational>> {
         let route = self.funding.route();
-        let difference =
-            exact_ops::rational(filament_exact::RationalArithmetic::Subtract(left, right), route)?;
+        let difference = exact_ops::rational(
+            filament_exact::RationalArithmetic::Subtract(left, right),
+            route,
+        )?;
         Ok(exact_ops::boxed(difference, route)?)
     }
 

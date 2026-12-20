@@ -246,6 +246,7 @@ pub(super) fn wire_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-15")]
@@ -368,20 +369,23 @@ mod tests {
             reset_roots: Some(1),
             reset_fair: true,
         };
-        let half = filament_exact::Rational::new(1_u64.into(), 2_u64.into()).unwrap();
+        let half = fsl_replay_base::test_support::fixture_rational(1, 2);
         for choice in [
             LongRunPolicyChoice::Randomized(vec![
-                (ProductAction::IdleDelay, half.clone()),
-                (ProductAction::IdleObserve, half.clone()),
+                (ProductAction::IdleDelay, half.fixture_copy()),
+                (ProductAction::IdleObserve, half.fixture_copy()),
             ]),
             LongRunPolicyChoice::Randomized(vec![
-                (ProductAction::Reset, half.clone()),
-                (ProductAction::IdleDelay, half),
+                (ProductAction::Reset, half.fixture_copy()),
+                (ProductAction::IdleDelay, half.fixture_copy()),
             ]),
         ] {
             let rows = vec![LongRunPolicyRow {
                 state: ProbabilityProductKey::from_canonical_bytes(b"[]".to_vec()),
-                choice: choice.clone(),
+                choice: crate::probability_certificate::document::long_run::copy_choice(
+                    &choice, meter,
+                )
+                .unwrap(),
             }];
             let wire = wire_policy(&rows, &mut cx).unwrap();
             assert_eq!(
@@ -418,12 +422,12 @@ mod tests {
             reset_roots: Some(1),
             reset_fair: true,
         };
-        let half = filament_exact::Rational::new(1_u64.into(), 2_u64.into()).unwrap();
+        let half = fsl_replay_base::test_support::fixture_rational(1, 2);
         for choice in [
             LongRunPolicyChoice::Deterministic(ProductAction::Reset),
             LongRunPolicyChoice::Randomized(vec![
-                (ProductAction::Reset, half.clone()),
-                (ProductAction::IdleObserve, half.clone()),
+                (ProductAction::Reset, half.fixture_copy()),
+                (ProductAction::IdleObserve, half.fixture_copy()),
             ]),
         ] {
             let rows = [LongRunPolicyRow {

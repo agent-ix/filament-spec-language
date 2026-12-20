@@ -196,11 +196,13 @@ mod tests {
             .iter()
             .find(|row| row.name() == "UndefinedH")
             .unwrap();
-        let system = world.concrete_system();
-        let states = system.initial_states().unwrap();
+        let root = crate::exec_fixture::Root::new();
+        let mut ctx = root.ctx();
+        let system = world.concrete_system(&mut ctx);
+        let states = system.initial_states(&ctx).unwrap();
         let state = states.first().unwrap();
         let reading = system
-            .constraint_value_at(state, clause.identity())
+            .constraint_value_at(state, clause.identity(), &mut ctx)
             .unwrap();
         assert!(
             matches!(
@@ -235,8 +237,8 @@ mod tests {
             ExpansionStop {
                 cause,
                 limit: None,
-                stopped: None,
                 allocation_requested: None,
+                kernel: None,
             },
             &ctx,
         );
@@ -256,8 +258,8 @@ mod tests {
             ExpansionStop {
                 cause: CatalogCode::new("resource_exhausted", "max-candidates"),
                 limit: Some(ExpansionLimit::MaxCandidates),
-                stopped: None,
                 allocation_requested: None,
+                kernel: None,
             },
             &ctx,
         )

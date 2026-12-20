@@ -211,13 +211,14 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
         );
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
+        let timed =
+            TimedSystem::for_subject(&system, original.subject(), &own_check.ctx()).unwrap();
         let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
@@ -273,7 +274,6 @@ mod tests {
                 .iter()
                 .find(|claim| claim.name() == "Upper")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
             let cancel = filament_exact::Cancel::new();
             let limits =
                 crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
@@ -281,6 +281,8 @@ mod tests {
                 );
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
+            let timed =
+                TimedSystem::for_subject(&system, original.subject(), &own_check.ctx()).unwrap();
             let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {

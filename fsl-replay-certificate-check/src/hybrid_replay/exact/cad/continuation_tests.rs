@@ -212,6 +212,18 @@ fn root_prefix(depth: usize) -> Vec<Coordinate> {
         .collect()
 }
 
+fn test_prefix(depth: usize, rational_stride: usize) -> Vec<Coordinate> {
+    let mut prefix = root_prefix(depth);
+    if rational_stride != 0 {
+        for (index, coordinate) in prefix.iter_mut().enumerate() {
+            if index % rational_stride == 0 {
+                *coordinate = Coordinate::Rational(n(1));
+            }
+        }
+    }
+    prefix
+}
+
 /// Every root is the unique positive zero of x_i^2-2 in (1,2);
 /// the defining polynomials are independent of every earlier sample.
 fn zero_query(depth: usize) -> Polynomial {
@@ -248,7 +260,7 @@ fn actual(
             .negated_remainder(p, &Polynomial::variable(depth), depth)
             .map(Answer::Polynomial),
         Operation::TarskiFinite => kernel
-            .tarski(p, q, depth, &Bound::At(n(1)), &Bound::At(n(2)))
+            .tarski(p, q, depth, &Bound::At(&n(1)), &Bound::At(&n(2)))
             .map(Answer::Query),
         Operation::TarskiInfinite => kernel
             .tarski(p, q, depth, &Bound::Below, &Bound::Above)
@@ -266,15 +278,19 @@ fn prior(
     match operation {
         Operation::Sign => kernel.sign_over(q, depth).map(Answer::Sign),
         Operation::Trim => kernel.trimmed(q, depth).map(Answer::Polynomial),
-        Operation::AtLow => kernel.sign_at(q, depth, &Bound::At(n(1))).map(Answer::Sign),
-        Operation::AtHigh => kernel.sign_at(q, depth, &Bound::At(n(2))).map(Answer::Sign),
+        Operation::AtLow => kernel
+            .sign_at(q, depth, &Bound::At(&n(1)))
+            .map(Answer::Sign),
+        Operation::AtHigh => kernel
+            .sign_at(q, depth, &Bound::At(&n(2)))
+            .map(Answer::Sign),
         Operation::Below => kernel.sign_at(q, depth, &Bound::Below).map(Answer::Sign),
         Operation::Above => kernel.sign_at(q, depth, &Bound::Above).map(Answer::Sign),
         Operation::Remainder => kernel
             .negated_remainder(p, &Polynomial::variable(depth), depth)
             .map(Answer::Polynomial),
         Operation::TarskiFinite => kernel
-            .tarski(p, q, depth, &Bound::At(n(1)), &Bound::At(n(2)))
+            .tarski(p, q, depth, &Bound::At(&n(1)), &Bound::At(&n(2)))
             .map(Answer::Query),
         Operation::TarskiInfinite => kernel
             .tarski(p, q, depth, &Bound::Below, &Bound::Above)
@@ -282,7 +298,13 @@ fn prior(
     }
 }
 
-fn compare(operation: Operation, prefix: &[Coordinate], p: &Polynomial, q: &Polynomial) {
+fn compare(
+    operation: Operation,
+    prefix: &[Coordinate],
+    rational_stride: usize,
+    p: &Polynomial,
+    q: &Polynomial,
+) {
     let time = ExactReal::Rational(n(0));
     let bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
     let old_meter = HybridCheck::replay(&bounds);
@@ -306,7 +328,7 @@ fn compare(operation: Operation, prefix: &[Coordinate], p: &Polynomial, q: &Poly
         operation,
         &mut Kernel {
             time: &time,
-            prefix: prefix.to_vec(),
+            prefix: test_prefix(prefix.len(), rational_stride),
             meter: &new_meter,
         },
         p,
@@ -335,14 +357,7 @@ fn cad_continuations_preserve_prior_sign_and_prs_results() {
     ];
     for depth in 1..=3 {
         for rational_stride in [0, 1, 2] {
-            let mut prefix = root_prefix(depth);
-            if rational_stride != 0 {
-                for (index, coordinate) in prefix.iter_mut().enumerate() {
-                    if index % rational_stride == 0 {
-                        *coordinate = Coordinate::Rational(n(1));
-                    }
-                }
-            }
+            let prefix = test_prefix(depth, rational_stride);
             let base = root_polynomial(depth);
             let time = ExactReal::Rational(n(0));
             let fixture_meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
@@ -350,10 +365,10 @@ fn cad_continuations_preserve_prior_sign_and_prs_results() {
             assert_eq!(
                 Kernel {
                     time: &time,
-                    prefix: prefix.clone(),
+                    prefix: test_prefix(depth, rational_stride),
                     meter: &mut fixture_meter,
                 }
-                .count(&base, depth, &Bound::At(n(1)), &Bound::At(n(2))),
+                .count(&base, depth, &Bound::At(&n(1)), &Bound::At(&n(2))),
                 Ok(1),
                 "the fixture interval isolates exactly one defining root"
             );
@@ -363,12 +378,12 @@ fn cad_continuations_preserve_prior_sign_and_prs_results() {
                 c(-1),
                 zero_query(depth),
                 positive_query(depth),
-                base.clone(),
+                root_polynomial(depth),
             ];
             for p in [&base, &negative] {
                 for q in &queries {
                     for operation in operations {
-                        compare(operation, &prefix, p, q);
+                        compare(operation, &prefix, rational_stride, p, q);
                     }
                 }
             }

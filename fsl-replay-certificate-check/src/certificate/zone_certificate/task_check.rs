@@ -39,16 +39,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use crate::certificate::exact_ops::{self, LentRoute, Settle};
 use filament_checked::model::task::CheckedScheduleClaim;
 use filament_exact::{Integer, IntegerArithmetic, Rational, StorageLease};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
-    ClockAtom, ClockRole, EdgeKind, LocationInfo, ModelKeyError, Successors,
-    TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate, TimedSystem,
+    ClockAtom, ClockRole, EdgeKind, LocationInfo, ModelKeyError, Successors, TaskAutomatonRefusal,
+    TaskEdge, TaskLocation, TaskTemplate, TimedSystem,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_eval::context::EvalContext;
-use crate::certificate::exact_ops::{self, LentRoute, Settle};
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
@@ -206,7 +206,6 @@ impl Funding for Work<'_> {
     }
 }
 
-
 #[implements("FR-249-AC-1")]
 fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
     match error {
@@ -234,9 +233,9 @@ fn semantic_halt<O>(stop: SemanticStop, work: &Work<'_>) -> Halt<O> {
         SemanticStop::Work => work.stop(),
         SemanticStop::Kernel(stop) => Halt::Kernel(stop),
         SemanticStop::SourceKey(error) => source_halt(error, work),
-        SemanticStop::Allocation => Halt::Verdict(
-            ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted),
-        ),
+        SemanticStop::Allocation => Halt::Verdict(ZoneCertificateVerdict::Stopped(
+            IncompleteCause::ResourceExhausted,
+        )),
         SemanticStop::Plan(refusal) => {
             Halt::Refusal(ZoneCertificateRefusal::TaskProductPlan(Box::new(refusal)))
         }
@@ -473,7 +472,8 @@ fn region_parameters(
     let mut ceilings = Vec::new();
     for clock in automaton.clocks() {
         automaton.spend(clock.name.len().saturating_add(1))?;
-        ceilings.push(scaled(&clock.ceiling, scale, automaton.route())?.ok_or(QuotientStop::Scale)?);
+        ceilings
+            .push(scaled(&clock.ceiling, scale, automaton.route())?.ok_or(QuotientStop::Scale)?);
     }
     let mut diagonals = Vec::new();
     for diagonal in automaton.diagonals()? {
@@ -481,7 +481,8 @@ fn region_parameters(
         diagonals.push(DiagonalPredicate {
             left: diagonal.left,
             right: diagonal.right,
-            value: scaled(&diagonal.constant, scale, automaton.route())?.ok_or(QuotientStop::Scale)?,
+            value: scaled(&diagonal.constant, scale, automaton.route())?
+                .ok_or(QuotientStop::Scale)?,
             // `x - y > c` is the negation of `x - y <= c`, and `>=` of `<`.
             strict: !diagonal.strict,
         });
@@ -525,8 +526,13 @@ impl Explorer<'_, '_, '_, '_> {
         if zone.is_empty() {
             return Ok(Vec::new());
         }
-        zone.region_normalize_stepped(&self.ceilings, &self.diagonals, &mut || self.work.visit(), self.work.exec)?
-            .ok_or(QuotientStop::Work)
+        zone.region_normalize_stepped(
+            &self.ceilings,
+            &self.diagonals,
+            &mut || self.work.visit(),
+            self.work.exec,
+        )?
+        .ok_or(QuotientStop::Work)
     }
 
     #[implements("FR-249-AC-3")]
@@ -936,7 +942,8 @@ fn expected_clock_metadata(
         if matches!(clock.role, ClockRole::Task(_)) {
             ceilings.push(TaskClockCeiling {
                 clock: clock.name.clone(),
-                maximum: scaled(&clock.ceiling, scale, automaton.route())?.ok_or(QuotientStop::Scale)?,
+                maximum: scaled(&clock.ceiling, scale, automaton.route())?
+                    .ok_or(QuotientStop::Scale)?,
             });
         }
     }
@@ -952,7 +959,8 @@ fn expected_clock_metadata(
                 TaskDiagonalOperator::GreaterOrEqual
             },
             right: name(diagonal.right),
-            constant: scaled(&diagonal.constant, scale, automaton.route())?.ok_or(QuotientStop::Scale)?,
+            constant: scaled(&diagonal.constant, scale, automaton.route())?
+                .ok_or(QuotientStop::Scale)?,
         });
     }
     Ok((ceilings, diagonals))
@@ -1245,7 +1253,9 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
             &self.ceilings,
             &self.diagonals,
             TargetShape::Arbitrary,
-            &mut || self.work.visit(), self.work.exec)?;
+            &mut || self.work.visit(),
+            self.work.exec,
+        )?;
         match coverage {
             Coverage::Covered => {
                 self.shapes[node] = Some(TargetShape::UnionOfRegions);
@@ -1265,7 +1275,9 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
             &self.ceilings,
             &self.diagonals,
             shape,
-            &mut || self.work.visit(), self.work.exec)?;
+            &mut || self.work.visit(),
+            self.work.exec,
+        )?;
         match coverage {
             Coverage::Covered => Ok(true),
             Coverage::NotCovered => Ok(false),
@@ -1877,19 +1889,22 @@ mod tests {
     use super::*;
     use crate::exec_fixture::Root;
     use fsl_foundation::stop_record::StopCause;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     #[trace("FR-249-AC-1")]
     #[test]
     fn a_storage_stop_ends_the_task_check_as_stopped_and_never_as_a_verdict() {
         let root = Root::new().with_retained_bytes(64);
-        let exec = root.exec();
-        let work = Work::new(1_000, &exec);
+        let mut context = root.ctx();
+        let lent = LentRoute::new(&mut context);
+        let work = Work::new(1_000, &lent);
         let mut values = Vec::<u64>::new();
         let refused = semantic::funding::reserve(&work, &mut values, 100);
         assert!(matches!(refused, Err(SemanticStop::Work)), "{refused:?}");
-        let Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop: record })) =
-            semantic_halt::<()>(SemanticStop::Work, &work)
+        let Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+            stop: record,
+        })) = semantic_halt::<()>(SemanticStop::Work, &work)
         else {
             panic!("a storage stop is a stop, not a rejection or an acceptance");
         };
@@ -1903,17 +1918,19 @@ mod tests {
         let root = crate::exec_fixture::Root::new();
         let ctx = root.ctx();
         for (left, right) in [(0, 0), (0, 1), (1, 0)] {
-            let bound = Integer::from(2_i64);
+            let bound = fixture_integer_value(2);
             let atom = ClockAtom {
                 left,
                 right,
                 strict: false,
-                bound: Rational::from_integer(bound.clone()),
+                bound: fsl_replay_base::test_support::fixture_boxed_rational(2, 1),
             };
             let mut actual = Zone::universe(3, &ctx).expect("fixture zone fits its context");
             assert!(!task_atom_is_diagonal(&atom));
             let mut expected = actual.copy(&ctx).expect("fixture zone can be copied");
-            expected.constrain(left, right, &bound, false, &ctx).unwrap();
+            expected
+                .constrain(left, right, &bound, false, &ctx)
+                .unwrap();
             constrain_task_atom(&mut actual, &atom, &bound, &ctx)
                 .expect("reference indices use constrain, not the diagonal-only operation");
             assert_eq!(actual, expected);
@@ -1932,12 +1949,12 @@ mod tests {
         let root = crate::exec_fixture::Root::new();
         let ctx = root.ctx();
         for (left, right) in [(1, 2), (2, 1)] {
-            let bound = Integer::from(2_i64);
+            let bound = fixture_integer_value(2);
             let atom = ClockAtom {
                 left,
                 right,
                 strict: true,
-                bound: Rational::from_integer(bound.clone()),
+                bound: fsl_replay_base::test_support::fixture_boxed_rational(2, 1),
             };
             let mut actual = Zone::universe(3, &ctx).expect("fixture zone fits its context");
             assert!(task_atom_is_diagonal(&atom));
@@ -1956,12 +1973,12 @@ mod tests {
     fn task_atom_same_real_clock_keeps_the_diagonal_shape_refusal() {
         let root = crate::exec_fixture::Root::new();
         let ctx = root.ctx();
-        let bound = Integer::from(2_i64);
+        let bound = fixture_integer_value(2);
         let atom = ClockAtom {
             left: 1,
             right: 1,
             strict: false,
-            bound: Rational::from_integer(bound.clone()),
+            bound: fsl_replay_base::test_support::fixture_boxed_rational(2, 1),
         };
         let mut zone = Zone::universe(3, &ctx).expect("fixture zone fits its context");
         assert!(task_atom_is_diagonal(&atom));
@@ -1979,8 +1996,9 @@ mod tests {
     #[test]
     fn source_identity_allocation_retains_its_original_requested_bytes() {
         let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
-        let work = Work::new(8, &exec);
+        let mut context = root.ctx();
+        let lent = LentRoute::new(&mut context);
+        let work = Work::new(8, &lent);
         let stop: Halt<()> = source_halt(
             ModelKeyError::TransitionIdentity(
                 filament_semantic_value::semantic_node::IdentityRefusal::Allocation {

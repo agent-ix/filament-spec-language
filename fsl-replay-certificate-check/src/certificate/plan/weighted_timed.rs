@@ -45,19 +45,21 @@ impl Timing {
         let system = timed.system();
         let mut matched = None;
         for state in policy_timed_initial(timed, exec)?.map_err(TimedStop::Expansion)? {
-            if policy_states_equal(
-                system,
-                state.discrete(),
-                discrete,
-                exec,
-            )? {
+            if policy_states_equal(system, state.discrete(), discrete, exec)? {
                 matched = Some(state);
                 break;
             }
         }
         let initial = matched.ok_or_else(broken)?;
-        let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound)
-            .chain(policy_bounds.into_iter().map(|bound| -> &Rational { bound })), exec)?;
+        let scale = plan_clock_scale(
+            timed,
+            goals.iter().map(|(_, bound)| bound).chain(
+                policy_bounds
+                    .into_iter()
+                    .map(|bound| -> &Rational { bound }),
+            ),
+            exec,
+        )?;
         let mut owner = PlanZones {
             system,
             exec: RouteParts::of(exec),
@@ -75,7 +77,8 @@ impl Timing {
             &mut owner,
             root,
             |owner, zone, offsets, ctx| {
-                let history = NativeWeightedPlanHistory::initial(timed, &initial, offsets(owner)?, ctx)?;
+                let history =
+                    NativeWeightedPlanHistory::initial(timed, &initial, offsets(owner)?, ctx)?;
                 let mut scenario = Vec::new();
                 owner.reserve(&mut scenario, 1)?;
                 scenario.push(history);
@@ -187,11 +190,7 @@ pub(super) fn project_support(
     exec: &EvalContext<'_>,
 ) -> Result<Vec<PlanScenario>, PlanRegionFailure> {
     let mut scenarios = Vec::new();
-    grow_policy_storage(
-        &mut scenarios,
-        histories.len(),
-        exec,
-    )?;
+    grow_policy_storage(&mut scenarios, histories.len(), exec)?;
     for support in histories {
         let mut outcomes = Vec::new();
         grow_policy_storage(&mut outcomes, support.len(), exec)?;
@@ -203,12 +202,10 @@ pub(super) fn project_support(
                 .ok_or_else(broken)?;
             let last = actual.states.last().ok_or_else(broken)?;
             let state = system
-            .clone_state_with_budget(last, system.identity_limits(), exec)
-            .map_err(PolicyStateError::NativeKey)?;
-            let probability =
-                copy_policy_delay(&actual.probability, exec)?;
-            let monitors =
-                StepPolicy::copy_states(&previous.monitors, exec)?;
+                .clone_state_with_budget(last, system.identity_limits(), exec)
+                .map_err(PolicyStateError::NativeKey)?;
+            let probability = copy_policy_delay(&actual.probability, exec)?;
+            let monitors = StepPolicy::copy_states(&previous.monitors, exec)?;
             outcomes.push(PlanOutcome {
                 state,
                 probability,
@@ -232,15 +229,11 @@ pub(super) fn representative_states(
         .and_then(|scenario| scenario.first())
         .ok_or_else(broken)?;
     let mut states = Vec::new();
-    grow_policy_storage(
-        &mut states,
-        history.states.len(),
-        exec,
-    )?;
+    grow_policy_storage(&mut states, history.states.len(), exec)?;
     for state in &history.states {
         let state = system
-        .clone_state_with_budget(state, system.identity_limits(), exec)
-        .map_err(PolicyStateError::NativeKey)?;
+            .clone_state_with_budget(state, system.identity_limits(), exec)
+            .map_err(PolicyStateError::NativeKey)?;
         states.push(state);
     }
     Ok(states)

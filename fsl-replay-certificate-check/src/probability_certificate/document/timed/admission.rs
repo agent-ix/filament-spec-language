@@ -175,8 +175,12 @@ fn position_of(
     let BoundedMeasure::Elapsed { from, .. } = measure else {
         return Ok(ReadFrom::Origin);
     };
-    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?.map(|binding| binding.reference);
-    for initial in timed.initial(&meter.ctx()).map_err(|stop| expansion_stop(meter, stop))? {
+    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?
+        .map(|binding| binding.reference);
+    for initial in timed
+        .initial(&meter.ctx())
+        .map_err(|stop| expansion_stop(meter, stop))?
+    {
         poll(meter.bounds().cancel())?;
         let readings = system
             .state_predicates(
@@ -601,10 +605,17 @@ fn time_lock_reachable(
         states.push((discrete.clone(), region));
         Ok(states.len() - 1)
     };
-    for initial in timed.initial(&meter.ctx()).map_err(|stop| expansion_stop(meter, stop))? {
+    for initial in timed
+        .initial(&meter.ctx())
+        .map_err(|stop| expansion_stop(meter, stop))?
+    {
         let mut values = copies(meter, initial.clocks().values())?;
         values.push(meter.copy(&zero)?);
-        visit(initial.discrete(), grid.region_of(&values, meter)?, &mut states)?;
+        visit(
+            initial.discrete(),
+            grid.region_of(&values, meter)?,
+            &mut states,
+        )?;
     }
     let mut next = 0;
     while let Some((discrete, region)) = states.get(next).cloned() {

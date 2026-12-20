@@ -19,7 +19,8 @@ pub(crate) const LOCUS: NativeJoinLocus = NativeJoinLocus {
 pub(crate) fn original_budget(visits: u64) -> ReferenceBudget {
     (
         Arc::new(Mutex::new(filament_contract_model::NativeJoinBudget::new(
-            visits, u64::MAX,
+            visits,
+            u64::MAX,
         ))),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 1_000_000,

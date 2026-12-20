@@ -739,8 +739,8 @@ fn rational_wire(value: &Rational) -> Result<Value, filament_exact::Stop> {
 #[cfg(test)]
 mod plan_schedule_tests {
     use filament_exact::Rational;
-    use fsl_semantics::check::{CompareOp, HybridTerm, LogicOp, VariableIndex};
     use fsl_replay_base::test_support::prelude::*;
+    use fsl_semantics::check::{CompareOp, HybridTerm, LogicOp, VariableIndex};
     use ix_trace_rs::trace;
 
     use super::{
@@ -971,6 +971,10 @@ mod plan_schedule_tests {
         let check = |schedule: &HybridPlanSchedule, certificate: &super::HybridPlanCertificate| {
             check_plan(&checked, schedule, certificate)
         };
+        let copy_schedule = || HybridPlanSchedule {
+            dwells: vec![schedule.dwells[0].fixture_copy()],
+            target_modes: vec![ModeIndex::new(1)],
+        };
         assert_eq!(check(&schedule, &certificate), Ok(()));
         let mut wrong_initial = certificate.clone();
         wrong_initial.initial_entry = 1;
@@ -990,7 +994,7 @@ mod plan_schedule_tests {
         for dwell in [-1, 0, 7, 9] {
             let forged = HybridPlanSchedule {
                 dwells: vec![exact(dwell)],
-                ..schedule.clone()
+                ..copy_schedule()
             };
             let refused = check(&forged, &certificate)
                 .expect_err("the original exact crossing and dwell rules are checked");
@@ -1006,7 +1010,7 @@ mod plan_schedule_tests {
         }
         let wrong_target = HybridPlanSchedule {
             target_modes: vec![ModeIndex::new(0)],
-            ..schedule.clone()
+            ..copy_schedule()
         };
         assert_eq!(
             check(&wrong_target, &certificate).unwrap_err().pointer,
@@ -1014,7 +1018,7 @@ mod plan_schedule_tests {
         );
         let wrong_length = HybridPlanSchedule {
             target_modes: Vec::new(),
-            ..schedule.clone()
+            ..copy_schedule()
         };
         assert_eq!(
             check(&wrong_length, &certificate).unwrap_err().pointer,

@@ -368,7 +368,14 @@ mod tests {
             "fixture",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = TypeEnvironment::new([record], []).expect("the record admits");
+        declarations.types = TypeEnvironment::bounded(
+            [record],
+            [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .expect("the record admits");
         CheckedPackage::link(
             declarations
                 .check(
@@ -416,7 +423,7 @@ mod tests {
     }
 
     fn claim(ordinal: u64) -> filament_exact::Origin {
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal)
+        fsl_replay_base::test_support::fixture_origin("claim", ordinal)
     }
 
     fn entry(
@@ -428,10 +435,7 @@ mod tests {
             name: name.to_owned(),
             identity: node(node_name),
             claim: claim(0),
-            context: filament_exact::EffectiveId::new(
-                None,
-                filament_exact::OriginalDeclarationKey::new("model", "T"),
-            ),
+            context: fsl_replay_base::test_support::fixture_effective(1),
             operation: None,
             observation: filament_checked::model::observation::Observation::Current,
             invariant,

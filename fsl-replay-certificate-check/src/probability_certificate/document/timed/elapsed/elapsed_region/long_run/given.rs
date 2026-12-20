@@ -1933,10 +1933,14 @@ fn queue_symbolic_post(
 mod tests {
     use super::*;
     use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
+    use fsl_replay_base::test_support::prelude::fixture_rational;
     use ix_trace_rs::trace;
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+        fixture_rational(
+            i64::try_from(numerator).unwrap(),
+            i64::try_from(denominator).unwrap(),
+        )
     }
 
     #[trace(
@@ -1962,11 +1966,11 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &own_check.ctx()).unwrap();
         let meter = &own_check;
         let mut storage = 23;
         let mut budget = Budget {
@@ -2068,7 +2072,7 @@ mod tests {
             &mut budget,
         )
         .unwrap();
-        shares.sort();
+        shares.sort_by(|left, right| meter.cmp(left, right).expect("bounded rational comparison"));
         assert_eq!(shares, vec![fraction(1, 4), fraction(1, 4), fraction(1, 2)]);
 
         let (mut false_cell, false_ages) = LawCell::new_for_actual_ready(

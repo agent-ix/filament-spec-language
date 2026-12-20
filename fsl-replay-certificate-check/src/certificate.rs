@@ -29,10 +29,10 @@ pub use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 
 mod alethe;
 pub(crate) mod automaton;
-pub(crate) mod exact_ops;
 mod check;
 pub mod closed_form;
 pub mod closure;
+pub(crate) mod exact_ops;
 pub(crate) mod hyper_match;
 pub mod product;
 mod recording;
@@ -104,7 +104,6 @@ mod tests {
             R::Hybrid(Hybrid::WitnessUnique),
             R::Hybrid(Hybrid::WitnessGuard),
             R::Hybrid(Hybrid::WitnessViolation),
-            R::Hybrid(Hybrid::WorkLimit),
         ];
         for rule in &rules {
             match rule {
@@ -151,8 +150,7 @@ mod tests {
                     | Hybrid::WitnessPicard
                     | Hybrid::WitnessUnique
                     | Hybrid::WitnessGuard
-                    | Hybrid::WitnessViolation
-                    | Hybrid::WorkLimit => {}
+                    | Hybrid::WitnessViolation => {}
                 },
             }
         }
@@ -410,16 +408,14 @@ mod tests {
     #[trace("TC-556", "FR-149-AC-8")]
     #[test]
     fn an_undetermined_step_verdict_serializes_as_the_wire_form_table_lists() {
-        let kinds = [
-            (
-                FailedStep::Undetermined(undetermined_step(Undetermined::UndecidedSuccessor)),
-                serde_json::json!({
-                    "kind": "Undetermined",
-                    "cause": "UndecidedSuccessor",
-                    "evaluation": {"outcome": "refused"},
-                }),
-            ),
-        ];
+        let kinds = [(
+            FailedStep::Undetermined(undetermined_step(Undetermined::UndecidedSuccessor)),
+            serde_json::json!({
+                "kind": "Undetermined",
+                "cause": "UndecidedSuccessor",
+                "evaluation": {"outcome": "refused"},
+            }),
+        )];
         let published = |path: &str| -> serde_json::Value {
             let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
             serde_json::from_slice(bytes).expect("the schema is JSON")

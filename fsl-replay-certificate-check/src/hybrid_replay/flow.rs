@@ -202,7 +202,12 @@ impl Flow {
     pub(crate) fn solve(&self, start: &[Rational], meter: &HybridCheck<'_>) -> Result<Vec<Poly>> {
         let mut solved: Vec<Option<Poly>> = (0..self.rates.len()).map(|_| None).collect();
         for &i in &self.order {
-            let rate = as_poly(&self.rates[i], |j| solved.get(j).and_then(Option::as_ref), meter)?.unwrap_or_else(|| {
+            let rate = as_poly(
+                &self.rates[i],
+                |j| solved.get(j).and_then(Option::as_ref),
+                meter,
+            )?
+            .unwrap_or_else(|| {
                 unreachable!("a polynomial flow's rate reads only solved variables")
             });
             let initial = match start.get(i) {
@@ -249,7 +254,7 @@ mod deep_tests {
                 Ok(true)
             );
             assert!(reads.is_empty());
-            let poly = as_poly(&sum_chain(DEPTH), &[], &meter)
+            let poly = as_poly(&sum_chain(DEPTH), |_| None, &meter)
                 .expect("no stop")
                 .expect("a polynomial");
             assert_eq!(poly, Poly::constant(q(expected)));

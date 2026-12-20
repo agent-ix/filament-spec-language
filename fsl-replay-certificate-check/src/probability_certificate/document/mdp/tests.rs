@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 #[trace("TC-1405", "FR-201-AC-45")]
 #[test]
@@ -15,11 +16,15 @@ fn probability_proof_document_round_trips() {
     document.values[0].value = rational(3);
     document.reward = Some(ProbabilityRewardObjective {
         model: document.identity.node().clone(),
-        name: filament_exact::Identifier::new("cost").unwrap(),
-        unit: Some(filament_exact::UnitId::compound(vec![(
-            document.identity.node().clone(),
-            2_i64.into(),
-        )])),
+        name: fsl_replay_base::test_support::fixture_identifier("cost"),
+        unit: Some(
+            filament_exact::UnitId::from_compound_terms(
+                vec![(document.identity.node().clone(), fixture_integer_value(2))],
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .unwrap(),
+        ),
     });
     let proof = ProbabilityProofDocument {
         document,
@@ -67,8 +72,6 @@ fn value_bounds_probability_proof_round_trips_with_expected_side_policy_and_docu
         fairness: Vec::new(),
         positive_infinity_values: Vec::new(),
     };
-    let mut expected = proof.clone();
-    expected.document.ranking.clear();
     let cancel = Cancel::new();
     let bytes = write_value_bounds_proof_document(
         &proof,
@@ -83,6 +86,8 @@ fn value_bounds_probability_proof_round_trips_with_expected_side_policy_and_docu
     )
     .unwrap();
     super::super::tests::assert_backend_provider_schema(&bytes);
+    let mut expected = proof;
+    expected.document.ranking.clear();
     let decoded = read_value_bounds_probability_proof_document(&bytes, limits, &cancel).unwrap();
     assert_eq!(
         decoded,
@@ -186,7 +191,7 @@ fn minimum_reward_trap_graph(
     let reward = super::super::super::reward::RewardGraph {
         objective: ProbabilityRewardObjective {
             model: crate::fixture_node(1),
-            name: filament_exact::Identifier::new("cost").unwrap(),
+            name: fsl_replay_base::test_support::fixture_identifier("cost"),
             unit: None,
         },
         costs: BTreeMap::from([
@@ -292,7 +297,7 @@ fn maximum_expected_reward_zero_reward_self_loop_breaks_progress_rank() {
     let reward = super::super::super::reward::RewardGraph {
         objective: ProbabilityRewardObjective {
             model: crate::fixture_node(1),
-            name: filament_exact::Identifier::new("cost").unwrap(),
+            name: fsl_replay_base::test_support::fixture_identifier("cost"),
             unit: None,
         },
         costs: BTreeMap::from([(key.clone(), vec![vec![rational(0)]])]),
@@ -371,24 +376,44 @@ fn partial_boundary_rank_completion_obeys_work_storage_and_cancellation() {
     );
     let prefix_storage = prefix.storage;
 
-    let mut frontier = named.clone();
-    frontier.states.get_mut(&key(0)).unwrap().choices[0] = vec![
-        ProbabilityEdge {
-            target: key(1),
-            probability: fraction(1, 2),
-        },
-        ProbabilityEdge {
-            target: key(2),
-            probability: fraction(1, 2),
-        },
-    ];
-    frontier.states.insert(
-        key(2),
-        CheckerState {
-            terminal: Some(false),
-            choices: Vec::new(),
-        },
-    );
+    let frontier = CheckerGraph {
+        initial_states: vec![key(0)],
+        initial: key(0),
+        states: BTreeMap::from([
+            (
+                key(0),
+                CheckerState {
+                    terminal: None,
+                    choices: vec![vec![
+                        ProbabilityEdge {
+                            target: key(1),
+                            probability: fraction(1, 2),
+                        },
+                        ProbabilityEdge {
+                            target: key(2),
+                            probability: fraction(1, 2),
+                        },
+                    ]],
+                },
+            ),
+            (
+                key(1),
+                CheckerState {
+                    terminal: Some(true),
+                    choices: Vec::new(),
+                },
+            ),
+            (
+                key(2),
+                CheckerState {
+                    terminal: Some(false),
+                    choices: Vec::new(),
+                },
+            ),
+        ]),
+        scheduler_actions: Default::default(),
+        actions_by_state: None,
+    };
     let complete_bounds = ProbabilityBounds::new(&limits, &cancel);
     let complete_check = ProbabilityCheck::start(&complete_bounds);
     let mut complete = Context::new(limits, &cancel, &complete_check, None);
@@ -442,7 +467,7 @@ fn partial_boundary_rank_completion_obeys_work_storage_and_cancellation() {
     );
 }
 fn fraction(n: i64, d: i64) -> Rational {
-    Rational::new(n.into(), d.into()).unwrap()
+    fixture_rational(n, d)
 }
 fn fixture(objective: ProbabilityObjective) -> (CheckerGraph, Values) {
     let edge = |state, n, d| ProbabilityEdge {
