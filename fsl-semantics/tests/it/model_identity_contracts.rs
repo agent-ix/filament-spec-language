@@ -26,11 +26,11 @@ fn domain_package(document: &Value) -> DomainPackage {
         IntakeLimits::default(),
     )
     .expect("the package bytes admit");
-    read_domain_package(selection, &admitted).expect("the domain package reads")
+    crate::kernel::read_domain_package(selection, &admitted).expect("the domain package reads")
 }
 
 fn normalized(document: &Value) -> EffectiveView {
-    match normalize(
+    match crate::kernel::normalize(
         &domain_package(document),
         ModelNormalizationLimits::UNLIMITED,
     ) {

@@ -141,7 +141,7 @@ fn assemble_under(
          {selections}{declarations}\n"
     );
     let built = parse_and_build(&unit);
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -158,7 +158,7 @@ fn assemble_under(
     .source()
     .reference()
     .clone();
-    let package = PackageDeclarations::assemble(
+    let package = crate::kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -334,7 +334,7 @@ const DET: &str =
 
 /// A structural fixture node key named `name`.
 fn fixture_node(name: &str) -> NodeKey {
-    NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0)
+    crate::kernel::node_key("fixture", vec![PathSegment::Text(name.to_owned())], 0)
         .expect("a fixture node key is well formed")
 }
 
@@ -1032,7 +1032,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
             function: RustPath::new("vault::step"),
             receiver: RustReceiver::SelfValue,
             parameters: [(
-                filament_exact::Identifier::new("i").expect("an identifier"),
+                crate::kernel::identifier("i").expect("an identifier"),
                 RustParameter::new("input"),
             )]
             .into_iter()
@@ -1040,7 +1040,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
         },
     };
     let bound = graph
-        .check_abstraction(&[binding])
+        .check_abstraction(&[binding], &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the binding checks");
     let code =
         relation_code_claim(det.0.executions(), &det.1, &bound).expect("every operation is bound");
@@ -1081,7 +1081,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
     );
 
     let unbound = graph
-        .check_abstraction(&[])
+        .check_abstraction(&[], &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the empty relation checks");
     assert!(relation_code_claim(det.0.executions(), &det.1, &unbound).is_none());
     let [unbound_relation] = graph.checked().step_relations() else {

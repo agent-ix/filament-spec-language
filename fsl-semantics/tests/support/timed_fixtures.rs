@@ -117,7 +117,7 @@ pub(crate) fn assemble_selected_as(
          {selections}dimension Time;\nunit s : Time = rational(1, 1);\n{body}\n"
     );
     let built = crate::model_operations::parse_and_build(&text);
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &inputs,
         ModelNormalizationLimits::default(),
@@ -134,7 +134,7 @@ pub(crate) fn assemble_selected_as(
     .source()
     .reference()
     .clone();
-    let assembled = fsl_semantics::check::PackageDeclarations::assemble(
+    let assembled = crate::kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,

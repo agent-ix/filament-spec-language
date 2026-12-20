@@ -213,7 +213,7 @@ struct Run {
 
 fn admit_n(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> u64 {
     let built = parse_and_build(unit);
-    admit_unit(
+    crate::kernel::admit_unit(
         &built.selections().models,
         packages,
         ModelNormalizationLimits::UNLIMITED,
@@ -241,7 +241,7 @@ fn run_unit(
         ..ModelNormalizationLimits::UNLIMITED
     };
     let built = parse_and_build(unit);
-    let selected = admit_unit(&built.selections().models, packages, limits)
+    let selected = crate::kernel::admit_unit(&built.selections().models, packages, limits)
         .expect("normalization fits before the conformance stage")
         .with_parsed_operation_clauses(|text| {
             fsl_forms::parse_clause_form(
@@ -265,7 +265,7 @@ fn run_unit(
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("source");
-    let outcome = PackageDeclarations::assemble(
+    let outcome = crate::kernel::assemble(
         raw.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -581,7 +581,7 @@ pub(super) fn malformed_numeric_domain() {
     });
     let (unit, packages) = config_unit_with_body(&bytes, NOOP);
     let built = parse_and_build(&unit);
-    let refusal = admit_unit(
+    let refusal = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::UNLIMITED,
@@ -1522,7 +1522,7 @@ fn contested_field_and_operation_targets_refuse_at_intake_with_one_structural_au
         });
         let (unit, packages) = config_unit_with_body(&bytes, NOOP);
         let built = parse_and_build(&unit);
-        let refused = admit_unit(
+        let refused = crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::UNLIMITED,
@@ -1570,7 +1570,7 @@ fn one_actual_member_can_subset_and_redefine_the_same_parent() {
         });
         let (unit, packages) = config_unit_with_body(&bytes, NOOP);
         let built = parse_and_build(&unit);
-        let selected = admit_unit(
+        let selected = crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::UNLIMITED,
@@ -1688,7 +1688,7 @@ fn staged_admission_spends_the_work_of_strict_admission() {
     for bytes in [chain(3), diamond(3, false)] {
         let (unit, packages) = config_unit_with_body(&bytes, NOOP);
         let built = parse_and_build(&unit);
-        let selected = admit_unit(
+        let selected = crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::UNLIMITED,
@@ -1702,7 +1702,7 @@ fn staged_admission_spends_the_work_of_strict_admission() {
             fsl_cst::SyntaxLimits::default(),
         )
         .expect("source");
-        let declarations = PackageDeclarations::assemble(
+        let declarations = crate::kernel::assemble(
             raw.source().reference().clone(),
             crate::TEST_PACKAGE_NAME.to_owned(),
             built,

@@ -148,7 +148,7 @@ fn read(
         IntakeLimits::default(),
     )
     .expect("S1 admits the package bytes");
-    read_domain_package(selection, &admitted)
+    crate::kernel::read_domain_package(selection, &admitted)
 }
 
 /// Every refusal reading and then normalizing `document` gives, in order.
@@ -156,7 +156,7 @@ fn refusals_of(document: &Value) -> Vec<fsl_semantics::model::normalize::ModelRe
     match read(document) {
         Err(refusals) => refusals,
         Ok(package) => {
-            match normalize_with_meter(&package, ModelNormalizationLimits::default()).0 {
+            match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default()).0 {
                 NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
                 other => panic!("the package refuses, not {other:?}"),
             }
@@ -209,13 +209,13 @@ fn assembled_with_record_reader(
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the source unit");
-    let selected = admit_unit(
+    let selected = crate::kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("I1 admits and normalizes the package");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -333,7 +333,7 @@ fn the_type_environment_gives_record_fields_the_record_value_type() {
         .body();
     assert_eq!(
         read.value_type(),
-        &ValueType::option(address.clone()),
+        &crate::kernel::option_type(address.clone()),
         "reading Account.previous exposes Option<Address> while the raw declaration keeps presence separate"
     );
 
@@ -440,7 +440,7 @@ fn prohibited_record_forms_refuse_and_a_finite_recursive_record_is_retained() {
     // The control: the unmutated K2 package reads and normalizes.
     let control = read(&k2).expect("the K2 package reads");
     assert!(matches!(
-        normalize_with_meter(&control, ModelNormalizationLimits::default()).0,
+        crate::kernel::normalize_with_meter(&control, ModelNormalizationLimits::default()).0,
         NormalizeOutcome::Completed(_)
     ));
 
@@ -544,6 +544,8 @@ impl World {
             &provision,
             &reference,
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .map(|(environment, _)| environment.objects().clone())
     }
@@ -559,6 +561,8 @@ impl World {
             &self.packages,
             ModelNormalizationLimits::default(),
             account.clone(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("the Account universe");
         let reference = closure.find(universe, "a1").expect("the admitted object");
@@ -635,10 +639,12 @@ impl World {
             },
             &call,
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .unwrap_or_else(|failure| panic!("the invocation admits: {failure:?}"));
         admitted
-            .check_frame(facts.operation.declaration.effect())
+            .check_frame(facts.operation.declaration.effect(), &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("check 11 evaluates")
     }
 }
@@ -649,7 +655,7 @@ trait FixtureKey {
 
 impl FixtureKey for String {
     fn parse_fixture_key(&self) -> filament_exact::NodeKey {
-        filament_exact::NodeKey::new(
+        crate::kernel::node_key(
             "fixture",
             vec![filament_exact::PathSegment::Text(self.clone())],
             0,
@@ -790,7 +796,7 @@ fn composite_key(world: &World, name: &str) -> filament_exact::NodeKey {
 fn same_value(left: &FieldValue, right: &FieldValue) -> bool {
     match (left, right) {
         (FieldValue::Present(left), FieldValue::Present(right)) => {
-            filament_exact::compare_keys(left, right) == Some(std::cmp::Ordering::Equal)
+            filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Some(std::cmp::Ordering::Equal)
         }
         _ => false,
     }

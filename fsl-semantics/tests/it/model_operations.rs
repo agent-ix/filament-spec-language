@@ -64,7 +64,7 @@ fn an_operation_and_its_frame_admit_and_assemble() {
 
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -162,7 +162,7 @@ fn bound_integer_value_type_admits_and_assembles() {
 
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -383,7 +383,7 @@ fn process_model_members_assemble_as_an_identified_run_type() {
 
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -506,7 +506,7 @@ fn state_machine_fields_assemble_on_the_state_owner() {
         .expect("a representable state-machine field assembles on its state owner");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -569,7 +569,7 @@ fn object_uuid_field_projects_as_uuid() {
         .expect("an object UUID identity field is assembled as a native UUID");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -744,7 +744,7 @@ fn a_modifies_entry_naming_a_relationship_admits_as_a_grant() {
         admit_and_assemble(&document).expect("modifies naming a relationship admits and assembles");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -911,7 +911,7 @@ fn a_version_number_typed_parameter_admits_and_is_typed_bound_integer() {
     let declarations = admit_and_assemble(&document).expect("a VersionNumber parameter admits");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -1000,7 +1000,7 @@ fn a_record_value_type_beside_an_admitted_operation_assembles() {
 
     let (unit, packages) = config_unit(&bytes);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -1155,7 +1155,7 @@ fn admission_is_deterministic_regardless_of_document_order() {
         let declarations = admit_and_assemble(document).expect("the fixture admits and assembles");
         let (unit, packages) = config_unit(document);
         let built = parse_and_build(&unit);
-        let views = admit_unit(
+        let views = crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
@@ -1273,9 +1273,9 @@ fn inherited_members_resolve_through_a_second_alias() {
         ["ClockReference", "History::ConfigVersion", "History::Sub"],
         "domain object types are declared once under the first alias, beside the native clock target"
     );
-    let native_clock = filament_exact::EffectiveId::new(
+    let native_clock = crate::kernel::effective_id(
         None,
-        filament_exact::OriginalDeclarationKey::new("filament/native", "Clock"),
+        crate::kernel::original_key("filament/native", "Clock"),
     );
     let clock_type = declarations
         .types

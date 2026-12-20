@@ -119,7 +119,7 @@ fn invalid(names: &[&str], at: &str) -> Reported {
 }
 
 fn int(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    crate::kernel::whole(Integer::from(value))
 }
 
 /// FR-246-AC-1 (the check and routing halves; identity needs FR-454's node,
@@ -542,7 +542,7 @@ fn causes(declarations: &str) -> Vec<TemporalCause> {
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a denominator")
+    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("a denominator")
 }
 
 /// The three declarations are timed: without `filament.temporal.complete/v1`

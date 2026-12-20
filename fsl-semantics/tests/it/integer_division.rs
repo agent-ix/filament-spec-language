@@ -432,11 +432,11 @@ fn div_11_zero_divisors_are_undefined_under_the_named_limit() {
 )]
 #[test]
 fn div_12_mod_domain_refusal_names_the_domain() {
-    let unit_interval = IntegerDomain::Bounded(IntegerInterval::new(big(0), big(1)).unwrap());
+    let unit_interval = IntegerDomain::Bounded(crate::kernel::interval(big(0), big(1)).unwrap());
     assert_eq!(
         mod_10(&unit_interval, &Limited::new(DIV_08)),
         refused(Refusal::ModuloOutOfDomain {
-            domain: Box::new(IntegerInterval::new(big(0), big(1)).unwrap()),
+            domain: Box::new(crate::kernel::interval(big(0), big(1)).unwrap()),
         })
     );
 }
@@ -517,7 +517,7 @@ fn oracle(profile: DivisionProfile, a: i128, b: i128) -> (i128, i128) {
 )]
 #[test]
 fn generated_members_match_the_law_oracle_domains_and_every_cancellation() {
-    let bounded = IntegerDomain::Bounded(IntegerInterval::new(big(-5), big(5)).unwrap());
+    let bounded = IntegerDomain::Bounded(crate::kernel::interval(big(-5), big(5)).unwrap());
     let in_bounds = |value: i128| value.abs() <= 5;
     let exec = TestExec::roomy();
     let cancelled = Limited::cancelled();
@@ -609,8 +609,8 @@ fn generated_members_match_the_law_oracle_domains_and_every_cancellation() {
 )]
 #[test]
 fn only_the_exposed_member_must_lie_in_the_consumer_domain() {
-    let one_to_ten = IntegerDomain::Bounded(IntegerInterval::new(big(1), big(10)).unwrap());
-    let minus_ten_to_five = IntegerDomain::Bounded(IntegerInterval::new(big(-10), big(5)).unwrap());
+    let one_to_ten = IntegerDomain::Bounded(crate::kernel::interval(big(1), big(10)).unwrap());
+    let minus_ten_to_five = IntegerDomain::Bounded(crate::kernel::interval(big(-10), big(5)).unwrap());
     for profile in DivisionProfile::ALL {
         assert_eq!(
             completed(run(profile, DivisionMember::Quotient, 10, 5, &one_to_ten)),
@@ -637,14 +637,14 @@ fn only_the_exposed_member_must_lie_in_the_consumer_domain() {
                 &minus_ten_to_five
             ),
             refused(Refusal::DivisionOutOfDomain {
-                domain: Box::new(IntegerInterval::new(big(-10), big(5)).unwrap()),
+                domain: Box::new(crate::kernel::interval(big(-10), big(5)).unwrap()),
                 member: DivisionMember::Quotient,
             })
         );
         assert_eq!(
             run(profile, DivisionMember::Remainder, 10, 5, &one_to_ten),
             refused(Refusal::DivisionOutOfDomain {
-                domain: Box::new(IntegerInterval::new(big(1), big(10)).unwrap()),
+                domain: Box::new(crate::kernel::interval(big(1), big(10)).unwrap()),
                 member: DivisionMember::Remainder,
             })
         );
