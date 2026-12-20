@@ -51,7 +51,7 @@ use filament_checked::model::task::{
     SchedulingPolicy, Wcet,
 };
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
+use filament_exact::{Bounds, Cancel, NodeKey, Origin, PathSegment, Role, Stop, StorageBudget};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -187,7 +187,9 @@ pub fn link_with(
                     (
                         identity.clone(),
                         checked_data::via_selection(&import, resolved),
-                        dependency_emission(&import.package, identity).cloned().map(Arc::new),
+                        checked_data::link_snapshot::<request::LinkSnapshot>(&import.package)
+                            .and_then(|snapshot| snapshot.0.get(identity))
+                            .cloned(),
                     )
                 });
         let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
@@ -563,16 +565,29 @@ impl OutputMeter {
 /// byte ceiling is charged while the canonical artifact is written, so the
 /// encoder itself has no source offset to report; the package's first
 /// occurrence is the closest available source locus.
-fn locate_output_limit(refusal: EmitRefusal, graph: &SourceCheckedGraph) -> EmitRefusal {
+fn locate_output_limit(
+    refusal: EmitRefusal,
+    graph: &SourceCheckedGraph,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> EmitRefusal {
     let fsl_package_base::EmitRefusal::OutputLimit(limit) = refusal else {
         return refusal;
     };
     if limit.locus().is_some() {
         return fsl_package_base::EmitRefusal::OutputLimit(limit);
     }
-    let locus = graph.occurrences().next().map(|(node, origin, _)| {
-        fsl_foundation::diagnostic::Locus::Occurrence(filament_exact::Location::new(node, origin))
-    });
+    let first = match graph.occurrences(bounds, storage) {
+        Ok(mut occurrences) => occurrences.next(),
+        Err(stop) => return stop.into(),
+    };
+    let locus = match first
+        .map(|(node, origin, _)| filament_exact::Location::construct(node, origin, bounds, storage))
+        .transpose()
+    {
+        Ok(location) => location.map(fsl_foundation::diagnostic::Locus::Occurrence),
+        Err(stop) => return stop.into(),
+    };
     fsl_package_base::EmitRefusal::OutputLimit(limit.at(locus))
 }
 
@@ -5457,10 +5472,12 @@ fn source_emission_cancel(
 
 /// A remembered `emission`, when its canonical bytes fit `limits`.
 fn remembered_within(
-    emission: &Emission,
+    emission: &Arc<Emission>,
     limits: EmitLimits,
     graph: &SourceCheckedGraph,
-) -> Result<Emission, EmitRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Arc<Emission>, EmitRefusal> {
     let actual = u64::try_from(
         fsl_package_base::EmittedPackage::bytes(fsl_package_base::Emission::package(emission))
             .len(),
@@ -5473,9 +5490,11 @@ fn remembered_within(
                 u128::from(actual),
             )),
             graph,
+            bounds,
+            storage,
         ));
     }
-    Ok(emission.clone())
+    Ok(Arc::clone(emission))
 }
 
 /// Emit checked protocols independently and retain each protocol's result
@@ -5504,7 +5523,6 @@ fn emit_checked_protocol_results_impl<'a>(
         probe,
         source_owner,
     )
-    .map_err(|refusal| locate_output_limit(refusal, graph))
     {
         Ok((emission, nodes)) => (Some(emission), Some(nodes)),
         Err(fsl_package_base::EmitRefusal::NothingToEmit { .. })
@@ -5639,10 +5657,10 @@ fn emit_checked_for_analysis_impl(
         &mut NoopEmitProbe,
         source_owner,
     )
-    .map(|(emission, _)| emission)
-    .map_err(|refusal| locate_output_limit(refusal, graph));
+    .map(|(emission, _)| emission);
     let result = result.map_err(|refusal| {
         if refusal.limit().is_some()
+            || matches!(refusal, fsl_package_base::EmitRefusal::Stopped(_))
             || matches!(refusal.code(), Code::Cancelled | Code::ResourceExhausted)
         {
             refusal
@@ -8300,6 +8318,81 @@ fn declared_forms_for_emission(graph: &SourceCheckedGraph) -> Vec<(SemanticNode,
 /// document-held operand indices when `keep_nodes` is set (empty otherwise).
 /// The emission itself never holds them: a caller that reads typed nodes
 /// (the per-protocol results) takes them here and drops them when done.
+///
+/// The emission runs under the value bounds and live storage owner of its
+/// one use budget. A refusal over the output ceiling gets the package's first
+/// occurrence as its locus, except a failure injected by `fault` outside a
+/// source operation, which is returned as the fault wrote it.
+#[allow(clippy::too_many_arguments)]
+fn emit_package_nodes(
+    package: &CheckedPackage,
+    regions: impl Fn(&Location) -> Option<SourceRegion>,
+    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
+    cancel: &Cancel,
+    decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
+    temporal_selections: &[TemporalClockSelection],
+    limits: EmitLimits,
+    keep_nodes: bool,
+    retained_graph: Option<&mut AnalysisGraphCapture>,
+    probe: &mut dyn EmitProbe,
+    source_owner: Option<&mut UseEmissionBudget>,
+) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
+    let mut local_budget;
+    let operation = source_owner.is_some();
+    let use_budget = if let Some(owner) = source_owner {
+        if !owner.prepared_for(package.checker_record()) {
+            return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
+        }
+        if !owner.matches_context(limits, cancel) {
+            return Err(fsl_package_base::EmitRefusal::SourceUseContextChanged);
+        }
+        owner
+    } else {
+        if checked_data::source_use_owner(package).is_some() {
+            return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
+        }
+        local_budget = UseEmissionBudget::new(limits, cancel);
+        &mut local_budget
+    };
+    let (bounds, storage) = execution(use_budget);
+    let injected = core::cell::Cell::new(false);
+    let fault = |node: &CheckedNodeId| {
+        let refusal = fault(node);
+        injected.set(injected.get() || refusal.is_some());
+        refusal
+    };
+    emit_package_nodes_with(
+        package,
+        regions,
+        fault,
+        cancel,
+        decodes,
+        temporal_selections,
+        limits,
+        keep_nodes,
+        retained_graph,
+        probe,
+        use_budget,
+        &bounds,
+        &storage,
+    )
+    .map_err(|refusal| {
+        if injected.get() && !operation {
+            refusal
+        } else {
+            locate_output_limit(refusal, package.checker_record(), &bounds, &storage)
+        }
+    })
+}
+
+/// The emission's value bounds and live storage owner: the ones its use
+/// budget's native join context is bound to. Both handles are shared.
+fn execution(budget: &UseEmissionBudget) -> (Bounds, StorageBudget) {
+    let state = budget.shared_state();
+    let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    (state.ledger.bounds().clone(), state.ledger.storage().clone())
+}
+
 #[implements(
     "FSpec-FR-322-AC-137",
     "FSpec-FR-322-AC-553",
@@ -8319,7 +8412,7 @@ fn declared_forms_for_emission(graph: &SourceCheckedGraph) -> Vec<(SemanticNode,
 #[implements("FR-531-AC-84")]
 #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
 #[implements("FSpec-FR-322-AC-120")]
-fn emit_package_nodes(
+fn emit_package_nodes_with(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
     fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
@@ -8330,24 +8423,10 @@ fn emit_package_nodes(
     keep_nodes: bool,
     mut retained_graph: Option<&mut AnalysisGraphCapture>,
     probe: &mut dyn EmitProbe,
-    source_owner: Option<&mut UseEmissionBudget>,
+    mut use_budget: &mut UseEmissionBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
-    let mut local_budget;
-    let mut use_budget = if let Some(owner) = source_owner {
-        if !owner.prepared_for(package.checker_record()) {
-            return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
-        }
-        if !owner.matches_context(limits, cancel) {
-            return Err(fsl_package_base::EmitRefusal::SourceUseContextChanged);
-        }
-        owner
-    } else {
-        if checked_data::source_use_owner(package).is_some() {
-            return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
-        }
-        local_budget = UseEmissionBudget::new(limits, cancel);
-        &mut local_budget
-    };
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
     let ids_table = StructuralIds::default();
     let ids = &ids_table;
