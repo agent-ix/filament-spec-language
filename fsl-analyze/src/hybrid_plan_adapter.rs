@@ -40,6 +40,9 @@ pub enum HybridCandidateValidationFailure {
         /// Where in the trace the bound was violated.
         pointer: String,
     },
+    /// The route stopped while reading the provider trace.
+    #[error("provider trace bounds check stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 /// Whether the hybrid provider validated a final-mode candidate.
@@ -83,7 +86,7 @@ impl HybridCandidateCounts {
 }
 
 /// Why source-derived hybrid plan search stopped before exhausting its space.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HybridCandidateStop {
     /// A caller limit was exhausted.
     Limit {
@@ -132,7 +135,7 @@ fn grid_multiple(grid: &Rational, multiplier: u64, exec: &EvalContext<'_>) -> Re
 }
 
 /// Result of enumerating hybrid candidates and asking the caller to settle them.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum HybridCandidateSearch<T> {
     /// A settled candidate proves a feasible plan.
     Feasible {
@@ -621,11 +624,15 @@ pub fn validate_final_mode_candidate(
     let Some(answer) = engines.solve_hybrid_plan(&provider_request, cancel) else {
         return Ok(FinalModeCandidateValidation::Rejected);
     };
-    if let Err(trace_error) = answer.check_trace_bounds() {
-        return Err(HybridCandidateValidationFailure::InvalidTrace {
-            code: trace_error.code.as_str().to_owned(),
-            pointer: trace_error.pointer,
-        });
+    match answer.check_trace_bounds() {
+        Err(stop) => return Err(HybridCandidateValidationFailure::Stopped(stop)),
+        Ok(Err(trace_error)) => {
+            return Err(HybridCandidateValidationFailure::InvalidTrace {
+                code: trace_error.code.as_str().to_owned(),
+                pointer: trace_error.pointer,
+            })
+        }
+        Ok(Ok(())) => {}
     }
     let certificate_check = answer.check_exact_certificate(&provider_request);
     drop(provider_request);
@@ -733,6 +740,9 @@ pub enum HybridPlanExecutionFailure {
         /// Where in the trace the bound was violated.
         pointer: String,
     },
+    /// The route stopped while reading the provider trace.
+    #[error("provider trace bounds check stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 /// Checked package inputs and execution controls for [`execute_hybrid_plan`].
@@ -832,6 +842,12 @@ pub fn execute_hybrid_plan(
                 rendered: None,
             });
         }
+        Err(ScheduleFailure::Inconclusive) => {
+            return Ok(HybridPlanExecution::Plan {
+                result: Box::new(empty_plan_result(PlanStatus::Inconclusive, None)),
+                rendered: None,
+            });
+        }
     };
     let provider_request = fsl_replay::HybridPlanSolveRequest {
         graph: package.checker_record(),
@@ -849,11 +865,23 @@ pub fn execute_hybrid_plan(
             reason: serde_json::json!({"type": "unavailable-capability", "capability": "hybrid-plan-validation"}),
         });
     };
-    if let Err(trace_error) = answer.check_trace_bounds() {
-        return Err(HybridPlanExecutionFailure::InvalidTrace {
-            code: trace_error.code.as_str().to_owned(),
-            pointer: trace_error.pointer,
-        });
+    match answer.check_trace_bounds() {
+        Err(stop) => {
+            return Ok(HybridPlanExecution::Plan {
+                result: Box::new(empty_plan_result(
+                    PlanStatus::Incomplete,
+                    Some(crate::plan_source::kernel_cause(stop, exec)),
+                )),
+                rendered: None,
+            })
+        }
+        Ok(Err(trace_error)) => {
+            return Err(HybridPlanExecutionFailure::InvalidTrace {
+                code: trace_error.code.as_str().to_owned(),
+                pointer: trace_error.pointer,
+            })
+        }
+        Ok(Ok(())) => {}
     }
     if let Some(cause) = cancel.cause() {
         return Ok(HybridPlanExecution::Plan {
@@ -954,6 +982,7 @@ pub fn execute_hybrid_plan(
             undefined_objectives: 0,
         },
         cause: None,
+        stopped_at: None,
         negative_step: None,
     };
     Ok(HybridPlanExecution::Plan {
@@ -979,6 +1008,7 @@ fn empty_plan_result(
         certified: false,
         explored: PlanExplored::default(),
         cause,
+        stopped_at: None,
         negative_step: None,
     }
 }
@@ -996,6 +1026,7 @@ pub(crate) fn one_step_schedule(
         match failure {
             fsl_hybrid_reference::ScheduleFailure::GridExhausted => ScheduleFailure::GridExhausted,
             fsl_hybrid_reference::ScheduleFailure::Unsupported => ScheduleFailure::Unsupported,
+            fsl_hybrid_reference::ScheduleFailure::Inconclusive => ScheduleFailure::Inconclusive,
             fsl_hybrid_reference::ScheduleFailure::Cancelled(cause) => {
                 ScheduleFailure::Cancelled(cause)
             }

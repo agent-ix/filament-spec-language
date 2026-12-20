@@ -151,6 +151,34 @@ impl ProviderResults {
     }
 }
 
+/// The incomplete verdict corresponding to the caller's stopped route.
+fn incomplete_stop(stop: filament_exact::Stop) -> fsl_replay::IncompleteCause {
+    match stop {
+        filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Deadline,
+        } => fsl_replay::IncompleteCause::TimedOut,
+        filament_exact::Stop::Cancelled { cause } => {
+            fsl_replay::IncompleteCause::Cancelled { source: cause }
+        }
+        filament_exact::Stop::ValueLimit { .. }
+        | filament_exact::Stop::Semantic(_)
+        | filament_exact::Stop::Physical(_) => fsl_replay::IncompleteCause::ResourceExhausted,
+    }
+}
+
+/// The diagnostic category of a stopped route when a terminal record is not
+/// available to project the original stop in more detail.
+fn stop_catalog(stop: &filament_exact::Stop) -> CatalogCode {
+    match stop {
+        filament_exact::Stop::Cancelled { .. } => CatalogCode::new("cancelled", "caller-cancelled"),
+        filament_exact::Stop::ValueLimit { .. }
+        | filament_exact::Stop::Semantic(_)
+        | filament_exact::Stop::Physical(_) => {
+            CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+        }
+    }
+}
+
 /// Run the caller's negotiated items over its checked package, source bytes
 /// and subject binding. This boundary chooses no engine and reads no file.
 #[allow(
@@ -193,7 +221,7 @@ pub fn run(
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                             output_bytes: fsl_package_base::internal::emit_limit_values(
                                 &limits.subject.emit,
                             )
@@ -237,6 +265,10 @@ pub fn run(
                     fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => {
                         (None, fault.catalog_code())
                     }
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => (
+                        Some(ProofRefusalCause::IncompleteInput),
+                        stop_catalog(&stop),
+                    ),
                 },
                 _ => (
                     None,
@@ -264,7 +296,7 @@ pub fn run(
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                             output_bytes: fsl_package_base::internal::emit_limit_values(
                                 &limits.subject.emit,
                             )
@@ -2624,7 +2656,8 @@ pub(crate) enum NotAdmitted {
     /// refusal, with the reader's code, cause and pointer.
     Refused(fsl_package::PackageAdmissionRefusal),
     /// The strict reader's admitted allocation was refused by the host.
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
+    /// The caller's bounds or live storage stopped strict admission.
+    Stopped(filament_exact::Stop),
     /// The package did not emit, or the read failed for a reason that is no
     /// admission refusal: the emitter's own refusal when it named one.
     Other(Option<Box<fsl_package_base::EmitRefusal>>),
@@ -2670,7 +2703,7 @@ pub(crate) fn read_package_with_graph<'p>(
         return (Err(NotAdmitted::Other(None)), None);
     };
     let emission = match emit_selected_for_analysis(package, selections, emit) {
-        fsl_package_base::AnalysisEmission::Complete(emission) => emission,
+        fsl_package_base::AnalysisEmission::Complete(emission) => std::sync::Arc::new(emission),
         fsl_package_base::AnalysisEmission::GraphOnly { graph, refusal } => {
             return (
                 Err(NotAdmitted::Other(Some(Box::new(refusal)))),
@@ -2711,8 +2744,8 @@ pub(crate) fn read_package_with_graph<'p>(
                 })
             },
             |typed| match typed.reader_failure.as_deref() {
-                Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
-                    NotAdmitted::HostAllocationFailed(*failure)
+                Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) => {
+                    NotAdmitted::Stopped(stop.clone())
                 }
                 Some(_) | None => NotAdmitted::Refused(typed),
             },
@@ -3016,6 +3049,11 @@ pub(crate) fn finish(
             Err(fsl_replay::contract_check::ContractSelection::Fault(fault)),
             _,
         ) => return Ok(EngineReport::Refused(Refusal::Failed(fault.catalog_code()))),
+        ProviderSelection::Value(Err(ValueCheckSelection::Stopped(stop)), _) => {
+            return Ok(EngineReport::Refused(Refusal::Incomplete(incomplete_stop(
+                stop,
+            ))));
+        }
         // A contract and a composition have no value target to replay a
         // counterexample at: a `refuted` verdict is never accepted for them.
         ProviderSelection::Contract(Ok(request), selectors) => {
@@ -3391,9 +3429,22 @@ fn finish_supported(
                                 &mut ledger,
                                 output,
                             );
-                            if result.is_err() {
-                                native_denial =
-                                    fsl_package_base::NativeRowError::from_budget(&ledger);
+                            if let Err(MismatchSettlementRefusal::Package(
+                                fsl_replay::settle::mismatch::PackageMismatchRefusal::Stopped(stop),
+                            )) = &result
+                            {
+                                let locus =
+                                    ledger
+                                        .first_unpaid_locus()
+                                        .unwrap_or(filament_contract_model::NativeJoinLocus {
+                                        source:
+                                            filament_contract_model::NativeJoinLocusSource::Package,
+                                        form: "interface-mismatch",
+                                    });
+                                native_denial = Some(fsl_package_base::NativeRowError::stopped(
+                                    stop.clone(),
+                                    locus,
+                                ));
                             }
                             result
                         }

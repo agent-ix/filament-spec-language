@@ -9,6 +9,7 @@
 
 use super::accounting;
 use crate::analyze::items::NOT_YET;
+use crate::exact_probabilistic::ItemExec;
 use filament_exact::Cancel;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
@@ -42,7 +43,7 @@ use super::{
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -484,6 +485,7 @@ fn reset_certificate(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<OnEachWindowReset, fsl_replay::ProbabilityDocumentError> {
     use crate::exact_probabilistic::UnboundedObjective;
@@ -515,7 +517,7 @@ fn reset_certificate(
         &terminal,
         objective,
         accounting::solver(accounting, limits),
-        cancel,
+        exec,
     )
     .inspect_err(|error| accounting::unbounded_stop(accounting, limits, error))
     .map_err(|_| fsl_replay::ProbabilityDocumentError::Unsupported)?;
@@ -711,13 +713,16 @@ fn on_each_window_document(
             let mut window_activations = Vec::with_capacity(activations.len());
             let mut post_values = Vec::with_capacity(activations.len());
             for activation in activations {
-                let timed =
-                    fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, exec)
-                        .map_err(|_| {
-                        WindowDocumentFailure::Document(
-                            fsl_replay::ProbabilityDocumentError::Unsupported,
-                        )
-                    })?;
+                let timed = fsl_eval::simulation::model::TimedSystem::new(
+                    system,
+                    &claim.subject().alias,
+                    exec,
+                )
+                .map_err(|_| {
+                    WindowDocumentFailure::Document(
+                        fsl_replay::ProbabilityDocumentError::Unsupported,
+                    )
+                })?;
                 let (document, window_initial, post_value) = super::on_each_window_document(
                     system,
                     timed,
@@ -748,6 +753,7 @@ fn on_each_window_document(
                 limits,
                 document_limits,
                 cancel,
+                exec,
                 accounting,
             )
             .map_err(WindowDocumentFailure::Document)?;

@@ -331,18 +331,16 @@ impl Run<'_, '_> {
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 certificate: &certificate,
                 limits: &self.limits.model_check,
-                cancel: exec.bounds().cancel(),
                 replay: acquisition.data(shape, None),
             },
             output_owner,
+            exec,
         );
         let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
         let on_each = self.protocol_activates_on_each();
         let over = match record.counterexample() {
-            Some(_) => {
-                over_reference(self.subject.simulation(), self.protocol.name(), &over, exec)
-                    .map_err(ReplayFault::Stopped)?
-            }
+            Some(_) => over_reference(self.subject.simulation(), self.protocol.name(), &over, exec)
+                .map_err(ReplayFault::Stopped)?,
             None => None,
         };
         let wire = over.map(|over| ProtocolWire {
@@ -405,18 +403,13 @@ pub(crate) fn replay_trace(
             let UndefinedStep {
                 counterexample,
                 over,
+                ..
             } = *step;
             let Some(at) = undefined_where(&counterexample) else {
                 return Err(ReplayFault::Broken);
             };
-            let refuted = run.refute(
-                over,
-                counterexample,
-                None,
-                output_owner,
-                exec,
-                acquisition,
-            )?;
+            let refuted =
+                run.refute(over, counterexample, None, output_owner, exec, acquisition)?;
             FiniteReplayReport::UndefinedStep {
                 refuted: Box::new(refuted),
                 at,
@@ -429,19 +422,13 @@ pub(crate) fn replay_trace(
                 steps,
                 counterexample,
                 over,
+                ..
             } = *claimed;
             let refuted = match counterexample {
                 Some(counterexample) => {
                     let required = subject.required::<fsl_replay::ModelCheckSettlementError>()?;
                     let node = deciding.and_then(|index| required.get(index)).copied();
-                    Some(run.refute(
-                        over,
-                        counterexample,
-                        node,
-                        output_owner,
-                        exec,
-                        acquisition,
-                    )?)
+                    Some(run.refute(over, counterexample, node, output_owner, exec, acquisition)?)
                 }
                 None => None,
             };
@@ -510,7 +497,11 @@ fn refute_package<'a>(
     let protocol_key = run
         .package
         .package()
-        .node_key(protocol_form.protocol.clause(), exec.bounds(), exec.builder())
+        .node_key(
+            protocol_form.protocol.clause(),
+            exec.bounds(),
+            exec.builder(),
+        )
         .map_err(stopped)?
         .ok_or(ReplayFault::Broken)?;
     let (shape, claim) = match required {
@@ -602,10 +593,10 @@ fn refute_package<'a>(
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             certificate: &certificate,
             limits: &run.limits.model_check,
-            cancel: exec.bounds().cancel(),
             replay: acquisition.data(shape, model_subject_occurrence),
         },
         output_owner,
+        exec,
     );
     if let Some(failure) = clause_letters
         .as_ref()
@@ -620,16 +611,16 @@ fn refute_package<'a>(
         None => None,
     };
     let wire = over.map(|over| ProtocolWire {
-            protocol: trace.protocol,
-            over,
-            roles: trace
-                .roles
-                .into_iter()
-                .map(|role| (role.role, role.model))
-                .collect(),
-            capacities: Vec::new(),
-            max_live_instances: None,
-        });
+        protocol: trace.protocol,
+        over,
+        roles: trace
+            .roles
+            .into_iter()
+            .map(|role| (role.role, role.model))
+            .collect(),
+        capacities: Vec::new(),
+        max_live_instances: None,
+    });
     Ok(RefutedClaim {
         record: Box::new(record),
         subject: wire,

@@ -29,7 +29,7 @@ use ix_trace_rs::implements;
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -40,7 +40,7 @@ pub(super) fn run(
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
     };
-    let admitted = ModelSystem::new(simulation.clone(), exec);
+    let admitted = ModelSystem::new(simulation.clone(), &mut exec.ctx_mut());
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -64,7 +64,7 @@ pub(super) fn run(
     let timed_product = if fsl_eval::simulation::model::TimedSystem::for_subject(
         &system,
         claim.subject(),
-        exec,
+        &exec.ctx(),
     )
     .is_ok()
     {
@@ -113,7 +113,7 @@ pub(super) fn run(
         kind,
         document_limits,
         cancel,
-        exec,
+        &exec.ctx(),
         &mut storage,
     ) {
         Ok(selected) => (
@@ -204,7 +204,7 @@ pub(super) fn run(
                 &item,
                 accounting::document(accounting, document_limits),
                 cancel,
-                exec,
+                &exec.ctx(),
             )?;
             let bytes = write_measure_probability_certificate(
                 &document,
@@ -378,11 +378,11 @@ pub(super) fn run(
                         &pending.identity,
                         &pending.random,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        exec,
+                        &exec.ctx(),
                     )
-                    .map_err(|error| candidate::key_refusal(exec, error))?;
+                    .map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;
                 let mut admission = candidate::NativeProbabilityAdmission::new(
-                    exec,
+                    &exec.ctx(),
                     &mut storage,
                     document_limits.storage_bytes,
                 );
@@ -405,7 +405,7 @@ pub(super) fn run(
             reward.as_ref(),
             document_limits,
             cancel,
-            exec,
+            &exec.ctx(),
             &mut storage,
         ) {
             Ok(key) => key,
@@ -446,6 +446,7 @@ pub(super) fn run(
         let Some(bound) = claim_side_bound(claim.form()) else {
             return not_yet(NOT_YET);
         };
+        let interval_exec = exec.ctx();
         return finish_measure_interval(FinishMeasureInterval {
             bound: &bound,
             system: &system,
@@ -464,7 +465,7 @@ pub(super) fn run(
             optimization,
             binding: binding.as_ref(),
             subject,
-            exec,
+            exec: &interval_exec,
             accounting,
         });
     }
@@ -484,7 +485,7 @@ pub(super) fn run(
                 kind,
                 accounting::document(accounting, document_limits),
                 cancel,
-                exec,
+                &exec.ctx(),
             )?;
             let (document, members) = super::bound_members::measure_side(
                 &document,
@@ -578,7 +579,7 @@ pub(super) fn run(
             kind,
             accounting::document(accounting, document_limits),
             cancel,
-            exec,
+            &exec.ctx(),
         )?;
         let document = if kind == MeasurePayoffKind::Satisfied {
             let activated = measure_objective(
@@ -587,7 +588,7 @@ pub(super) fn run(
                 MeasurePayoffKind::Activated,
                 document_limits,
                 cancel,
-                exec,
+                &exec.ctx(),
                 &mut storage,
             )?
             .payoff;
@@ -603,7 +604,7 @@ pub(super) fn run(
                                 .as_ref()
                                 .ok_or(ProbabilityDocumentError::Malformed)?,
                             exec.bounds(),
-                            exec.builder(),
+                            exec.storage(),
                         )
                         .map_err(ProbabilityDocumentError::from)
                 })
@@ -613,7 +614,7 @@ pub(super) fn run(
                 &terminal,
                 objective,
                 accounting::rational_bits(accounting, limits.max_rational_bits),
-                &mut *exec,
+                &mut exec.ctx_mut(),
                 &mut storage,
                 document_limits.storage_bytes,
             )
@@ -631,7 +632,7 @@ pub(super) fn run(
                 MeasurePayoffKind::Activated,
                 accounting::document(accounting, document_limits),
                 cancel,
-                exec,
+                &exec.ctx(),
             )?;
             conditional_measure_probability_certificate(numerator, denominator)?
         } else {
@@ -1071,22 +1072,25 @@ fn refute(
         Ok(produced) => produced,
         Err(report) => return *report,
     };
-    replay_produced_witness(ReplayProducedWitness {
-        system,
-        checker,
-        claim,
-        product,
-        produced,
-        initial,
-        binding,
-        monitor: None,
-        limits,
-        cancel,
-        subject,
-        tamper,
-        producer_storage: storage,
-        accounting,
-    }, exec)
+    replay_produced_witness(
+        ReplayProducedWitness {
+            system,
+            checker,
+            claim,
+            product,
+            produced,
+            initial,
+            binding,
+            monitor: None,
+            limits,
+            cancel,
+            subject,
+            tamper,
+            producer_storage: storage,
+            accounting,
+        },
+        exec,
+    )
 }
 
 fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDocumentError {

@@ -280,7 +280,7 @@ fn refute_symbolic(
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -326,11 +326,14 @@ pub(super) fn run(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed =
-        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject(), exec) {
-            Ok(timed) => timed,
-            Err(error) => return EngineReport::Refused(subject_refusal(&error)),
-        };
+    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
+        &system,
+        claim.subject(),
+        &exec.ctx(),
+    ) {
+        Ok(timed) => timed,
+        Err(error) => return EngineReport::Refused(subject_refusal(&error)),
+    };
     if timed.carries_clocks() {
         return not_yet(NOT_YET);
     }
@@ -357,11 +360,11 @@ pub(super) fn run(
         let build_timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
             &system,
             claim.subject(),
-            exec,
+            &exec.ctx(),
         ) {
-                Ok(timed) => timed,
-                Err(error) => return EngineReport::Refused(subject_refusal(&error)),
-            };
+            Ok(timed) => timed,
+            Err(error) => return EngineReport::Refused(subject_refusal(&error)),
+        };
         match crate::exact_probabilistic::elapsed_region::build(
             &system,
             build_timed,

@@ -2,7 +2,6 @@
 //! Probabilistic satisfaction dispatched over the package's own claim forms.
 
 use filament_checked::model::capability::Capability;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedNodeId;
 use fsl_route::request::ExtentClassification;
@@ -94,7 +93,11 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         };
         if probability.evidence == EvidenceKind::Statistical {
             input
-                .probability_claim_policy(&occurrence)
+                .probability_claim_policy(
+                    &occurrence,
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                )
                 .map_err(read_failure)?;
             return Err(PackageRunError::Pending(Box::new(
                 super::PendingPackageFamily {
@@ -106,7 +109,11 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             )));
         }
         let prepared = input
-            .prepared_probability_claim(&occurrence)
+            .prepared_probability_claim(
+                &occurrence,
+                self.exec.bounds(),
+                self.exec.builder(),
+            )
             .map_err(|original| {
                 super::input_refusal(
                     fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(
@@ -116,7 +123,11 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             })?;
         if prepared.is_none() {
             input
-                .probability_claim_form(&occurrence)
+                .probability_claim_form(
+                    &occurrence,
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                )
                 .map_err(read_failure)?;
             // A readable form must already have its original prepared pair.
             // Pending forms above keep their existing typed refusal.

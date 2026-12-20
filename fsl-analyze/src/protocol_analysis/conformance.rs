@@ -820,7 +820,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
             system,
             original,
-            cancel,
+            bounds,
             index,
             super::manifest::BACKEND_ID,
             pointer_capacity,
@@ -829,7 +829,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         let document = fsl_replay::outcome::RecordingDocumentDiagnosticStorage::prepare(
             system,
             original,
-            cancel,
+            bounds,
             fsl_replay::outcome::RecordingDocumentDiagnosticLocation {
                 authority: &identity.authority,
                 identity: &identity.identity,
@@ -851,7 +851,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             ));
         }
     };
-    let accounting = match RecordingAccountingStorage::prepare(system, original, cancel, locus) {
+    let accounting = match RecordingAccountingStorage::prepare(system, original, bounds, locus) {
         Ok(accounting) => accounting,
         Err(error) => {
             return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
@@ -910,7 +910,9 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             let (withheld_global, withheld_prefix_label) =
                 if prepared.is_none() && global.label == "proved" {
                     (
-                        Some(recording_payload::global_payload_funded(&global, true, funds)?),
+                        Some(recording_payload::global_payload_funded(
+                            &global, true, funds,
+                        )?),
                         Some(serde_json::Value::String(recording_output_text(
                             "inconclusive",
                             funds,
@@ -944,7 +946,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                     let last_metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
                         system,
                         original,
-                        cancel,
+                        bounds,
                         index,
                         super::manifest::BACKEND_ID,
                         pointer_capacity,
@@ -971,7 +973,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
                     system,
                     original,
-                    cancel,
+                    bounds,
                     index,
                     super::manifest::BACKEND_ID,
                     pointer_capacity,
@@ -981,7 +983,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 let document = fsl_replay::outcome::RecordingDocumentDiagnosticStorage::prepare(
                     system,
                     original,
-                    cancel,
+                    bounds,
                     fsl_replay::outcome::RecordingDocumentDiagnosticLocation {
                         authority: &identity.authority,
                         identity: &identity.identity,
@@ -995,7 +997,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 let metadata = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
                     system,
                     original,
-                    cancel,
+                    bounds,
                     index,
                     super::manifest::BACKEND_ID,
                     pointer_capacity,
@@ -1252,7 +1254,6 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
     owner: &PayloadOwner<'_, '_, '_, M>,
     storage: Option<filament_exact::StorageLease>,
 ) -> crate::analyze::EngineReport {
-    let cancel = owner.exec.bounds().cancel();
     // None is the original controller's actual retained preparation refusal.
     // No partial prefix or empty success list replaces it.
     if let Some(prefixes) = native_prefixes.as_ref() {
@@ -1280,10 +1281,12 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                         "actual prefix list and prepared storage agree",
                     ));
                 }
-                for (owner, (observations, raw, owned_raw, diagnostic, document, metadata)) in
-                    prefixes.iter().zip(partials)
+                for (
+                    prefix_owner,
+                    (observations, raw, owned_raw, diagnostic, document, metadata),
+                ) in prefixes.iter().zip(partials)
                 {
-                    let actual_raw = owner.safe_output().ok_or_else(|| {
+                    let actual_raw = prefix_owner.safe_output().ok_or_else(|| {
                         super::recording::RecordingRefusal::fault(
                             "recording-prefix-publication-owner",
                             "original prefix has funded rows",
@@ -1296,7 +1299,7 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                         ));
                     }
                     let record = recording_prefix_observation(index, owner, diagnostic, document);
-                    let summaries = owner
+                    let summaries = prefix_owner
                         .native_facts()
                         .and_then(|facts| facts.instance_recovery_handle())
                         .cloned();
@@ -1309,7 +1312,13 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                             )
                         })?;
                     let owned = view
-                        .payload_funded(owned_raw, owner.system, owner.original, cancel, owner.locus)
+                        .payload_funded(
+                            owned_raw,
+                            owner.system,
+                            owner.original,
+                            owner.exec,
+                            owner.locus,
+                        )
                         .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
                     target.push(view);
                     values.push(owned);
@@ -1346,7 +1355,7 @@ fn recording_incremental_native_report<M: fsl_eval::simulation::protocol::Memory
                             last_payload,
                             owner.system,
                             owner.original,
-                            cancel,
+                            owner.exec,
                             owner.locus,
                         )
                         .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
@@ -1426,12 +1435,7 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
     let position = counterexample_owner.1;
     let record = &counterexample_owner.3;
     let witness = record
-        .recording_wire_funded(
-            owner.system,
-            owner.original,
-            owner.exec.bounds().cancel(),
-            owner.locus,
-        )
+        .recording_wire_funded(owner.system, owner.original, owner.exec, owner.locus)
         .map_err(super::recording::RecordingRefusal::native_prefix_failure)?;
     let encoded_length = base64::encoded_len(bytes.len(), true).ok_or_else(|| {
         super::recording::RecordingRefusal::native_prefix_failure(
@@ -1560,13 +1564,11 @@ fn recording_native_stop_terminal<A: std::fmt::Debug>(
         );
     }
     let header = prepared.header_mut();
-    let terminal = if let Some((setting, amount, consumed, bound, locus)) =
+    let terminal = if let Some((setting, amount, locus)) =
         super::recording::RecordingRefusal::native_prefix_limit(failure)
     {
         assert!(header.set_static("kind", setting.kind().catalog_cause()));
         assert!(header.set_u128("actual", amount));
-        assert!(header.set_u128("consumed", consumed));
-        assert!(header.set_u128("bound", bound));
         assert!(header.set_static("setting", setting.name()));
         if let Some(locus) = locus {
             assert!(header.set_static("native_form", locus.form));
@@ -1587,22 +1589,29 @@ fn recording_native_stop_terminal<A: std::fmt::Debug>(
                     fsl_replay::UnavailabilityCause::Disposition,
                 )
             }
-            P::Cancelled(source)
-            | P::Key(K::Cancelled(source))
-            | P::Expansion(X::Key(K::Cancelled(source))) => {
-                assert!(header.set_static(
-                    "source",
-                    match source {
-                        filament_exact::CancelCause::Requested => "requested",
-                        filament_exact::CancelCause::Deadline => "deadline",
-                    }
-                ));
-                fsl_replay_base::proof_result::TerminalStorage::incomplete(
+            P::Stopped { stop, .. }
+            | P::Key(K::Stopped(stop))
+            | P::Expansion(X::Key(K::Stopped(stop))) => match stop {
+                filament_exact::Stop::Cancelled { cause } => {
+                    assert!(header.set_static(
+                        "source",
+                        match cause {
+                            filament_exact::CancelCause::Requested => "requested",
+                            filament_exact::CancelCause::Deadline => "deadline",
+                        }
+                    ));
+                    fsl_replay_base::proof_result::TerminalStorage::incomplete(
+                        index,
+                        backend,
+                        I::Cancelled { source: *cause },
+                    )
+                }
+                _ => fsl_replay_base::proof_result::TerminalStorage::incomplete(
                     index,
                     backend,
-                    I::Cancelled { source: *source },
-                )
-            }
+                    I::ResourceExhausted,
+                ),
+            },
             P::Key(K::Encoding(E::Limit(limit)))
             | P::Expansion(X::Key(K::Encoding(E::Limit(limit)))) => {
                 assert!(header.set_static("kind", limit.kind().catalog_cause()));
@@ -1647,8 +1656,8 @@ fn recording_native_stop_terminal<A: std::fmt::Debug>(
                     )
                 }
             }
-            P::Key(K::Denied | K::SizeOverflow)
-            | P::Expansion(X::Key(K::Denied | K::SizeOverflow))
+            P::Key(K::SizeOverflow)
+            | P::Expansion(X::Key(K::SizeOverflow))
             | P::Limited { .. }
             | P::NodeWire(fsl_foundation::node_wire::NodeWireError::Denied) => {
                 fsl_replay_base::proof_result::TerminalStorage::incomplete(
@@ -1946,6 +1955,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                         &input,
                         package_form,
                         memory.clone(),
+                        exec,
                     ) {
                         Ok(program) => program,
                         Err(_) => {
@@ -1987,16 +1997,17 @@ pub(crate) fn package_global_behavior_item<'a>(
                         ));
                     }
                 };
-                let metadata = match super::recording_input::Protocol::package(&input, &protocol) {
-                    Ok(Some(metadata)) => metadata,
-                    Ok(None) => return Ok(unsupported_global_protocol()),
-                    Err(refusal) => {
-                        return Ok(crate::analyze::EngineReport::Refused(engine_refusal(
-                            &refusal,
-                        )))
-                    }
-                };
-                let over_type = program.over_type.clone();
+                let metadata =
+                    match super::recording_input::Protocol::package(&input, &protocol, exec) {
+                        Ok(Some(metadata)) => metadata,
+                        Ok(None) => return Ok(unsupported_global_protocol()),
+                        Err(refusal) => {
+                            return Ok(crate::analyze::EngineReport::Refused(engine_refusal(
+                                &refusal,
+                            )))
+                        }
+                    };
+                let over_type = &program.over_type;
                 // FR-882-AC-3: a scalar `over` is observed through the one model
                 // the request selects; several selections are not yet admitted.
                 if !matches!(over_type, filament_exact::ValueType::Reference(_))
@@ -2015,7 +2026,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                 if let Some(role) = missing_package_role(&program, &binding) {
                     return Ok(missing_role_report(index, &role));
                 }
-                let instances = match claim_over_instances(index, &model, &over_type) {
+                let instances = match claim_over_instances(index, &model, over_type, exec) {
                     Ok(instances) => instances,
                     Err(report) => return Ok(*report),
                 };
@@ -2045,9 +2056,15 @@ pub(crate) fn package_global_behavior_item<'a>(
                         selected: selected_protocol,
                         max_candidates,
                     });
-                    let replay_subject = clone_protocol_subject(&subject);
-                    let certificate_subject = clone_protocol_subject(&subject);
-                    let scan_subject = clone_protocol_subject(&subject);
+                    let (replay_subject, certificate_subject, scan_subject) =
+                        match clone_protocol_subjects(&subject, exec) {
+                            Ok(subjects) => subjects,
+                            Err(stop) => {
+                                return Ok(crate::analyze::EngineReport::Refused(
+                                    crate::analyze::items::kernel_stop_refusal(stop),
+                                ))
+                            }
+                        };
                     let report = every_behavior_result(
                         index,
                         claim,
@@ -2254,7 +2271,6 @@ pub(crate) fn global_behavior_item<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     let form = form.clone();
     let input = input.clone();
-    let finite_limits = super::finite_replay_limits(limits);
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         filament_checked::model::capability::Capability::GlobalConformance,
@@ -2267,6 +2283,15 @@ pub(crate) fn global_behavior_item<'a>(
             let exec = &mut exec;
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
+                let finite_limits =
+                    match super::finite_replay_limits(limits, exec.bounds(), exec.builder()) {
+                        Ok(limits) => limits,
+                        Err(stop) => {
+                            return Ok(crate::analyze::EngineReport::Refused(
+                                crate::analyze::items::kernel_stop_refusal(stop),
+                            ))
+                        }
+                    };
                 let subject_builder = super::finite_replay::ReplaySubject {
                     package,
                     input: &input,
@@ -2289,7 +2314,7 @@ pub(crate) fn global_behavior_item<'a>(
                     .binders()
                     .first()
                     .filter(|binder| binder.node().is_none())
-                    .map(|binder| binder.value_type().clone())
+                    .map(|binder| binder.value_type())
                 else {
                     return Ok(internal_fault());
                 };
@@ -2308,7 +2333,7 @@ pub(crate) fn global_behavior_item<'a>(
                         fsl_replay::InconclusiveCause::NoInitialState,
                     ));
                 }
-                let instances = match claim_over_instances(index, &model, &over_type) {
+                let instances = match claim_over_instances(index, &model, over_type, exec) {
                     Ok(instances) => instances,
                     Err(report) => return Ok(*report),
                 };
@@ -2325,14 +2350,15 @@ pub(crate) fn global_behavior_item<'a>(
                 } else {
                     instances
                 };
-                let metadata = match super::recording_input::Protocol::source(protocol, package) {
-                    Ok(metadata) => metadata,
-                    Err(refusal) => {
-                        return Ok(crate::analyze::EngineReport::Refused(engine_refusal(
-                            &refusal,
-                        )))
-                    }
-                };
+                let metadata =
+                    match super::recording_input::Protocol::source(protocol, package, exec) {
+                        Ok(metadata) => metadata,
+                        Err(refusal) => {
+                            return Ok(crate::analyze::EngineReport::Refused(engine_refusal(
+                                &refusal,
+                            )))
+                        }
+                    };
                 let mut reports = Vec::with_capacity(instances.len());
                 let mut remaining = form.clone();
                 for over in instances {
@@ -2367,9 +2393,15 @@ pub(crate) fn global_behavior_item<'a>(
                             Err(_) => return Ok(internal_fault()),
                         }
                     };
-                    let replay_subject = clone_protocol_subject(&subject);
-                    let certificate_subject = clone_protocol_subject(&subject);
-                    let scan_subject = clone_protocol_subject(&subject);
+                    let (replay_subject, certificate_subject, scan_subject) =
+                        match clone_protocol_subjects(&subject, exec) {
+                            Ok(subjects) => subjects,
+                            Err(stop) => {
+                                return Ok(crate::analyze::EngineReport::Refused(
+                                    crate::analyze::items::kernel_stop_refusal(stop),
+                                ))
+                            }
+                        };
                     let report = match every_behavior_result(
                         index,
                         claim,
@@ -2403,7 +2435,7 @@ pub(crate) fn global_behavior_item<'a>(
                         break;
                     }
                 }
-                Ok(select_global_report(reports, &accounting))
+                Ok(select_global_report(reports, &accounting, exec))
             })();
             Ok(report?.with_accounting(accounting))
         },
@@ -2415,10 +2447,11 @@ fn claim_over_instances(
     index: fsl_foundation::RequestIndex,
     model: &ModelSystem<'_>,
     over_type: &filament_exact::ValueType,
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<fsl_eval::model_subject::ModelInstance>, Box<crate::analyze::EngineReport>> {
     if matches!(over_type, filament_exact::ValueType::Reference(_)) {
         return model
-            .claim_instances(over_type)
+            .claim_instances(over_type, exec.bounds(), exec.builder())
             .map(|instances| instances.as_slice().to_vec())
             .map_err(
                 |failure| match crate::analyze::items::instance_stop(failure) {
@@ -2548,18 +2581,42 @@ fn package_subject<'a>(
 
 fn clone_protocol_subject<'a>(
     subject: &fsl_eval::model_subject::ProtocolSubject<'a>,
-) -> fsl_eval::model_subject::ProtocolSubject<'a> {
-    fsl_eval::model_subject::ProtocolSubject {
+    exec: &EvalContext<'_>,
+) -> Result<fsl_eval::model_subject::ProtocolSubject<'a>, filament_exact::Stop> {
+    Ok(fsl_eval::model_subject::ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
             simulation: subject.model.simulation.clone(),
-            proof_bounds: subject.model.proof_bounds.clone(),
+            proof_bounds: subject
+                .model
+                .proof_bounds
+                .iter()
+                .map(|proof| proof.checked_copy(exec.bounds(), exec.builder()))
+                .collect::<Result<_, _>>()?,
         },
         protocol: subject.protocol.clone(),
         over: subject.over.clone(),
         roles: subject.roles.clone(),
         capacities: subject.capacities.clone(),
         memory: subject.memory.clone(),
-    }
+    })
+}
+
+fn clone_protocol_subjects<'a>(
+    subject: &fsl_eval::model_subject::ProtocolSubject<'a>,
+    exec: &EvalContext<'_>,
+) -> Result<
+    (
+        fsl_eval::model_subject::ProtocolSubject<'a>,
+        fsl_eval::model_subject::ProtocolSubject<'a>,
+        fsl_eval::model_subject::ProtocolSubject<'a>,
+    ),
+    filament_exact::Stop,
+> {
+    Ok((
+        clone_protocol_subject(subject, exec)?,
+        clone_protocol_subject(subject, exec)?,
+        clone_protocol_subject(subject, exec)?,
+    ))
 }
 
 fn consume_run_stats(
@@ -2585,12 +2642,21 @@ fn consume_run_stats(
 fn select_global_report(
     mut reports: Vec<ConformanceReport>,
     accounting: &AccountingCapture,
+    exec: &EvalContext<'_>,
 ) -> crate::analyze::EngineReport {
     let records = reports
         .iter()
         .map(|report| &report.terminal)
         .collect::<Vec<_>>();
-    let selected = crate::analyze::instance_records::decisive(&records);
+    let selected =
+        match crate::analyze::instance_records::decisive(&records, exec.bounds(), exec.builder()) {
+            Ok(selected) => selected,
+            Err(stop) => {
+                return crate::analyze::EngineReport::Refused(
+                    crate::analyze::items::kernel_stop_refusal(stop),
+                )
+            }
+        };
     let mut report = reports.remove(selected);
     if let Some(fingerprint) = accounting.as_ref().ok().and_then(|item| item.fingerprint()) {
         report
@@ -2909,7 +2975,7 @@ fn every_behavior_result(
         record.set_limit("max_automaton_states", item_limits.max_automaton_states)
     });
     let outcome = match fsl_engine_explicit::model_check::check_protocol_with_accounting(
-        request, cancel, accounting,
+        request, accounting, exec,
     ) {
         Ok(outcome) => outcome,
         Err(refusal) => {
@@ -2954,9 +3020,9 @@ fn every_behavior_result(
             max_store_buffer: form.max_store_buffer,
             max_messages: form.max_messages,
             max_live_instances: form.max_live_instances,
-            cancel,
         },
         output_owner,
+        exec,
     ) {
         Ok(record) => record,
         Err(stop) => {
@@ -3015,7 +3081,7 @@ fn every_behavior_result(
 }
 
 /// A global-conformance counterexample that can be replayed from a checked subject.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ConformanceCounterexample {
     /// A protocol-system counterexample over every behaviour.
     Protocol(Box<TemporalCounterexample<ProtocolTransition>>),
@@ -3124,7 +3190,9 @@ impl ConformanceReplayRefusal {
                 ReplayRefusal::Admission(
                     AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
                 ) => record.catalog,
-                ReplayRefusal::Cancelled(_) => CatalogCode::new("cancelled", "caller-cancelled"),
+                ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled { .. }) => {
+                    CatalogCode::new("cancelled", "caller-cancelled")
+                }
                 ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::BoundExceeded(bound)) => {
                     bound.catalog_code()
                 }
@@ -3259,14 +3327,12 @@ impl CatalogCoded for ConformanceReplayRefusal {
             }
             match refusal {
                 fsl_replay::ReplayRefusal::NativeProtocolKey(original) => {
-                    if let Some((setting, actual, consumed, bound, locus)) =
+                    if let Some((setting, actual, locus)) =
                         super::recording::RecordingRefusal::native_prefix_limit(original)
                     {
                         let mut fields = std::collections::BTreeMap::from([
                             ("setting", setting.name().to_owned()),
                             ("actual", actual.to_string()),
-                            ("consumed", consumed.to_string()),
-                            ("bound", bound.to_string()),
                             ("kind", setting.kind().catalog_cause().to_owned()),
                         ]);
                         if let Some(locus) = locus {
@@ -3290,7 +3356,9 @@ impl CatalogCoded for ConformanceReplayRefusal {
                 fsl_replay::ReplayRefusal::Request(
                     fsl_replay::ReplayRequestRefusal::BoundExceeded(bound),
                 ) => return bound.catalog_fields(),
-                fsl_replay::ReplayRefusal::Cancelled(source) => {
+                fsl_replay::ReplayRefusal::ValueMaterialization(
+                    filament_exact::Stop::Cancelled { cause: source },
+                ) => {
                     return Some(std::collections::BTreeMap::from([(
                         "source",
                         match source {
@@ -3299,6 +3367,14 @@ impl CatalogCoded for ConformanceReplayRefusal {
                         }
                         .to_owned(),
                     )]))
+                }
+                fsl_replay::ReplayRefusal::ValueMaterialization(stop) => {
+                    let (code, cause) =
+                        fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                    return Some(std::collections::BTreeMap::from([
+                        ("code", code.as_str().to_owned()),
+                        ("cause", cause.to_owned()),
+                    ]));
                 }
                 _ => {}
             }
@@ -3780,7 +3856,10 @@ impl<M: fsl_eval::simulation::protocol::MemoryModel> PublicationFunds for Native
         match self.held.as_mut() {
             Some(lease) => {
                 let more = u64::try_from(bytes).map_err(|_| unrepresentable())?;
-                let total = lease.bytes().checked_add(more).ok_or_else(unrepresentable)?;
+                let total = lease
+                    .bytes()
+                    .checked_add(more)
+                    .ok_or_else(unrepresentable)?;
                 lease.resize(total).map_err(stopped)
             }
             None => {

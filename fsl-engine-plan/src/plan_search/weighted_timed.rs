@@ -360,11 +360,15 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 let scenarios =
                     project_support(system, &self.nodes[parent].scenarios, &cell.support, self.ctx)
                         .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop)))?;
+                let step = self
+                    .ops
+                    .copy_step(self.ctx, &step)
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
                 self.admit_scenarios(
                     parent,
                     next,
                     (key.clone(), None),
-                    step.clone(),
+                    step,
                     scenarios,
                     (Some((cell, claim)), None),
                 )?;

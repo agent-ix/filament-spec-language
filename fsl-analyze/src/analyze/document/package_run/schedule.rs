@@ -71,13 +71,23 @@ enum Unread {
     Stopped(filament_exact::Stop),
 }
 
-fn rational(read: &CheckedLiteralRead<'_>) -> Result<Rational, Unread> {
+fn rational(read: &CheckedLiteralRead<'_>, exec: &EvalContext<'_>) -> Result<Rational, Unread> {
     match &read.value {
         CheckedLiteralValue::Rational {
             numerator,
             denominator,
-        } => Rational::new(numerator.clone(), denominator.clone()).map_err(|_| Unread::Malformed),
-        CheckedLiteralValue::Integer(value) => Ok(Rational::from_integer(value.clone())),
+        } => {
+            if denominator.is_zero() {
+                return Err(Unread::Malformed);
+            }
+            Rational::from_parts(numerator, denominator, exec.bounds(), exec.builder())
+                .map_err(Unread::Stopped)
+        }
+        CheckedLiteralValue::Integer(value) => {
+            let one = Integer::from(1_i64);
+            Rational::from_parts(value, &one, exec.bounds(), exec.builder())
+                .map_err(Unread::Stopped)
+        }
         _ => Err(Unread::Malformed),
     }
 }
@@ -105,6 +115,13 @@ fn read(
     ordinal: u64,
     exec: &EvalContext<'_>,
 ) -> ScheduleSubjectResult {
+    let admission_exec = fsl_foundation::exec::Exec::route_root(
+        exec.bounds(),
+        fsl_foundation::exec::StorageOwner::new(
+            exec.builder().clone(),
+            fsl_foundation::Setting::StorageBuilderBytes.name(),
+        ),
+    );
     let roots = fsl_package::schedulability_roots(package.package(), exec.bounds(), exec.builder())
         .map_err(Unread::Stopped)?
         .map_err(|_| Unread::Malformed)?;
@@ -120,19 +137,36 @@ fn read(
     let mut unit = String::new();
     let mut tasks = Vec::new();
     for task in claim.tasks() {
-        let deadline = task.deadline();
+        let deadline = task
+            .deadline(exec.bounds(), exec.builder())
+            .map_err(Unread::Stopped)?;
         if unit.is_empty() {
             unit = unit_name(package, deadline.type_id);
         }
-        let period = rational(&task.period())?;
-        let wcet = match task.wcet_hi() {
+        let period = rational(
+            &task.period(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+            exec,
+        )?;
+        let wcet_hi = task
+            .wcet_hi(exec.bounds(), exec.builder())
+            .map_err(Unread::Stopped)?;
+        let wcet = match wcet_hi {
             Some(hi) => Wcet::Dual {
-                lo: rational(&task.wcet())?,
-                hi: rational(&hi)?,
+                lo: rational(
+                    &task.wcet(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+                    exec,
+                )?,
+                hi: rational(&hi, exec)?,
             },
-            None => Wcet::Single(rational(&task.wcet())?),
+            None => Wcet::Single(rational(
+                &task.wcet(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+                exec,
+            )?),
         };
-        let priority = match task.priority() {
+        let priority = match task
+            .priority(exec.bounds(), exec.builder())
+            .map_err(Unread::Stopped)?
+        {
             Some(CheckedLiteralRead {
                 value: CheckedLiteralValue::Integer(value),
                 ..
@@ -148,15 +182,21 @@ fn read(
                     min_interarrival: period,
                 },
             },
-            deadline: rational(&deadline)?,
+            deadline: rational(&deadline, exec)?,
             wcet,
             priority,
             criticality: match task.criticality() {
                 CheckedTaskCriticality::Lo => Criticality::Lo,
                 CheckedTaskCriticality::Hi => Criticality::Hi,
             },
-            jitter: rational(&task.jitter())?,
-            blocking: rational(&task.blocking())?,
+            jitter: rational(
+                &task.jitter(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+                exec,
+            )?,
+            blocking: rational(
+                &task.blocking(exec.bounds(), exec.builder()).map_err(Unread::Stopped)?,
+                exec,
+            )?,
         });
     }
     let schedule = match claim.kind() {
@@ -169,16 +209,26 @@ fn read(
         }
         CheckedSchedulabilityKind::Response => ClosedFormScheduleClaim::Response {
             task: identifier(claim.response_task().ok_or(Unread::Malformed)?, exec)?,
-            bound: rational(&claim.response_bound().ok_or(Unread::Malformed)?)?,
+            bound: rational(
+                &claim
+                    .response_bound(exec.bounds(), exec.builder())
+                    .map_err(Unread::Stopped)?
+                    .ok_or(Unread::Malformed)?,
+                exec,
+            )?,
         },
     };
     // The task set's name is not a decision fact: no engine, record or
     // counterexample reads it.
     let name =
         QualifiedName::new(vec![identifier("TaskSet", exec)?]).map_err(|_| Unread::Malformed)?;
-    let subject = admission::task_set(name, tasks)
-        .and_then(|set| admission::subject(set, schedule))
-        .map(|subject| (subject, unit));
+    let subject = match admission::task_set(name, tasks, &admission_exec)
+        .and_then(|set| admission::subject(set, schedule, &admission_exec))
+    {
+        Ok(subject) => Ok((subject, unit)),
+        Err(admission::Admission::Refused(refusal)) => Err(refusal),
+        Err(admission::Admission::Stopped(stop)) => return Err(Unread::Stopped(stop)),
+    };
     Ok((root.occurrence().clone(), release_backed, subject))
 }
 
@@ -320,7 +370,17 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                 admitted: if prepared_task.is_some() {
                     None
                 } else {
-                    CheckedSchedule::from_package(self.package, declaration, ordinal).ok()
+                    match CheckedSchedule::from_package(
+                        self.package,
+                        declaration,
+                        ordinal,
+                        self.exec,
+                    )
+                    .map_err(|stop| self.stopped(stop))?
+                    {
+                        Ok(schedule) => Some(schedule),
+                        Err(_) => None,
+                    }
                 },
                 read,
             },

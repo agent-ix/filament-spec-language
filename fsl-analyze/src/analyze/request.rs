@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind};
@@ -861,7 +860,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let execute = Box::new(|| {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
             },
         );
@@ -1716,8 +1715,16 @@ fn work<'a>(
             }
         }
         None if item.kind == Capability::ValueValidity => {
+            let root = limits.route_root(cancel);
+            let exec = root.exec();
             let select = |name: &str| {
-                fsl_replay::value_check::ValueTarget::select(package, name, &item.claim)
+                fsl_replay::value_check::ValueTarget::select(
+                    package,
+                    name,
+                    &item.claim,
+                    exec.bounds(),
+                    exec.builder(),
+                )
             };
             let selection = match super::document::induction::clause_owner(package, &item.claim) {
                 Some(owner) => select(owner),
@@ -1729,8 +1736,7 @@ fn work<'a>(
                     .filter_map(|name| name.last())
                     .find_map(|name| select(name.as_str()).ok())
                     .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm),
-            }
-            .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.value)));
+            };
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines
                     .get(backend.id())
@@ -2535,7 +2541,7 @@ mod tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );

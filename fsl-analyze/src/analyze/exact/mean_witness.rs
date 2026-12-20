@@ -14,7 +14,7 @@ pub(super) fn refute(
     targets: &[bool],
     request: &chain_search::Refutation<'_, '_, '_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
 ) -> Option<EngineReport> {
     let ProbForm::MeanTime {
         bound: Bound::AtMost(threshold),
@@ -27,7 +27,8 @@ pub(super) fn refute(
         return None;
     }
     let (_, _, start) = single_initial(&product.initial)?;
-    let mut cx = proof_document::Cx::new(request.document_limits, request.cancel, &mut *exec);
+    let mut context = exec.ctx_mut();
+    let mut cx = proof_document::Cx::new(request.document_limits, request.cancel, &mut context);
     if let Err(error) = cx.charge(
         product
             .states
@@ -122,7 +123,7 @@ pub(super) fn refute(
         crate::exact_probabilistic::ELAPSED_REWARD,
         UnboundedObjective::Min,
         request.limits,
-        request.cancel,
+        exec,
     ) {
         Ok(solved) => solved,
         Err(error) => return Some(unbounded_failure(error, request.limits, request.subject)),

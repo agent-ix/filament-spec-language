@@ -1304,7 +1304,7 @@ fn with_package_settlement<R>(
                         continue;
                     }
                     let key = match held {
-                        Some(wire) => wire.key(&row.claim).ok(),
+                        Some(wire) => Some(wire.key(&row.claim, bounds, storage).map_err(stopped)?),
                         None => owner
                             .node_key(&row.claim, bounds, storage)
                             .map_err(stopped)?,
@@ -2449,7 +2449,9 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                     occurrence.clone(),
                     abstract_initial,
                     self.limits.position_limit,
+                    self.exec,
                 )
+                .map_err(|stop| self.stopped(stop))?
                 .map_err(|_| fault())?
             }
             _ => return Err(fault()),
@@ -2590,6 +2592,8 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             self.binding.clone(),
             self.limits,
             claim.clone(),
+            self.exec.bounds(),
+            self.exec.builder(),
         )
         .map_err(|refusal| match refusal {
             fsl_replay::PackageRefinementRefusal::Preparation(failure) => {
@@ -3551,7 +3555,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             })?;
         use fsl_eval::simulation::model::ModelEvaluator;
         package
-            .hyper_reference_literals(&clause, None)
+            .hyper_reference_literals(&clause, None, bounds, storage)
             .map_err(|_| pending("hyper-reference-bindings"))?;
         // Hyper requirements are reconstructed from the authenticated form.
         // requirement_items currently carries HP-1 rows only. Every admitted
@@ -3787,7 +3791,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             let operation_contract = PackageOperationContractInput::relation(
                 package,
                 &form,
-                relation.clone(),
+                relation,
                 claim.clone(),
                 input,
                 self.limits.position_limit,

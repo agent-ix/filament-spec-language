@@ -7,18 +7,18 @@ mod bounded;
 use filament_exact::Stop;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ProtocolSubject;
-use fsl_eval::simulation::InitialStream as _;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
     live_instance_bound, ProtocolRefusal, ProtocolSystem, ProtocolTransition, Ra, Sc, StepKind,
     SubjectMemory, Tso,
 };
+use fsl_eval::simulation::InitialStream as _;
 use fsl_eval::simulation::{ExpansionStop, StateKeyError, SubjectSystem, TransitionSystem};
-use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay::{CounterexampleKind, TemporalCounterexample};
 use fsl_replay_base::model_check::fingerprint::fingerprint as compute_fingerprint;
 use fsl_replay_base::model_check::spill::{Frontier, Resident, SeenSet, SpillStorageError};
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use super::conformance_system;
