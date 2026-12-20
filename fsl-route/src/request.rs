@@ -1719,7 +1719,8 @@ mod tests {
             .expect("a fixture role");
         OccurrenceKey::new(
             node(9),
-            filament_exact::Origin::construct(role, 0, &bounds, &storage).expect("a fixture origin"),
+            filament_exact::Origin::construct(role, 0, &bounds, &storage)
+                .expect("a fixture origin"),
         )
     }
 
@@ -2052,12 +2053,7 @@ mod tests {
         for (requirements, bounds, expected) in cases {
             let mut writer = RequestWriter::new();
             let refusal = writer
-                .bounded_item(
-                    occurrence(),
-                    &requirements,
-                    bounds,
-                    (&limits.0, &limits.1),
-                )
+                .bounded_item(occurrence(), &requirements, bounds, (&limits.0, &limits.1))
                 .expect_err("the bounds refuse");
             assert_eq!(refusal, expected);
             assert_eq!(
