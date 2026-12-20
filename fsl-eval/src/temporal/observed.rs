@@ -27,12 +27,13 @@ use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::engine::DecisiveSearch;
+use super::facts::ClauseFacts;
 use super::finite_window::{evaluate_finite_window, TimestampedTrace, Valuation};
 use super::letters::{classify, copy_value, copy_values, Classified};
 use super::observed_aggregate;
 use super::tape::{TapeEntry, TapeLetter, TapeReading};
 use super::window::{
-    AggregateAtom, WindowRead, WindowSource, WindowTrace, DEFAULT_MAX_WINDOW_VALUES,
+    AggregateAtom, TermError, WindowRead, WindowSource, WindowTrace, DEFAULT_MAX_WINDOW_VALUES,
 };
 use super::{
     AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
@@ -238,22 +239,23 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
     ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     let represented = stamps.len();
-    let trace = match (loop_start.clone(), through) {
-        (Some((start, delay)), None) => super::TimedTrace::lasso(stamps, start, delay),
+    let loop_at = loop_start.as_ref().map(|(start, _)| *start);
+    let trace = match (loop_start, through) {
+        (Some((start, delay)), None) => super::TimedTrace::lasso(stamps, start, delay, &*ctx),
         (Some(_), Some(_)) => Err(TemporalRefusal::Fault(InternalFault::new(
             "temporal.timed",
             "lasso-has-no-through-boundary",
         ))),
-        (None, Some(through)) => super::TimedTrace::through(stamps, through),
-        (None, None) => super::TimedTrace::new(stamps),
+        (None, Some(through)) => super::TimedTrace::through(stamps, through, &*ctx),
+        (None, None) => super::TimedTrace::new(stamps, &*ctx),
     };
     trace.and_then(|trace| {
-        let activation_positions: Vec<usize> = match (clause.activation(), loop_start.as_ref()) {
+        let activation_positions: Vec<usize> = match (clause.activation(), loop_at) {
             (Activation::Origin, _) => vec![0],
-            (Activation::Each { .. }, Some((start, _))) => (0..usize::try_from(*start)
+            (Activation::Each { .. }, Some(start)) => (0..usize::try_from(start)
                 .unwrap_or(usize::MAX))
                 .chain(
-                    (0..represented.saturating_sub(usize::try_from(*start).unwrap_or(0)))
+                    (0..represented.saturating_sub(usize::try_from(start).unwrap_or(0)))
                         .map(|offset| represented.saturating_add(offset)),
                 )
                 .collect(),
@@ -738,15 +740,23 @@ fn evaluate_window_over(
             }
         }
     }
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let facts = match positions {
-        ObservedPositions::Tape(_) => {
-            crate::temporal::facts::ClauseFacts::of_checked_letters(clause.clause())
+        ObservedPositions::Tape(_) | ObservedPositions::Samples(_) => {
+            ClauseFacts::of_checked_letters(clause.clause(), bounds, storage)
         }
         ObservedPositions::Objects { .. } | ObservedPositions::ObjectTape { .. } => {
-            crate::temporal::facts::ClauseFacts::of_checked(clause.clause())
+            ClauseFacts::of_checked(clause.clause(), bounds, storage)
         }
-        ObservedPositions::Samples(_) => {
-            crate::temporal::facts::ClauseFacts::of_checked_letters(clause.clause())
+    };
+    let facts = match facts {
+        Ok(facts) => facts,
+        Err(stop) => {
+            return ObservedWindowRun {
+                result: Err(super::visit::refusal(&*ctx, stop)),
+                stopped: None,
+                undefined: None,
+            };
         }
     };
     let result = evaluate_finite_window(&facts, trace, &mut letters, ctx)
@@ -801,14 +811,25 @@ impl CarriedWindow {
         valuations: WindowValuations<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> ObservedWindowRun {
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
         let facts = match positions {
             ObservedPositions::Tape(_) => {
-                crate::temporal::facts::ClauseFacts::of_checked_letters(clause.clause())
+                ClauseFacts::of_checked_letters(clause.clause(), bounds, storage)
             }
             ObservedPositions::Objects { .. }
             | ObservedPositions::ObjectTape { .. }
             | ObservedPositions::Samples(_) => {
-                crate::temporal::facts::ClauseFacts::of_checked(clause.clause())
+                ClauseFacts::of_checked(clause.clause(), bounds, storage)
+            }
+        };
+        let facts = match facts {
+            Ok(facts) => facts,
+            Err(stop) => {
+                return ObservedWindowRun {
+                    result: Err(super::visit::refusal(&*ctx, stop)),
+                    stopped: None,
+                    undefined: None,
+                };
             }
         };
         let mut state = match self.state.clone() {
@@ -1450,7 +1471,7 @@ impl ObservedLetters<'_> {
         if self.clause.clause().trigger().is_some() {
             bindings.push(copy_value(&*ctx, sample)?);
         }
-        bindings.extend(captures);
+        bindings.extend(copy_values(&*ctx, &captures)?);
         let mut refused = None;
         let reading = observed_aggregate::read(
             self.package,
@@ -1470,8 +1491,11 @@ impl ObservedLetters<'_> {
             Err(LetterStop::Refused) => return Err(self.refuse(refused, position)),
             Err(other) => return Err(other),
         };
-        let aggregate = AggregateAtom::of_checked(checked, threshold)
-            .map_err(|_| stop("checked-aggregate-term-is-valid"))?;
+        let aggregate = AggregateAtom::of_checked(checked, threshold, &Numbers::of(&*ctx))
+            .map_err(|error| match error {
+                TermError::Stopped(stop) => LetterStop::of_kernel(&*ctx, stop),
+                TermError::Refused(_) => stop("checked-aggregate-term-is-valid"),
+            })?;
         let mut source = observed_aggregate::SampleWindowSource {
             package: self.package,
             expressions,
@@ -2262,7 +2286,7 @@ impl PackageLetters<'_> {
             }
         };
         let mut refused = None;
-        let reading = observed_aggregate::reading(evaluation, &mut refused);
+        let reading = observed_aggregate::reading(&*ctx, evaluation, &mut refused);
         if let Some(evaluation) = refused {
             self.stopped = Some(if self.context.is_some() {
                 HoldsStop::RefusedUse {
@@ -2348,7 +2372,10 @@ impl PackageLetters<'_> {
                 .map_err(|_| fault("duration-aggregate-timestamps-are-ordered"))?,
         };
         let aggregate = AggregateAtom::of_checked(checked, threshold, &Numbers::of(&*ctx))
-            .map_err(|_| fault("checked-aggregate-term-is-valid"))?;
+            .map_err(|error| match error {
+                TermError::Stopped(stop) => LetterStop::of_kernel(&*ctx, stop),
+                TermError::Refused(_) => fault("checked-aggregate-term-is-valid"),
+            })?;
         let reading = aggregate.evaluate_valuation_with_visits(
             &window_trace,
             &mut PackageAggregateSource {
@@ -2864,10 +2891,19 @@ fn evaluate_package_finite_window_with_context(
         },
         valuations,
     };
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let facts = match positions {
-        PackagePositions::Objects { .. } => crate::temporal::facts::ClauseFacts::of_checked(clause),
-        PackagePositions::Samples(_) => {
-            crate::temporal::facts::ClauseFacts::of_checked_letters(clause)
+        PackagePositions::Objects { .. } => ClauseFacts::of_checked(clause, bounds, storage),
+        PackagePositions::Samples(_) => ClauseFacts::of_checked_letters(clause, bounds, storage),
+    };
+    let facts = match facts {
+        Ok(facts) => facts,
+        Err(stop) => {
+            return ObservedWindowRun {
+                result: Err(super::visit::refusal(&*ctx, stop)),
+                stopped: None,
+                undefined: None,
+            };
         }
     };
     let result = evaluate_finite_window(&facts, trace, &mut letters, ctx)

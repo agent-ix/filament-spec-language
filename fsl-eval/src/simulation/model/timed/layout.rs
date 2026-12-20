@@ -219,7 +219,6 @@ impl TimedSystem<'_, '_> {
                             (values.elements().len(), Some(values.elements()))
                         }
                         Value::Integer(count) if depth == end => {
-                            if let Some(policy) = policy {}
                             let n = count.to_u64().ok_or_else(|| stop(BROKEN))?;
                             (usize::try_from(n).map_err(|_| stop(BROKEN))?, None)
                         }

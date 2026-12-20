@@ -17,7 +17,6 @@ use filament_exact::{Rational, Stop, StorageBox, StorageLease};
 use fsl_eval_kernel::try_sort_by;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use std::cmp::Ordering;
-use std::convert::Infallible;
 
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::task::ClockOp;
@@ -698,16 +697,7 @@ impl TimedSystem<'_, '_> {
 
     /// Every atomic clock constraint of the model: each guard part's, those
     /// of each quantifier family below it (FR-230 "Family parts"), and each
-    /// time invariant's bounds. Empty for a model with no clocks.
-    #[implements("FR-236-AC-3")]
-    pub(in crate::simulation::model) fn compared_constraints(
-        &self,
-    ) -> Vec<&CheckedClockConstraint> {
-        infallible(self.compared_constraints_in(&mut LegacyFunding))
-    }
-
-    /// Every original guard/family/invariant clock constraint, in the same
-    /// order as the legacy walk, admitted under the context's bounds and
+    /// time invariant's bounds, admitted under the context's bounds and
     /// builder storage before traversal and growth. No constraints are
     /// deduplicated or selected from certificate rows.
     ///
@@ -745,10 +735,23 @@ impl TimedSystem<'_, '_> {
     /// clock fields are, to the entry of every field a collection write carries its value into
     /// (FR-230 "Collection-valued writes"), directly or through further
     /// writes: the value is compared with that field's constants after the
-    /// write. Every engine's per-field bound or cap is read through this.
+    /// write. Every engine's per-field bound or cap is read through this:
+    /// `above(after, before)` says whether `after` exceeds `before`, and a
+    /// raised entry is a clone of the larger one, so a held value is shared.
+    ///
+    /// # Errors
+    ///
+    /// The stop of a comparison, and the original cancellation and kernel
+    /// storage stops, size overflow or allocation failure. A later stop may
+    /// leave completed monotone raises; callers discard the profile on error.
     #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
-    pub fn raise_by_carries<T: Clone + Ord>(&self, largest: &mut [T]) {
-        infallible(self.raise_by_carries_in(largest, &mut LegacyFunding));
+    pub fn raise_by_carries_with_budget<T: Clone>(
+        &self,
+        largest: &mut [T],
+        above: impl FnMut(&T, &T) -> Result<bool, Stop>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), ModelKeyError> {
+        self.raise_by_carries_in(largest, above, &mut CallerFunding::new(ctx))
     }
 
     /// Raise u64 per-field clock bounds through the original conservative carry
@@ -768,15 +771,20 @@ impl TimedSystem<'_, '_> {
         largest: &mut [u64],
         ctx: &EvalContext<'_>,
     ) -> Result<(), ModelKeyError> {
-        self.raise_by_carries_in(largest, &mut CallerFunding::new(ctx))
+        self.raise_by_carries_in(
+            largest,
+            |after, before| Ok(after > before),
+            &mut CallerFunding::new(ctx),
+        )
     }
 
     #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
-    fn raise_by_carries_in<T: Clone + Ord, A: SourceFunding>(
+    fn raise_by_carries_in<T: Clone>(
         &self,
         largest: &mut [T],
-        funding: &mut A,
-    ) -> Result<(), A::Error> {
+        above: impl FnMut(&T, &T) -> Result<bool, Stop>,
+        funding: &mut CallerFunding<'_, '_>,
+    ) -> Result<(), ModelKeyError> {
         funding.work(1)?;
         let Some(model) = self.timed_model() else {
             return Ok(());
@@ -795,7 +803,7 @@ impl TimedSystem<'_, '_> {
             }),
             funding,
         )?;
-        raise_caps(largest, &moves, funding)
+        raise_caps(largest, &moves, above, funding)
     }
 
     /// The largest constant any guard, time invariant or reset of the model
@@ -803,16 +811,18 @@ impl TimedSystem<'_, '_> {
     ///
     /// # Errors
     ///
-    /// The stop of a bounded comparison or copy under `ctx`.
+    /// The stop of reading the constraints or of a bounded comparison or
+    /// copy under `ctx`.
     #[implements("FR-236-AC-3")]
-    pub fn max_constant(&self, ctx: &EvalContext<'_>) -> Result<Rational, Stop> {
+    pub fn max_constant(&self, ctx: &EvalContext<'_>) -> Result<Rational, TimedStop> {
         let numbers = Numbers::of(ctx);
         let mut max = numbers.zero()?;
         let Some(model) = self.timed_model() else {
             return Ok(max);
         };
         let compared = self
-            .compared_constraints()
+            .compared_constraints_with_budget(ctx)
+            .map_err(key_stop)?
             .into_iter()
             .map(CheckedClockConstraint::bound);
         let resets = model
@@ -997,7 +1007,7 @@ impl TimedSystem<'_, '_> {
         entry: usize,
         stutter_delay: &Rational,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<Repetition<'b>>, Stop> {
+    ) -> Result<Option<Repetition<'b>>, TimedStop> {
         let numbers = Numbers::of(ctx);
         let positions = behaviour.positions();
         let Some(looped) = positions.get(entry..).filter(|looped| !looped.is_empty()) else {
@@ -1098,24 +1108,24 @@ fn past(
     numbers.add(value, &numbers.mul(total, &count)?)
 }
 
-/// Funding hooks for this one original source walk and carry closure. The
-/// admitted implementation borrows the caller; the legacy wrapper is infallible.
+/// The timed stop of a refused constraint walk: a kernel stop travels as
+/// itself, a buffer that cannot be sized or allocated as an allocation stop.
+fn key_stop(error: ModelKeyError) -> TimedStop {
+    match error {
+        ModelKeyError::Stopped(stop) => TimedStop::from(stop),
+        ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => {
+            TimedStop::Expansion(crate::simulation::ExpansionStop::allocation(requested))
+        }
+        _ => TimedStop::Expansion(crate::simulation::ExpansionStop::allocation(usize::MAX)),
+    }
+}
+
+/// Funding hooks for this one original source walk and carry closure,
+/// borrowing the caller's context.
 trait SourceFunding {
     type Error;
     fn work(&mut self, units: usize) -> Result<(), Self::Error>;
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error>;
-}
-
-struct LegacyFunding;
-impl SourceFunding for LegacyFunding {
-    type Error = Infallible;
-    fn work(&mut self, _: usize) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
-        values.push(value);
-        Ok(())
-    }
 }
 
 /// The caller's context as the funding of a source walk. Visits poll its
@@ -1176,13 +1186,6 @@ impl SourceFunding for CallerFunding<'_, '_> {
         }
         values.push(value);
         Ok(())
-    }
-}
-
-fn infallible<T>(result: Result<T, Infallible>) -> T {
-    match result {
-        Ok(value) => value,
-        Err(never) => match never {},
     }
 }
 
@@ -1269,14 +1272,14 @@ fn carry_moves<
 }
 
 /// Entries only rise to another entry, so this original least fixed point ends.
-/// Admitted callers instantiate T as u64; generic legacy clones retain their
-/// existing allocation policy without estimating arbitrary Clone storage.
+/// A raised entry is a clone of the larger one: a `u64` or a shared held value.
 #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
-fn raise_caps<T: Clone + Ord, A: SourceFunding>(
+fn raise_caps<T: Clone>(
     largest: &mut [T],
     moves: &[(usize, usize)],
-    funding: &mut A,
-) -> Result<(), A::Error> {
+    mut above: impl FnMut(&T, &T) -> Result<bool, Stop>,
+    funding: &mut CallerFunding<'_, '_>,
+) -> Result<(), ModelKeyError> {
     let mut raised = true;
     while raised {
         funding.work(1)?;
@@ -1286,7 +1289,7 @@ fn raise_caps<T: Clone + Ord, A: SourceFunding>(
             let (Some(after), Some(before)) = (largest.get(into), largest.get(from)) else {
                 continue;
             };
-            if after > before {
+            if above(after, before).map_err(ModelKeyError::Stopped)? {
                 funding.work(1)?;
                 let after = after.clone();
                 if let Some(entry) = largest.get_mut(from) {
@@ -1297,13 +1300,6 @@ fn raise_caps<T: Clone + Ord, A: SourceFunding>(
         }
     }
     Ok(())
-}
-
-/// The receiver's collection fields `written` carries elements from, in
-/// pre-order. Both callers use the same explicit heap stack at any depth.
-#[cfg(test)]
-fn fields_read<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {
-    infallible(fields_read_in(written, read, &mut LegacyFunding));
 }
 
 /// The receiver's collection fields `written` carries elements from. An
@@ -1497,6 +1493,20 @@ mod tests {
         )
     }
 
+    /// Whether `after` exceeds `before`, for raising `u64` caps.
+    #[allow(clippy::unnecessary_wraps)]
+    fn above(after: &u64, before: &u64) -> Result<bool, Stop> {
+        Ok(after > before)
+    }
+
+    /// The receiver's collection fields `written` carries elements from, in
+    /// pre-order, read under an ample test budget.
+    fn fields_read<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {
+        let bounds = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&bounds, storage(1 << 30), SETTINGS);
+        fields_read_in(written, read, &mut CallerFunding::new(&ctx)).expect("funded read");
+    }
+
     fn storage(builder_bytes: u64) -> StorageLimits {
         StorageLimits {
             pending_bytes: 1024,
@@ -1540,11 +1550,6 @@ mod tests {
             vec![part(vec![constraint(3, 4)])],
         ];
         let invariant = [constraint(4, 5)];
-        let legacy = infallible(collect_constraints(
-            guards.iter().map(Vec::as_slice),
-            std::iter::once(invariant.as_slice()),
-            &mut LegacyFunding,
-        ));
         let bounds = bounds(Cancel::new());
         let ctx = EvalContext::route_root(&bounds, storage(1024), SETTINGS);
         let mut funding = CallerFunding::new(&ctx);
@@ -1561,7 +1566,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![2, 0, 1, 3, 4]
         );
-        assert_eq!(actual, legacy);
         assert!(
             std::ptr::eq(actual[0], &guards[0][0].clocks()[0]),
             "constraints borrow the original source atom"
@@ -1640,11 +1644,6 @@ mod tests {
                 .enumerate()
                 .map(|(index, path)| (index, path.as_slice()))
         };
-        let legacy = infallible(carry_moves(
-            clock_rows,
-            std::iter::once(writes.iter().map(|(field, written)| (*field, written))),
-            &mut LegacyFunding,
-        ));
         let bounds = bounds(Cancel::new());
         let ctx = EvalContext::route_root(&bounds, storage(1024), SETTINGS);
         let mut funding = CallerFunding::new(&ctx);
@@ -1655,15 +1654,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(moves, vec![(1, 0), (2, 0), (2, 1), (2, 0)]);
-        assert_eq!(moves,legacy,"duplicate reads and differing collection shapes retain the original conservative edges");
         let mut caps = [0_u64, 1, 9, 2];
-        let mut legacy_caps = caps;
-        infallible(raise_caps(&mut legacy_caps, &legacy, &mut LegacyFunding));
-        raise_caps(&mut caps, &moves, &mut funding).unwrap();
+        raise_caps(&mut caps, &moves, above, &mut funding).unwrap();
         assert_eq!(caps, [9, 9, 9, 2]);
-        assert_eq!(caps, legacy_caps);
         let before = ctx.builder().live();
-        raise_caps(&mut caps, &moves, &mut funding).unwrap();
+        raise_caps(&mut caps, &moves, above, &mut funding).unwrap();
         assert_eq!(
             ctx.builder().live(),
             before,
@@ -1710,7 +1705,7 @@ mod tests {
         let stopped = bounds(cancelled);
         let ctx = EvalContext::route_root(&stopped, storage(1024), SETTINGS);
         assert_eq!(
-            raise_caps(&mut caps, &[(1, 0)], &mut CallerFunding::new(&ctx)),
+            raise_caps(&mut caps, &[(1, 0)], above, &mut CallerFunding::new(&ctx)),
             Err(ModelKeyError::Cancelled(CancelCause::Deadline)),
             "the observed cause is kept, never a bound"
         );

@@ -330,7 +330,7 @@ pub fn timed_accumulate(
             Ok(positions) => positions,
             Err(reading) => return Ok(reading),
         };
-        let mut sum = reader.number(Numbers::zero)?;
+        let mut sum = reader.number(|numbers| numbers.zero())?;
         for k in first + 1..=last {
             let reward = entry(rewards, k)?;
             sum = reader.number(|numbers| numbers.add(&sum, reward))?;
@@ -369,9 +369,9 @@ fn fraction(
     settled((|| {
         let (start, origin) = reader.represented(activation)?;
         let close = reader.number(|numbers| numbers.add(&origin, horizon))?;
-        let zero = reader.number(Numbers::zero)?;
-        let mut held = reader.number(Numbers::zero)?;
-        let mut total = reader.number(Numbers::zero)?;
+        let zero = reader.number(|numbers| numbers.zero())?;
+        let mut held = reader.number(|numbers| numbers.zero())?;
+        let mut total = reader.number(|numbers| numbers.zero())?;
         let mut read = false;
         let mut k = start;
         loop {
@@ -394,7 +394,7 @@ fn fraction(
             }
             read = true;
             let weight = match weigh {
-                Weigh::Positions => reader.number(Numbers::one)?,
+                Weigh::Positions => reader.number(|numbers| numbers.one())?,
                 Weigh::Given(weights) => {
                     let weight = entry(weights, k)?;
                     reader.number(|numbers| numbers.copy(weight))?

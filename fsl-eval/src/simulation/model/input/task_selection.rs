@@ -201,22 +201,22 @@ impl<'p> PackageModelInput<'p> {
     /// Borrow the selected original task premises before constructing an engine.
     ///
     /// # Errors
-    /// The original native allowance or observing cancellation stops preparation.
+    /// The caller's bounds or storage stop preparation.
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
     pub fn prepare_task_selection(
         &self,
         declaration: &CheckedNodeId,
         ordinal: u64,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         Option<TaskProductSelection<'_>>,
         fsl_package_read::input_preparation::InputPreparationFailure,
     > {
         use fsl_package_read::input_preparation::InputPreparation;
         let mut context = InputPreparation::new(
-            Some(budget),
-            cancel,
+            bounds,
+            storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "task-product-selection",
