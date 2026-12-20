@@ -64,6 +64,7 @@ pub(crate) trait ClauseHost {
         name: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
+        ctx: &EvalContext<'_>,
     ) -> Result<Observation, CallFailure>;
 
     /// The clause's evaluation.
@@ -82,6 +83,7 @@ impl ClauseHost for CheckedPackage {
         name: &QualifiedName,
         observations: &AdmittedObservations,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
+        _ctx: &EvalContext<'_>,
     ) -> Result<Observation, CallFailure> {
         Ok(resolve_clause(self, name, observations)?.observation())
     }
@@ -260,7 +262,8 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, '_, '_, H> {
         name: &QualifiedName,
         observations: &Self::Input,
     ) -> Result<Observation, CallFailure> {
-        self.0.clause_observation(name, observations, self.1)
+        self.0
+            .clause_observation(name, observations, self.1, &self.2.borrow())
     }
     fn clause_using(
         &self,
@@ -306,7 +309,7 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for PlanClauses<'_, '_, '_, H> {
         observations: &Self::Input,
     ) -> Result<Observation, CallFailure> {
         self.package
-            .clause_observation(name, observations, self.types)
+            .clause_observation(name, observations, self.types, &self.ctx.borrow())
     }
 
     #[implements("FR-940-AC-78", "FR-1012-AC-19")]

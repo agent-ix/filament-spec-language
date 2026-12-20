@@ -677,6 +677,7 @@ fn evaluate_hyper_holds_inner(
 fn function_projection(
     package: &BarePackage<'_>,
     function: &QualifiedName,
+    ctx: &EvalContext<'_>,
 ) -> Result<fsl_package_read::reader_protocol_projection::ReaderProtocolProjection, CallFailure> {
     let name = function
         .as_unqualified()
@@ -1833,6 +1834,7 @@ pub fn evaluate_frame(
     operations: &impl PackageOperations,
     frame: &NodeKey,
     invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<FrameEvaluation, CallFailure> {
     if invocation.frame != *frame {
         return Err(InputRefusal::ObservationsMismatch.into());
@@ -1885,12 +1887,19 @@ fn state_clause(
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: &filament_semantic_value::declaration::TypeEnvironment,
+    ctx: &EvalContext<'_>,
 ) -> Result<fsl_package_read::BareStateClause, CallFailure> {
     let declared = name
         .as_unqualified()
         .ok_or_else(|| InputRefusal::UnknownClause(name.render_double_colon()))?;
     package
-        .project_state_clause_with_types(&observations.clause, declared, types, ctx.bounds(), ctx.builder())
+        .project_state_clause_with_types(
+            &observations.clause,
+            declared,
+            types,
+            ctx.bounds(),
+            ctx.builder(),
+        )
         .map_err(|failure| match failure {
             BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::MissingNode(_)
@@ -1941,7 +1950,7 @@ fn evaluate_state_clause_observed(
     ctx: &mut EvalContext<'_>,
     limits: Option<super::ConsequentObservationLimits>,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    let clause = state_clause(package, name, observations, types)?;
+    let clause = state_clause(package, name, observations, types, ctx)?;
     run_state_clause(package, &clause, observations, types, ctx, limits)
 }
 
@@ -2165,7 +2174,7 @@ pub(crate) fn post_targets(
     let world = package
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
-    let clause = state_clause(package, name, observations, world.types())?;
+    let clause = state_clause(package, name, observations, world.types(), ctx)?;
     let names: Vec<String> = clause
         .parameters()
         .iter()
@@ -2224,8 +2233,10 @@ impl ProjectedReward {
     pub fn of(
         package: &BarePackage<'_>,
         reward: &filament_checked::model::probabilistic::CheckedReadReward,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, BareSelectionFailure> {
-        let projection = package.project_clause_function(reward.function(), ctx.bounds(), ctx.builder())?;
+        let projection = package.project_clause_function(reward.function(), bounds, storage)?;
         let selected = projection.selected_function().ok_or_else(|| {
             fsl_package_read::SlotSelectionFailure::MalformedNode(reward.function().clone())
         })?;
@@ -2272,8 +2283,9 @@ impl super::clause_set::ClauseHost for BarePackage<'_> {
         name: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
+        ctx: &EvalContext<'_>,
     ) -> Result<filament_checked::model::observation::Observation, CallFailure> {
-        Ok(state_clause(self, name, observations, types)?.observation())
+        Ok(state_clause(self, name, observations, types, ctx)?.observation())
     }
 
     #[implements("FR-940-AC-78")]
@@ -2373,7 +2385,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         let mut function_evaluations = 0;
         let mut function_case_limit_reached = false;
         let evaluation = (|| {
-            let projection = function_projection(self, function)?;
+            let projection = function_projection(self, function, ctx)?;
             let selected = projection.selected_function().ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new(
                     "FR-945",
@@ -2444,7 +2456,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         ctx: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
-        let projection = function_projection(self, function)?;
+        let projection = function_projection(self, function, ctx)?;
         let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         prepared_function::call(&world, &projection, arguments, objects, ctx, run)
     }
