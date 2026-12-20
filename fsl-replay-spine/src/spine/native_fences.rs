@@ -2,8 +2,8 @@
 //! FR-662, FR-767: check verified native fences under one caller selection.
 
 pub(crate) use crate::outcome::front_end_values::FenceCheckCause;
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
 use fsl_foundation::{Code, Source, SourceIdentity};
 use ix_trace_rs::implements;
@@ -157,8 +157,9 @@ fn extraction_cause(original: &Source, cause: fsl_source::Cause) -> FenceCheckCa
 pub fn check_native_fences<W: super::SourceWriter>(
     request: &NativeFenceRequest<'_>,
     limits: CheckLimits,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<Staged<NativeFenceReport>, StageFailure<FenceCheckCause>> {
+    let cancel = ctx.bounds().cancel();
     if let Some(cause) = cancel.cause() {
         return Err(StageFailure::Cancelled(cause));
     }
@@ -232,7 +233,13 @@ pub fn check_native_fences<W: super::SourceWriter>(
                 };
                 add_work(&mut work, parsed.work());
                 let parsed = parsed.into_value();
-                let models = super::select(&parsed, request.packages, limits.spine.model, cancel)?;
+                let models = super::select(
+                    &parsed,
+                    request.packages,
+                    limits.spine.model,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )?;
                 add_work(&mut work, models.work());
                 let models = models.into_value();
                 let name = body.identity().identity.clone();
@@ -246,7 +253,8 @@ pub fn check_native_fences<W: super::SourceWriter>(
                                 &models,
                                 request.dependencies,
                                 limits.spine,
-                                cancel,
+                                ctx.bounds(),
+                                ctx.builder(),
                             )
                         },
                     ),
@@ -257,7 +265,8 @@ pub fn check_native_fences<W: super::SourceWriter>(
                             &models,
                             request.dependencies,
                             limits.spine,
-                            cancel,
+                            ctx.bounds(),
+                            ctx.builder(),
                         ),
                     ),
                 }
