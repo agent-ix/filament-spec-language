@@ -19,7 +19,8 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_eval::CallFailure;
-use filament_exact::{ObjectReference, Value};
+use filament_exact::{ObjectReference, Stop, Value};
+use fsl_foundation::diagnostic::Spelling;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -27,7 +28,7 @@ use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::letters::{LettersRefusal, Observed};
-use super::reference_bindings::{ReferenceBindings, ReferenceLiteralKey};
+use super::reference_bindings::{ReferenceBinding, ReferenceBindings, ReferenceLiteralKey};
 use super::walk::{rows_of, stop};
 use super::ModelEvaluator;
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
@@ -111,30 +112,26 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         let literals =
             package.hyper_reference_literals(clause, components, ctx.bounds(), ctx.builder())?;
         for (object_type, identity) in &literals {
-            let mut first_declaring: Option<(usize, String)> = None;
-            for (component, (system, bindings)) in
-                systems.iter().zip(&reference_bindings).enumerate()
-            {
-                if system.model.type_key(object_type.clone()).is_none() {
-                    continue;
-                }
-                let current = format!("{:?}", bindings.get(object_type, identity));
-                if let Some((first_component, first_binding)) = &first_declaring {
-                    if *first_binding != current {
-                        let identity = identity
-                            .iter()
-                            .map(|byte| format!("{byte:02x}"))
-                            .collect::<String>();
-                        return Err(LettersRefusal::ReferenceBindingsDisagree {
-                            object_type: format!("{:?}", object_type),
-                            identity,
-                            components: vec![*first_component, component],
-                            bindings: vec![first_binding.clone(), current],
-                        });
-                    }
-                } else {
-                    first_declaring = Some((component, current));
-                }
+            let declaring = systems
+                .iter()
+                .zip(&reference_bindings)
+                .enumerate()
+                .filter(|(_, (system, _))| system.model.type_key(object_type.clone()).is_some())
+                .map(|(component, (_, bindings))| (component, bindings.get(object_type, identity)));
+            if let Some([first, other]) = disagreement(declaring) {
+                let identity = identity
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                return Err(LettersRefusal::ReferenceBindingsDisagree {
+                    object_type: object_type
+                        .to_debug_text(ctx.bounds(), ctx.builder())?
+                        .as_str()
+                        .to_owned(),
+                    identity,
+                    components: vec![first.0, other.0],
+                    bindings: vec![spell_binding(first.1, ctx)?, spell_binding(other.1, ctx)?],
+                });
             }
         }
         let mut overlapping = Vec::new();
@@ -411,5 +408,100 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                 }
             }
         }
+    }
+}
+
+/// The first declaring component and the first later one whose binding of a
+/// literal differs from it, by value.
+fn disagreement<'b>(
+    declaring: impl IntoIterator<Item = (usize, Option<&'b ReferenceBinding>)>,
+) -> Option<[(usize, Option<&'b ReferenceBinding>); 2]> {
+    let mut declaring = declaring.into_iter();
+    let first = declaring.next()?;
+    declaring
+        .find(|(_, binding)| *binding != first.1)
+        .map(|other| [first, other])
+}
+
+/// The complete spelling of one component's binding in a refusal: the
+/// kernel's `Debug` of an identity does not name it.
+fn spell_binding(
+    binding: Option<&ReferenceBinding>,
+    ctx: &EvalContext<'_>,
+) -> Result<String, Stop> {
+    Ok(match binding {
+        None => "None".to_owned(),
+        Some(ReferenceBinding::Fixed(reference)) => format!(
+            "Fixed(universe {}, type {}, object {})",
+            Spelling::new(ctx.bounds(), ctx.builder()).key(reference.universe().root_type())?,
+            reference
+                .object_type()
+                .to_debug_text(ctx.bounds(), ctx.builder())?
+                .as_str(),
+            reference.object().as_str(),
+        ),
+        Some(ReferenceBinding::CreatedObject {
+            object_type,
+            identity,
+            population,
+            populations,
+        }) => format!(
+            "CreatedObject(type {}, identity {identity:?}, population {population:?}, \
+             populations {populations:?})",
+            object_type
+                .to_debug_text(ctx.bounds(), ctx.builder())?
+                .as_str(),
+        ),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{disagreement, spell_binding, EvalContext, ReferenceBinding};
+    use crate::context::StorageSettings;
+    use filament_eval::StorageLimits;
+    use filament_exact::{ObjectId, ObjectReference};
+
+    /// FR-1000-AC-11: two components binding one literal to distinct
+    /// references disagree, though the kernel's `Debug` of the two is one text.
+    #[ix_trace_rs::trace("TC-2957", "FR-1000-AC-11")]
+    #[test]
+    fn distinct_references_that_debug_alike_disagree() {
+        let (bounds, _) = crate::test_support::context();
+        let ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes: 1 << 20,
+            },
+            StorageSettings {
+                pending: "storage.pending_bytes",
+                builder: "storage.builder_bytes",
+            },
+        );
+        let fixed = |universe: &str| {
+            ReferenceBinding::Fixed(crate::test_support::built(ObjectReference::construct(
+                crate::test_ids::universe_id(universe),
+                crate::test_ids::effective_id("M::Vault"),
+                crate::test_support::built(ObjectId::construct(
+                    "w".to_owned(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )),
+                ctx.bounds(),
+                ctx.builder(),
+            )))
+        };
+        let (a, b) = (fixed("a"), fixed("b"));
+        assert_eq!(format!("{a:?}"), format!("{b:?}"), "the premise");
+
+        assert!(disagreement([(0, Some(&a)), (1, Some(&a))]).is_none());
+        let [first, other] = disagreement([(0, Some(&a)), (1, Some(&a)), (2, Some(&b))])
+            .expect("distinct references disagree");
+        assert_eq!((first.0, other.0), (0, 2));
+        assert_ne!(
+            spell_binding(first.1, &ctx).unwrap(),
+            spell_binding(other.1, &ctx).unwrap()
+        );
     }
 }
