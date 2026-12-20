@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The protocol closure's discovery index is separate from exact replay witnesses.
 use super::{
-    charge_closure_path, fault, protocol_class, stop_verdict, AbstractProtocolSystem, Budget,
-    ModelCheckLimit, ModelFinding, ProtocolCandidate, ProtocolTrace, ReachedLimit, RefinementRead,
-    StepVerdict,
+    charge_closure_path, fault, protocol_class, protocol_key_verdict,
+    AbstractProtocolSystem, Budget, EvalContext, ModelCheckLimit, ModelFinding, ProtocolCandidate,
+    ProtocolTrace, ReachedLimit, RefinementRead, StepVerdict,
 };
 use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
 use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSet, SpillStorageError};
@@ -85,6 +85,7 @@ pub(super) fn protocol_closure_traces(
     transition_limit: u64,
     retained: Option<&Budget>,
     mut search: ClosureSearch<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<
     (
         Vec<fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef>,
@@ -130,8 +131,8 @@ pub(super) fn protocol_closure_traces(
             let mut closure_paths = Vec::new();
             let seed_candidate = seed.candidates.last().unwrap_or(&seed.start);
             let seed_key = system
-                .state_key(seed_candidate)
-                .map_err(|_| Box::new(fault("protocol-state-encodes")))?
+                .state_key(seed_candidate, ctx)
+                .map_err(|error| Box::new(protocol_key_verdict(system, error)))?
                 .0;
             closure_states
                 .entry(seed_key.clone())
@@ -163,8 +164,8 @@ pub(super) fn protocol_closure_traces(
                     .clone();
                 if !expansions.contains_key(key) {
                     let expansion = system
-                        .successors(state.as_ref())
-                        .map_err(|stop| Box::new(stop_verdict(system.model(), stop)))?;
+                        .successors(state.as_ref(), ctx)
+                        .map_err(|stop| Box::new(super::stop_verdict(system.model(), stop)))?;
                     expanded = expanded.saturating_add(
                         u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX),
                     );
@@ -193,8 +194,8 @@ pub(super) fn protocol_closure_traces(
                             continue;
                         }
                         let (post_key, _) = system
-                            .state_key(&post)
-                            .map_err(|_| Box::new(fault("protocol-state-encodes")))?;
+                            .state_key(&post, ctx)
+                            .map_err(|error| Box::new(protocol_key_verdict(system, error)))?;
                         let transition_key = system
                             .transition_key(&transition)
                             .map_err(|_| Box::new(fault("protocol-transition-encodes")))?;
@@ -247,8 +248,8 @@ pub(super) fn protocol_closure_traces(
                 let repeated_start = closure_paths.len();
                 for (transition, post_candidate) in closure_successors {
                     let post_key = system
-                        .state_key(post_candidate.as_ref())
-                        .map_err(|_| Box::new(fault("protocol-state-encodes")))?
+                        .state_key(post_candidate.as_ref(), ctx)
+                        .map_err(|error| Box::new(protocol_key_verdict(system, error)))?
                         .0;
                     let identity = search.identity(&post_key);
                     let hit = known.get(&identity)?;

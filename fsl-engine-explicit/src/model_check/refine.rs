@@ -48,8 +48,8 @@ use super::refinement_protocol::{
     },
     subject::{with_bound_systems, with_source_abstract_world},
 };
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -71,7 +71,8 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
-    ExpansionLimit, ExpansionStop, InitialStateRefusal, SubjectSystem, TransitionSystem,
+    ExpansionStop, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
+    TransitionSystem,
 };
 use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 use fsl_replay_base::certificate::simulation::vocabulary::{
@@ -83,7 +84,6 @@ use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, ModelStep, RefinementFailure, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus,
 };
-use fsl_replay_base::model_check::limits::value_bound;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats, UndecidedCause};
 use fsl_replay_base::proof_result::assumption_witness::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
@@ -116,7 +116,7 @@ use super::fair_summary::{
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use super::initial::{admit_initial, Refused};
-use super::{refusal::fault, FingerprintOptions, ModelCheckRefusal};
+use super::{exec, refusal::fault, FingerprintOptions, ModelCheckRefusal};
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::Budget;
 use fsl_replay_base::model_check::fingerprint::fingerprint;
@@ -280,10 +280,11 @@ impl From<ModelCheckRefusal> for End {
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_refinement(
     request: RefinementCheckRequest<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    check_with(request, cancel, abstract_classes, None)
+    let result = check_with(request, abstract_classes, None, ctx);
+    settle_refinement_stop(result, ctx)
 }
 
 /// Preserve actual native search setup and key-input events through every refinement exit.
@@ -291,11 +292,38 @@ pub fn check_refinement(
 #[doc(hidden)]
 pub fn check_refinement_with_accounting(
     request: RefinementCheckRequest<'_>,
-    cancel: &Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    check_with(request, cancel, abstract_classes, Some(accounting))
+    let result = check_with(request, abstract_classes, Some(accounting), ctx);
+    settle_refinement_stop(result, ctx)
+}
+
+/// A stop is never a refusal: a refusal that carries a route stop settles as
+/// the safety half's stopped outcome; every other refusal stays one.
+fn settle_refinement_stop(
+    result: Result<RefinementOutcome, ModelCheckRefusal>,
+    ctx: &EvalContext<'_>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    let Err(refusal) = result else {
+        return result;
+    };
+    match super::check::settle_stop::<ConcreteTransition>(Err(refusal), ctx)? {
+        ModelCheckOutcome::Stopped {
+            cause,
+            limit,
+            stats,
+        } => Ok(RefinementOutcome {
+            safety: SafetyOutcome::Stopped {
+                cause,
+                limit,
+                stats,
+            },
+            liveness: None,
+        }),
+        _ => Err(fault("a-settled-refusal-is-a-stop")),
+    }
 }
 
 /// How the second phase reads the classes of `F_A`: [`abstract_classes`] in
@@ -311,15 +339,15 @@ type ClassesOf = fn(
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 fn check_with(
     request: RefinementCheckRequest<'_>,
-    cancel: &Cancel,
     classes_of: ClassesOf,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     with_source_abstract_world(
         request.refinement,
         &request.concrete.simulation,
         request.abstract_package,
-        |world| check_with_world(&request, world, cancel, classes_of, accounting),
+        |world| check_with_world(&request, world, classes_of, accounting, ctx),
     )
     .map_err(open_refusal)?
 }
@@ -329,9 +357,9 @@ fn check_with(
 fn check_with_world(
     request: &RefinementCheckRequest<'_>,
     abstract_world: &dyn RefinementWorld,
-    cancel: &Cancel,
     classes_of: ClassesOf,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
     let max_states = request.limits.limits.max_states;
@@ -345,7 +373,8 @@ fn check_with_world(
             request.abstract_protocol_binding.as_ref(),
         ),
         (max_states, request.spill_memory_ceiling_bytes),
-        |systems| check_opened(request, systems, cancel, classes_of, accounting),
+        ctx,
+        |systems, ctx| check_opened(request, systems, classes_of, accounting, ctx),
     );
     match opened {
         Ok(outcome) => outcome,
@@ -396,8 +425,8 @@ fn check_with_world(
             let simulation = &request.concrete.simulation;
             let safety = match expansion_end(
                 stop,
-                &simulation.limits.value,
                 simulation.limits.expansion.max_candidates,
+                ctx,
             ) {
                 End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
                 End::Stopped(cause, limit) => SafetyOutcome::Stopped {
@@ -424,9 +453,9 @@ fn check_with_world(
 fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,
-    cancel: &Cancel,
     classes_of: ClassesOf,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
     let protocol_system = systems.abstract_protocol.as_ref();
@@ -436,8 +465,8 @@ fn check_opened(
         ..
     } = systems;
     let simulation = &request.concrete.simulation;
-    check_model_bounds(&concrete, BOUND_POSITIONS).map_err(not_simulated)?;
-    check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
+    check_model_bounds(&concrete, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
+    check_model_bounds(&abstract_system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
     if let Some(accounting) = accounting.as_deref_mut() {
         fsl_engine_kernel::analyze::accounting::update(accounting, |core| {
             if let Some(options) = request.fingerprint {
@@ -475,13 +504,11 @@ fn check_opened(
         fingerprint: request.fingerprint,
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
         fingerprint_key_inputs: 0,
-        value_limits: simulation.limits.value,
         max_candidates: simulation.limits.expansion.max_candidates,
-        cancel,
         retained: request
             .retained
             .cloned()
-            .unwrap_or_else(|| published_item_budget(simulation.limits.value, cancel)),
+            .unwrap_or_else(|| published_item_budget(ctx.bounds().cancel())),
         nodes: Vec::new(),
         known: SeenSet::new(),
         resident: Resident::new(request.spill_memory_ceiling_bytes),
@@ -494,36 +521,22 @@ fn check_opened(
         classes_of,
     };
     let distinct = std::cell::Cell::new(0);
-    let states: Box<dyn Iterator<Item = Result<ConcreteState, InitialStateRefusal>> + '_> =
-        match run.concrete_protocol {
-            Some(system) => Box::new(system.initial().map(|candidate| {
-                candidate
-                    .map(|candidate| ConcreteState::Protocol(Box::new(candidate)))
-                    .map_err(InitialStateRefusal::Construction)
-            })),
-            None => Box::new(
-                concrete
-                    .initial_for_search(
-                        request.limits.limits.max_states,
-                        None,
-                        None,
-                        request.spill_memory_ceiling_bytes.map(|_| &distinct),
-                    )
-                    .map(|state| state.map(|state| ConcreteState::Model(Box::new(state)))),
-            ),
-        };
-    let mut initial = states.peekable();
-    let safety = if initial.peek().is_none() {
-        SafetyOutcome::Undecided {
-            cause: SafetyUndecided::NoInitialState,
-            stats: run.stats(),
-        }
-    } else {
+    let mut states = match run.concrete_protocol {
+        Some(system) => Roots::Protocol(system.initial()),
+        None => Roots::Model(concrete.initial_for_search(
+            request.limits.limits.max_states,
+            None,
+            None,
+            request.spill_memory_ceiling_bytes.map(|_| &distinct),
+        )),
+    };
+    let first = states.next(ctx);
+    let safety = if let Some(first) = first {
         let explored = match request.spill_memory_ceiling_bytes {
             Some(bytes) if !Resident::fits(&run.resident, 0) => {
                 Err(Run::stopped(ModelCheckLimit::SpillMemoryBytes, bytes))
             }
-            _ => run.explore(initial, &distinct),
+            _ => run.explore((Some(first), states), &distinct, ctx),
         };
         let cleanup = run.close_spill();
         if !matches!(
@@ -537,12 +550,12 @@ fn check_opened(
                 depth: widen(run.max_depth.unwrap_or(0)),
                 stats: run.stats(),
             },
-            Ok(()) if run.abstract_protocol.is_some() => match run.protocol_divergence() {
+            Ok(()) if run.abstract_protocol.is_some() => match run.protocol_divergence(ctx) {
                 Ok(Some(counterexample)) => SafetyOutcome::Violated {
                     counterexample: Box::new(counterexample),
                     stats: run.stats(),
                 },
-                Ok(None) => match run.protocol_assumption_strengthening() {
+                Ok(None) => match run.protocol_assumption_strengthening(ctx) {
                     Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
                     Ok(()) => SafetyOutcome::HoldsUncertified { stats: run.stats() },
                     Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
@@ -584,15 +597,12 @@ fn check_opened(
                 },
             },
             Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
-            Ok(()) => match run.certificate() {
+            Ok(()) => match run.certificate(ctx) {
                 Ok(certificate) => SafetyOutcome::Holds {
                     certificate: Box::new(certificate),
                     stats: run.stats(),
                 },
-                Err(fault) => SafetyOutcome::Fault {
-                    fault,
-                    stats: run.stats(),
-                },
+                Err(end) => run.ended(end)?,
             },
             Err(End::Refusal(refusal)) => return Err(refusal),
             Err(End::Undecided(cause)) => SafetyOutcome::Undecided {
@@ -613,6 +623,11 @@ fn check_opened(
                 stats: run.stats(),
             },
         }
+    } else {
+        SafetyOutcome::Undecided {
+            cause: SafetyUndecided::NoInitialState,
+            stats: run.stats(),
+        }
     };
     let liveness = if abstract_operation_fairness(refinement).next().is_none() {
         None
@@ -620,37 +635,99 @@ fn check_opened(
         safety,
         SafetyOutcome::Holds { .. } | SafetyOutcome::HoldsUncertified { .. }
     ) {
-        Some(LivenessHalf::Checked(run.liveness()?))
+        Some(LivenessHalf::Checked(run.liveness(ctx)?))
     } else {
         None
     };
     Ok(RefinementOutcome { safety, liveness })
 }
 
-/// An expansion stop: a named budget settles V-7 naming it, a broken
-/// invariant is a fault, any other stop settles V-7 with no limit.
-fn expansion_end(
-    stop: ExpansionStop,
-    value_limits: &filament_exact::ValueLimits,
-    max_candidates: u64,
-) -> End {
-    if let Some(requested) = stop.allocation_requested {
-        return End::Refusal(ModelCheckRefusal::Encoding(
-            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-        ));
+/// The state key bytes of a protocol `candidate`: an encoding refusal is the
+/// broken invariant `invariant`, and a carried stop is the run's stop.
+fn candidate_key(
+    protocol: &AbstractProtocolSystem<'_>,
+    candidate: &ProtocolCandidate,
+    ctx: &EvalContext<'_>,
+    invariant: &'static str,
+) -> Result<Vec<u8>, End> {
+    protocol
+        .state_key(candidate, ctx)
+        .map(|(key, _)| key)
+        .map_err(|error| key_end(error, ctx, invariant))
+}
+
+/// A state key `error` of a helper whose broken invariant is a refusal:
+/// an encoding refusal is the fault `invariant`, and a carried stop is the
+/// run's stop.
+fn refused_key(error: StateKeyError, ctx: &EvalContext<'_>, invariant: &'static str) -> End {
+    match error {
+        StateKeyError::Encoding(_) => fault(invariant).into(),
+        StateKeyError::Stopped(stop) => kernel_end(stop, ctx, invariant),
     }
-    match stop.limit {
-        Some(ExpansionLimit::ValueLimit(counter)) => Run::stopped(
-            ModelCheckLimit::ValueLimit { counter },
-            value_bound(value_limits, counter),
-        ),
-        Some(ExpansionLimit::MaxCandidates) => {
-            Run::stopped(ModelCheckLimit::MaxCandidates, max_candidates)
+}
+
+/// A copy of a product step. Every step of the untimed refinement product is
+/// built with no delay, so the copy is exact.
+fn untimed_step(step: &ModelStep<ConcreteTransition>) -> ModelStep<ConcreteTransition> {
+    ModelStep {
+        transition: step.transition.clone(),
+        post_state: step.post_state.clone(),
+        delay: None,
+    }
+}
+
+/// The concrete initial states, from the concrete protocol or the model.
+enum Roots<'s> {
+    Protocol(Box<dyn InitialStream<ProtocolCandidate, ProtocolRefusal> + 's>),
+    Model(Box<dyn InitialStream<ModelSimState, InitialStateRefusal> + 's>),
+}
+
+impl Roots<'_> {
+    fn next(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<ConcreteState, InitialStateRefusal>> {
+        match self {
+            Self::Protocol(stream) => stream.next_with(ctx).map(|candidate| {
+                candidate
+                    .map(|candidate| ConcreteState::Protocol(Box::new(candidate)))
+                    .map_err(InitialStateRefusal::Construction)
+            }),
+            Self::Model(stream) => stream
+                .next_with(ctx)
+                .map(|state| state.map(|state| ConcreteState::Model(Box::new(state)))),
         }
-        None if stop.is_internal_failure() => {
-            End::Fault(InternalFault::new("refinement-check", "model-expansion"))
+    }
+}
+
+/// An expansion stop: a named budget settles V-7 naming it, a carried route
+/// stop settles as its own record, a broken invariant is a fault.
+fn expansion_end(stop: ExpansionStop, max_candidates: u64, ctx: &EvalContext<'_>) -> End {
+    match super::check::expansion_stopped(stop, ctx, max_candidates) {
+        Err(refusal) => End::Refusal(refusal),
+        Ok(Some((cause, limit))) => End::Stopped(Box::new(cause), limit),
+        Ok(None) => End::Fault(InternalFault::new("refinement-check", "model-expansion")),
+    }
+}
+
+/// A kernel stop of the route, settled as the run's stopped end; a stop the
+/// route cannot record is the broken invariant `invariant`.
+fn kernel_end(stop: filament_exact::Stop, ctx: &EvalContext<'_>, invariant: &'static str) -> End {
+    match exec::record(ctx, stop) {
+        Ok(record) => {
+            let (cause, limit) = exec::incomplete(record);
+            End::Stopped(Box::new(cause), limit)
         }
-        None => End::Stopped(Box::new(IncompleteCause::ResourceExhausted), None),
+        Err(_) => End::Fault(InternalFault::new("refinement-check", invariant)),
+    }
+}
+
+/// A state key `error`: an encoding refusal is the broken invariant
+/// `invariant`, and a carried stop is the run's stop.
+fn key_end(error: StateKeyError, ctx: &EvalContext<'_>, invariant: &'static str) -> End {
+    match error {
+        StateKeyError::Encoding(_) => End::Fault(InternalFault::new("refinement-check", invariant)),
+        StateKeyError::Stopped(stop) => kernel_end(stop, ctx, invariant),
     }
 }
 
@@ -729,9 +806,7 @@ struct Run<'r, 'a> {
     abstract_protocol: Option<&'r AbstractProtocolSystem<'a>>,
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
-    value_limits: filament_exact::ValueLimits,
     max_candidates: u64,
-    cancel: &'r Cancel,
     /// The item's `analysis.retained_bytes` allowance.
     retained: Budget,
     nodes: Vec<Node>,
@@ -758,16 +833,17 @@ struct Run<'r, 'a> {
 
 impl Run<'_, '_> {
     #[implements("FR-141-AC-18")]
-    fn concrete_key(&self, state: &ConcreteState) -> Result<Vec<u8>, End> {
-        let (key, _) = Self::encoding(match state {
+    fn concrete_key(&self, state: &ConcreteState, ctx: &EvalContext<'_>) -> Result<Vec<u8>, End> {
+        let (key, _) = match state {
             ConcreteState::Model(state) => {
-                self.concrete.state_key(state, IdentityLimits::default())
+                self.concrete.state_key(state, IdentityLimits::default(), ctx)
             }
             ConcreteState::Protocol(state) => self
                 .concrete_protocol
                 .ok_or_else(|| fault("protocol-position-has-a-system"))?
-                .state_key(state),
-        })?;
+                .state_key(state, ctx),
+        }
+        .map_err(|error| key_end(error, ctx, "state-encodes"))?;
         Ok(key)
     }
 
@@ -790,7 +866,11 @@ impl Run<'_, '_> {
     }
 
     #[implements("FR-141-AC-18")]
-    fn concrete_expansion(&self, at: usize) -> Result<ConcreteExpansion, End> {
+    fn concrete_expansion(
+        &self,
+        at: usize,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ConcreteExpansion, End> {
         use fsl_eval::simulation::Expansion;
         let node = &self.nodes[at];
         if let Some(system) = self.concrete_protocol {
@@ -800,8 +880,8 @@ impl Run<'_, '_> {
                 .as_ref()
                 .ok_or_else(|| fault("protocol-node-retains-configuration"))?;
             let ((expansion, terminal), cut) = system
-                .successors_cut_and_terminal(candidate)
-                .map_err(|stop| self.expansion_stop(stop))?
+                .successors_cut_and_terminal(candidate, ctx)
+                .map_err(|stop| self.expansion_stop(stop, ctx))?
                 .ok_or_else(|| fault("protocol-configuration-matches-memory"))?;
             if cut.instances || cut.messages || cut.memory {
                 return Err(End::Undecided(SafetyUndecided::Undetermined(
@@ -827,8 +907,8 @@ impl Run<'_, '_> {
         }
         let expansion = self
             .concrete
-            .successors(&node.state)
-            .map_err(|stop| self.expansion_stop(stop))?;
+            .successors(&node.state, ctx)
+            .map_err(|stop| self.expansion_stop(stop, ctx))?;
         Ok((
             Expansion {
                 findings: expansion.findings,
@@ -858,7 +938,10 @@ impl Run<'_, '_> {
     /// refinement product. `Taken::Protocol` is intentionally a union at the
     /// step API; pairing each transition with its admitted pre/post candidate
     /// here avoids combining incompatible abstract paths in fairness checks.
-    fn candidate_graph(&mut self) -> Result<(Vec<CandidateNode>, Vec<usize>), End> {
+    fn candidate_graph(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(Vec<CandidateNode>, Vec<usize>), End> {
         let Some(protocol) = self.abstract_protocol else {
             return Err(End::Fault(InternalFault::new(
                 "refinement-check",
@@ -869,12 +952,7 @@ impl Run<'_, '_> {
         let mut by_product_key = BTreeMap::<(usize, Vec<u8>), usize>::new();
         for (product, node) in self.nodes.iter().enumerate() {
             for candidate in &node.position.abstract_protocol_states {
-                let (key, _) = protocol.state_key(candidate).map_err(|_| {
-                    End::Fault(InternalFault::new(
-                        "refinement-check",
-                        "protocol-candidate-state-key",
-                    ))
-                })?;
+                let key = candidate_key(protocol, candidate, ctx, "protocol-candidate-state-key")?;
                 let pair = (product, key.clone());
                 if by_product_key.contains_key(&pair) {
                     continue;
@@ -984,7 +1062,7 @@ impl Run<'_, '_> {
             })
             .collect::<Vec<_>>();
         for (source, (product, candidate, _, endpoint)) in candidates.iter().enumerate() {
-            self.poll()?;
+            Self::poll(ctx)?;
             if !endpoint {
                 continue;
             }
@@ -1014,15 +1092,7 @@ impl Run<'_, '_> {
                     .abstract_protocol_states
                     .iter()
                     .map(|candidate| {
-                        protocol
-                            .state_key(candidate)
-                            .map(|(key, _)| key)
-                            .map_err(|_| {
-                                End::Fault(InternalFault::new(
-                                    "refinement-check",
-                                    "protocol-candidate-state-key",
-                                ))
-                            })
+                        candidate_key(protocol, candidate, ctx, "protocol-candidate-state-key")
                     })
                     .collect::<Result<BTreeSet<_>, _>>()?;
                 match &edge.taken {
@@ -1033,12 +1103,8 @@ impl Run<'_, '_> {
                         )));
                     }
                     Taken::Stutter => {
-                        let (key, _) = protocol.state_key(candidate).map_err(|_| {
-                            End::Fault(InternalFault::new(
-                                "refinement-check",
-                                "protocol-candidate-state-key",
-                            ))
-                        })?;
+                        let key =
+                            candidate_key(protocol, candidate, ctx, "protocol-candidate-state-key")?;
                         if target_keys.contains(&key) {
                             if let Some(target) = by_product_key.get(&(target_product, key)) {
                                 graph[source].edges.push(CandidateEdge {
@@ -1055,8 +1121,8 @@ impl Run<'_, '_> {
                             .filter_map(|transition| protocol.transition_key(transition).ok())
                             .collect::<BTreeSet<_>>();
                         let expansion = protocol
-                            .successors(candidate)
-                            .map_err(|stop| self.expansion_stop(stop))?;
+                            .successors(candidate, ctx)
+                            .map_err(|stop| expansion_end(stop, self.max_candidates, ctx))?;
                         self.transitions =
                             self.transitions.saturating_add(expansion.successors.len());
                         if self.transitions > self.limits.limits.max_transitions {
@@ -1076,13 +1142,12 @@ impl Run<'_, '_> {
                             if !accepted.contains(&transition_key) {
                                 continue;
                             }
-                            let (post_key, _) =
-                                protocol.state_key(&post_candidate).map_err(|_| {
-                                    End::Fault(InternalFault::new(
-                                        "refinement-check",
-                                        "protocol-candidate-state-key",
-                                    ))
-                                })?;
+                            let post_key = candidate_key(
+                                protocol,
+                                &post_candidate,
+                                ctx,
+                                "protocol-candidate-state-key",
+                            )?;
                             if !target_keys.contains(&post_key) {
                                 continue;
                             }
@@ -1099,25 +1164,19 @@ impl Run<'_, '_> {
                     }
                     Taken::ProtocolTraces(traces) => {
                         for trace in traces {
-                            let source_key = protocol
-                                .state_key(&trace.start)
-                                .map_err(|_| {
-                                    End::Fault(InternalFault::new(
-                                        "refinement-check",
-                                        "protocol-trace-start-key",
-                                    ))
-                                })?
-                                .0;
+                            let source_key = candidate_key(
+                                protocol,
+                                &trace.start,
+                                ctx,
+                                "protocol-trace-start-key",
+                            )?;
                             if source_key
-                                != protocol
-                                    .state_key(candidate)
-                                    .map_err(|_| {
-                                        End::Fault(InternalFault::new(
-                                            "refinement-check",
-                                            "protocol-candidate-state-key",
-                                        ))
-                                    })?
-                                    .0
+                                != candidate_key(
+                                    protocol,
+                                    candidate,
+                                    ctx,
+                                    "protocol-candidate-state-key",
+                                )?
                             {
                                 continue;
                             }
@@ -1157,20 +1216,10 @@ impl Run<'_, '_> {
                         }
                     }
                     Taken::ProtocolPathRefs(paths) => {
-                        let candidate_key = protocol
-                            .state_key(candidate)
-                            .map_err(|_| {
-                                End::Fault(InternalFault::new(
-                                    "refinement-check",
-                                    "protocol-candidate-state-key",
-                                ))
-                            })?
-                            .0;
+                        let start_key =
+                            candidate_key(protocol, candidate, ctx, "protocol-candidate-state-key")?;
                         let mut seen_path_nodes = BTreeSet::<usize>::new();
-                        for path in paths
-                            .iter()
-                            .filter(|path| path.seed.start_key == candidate_key)
-                        {
+                        for path in paths.iter().filter(|path| path.seed.start_key == start_key) {
                             let mut from = source;
                             for (index, transition) in path.seed.transitions.iter().enumerate() {
                                 let post_key =
@@ -1258,22 +1307,13 @@ impl Run<'_, '_> {
                 }
             }
         }
-        let initial = self
-            .initial_positions
-            .iter()
-            .flat_map(|product| {
-                self.nodes[*product]
-                    .position
-                    .abstract_protocol_states
-                    .iter()
-                    .filter_map(|candidate| {
-                        protocol
-                            .state_key(candidate)
-                            .ok()
-                            .and_then(|(key, _)| by_product_key.get(&(*product, key)).copied())
-                    })
-            })
-            .collect();
+        let mut initial = Vec::new();
+        for product in &self.initial_positions {
+            for candidate in &self.nodes[*product].position.abstract_protocol_states {
+                let key = candidate_key(protocol, candidate, ctx, "protocol-candidate-state-key")?;
+                initial.extend(by_product_key.get(&(*product, key)).copied());
+            }
+        }
         Ok((graph, initial))
     }
 
@@ -1281,21 +1321,22 @@ impl Run<'_, '_> {
     /// retained safety product.
     fn protocol_divergence(
         &mut self,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<TemporalCounterexample<ConcreteTransition>>, End> {
         let Some(protocol) = self.abstract_protocol else {
             return Ok(None);
         };
-        self.validate_candidate_graph()?;
+        self.validate_candidate_graph(ctx)?;
         let internal: BTreeSet<&str> = abstract_internal_names(self.refinement).collect();
         let mut common = Vec::with_capacity(self.nodes.len());
         for (node_index, node) in self.nodes.iter().enumerate() {
-            self.poll()?;
+            Self::poll(ctx)?;
             let mut each = None::<BTreeSet<String>>;
             let candidates = node.position.abstract_protocol_states.clone();
             for candidate in &candidates {
                 let expansion = protocol
-                    .successors(candidate)
-                    .map_err(|stop| self.expansion_stop(stop))?;
+                    .successors(candidate, ctx)
+                    .map_err(|stop| self.expansion_stop(stop, ctx))?;
                 if let Some((transition, clause)) = expansion.findings.iter().find_map(|finding| {
                     let ModelFinding::ContractUndetermined {
                         transition, clause, ..
@@ -1315,6 +1356,7 @@ impl Run<'_, '_> {
                         },
                         None,
                         None,
+                        ctx,
                     )? {
                         return Err(End::Undecided(
                             SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(witness)),
@@ -1399,8 +1441,8 @@ impl Run<'_, '_> {
     /// Validate the candidate-specific projection before running protocol
     /// liveness and environment-relation checks. Every retained set-valued
     /// concrete edge must have at least one coherent candidate witness.
-    fn validate_candidate_graph(&mut self) -> Result<(), End> {
-        let (graph, initial) = self.candidate_graph()?;
+    fn validate_candidate_graph(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), End> {
+        let (graph, initial) = self.candidate_graph(ctx)?;
         let Some(protocol) = self.abstract_protocol else {
             return Err(End::Fault(InternalFault::new(
                 "refinement-check",
@@ -1414,12 +1456,12 @@ impl Run<'_, '_> {
             )));
         }
         for candidate in &graph {
-            protocol.state_key(&candidate.candidate).map_err(|_| {
-                End::Fault(InternalFault::new(
-                    "refinement-check",
-                    "candidate-vertex-retains-checked-state",
-                ))
-            })?;
+            candidate_key(
+                protocol,
+                &candidate.candidate,
+                ctx,
+                "candidate-vertex-retains-checked-state",
+            )?;
         }
         for (product, node) in self.nodes.iter().enumerate() {
             for retained in &node.edges {
@@ -1462,7 +1504,7 @@ impl Run<'_, '_> {
     /// satisfies the protocol's environment assumptions and violates a
     /// concrete `assume` class. The paired graph retains one candidate per
     /// vertex, so incompatible protocol paths are never unioned.
-    fn protocol_assumption_strengthening(&mut self) -> Result<(), End> {
+    fn protocol_assumption_strengthening(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), End> {
         let Some(protocol) = self.abstract_protocol else {
             return Ok(());
         };
@@ -1480,7 +1522,7 @@ impl Run<'_, '_> {
             .map(|assumption| assumption.fairness.clone())
             .collect();
 
-        let (candidates, initial) = self.candidate_graph()?;
+        let (candidates, initial) = self.candidate_graph(ctx)?;
         if candidates.is_empty() || initial.is_empty() {
             return Err(End::Fault(InternalFault::new(
                 "refinement-check",
@@ -1505,8 +1547,8 @@ impl Run<'_, '_> {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let expansion = protocol
-                .successors(&node.candidate)
-                .map_err(|stop| self.expansion_stop(stop))?;
+                .successors(&node.candidate, ctx)
+                .map_err(|stop| self.expansion_stop(stop, ctx))?;
             if let Some((transition, clause)) = expansion.findings.iter().find_map(|finding| {
                 let ModelFinding::ContractUndetermined {
                     transition, clause, ..
@@ -1526,6 +1568,7 @@ impl Run<'_, '_> {
                     },
                     None,
                     None,
+                    ctx,
                 )? {
                     return Err(End::Undecided(
                         SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(witness)),
@@ -1878,11 +1921,11 @@ impl Run<'_, '_> {
                     &reduced,
                     &reachable,
                     &specification_constraints,
-                    self.cancel,
+                    ctx.bounds().cancel(),
                 ) {
                     Ok(analyses) => analyses,
                     Err(FairnessError::Cancelled) => {
-                        self.poll()?;
+                        Self::poll(ctx)?;
                         return Err(End::Fault(InternalFault::new(
                             "refinement-check",
                             "a-cancelled-run-has-a-cause",
@@ -1975,6 +2018,7 @@ impl Run<'_, '_> {
                     paired_edges,
                     Some(loop_entry),
                     protocol,
+                    ctx,
                 )?;
                 return Err(End::Undecided(
                     SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(
@@ -2000,6 +2044,7 @@ impl Run<'_, '_> {
         edges: Vec<(usize, CandidateEdge)>,
         loop_entry: Option<usize>,
         protocol: &AbstractProtocolSystem<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<PairedAssumptionPath, End> {
         let Some(root_node) = candidates.get(root) else {
             return Err(fault("assumption-witness-root-is-a-candidate").into());
@@ -2008,8 +2053,10 @@ impl Run<'_, '_> {
             self.nodes[root_node.product].key.clone(),
         );
         let (protocol_initial, _) = protocol
-            .state_key(&root_node.candidate)
-            .map_err(|_| fault("assumption-witness-protocol-initial-has-a-key"))?;
+            .state_key(&root_node.candidate, ctx)
+            .map_err(|error| {
+                refused_key(error, ctx, "assumption-witness-protocol-initial-has-a-key")
+            })?;
         let mut steps = Vec::with_capacity(edges.len());
         for (_, edge) in edges {
             let Some(post) = candidates.get(edge.target) else {
@@ -2019,8 +2066,10 @@ impl Run<'_, '_> {
                 self.nodes[post.product].key.clone(),
             );
             let (protocol_post, _) = protocol
-                .state_key(&post.candidate)
-                .map_err(|_| fault("assumption-witness-protocol-post-has-a-key"))?;
+                .state_key(&post.candidate, ctx)
+                .map_err(|error| {
+                    refused_key(error, ctx, "assumption-witness-protocol-post-has-a-key")
+                })?;
             let protocol_transition = edge
                 .protocol
                 .as_ref()
@@ -2047,26 +2096,48 @@ impl Run<'_, '_> {
         target_product: usize,
         target_candidate: Option<&ProtocolCandidate>,
         protocol: &AbstractProtocolSystem<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<PairedAssumptionPath, End> {
-        let (candidates, initial) = self.candidate_graph()?;
+        let (candidates, initial) = self.candidate_graph(ctx)?;
         let target_key = target_candidate
             .map(|candidate| {
                 protocol
-                    .state_key(candidate)
+                    .state_key(candidate, ctx)
                     .map(|(key, _)| key)
-                    .map_err(|_| fault("undetermined-assumption-protocol-candidate-has-a-key"))
-            })
-            .transpose()?;
-        let target = candidates
-            .iter()
-            .position(|candidate| {
-                candidate.product == target_product
-                    && target_key.as_ref().is_none_or(|key| {
-                        protocol
-                            .state_key(&candidate.candidate)
-                            .is_ok_and(|(candidate_key, _)| candidate_key == *key)
+                    .map_err(|error| {
+                        refused_key(
+                            error,
+                            ctx,
+                            "undetermined-assumption-protocol-candidate-has-a-key",
+                        )
                     })
             })
+            .transpose()?;
+        let mut target = None;
+        for (index, candidate) in candidates.iter().enumerate() {
+            if candidate.product != target_product {
+                continue;
+            }
+            let matches = match &target_key {
+                None => true,
+                Some(key) => match protocol.state_key(&candidate.candidate, ctx) {
+                    Ok((candidate_key, _)) => candidate_key == *key,
+                    Err(StateKeyError::Encoding(_)) => false,
+                    Err(error) => {
+                        return Err(refused_key(
+                            error,
+                            ctx,
+                            "undetermined-assumption-state-has-a-protocol-candidate",
+                        ));
+                    }
+                },
+            };
+            if matches {
+                target = Some(index);
+                break;
+            }
+        }
+        let target = target
             .ok_or_else(|| fault("undetermined-assumption-state-has-a-protocol-candidate"))?;
         let mut parent = BTreeMap::<usize, (usize, usize)>::new();
         let mut roots = BTreeMap::new();
@@ -2102,7 +2173,7 @@ impl Run<'_, '_> {
             cursor = from;
         }
         edges.reverse();
-        self.paired_assumption_path(&candidates, root, edges, None, protocol)
+        self.paired_assumption_path(&candidates, root, edges, None, protocol, ctx)
     }
 
     /// Preserve the exact protocol-side fairness source and paired prefix
@@ -2115,14 +2186,15 @@ impl Run<'_, '_> {
         contract: UndeterminedContract<'_>,
         trace: Option<&ProtocolTrace>,
         concrete_edge: Option<(Option<&ConcreteTransition>, Vec<u8>)>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<ProtocolAssumptionWitness>, End> {
         let UndeterminedContract { transition, clause } = contract;
         let sources = protocol
             .assumption_fairness()
             .map_err(|_| fault("the-admitted-protocol-fairness-set-builds"))?;
         let expansion = protocol
-            .successors(candidate)
-            .map_err(|stop| self.expansion_stop(stop))?;
+            .successors(candidate, ctx)
+            .map_err(|stop| self.expansion_stop(stop, ctx))?;
         let mut identities = Vec::new();
         for source in sources {
             let fairness = &source.fairness;
@@ -2177,7 +2249,7 @@ impl Run<'_, '_> {
         }
         let path = if let Some(trace) = trace {
             let mut path =
-                self.paired_assumption_prefix_to(product, Some(&trace.start), protocol)?;
+                self.paired_assumption_prefix_to(product, Some(&trace.start), protocol, ctx)?;
             let mut concrete_key = path
                 .steps
                 .last()
@@ -2207,8 +2279,10 @@ impl Run<'_, '_> {
                     concrete_key.clone()
                 };
                 let protocol_post = protocol
-                    .state_key(reached)
-                    .map_err(|_| fault("protocol-undetermined-trace-candidate-encodes"))?
+                    .state_key(reached, ctx)
+                    .map_err(|error| {
+                        refused_key(error, ctx, "protocol-undetermined-trace-candidate-encodes")
+                    })?
                     .0;
                 let protocol_key = protocol
                     .transition_key(protocol_transition)
@@ -2224,8 +2298,10 @@ impl Run<'_, '_> {
             if !concrete_attached {
                 if let Some((Some(transition), key)) = concrete_edge.as_ref() {
                     let protocol_post = protocol
-                        .state_key(&trace.start)
-                        .map_err(|_| fault("protocol-undetermined-trace-start-encodes"))?
+                        .state_key(&trace.start, ctx)
+                        .map_err(|error| {
+                            refused_key(error, ctx, "protocol-undetermined-trace-start-encodes")
+                        })?
                         .0;
                     path.steps.push(PairedAssumptionStep {
                         concrete: Some((*transition).clone()),
@@ -2239,7 +2315,7 @@ impl Run<'_, '_> {
             }
             path
         } else {
-            self.paired_assumption_prefix_to(product, Some(candidate), protocol)?
+            self.paired_assumption_prefix_to(product, Some(candidate), protocol, ctx)?
         };
         Ok(Some(ProtocolAssumptionWitness {
             reason: ProtocolAssumptionReason::RelationUndetermined,
@@ -2276,7 +2352,7 @@ impl Run<'_, '_> {
         let mut prefix = Vec::new();
         let mut cursor = start;
         while let Some((parent, step)) = &self.nodes[cursor].parent {
-            prefix.push(step.clone());
+            prefix.push(untimed_step(step));
             cursor = *parent;
         }
         prefix.reverse();
@@ -2364,16 +2440,27 @@ impl Run<'_, '_> {
         }
     }
 
-    fn poll(&self) -> Result<(), End> {
-        if self.cancel.poll() {
-            if let Some(source) = self.cancel.cause() {
-                return Err(End::Stopped(
-                    Box::new(IncompleteCause::Cancelled { source }),
-                    None,
-                ));
-            }
-        }
-        Ok(())
+    fn poll(ctx: &EvalContext<'_>) -> Result<(), End> {
+        exec::poll(ctx).map_err(|stop| kernel_end(stop, ctx, "a-cancelled-run-has-a-cause"))
+    }
+
+    /// The safety outcome an end of the run settles; a refusal stays one.
+    fn ended(&self, end: End) -> Result<SafetyOutcome, ModelCheckRefusal> {
+        let stats = self.stats();
+        Ok(match end {
+            End::Refusal(refusal) => return Err(refusal),
+            End::Undecided(cause) => SafetyOutcome::Undecided { cause, stats },
+            End::Stopped(cause, limit) => SafetyOutcome::Stopped {
+                cause: *cause,
+                limit,
+                stats,
+            },
+            End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
+            End::Violated(failure) => SafetyOutcome::Violated {
+                counterexample: Box::new(self.counterexample(*failure)),
+                stats,
+            },
+        })
     }
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> End {
@@ -2385,8 +2472,8 @@ impl Run<'_, '_> {
 
     /// An expansion stop: a named budget settles V-7 naming it, a broken
     /// invariant is a fault, any other stop settles V-7 with no limit.
-    fn expansion_stop(&self, stop: ExpansionStop) -> End {
-        expansion_end(stop, &self.value_limits, self.max_candidates)
+    fn expansion_stop(&self, stop: ExpansionStop, ctx: &EvalContext<'_>) -> End {
+        expansion_end(stop, self.max_candidates, ctx)
     }
 
     fn encoding<T>(
@@ -2401,19 +2488,24 @@ impl Run<'_, '_> {
     #[implements("FR-141-AC-18", "FR-144-AC-11")]
     fn explore(
         &mut self,
-        states: impl Iterator<Item = Result<ConcreteState, InitialStateRefusal>>,
+        (mut first, mut states): (
+            Option<Result<ConcreteState, InitialStateRefusal>>,
+            Roots<'_>,
+        ),
         distinct: &std::cell::Cell<usize>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), End> {
-        self.poll()?;
+        Self::poll(ctx)?;
         let mut positions = Vec::new();
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are keyed.
+        let this = &*self;
         let initial = admit_initial(
-            states,
-            self.limits.limits.max_states,
-            self.spill_memory_ceiling_bytes,
-            |_, state| {
-                let key = self.concrete_key(&state)?;
+            |ctx: &mut EvalContext<'_>| first.take().or_else(|| states.next(ctx)),
+            this.limits.limits.max_states,
+            this.spill_memory_ceiling_bytes,
+            |_, state, ctx: &mut EvalContext<'_>| {
+                let key = this.concrete_key(&state, ctx)?;
                 Ok::<_, End>((key, state))
             },
             |index, first| {
@@ -2424,6 +2516,7 @@ impl Run<'_, '_> {
                     distinct.set(distinct.get() + 1);
                 }
             },
+            ctx,
         )
         .map_err(|refused| match refused {
             Refused::OverBudget | Refused::Construction(InitialStateRefusal::OverBudget(_)) => {
@@ -2436,7 +2529,7 @@ impl Run<'_, '_> {
                 End::Refusal(ModelCheckRefusal::Encoding(refusal))
             }
             Refused::Construction(InitialStateRefusal::Expansion(stop)) => {
-                expansion_end(stop, &self.value_limits, self.max_candidates)
+                expansion_end(stop, self.max_candidates, ctx)
             }
             Refused::Construction(InitialStateRefusal::Construction(refusal)) => {
                 End::Refusal(ModelCheckRefusal::Protocol(refusal))
@@ -2446,12 +2539,12 @@ impl Run<'_, '_> {
             Refused::Storage(error) => End::Refusal(ModelCheckRefusal::SpillStorage(error)),
         })?;
         for (index, state) in initial {
-            let key = self.concrete_key(&state)?;
+            let key = self.concrete_key(&state, ctx)?;
             let (state, candidate) = state.split();
-            let verdict = self.abstract_initial(index, &state)?;
-            let (mut position, _) = self.judge(verdict, None, None, index, &key)?;
+            let verdict = self.abstract_initial(index, &state, ctx)?;
+            let (mut position, _) = self.judge(verdict, None, None, index, &key, ctx)?;
             position.concrete_protocol = candidate;
-            let at = self.create(key, state, position, 0, None, index)?;
+            let at = self.create(key, state, position, 0, None, index, ctx)?;
             let mut cursor = index;
             loop {
                 cursor = std::mem::replace(&mut positions[cursor], at);
@@ -2469,8 +2562,8 @@ impl Run<'_, '_> {
             else {
                 return Ok(false);
             };
-            self.poll()?;
-            self.expand(at)?;
+            Self::poll(ctx)?;
+            self.expand(at, ctx)?;
             Ok(true)
         })?;
         Ok(())
@@ -2479,8 +2572,8 @@ impl Run<'_, '_> {
     /// Check every edge out of node `at`, in canonical order.
     #[implements("FR-142-AC-9")]
     #[implements("FR-141-AC-18", "FR-144-AC-11")]
-    fn expand(&mut self, at: usize) -> Result<(), End> {
-        let (expansion, terminal) = self.concrete_expansion(at)?;
+    fn expand(&mut self, at: usize, ctx: &mut EvalContext<'_>) -> Result<(), End> {
+        let (expansion, terminal) = self.concrete_expansion(at, ctx)?;
         // A contract conjunction with no value at a reachable concrete state
         // refutes the refinement (ADR-018 UE-6, ADR-020 RE-5), whatever the
         // fairness set reads; only a refused one is undecided below.
@@ -2572,9 +2665,9 @@ impl Run<'_, '_> {
                         } else {
                             let mut classes = BTreeSet::new();
                             for candidate in &self.nodes[at].position.abstract_protocol_states {
-                                let successors = protocol.successors(candidate).map_err(|_| {
-                                    fault("undetermined-protocol-assumption-candidates-expand")
-                                })?;
+                                let successors = protocol
+                                    .successors(candidate, ctx)
+                                    .map_err(|stop| self.expansion_stop(stop, ctx))?;
                                 classes.extend(successors.successors.into_iter().filter_map(
                                     |(transition, _)| assumption.class_of(&transition),
                                 ));
@@ -2605,7 +2698,7 @@ impl Run<'_, '_> {
                         });
                     }
                 }
-                let path = self.paired_assumption_prefix_to(at, None, protocol)?;
+                let path = self.paired_assumption_prefix_to(at, None, protocol, ctx)?;
                 return Err(End::Undecided(
                     SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(
                         ProtocolAssumptionWitness {
@@ -2644,7 +2737,7 @@ impl Run<'_, '_> {
         let mut edges = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
             let order = Self::encoding(self.concrete_transition_key(&transition))?;
-            let key = self.concrete_key(&state)?;
+            let key = self.concrete_key(&state, ctx)?;
             edges.push((order, key, Some(transition), state));
         }
         edges.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -2682,6 +2775,7 @@ impl Run<'_, '_> {
                     transition: transition.as_ref(),
                     post: &state,
                 },
+                ctx,
             )?;
             if let StepVerdict::ProtocolContractUndetermined {
                 candidate,
@@ -2701,6 +2795,7 @@ impl Run<'_, '_> {
                         },
                         Some(trace),
                         Some((transition.as_ref(), key.clone())),
+                        ctx,
                     )? {
                         return Err(End::Undecided(
                             SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(witness)),
@@ -2717,8 +2812,14 @@ impl Run<'_, '_> {
                 delay: None,
             });
             let initial_index = self.nodes[at].initial_index;
-            let (mut position, taken) =
-                self.judge(verdict, Some(at), step.clone(), initial_index, &key)?;
+            let (mut position, taken) = self.judge(
+                verdict,
+                Some(at),
+                step.as_ref().map(untimed_step),
+                initial_index,
+                &key,
+                ctx,
+            )?;
             position.concrete_protocol = candidate;
             let post = self.create(
                 key,
@@ -2727,6 +2828,7 @@ impl Run<'_, '_> {
                 depth.saturating_add(1),
                 step.map(|step| (at, step)),
                 initial_index,
+                ctx,
             )?;
             listed.push(CertifiedEdge {
                 transition,
@@ -2744,11 +2846,12 @@ impl Run<'_, '_> {
                 (&self.nodes[at].state, terminal),
                 &self.nodes[at].edges,
                 widen(self.nodes[at].depth),
+                ctx,
             );
             let relation = match relation {
                 Ok(relation) => relation,
                 Err(ProtocolRelationError::Expansion(stop)) => {
-                    return Err(self.expansion_stop(stop));
+                    return Err(self.expansion_stop(stop, ctx));
                 }
                 Err(ProtocolRelationError::Fault(fault)) => return Err(End::Fault(fault)),
             };
@@ -2799,11 +2902,12 @@ impl Run<'_, '_> {
         edge: Option<ModelStep<ConcreteTransition>>,
         initial_index: usize,
         concrete_key: &[u8],
+        ctx: &EvalContext<'_>,
     ) -> Result<(RefinementPosition, Taken), End> {
         let failed = |failure, kind| {
             End::Violated(Box::new(Failure {
                 from,
-                edge: edge.clone(),
+                edge,
                 initial_index,
                 failure,
                 kind,
@@ -2851,7 +2955,7 @@ impl Run<'_, '_> {
             StepVerdict::ProtocolContractUndetermined { .. } => Err(End::Undecided(
                 SafetyUndecided::Undetermined(Undetermined::UndecidedSuccessor),
             )),
-            StepVerdict::NativeConstruction(stop) => Err(self.expansion_stop(stop)),
+            StepVerdict::NativeConstruction(stop) => Err(self.expansion_stop(stop, ctx)),
             StepVerdict::Stopped(reached) => Err(End::Stopped(
                 Box::new(IncompleteCause::ResourceExhausted),
                 Some(reached),
@@ -2873,12 +2977,18 @@ impl Run<'_, '_> {
         depth: usize,
         parent: Option<(usize, ModelStep<ConcreteTransition>)>,
         initial_index: usize,
+        ctx: &EvalContext<'_>,
     ) -> Result<usize, End> {
         let history = Self::encoding(position.history.key(self.concrete))?;
         let mut candidates = if let Some(protocol) = self.abstract_protocol {
             let mut candidates = Vec::with_capacity(position.abstract_protocol_states.len());
             for candidate in &position.abstract_protocol_states {
-                candidates.push(Self::encoding(protocol.state_key(candidate))?.0);
+                candidates.push(
+                    protocol
+                        .state_key(candidate, ctx)
+                        .map_err(|error| key_end(error, ctx, "state-encodes"))?
+                        .0,
+                );
             }
             candidates
         } else {
@@ -2886,7 +2996,10 @@ impl Run<'_, '_> {
                 .abstract_states
                 .iter()
                 .map(|candidate| {
-                    Self::encoding(self.abstract_system.state_key_of(candidate)).map(|key| key.0)
+                    self.abstract_system
+                        .state_key_of(candidate, ctx)
+                        .map(|key| key.0)
+                        .map_err(|error| key_end(error, ctx, "state-encodes"))
                 })
                 .collect::<Result<Vec<_>, _>>()?
         };
@@ -2967,10 +3080,10 @@ impl Run<'_, '_> {
     /// state's edges.
     #[implements("FR-149-AC-1")]
     #[implements("FR-141-AC-18")]
-    fn certificate(&self) -> Result<SimulationCertificate, InternalFault> {
-        let encodes = |_| InternalFault::new("refinement-check", "state-encodes");
+    fn certificate(&self, ctx: &EvalContext<'_>) -> Result<SimulationCertificate, End> {
         let mut positions = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
+            Self::poll(ctx)?;
             let concrete_bytes = node.key.clone();
             let concrete = fsl_eval::simulation::StateKey::from_canonical_bytes(concrete_bytes);
             let abstract_states = node
@@ -2979,12 +3092,12 @@ impl Run<'_, '_> {
                 .iter()
                 .map(|state| {
                     self.abstract_system
-                        .state_key_of(state)
+                        .state_key_of(state, ctx)
                         .map(|(_, key)| key)
-                        .map_err(encodes)
+                        .map_err(|error| key_end(error, ctx, "state-encodes"))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let history = node.position.history.key(self.concrete).map_err(encodes)?;
+            let history = Self::encoding(node.position.history.key(self.concrete))?;
             positions.push(CertifiedPosition {
                 concrete,
                 history,
@@ -3009,7 +3122,7 @@ impl Run<'_, '_> {
         while let Some(index) = cursor {
             match &self.nodes[index].parent {
                 Some((parent, step)) => {
-                    prefix.push(step.clone());
+                    prefix.push(untimed_step(step));
                     cursor = Some(*parent);
                 }
                 None => cursor = None,
@@ -3036,8 +3149,11 @@ impl Run<'_, '_> {
 impl Run<'_, '_> {
     /// Decide the liveness half over the retained graph of a safety half
     /// that holds.
-    fn liveness(&mut self) -> Result<ModelCheckOutcome<ConcreteTransition>, ModelCheckRefusal> {
-        match self.second_phase() {
+    fn liveness(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ModelCheckOutcome<ConcreteTransition>, ModelCheckRefusal> {
+        match self.second_phase(ctx) {
             Ok(outcome) => Ok(outcome),
             // The phase asks only the abstract model's successors, so the one
             // thing it cannot decide is a contract conjunction.
@@ -3065,6 +3181,7 @@ impl Run<'_, '_> {
         protocol: &AbstractProtocolSystem<'_>,
         candidate: &ProtocolCandidate,
         transitions: &mut usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, End> {
         if *transitions >= self.limits.limits.max_transitions {
             return Err(Self::stopped(
@@ -3073,8 +3190,8 @@ impl Run<'_, '_> {
             ));
         }
         let expansion = protocol
-            .successors(candidate)
-            .map_err(|stop| self.expansion_stop(stop))?;
+            .successors(candidate, ctx)
+            .map_err(|stop| self.expansion_stop(stop, ctx))?;
         *transitions = transitions.saturating_add(expansion.successors.len());
         if expansion
             .findings
@@ -3099,14 +3216,15 @@ impl Run<'_, '_> {
     /// The transition identities the abstract subject enables from each
     /// product state's mapped state (CO-2), in the order of `nodes`.
     #[implements("FR-143-AC-1")]
-    fn abstract_enabled(&mut self) -> Result<AbstractEnabledRows, End> {
+    fn abstract_enabled(&mut self, ctx: &mut EvalContext<'_>) -> Result<AbstractEnabledRows, End> {
         let mut enabled = Vec::with_capacity(self.nodes.len());
         let mut candidates_enabled = Vec::with_capacity(self.nodes.len());
         let mut transitions = self.transitions;
         for node in &self.nodes {
-            self.poll()?;
+            Self::poll(ctx)?;
             let mut here = Vec::new();
             let mut candidate_enabled = Vec::new();
+            let keys: &EvalContext<'_> = ctx;
             let candidates = if let Some(protocol) = self.abstract_protocol {
                 node.position
                     .abstract_protocol_states
@@ -3115,7 +3233,7 @@ impl Run<'_, '_> {
                         let state = protocol.model_state(candidate).ok_or_else(|| {
                             fault("a-protocol-candidate-has-an-abstract-model-state")
                         })?;
-                        let (key, _) = Self::encoding(protocol.state_key(candidate))?;
+                        let key = candidate_key(protocol, candidate, keys, "state-encodes")?;
                         Ok((key, state.state().clone(), Some(candidate.clone())))
                     })
                     .collect::<Result<Vec<_>, End>>()?
@@ -3124,8 +3242,10 @@ impl Run<'_, '_> {
                     .abstract_states
                     .iter()
                     .map(|candidate| {
-                        let (key, _) =
-                            Self::encoding(self.abstract_system.state_key_of(candidate))?;
+                        let (key, _) = self
+                            .abstract_system
+                            .state_key_of(candidate, keys)
+                            .map_err(|error| key_end(error, keys, "state-encodes"))?;
                         Ok((key, candidate.clone(), None))
                     })
                     .collect::<Result<Vec<_>, End>>()?
@@ -3137,7 +3257,7 @@ impl Run<'_, '_> {
                     (self.abstract_protocol, &protocol_candidate)
                 {
                     let candidate_transitions =
-                        self.protocol_enabled(protocol, configuration, &mut transitions)?;
+                        self.protocol_enabled(protocol, configuration, &mut transitions, ctx)?;
                     here.extend(candidate_transitions.iter().cloned());
                     candidate_enabled.push(CandidateEnabled {
                         ordinal,
@@ -3155,8 +3275,8 @@ impl Run<'_, '_> {
                 }
                 let expansion = self
                     .abstract_system
-                    .expand_state(&candidate)
-                    .map_err(|stop| self.expansion_stop(stop))?;
+                    .expand_state(&candidate, ctx)
+                    .map_err(|stop| self.expansion_stop(stop, ctx))?;
                 transitions = transitions.saturating_add(expansion.successors.len());
                 if expansion
                     .findings
@@ -3190,9 +3310,12 @@ impl Run<'_, '_> {
     /// The second phase: the first violated class of `F_A`, as its lasso, or
     /// `Holds` when none is violated.
     #[implements("FR-143-AC-5")]
-    fn second_phase(&mut self) -> Result<ModelCheckOutcome<ConcreteTransition>, End> {
-        self.poll()?;
-        let (enabled, candidate_enabled) = self.abstract_enabled()?;
+    fn second_phase(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ModelCheckOutcome<ConcreteTransition>, End> {
+        Self::poll(ctx)?;
+        let (enabled, candidate_enabled) = self.abstract_enabled(ctx)?;
         let mut identities = BTreeMap::new();
         for transition in enabled.iter().flatten() {
             let order = Self::encoding(self.abstract_system.transition_key(transition))?;
@@ -3277,6 +3400,7 @@ impl Run<'_, '_> {
                 &abstract_fairness,
                 &numbered,
                 &constraints,
+                ctx,
             );
         }
         for class in &classes {
@@ -3295,10 +3419,10 @@ impl Run<'_, '_> {
                     .map(|(vertex, _)| *vertex)
                     .collect()
             };
-            let analyses = match analyze(&graph, &within, &constraints, self.cancel) {
+            let analyses = match analyze(&graph, &within, &constraints, ctx.bounds().cancel()) {
                 Ok(analyses) => analyses,
                 Err(FairnessError::Cancelled) => {
-                    self.poll()?;
+                    Self::poll(ctx)?;
                     return Err(End::Fault(InternalFault::new(
                         "refinement-check",
                         "a-cancelled-run-has-a-cause",
@@ -3330,6 +3454,7 @@ impl Run<'_, '_> {
         abstract_fairness: &[FairnessConstraint],
         concrete_numbers: &BTreeMap<&ConcreteTransition, Identity>,
         concrete_constraints: &[Constraint],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<ConcreteTransition>, End> {
         if classes.is_empty() || self.nodes.is_empty() {
             return Ok(ModelCheckOutcome::HoldsReduced {
@@ -3363,7 +3488,7 @@ impl Run<'_, '_> {
         )
         .map_err(End::Refusal)?;
         for start in 0..self.nodes.len() {
-            self.poll()?;
+            Self::poll(ctx)?;
             let neutral = WalkSummary {
                 concrete: neutral_label(concrete_constraints.len()),
                 candidates: candidate_identity_relation(enabled[start].iter(), classes.len()),
@@ -3372,7 +3497,7 @@ impl Run<'_, '_> {
             seen[start].push(neutral.clone());
             let mut queue = VecDeque::from([(start, neutral, Vec::<RetainedPathEdge>::new())]);
             while let Some((source, summary, path)) = queue.pop_front() {
-                self.poll()?;
+                Self::poll(ctx)?;
                 let edges = self
                     .nodes
                     .get(source)
@@ -3394,6 +3519,7 @@ impl Run<'_, '_> {
                         &edge.taken,
                         enabled,
                         classes,
+                        ctx,
                     )?;
                     let (candidate_relation, compositions) =
                         compose_candidate_relations(&summary.candidates, &edge_candidates);
@@ -3410,7 +3536,7 @@ impl Run<'_, '_> {
                     if target == start
                         && concrete_label_is_fair(&next.concrete, concrete_constraints)
                     {
-                        let idempotent = self.idempotent_power(&next.candidates)?;
+                        let idempotent = self.idempotent_power(&next.candidates, ctx)?;
                         if !idempotent_has_fair_candidate(&idempotent, classes, abstract_fairness) {
                             let fair_candidate = if self.abstract_protocol.is_some() {
                                 false
@@ -3425,6 +3551,7 @@ impl Run<'_, '_> {
                                         constraints: &abstract_constraints,
                                     },
                                     FairScope::Through(abstract_fairness.len().saturating_sub(1)),
+                                    ctx,
                                 )?
                             };
                             if fair_candidate {
@@ -3440,8 +3567,11 @@ impl Run<'_, '_> {
                                 numbered: &abstract_numbers,
                                 constraints: &abstract_constraints,
                             };
-                            let failing =
-                                self.first_unsatisfied_fairness_prefix(&context, &idempotent)?;
+                            let failing = self.first_unsatisfied_fairness_prefix(
+                                &context,
+                                &idempotent,
+                                ctx,
+                            )?;
                             return self.hidden_counterexample(start, &next_path, failing);
                         }
                         let fair_candidate = if self.abstract_protocol.is_some() {
@@ -3457,6 +3587,7 @@ impl Run<'_, '_> {
                                     constraints: &abstract_constraints,
                                 },
                                 FairScope::Through(abstract_fairness.len().saturating_sub(1)),
+                                ctx,
                             )?
                         };
                         if !fair_candidate {
@@ -3540,6 +3671,7 @@ impl Run<'_, '_> {
         taken: &Taken,
         enabled: &[Vec<CandidateEnabled>],
         classes: &[AbstractClass],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<CandidateRelation, End> {
         let source_candidates = enabled
             .get(source)
@@ -3583,14 +3715,14 @@ impl Run<'_, '_> {
                         return Err(fault("a-protocol-edge-has-a-protocol-source-candidate").into());
                     };
                     let expansion = protocol
-                        .successors(protocol_candidate)
-                        .map_err(|stop| self.expansion_stop(stop))?;
+                        .successors(protocol_candidate, ctx)
+                        .map_err(|stop| self.expansion_stop(stop, ctx))?;
                     self.charge_summary_work(expansion.successors.len())?;
                     for (transition, post) in expansion.successors {
                         if !transitions.contains(&transition) {
                             continue;
                         }
-                        let (post_key, _) = Self::encoding(protocol.state_key(&post))?;
+                        let post_key = candidate_key(protocol, &post, ctx, "state-encodes")?;
                         let Some(target) = target_candidates
                             .iter()
                             .find(|target| target.key == post_key)
@@ -3602,6 +3734,7 @@ impl Run<'_, '_> {
                             &[],
                             std::slice::from_ref(&transition),
                             classes,
+                            ctx,
                         )?;
                         insert_relation_label(
                             &mut relation,
@@ -3640,6 +3773,7 @@ impl Run<'_, '_> {
                                 .map_or(&[][..], |(_, interior)| interior),
                             &trace.transitions,
                             classes,
+                            ctx,
                         )?;
                         insert_relation_label(
                             &mut relation,
@@ -3670,8 +3804,12 @@ impl Run<'_, '_> {
                         else {
                             continue;
                         };
-                        let label =
-                            self.protocol_path_ref_label(&candidate.transitions, path, classes)?;
+                        let label = self.protocol_path_ref_label(
+                            &candidate.transitions,
+                            path,
+                            classes,
+                            ctx,
+                        )?;
                         insert_relation_label(
                             &mut relation,
                             (
@@ -3704,6 +3842,7 @@ impl Run<'_, '_> {
         interior: &[ProtocolCandidate],
         path: &[fsl_eval::simulation::protocol::ProtocolTransition],
         classes: &[AbstractClass],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<FairLabel, End> {
         let protocol = self
             .abstract_protocol
@@ -3711,7 +3850,7 @@ impl Run<'_, '_> {
         let mut enabled_sets = vec![start_enabled.to_vec()];
         for configuration in interior {
             let mut count = self.transitions;
-            enabled_sets.push(self.protocol_enabled(protocol, configuration, &mut count)?);
+            enabled_sets.push(self.protocol_enabled(protocol, configuration, &mut count, ctx)?);
             self.transitions = count;
         }
         Ok(classes
@@ -3729,6 +3868,7 @@ impl Run<'_, '_> {
         start_enabled: &[ModelTransition],
         path: &ProtocolPathRef,
         classes: &[AbstractClass],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<FairLabel, End> {
         let protocol = self
             .abstract_protocol
@@ -3753,7 +3893,7 @@ impl Run<'_, '_> {
         };
         for candidate in include_seed {
             let mut count = self.transitions;
-            let enabled = self.protocol_enabled(protocol, candidate, &mut count)?;
+            let enabled = self.protocol_enabled(protocol, candidate, &mut count, ctx)?;
             self.transitions = count;
             observe(&enabled);
         }
@@ -3774,7 +3914,7 @@ impl Run<'_, '_> {
         while let Some(current) = node {
             let mut count = self.transitions;
             let enabled =
-                self.protocol_enabled(protocol, current.candidate.as_ref(), &mut count)?;
+                self.protocol_enabled(protocol, current.candidate.as_ref(), &mut count, ctx)?;
             self.transitions = count;
             observe(&enabled);
             for (index, class) in classes.iter().enumerate() {
@@ -3794,10 +3934,14 @@ impl Run<'_, '_> {
             .collect())
     }
 
-    fn idempotent_power(&mut self, relation: &CandidateRelation) -> Result<CandidateRelation, End> {
+    fn idempotent_power(
+        &mut self,
+        relation: &CandidateRelation,
+        ctx: &EvalContext<'_>,
+    ) -> Result<CandidateRelation, End> {
         let mut power = relation.clone();
         loop {
-            self.poll()?;
+            Self::poll(ctx)?;
             let (squared, work) = compose_candidate_relations(&power, &power);
             self.charge_summary_work(work.max(1))?;
             if squared == power {
@@ -3811,6 +3955,7 @@ impl Run<'_, '_> {
         &self,
         context: &CandidateFairnessContext<'_>,
         scope: FairScope,
+        ctx: &EvalContext<'_>,
     ) -> Result<bool, End> {
         let mut positions = Vec::with_capacity(context.path.len());
         for (product, _) in context.path {
@@ -3879,10 +4024,10 @@ impl Run<'_, '_> {
             .filter(|(_, class)| scope.covers(class.constraint()))
             .filter_map(|(index, _)| context.constraints.get(index).cloned())
             .collect::<Vec<_>>();
-        match candidate_lasso_has_fair_run(&positions, &steps, &selected, self.cancel) {
+        match candidate_lasso_has_fair_run(&positions, &steps, &selected, ctx.bounds().cancel()) {
             Ok(fair) => Ok(fair),
             Err(CandidateLivenessError::Fairness(FairnessError::Cancelled)) => {
-                self.poll()?;
+                Self::poll(ctx)?;
                 Err(fault("candidate-lasso-check-was-cancelled").into())
             }
             Err(CandidateLivenessError::InvalidGraph)
@@ -3896,6 +4041,7 @@ impl Run<'_, '_> {
         &self,
         context: &CandidateFairnessContext<'_>,
         summary: &CandidateRelation,
+        ctx: &EvalContext<'_>,
     ) -> Result<FairnessConstraint, End> {
         // FR-899's naming rule: the first constraint every candidate cycle
         // violates on its own; when each is satisfiable alone, the least
@@ -3909,7 +4055,7 @@ impl Run<'_, '_> {
                     scope,
                 ))
             } else {
-                self.candidate_lasso_has_fair_run(context, scope)
+                self.candidate_lasso_has_fair_run(context, scope, ctx)
             }
         };
         for (index, constraint) in context.abstract_fairness.iter().enumerate() {
@@ -3934,7 +4080,7 @@ impl Run<'_, '_> {
         let mut prefix = Vec::new();
         let mut cursor = start;
         while let Some((parent, step)) = &self.nodes[cursor].parent {
-            prefix.push(step.clone());
+            prefix.push(untimed_step(step));
             cursor = *parent;
         }
         prefix.reverse();
@@ -4064,7 +4210,7 @@ impl Run<'_, '_> {
         let mut prefix = Vec::new();
         let mut cursor = entry.index();
         while let Some((parent, step)) = &self.nodes[cursor].parent {
-            prefix.push(step.clone());
+            prefix.push(untimed_step(step));
             cursor = *parent;
         }
         prefix.reverse();

@@ -7,6 +7,7 @@ use super::{
 };
 use crate::model_check::refinement_protocol::step::ClosureSearch;
 use fsl_engine_kernel::model_check::refinement_kernel::step::{check_step_inner, StepProduct};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay_base::refinement::read::vocabulary::RefinementRead;
 use fsl_replay_base::refinement::step::vocabulary::RefinementPosition;
@@ -24,6 +25,7 @@ fn check_step_for_model(
     abstract_system: &ModelSystem<'_>,
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> StepResult {
     check_step_inner(
         refinement,
@@ -35,6 +37,7 @@ fn check_step_for_model(
             allow_protocol_node: false,
             merge_candidate_states: true,
         },
+        ctx,
     )
 }
 
@@ -44,6 +47,7 @@ impl Run<'_, '_> {
         &mut self,
         index: usize,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<StepVerdict, End> {
         let verdict = match self.abstract_protocol {
             Some(protocol) => {
@@ -64,6 +68,7 @@ impl Run<'_, '_> {
                         &mut self.fingerprint_key_inputs,
                         self.accounting.as_deref_mut(),
                     ),
+                    ctx,
                 )?;
                 self.transitions = self.transitions.saturating_add(
                     usize::try_from(checked.abstract_successors).unwrap_or(usize::MAX),
@@ -82,6 +87,7 @@ impl Run<'_, '_> {
                 self.abstract_system,
                 index,
                 state.state(),
+                ctx,
             ),
         };
         Ok(verdict)
@@ -92,6 +98,7 @@ impl Run<'_, '_> {
         &mut self,
         at: usize,
         step: &ConcreteStep<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<StepResult, End> {
         match self.abstract_protocol {
             Some(protocol) => Ok(check_protocol_step_with_transition_limit(
@@ -111,6 +118,7 @@ impl Run<'_, '_> {
                     &mut self.fingerprint_key_inputs,
                     self.accounting.as_deref_mut(),
                 ),
+                ctx,
             )?),
             None => Ok(check_step_for_model(
                 self.refinement,
@@ -118,6 +126,7 @@ impl Run<'_, '_> {
                 self.abstract_system,
                 &self.nodes[at].position,
                 step,
+                ctx,
             )),
         }
     }
