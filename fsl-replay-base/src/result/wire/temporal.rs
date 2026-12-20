@@ -639,7 +639,7 @@ mod tests {
     #[trace("FSpec-TC-2010", "FSpec-FR-323-AC-40")]
     #[test]
     fn replay_outcome_wire_bytes_are_unchanged() {
-        let wire = replay_outcome_wire(&TemporalOutcome::Holds, None)
+        let wire = replay_outcome_wire(&TemporalOutcome::Holds, None, fsl_foundation::identity_text::WireLimits::new(crate::test_support::fixture_bounds(), crate::test_support::fixture_storage()))
             .expect("the holds outcome has a wire spelling");
         let bytes = serde_json::to_vec(&wire).expect("the outcome wire value serializes");
         assert_eq!(bytes, br#"{"kind":"holds"}"#);

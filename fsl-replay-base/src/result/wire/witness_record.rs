@@ -783,13 +783,17 @@ mod recording_protocol_trace_tests {
     #[test]
     #[trace("FSpec-FR-351-AC-5")]
     fn recording_trace_syntax_is_optional_only_in_its_scoped_reader_and_never_null() {
+        let limits = fsl_foundation::identity_text::WireLimits::new(
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
+        );
         let record = SeparatingWitnessRecord {
             quantifier: None,
             deciding_comparison: None,
             operands: None,
             decision_path: None,
             deciding_element: DecidingElement::Protocol(
-                crate::id_text::node_text(&crate::test_support::fixture_node(7)).unwrap(),
+                crate::id_text::node_text(&crate::test_support::fixture_node(7), &limits).unwrap(),
             ),
             index: None,
             value_path: RuntimeValuePath {
@@ -807,7 +811,7 @@ mod recording_protocol_trace_tests {
             trace_position: None,
         };
         assert!(matches!(
-            ProtocolWitnessWire::of(&record),
+            ProtocolWitnessWire::of(&record, &limits),
             Err(CauseCodecError::Shape("trace_position"))
         ));
         let DecidingElement::Protocol(deciding) = &record.deciding_element else {
@@ -824,13 +828,14 @@ mod recording_protocol_trace_tests {
             "value_path": crate::runtime_value_path_json(
                 &record.value_path,
                 Some(&mut output_owner),
+                &limits,
             )
             .expect("the test owner admits value-path output"),
         });
         let wire: ProtocolWitnessWire = serde_json::from_value(value.clone()).unwrap();
-        wire.validate_recording().unwrap();
+        wire.validate_recording(&limits).unwrap();
         assert!(matches!(
-            wire.validate(),
+            wire.validate(&limits),
             Err(CauseCodecError::Shape("trace_position"))
         ));
         let mut null = value.clone();
@@ -839,12 +844,12 @@ mod recording_protocol_trace_tests {
         let mut present = value;
         present["trace_position"] = serde_json::json!("3");
         let wire: ProtocolWitnessWire = serde_json::from_value(present.clone()).unwrap();
-        wire.validate().unwrap();
-        wire.validate_recording().unwrap();
+        wire.validate(&limits).unwrap();
+        wire.validate_recording(&limits).unwrap();
         present["trace_position"] = serde_json::json!("03");
         let malformed: ProtocolWitnessWire = serde_json::from_value(present).unwrap();
         assert!(matches!(
-            malformed.validate_recording(),
+            malformed.validate_recording(&limits),
             Err(CauseCodecError::Shape("trace_position"))
         ));
     }
