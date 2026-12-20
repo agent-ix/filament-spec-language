@@ -1445,10 +1445,15 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
     /// A kernel stop as the run's halt: a cancellation is the cancel stop,
     /// any other stop is the refusal that carries it.
     pub(super) fn kernel<T>(&self, result: Result<T, Stop>) -> Result<T, Halt> {
-        result.map_err(|stop| match stop {
+        result.map_err(|stop| self.stopped(stop))
+    }
+
+    /// A kernel stop as the run's halt.
+    pub(super) fn stopped(&self, stop: Stop) -> Halt {
+        match stop {
             Stop::Cancelled { .. } => self.stop(ZoneStop::Cancelled),
             stop => Halt::from(stop),
-        })
+        }
     }
 
     pub(super) fn stop(&self, cause: ZoneStop) -> Halt {
@@ -1681,6 +1686,11 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         constraints: &[PlaceConstraint],
     ) -> Result<(), Halt> {
         constrain_at(&self.num(), zone, constraints, &self.scale)
+    }
+
+    /// Apply `step`'s clock carries and resets to `zone`.
+    pub(super) fn apply_clocks(&self, zone: &mut Dbm, step: &GuardedStep) -> Result<(), Halt> {
+        apply_step_clocks(&self.num(), zone, step, &self.scale)
     }
 
     /// Whether time may elapse at `state`.
@@ -3646,7 +3656,7 @@ fn scaled_bounds(
     constants.extend(automaton_constants);
     let factor = scale_refs(&num, &constants)?.factor().clone();
     // A clock carried into another field is compared with its constants too.
-    let mut of_places = |fields: Vec<Vec<&Rational>>| -> Result<Vec<Option<BigInt>>, Halt> {
+    let of_places = |fields: Vec<Vec<&Rational>>| -> Result<Vec<Option<BigInt>>, Halt> {
         let mut greatest: Vec<Option<BigInt>> = Vec::with_capacity(fields.len());
         for values in fields {
             greatest.push(

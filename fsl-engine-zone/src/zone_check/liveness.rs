@@ -36,12 +36,15 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
-use filament_checked::model::temporal::CaptureSite;
+use filament_exact::Rational;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::instance_records::InstanceFold;
+use crate::numbers::{not_positive, Numbers};
+use filament_exact::Stop;
 use fsl_eval::automaton::{Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId};
+use fsl_eval_kernel::automaton::TimedClaimError;
 use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, FairnessError, Graph, Identity, Vertex};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{GuardedStep, ModelSimState, PlaceConstraint};
@@ -58,11 +61,12 @@ use fsl_replay_base::model_check::counterexample::{
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
+use std::cmp::Ordering;
 
-use super::concretise::{concretise, NotConcretised, Stage, Target};
+use super::concretise::{concretise, Concrete, NotConcretised, Stage, Target};
 use super::lasso::{solve_loop, LoopStage};
 use super::search::{
-    apply_step_clocks, constrain_at, scaled, Badness, Halt, Run, ZoneCheckLimit, ZoneStop,
+    copy_constraint, scaled, Badness, Halt, Run, ZoneCheckLimit, ZoneStop,
     ZoneUndecided,
 };
 use super::{Bound, Dbm, ZoneCheckRefusal};
@@ -181,7 +185,7 @@ pub(super) struct Product {
 impl Product {
     /// The index of `read` in `reads`, added when new.
     fn read(&mut self, read: &ClockedEdge) -> usize {
-        match self.reads.iter().position(|known| known == read) {
+        match self.reads.iter().position(|known| same_edge(known, read)) {
             Some(at) => at,
             None => {
                 self.reads.push(read.clone());
@@ -189,6 +193,17 @@ impl Product {
             }
         }
     }
+}
+
+/// Whether two claim-automaton transitions are the same: the target, the
+/// guard and the resets.
+fn same_edge(left: &ClockedEdge, right: &ClockedEdge) -> bool {
+    left.target == right.target
+        && left.resets == right.resets
+        && left.guard.len() == right.guard.len()
+        && left.guard.iter().zip(right.guard.iter()).all(|(a, b)| {
+            a.place() == b.place() && a.op() == b.op() && a.bound() == b.bound()
+        })
 }
 
 /// A position's letter, or the first condition undefined there.
@@ -272,23 +287,6 @@ struct Live<'p> {
 }
 
 impl Live<'_> {
-    /// The transitions the automaton reads `letter` by from `q`.
-    fn successors(
-        &mut self,
-        q: StateId,
-        letter: Letter,
-    ) -> Result<Vec<ClockedEdge>, AutomatonError> {
-        if self.universal {
-            Ok(vec![ClockedEdge {
-                target: q,
-                guard: Vec::new(),
-                resets: Vec::new(),
-            }])
-        } else {
-            self.automaton.successors(q, letter)
-        }
-    }
-
     /// The atom of a guarded activation's condition.
     fn when(&self) -> Option<Atom> {
         if self.universal {
@@ -390,23 +388,21 @@ impl Run<'_, '_, '_, '_> {
             .zip(&self.upper)
             .map(|(lower, upper)| lower.clone().max(upper.clone()))
             .collect();
-        most.extend(
-            automaton
-                .constants()
-                .iter()
-                .map(|constant| Some(scaled(constant, &self.scale))),
-        );
+        let constants = self.automaton(automaton.constants(self.bounds, &self.builder))?;
+        for constant in &constants {
+            most.push(Some(self.scaled(constant)?));
+        }
         if dense {
             // Every fixed positive reset bound detects time divergence.
             // Use the open interval's scale of time to avoid enumerating
             // one reset per model unit while its clock is below the guard.
-            let quantum = automaton.open_upper_maximum().map_or_else(
-                || self.scale.clone(),
-                |bound| self.scaled(bound).max(self.scale.clone()),
-            );
+            let quantum = match self.automaton(automaton.open_upper_maximum(self.bounds, &self.builder))? {
+                Some(bound) => self.scaled(bound)?.max(self.scale.clone()),
+                None => self.scale.clone(),
+            };
             most.push(Some(quantum));
         }
-        let start = self.automaton(automaton.initial())?;
+        let start = self.automaton(automaton.initial(self.bounds, &self.builder))?;
         // FR-240 "Vacuity" under fairness: a subject with no fair behaviour
         // is classified before any claim product, so no position of it,
         // an undefined one included, refutes (FSpec FR-161 "Vacuity").
@@ -508,13 +504,16 @@ impl Run<'_, '_, '_, '_> {
     }
 
     /// An automaton result, a state limit stopping the run.
-    fn automaton<T>(&self, result: Result<T, AutomatonError>) -> Result<T, Halt> {
+    fn automaton<T>(&self, result: Result<T, TimedClaimError>) -> Result<T, Halt> {
         result.map_err(|error| match error {
-            AutomatonError::StateLimit { limit } => self.stop(ZoneStop::LimitReached(
-                ZoneCheckLimit::MaxAutomatonStates(limit),
-            )),
-            AutomatonError::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-            other => ZoneCheckRefusal::Automaton(other).into(),
+            TimedClaimError::Automaton(AutomatonError::StateLimit { limit }) => self.stop(
+                ZoneStop::LimitReached(ZoneCheckLimit::MaxAutomatonStates(limit)),
+            ),
+            TimedClaimError::Automaton(AutomatonError::Cancelled(_)) => {
+                self.stop(ZoneStop::Cancelled)
+            }
+            TimedClaimError::Stopped(Stop::Cancelled { .. }) => self.stop(ZoneStop::Cancelled),
+            other => super::search::timed_claim(other).into(),
         })
     }
 
@@ -598,7 +597,7 @@ impl Run<'_, '_, '_, '_> {
         &mut self,
         live: &Live<'_>,
         entry: usize,
-        lasso: TemporalCounterexample,
+        mut lasso: TemporalCounterexample,
     ) -> Result<TemporalCounterexample, Halt> {
         let path = self.path_to(live, entry);
         let passed = |index: usize| live.product.vertices[index].undefined.is_some();
@@ -629,27 +628,31 @@ impl Run<'_, '_, '_, '_> {
                 Ok((index == lasso.initial_state).then(|| state.clocks().clone()))
             })?
             .ok_or(ZoneCheckRefusal::Fault("initial-state"))?;
-        let mut stamp = Rational::from_integer(Integer::zero());
+        let builder = self.builder.clone();
+        let num = Numbers::under(self.bounds, &builder);
+        let mut stamp = self.kernel(num.zero())?;
         let mut prefix = Vec::new();
+        let mut taken_steps = std::mem::take(&mut lasso.prefix).into_iter();
         for &edge in &path[..reaching] {
             let edge = live.product.edges[edge];
             let Via::Step { step, .. } = edge.via else {
                 continue;
             };
-            let taken = lasso
-                .prefix
-                .get(prefix.len())
+            let taken = taken_steps
+                .next()
                 .ok_or(ZoneCheckRefusal::Fault("undefined-prefix"))?;
             if let Some(delay) = &taken.delay {
-                stamp = stamp.add(delay);
-                clocks = clocks.delayed(delay);
+                stamp = self.kernel(num.add(&stamp, delay))?;
+                clocks = self.kernel(clocks.delayed(delay, self.bounds, &self.builder))?;
             }
             let steps = self.steps_for(&live.product.vertices[edge.from].state)?;
-            clocks = steps
-                .get(step)
-                .ok_or(ZoneCheckRefusal::Fault("edge-step"))?
-                .reset(&clocks);
-            prefix.push(taken.clone());
+            clocks = self.kernel(
+                steps
+                    .get(step)
+                    .ok_or(ZoneCheckRefusal::Fault("edge-step"))?
+                    .reset(&clocks, self.bounds, &self.builder),
+            )?;
+            prefix.push(taken);
         }
         let (state_key, _) = self
             .timed
@@ -657,16 +660,16 @@ impl Run<'_, '_, '_, '_> {
             .state_key(
                 &vertex.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &self.ctx(),
             )
             .map_err(|_| ZoneCheckRefusal::Fault("state-key"))?;
-        let present: Vec<Rational> = self
-            .timed
-            .places()
-            .iter()
-            .zip(clocks.values())
-            .filter(|(place, _)| self.timed.live(place, &vertex.state))
-            .map(|(_, value)| value.clone())
-            .collect();
+        let mut present: Vec<Rational> = Vec::new();
+        for (place, value) in self.timed.places().iter().zip(clocks.values()) {
+            let live = self.timed.live(place, &vertex.state, &self.ctx())?;
+            if live {
+                present.push(self.kernel(num.copy(value))?);
+            }
+        }
         Ok(TemporalCounterexample {
             kind: CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                 site: UndefinedSite {
@@ -856,7 +859,7 @@ impl Run<'_, '_, '_, '_> {
         // take may still be enabled there.
         for part in self.enabling_parts(step)? {
             let mut at = zone.clone();
-            constrain_at(&mut at, &part, &self.scale)?;
+            self.constrain(&mut at, &part)?;
             if !at.is_empty() {
                 return Ok(true);
             }
@@ -868,19 +871,15 @@ impl Run<'_, '_, '_, '_> {
     /// held to its clock guard, then its clocks reset; `None` when empty.
     fn read_at(&self, zone: &Dbm, read: &ClockedEdge) -> Result<Option<Dbm>, Halt> {
         let base = self.timed.places().len();
-        let guard: Vec<PlaceConstraint> = read
-            .guard
-            .iter()
-            .map(|constraint| {
-                PlaceConstraint::new(
-                    base + constraint.place(),
-                    constraint.op(),
-                    constraint.bound().clone(),
-                )
-            })
-            .collect();
+        let num = self.num();
+        let guard = self.kernel(
+            read.guard
+                .iter()
+                .map(|constraint| copy_constraint(&num, base + constraint.place(), constraint))
+                .collect::<Result<Vec<_>, Stop>>(),
+        )?;
         let mut zone = zone.clone();
-        constrain_at(&mut zone, &guard, &self.scale)?;
+        self.constrain(&mut zone, &guard)?;
         if zone.is_empty() {
             return Ok(None);
         }
@@ -909,14 +908,21 @@ impl Run<'_, '_, '_, '_> {
             return Ok(Ok(vec![(None, q, passed.clone())]));
         }
         Ok(match self.reading(live, state, initial)? {
-            Reading::Defined(letter) => Ok(self
-                .automaton(live.successors(q, letter))?
-                .into_iter()
-                .map(|read| {
-                    let target = read.target;
-                    (Some(read), target, None)
-                })
-                .collect()),
+            // A universal automaton reads every letter by one transition with
+            // no guard and no reset, which is no transition to record.
+            Reading::Defined(_) if live.universal => Ok(vec![(None, q, None)]),
+            Reading::Defined(letter) => {
+                let edges = self.automaton(live.automaton.successors(
+                    q,
+                    letter,
+                    self.bounds,
+                    &self.builder,
+                ))?;
+                Ok(edges
+                    .iter()
+                    .map(|read| (Some(read.clone()), read.target, None))
+                    .collect())
+            }
             Reading::Undefined(locus, cause) => {
                 if live.universal || live.cells.constrained.is_empty() {
                     Err((locus, cause))
@@ -1024,7 +1030,7 @@ impl Run<'_, '_, '_, '_> {
         let idles = !vertex.tail
             && match self.timed.tick_period() {
                 Some(_) => self.steps_for(&state)?.is_empty(),
-                None => self.timed(self.timed.is_quiescent(&state))? && self.elapses(&state)?,
+                None => self.timed(self.timed.is_quiescent(&state, &mut self.ctx()))? && self.elapses(&state)?,
             };
         if idles {
             created.extend(self.stutter(live, at)?);
@@ -1041,7 +1047,6 @@ impl Run<'_, '_, '_, '_> {
         let dense = self.timed.tick_period().is_none();
         let zone = vertex.zone.clone();
         let state = vertex.state.clone();
-        let scale = self.scale.clone();
         if vertex.tail {
             // An idle-tail vertex stutters on.
             created.extend(self.stutter(live, at)?);
@@ -1053,18 +1058,20 @@ impl Run<'_, '_, '_, '_> {
             self.steps_for(&state)?
         };
         for (index, step) in steps.iter().enumerate() {
-            let target = self.timed(self.timed.invariants(step.post()))?;
-            let tick =
-                self.timed.tick_of(step.operation()) > Rational::from_integer(Integer::zero());
+            let target = self.timed(self.timed.invariants(step.post(), &mut self.ctx()))?;
+            let tick = self
+                .timed
+                .tick_of(step.operation())
+                .is_some_and(|period| !not_positive(period));
             for (part_index, part) in step.parts().iter().enumerate() {
                 self.live_work()?;
                 let mut next = zone.clone();
-                constrain_at(&mut next, part, &scale)?;
+                self.constrain(&mut next, part)?;
                 if next.is_empty() {
                     continue;
                 }
-                apply_step_clocks(&mut next, step, &scale)?;
-                constrain_at(&mut next, &target, &scale)?;
+                self.apply_clocks(&mut next, step)?;
+                self.constrain(&mut next, &target)?;
                 if next.is_empty() {
                     continue;
                 }
@@ -1124,10 +1131,10 @@ impl Run<'_, '_, '_, '_> {
         }
         if dense && self.elapses(&state)? {
             // A delay into each next cell.
-            let invariants = self.timed(self.timed.invariants(&state))?;
+            let invariants = self.timed(self.timed.invariants(&state, &mut self.ctx()))?;
             let mut later = zone.clone();
             later.up();
-            constrain_at(&mut later, &invariants, &scale)?;
+            self.constrain(&mut later, &invariants)?;
             for (cell, piece) in self.split(&mut live.cells, &state, &[], &later)? {
                 if !next_cell(&vertex.cell, &cell) {
                     continue;
@@ -1305,10 +1312,7 @@ impl Run<'_, '_, '_, '_> {
             }
             for part in self.enabling_parts(&step)? {
                 for constraint in &part {
-                    atoms.insert((
-                        constraint.place() + 1,
-                        scaled(constraint.bound(), &self.scale),
-                    ));
+                    atoms.insert((constraint.place() + 1, self.scaled(constraint.bound())?));
                 }
             }
         }
@@ -1361,9 +1365,9 @@ impl Run<'_, '_, '_, '_> {
     ) -> Result<Option<Dbm>, Halt> {
         let mut atoms = self.atoms_of(cells, state)?;
         atoms.extend_from_slice(extra);
-        let invariants = self.timed(self.timed.invariants(state))?;
+        let invariants = self.timed(self.timed.invariants(state, &mut self.ctx()))?;
         let hold = |zone: &mut Dbm| -> Result<(), Halt> {
-            constrain_at(zone, &invariants, &self.scale)?;
+            self.constrain(zone, &invariants)?;
             for (atom, sign) in atoms.iter().zip(cell) {
                 within(zone, atom, *sign)?;
             }
@@ -1376,6 +1380,14 @@ impl Run<'_, '_, '_, '_> {
         }
         self.free_inactive_banks(state, &mut piece)?;
         Ok((!piece.is_empty()).then_some(piece))
+    }
+
+    /// An atom stop as the run's halt: a kernel stop stays a stop.
+    fn atom_halt(&self, stop: fsl_eval::model_subject::AtomStop) -> Halt {
+        match stop {
+            fsl_eval::model_subject::AtomStop::Stopped(stop) => self.stopped(stop),
+            stop => ZoneCheckRefusal::Atom(format!("{stop:?}")).into(),
+        }
     }
 
     /// The letter of `state` for the instance, `initial` at position 0.
@@ -1396,14 +1408,13 @@ impl Run<'_, '_, '_, '_> {
             .claim()
             .ok_or(ZoneCheckRefusal::Fault("liveness-claim"))?;
         let letters = claim.letters;
-        let atom_stop = |stop| ZoneCheckRefusal::Atom(format!("{stop:?}"));
         let mut letter = Letter::default();
         let mut reading = None;
         let when = live.when();
         if let Some(when) = when {
             match letters
-                .activation(live.instance, state, self.exec)
-                .map_err(atom_stop)?
+                .activation(live.instance, state, &mut self.ctx())
+                .map_err(|stop| self.atom_halt(stop))?
             {
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
@@ -1419,8 +1430,8 @@ impl Run<'_, '_, '_, '_> {
         };
         if capturing && reading.is_none() {
             if let CaptureReading::Undefined { capture, cause } = letters
-                .captures(live.instance, state, self.exec)
-                .map_err(atom_stop)?
+                .captures(live.instance, state, &mut self.ctx())
+                .map_err(|stop| self.atom_halt(stop))?
             {
                 reading = Some(Reading::Undefined(UndefinedLocus::Capture(capture), cause));
             }
@@ -1431,8 +1442,8 @@ impl Run<'_, '_, '_, '_> {
             }
             self.poll()?;
             match letters
-                .atom(atom, live.instance, state, self.exec)
-                .map_err(atom_stop)?
+                .atom(atom, live.instance, state, &mut self.ctx())
+                .map_err(|stop| self.atom_halt(stop))?
             {
                 AtomReading::True => {
                     let atom =
@@ -1572,7 +1583,7 @@ impl Run<'_, '_, '_, '_> {
     ) -> Result<Stage, Halt> {
         let source = live.product.vertices[edge.from].clone();
         let target = live.product.vertices[edge.to].clone();
-        let invariants = self.timed(self.timed.invariants(&source.state))?;
+        let invariants = self.timed(self.timed.invariants(&source.state, &mut self.ctx()))?;
         let elapses = self.elapses(&source.state)?;
         Ok(match edge.via {
             Via::Step { step, part } => {
@@ -1582,11 +1593,12 @@ impl Run<'_, '_, '_, '_> {
                     .cloned()
                     .ok_or(ZoneCheckRefusal::Fault("edge-step"))?;
                 let post = step.post().clone();
-                let (position, position_resets) = self.position_read(live, edge.read);
+                let (position, position_resets) = self.position_read(live, edge.read)?;
+                let post_invariants = self.timed(self.timed.invariants(&post, &mut self.ctx()))?;
                 Stage {
                     invariants,
                     elapses,
-                    target: self.timed(self.timed.invariants(&post))?,
+                    target: post_invariants,
                     before: self.cell_zone(&mut live.cells, &source.state, &[], &source.cell)?,
                     after: None,
                     auxiliary_carries: Vec::new(),
@@ -1607,7 +1619,7 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
             Via::Wait => Stage {
-                invariants: invariants.clone(),
+                invariants: self.copy_constraints(&invariants)?,
                 elapses,
                 target: invariants,
                 before: None,
@@ -1634,24 +1646,19 @@ impl Run<'_, '_, '_, '_> {
         &self,
         live: &Live<'_>,
         read: Option<usize>,
-    ) -> (Vec<PlaceConstraint>, Vec<usize>) {
+    ) -> Result<(Vec<PlaceConstraint>, Vec<usize>), Halt> {
         let base = self.timed.places().len();
         let Some(read) = read.and_then(|read| live.product.reads.get(read)) else {
-            return (Vec::new(), Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         };
-        (
+        let num = self.num();
+        let guard = self.kernel(
             read.guard
                 .iter()
-                .map(|constraint| {
-                    PlaceConstraint::new(
-                        base + constraint.place(),
-                        constraint.op(),
-                        constraint.bound().clone(),
-                    )
-                })
-                .collect(),
-            read.resets.iter().map(|clock| base + clock).collect(),
-        )
+                .map(|constraint| copy_constraint(&num, base + constraint.place(), constraint))
+                .collect::<Result<Vec<_>, Stop>>(),
+        )?;
+        Ok((guard, read.resets.iter().map(|clock| base + clock).collect()))
     }
 
     /// The number of clocks a concretisation of `live`'s paths reads: the
@@ -1719,8 +1726,7 @@ impl Run<'_, '_, '_, '_> {
                 .ok_or(ZoneCheckRefusal::Fault("idle-entry"))?;
             let (initial, stages) = self.stages_along(live, &stem[..tail])?;
             let dim = self.path_clocks(live);
-            let Ok(concrete) = concretise(self.timed, dim, &stages, &Target::Any, &self.scale)
-            else {
+            let Some(concrete) = self.concrete(dim, &stages, &Target::Any, &self.scale)? else {
                 return Ok(None);
             };
             let entry = concrete.prefix.len();
@@ -1753,13 +1759,13 @@ impl Run<'_, '_, '_, '_> {
             cycle.push(self.stage(live, live.product.edges[edge], None)?);
         }
         let places = self.path_clocks(live);
-        let ceiling = live
-            .automaton
-            .all_constants()
-            .into_iter()
-            .chain([self.timed.max_constant()])
-            .max()
-            .unwrap_or_else(|| self.timed.max_constant());
+        let num = self.num();
+        let mut ceiling = self.timed(self.timed.max_constant(&self.ctx()))?;
+        for constant in self.automaton(live.automaton.all_constants(self.bounds, &self.builder))? {
+            if self.kernel(num.greater(&constant, &ceiling))? {
+                ceiling = constant;
+            }
+        }
         Ok(self
             .timed_lasso(places, &ceiling, stem, &cycle)?
             .map(|(prefix, entry)| {
@@ -1787,17 +1793,19 @@ impl Run<'_, '_, '_, '_> {
         mut stem_stages: Vec<Stage>,
         cycle: &[Stage],
     ) -> Result<Option<(Vec<ModelStep>, usize)>, Halt> {
+        let builder = self.builder.clone();
+        let num = Numbers::under(self.bounds, &builder);
         let dense = self.timed.tick_period().is_none();
         let mut loop_stages = Vec::with_capacity(cycle.len());
         for stage in cycle {
-            let stage = stage.clone();
             let (part, mut resets) = match &stage.step {
                 Some((step, part)) => (
-                    step.parts()
-                        .get(*part)
-                        .cloned()
-                        .ok_or(ZoneCheckRefusal::Fault("edge-part"))?,
-                    step.resets().to_vec(),
+                    self.copy_constraints(
+                        step.parts()
+                            .get(*part)
+                            .ok_or(ZoneCheckRefusal::Fault("edge-part"))?,
+                    )?,
+                    num.copy_indexed(step.resets())?,
                 ),
                 None => (Vec::new(), Vec::new()),
             };
@@ -1806,48 +1814,53 @@ impl Run<'_, '_, '_, '_> {
                 .as_ref()
                 .map(|(step, _)| step.carries().to_vec())
                 .unwrap_or_default();
-            resets.extend(stage.auxiliary_resets.iter().cloned());
-            resets.extend(
-                stage
-                    .position_resets
-                    .iter()
-                    .map(|&clock| (clock, Rational::from_integer(Integer::zero()))),
-            );
+            resets.extend(num.copy_indexed(&stage.auxiliary_resets)?);
+            for &clock in &stage.position_resets {
+                resets.push((clock, num.zero()?));
+            }
             let carries = carries
                 .into_iter()
                 .chain(stage.auxiliary_carries.iter().copied())
                 .collect();
             loop_stages.push(LoopStage {
                 elapses: stage.elapses,
-                invariants: stage.invariants,
+                invariants: self.copy_constraints(&stage.invariants)?,
                 part,
                 resets,
                 carries,
-                target: stage.target,
-                position: stage.position,
-                before: stage.before,
-                piece: stage.piece,
+                target: self.copy_constraints(&stage.target)?,
+                position: self.copy_constraints(&stage.position)?,
+                before: stage.before.clone(),
+                piece: stage.piece.clone(),
             });
         }
-        let delays = match solve_loop(&loop_stages, &self.scale, dense, self.transitions_left()) {
+        let delays = match solve_loop(
+            &num,
+            &loop_stages,
+            &self.scale,
+            dense,
+            self.transitions_left(),
+        ) {
             Ok(delays) => delays,
             Err(NotConcretised::Exhausted) => {
                 return Err(self.stop(ZoneStop::LimitReached(
                     ZoneCheckLimit::MaxSymbolicTransitions(self.limits.max_symbolic_transitions),
                 )))
             }
+            Err(NotConcretised::Stopped(stop)) => return Err(self.stopped(stop)),
             Err(_) => return Ok(None),
         };
         // A scale at which every loop delay is whole.
-        let factor = delays.iter().fold(BigInt::from(1), |factor, delay| {
-            factor.lcm(delay.denominator().as_big())
-        });
+        let mut factor = BigInt::from(1);
+        for delay in &delays {
+            factor = factor.lcm(&num.to_big(delay.denominator())?);
+        }
         let fine = &self.scale * &factor;
         let mut copy = Vec::with_capacity(cycle.len());
         for (stage, delay) in cycle.iter().zip(&delays) {
             copy.push(Stage {
-                fixed: Some(scaled(delay, &fine)),
-                ..stage.clone()
+                fixed: Some(scaled(&num, delay, &fine)?),
+                ..stage.copied(&num)?
             });
         }
         for stage in stem_stages.iter_mut().chain(copy.iter_mut()) {
@@ -1857,23 +1870,26 @@ impl Run<'_, '_, '_, '_> {
         }
         // The loop's entry: each clock it resets at the value the loop gives
         // it, each other clock past every constant (FR-236).
-        let mut values: Vec<Option<Rational>> = vec![None; places];
+        let mut values: Vec<Option<Rational>> = (0..places).map(|_| None).collect();
         for (stage, delay) in loop_stages.iter().zip(&delays) {
             for value in values.iter_mut().flatten() {
-                *value = value.add(delay);
+                *value = num.add(value, delay)?;
             }
-            let before = values.clone();
+            let before = values
+                .iter()
+                .map(|value| value.as_ref().map(|value| num.copy(value)).transpose())
+                .collect::<Result<Vec<_>, _>>()?;
             for &(target, source) in &stage.carries {
                 if let (Some(value), Some(source_value)) = (
                     values.get_mut(target).and_then(Option::as_mut),
                     before.get(source).and_then(Option::as_ref),
                 ) {
-                    value.clone_from(source_value);
+                    *value = num.copy(source_value)?;
                 }
             }
             for (place, value) in &stage.resets {
                 if let Some(slot) = values.get_mut(*place) {
-                    *slot = Some(value.clone());
+                    *slot = Some(num.copy(value)?);
                 }
             }
         }
@@ -1881,43 +1897,56 @@ impl Run<'_, '_, '_, '_> {
         for (place, value) in values.iter().enumerate() {
             match value {
                 Some(value) => {
-                    let value = scaled(value, &fine);
+                    let value = scaled(&num, value, &fine)?;
                     at_entry.constrain(place + 1, 0, Bound::le(value.clone()))?;
                     at_entry.constrain(0, place + 1, Bound::le(-value))?;
                 }
-                None => at_entry.constrain(0, place + 1, Bound::lt(-scaled(ceiling, &fine)))?,
+                None => {
+                    at_entry.constrain(0, place + 1, Bound::lt(-scaled(&num, ceiling, &fine)?))?
+                }
             }
         }
-        let total = delays
-            .iter()
-            .fold(Rational::from_integer(Integer::zero()), |sum, delay| {
-                sum.add(delay)
-            });
+        let mut total = num.zero()?;
+        for delay in &delays {
+            total = num.add(&total, delay)?;
+        }
         // Copies of the loop until the clocks it never resets pass the
         // ceiling: one more than the ceiling over the loop's delay.
-        let copies = match ceiling.div(&total) {
-            Some(rounds) if dense => {
-                let rounds = rounds.numerator().as_big() / rounds.denominator().as_big();
+        let rounds = if dense { num.div(ceiling, &total)? } else { None };
+        let copies = match rounds {
+            Some(rounds) => {
+                let rounds = num.to_big(rounds.numerator())? / num.to_big(rounds.denominator())?;
                 usize::try_from(rounds)
                     .unwrap_or(usize::MAX)
                     .saturating_add(2)
             }
-            _ => 2,
+            None => 2,
         };
+        let zero = num.zero()?;
+        let mut at_zero = true;
+        for value in &values {
+            at_zero &= match value {
+                Some(value) => num.order(value, &zero)? == Ordering::Equal,
+                None => false,
+            };
+        }
         for count in 1..=copies {
             self.poll()?;
-            let mut stages = stem_stages.clone();
+            let mut stages = Vec::new();
+            for stage in &stem_stages {
+                stages.push(stage.copied(&num)?);
+            }
             for _ in 1..count {
-                stages.extend(copy.iter().cloned());
+                for stage in &copy {
+                    stages.push(stage.copied(&num)?);
+                }
             }
             let positions = stages.iter().filter(|stage| stage.step.is_some()).count();
             let Some(last) = stages.last_mut() else {
                 // An empty stem: the loop enters at the initial state, whose
                 // clocks are 0, so every clock is one the loop resets to 0.
-                let zero = Rational::from_integer(Integer::zero());
-                if values.iter().all(|value| value.as_ref() == Some(&zero)) {
-                    if let Ok(concrete) = concretise(self.timed, places, &copy, &Target::Any, &fine)
-                    {
+                if at_zero {
+                    if let Some(concrete) = self.concrete(places, &copy, &Target::Any, &fine)? {
                         return Ok(Some((concrete.prefix, 0)));
                     }
                 }
@@ -1928,13 +1957,32 @@ impl Run<'_, '_, '_, '_> {
                 super::search::intersect(&mut entering, &piece.widened(places + 1))?;
             }
             last.piece = Some(entering);
-            stages.extend(copy.iter().cloned());
-            let Ok(concrete) = concretise(self.timed, places, &stages, &Target::Any, &fine) else {
+            for stage in &copy {
+                stages.push(stage.copied(&num)?);
+            }
+            let Some(concrete) = self.concrete(places, &stages, &Target::Any, &fine)? else {
                 continue;
             };
             return Ok(Some((concrete.prefix, positions)));
         }
         Ok(None)
+    }
+
+    /// The concretisation of `stages` over `places` clocks into `target`, or
+    /// `None` when the path has none; a kernel stop is a halt, never an
+    /// absent path.
+    fn concrete(
+        &self,
+        places: usize,
+        stages: &[Stage],
+        target: &Target,
+        scale: &BigInt,
+    ) -> Result<Option<Concrete>, Halt> {
+        match concretise(self.timed, places, stages, target, scale, &self.ctx()) {
+            Ok(concrete) => Ok(Some(concrete)),
+            Err(NotConcretised::Stopped(stop)) => Err(self.stopped(stop)),
+            Err(_) => Ok(None),
+        }
     }
 }
 

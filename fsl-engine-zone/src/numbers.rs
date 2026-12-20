@@ -96,6 +96,17 @@ impl<'c> Numbers<'c> {
         values.iter().map(|value| self.copy(value)).collect()
     }
 
+    /// A copy of every indexed rational of `values`.
+    pub(crate) fn copy_indexed(
+        &self,
+        values: &[(usize, Rational)],
+    ) -> Result<Vec<(usize, Rational)>, Stop> {
+        values
+            .iter()
+            .map(|(place, value)| Ok((*place, self.copy(value)?)))
+            .collect()
+    }
+
     /// `value` as a big integer, through its canonical decimal text.
     pub(crate) fn to_big(&self, value: &Integer) -> Result<BigInt, Stop> {
         let text = value.to_decimal_text(self.bounds, self.storage)?;

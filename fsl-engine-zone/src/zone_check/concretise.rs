@@ -21,7 +21,7 @@ use fsl_replay_base::model_check::counterexample::ModelStep;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 
-use super::search::scaled;
+use super::search::{copy_constraints, scaled};
 use super::{Bound, Dbm, DbmError};
 
 /// One position of a symbolic path, with the members its delay obeys.
@@ -71,6 +71,28 @@ pub(super) struct Stage {
     /// copies repeat the loop's solved delays (FR-241), in units of the
     /// concretisation's scale.
     pub fixed: Option<BigInt>,
+}
+
+impl Stage {
+    /// A copy of the stage, its constraints and rationals copied under `num`.
+    pub(super) fn copied(&self, num: &Numbers<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            invariants: copy_constraints(num, &self.invariants)?,
+            elapses: self.elapses,
+            target: copy_constraints(num, &self.target)?,
+            step: self.step.clone(),
+            position: copy_constraints(num, &self.position)?,
+            position_resets: self.position_resets.clone(),
+            before: self.before.clone(),
+            after: self.after.clone(),
+            auxiliary_carries: self.auxiliary_carries.clone(),
+            auxiliary_resets: num.copy_indexed(&self.auxiliary_resets)?,
+            auxiliary_advances: num.copy_indexed(&self.auxiliary_advances)?,
+            piece: self.piece.clone(),
+            silent: self.silent,
+            fixed: self.fixed.clone(),
+        })
+    }
 }
 
 /// The clock-place operation of a mapped auxiliary timed step.
