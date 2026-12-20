@@ -69,6 +69,7 @@ impl RefinementReplayOutput {
             Self::Inconclusive { cause, .. } => DisagreementCause::validate_json_shape_for(
                 &serde_json::to_string(cause)?,
                 CauseFamily::Refinement,
+                super::writer_wire_limits(),
             ),
             Self::Stopped {
                 limit,
@@ -99,7 +100,7 @@ impl RefinementReplayOutput {
             }
             RefinementTraceSettlement::Inconclusive(cause) => Self::Inconclusive {
                 target,
-                cause: serde_json::from_str(&cause.to_json(None)?)?,
+                cause: serde_json::from_str(&cause.to_json(None, super::writer_wire_limits())?)?,
             },
             RefinementTraceSettlement::Stopped(reached) => Self::Stopped {
                 target,
