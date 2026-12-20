@@ -45,7 +45,14 @@ const REPRODUCED: &str = "reproduced-with-evaluated-witness";
 const DISAGREED: &str = "inconclusive";
 
 fn encoded_row(result: &ReplayResult) -> Value {
-    let row = replay_result_function_json(result, None).expect("replay result encodes");
+    let row = replay_result_function_json(
+        result,
+        None,
+        &fsl_foundation::identity_text::WireLimits::new(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ),
+    ).expect("replay result encodes");
     serde_json::from_str(&row).expect("encoded replay row is JSON")
 }
 

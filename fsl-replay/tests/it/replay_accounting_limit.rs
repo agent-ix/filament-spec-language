@@ -325,6 +325,7 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
 
 /// TC-921: replay's accounting entries replace exactly the named counter.
 #[trace("TC-921", "FR-263-AC-4")]
+#[ignore = "QSL-4939: section 7 removes the accounting namespace and its counter replacement path"]
 #[test]
 fn replay_accounting_entries_replace_only_the_named_counter() {
     let base = ValueLimits {

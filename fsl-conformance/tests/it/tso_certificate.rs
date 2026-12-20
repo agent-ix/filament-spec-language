@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Cancel, Meter, ScalarLimits, Value};
+use filament_exact::{Bounds, Cancel, StorageBudget, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -77,9 +77,10 @@ impl RewardEvaluator for ZeroReward {
         _graph: &filament_checked::CheckedGraph,
         _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<Value>,
-        _meter: &mut Meter,
-    ) -> Result<Value, RewardEvaluationFailure> {
-        Ok(Value::Integer(filament_exact::Integer::from(0_i64)))
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+        Ok(Ok(Value::Integer(filament_exact::Integer::from(0_i64))))
     }
 }
 
@@ -245,19 +246,6 @@ impl Documents {
                         expansion: ExpansionLimits {
                             max_candidates: 1_000_000,
                         },
-                        meter: ScalarLimits {
-                            integer_bits: 1 << 20,
-                            decimal_digits: 1 << 20,
-                            scale_expansion: 1 << 20,
-                            text_input_bytes: 1 << 20,
-                            text_scalars: 1 << 20,
-                            normalized_scalars: 1 << 20,
-                            unit_edges: 1 << 20,
-                            value_occurrences: 1 << 20,
-                            work_units: 1 << 30,
-                            result_units: 1 << 30,
-                            projection_bytes: 1 << 30,
-                        },
                         emit: EmitLimits::new(1 << 32),
                     },
                 },
@@ -327,7 +315,7 @@ impl ModelLetters for ReadOne {
         _atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let field_key = filament_checked::key::DeclarationKey {
             package: PACKAGE.to_owned(),
@@ -363,7 +351,7 @@ impl ModelLetters for ReadOne {
         &self,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(AtomReading::True)
     }

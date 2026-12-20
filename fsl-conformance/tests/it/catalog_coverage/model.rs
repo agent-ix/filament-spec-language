@@ -7,7 +7,7 @@ use filament_checked::node::{EndSide, NodeKind};
 use filament_contract_model::CheckedTerm;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    EffectiveId, FieldValue, Meter, ObjectId, ObjectReference, Outcome, UniverseId, Value as Scalar,
+    EffectiveId, FieldValue, ObjectId, ObjectReference, Outcome, UniverseId, Value as Scalar,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{
@@ -17,7 +17,6 @@ use filament_semantic_value::relationship_extent::{
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::{AnalysisView, BarePackage, BareSupply, CheckedPackage};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, DocumentRef, Observation, PopulationEnumerationFailure,
@@ -140,14 +139,12 @@ fn decide(
 ) {
     let facts = observations(checked, name, object, environment);
     let clause = QualifiedName::unqualified(name).unwrap();
-    let mut source_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let mut package_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let source = checked
-        .evaluate_clause(&clause, &facts, &mut source_meter)
-        .unwrap();
-    let package = bare
-        .evaluate_clause(&clause, &facts, &mut package_meter)
-        .unwrap();
+    let source = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        checked.evaluate_clause(&clause, &facts, ctx).unwrap()
+    });
+    let package = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        bare.evaluate_clause(&clause, &facts, ctx).unwrap()
+    });
     for answer in [source, package] {
         assert!(
             matches!(answer.evaluation.outcome,
@@ -156,11 +153,6 @@ fn decide(
             answer.evaluation.outcome
         );
     }
-    assert_eq!(
-        source_meter.admitted_charges(),
-        package_meter.admitted_charges(),
-        "{name}"
-    );
 }
 
 fn model_key(path: &str) -> DeclarationKey {
@@ -326,17 +318,14 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
                 );
                 decide(checked, bare, name, a, &observed(2), true);
                 let funded = |facts: &AdmittedObservations| {
-                    let owner = fsl_foundation::budget::DiagnosticBudget::new(
-                        1_000_000,
-                        SCALAR_LIMITS_UNLIMITED,
-                        &filament_exact::Cancel::new(),
-                    );
-                    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-                    let (_, evaluation) = fsl_eval::value::evaluate_funded_state_clause(
-                        bare, name, facts, &owner, &mut meter,
-                    )
-                    .unwrap();
-                    (evaluation, meter)
+                    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                        let route = (ctx.bounds(), ctx.builder());
+                        fsl_eval::value::evaluate_funded_state_clause(
+                            bare, name, facts, route, ctx,
+                        )
+                        .unwrap()
+                        .1
+                    })
                 };
                 let (at_limit, _) = funded(&observations(checked, name, a, &observed(2)));
                 assert!(
@@ -360,19 +349,13 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
                     other.environment = observed(5);
                     facts.post = Some(other);
                     let clause = QualifiedName::unqualified(name).unwrap();
-                    let mut source_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-                    let mut package_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-                    let source = checked
-                        .evaluate_clause(&clause, &facts, &mut source_meter)
-                        .unwrap();
-                    let package = bare
-                        .evaluate_clause(&clause, &facts, &mut package_meter)
-                        .unwrap();
-                    for (answer, meter) in [
-                        (source.evaluation, source_meter),
-                        (package.evaluation, package_meter),
-                        funded(&facts),
-                    ] {
+                    let source = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                        checked.evaluate_clause(&clause, &facts, ctx).unwrap()
+                    });
+                    let package = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                        bare.evaluate_clause(&clause, &facts, ctx).unwrap()
+                    });
+                    for answer in [source.evaluation, package.evaluation, funded(&facts)] {
                         let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) = answer.outcome
                         else {
                             panic!("{name} {instant}: {:?}", answer.outcome);
@@ -387,7 +370,6 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
                             },
                             "{name} {instant}"
                         );
-                        assert!(meter.admitted_charges().is_empty(), "{name} {instant}");
                     }
                 }
             }

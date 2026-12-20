@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-315-AC-40's hyper-query size boundary and identity behavior.
 
-use filament_exact::Meter;
+use filament_exact::{Bounds, Cancel};
 use fsl_analyze::model_check::{ModelCheckRequest, ModelCheckRequestIdentity};
 use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
 use fsl_replay::{
@@ -9,7 +9,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::vault_world::{non_interference, World, UNLIMITED};
+use crate::vault_world::{non_interference, World};
 
 #[test]
 fn hyper_encoding_size_refusal_keeps_the_default_product_identity() {
@@ -17,39 +17,41 @@ fn hyper_encoding_size_refusal_keeps_the_default_product_identity() {
     let subjects = [world.subject()];
     let instance = vec![("v".to_owned(), "v".to_owned())];
 
-    let mut default_meter = Meter::new(UNLIMITED);
-    let default_identity = HyperProductIdentity::of(&HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &subjects,
-        instance: &instance,
-        meter: &mut default_meter,
-        encoding: SmtEncodingLimits::default(),
-    })
-    .expect("the default request has a product identity");
+    let bounds = Bounds::new(fsl_eval::simulation::test_route::limits(), Cancel::new());
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let default_request = HyperQueryRequest {
+            clause: world.clause(),
+            subjects: &subjects,
+            instance: &instance,
+            bounds: &bounds,
+            encoding: SmtEncodingLimits::default(),
+        };
+        let default_identity = HyperProductIdentity::of(&default_request, ctx)
+            .expect("the default request has a product identity");
 
-    let mut limited_meter = Meter::new(UNLIMITED);
-    let request = HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &subjects,
-        instance: &instance,
-        meter: &mut limited_meter,
-        encoding: SmtEncodingLimits {
-            max_constants: 7,
-            ..SmtEncodingLimits::default()
-        },
-    };
-    let limited_identity = HyperProductIdentity::of(&request)
-        .expect("encoding limits do not change the product identity");
-    assert_eq!(limited_identity, default_identity);
-    assert!(matches!(
-        encode_hyper_query(request, SmtQueryKind::InductionBase { depth: 1 }),
-        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
-            measure: Measure::Constants,
-            value: 8,
-            limit: 7,
-            setting: "smt_encoding.max_constants",
-        }))
-    ));
+        let request = HyperQueryRequest {
+            clause: world.clause(),
+            subjects: &subjects,
+            instance: &instance,
+            bounds: &bounds,
+            encoding: SmtEncodingLimits {
+                max_constants: 7,
+                ..SmtEncodingLimits::default()
+            },
+        };
+        let limited_identity = HyperProductIdentity::of(&request, ctx)
+            .expect("encoding limits do not change the product identity");
+        assert_eq!(limited_identity, default_identity);
+        assert!(matches!(
+            encode_hyper_query(request, SmtQueryKind::InductionBase { depth: 1 }),
+            Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+                measure: Measure::Constants,
+                value: 8,
+                limit: 7,
+                setting: "smt_encoding.max_constants",
+            }))
+        ));
+    });
 }
 
 #[trace("TC-1250", "FR-315-AC-42")]
