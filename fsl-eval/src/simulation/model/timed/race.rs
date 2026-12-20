@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use super::window_start::{AtOrigin, WindowStart};
 use super::{GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
 use crate::context::EvalContext;
-use crate::simulation::choice::{weighted_choice_counted, ChoicePoint};
+use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
 use crate::simulation::model::TransitionId;
 use crate::simulation::sampled::{
     draw_timed_delay, take_enabled_step, TimedDelayDraw, TimedDelayRefusal,
@@ -857,7 +857,7 @@ pub fn sample_timed_race(
             operations.push((operation, vec![index]));
         }
         let point = ChoicePoint { choice, ..at };
-        let selected = choose(&weights, point)?;
+        let selected = choose(&weights, point, ctx)?;
         let (Some((_, identities)), Some(operation_weight)) =
             (operations.get(selected.index), weights.get(selected.index))
         else {
@@ -881,7 +881,7 @@ pub fn sample_timed_race(
                     .ok_or(TimedRaceStop::DrawRange)?,
                 ..at
             };
-            choose(&identity_weights, point)?.index
+            choose(&identity_weights, point, ctx)?.index
         };
         let index = *identities
             .get(identity_index)
@@ -976,16 +976,24 @@ struct Chosen {
     consumed: bool,
 }
 
-fn choose(weights: &[Rational], at: ChoicePoint) -> Result<Chosen, TimedRaceStop> {
+fn choose(
+    weights: &[Rational],
+    at: ChoicePoint,
+    ctx: &EvalContext<'_>,
+) -> Result<Chosen, TimedRaceStop> {
     if weights.len() == 1 {
         return Ok(Chosen {
             index: 0,
             consumed: false,
         });
     }
-    let (index, _) = weighted_choice_counted(at, weights);
+    let (index, _) = weighted_choice_counted(at, weights, ctx.bounds(), ctx.builder());
+    let index = index.map_err(|refusal| match refusal {
+        WeightsRefusal::Stopped(stop) => TimedRaceStop::from(stop),
+        _ => TimedRaceStop::DrawRange,
+    })?;
     Ok(Chosen {
-        index: index.map_err(|_| TimedRaceStop::DrawRange)?,
+        index,
         consumed: true,
     })
 }
