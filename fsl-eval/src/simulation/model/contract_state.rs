@@ -470,6 +470,11 @@ fn canonical_text(value: &Json) -> Result<Vec<u8>, ContractStateError> {
         .map_err(|_| ContractStateError::Unspelled)
 }
 
+/// A kernel stop met while reading a record, kept as the restore's stop.
+fn stopped(stop: filament_exact::Stop) -> ModelRestoreError {
+    super::ModelKeyError::Stopped(stop).into()
+}
+
 /// One population of a model as a reader of its state records knows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PopulationShape {
@@ -611,12 +616,29 @@ impl ContractRootObservation {
 
 impl<'a> ModelSystem<'a> {
     /// The object an FR-181 `reference` of a state record names, its identity
-    /// read back from the hexadecimal FR-181-AC-21 spells it in.
-    pub fn contract_reference_of(&self, reference: &Json) -> Option<ObjectReference> {
+    /// read back from the hexadecimal FR-181-AC-21 spells it in, its
+    /// identities admitted under `bounds` and `storage`. `Ok(None)` when the
+    /// record names no reference.
+    ///
+    /// # Errors
+    /// The kernel stop that ended admitting the reference's identities.
+    pub fn contract_reference_of(
+        &self,
+        reference: &Json,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<ObjectReference>, filament_exact::Stop> {
         let mut reference = reference.clone();
-        unspell_references(&mut reference).ok()?;
-        let text = String::from_utf8(canonical_text(&reference).ok()?).ok()?;
-        encode::parse_reference(&text)
+        if unspell_references(&mut reference).is_err() {
+            return Ok(None);
+        }
+        let Some(text) = canonical_text(&reference)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+        else {
+            return Ok(None);
+        };
+        encode::parse_reference(&text, bounds, storage)
     }
 
     /// FSpec FR-485 "Replay": the typed values of the recorded `arguments`
@@ -835,7 +857,8 @@ impl<'a> ModelSystem<'a> {
                     return Err(super::ModelKeyError::Cancelled(cause).into());
                 }
                 let reference = self
-                    .contract_reference_of(key)
+                    .contract_reference_of(key, ctx.bounds(), ctx.builder())
+                    .map_err(stopped)?
                     .ok_or_else(malformed_contract_state)?;
                 let object_type = self
                     .model
@@ -889,10 +912,12 @@ impl<'a> ModelSystem<'a> {
             for link in links {
                 instances.push(RelationshipInstance {
                     source: self
-                        .contract_reference_of(&link.source)
+                        .contract_reference_of(&link.source, ctx.bounds(), ctx.builder())
+                        .map_err(stopped)?
                         .ok_or_else(malformed_contract_state)?,
                     target: self
-                        .contract_reference_of(&link.target)
+                        .contract_reference_of(&link.target, ctx.bounds(), ctx.builder())
+                        .map_err(stopped)?
                         .ok_or_else(malformed_contract_state)?,
                     positions: RelationshipPositions {
                         source: link.source_position,

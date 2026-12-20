@@ -1053,11 +1053,12 @@ impl TransitionSystem for HyperProduct<'_, '_, '_> {
         &self,
         state: &HyperState,
         _group: &SymmetryGroup,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(HyperState, Permutation), ExpansionStop>> {
         if self.copy_swap.is_none() && self.key_generators.is_empty() {
             return None;
         }
-        Some(self.canonicalise(state))
+        Some(self.canonicalise(state, ctx.bounds(), ctx.builder()))
     }
 
     fn successors(

@@ -19,8 +19,8 @@ use std::sync::{Mutex, RwLock};
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{
-    EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, UniverseId, Value,
-    ValueType,
+    Bounds, EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, Stop,
+    StorageBudget, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_foundation::node_wire::node_key_from_json;
@@ -238,107 +238,184 @@ fn take_json(text: &str) -> Option<(Json, &str)> {
     Some((value, rest))
 }
 
+/// One identity piece read from canonical text: `Ok(None)` when the text is
+/// not the shape this module's encoder writes, `Err` when admitting the piece
+/// under the caller's bounds and storage stopped.
+type Parsed<T> = Result<Option<T>, Stop>;
+
 /// The effective identity [`write_effective`] wrote at the start of `text`,
 /// and the text after it. Reads one record level per loop iteration and
-/// refuses any other shape.
+/// refuses any other shape; each original declaration key is admitted under
+/// `storage` as it is read.
 #[ix_trace_rs::string_edge]
-fn take_effective(text: &str) -> Option<(EffectiveId, &str)> {
+fn take_effective<'t>(
+    text: &'t str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<(EffectiveId, &'t str)> {
     let mut rest = text;
     let mut originals = Vec::new();
     loop {
-        rest = rest.strip_prefix(r#"{"original":"#)?;
-        let (original, after) = take_json(rest)?;
-        let members = original.as_object()?;
-        if members.len() != 2 {
-            return None;
-        }
-        originals.push(OriginalDeclarationKey::new(
-            members.get("package")?.as_str()?,
-            members.get("node")?.as_str()?,
-        ));
-        rest = after.strip_prefix(r#","owner_effective_type":"#)?;
-        if let Some(after_null) = rest.strip_prefix("null") {
+        bounds.poll()?;
+        let Some(after) = rest.strip_prefix(r#"{"original":"#) else {
+            return Ok(None);
+        };
+        let Some((original, after)) = take_json(after) else {
+            return Ok(None);
+        };
+        let Some(members) = original.as_object().filter(|members| members.len() == 2) else {
+            return Ok(None);
+        };
+        let (Some(package), Some(node)) = (
+            members.get("package").and_then(Json::as_str),
+            members.get("node").and_then(Json::as_str),
+        ) else {
+            return Ok(None);
+        };
+        originals.try_reserve(1).map_err(|_| allocation::<OriginalDeclarationKey>(1))?;
+        originals.push(OriginalDeclarationKey::construct(
+            String::from(package),
+            String::from(node),
+            bounds,
+            storage,
+        )?);
+        let Some(after) = after.strip_prefix(r#","owner_effective_type":"#) else {
+            return Ok(None);
+        };
+        if let Some(after_null) = after.strip_prefix("null") {
             rest = after_null;
             break;
         }
+        rest = after;
     }
     for _ in &originals {
-        rest = rest.strip_prefix('}')?;
+        let Some(after) = rest.strip_prefix('}') else {
+            return Ok(None);
+        };
+        rest = after;
     }
-    let mut id = None;
+    let mut id: Option<EffectiveId> = None;
     for original in originals.into_iter().rev() {
-        id = Some(EffectiveId::new(id, original));
+        id = Some(EffectiveId::construct(id.as_ref(), original, bounds, storage)?);
     }
-    Some((id?, rest))
+    Ok(id.map(|id| (id, rest)))
+}
+
+/// The stop a refused native allocation of `count` values of `T` reports.
+fn allocation<T>(count: usize) -> Stop {
+    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: count.saturating_mul(std::mem::size_of::<T>()),
+    })
 }
 
 /// The reference [`reference_enc`] wrote at the start of `text`, and the
 /// text after it: its canonical text names the members in sorted order, so
-/// the text is matched member by member.
+/// the text is matched member by member. The reference's identities are
+/// admitted under `storage`.
 #[ix_trace_rs::string_edge]
-fn take_reference(text: &str) -> Option<(ObjectReference, &str)> {
-    let rest = text.strip_prefix(r#"{"identity":"#)?;
-    let (identity, rest) = take_json(rest)?;
-    let rest = rest.strip_prefix(r#","object_type":"#)?;
-    let (object_type, rest) = take_effective(rest)?;
-    let rest = rest.strip_prefix(r#","type":"reference","universe":"#)?;
-    let (universe, rest) = take_json(rest)?;
-    let rest = rest.strip_prefix('}')?;
-    Some((
-        ObjectReference::new(
-            UniverseId::new(node_key_from_json(&universe).ok()?),
-            object_type,
-            filament_exact::ObjectId::new(identity.as_str()?).ok()?,
-        ),
-        rest,
-    ))
+fn take_reference<'t>(
+    text: &'t str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<(ObjectReference, &'t str)> {
+    let Some((identity, rest)) = text
+        .strip_prefix(r#"{"identity":"#)
+        .and_then(take_json)
+    else {
+        return Ok(None);
+    };
+    let Some(rest) = rest.strip_prefix(r#","object_type":"#) else {
+        return Ok(None);
+    };
+    let Some((object_type, rest)) = take_effective(rest, bounds, storage)? else {
+        return Ok(None);
+    };
+    let Some((universe, rest)) = rest
+        .strip_prefix(r#","type":"reference","universe":"#)
+        .and_then(take_json)
+    else {
+        return Ok(None);
+    };
+    let (Some(rest), Some(identity)) = (rest.strip_prefix('}'), identity.as_str()) else {
+        return Ok(None);
+    };
+    if identity.is_empty() {
+        return Ok(None);
+    }
+    let root = match node_key_from_json(&universe, bounds, storage) {
+        Ok(root) => root,
+        Err(Stop::Semantic(filament_exact::SemanticStop::NodeWire(_))) => return Ok(None),
+        Err(stop) => return Err(stop),
+    };
+    let universe = UniverseId::construct(root, bounds, storage)?;
+    let object = filament_exact::ObjectId::construct(String::from(identity), bounds, storage)?;
+    let reference = ObjectReference::construct(universe, object_type, object, bounds, storage)?;
+    Ok(Some((reference, rest)))
 }
 
-/// Read the native reference text written by [`reference_canonical_text`].
-/// Returns `None` for a malformed reference, universe or effective identity,
-/// unknown members, or trailing input. This establishes structural identity,
-/// not membership in any source model.
+/// Read the native reference text written by [`reference_canonical_text`],
+/// admitting its identities under `bounds` and `storage`. `Ok(None)` for a
+/// malformed reference, universe or effective identity, unknown members, or
+/// trailing input. This establishes structural identity, not membership in
+/// any source model.
 /// `#[string_edge]`: reads the canonical text this module's own encoder wrote.
+///
+/// # Errors
+/// The kernel stop that ended admitting the reference's identities.
 #[ix_trace_rs::string_edge]
 #[implements("FR-196-AC-15")]
-pub fn parse_reference(text: &str) -> Option<ObjectReference> {
-    match take_reference(text)? {
-        (reference, "") => Some(reference),
+pub fn parse_reference(
+    text: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<ObjectReference> {
+    Ok(match take_reference(text, bounds, storage)? {
+        Some((reference, "")) => Some(reference),
         _ => None,
-    }
+    })
 }
 
 /// A timed transition's `clock_place` argument split at the object it
 /// names: the text before the object's reference, the reference, and the
-/// text after it. `None` for any other text.
+/// text after it. `Ok(None)` for any other text.
 /// `#[string_edge]`: reads the canonical text this module's own encoder wrote.
 #[ix_trace_rs::string_edge]
-pub(super) fn split_clock_place(text: &str) -> Option<(&str, ObjectReference, &str)> {
+pub(super) fn split_clock_place<'t>(
+    text: &'t str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<(&'t str, ObjectReference, &'t str)> {
     if !text.ends_with(r#","type":"clock_place"}"#) {
-        return None;
+        return Ok(None);
     }
     let marker = r#","object":"#;
-    let start = text.find(marker)? + marker.len();
-    let (reference, after) = take_reference(&text[start..])?;
-    Some((&text[..start], reference, after))
+    let Some(start) = text.find(marker).map(|at| at + marker.len()) else {
+        return Ok(None);
+    };
+    Ok(take_reference(&text[start..], bounds, storage)?
+        .map(|(reference, after)| (&text[..start], reference, after)))
 }
 
 /// The reference a parameter's canonical text names: the text of a reference,
-/// or of an option holding one. `Some(None)` is an absent option.
+/// or of an option holding one. `Ok(Some(None))` is an absent option.
 /// `#[string_edge]`: reads the canonical text this module's own encoder wrote.
 #[ix_trace_rs::string_edge]
-pub(super) fn parse_optional_reference(text: &str) -> Option<Option<ObjectReference>> {
+pub(super) fn parse_optional_reference(
+    text: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Parsed<Option<ObjectReference>> {
     if let Some(inner) = text
         .strip_prefix(r#"{"type":"option","value":"#)
         .and_then(|rest| rest.strip_suffix('}'))
     {
         return if inner == "null" {
-            Some(None)
+            Ok(Some(None))
         } else {
-            parse_reference(inner).map(Some)
+            Ok(parse_reference(inner, bounds, storage)?.map(Some))
         };
     }
-    parse_reference(text).map(Some)
+    Ok(parse_reference(text, bounds, storage)?.map(Some))
 }
 
 /// The declarations a value's typed canonical form reads: the package's

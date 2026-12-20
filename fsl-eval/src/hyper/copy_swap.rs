@@ -134,6 +134,8 @@ impl HyperProduct<'_, '_, '_> {
     pub(super) fn canonicalise(
         &self,
         state: &HyperState,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(HyperState, Permutation), ExpansionStop> {
         let mut orbit = vec![OrbitMember {
             key: self.key_bytes(state)?,
@@ -157,7 +159,7 @@ impl HyperProduct<'_, '_, '_> {
                 }
             }
             for generator in &self.key_generators {
-                let renamed = self.rename(member, generator)?;
+                let renamed = self.rename(member, generator, bounds, storage)?;
                 if seen.insert(renamed.key.clone()) {
                     found.push(renamed);
                 }
@@ -186,13 +188,15 @@ impl HyperProduct<'_, '_, '_> {
         &self,
         member: &OrbitMember,
         generator: &Permutation,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<OrbitMember, ExpansionStop> {
         let components = self
             .joint
             .systems
             .iter()
             .zip(&member.state.components)
-            .map(|(system, component)| system.permute(component, generator))
+            .map(|(system, component)| system.permute(component, generator, bounds, storage))
             .collect::<Result<Vec<_>, _>>()?;
         let property_key = self.property_key(&member.state.property);
         let state = HyperState::new(components, member.state.property.clone())

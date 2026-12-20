@@ -15,8 +15,9 @@ use std::marker::PhantomData;
 use filament_canonical::Limits;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    compare_keys, from_admitted, from_admitted_map, from_admitted_slots, CollectionKind,
-    FieldValue, ObjectId, ObjectReference, OptionValue, UnionValue, UniverseId, Value,
+    compare_keys, form_collection, from_admitted_map, from_admitted_slots, Bounds, CollectionKind,
+    FieldValue, ObjectId, ObjectReference, OptionValue, Outcome, Stop, StorageBudget, UnionValue,
+    UniverseId, Value,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::{ModelTransition, TransitionCause};
@@ -104,36 +105,49 @@ impl ModelSystem<'_> {
 fn default_symmetry_stop(error: ModelKeyExpansionError) -> ExpansionStop {
     match error {
         ModelKeyExpansionError::Expansion(stop) => stop,
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => ExpansionStop::from_stop(stop),
         ModelKeyExpansionError::Key(_) => stop(BROKEN),
     }
 }
 
 /// Where a permutation's keys live: each moved population's universes and
-/// its key map.
-struct Renaming<'p> {
+/// its key map, with the bounds and storage owner the renamed identities and
+/// values are admitted under.
+struct Renaming<'p, 'c> {
     moved: Vec<(
         Vec<UniverseId>,
         &'p DeclarationKey,
         &'p BTreeMap<String, String>,
     )>,
+    bounds: &'c Bounds,
+    storage: &'c StorageBudget,
 }
 
-impl Renaming<'_> {
+impl Renaming<'_, '_> {
     /// The reference `reference` is renamed to, when the permutation moves
     /// its key.
-    fn reference(&self, reference: &ObjectReference) -> Option<ObjectReference> {
-        self.moved.iter().find_map(|(universes, _, map)| {
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop that ended admitting the renamed identity.
+    fn reference(&self, reference: &ObjectReference) -> Result<Option<ObjectReference>, Stop> {
+        let Some(image) = self.moved.iter().find_map(|(universes, _, map)| {
             if !universes.contains(reference.universe()) {
                 return None;
             }
-            let image = map.get(reference.object().as_str())?;
-            let object = ObjectId::new(image.clone()).ok()?;
-            Some(ObjectReference::new(
-                reference.universe().clone(),
-                reference.object_type().clone(),
-                object,
-            ))
-        })
+            map.get(reference.object().as_str())
+        }) else {
+            return Ok(None);
+        };
+        let object = ObjectId::construct(image.clone(), self.bounds, self.storage)?;
+        ObjectReference::construct(
+            reference.universe().clone(),
+            reference.object_type().clone(),
+            object,
+            self.bounds,
+            self.storage,
+        )
+        .map(Some)
     }
 
     /// `value` with every reference renamed; a set or bag is re-sorted into
@@ -146,7 +160,8 @@ impl Renaming<'_> {
     /// # Errors
     ///
     /// `runtime_invariant`/`established-invariant-broken` when two elements
-    /// of a renamed set or bag have no canonical-key order.
+    /// of a renamed set or bag have no canonical-key order; the kernel stop,
+    /// as its expansion stop, that ended admitting a rebuilt value.
     fn value(&self, value: &Value) -> Result<Value, ExpansionStop> {
         fold(
             &mut Renamed {
@@ -181,8 +196,8 @@ impl Renaming<'_> {
 /// `exit` from its renamed children, in the order the recursive rebuild
 /// visited them, so the first unordered set or bag stops the walk at the
 /// same point.
-struct Renamed<'r, 'p, 'v> {
-    renaming: &'r Renaming<'p>,
+struct Renamed<'r, 'p, 'c, 'v> {
+    renaming: &'r Renaming<'p, 'c>,
     values: PhantomData<&'v Value>,
 }
 
@@ -191,7 +206,33 @@ fn take(kid: &mut Value) -> Value {
     std::mem::replace(kid, Value::Boolean(false))
 }
 
-impl<'v> Fold for Renamed<'_, '_, 'v> {
+/// A kernel construction's value, its stop kept as the expansion stop.
+fn completed(outcome: Outcome<Value>) -> Result<Value, ExpansionStop> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(ExpansionStop::from_stop(stop)),
+    }
+}
+
+/// A native buffer for `count` values, refused as an allocation stop.
+fn buffer<T>(count: usize) -> Result<Vec<T>, ExpansionStop> {
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(count).map_err(|_| {
+        ExpansionStop::allocation(count.saturating_mul(std::mem::size_of::<T>()))
+    })?;
+    Ok(buffer)
+}
+
+impl Renamed<'_, '_, '_, '_> {
+    /// `value` copied under the renaming's bounds and storage owner.
+    fn copy(&self, value: &Value) -> Result<Value, ExpansionStop> {
+        value
+            .checked_copy(self.renaming.bounds, self.renaming.storage)
+            .map_err(ExpansionStop::from_stop)
+    }
+}
+
+impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
     type Node = &'v Value;
     type Frame = &'v Value;
     type Out = Value;
@@ -202,21 +243,29 @@ impl<'v> Fold for Renamed<'_, '_, 'v> {
         value: &'v Value,
         kids: &mut Kids<'_, '_, &'v Value>,
     ) -> Result<Entered<&'v Value, Value>, ExpansionStop> {
+        let (bounds, storage) = (self.renaming.bounds, self.renaming.storage);
         match value {
             Value::Reference(reference) => Ok(Entered::Done(
-                self.renaming
+                match self
+                    .renaming
                     .reference(reference)
-                    .map_or_else(|| value.clone(), Value::Reference),
+                    .map_err(ExpansionStop::from_stop)?
+                {
+                    Some(renamed) => Value::Reference(renamed),
+                    None => self.copy(value)?,
+                },
             )),
             Value::Option(option) => match option.payload() {
                 Some(payload) => {
                     kids.push(payload);
                     Ok(Entered::Open(value))
                 }
-                None => Ok(Entered::Done(OptionValue::from_admitted(
+                None => Ok(Entered::Done(completed(OptionValue::construct_admitted(
                     option.payload_type().clone(),
                     None,
-                ))),
+                    bounds,
+                    storage,
+                ))?)),
             },
             Value::Collection(collection) => {
                 kids.extend(collection.elements());
@@ -252,18 +301,24 @@ impl<'v> Fold for Renamed<'_, '_, 'v> {
             | Value::Enum(_)
             | Value::ClockReference(_)
             | Value::Population(_)
-            | Value::UnavailableSequenceOccurrence => Ok(Entered::Done(value.clone())),
+            | Value::UnavailableSequenceOccurrence => Ok(Entered::Done(self.copy(value)?)),
         }
     }
 
     fn exit(&mut self, value: &'v Value, kids: &mut [Value]) -> Result<Value, ExpansionStop> {
+        let (bounds, storage) = (self.renaming.bounds, self.renaming.storage);
+        let count = kids.len();
         let mut kids = kids.iter_mut().map(take);
-        Ok(match value {
-            Value::Option(option) => {
-                OptionValue::from_admitted(option.payload_type().clone(), kids.next())
-            }
+        match value {
+            Value::Option(option) => completed(OptionValue::construct_admitted(
+                option.payload_type().clone(),
+                kids.next(),
+                bounds,
+                storage,
+            )),
             Value::Collection(collection) => {
-                let mut elements: Vec<Value> = kids.collect();
+                let mut elements = buffer(count)?;
+                elements.extend(kids);
                 if matches!(
                     collection.collection_type().kind(),
                     CollectionKind::Set | CollectionKind::Bag
@@ -279,36 +334,55 @@ impl<'v> Fold for Renamed<'_, '_, 'v> {
                         return Err(stop(BROKEN));
                     }
                 }
-                from_admitted(collection.collection_type().clone(), elements)
+                completed(form_collection(
+                    collection.collection_type(),
+                    elements,
+                    bounds,
+                    storage,
+                ))
             }
             Value::Composite(composite) => {
-                let slots = composite
-                    .slots()
-                    .iter()
-                    .map(|slot| match slot {
+                let mut slots = buffer(composite.slots().len())?;
+                for slot in composite.slots() {
+                    slots.push(match slot {
                         FieldValue::Present(_) => FieldValue::Present(
                             kids.next().expect("each present slot has a renamed value"),
                         ),
                         FieldValue::Absent => FieldValue::Absent,
                         FieldValue::Null => FieldValue::Null,
-                    })
-                    .collect::<Vec<FieldValue>>();
-                from_admitted_slots(composite.declaration().clone(), slots.into_boxed_slice())
+                    });
+                }
+                completed(from_admitted_slots(
+                    composite.declaration().clone(),
+                    slots.into_boxed_slice(),
+                    bounds,
+                    storage,
+                ))
             }
             Value::Union(union) => {
-                UnionValue::from_admitted(union.member().clone(), kids.collect())
+                let mut payload = buffer(count)?;
+                payload.extend(kids);
+                completed(UnionValue::construct_admitted(
+                    union.member().clone(),
+                    payload,
+                    bounds,
+                    storage,
+                ))
             }
             Value::Map(map) => {
-                let entries = map
-                    .entries()
-                    .iter()
-                    .zip(kids)
-                    .map(|((key, _), value)| (key.clone(), value))
-                    .collect();
-                from_admitted_map(map.map_type().clone(), entries).map_err(|_| stop(BROKEN))?
+                let mut entries = buffer(map.entries().len())?;
+                for ((key, _), value) in map.entries().iter().zip(kids) {
+                    entries.push((self.copy(key)?, value));
+                }
+                let map_type = map
+                    .map_type()
+                    .checked_copy(bounds, storage)
+                    .map_err(ExpansionStop::from_stop)?;
+                from_admitted_map(map_type, entries, bounds, storage)
+                    .map_err(ExpansionStop::from_stop)
             }
             _ => unreachable!("only a container value is entered as open"),
-        })
+        }
     }
 }
 
@@ -350,13 +424,20 @@ impl ModelSystem<'_> {
         universes
     }
 
-    fn renaming<'p>(&self, permutation: &'p Permutation) -> Renaming<'p> {
+    fn renaming<'p, 'c>(
+        &self,
+        permutation: &'p Permutation,
+        bounds: &'c Bounds,
+        storage: &'c StorageBudget,
+    ) -> Renaming<'p, 'c> {
         Renaming {
             moved: permutation
                 .maps()
                 .iter()
                 .map(|(population, map)| (self.universes_of(population), population, map))
                 .collect(),
+            bounds,
+            storage,
         }
     }
 
@@ -368,13 +449,19 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// `runtime_invariant`/`established-invariant-broken` when a renamed set
-    /// or bag has no canonical-key order.
+    /// or bag has no canonical-key order; the kernel stop, as its expansion
+    /// stop, that ended admitting a renamed identity or value under `bounds`
+    /// and `storage`.
     pub fn permute(
         &self,
         state: &ModelSimState,
         permutation: &Permutation,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ModelSimState, ExpansionStop> {
-        Ok(state.without_effect(self.permute_state(state.state(), permutation)?))
+        Ok(state.without_effect(
+            self.permute_state(state.state(), permutation, bounds, storage)?,
+        ))
     }
 
     /// The state-only projection of [`Self::permute`], for initial recipes
@@ -384,11 +471,13 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelState,
         permutation: &Permutation,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ModelState, ExpansionStop> {
         if permutation.is_identity() {
             return Ok(state.clone());
         }
-        let renaming = self.renaming(permutation);
+        let renaming = self.renaming(permutation, bounds, storage);
         let populations = state
             .populations
             .iter()
@@ -411,16 +500,22 @@ impl ModelSystem<'_> {
             .map(|extent| {
                 let mut extent = extent.clone();
                 for instance in &mut extent.instances {
-                    if let Some(renamed) = renaming.reference(&instance.source) {
+                    if let Some(renamed) = renaming
+                        .reference(&instance.source)
+                        .map_err(ExpansionStop::from_stop)?
+                    {
                         instance.source = renamed;
                     }
-                    if let Some(renamed) = renaming.reference(&instance.target) {
+                    if let Some(renamed) = renaming
+                        .reference(&instance.target)
+                        .map_err(ExpansionStop::from_stop)?
+                    {
                         instance.target = renamed;
                     }
                 }
-                extent
+                Ok(extent)
             })
-            .collect();
+            .collect::<Result<_, ExpansionStop>>()?;
         Ok(ModelState {
             populations,
             extents,
@@ -436,44 +531,60 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// `runtime_invariant`/`established-invariant-broken` when a renamed
-    /// identity does not encode.
+    /// identity does not encode; the kernel stop, as its expansion stop,
+    /// that ended admitting a renamed identity under `bounds` and `storage`.
     #[implements("FR-152-AC-2")]
     pub fn permute_transition(
         &self,
         transition: &ModelTransition,
         permutation: &Permutation,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ModelTransition, ExpansionStop> {
-        self.permute_transition_with_identity(transition, permutation, identity_limits())
-            .map_err(default_symmetry_stop)
+        self.permute_transition_with_identity(
+            transition,
+            permutation,
+            identity_limits(),
+            bounds,
+            storage,
+        )
+        .map_err(default_symmetry_stop)
     }
 
-    /// Apply a transition permutation under the operation's identity allowance.
+    /// Apply a transition permutation under the operation's identity
+    /// allowance, its identities admitted under `bounds` and `storage`.
     ///
     /// # Errors
-    /// Preserves canonical byte-limit and allocation refusals and semantic expansion stops.
+    /// Preserves canonical byte-limit and allocation refusals, kernel stops
+    /// and semantic expansion stops.
     #[implements("FR-152-AC-2", "FR-259-AC-6", "FR-259-AC-7")]
     pub fn permute_transition_with_identity(
         &self,
         transition: &ModelTransition,
         permutation: &Permutation,
         identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ModelTransition, ModelKeyExpansionError> {
         if permutation.is_identity() {
             return Ok(transition.clone());
         }
-        let renaming = self.renaming(permutation);
+        let renaming = self.renaming(permutation, bounds, storage);
         let limits = Limits::new(identity.input_bytes);
         let text = |enc: Enc| -> Result<String, ModelKeyExpansionError> {
             enc.canonical_text(limits).map_err(|error| {
                 ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)).into()
             })
         };
+        let stopped = |stop: Stop| ModelKeyExpansionError::from(ModelKeyError::Stopped(stop));
         let rename = |argument: &str| -> Result<String, ModelKeyExpansionError> {
             // A `Clock` parameter's place (FR-230 "Operation parameters"):
             // the place of the same clock at the same slots on the image
             // of its object.
-            if let Some((before, reference, after)) = encode::split_clock_place(argument) {
-                return match renaming.reference(&reference) {
+            if let Some((before, reference, after)) =
+                encode::split_clock_place(argument, bounds, storage).map_err(stopped)?
+            {
+                return match renaming.reference(&reference).map_err(stopped)? {
                     Some(renamed) => Ok(format!(
                         "{before}{}{after}",
                         text(encode::reference_enc(&renamed))?
@@ -481,14 +592,16 @@ impl ModelSystem<'_> {
                     None => Ok(argument.to_owned()),
                 };
             }
-            if let Some(reference) = encode::parse_reference(argument) {
-                return match renaming.reference(&reference) {
+            if let Some(reference) =
+                encode::parse_reference(argument, bounds, storage).map_err(stopped)?
+            {
+                return match renaming.reference(&reference).map_err(stopped)? {
                     Some(renamed) => text(encode::reference_enc(&renamed)),
                     None => Ok(argument.to_owned()),
                 };
             }
-            match encode::parse_optional_reference(argument) {
-                Some(Some(reference)) => match renaming.reference(&reference) {
+            match encode::parse_optional_reference(argument, bounds, storage).map_err(stopped)? {
+                Some(Some(reference)) => match renaming.reference(&reference).map_err(stopped)? {
                     Some(renamed) => text(Enc::tagged(
                         "option",
                         vec![("value", encode::reference_enc(&renamed))],
@@ -541,14 +654,18 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// `runtime_invariant`/`established-invariant-broken` when an object's
-    /// encoding has no canonical bytes.
+    /// encoding has no canonical bytes; the kernel stop, as its
+    /// expansion stop, that ended admitting the permuted state under `bounds`
+    /// and `storage`.
     #[implements("FR-152-AC-2")]
     pub fn canonicalise(
         &self,
         state: &ModelSimState,
         group: &SymmetryGroup,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(ModelSimState, Permutation), ExpansionStop> {
-        self.canonicalise_with_identity(state, group, identity_limits())
+        self.canonicalise_with_identity(state, group, identity_limits(), bounds, storage)
             .map_err(default_symmetry_stop)
     }
 
@@ -562,6 +679,8 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         group: &SymmetryGroup,
         identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(ModelSimState, Permutation), ModelKeyExpansionError> {
         let mut permutation = Permutation::identity();
         if !group.is_trivial() {
@@ -621,7 +740,7 @@ impl ModelSystem<'_> {
             }
         }
         Ok((
-            self.permute(state, &permutation)
+            self.permute(state, &permutation, bounds, storage)
                 .map_err(ModelKeyExpansionError::Expansion)?,
             permutation,
         ))

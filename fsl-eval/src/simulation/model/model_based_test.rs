@@ -3731,7 +3731,8 @@ fn contract_evidence(
         declaring,
         operation,
     } = site;
-    let receiver = ModelSystem::transition_receiver(transition);
+    let receiver = ModelSystem::transition_receiver(transition, ctx.bounds(), ctx.builder())
+        .map_err(|stop| ModelBasedTestError::Expansion(ExpansionStop::from_stop(stop)))?;
     let context = system
         .declaration_key_of_type(context)
         .ok_or(ModelBasedTestError::Unspelled)?;

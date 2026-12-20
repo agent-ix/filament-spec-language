@@ -63,7 +63,8 @@ pub(crate) fn slot_value(
                 StepLabel::Operation(step) => match step.receiver() {
                     None => None,
                     Some(text) => Some(Value::Reference(
-                        parse_reference(text).ok_or(SlotFailure::Undecodable)?,
+                        parse_reference(text, ctx.bounds(), ctx.builder())?
+                            .ok_or(SlotFailure::Undecodable)?,
                     )),
                 },
             };
@@ -249,7 +250,7 @@ fn decode_scalar(
                 None => return Ok(None),
             }
         }
-        ValueType::Reference(_) => match parse_reference(text) {
+        ValueType::Reference(_) => match parse_reference(text, bounds, storage)? {
             Some(reference) => Value::Reference(reference),
             None => return Ok(None),
         },

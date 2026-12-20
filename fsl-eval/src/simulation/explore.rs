@@ -221,10 +221,12 @@ pub trait TransitionSystem {
     /// FR-152: the canonical representative of `state`'s orbit under
     /// `group`, with the permutation of `group` that maps `state` to it;
     /// `None` when the system does not offer symmetry.
+    /// The representative is built under `ctx`'s bounds and builder storage.
     fn canonical(
         &self,
         _state: &Self::State,
         _group: &SymmetryGroup,
+        _ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(Self::State, Permutation), ExpansionStop>> {
         None
     }
@@ -235,9 +237,10 @@ pub trait TransitionSystem {
         state: &Self::State,
         group: &SymmetryGroup,
         _identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(Self::State, Permutation), crate::simulation::model::ModelKeyExpansionError>>
     {
-        self.canonical(state, group)
+        self.canonical(state, group, ctx)
             .map(|result| result.map_err(Into::into))
     }
 
