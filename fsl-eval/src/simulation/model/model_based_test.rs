@@ -808,7 +808,14 @@ fn run_model_based_test_with_model(
     let mut record = match &package {
         ModelBasedTestInput::Source(input) => {
             let source = source_owner(input).map_err(request_error)?;
-            run_selected_clause(source, ModelCheckInput::clone(input), request, model, admission, ctx)?
+            run_selected_clause(
+                source,
+                ModelCheckInput::clone(input),
+                request,
+                model,
+                admission,
+                ctx,
+            )?
         }
         ModelBasedTestInput::Package(input) => {
             run_selected_package_clause(input, request, model, admission, ctx)?

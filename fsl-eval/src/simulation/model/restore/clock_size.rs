@@ -73,7 +73,9 @@ impl<'s> Restore<'s, '_, '_> {
         let mut aliases = Vec::new();
         loop {
             match value {
-                ValueTypeRef::Resolved(value) => return Ok(Kind::Value(Box::new(self.copy_type(value)?))),
+                ValueTypeRef::Resolved(value) => {
+                    return Ok(Kind::Value(Box::new(self.copy_type(value)?)))
+                }
                 ValueTypeRef::Native(native) => {
                     return native_type(*native)
                         .map(|value| Kind::Value(Box::new(value)))
