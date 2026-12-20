@@ -1690,6 +1690,7 @@ dependencies = [
  "fsl-semantics",
  "fsv-failing-allocator",
  "ix-trace-rs",
+ "num-bigint",
  "proc-macro2",
  "proptest",
  "serde",

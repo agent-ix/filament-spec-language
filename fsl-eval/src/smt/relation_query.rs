@@ -74,7 +74,7 @@ pub fn encode_relation_tuple(
             SmtEncodingRefusal::fault("the relation tuple subject is admitted")
         })
     })?;
-    let symbolic = system.symbolic()?;
+    let symbolic = system.symbolic(ctx)?;
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let layout = StateLayout::of(&symbolic, bounds, storage)?;
     let mut slots = Vec::new();

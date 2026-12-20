@@ -467,7 +467,7 @@ pub fn encode_smt_query(
         None => None,
     };
     // Rows 9 to 13: the subject.
-    let symbolic = system.symbolic()?;
+    let symbolic = system.symbolic(ctx)?;
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let layout = StateLayout::of(&symbolic, bounds, storage)?;
     // Row 12: parameter-domain.

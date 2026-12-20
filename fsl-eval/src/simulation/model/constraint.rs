@@ -21,9 +21,17 @@ impl ModelSystem<'_> {
     /// Where the body of the state clause `name` is, on either route: the
     /// locus of an undefined guard or state constraint (FR-170
     /// "Undefined"). `None` for a name with no clause.
+    ///
+    /// # Errors
+    /// The kernel stop of reading the clause's projection under `ctx`.
     #[implements("FR-168-AC-11", "FR-168-AC-13")]
-    pub fn state_clause_locus(&self, name: &str) -> Option<ExpressionLocation> {
-        self.evaluator().state_clause_location(name)
+    pub fn state_clause_locus(
+        &self,
+        name: &str,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<ExpressionLocation>, filament_exact::Stop> {
+        self.evaluator()
+            .state_clause_location(name, ctx.bounds(), ctx.builder())
     }
 
     /// The checked state constraint named `name`, identified by its node
@@ -104,16 +112,23 @@ impl ModelSystem<'_> {
         let mut boundary = false;
         for row in order {
             let reference = &walk.rows[row].reference;
-            if !self
-                .types
-                .conforms(reference.object_type().clone(), clause.context.clone())
-            {
+            if !self.types.conforms(
+                reference.object_type(),
+                &clause.context,
+                walk.ctx().bounds(),
+                walk.ctx().builder(),
+            )? {
                 continue;
             }
             let observations = invariant_observations(&walk, clause, row);
             let evaluation = self
                 .evaluator()
-                .evaluate_clause(&clause.qualified, &observations, &mut **walk.ctx())
+                .evaluate_clause(
+                    &clause.qualified,
+                    &observations,
+                    self.types,
+                    &mut **walk.ctx(),
+                )
                 .map_err(|_| stop(BROKEN))?;
             match verdict(
                 evaluation.evaluation.outcome,

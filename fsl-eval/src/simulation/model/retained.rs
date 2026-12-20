@@ -9,7 +9,7 @@ use std::mem::size_of;
 use std::sync::{atomic::AtomicUsize, Arc};
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, ObjectReference, Rational, Value};
+use filament_exact::{Bounds, Integer, ObjectReference, Rational, Stop, StorageBudget, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::state::{ModelState, StateObject, StateObjects};
 use ix_trace_rs::implements;
@@ -43,19 +43,32 @@ pub(super) fn declaration(key: &DeclarationKey) -> usize {
         .saturating_add(key.node.capacity())
 }
 
-pub(super) fn reference(reference: &ObjectReference) -> usize {
-    Value::Reference(reference.clone()).retained_bytes()
+/// # Errors
+/// The stop of measuring the reference.
+pub(super) fn reference(
+    reference: &ObjectReference,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<usize, Stop> {
+    Value::Reference(reference.clone()).checked_retained_bytes(bounds, storage)
 }
 
-pub(super) fn rational(value: &Rational) -> usize {
-    numeric_value(&Value::Rational(value.clone()))
+/// # Errors
+/// The stop of copying or measuring the value.
+pub(super) fn rational(
+    value: &Rational,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<usize, Stop> {
+    let value = Value::Rational(value.checked_copy(bounds, storage)?);
+    numeric_value(&value, bounds, storage)
 }
 
-fn image_control_size<T>(_: for<'a> fn(&'a Integer) -> &'a T) -> usize {
-    size_of::<Box<T>>().saturating_add(size_of::<T>())
+fn image_control_size() -> usize {
+    size_of::<Box<num_bigint::BigInt>>().saturating_add(size_of::<num_bigint::BigInt>())
 }
 
-fn numeric_value(value: &Value) -> usize {
+fn numeric_value(value: &Value, bounds: &Bounds, storage: &StorageBudget) -> Result<usize, Stop> {
     // For each native Integer, cold storage includes inline I and limb
     // capacity L. A future immutable BigInt image adds at most C + L + 16:
     // C is Box<BigInt> + BigInt control storage; Small128 needs <=16 digit
@@ -64,8 +77,8 @@ fn numeric_value(value: &Value) -> usize {
     // (k+1)*(I+L). Value::retained_bytes includes all such inline storage
     // and limbs, including ValueType bounds, occurrence counters and unit
     // exponents in shared Arc subgraphs, counted at every occurrence.
-    let Some(extra) = image_control_size(Integer::as_big).checked_add(16) else {
-        return usize::MAX;
+    let Some(extra) = image_control_size().checked_add(16) else {
+        return Ok(usize::MAX);
     };
     let inline = size_of::<Integer>();
     let Some(factor) = extra.checked_div(inline).and_then(|whole| {
@@ -73,9 +86,11 @@ fn numeric_value(value: &Value) -> usize {
             .checked_add(usize::from(extra.checked_rem(inline)? != 0))?
             .checked_add(1)
     }) else {
-        return usize::MAX;
+        return Ok(usize::MAX);
     };
-    value.retained_bytes().saturating_mul(factor)
+    Ok(value
+        .checked_retained_bytes(bounds, storage)?
+        .saturating_mul(factor))
 }
 
 pub(super) fn transition(transition: &ModelTransition) -> usize {
@@ -92,8 +107,14 @@ pub(super) fn arc_allocation<T: ?Sized>(payload: &T) -> usize {
         .unwrap_or(usize::MAX)
 }
 
+/// # Errors
+/// The stop of measuring a held value.
 #[implements("FR-277-AC-1")]
-pub(super) fn model(state: &ModelState) -> usize {
+pub(super) fn model(
+    state: &ModelState,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<usize, Stop> {
     let mut bytes = size_of::<ModelState>()
         .saturating_add(map::<DeclarationKey, Arc<StateObjects>>(
             state.populations.len(),
@@ -114,7 +135,7 @@ pub(super) fn model(state: &ModelState) -> usize {
             for (field, value) in &object.fields {
                 bytes = bytes
                     .saturating_add(declaration(field))
-                    .saturating_add(numeric_value(value));
+                    .saturating_add(numeric_value(value, bounds, storage)?);
             }
         }
     }
@@ -124,14 +145,20 @@ pub(super) fn model(state: &ModelState) -> usize {
             .saturating_add(vector(&extent.instances));
         for instance in &extent.instances {
             bytes = bytes
-                .saturating_add(reference(&instance.source))
-                .saturating_add(reference(&instance.target));
+                .saturating_add(reference(&instance.source, bounds, storage)?)
+                .saturating_add(reference(&instance.target, bounds, storage)?);
         }
     }
-    bytes
+    Ok(bytes)
 }
 
-pub(super) fn effect(effect: &StepEffect) -> usize {
+/// # Errors
+/// The stop of measuring a held value.
+pub(super) fn effect(
+    effect: &StepEffect,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<usize, Stop> {
     let mut bytes = size_of::<StepEffect>()
         .saturating_add(vector(&effect.created))
         .saturating_add(vector(&effect.deleted))
@@ -139,11 +166,11 @@ pub(super) fn effect(effect: &StepEffect) -> usize {
         .saturating_add(vector(&effect.written))
         .saturating_add(effect.result.as_ref().map_or(0, String::capacity));
     for object in effect.created.iter().chain(&effect.deleted) {
-        bytes = bytes.saturating_add(reference(object));
+        bytes = bytes.saturating_add(reference(object, bounds, storage)?);
     }
     for field in &effect.changed {
         bytes = bytes
-            .saturating_add(reference(&field.object))
+            .saturating_add(reference(&field.object, bounds, storage)?)
             .saturating_add(field.field.capacity())
             .saturating_add(field.pre.as_ref().map_or(0, String::capacity))
             .saturating_add(field.post.as_ref().map_or(0, String::capacity));
@@ -158,13 +185,13 @@ pub(super) fn effect(effect: &StepEffect) -> usize {
                 Provenance::Fresh(clocks) => {
                     bytes = bytes.saturating_add(vector(clocks));
                     for (_, value) in clocks {
-                        bytes = bytes.saturating_add(rational(value));
+                        bytes = bytes.saturating_add(rational(value, bounds, storage)?);
                     }
                 }
             }
         }
     }
-    bytes
+    Ok(bytes)
 }
 
 #[cfg(test)]

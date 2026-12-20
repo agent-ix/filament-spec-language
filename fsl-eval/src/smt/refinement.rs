@@ -225,8 +225,8 @@ pub fn encode_refinement_query(
         .map_err(|failure| SmtEncodingRefusal::admission(failure, subject_admission))?;
     let abstract_system = ModelSystem::new(request.abstract_.simulation.clone(), ctx)
         .map_err(|failure| SmtEncodingRefusal::admission(failure, subject_admission))?;
-    let concrete = concrete_system.symbolic()?;
-    let abstract_ = abstract_system.symbolic()?;
+    let concrete = concrete_system.symbolic(ctx)?;
+    let abstract_ = abstract_system.symbolic(ctx)?;
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let concrete_layout = StateLayout::of(&concrete, bounds, storage)?;
     let abstract_layout = StateLayout::of(&abstract_, bounds, storage)?;

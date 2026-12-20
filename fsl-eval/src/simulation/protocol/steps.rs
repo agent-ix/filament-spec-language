@@ -51,7 +51,6 @@ use super::{
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
-use crate::simulation::model::FootprintError;
 use crate::simulation::model::ModelKeyExpansionError;
 use crate::simulation::model::{
     Applied, CandidateCount, ClauseEvaluationVerdict, ClauseOutcome, FirstApplication,
@@ -702,7 +701,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                         continue;
                                     }
                                 }
-                                let footprint = self.model_footprint(node, attempt, &transition)?;
+                                let footprint =
+                                    self.model_footprint(node, attempt, &transition, ctx)?;
                                 applications.push(EnabledApplication {
                                     key: ThreadAttempt {
                                         instance: *instance_ordinal,
@@ -785,7 +785,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         attempt: &super::program::Attempt<'_>,
         transition: &ModelTransition,
+        ctx: &EvalContext<'_>,
     ) -> Result<Arc<super::ModelFootprint>, ProtocolRefusal> {
+        ctx.bounds().poll()?;
         let footprints = || {
             self.model_footprints
                 .lock()
@@ -798,15 +800,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let node_name = self.program.text(node)?;
         let footprint = self
             .model
-            .footprint_selecting(transition, Some(&attempt.contracts))
-            .map_err(|error| match error {
-                FootprintError::Refused(refusal) => ProtocolRefusal::NodeFootprint {
-                    node: node_name.to_owned(),
-                    refusal,
-                },
-                FootprintError::UnknownTransition | FootprintError::UnknownConstraint => {
-                    ProtocolRefusal::fault("an-attempt-transition-has-a-footprint")
-                }
+            .footprint_selecting(transition, Some(&attempt.contracts), ctx)
+            .map_err(|error| {
+                super::footprint_refusal(error, node_name, "an-attempt-transition-has-a-footprint")
             })?;
         let model_only = |locations: BTreeSet<Location>| -> BTreeSet<Location> {
             locations
@@ -3536,9 +3532,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 FirstApplication::None => WaitCause::NoPostState,
                 FirstApplication::Enabled(transition) => {
                     let mut budget = self.model.budget();
-                    let applications =
-                        self.model
-                            .apply_operation(&observed, &operation, &select, &mut budget, ctx)?;
+                    let applications = self.model.apply_operation(
+                        &observed,
+                        &operation,
+                        &select,
+                        &mut budget,
+                        ctx,
+                    )?;
                     if applications
                         .successors
                         .iter()

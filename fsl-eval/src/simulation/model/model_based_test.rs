@@ -2619,7 +2619,9 @@ fn run_model_based_value_function(
                     choice: u32::try_from(parameter_index).unwrap_or(u32::MAX),
                 },
                 &count,
-            )
+                ctx.bounds(),
+                ctx.builder(),
+            )?
             .ok_or_else(|| ModelBasedTestError::ValueDomain {
                 parameter: parameter.clone(),
             })?;
@@ -4738,11 +4740,10 @@ fn ordered_initial_states(
     max_states: usize,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<crate::simulation::order::InitialState<ModelSimState>>, ModelBasedTestError> {
-    use crate::simulation::explore::InitialStream;
-    let mut initial = system.generated_initial_for_check(max_states, None);
+    let mut admitted = system.generated_initial_for_check(max_states, None);
     let mut states = Vec::new();
-    while let Some(state) = initial.next_with(ctx) {
-        states.push(state.map_err(|error| match error {
+    while let Some(state) = admitted.pull(ctx) {
+        let state = state.map_err(|error| match error {
             crate::simulation::InitialStateRefusal::Encoding(error) => {
                 ModelBasedTestError::Key(error)
             }
@@ -4750,7 +4751,12 @@ fn ordered_initial_states(
                 ModelBasedTestError::Expansion(error)
             }
             other => ModelBasedTestError::InitialStates(other),
-        })?);
+        })?;
+        super::timed::initial_nested::funded(ctx, |policy| {
+            super::key_budget::reserve(Some(policy), &mut states, 1)
+        })
+        .map_err(ModelBasedTestError::Expansion)?;
+        states.push(state);
     }
     crate::simulation::order::sort_initial(system, super::identity_limits(), states, ctx)
         .map_err(ModelBasedTestError::from)

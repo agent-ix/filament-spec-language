@@ -339,16 +339,35 @@ impl ModelSimState {
 
     /// Current storage, including room for the canonical key's control blocks.
     /// The task memo must populate missing keys before its final admission.
+    ///
+    /// `None` when the state cannot be measured, so it is not retained.
+    ///
+    /// # Errors
+    /// The stop of measuring a held value.
     #[implements("FR-277-AC-1")]
-    pub(super) fn retained_bytes(&self) -> Option<usize> {
+    pub(super) fn retained_bytes(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
+        let custody = match self.origin_custody() {
+            Some((indices, writes)) => {
+                super::retained::origin_custody(indices, writes, bounds, storage)?
+            }
+            None => Some(0),
+        };
+        let Some(custody) = custody else {
+            return Ok(None);
+        };
+        let effect = match self.reached_by() {
+            Some(effect) => super::retained::effect(effect, bounds, storage)?,
+            None => 0,
+        };
         let bytes = std::mem::size_of::<Self>()
-            .saturating_add(super::retained::model(&self.state))
-            .saturating_add(match self.origin_custody() {
-                Some((indices, writes)) => super::retained::origin_custody(indices, writes)?,
-                None => 0,
-            })
+            .saturating_add(super::retained::model(&self.state, bounds, storage)?)
+            .saturating_add(custody)
             .saturating_add(self.anchor().map_or(0, |anchor| anchor.name.capacity()))
-            .saturating_add(self.reached_by().map_or(0, super::retained::effect))
+            .saturating_add(effect)
             .saturating_add(std::mem::size_of::<KeyMemo>())
             .saturating_add(std::mem::size_of::<StateKey>())
             .saturating_add(6 * std::mem::size_of::<usize>())
@@ -359,7 +378,7 @@ impl ModelSimState {
                     .get()
                     .map_or(0, |key| key.as_bytes().len()),
             );
-        (bytes != usize::MAX).then_some(bytes)
+        Ok((bytes != usize::MAX).then_some(bytes))
     }
 
     /// The closed population state.

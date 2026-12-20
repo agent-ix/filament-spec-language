@@ -343,7 +343,7 @@ pub use probabilistic::{
     draw_weights, same_rewards, same_values, Action, Draw, NotMarkov, ScheduledIdentity,
     TransitionId, UndecidedSuccessor, Unsteppable, WeightedStep,
 };
-pub use refine::{RowReading, StateObservation};
+pub use refine::{AdmittedInitials, GeneratedInitial, RowReading, StateObservation};
 pub use state_predicate::PredicateReading;
 pub use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 pub use task_automaton::{
@@ -1288,6 +1288,7 @@ fn trace_view<'s, 'a>(
                     step: 0,
                     choice: 0,
                 },
+                ctx,
             )
             .map_err(|stop| {
                 ModelShrinkError::NotSimulated(NotSimulated::native_construction(stop))
@@ -1714,6 +1715,9 @@ pub struct ModelSystem<'a> {
     populations: Vec<fsl_semantics::model::state::StatePopulation>,
     limits: ExpansionLimits,
     diagnostic_budget: Option<DiagnosticAccounting>,
+    /// Finite replay only: the first kernel stop an evaluation met, behind
+    /// the expansion stop or finding it becomes (FR-941).
+    replay_denial: Option<std::sync::OnceLock<Stop>>,
     footprints: footprints::FootprintCache,
     /// [`Self::universe_declaring`] per field, computed once.
     declaring: std::sync::Mutex<BTreeMap<DeclarationKey, Option<Vec<ObjectReference>>>>,
@@ -1747,7 +1751,7 @@ pub struct ModelSystem<'a> {
     #[cfg(feature = "test-support")]
     canonical_encodes: std::sync::atomic::AtomicU64,
     /// FR-185's random parameters and rewards, as FR-187 reads them.
-    probabilistic: probabilistic::Tables,
+    probabilistic: probabilistic::Tables<'a>,
     /// FSpec FR-154's unit bounds on fields, each an invariant of every
     /// state, in ascending constraint order.
     member_bounds: Vec<fsl_semantics::model::state::MemberBound>,
@@ -3440,6 +3444,8 @@ impl<'a> ModelSystem<'a> {
             input.probabilistic,
             input.source_probabilistic,
             input.read_rewards,
+            bounds,
+            storage,
         )?;
         let system = Self {
             identity: input.operation_identity_limits(),
@@ -3483,6 +3489,7 @@ impl<'a> ModelSystem<'a> {
             populations,
             limits: request.limits.expansion,
             diagnostic_budget: None,
+            replay_denial: None,
             footprints: footprints::FootprintCache::default(),
             declaring: std::sync::Mutex::default(),
             applied: application::AppliedMemo::default(),
@@ -6368,7 +6375,7 @@ impl TransitionSystem for ModelSystem<'_> {
     }
 
     fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
-        Plain(self.generated_initial())
+        self.generated_initial()
     }
 
     #[implements("FR-120-AC-4")]
@@ -6574,6 +6581,24 @@ impl<'s, 'a> ModelRunView<'s, 'a> {
     }
 }
 
+/// A run view's initial states: its prescribed root, or the system's own.
+enum ViewInitial<'s, 'a> {
+    Override(Option<ModelSimState>),
+    Generated(GeneratedInitial<'s, 'a>),
+}
+
+impl InitialStream<ModelSimState, ExpansionStop> for ViewInitial<'_, '_> {
+    fn next_with(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+        match self {
+            Self::Override(state) => state.take().map(Ok),
+            Self::Generated(generated) => generated.pull(ctx),
+        }
+    }
+}
+
 impl TransitionSystem for ModelRunView<'_, '_> {
     type State = ModelSimState;
     type TransitionId = ModelTransition;
@@ -6588,12 +6613,10 @@ impl TransitionSystem for ModelRunView<'_, '_> {
 
     #[implements("FR-752-AC-12")]
     fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
-        let states: Box<dyn Iterator<Item = Result<ModelSimState, ExpansionStop>> + '_> =
-            match &self.initial_override {
-                Some(state) => Box::new(std::iter::once(Ok(state.clone()))),
-                None => self.system.generated_initial(),
-            };
-        Plain(states)
+        match &self.initial_override {
+            Some(state) => ViewInitial::Override(Some(state.clone())),
+            None => ViewInitial::Generated(self.system.generated_initial()),
+        }
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -6978,6 +7001,7 @@ pub(super) fn sample_model_with_omitted_clause(
                     step: 0,
                     choice: 0,
                 },
+                ctx,
             )
             .map_err(NotSimulated::native_construction)?
             .ok_or(NotSimulated::EmptyInitial)?,
@@ -7750,7 +7774,7 @@ pub fn sample_model_walk_keyed(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
-        .generated_initial_at(initial)
+        .generated_initial_at(initial, ctx)
         .map_err(NotSimulated::native_construction)?
         .ok_or(NotSimulated::EmptyInitial)?;
     let view = OneInitial { system, start };
@@ -7902,7 +7926,7 @@ pub fn sample_model_walk(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
-        .generated_initial_at(initial)
+        .generated_initial_at(initial, ctx)
         .map_err(NotSimulated::native_construction)?
         .ok_or(NotSimulated::EmptyInitial)?;
     let view = OneInitial { system, start };
@@ -8132,48 +8156,89 @@ fn clock_count_stages(
     Ok(stages)
 }
 
-/// `state` under each of the combinations `stage` ranges over its holders, the
-/// first holder varying slowest, produced one at a time.
+/// A copy of the initial base `state`, its retained storage admitted under
+/// the bounds of `ctx`.
 #[implements("FR-126-AC-26")]
-#[implements("FR-226-AC-9")]
-fn ranged<'s>(
-    state: ModelSimState,
-    stage: &'s InitialStage,
-) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
-    Box::new(initial_domain::ranged::ordinary(state, stage))
+fn copied_base(state: &ModelSimState, ctx: &EvalContext<'_>) -> Result<ModelSimState, ExpansionStop> {
+    timed::initial_nested::funded(ctx, |policy| {
+        key_budget::admit_state_clone(state, Some(policy))?;
+        Ok(state.clone())
+    })
 }
 
 /// Every state of `base` under every combination of `stages`, in `stages`
-/// order: each stage's combinations of a state follow it in place.
+/// order: each stage's combinations of a state follow it in place. Each
+/// state is built when pulled, under the caller's context.
+pub(super) struct Generated<'s> {
+    base: std::slice::Iter<'s, ModelSimState>,
+    stages: &'s [InitialStage],
+    current: Option<Staged<'s>>,
+    #[cfg(feature = "test-support")]
+    generated_initial: &'s std::sync::atomic::AtomicU64,
+}
+
+impl Generated<'_> {
+    /// The next generated state under the bounds of `ctx`; a stop ends them.
+    #[implements("FR-126-AC-26")]
+    pub(super) fn next_with(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+        let next = self.pull(ctx);
+        if !matches!(next, Ok(Some(_))) {
+            self.current = None;
+            self.base = [].iter();
+        }
+        next.transpose()
+    }
+
+    fn pull(&mut self, ctx: &EvalContext<'_>) -> Result<Option<ModelSimState>, ExpansionStop> {
+        loop {
+            if let Some(staged) = self.current.as_mut() {
+                if let Some(state) = staged.next_with(ctx)? {
+                    #[cfg(feature = "test-support")]
+                    let _ = self.generated_initial.try_update(
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                        |count| Some(count.saturating_add(1)),
+                    );
+                    return Ok(Some(state));
+                }
+                self.current = None;
+            }
+            let Some(state) = self.base.next() else {
+                return Ok(None);
+            };
+            self.current = Some(Staged::new(copied_base(state, ctx)?, self.stages));
+        }
+    }
+}
+
 #[implements("FR-126-AC-26")]
 fn generated<'s>(
     base: &'s [ModelSimState],
     stages: &'s [InitialStage],
     #[cfg(feature = "test-support")] generated_initial: &'s std::sync::atomic::AtomicU64,
-) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
-    let states = base
-        .iter()
-        .flat_map(move |state| Staged::new(state.clone(), stages));
-    #[cfg(feature = "test-support")]
-    let states = states.inspect(|_| {
-        let _ = generated_initial.try_update(
-            std::sync::atomic::Ordering::Relaxed,
-            std::sync::atomic::Ordering::Relaxed,
-            |count| Some(count.saturating_add(1)),
-        );
-    });
-    Box::new(states)
+) -> Generated<'s> {
+    Generated {
+        base: base.iter(),
+        stages,
+        current: None,
+        #[cfg(feature = "test-support")]
+        generated_initial,
+    }
 }
 
 /// One state under every combination of `stages`, depth first: the first
-/// stage's combinations vary slowest. One open [`ranged`] iterator per stage
-/// entered sits on a heap stack, so pulling or dropping it uses a fixed
-/// native stack however many stages there are.
+/// stage's combinations vary slowest. One open stage range per stage entered
+/// sits on a heap stack whose capacity is reserved before it grows, so
+/// pulling or dropping it uses a fixed native stack however many stages
+/// there are.
 struct Staged<'s> {
     stages: &'s [InitialStage],
     /// `levels[i]` yields the states after stage `i` of the state it opened
     /// from.
-    levels: Vec<Box<dyn Iterator<Item = ModelSimState> + 's>>,
+    levels: Vec<initial_domain::ranged::Ordinary<'s>>,
     /// The state itself, when there is no stage to range.
     unstaged: Option<ModelSimState>,
 }
@@ -8188,32 +8253,35 @@ impl<'s> Staged<'s> {
             },
             Some(stage) => Self {
                 stages,
-                levels: vec![ranged(state, stage)],
+                levels: vec![initial_domain::ranged::ordinary(state, stage)],
                 unstaged: None,
             },
         }
     }
-}
 
-impl Iterator for Staged<'_> {
-    type Item = ModelSimState;
-
-    fn next(&mut self) -> Option<ModelSimState> {
+    #[implements("FR-126-AC-26", "FR-226-AC-9")]
+    fn next_with(&mut self, ctx: &EvalContext<'_>) -> Result<Option<ModelSimState>, ExpansionStop> {
         if let Some(state) = self.unstaged.take() {
-            return Some(state);
+            return Ok(Some(state));
         }
         loop {
             let entered = self.levels.len();
-            let state = match self.levels.last_mut()?.next() {
-                Some(state) => state,
-                None => {
-                    self.levels.pop();
-                    continue;
-                }
+            let Some(level) = self.levels.last_mut() else {
+                return Ok(None);
+            };
+            let Some(state) = level.next_with(ctx).transpose()? else {
+                self.levels.pop();
+                continue;
             };
             match self.stages.get(entered) {
-                Some(stage) => self.levels.push(ranged(state, stage)),
-                None => return Some(state),
+                Some(stage) => {
+                    timed::initial_nested::funded(ctx, |policy| {
+                        key_budget::reserve(Some(policy), &mut self.levels, 1)
+                    })?;
+                    self.levels
+                        .push(initial_domain::ranged::ordinary(state, stage));
+                }
+                None => return Ok(Some(state)),
             }
         }
     }

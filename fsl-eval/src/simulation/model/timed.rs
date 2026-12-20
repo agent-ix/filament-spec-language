@@ -2224,7 +2224,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if !self.free_delay && !self.system.nested_counts.is_empty() {
             return self.collect_nested(policy, ctx);
         }
-        let initial = self.system.initial_states()?;
+        let initial = self.system.initial_states(ctx)?;
         let mut result = Vec::new();
         let stopped = ExpansionStop::from_stop;
         if self.free_delay {
@@ -3017,12 +3017,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<GuardedStep>, TimedStop> {
-        self.decided_guarded_steps(self.guarded_expansion(state, ctx)?)
+        let expansion = self.guarded_expansion(state, ctx)?;
+        self.decided_guarded_steps(expansion, ctx)
     }
 
     fn decided_guarded_steps(
         &self,
         expansion: GuardedSteps,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<GuardedStep>, TimedStop> {
         let GuardedSteps {
             steps,
@@ -3030,7 +3032,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             refused,
         } = expansion;
         match undefined {
-            Some(finding) => Err(self.undefined_stop(finding)),
+            Some(finding) => Err(self.undefined_stop(finding, ctx)),
             None => match refused {
                 Some(finding) => Err(self.refused_stop(finding)),
                 None => Ok(steps),
@@ -3052,7 +3054,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ) -> Result<Result<Vec<GuardedStep>, TimedStop>, super::ModelKeyError> {
         Ok(self
             .guarded_expansion_with_budget(state, identity, ctx)?
-            .and_then(|steps| self.decided_guarded_steps(steps)))
+            .and_then(|steps| self.decided_guarded_steps(steps, ctx)))
     }
 
     /// Complete guarded expansion with original caller admission, retaining
@@ -3142,17 +3144,23 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// every route reads); any other undefined finding is
     /// [`TimedStop::Undefined`].
     #[must_use]
-    pub fn undefined_stop(&self, finding: super::ModelFinding) -> TimedStop {
+    pub fn undefined_stop(&self, finding: super::ModelFinding, ctx: &EvalContext<'_>) -> TimedStop {
         match finding.undefined_contract() {
-            Some(contract) => TimedStop::Undecided(Box::new(UndecidedReading {
-                site: TimedSite::Guard {
-                    clause: contract.clause.clone(),
-                },
-                object: None,
-                cause: Some(contract.cause),
-                transition: contract.guard_of,
-                location: self.system.state_clause_locus(&contract.clause),
-            })),
+            Some(contract) => {
+                let location = match self.system.state_clause_locus(&contract.clause, ctx) {
+                    Ok(location) => location,
+                    Err(stop) => return stop.into(),
+                };
+                TimedStop::Undecided(Box::new(UndecidedReading {
+                    site: TimedSite::Guard {
+                        clause: contract.clause.clone(),
+                    },
+                    object: None,
+                    cause: Some(contract.cause),
+                    transition: contract.guard_of,
+                    location,
+                }))
+            }
             None => TimedStop::Undefined(Box::new(finding)),
         }
     }
@@ -4663,7 +4671,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if refused.is_some() {
             return Ok((Ok(None), refused));
         }
-        let guarded = match self.decided_guarded_steps(expansion) {
+        let guarded = match self.decided_guarded_steps(expansion, ctx) {
             Ok(steps) => steps,
             Err(stop) => return Ok((Err(stop), refused)),
         };
