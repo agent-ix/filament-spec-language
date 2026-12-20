@@ -128,6 +128,8 @@ fn standalone_refusal(
             source_type,
             target_type,
             units,
+            ctx.bounds(),
+            ctx.builder(),
         );
     Some(match (stop, target_type) {
         (
@@ -759,7 +761,7 @@ fn sum_admits(value_type: &ValueType, value: &Value) -> bool {
             quantity.unit() == carried.unit()
                 && carried_sum::carrier_admits(carried, quantity.magnitude())
         }
-        _ => value_type.admits(value),
+        _ => value_type.admits(value, ctx.bounds(), ctx.builder()),
     }
 }
 
@@ -1544,7 +1546,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 ValueType::Option(payload),
             ) if matches!(payload.as_ref(), ValueType::Integer | ValueType::Int(_)) => {
                 if !witnessed {
-                    match self.world.types().admits(payload, value) {
+                    match self.world.types().admits(payload, value, ctx.bounds(), ctx.builder()) {
                         Ok(true) => {}
                         Ok(false) => return Err(invariant("field-option-payload-rejected")),
                         Err(
@@ -1833,6 +1835,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             owner,
             declarations,
             self.world.types(),
+            ctx.bounds(),
+            ctx.builder(),
         ) {
             return Err(undefined(Undefined::NoElement).into());
         }
@@ -4864,7 +4868,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 // this: any other operand outside its type still faults.
                 let outside_declared_range = |id, value: &Value| {
                     matches!(value, Value::Integer(_))
-                        && !node.at(id).value_type().admits(value)
+                        && !node.at(id).value_type().admits(value, ctx.bounds(), ctx.builder())
                         && self.reads_witnessed(node.at(id))
                 };
                 let result = match (&left, &right) {
@@ -5608,7 +5612,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return Ok(Value::Quantity(Quantity::new(magnitude, unit_id)));
         }
         if matches!(target_type, ValueType::Integer)
-            && source_type.admits(&value)
+            && source_type.admits(&value, ctx.bounds(), ctx.builder())
             && matches!(&value, Value::Rational(value) if !value.is_integer())
         {
             // Integer has no finite domain to put in an IntegerOutOfDomain
@@ -6356,7 +6360,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         };
         let types = self.world.types();
         let manifest = extents
-            .manifest(types)
+            .manifest(types, ctx.bounds(), ctx.builder())
             .map_err(|_| invariant("navigate-manifest-unavailable"))?;
         let multi_valued = matches!(node.value_type(), ValueType::Collection(_));
         let mut elements = Vec::with_capacity(selected.len());
@@ -6512,7 +6516,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let extents = objects.extents();
         let types = self.world.types();
         let manifest = extents
-            .map(|extents| extents.manifest(types))
+            .map(|extents| extents.manifest(types, ctx.bounds(), ctx.builder()))
             .transpose()
             .map_err(|_| invariant("reaches-manifest-unavailable"))?;
         // A neighbour or the start decided as `navigate` decides a target.
@@ -6830,7 +6834,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             NodeKind::Query { source, .. }
                 if matches!(node.at(*source).kind(), NodeKind::Query { visit: Visit::Filter, .. })
         );
-        Ok(Spec::new(shape, node.value_type(), source_is_filter))
+        Ok(Spec::new(shape, node.value_type()))
     }
 
     fn start_iteration(&mut self, node: N) -> Result<(), Halt> {
@@ -6948,7 +6952,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
             }
         }
-        let (element, position) = match iteration.state.next(&spec, self.ctx).map_err(lift)? {
+        let (element, position) = match iteration.state.next(self.ctx).map_err(lift)? {
             Flow::Exhausted => return self.finish(*iteration),
             Flow::Visit { element, position } => (element, position),
         };

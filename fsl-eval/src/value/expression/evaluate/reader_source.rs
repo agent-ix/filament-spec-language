@@ -329,6 +329,8 @@ pub(crate) fn package_operation_footprint(
         reference_literals,
         operation,
         select,
+        ctx.bounds(),
+        ctx.builder(),
     )
 }
 
@@ -344,7 +346,7 @@ pub(crate) fn package_constraint_reads(
     clause: &ProjectedClause,
 ) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let body = clause_body(clause, None)?;
-    let reads = fsl_semantics::model::footprint::derive_constraint_reads_over(types, model, &body)?;
+    let reads = fsl_semantics::model::footprint::derive_constraint_reads_over(types, model, &body, ctx.bounds(), ctx.builder())?;
     Ok(BodyReads {
         reads,
         literals: fsl_semantics::model::footprint::reference_literals_of(body.root),
@@ -366,9 +368,7 @@ pub(crate) fn package_term_reads(
 ) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::model::footprint::derive_atom_reads_over(
-            types, model, receivers, root,
-        )?,
+        reads: fsl_semantics::model::footprint::derive_atom_reads_over(types, model, receivers, root, ctx.bounds(), ctx.builder())?,
         literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }
@@ -395,6 +395,8 @@ pub(crate) fn package_guard_reads(
             &[],
             receivers,
             root,
+            ctx.bounds(),
+            ctx.builder(),
         )?,
         literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
@@ -412,9 +414,7 @@ pub(crate) fn package_node_reads(
 ) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::model::footprint::derive_node_reads_over(
-            types, model, name, parameters, receivers, root,
-        )?,
+        reads: fsl_semantics::model::footprint::derive_node_reads_over(types, model, name, parameters, receivers, root, ctx.bounds(), ctx.builder())?,
         literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }
@@ -683,9 +683,7 @@ pub(crate) fn package_slot_reads(
 ) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
-        reads: fsl_semantics::model::footprint::derive_slot_reads_over(
-            types, model, name, parameters, root,
-        )?,
+        reads: fsl_semantics::model::footprint::derive_slot_reads_over(types, model, name, parameters, root, ctx.bounds(), ctx.builder())?,
         literals: fsl_semantics::model::footprint::reference_literals_of(root),
     })
 }

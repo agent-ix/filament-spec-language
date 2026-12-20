@@ -284,7 +284,7 @@ pub(crate) fn frame_outcome(
     invocation: &AdmittedInvocation<'_>,
     effect: &filament_checked::model::domain_package::OperationEffect,
 ) -> Result<(EvalOutcome<Value>, Option<Box<FrameWitness>>), InternalFault> {
-    Ok(match invocation.check_frame(effect)? {
+    Ok(match invocation.check_frame(effect, ctx.bounds(), ctx.builder())? {
         FrameVerdict::Holds => (
             EvalOutcome::Kernel(Outcome::Completed(Value::Boolean(true))),
             None,

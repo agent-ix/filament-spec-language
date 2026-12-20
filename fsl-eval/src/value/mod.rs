@@ -71,7 +71,7 @@ pub(crate) fn compare_map_keys(
         (filament_exact::Value::Float(left), filament_exact::Value::Float(right)) => {
             Some(left.total_order_key().cmp(&right.total_order_key()))
         }
-        _ => filament_exact::compare_keys(left, right),
+        _ => filament_exact::compare_keys(left, right, ctx.bounds(), ctx.builder()),
     }
 }
 

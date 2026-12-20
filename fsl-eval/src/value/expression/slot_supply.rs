@@ -231,7 +231,7 @@ fn admit_slot_supply_with(
                 }
                 let admitted =
                     host.types()
-                        .admits(source.value_type, value)
+                        .admits(source.value_type, value, ctx.bounds(), ctx.builder())
                         .map_err(|failure| CallFailure::Storage {
                             parameter: index,
                             failure,
@@ -330,7 +330,7 @@ fn admit_slot_supply_with(
                             clock_seeds.push((
                                 filament_exact::ObjectReference::new(
                                     reference.universe().clone(),
-                                    fsl_semantics::clock_reference_target(),
+                                    fsl_semantics::clock_reference_target(ctx.bounds(), ctx.builder()),
                                     object,
                                 ),
                                 node.clone(),
@@ -553,6 +553,8 @@ fn admit_slot_supply_with(
                             clock_declarations
                                 .as_ref()
                                 .map(|table| (table, filament_semantic_value::identity_limits::IdentityLimits::default())),
+                            ctx.bounds(),
+                            ctx.builder(),
                         )
                     {
                         return Err(protocol_reference_failure(observation, key, failure));
