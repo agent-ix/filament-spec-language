@@ -1612,6 +1612,7 @@ dependencies = [
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
+ "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "fsl-certificate-mutation",
