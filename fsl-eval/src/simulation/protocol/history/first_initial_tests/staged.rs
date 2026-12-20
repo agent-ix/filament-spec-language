@@ -67,7 +67,6 @@ fn parent_origins<'o>(
 fn attempt(
     model: ModelSystem<'_>,
     retained: u64,
-    work: u64,
     cancelled: bool,
     gc: bool,
 ) -> ClockAttempt {
@@ -104,15 +103,7 @@ fn attempt(
         "ordinary oracle did not warm the FIRST cache"
     );
     let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
-    let owner = DiagnosticBudget::new(
-        retained,
-        filament_exact::ScalarLimits {
-            work_units: work,
-            ..LIMITS
-        },
-        &cancel,
-    );
+    let owner = DiagnosticBudget::new(retained, LIMITS, &cancel);
     if cancelled {
         owner.cancel(CancelCause::Requested);
     }
@@ -192,10 +183,7 @@ fn attempt(
             );
             drop(copy);
             let first = owner.usage();
-            let delta = (
-                first.retained_bytes - before.retained_bytes,
-                first.work_units - before.work_units,
-            );
+            let delta = first.retained_bytes - before.retained_bytes;
             let facts = model
                 .prepared_precheck_observation_facts()
                 .expect("paired native facts")
@@ -237,10 +225,7 @@ fn attempt(
             );
             let after = owner.usage();
             assert_eq!(
-                (
-                    after.retained_bytes - before.retained_bytes,
-                    after.work_units - before.work_units
-                ),
+                after.retained_bytes - before.retained_bytes,
                 delta,
                 "copy after GC must not repay authentic payload that should still be pinned"
             );
@@ -256,7 +241,6 @@ fn attempt(
     }
     let exhausted = matches!(model.prepared_precheck_state(), Some(None));
     let native = model.take_diagnostic_stop();
-    assert_eq!(cancel.charges(), 0);
     assert_eq!(cancel.tripped(), None);
     ClockAttempt {
         result,
@@ -273,12 +257,12 @@ fn assert_owner_stop(actual: &ClockAttempt) {
         matches!(
             &actual.result,
             Err(Stop::Projection(ProjectionStop::Owned(
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::Cancelled(_)
+                BudgetStop::Limit(_) | BudgetStop::Kernel(_) | BudgetStop::Cancelled(_)
             )))
         ) || matches!(
             &actual.native,
             Some(DiagnosticStop::Budget(
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::Cancelled(_)
+                BudgetStop::Limit(_) | BudgetStop::Kernel(_) | BudgetStop::Cancelled(_)
             ))
         ),
         "original native owner stop must survive: {:?}",
@@ -297,7 +281,7 @@ fn assert_owner_stop(actual: &ClockAttempt) {
 fn checked_source_and_strict_bare_clock_first_keeps_actual_write_mask_and_reference_custody_through_gc(
 ) {
     fixture::with_models(|route, model| {
-        let actual = attempt(model, 100_000_000, 10_000_000, false, true);
+        let actual = attempt(model, 100_000_000, false, true);
         assert!(actual.result.is_ok(), "{route}: {:?}", actual.native);
         assert!(actual.native.is_none());
         assert!(!actual.exhausted);
@@ -309,50 +293,32 @@ fn checked_source_and_strict_bare_clock_first_keeps_actual_write_mask_and_refere
 fn authenticated_clock_first_and_o_bounds_preserve_native_denial_and_cancellation() {
     let mut costs = BTreeMap::new();
     fixture::with_models(|route, model| {
-        let actual = attempt(model, 100_000_000, 10_000_000, false, false);
+        let actual = attempt(model, 100_000_000, false, false);
         assert!(actual.result.is_ok(), "{:?}", actual.native);
         costs.insert(route.to_owned(), actual.usage);
     });
     for extra in [0, 1] {
         fixture::with_models(|route, model| {
             let n = costs[route];
-            let actual = attempt(
-                model,
-                n.retained_bytes + extra,
-                n.work_units + extra,
-                false,
-                false,
-            );
+            let actual = attempt(model, n.retained_bytes + extra, false, false);
             assert!(actual.result.is_ok(), "{route}: {:?}", actual.native);
             assert_eq!(actual.usage, n);
         });
     }
-    for dimension in [false, true] {
-        fixture::with_models(|route, model| {
-            let n = costs[route];
-            let actual = attempt(
-                model,
-                n.retained_bytes - u64::from(!dimension),
-                n.work_units - u64::from(dimension),
-                false,
-                false,
-            );
-            assert_owner_stop(&actual);
-        });
-    }
-    for (retained, work) in [(0, 10_000_000), (100_000_000, 0)] {
-        fixture::with_models(|_, model| {
-            let actual = attempt(model, retained, work, false, false);
-            assert_owner_stop(&actual);
-            assert!(actual.usage.retained_bytes <= retained);
-            assert!(actual.usage.work_units <= work);
-        });
-    }
+    fixture::with_models(|route, model| {
+        let n = costs[route];
+        let actual = attempt(model, n.retained_bytes - 1, false, false);
+        assert_owner_stop(&actual);
+    });
     fixture::with_models(|_, model| {
-        let actual = attempt(model, 0, 0, true, false);
+        let actual = attempt(model, 0, false, false);
         assert_owner_stop(&actual);
         assert_eq!(actual.usage.retained_bytes, 0);
-        assert_eq!(actual.usage.work_units, 0);
+    });
+    fixture::with_models(|_, model| {
+        let actual = attempt(model, 0, true, false);
+        assert_owner_stop(&actual);
+        assert_eq!(actual.usage.retained_bytes, 0);
     });
 }
 
@@ -407,13 +373,9 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                 .expect_err("native error is cached, not an empty O")
                 .clone();
             let cancel = Cancel::new();
-            let _polls = cancel.count_charges();
             let grant = fsl_foundation::budget::DiagnosticGrant {
                 retained_bytes: 0,
-                scalar_limits: filament_exact::ScalarLimits {
-                    work_units: 0,
-                    ..LIMITS
-                },
+                scalar_limits: LIMITS,
                 max_candidates: 10_000,
             };
             let owner = grant.budget(&cancel);
@@ -446,7 +408,6 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
             };
             assert!(warnings.is_empty());
             assert_eq!(usage.retained_bytes, 0);
-            assert_eq!(usage.work_units, 0);
             match (&expected, cause.native_stop()) {
                 (
                     AdmissionFailure::Refused(expected),
@@ -464,8 +425,6 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                 }
             }
             assert_eq!(owner.usage().retained_bytes, 0);
-            assert_eq!(owner.usage().work_units, 0);
-            assert_eq!(cancel.charges(), 0);
             assert_eq!(cancel.tripped(), None);
         });
     }

@@ -1342,7 +1342,7 @@ fn overflow() -> ProjectionStop {
 mod tests {
     use filament_exact::{
         Cancel, CancelCause, CollectionKind, LimitKind, OriginalDeclarationKey, PathSegment,
-        ScalarLimits, Value,
+        ValueLimits, Value,
     };
     use filament_semantic_value::admission::PathStep;
     use filament_semantic_value::declaration::FieldRef;
@@ -1356,8 +1356,8 @@ mod tests {
 
     use super::*;
 
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
+    fn limits() -> ValueLimits {
+        ValueLimits {
             integer_bits: 64,
             decimal_digits: 64,
             scale_expansion: 64,
@@ -1366,9 +1366,6 @@ mod tests {
             normalized_scalars: 64,
             unit_edges: 64,
             value_occurrences: 64,
-            work_units,
-            result_units: 64,
-            projection_bytes: 0,
         }
     }
 
@@ -1397,7 +1394,7 @@ mod tests {
         let mut later_value_costs = Vec::new();
         for name in &names {
             let owner =
-                DiagnosticBudget::new(100_000, limits(100_000), &filament_exact::Cancel::new());
+                DiagnosticBudget::new(100_000, limits(), &filament_exact::Cancel::new());
             let key = produced_population(&owner, name);
             let mut native = NativeValues::new(&owner);
             let mut ledger = LogicalOriginRetention::new(&owner);
@@ -1491,7 +1488,7 @@ mod tests {
                         name: name.clone(),
                     },
                 });
-            let owner = DiagnosticBudget::new(100_000, limits(4096), &Cancel::new());
+            let owner = DiagnosticBudget::new(100_000, limits(), &Cancel::new());
             let mut native = NativeValues::new(&owner);
             let mut retained = LogicalOriginRetention::new(&owner);
             assert!(retained.retain(&original, &mut native).is_ok());
@@ -1520,7 +1517,7 @@ mod tests {
         let population = population("pkg", "population");
         let mut costs = Vec::new();
         for shared in [true, false] {
-            let owner = DiagnosticBudget::new(100_000, limits(4096), &Cancel::new());
+            let owner = DiagnosticBudget::new(100_000, limits(), &Cancel::new());
             let mut native = NativeValues::new(&owner);
             assert!(native
                 .promote(Value::Population(filament_exact::PopulationId::new(
@@ -1556,7 +1553,7 @@ mod tests {
         let mut costs = Vec::new();
         for (package, path) in &key_text {
             let original = origins("field", &self::population(package, path));
-            let owner = DiagnosticBudget::new(100_000, limits(4096), &Cancel::new());
+            let owner = DiagnosticBudget::new(100_000, limits(), &Cancel::new());
             let mut native = NativeValues::new(&owner);
             assert!(LogicalOriginRetention::new(&owner)
                 .retain(&original, &mut native)
@@ -1578,7 +1575,7 @@ mod tests {
         let original = origins("field", &population)
             .with_locus(ReferenceOriginLocus::Parameter("argument".into()));
         let selected = original.select(&PathStep::Field("field".into()));
-        let owner = DiagnosticBudget::new(100_000, limits(4096), &Cancel::new());
+        let owner = DiagnosticBudget::new(100_000, limits(), &Cancel::new());
         let mut native = NativeValues::new(&owner);
         let mut retained = LogicalOriginRetention::new(&owner);
         assert!(retained.retain(&original, &mut native).is_ok());
@@ -1624,7 +1621,7 @@ mod tests {
             + u64::try_from(size_of::<Pin>()).expect("pin size")
             + u64::try_from(name.len()).expect("parameter length");
         for bound in [0, exact - 1, exact, exact + 1] {
-            let owner = DiagnosticBudget::new(bound, limits(64), &Cancel::new());
+            let owner = DiagnosticBudget::new(bound, limits(), &Cancel::new());
             let mut native = NativeValues::new(&owner);
             let mut retained = LogicalOriginRetention::new(&owner);
             match retained.retain(&original, &mut native) {
@@ -1660,7 +1657,7 @@ mod tests {
             .select(&PathStep::Field("unavailable".into()))
             .select(&PathStep::Index(0));
         assert_eq!(blocked.unavailable_selection(), Some(CollectionKind::Bag));
-        let owner = DiagnosticBudget::new(100_000, limits(4096), &Cancel::new());
+        let owner = DiagnosticBudget::new(100_000, limits(), &Cancel::new());
         let mut native = NativeValues::new(&owner);
         assert!(LogicalOriginRetention::new(&owner)
             .retain(&blocked, &mut native)
@@ -1668,7 +1665,7 @@ mod tests {
         assert_eq!(blocked.unavailable_selection(), Some(CollectionKind::Bag));
         assert_eq!(blocked.population(), None);
 
-        let empty_owner = DiagnosticBudget::new(0, limits(64), &Cancel::new());
+        let empty_owner = DiagnosticBudget::new(0, limits(), &Cancel::new());
         let mut empty_native = NativeValues::new(&empty_owner);
         assert!(LogicalOriginRetention::new(&empty_owner)
             .retain(&ReferenceOrigins::default(), &mut empty_native)
@@ -1676,18 +1673,7 @@ mod tests {
         assert_eq!(empty_owner.usage().retained_bytes, 0);
 
         let request = Cancel::new();
-        let _request_polls = request.count_charges();
-        let exhausted = DiagnosticBudget::new(100_000, limits(0), &request);
-        let mut native = NativeValues::new(&exhausted);
-        assert!(
-            matches!(LogicalOriginRetention::new(&exhausted).retain(&original, &mut native),
-            Err(ProjectionStop::Owned(BudgetStop::Accounting(record)))
-                if record.limit_kind == LimitKind::WorkUnits && record.limit == 0 && record.consumed == 0)
-        );
-        assert_eq!(exhausted.usage().retained_bytes, 0);
-        assert_eq!(request.charges(), 0);
-
-        let cancelled = DiagnosticBudget::new(100_000, limits(64), &request);
+        let cancelled = DiagnosticBudget::new(100_000, limits(), &request);
         let mut native = NativeValues::new(&cancelled);
         request.cancel(CancelCause::Requested);
         assert!(matches!(
@@ -1708,7 +1694,7 @@ mod tests {
         let live =
             origins("kept", &key).with_locus(ReferenceOriginLocus::Parameter("parameter".into()));
         let dead = origins("dead", &key);
-        let owner = DiagnosticBudget::new(1_000_000, limits(100_000), &Cancel::new());
+        let owner = DiagnosticBudget::new(1_000_000, limits(), &Cancel::new());
         let mut native = NativeValues::new(&owner);
         let mut ledger = LogicalOriginRetention::new(&owner);
         ledger
@@ -1877,17 +1863,6 @@ mod index_tests {
         ));
         assert_eq!(owner.usage(), before);
         assert_eq!(ledger.seen.len(), 2);
-        let mut limits = super::super::source_tests::LIMITS;
-        limits.work_units = 0;
-        let work_owner = DiagnosticBudget::new(100_000_000, limits, &request);
-        let mut native = NativeValues::new(&work_owner);
-        let mut ledger = LogicalOriginRetention::new(&work_owner);
-        assert!(matches!(
-            ledger.retain_indices(&indices, Some(&writes), &mut native),
-            Err(ProjectionStop::Owned(BudgetStop::Accounting(_)))
-        ));
-        assert!(ledger.seen.is_empty());
-        assert_eq!(work_owner.usage().retained_bytes, 0);
     }
 
     #[trace("FR-226-AC-9", "FR-226-AC-13")]

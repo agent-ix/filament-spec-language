@@ -43,16 +43,14 @@ pub(super) fn with_systems(run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSyst
 fn produce(
     system: ProtocolSystem<'_, Sc>,
     bytes: u64,
-    work: u64,
     cancelled: bool,
 ) -> (Production<()>, DiagnosticUsage) {
-    produce_with_candidate_limit(system, bytes, work, cancelled, 10_000)
+    produce_with_candidate_limit(system, bytes, cancelled, 10_000)
 }
 
 fn produce_with_candidate_limit(
     system: ProtocolSystem<'_, Sc>,
     bytes: u64,
-    work: u64,
     cancelled: bool,
     max_candidates: u64,
 ) -> (Production<()>, DiagnosticUsage) {
@@ -61,12 +59,9 @@ fn produce_with_candidate_limit(
     let source = system.protocol.is_some();
     let session = system.model.native_protocol_session_policy();
     let request = Cancel::new();
-    let _polls = request.count_charges();
-    let mut limits = super::super::source_tests::LIMITS;
-    limits.work_units = work;
     let grant = DiagnosticGrant {
         retained_bytes: bytes,
-        scalar_limits: limits,
+        scalar_limits: super::super::source_tests::LIMITS,
         max_candidates,
     };
     let owner = grant.budget(&request);
@@ -84,7 +79,6 @@ fn produce_with_candidate_limit(
     } else {
         diagnostics.run_system(system, identity, session, &mut |_, _, _| Ok(()))
     };
-    assert_eq!(request.charges(), 0, "verdict authority is never polled");
     assert_eq!(request.tripped(), None);
     (result, owner.usage())
 }
@@ -248,9 +242,9 @@ fn actual_source_and_bare_factory_complete_nonempty_native_attempts_with_one_own
         for system in [source, bare] {
             assert!(system.model.prepared_precheck_state().is_none());
             assert!(system.model.prepared_precheck_context().is_none());
-            let (result, usage) = produce(system, 100_000_000, 100_000_000, false);
+            let (result, usage) = produce(system, 100_000_000, false);
             complete(result);
-            assert!(usage.retained_bytes > 528 && usage.work_units > 3);
+            assert!(usage.retained_bytes > 528);
         }
     });
 }
@@ -269,7 +263,7 @@ fn actual_factory_empty_initial_image_is_unavailable_context_not_empty_completio
                 .expect("original explicit empty initial image");
             assert!(system.model.generated_initial().next().is_none());
             assert!(system.model.prepared_precheck_state().is_none());
-            let (result, _) = produce(system, 100_000_000, 100_000_000, false);
+            let (result, _) = produce(system, 100_000_000, false);
             let Ok((completion, point)) = result else {
                 panic!("native exhaustion has an existing typed availability disposition")
             };
@@ -303,13 +297,11 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
         let (source_result, source_usage) = produce_with_candidate_limit(
             source,
             CALIBRATION_CEILING,
-            CALIBRATION_CEILING,
             false,
             CALIBRATION_CANDIDATE_LIMIT,
         );
         let (bare_result, bare_usage) = produce_with_candidate_limit(
             bare,
-            CALIBRATION_CEILING,
             CALIBRATION_CEILING,
             false,
             CALIBRATION_CANDIDATE_LIMIT,
@@ -326,7 +318,6 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
                 let (result, usage) = produce_with_candidate_limit(
                     system,
                     bytes,
-                    exact.work_units + 1,
                     false,
                     CALIBRATION_CANDIDATE_LIMIT,
                 );
@@ -341,34 +332,12 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
                 }
             }
         });
-        with_boolean_order_systems("true", |source, bare| {
-            for (system, exact) in [source, bare].into_iter().zip(measured) {
-                let work = exact.work_units.checked_add_signed(offset).unwrap();
-                let (result, usage) = produce_with_candidate_limit(
-                    system,
-                    exact.retained_bytes,
-                    work,
-                    false,
-                    CALIBRATION_CANDIDATE_LIMIT,
-                );
-                if offset < 0 {
-                    assert!(matches!(
-                        original_budget(&result),
-                        Some(BudgetStop::Accounting(_))
-                    ));
-                    assert!(usage.work_units <= work);
-                } else {
-                    complete(result);
-                }
-            }
-        });
     }
     for cancelled in [false, true] {
         with_boolean_order_systems("true", |source, bare| {
             for system in [source, bare] {
-                let (result, usage) = produce(system, 0, 0, cancelled);
+                let (result, usage) = produce(system, 0, cancelled);
                 assert_eq!(usage.retained_bytes, 0);
-                assert_eq!(usage.work_units, 0);
                 if cancelled {
                     assert!(matches!(
                         original_budget(&result),
@@ -377,7 +346,7 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
                 } else {
                     assert!(matches!(
                         original_budget(&result),
-                        Some(BudgetStop::Accounting(_))
+                        Some(BudgetStop::Limit(_))
                     ));
                 }
             }
@@ -445,13 +414,9 @@ fn actual_source_and_bare_factory_empty_stored_over_needs_no_context_or_allowanc
             assert_eq!(system.over_values.len(), 0, "synthetic empty OVER");
             let session = system.model.native_protocol_session_policy();
             let request = Cancel::new();
-            let _polls = request.count_charges();
             let grant = DiagnosticGrant {
                 retained_bytes: 0,
-                scalar_limits: filament_exact::ScalarLimits {
-                    work_units: 0,
-                    ..super::super::source_tests::LIMITS
-                },
+                scalar_limits: super::super::source_tests::LIMITS,
                 max_candidates: 0,
             };
             let owner = grant.budget(&request);
@@ -471,11 +436,9 @@ fn actual_source_and_bare_factory_empty_stored_over_needs_no_context_or_allowanc
             assert_eq!(
                 owner.usage(),
                 DiagnosticUsage {
-                    work_units: 0,
                     retained_bytes: 0,
                 }
             );
-            assert_eq!(request.charges(), 0);
             assert_eq!(request.tripped(), None);
         }
     });
@@ -492,12 +455,9 @@ fn actual_two_route_frontier_prepares_one_original_output_loan_before_h() {
                 let source = system.protocol.is_some();
                 let session = system.model.native_protocol_session_policy();
                 let request = Cancel::new();
-                let _polls = request.count_charges();
-                let mut scalar_limits = super::super::source_tests::LIMITS;
-                scalar_limits.work_units = CALIBRATION_CEILING;
                 let grant = DiagnosticGrant {
                     retained_bytes: CALIBRATION_CEILING,
-                    scalar_limits,
+                    scalar_limits: super::super::source_tests::LIMITS,
                     max_candidates: CALIBRATION_CANDIDATE_LIMIT,
                 };
                 let owner = grant.budget(&request);
@@ -541,7 +501,6 @@ fn actual_two_route_frontier_prepares_one_original_output_loan_before_h() {
                     assert_eq!(token, Some(17));
                     complete(result);
                 }
-                assert_eq!(request.charges(), 0);
                 assert_eq!(request.tripped(), None);
             }
         });
@@ -601,7 +560,6 @@ fn original_reference_over_cancellation_retains_the_output_loan() {
                 Some(BudgetStop::Cancelled(CancelCause::Requested))
             ));
             assert_eq!(owner.usage().retained_bytes, 0);
-            assert_eq!(owner.usage().work_units, 0);
         }
     });
 }
@@ -718,12 +676,11 @@ fn actual_boolean_order_factory_predicate_matches_ordinary_source_and_bare_enabl
                 let (result, usage) = produce_with_candidate_limit(
                     system,
                     CALIBRATION_CEILING,
-                    CALIBRATION_CEILING,
                     false,
                     CALIBRATION_CANDIDATE_LIMIT,
                 );
                 complete(result);
-                assert!(usage.work_units > 0 && usage.retained_bytes > 0);
+                assert!(usage.retained_bytes > 0);
             }
         });
     }
@@ -737,13 +694,11 @@ fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() 
         let (source, source_usage) = produce_with_candidate_limit(
             source,
             CALIBRATION_CEILING,
-            CALIBRATION_CEILING,
             false,
             CALIBRATION_CANDIDATE_LIMIT,
         );
         let (bare, bare_usage) = produce_with_candidate_limit(
             bare,
-            CALIBRATION_CEILING,
             CALIBRATION_CEILING,
             false,
             CALIBRATION_CANDIDATE_LIMIT,
@@ -760,7 +715,6 @@ fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() 
                 let (result, usage) = produce_with_candidate_limit(
                     system,
                     bytes,
-                    exact.work_units + 1,
                     false,
                     CALIBRATION_CANDIDATE_LIMIT,
                 );
@@ -775,37 +729,15 @@ fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() 
                 }
             }
         });
-        with_boolean_order_systems(BOOLEAN_ORDER_PREDICATE, |source, bare| {
-            for (system, exact) in [source, bare].into_iter().zip(measured) {
-                let work = exact.work_units.checked_add_signed(delta).unwrap();
-                let (result, usage) = produce_with_candidate_limit(
-                    system,
-                    exact.retained_bytes,
-                    work,
-                    false,
-                    CALIBRATION_CANDIDATE_LIMIT,
-                );
-                if delta < 0 {
-                    assert!(matches!(
-                        original_budget(&result),
-                        Some(BudgetStop::Accounting(_))
-                    ));
-                    assert!(usage.work_units <= work);
-                } else {
-                    complete(result);
-                }
-            }
-        });
     }
     for canceled in [false, true] {
         with_boolean_order_systems(BOOLEAN_ORDER_PREDICATE, |source, bare| {
             for system in [source, bare] {
-                let (result, usage) = produce(system, 0, 0, canceled);
+                let (result, usage) = produce(system, 0, canceled);
                 assert_eq!(
                     usage,
                     DiagnosticUsage {
                         retained_bytes: 0,
-                        work_units: 0
                     }
                 );
                 if canceled {
@@ -816,7 +748,7 @@ fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() 
                 } else {
                     assert!(matches!(
                         original_budget(&result),
-                        Some(BudgetStop::Accounting(_))
+                        Some(BudgetStop::Limit(_))
                     ));
                 }
             }
@@ -860,11 +792,10 @@ fn package_native_predicate_join_completes_and_preserves_original_undefined_caus
                 let (result, usage) = produce_with_candidate_limit(
                     package,
                     CALIBRATION_CEILING,
-                    CALIBRATION_CEILING,
                     false,
                     CALIBRATION_CANDIDATE_LIMIT,
                 );
-                assert!(usage.work_units > 0 && usage.retained_bytes > 0);
+                assert!(usage.retained_bytes > 0);
                 if !undefined {
                     complete(result);
                     return;

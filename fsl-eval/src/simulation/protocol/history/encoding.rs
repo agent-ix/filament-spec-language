@@ -188,7 +188,7 @@ mod tests {
     use filament_canonical::Limits;
     use filament_exact::{
         admit_text, Cancel, CancelCause, Decimal, Integer, JsonObject, LimitKind, OptionValue,
-        Outcome, ScalarLimits, TextPayload, TextProfile, TextProvenance, TextType, Value,
+        Outcome, ValueLimits, TextPayload, TextProfile, TextProvenance, TextType, Value,
         ValueType,
     };
     use filament_semantic_value::declaration::TypeEnvironment;
@@ -203,8 +203,8 @@ mod tests {
     use crate::simulation::protocol::identity::ThreadPath;
     use fsl_foundation::diagnostic::EncodingRefusal;
 
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
+    fn limits() -> ValueLimits {
+        ValueLimits {
             integer_bits: 128,
             decimal_digits: 128,
             scale_expansion: 128,
@@ -213,9 +213,6 @@ mod tests {
             normalized_scalars: 1_000_000,
             unit_edges: 128,
             value_occurrences: 4096,
-            work_units,
-            result_units: 4096,
-            projection_bytes: 0,
         }
     }
 
@@ -269,18 +266,18 @@ mod tests {
         let types = TypeEnvironment::default();
         let typing = Typing::with_variants(&types, &[]);
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(1_000_000, limits(1_000_000), &request);
+        let owner = DiagnosticBudget::new(1_000_000, limits(), &request);
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native text type");
         let source = TextPayload::from_source_literal("a", r#""\u0061""#);
         let Outcome::Completed(text) =
-            owner.with_invocation_meter(|meter| admit_text(&source, &kind, meter))
+            admit_text(&source, &kind, owner.bounds(), owner.workspace())
         else {
             panic!("actual native Text production");
         };
         let values = [
             Value::Text(text),
             Value::Decimal(Decimal::new(Integer::from(1200_i64), 2)),
-            OptionValue::from_admitted(ValueType::String, Some(Value::String("\n\"\\😀".into()))),
+            crate::test_support::option(ValueType::String, Some(Value::String("\n\"\\😀".into()))),
             Value::JsonObject(
                 JsonObject::from_json_text(r#"{"z":1,"a":[2,true]}"#)
                     .expect("native admitted JSON object"),
@@ -333,7 +330,7 @@ mod tests {
     fn native_queue_bytes_keep_distinct_send_delivery_and_path_occurrences() {
         let types = TypeEnvironment::default();
         let typing = Typing::with_variants(&types, &[]);
-        let owner = DiagnosticBudget::new(1_000_000, limits(1_000_000), &Cancel::new());
+        let owner = DiagnosticBudget::new(1_000_000, limits(), &Cancel::new());
         let value = Value::Boolean(true);
         let original_message = message();
         let other_message = original_message.with_ordinal(0);
@@ -377,12 +374,12 @@ mod tests {
         let types = TypeEnvironment::default();
         let typing = Typing::with_variants(&types, &[]);
         let message = message();
-        let value = OptionValue::from_admitted(
+        let value = crate::test_support::option(
             ValueType::String,
             Some(Value::String("payload".repeat(16))),
         );
-        let run = |storage, work, identity| {
-            let owner = DiagnosticBudget::new(storage, limits(work), &Cancel::new());
+        let run = |storage, identity| {
+            let owner = DiagnosticBudget::new(storage, limits(), &Cancel::new());
             let result = queue_bytes(
                 &value,
                 typing,
@@ -395,49 +392,37 @@ mod tests {
             );
             (result, owner.usage())
         };
-        let (encoded, usage) = run(1_000_000, 1_000_000, 1_000_000);
+        let (encoded, usage) = run(1_000_000, 1_000_000);
         let encoded = encoded.expect("measured native queue encoding");
         for bound in [0, usage.retained_bytes - 1] {
-            let (result, actual) = run(bound, 1_000_000, 1_000_000);
+            let (result, actual) = run(bound, 1_000_000);
             assert!(
                 matches!(result, Err(ProjectionStop::Owned(BudgetStop::Limit(ref stop))) if stop.setting() == Setting::AnalysisRetainedBytes)
             );
             assert!(actual.retained_bytes <= bound);
         }
         for bound in [usage.retained_bytes, usage.retained_bytes + 1] {
-            let (result, actual) = run(bound, 1_000_000, 1_000_000);
+            let (result, actual) = run(bound, 1_000_000);
             assert_eq!(result.expect("exact retained bound"), encoded);
-            assert_eq!(actual, usage);
-        }
-        for bound in [0, usage.work_units - 1] {
-            let (result, actual) = run(1_000_000, bound, 1_000_000);
-            assert!(
-                matches!(result, Err(ProjectionStop::Owned(BudgetStop::Accounting(ref record))) if record.limit_kind == LimitKind::WorkUnits && record.limit == bound)
-            );
-            assert!(actual.work_units <= bound);
-        }
-        for bound in [usage.work_units, usage.work_units + 1] {
-            let (result, actual) = run(1_000_000, bound, 1_000_000);
-            assert_eq!(result.expect("exact work bound"), encoded);
             assert_eq!(actual, usage);
         }
         let exact = u64::try_from(encoded.len()).expect("actual encoded length");
         for bound in [0, exact - 1] {
-            let (result, _) = run(1_000_000, 1_000_000, bound);
+            let (result, _) = run(1_000_000, bound);
             assert!(
                 matches!(result, Err(ProjectionStop::Native(ModelKeyError::Encoding(EncodingRefusal::Limit(ref stop)))) if stop.setting() == Setting::IdentityInputBytes)
             );
         }
         for bound in [exact, exact + 1] {
             assert_eq!(
-                run(1_000_000, 1_000_000, bound)
+                run(1_000_000, bound)
                     .0
                     .expect("exact encoded-byte ceiling"),
                 encoded
             );
         }
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(1_000_000, limits(1_000_000), &request);
+        let owner = DiagnosticBudget::new(1_000_000, limits(), &request);
         request.cancel(CancelCause::Requested);
         assert!(matches!(
             queue_bytes(

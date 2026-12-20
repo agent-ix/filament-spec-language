@@ -174,7 +174,7 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(
             100_000_000,
-            filament_exact::ScalarLimits {
+            filament_exact::ValueLimits {
                 text_input_bytes: 0,
                 ..LIMITS
             },
@@ -206,19 +206,17 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
         };
         let DiagnosticEvaluation::Stopped {
             cause:
-                DiagnosticStop::KernelAccounting {
-                    record,
-                    configured_limit,
-                },
+                DiagnosticStop::Budget(fsl_foundation::budget::BudgetStop::Kernel(
+                    filament_exact::Stop::ValueLimit { limit, bound, .. },
+                )),
             location: None,
             locus: None,
         } = *evaluation
         else {
             panic!("{route}: preserve the original native Text accounting result before generic expansion unwind");
         };
-        assert_eq!(record.limit_kind, LimitKind::TextInputBytes);
-        assert_eq!(record.limit, 0);
-        assert_eq!(configured_limit, 0);
+        assert_eq!(limit, LimitKind::TextInputBytes);
+        assert_eq!(bound, 0);
         assert_eq!(request.tripped(), None);
     });
 }

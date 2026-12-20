@@ -412,12 +412,12 @@ mod tests {
     use super::super::producer::{Producers, Site};
     use super::*;
     use crate::simulation::protocol::{RoleStatus, Status};
-    use filament_exact::{Cancel, ScalarLimits, Value};
+    use filament_exact::{Cancel, ValueLimits, Value};
     use fsl_semantics::model::object_environment::ReferenceOrigins;
     use ix_trace_rs::trace;
 
-    fn limits() -> ScalarLimits {
-        ScalarLimits {
+    fn limits() -> ValueLimits {
+        ValueLimits {
             integer_bits: 64,
             decimal_digits: 64,
             scale_expansion: 64,
@@ -426,9 +426,6 @@ mod tests {
             normalized_scalars: 64,
             unit_edges: 64,
             value_occurrences: 64,
-            work_units: 100_000,
-            result_units: 64,
-            projection_bytes: 0,
         }
     }
 
