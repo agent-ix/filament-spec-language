@@ -283,7 +283,7 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         &item.claim.claim_name,
         &item.claim.item.claim,
     ) {
-        Ok(target) => target.with_limits(item.limits.accounting),
+        Ok(target) => target.with_limits(item.limits.value),
         Err(fsl_replay::value_check::ValueCheckSelection::Fault(fault)) => {
             return Recheck::Fault {
                 detail: format!("{fault:?}"),
@@ -945,7 +945,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             fsl_foundation::budget::OutputAdmissionLimits {
                 // This output owner builds the fixture counterexample; the
                 // caller limit under test is applied later by Driver::replay.
-                work_units: fsl_replay::CallerLimits::default().accounting.0.work_units,
+                work_units: crate::backend_agreement::OUTPUT_WORK_UNITS,
                 output_bytes: limits.spine.package.emit().output_bytes,
             },
         );
@@ -1108,7 +1108,6 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: form.max_candidates,
                 },
-                meter: limits.accounting.0,
                 emit: limits.spine.package.emit(),
             },
         };
@@ -1319,9 +1318,9 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
     #[test]
     #[trace("TC-1193", "FR-448-AC-9")]
     #[implements("FR-448-AC-9")]
-    fn a_zero_accounting_limit_refuses_the_replay_and_the_item_is_not_compared() {
+    fn a_zero_value_limit_refuses_the_replay_and_the_item_is_not_compared() {
         let mut limits = fsl_replay::CallerLimits::default();
-        limits.accounting.0.work_units = 0;
+        limits.value.value_occurrences = 0;
         with_model_item(limits, |driver, item, wire| {
             let mut backends = ["en-1", "other"].map(|name| {
                 let mut candidate = refuted(name, wire.clone());

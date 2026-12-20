@@ -811,7 +811,6 @@ fn run_analyze(
                 invocation: None,
             };
             let mut limits = AnalyzeLimits::published(*deadline);
-            limits.subject.meter = parameters.accounting;
             match analyze(
                 subject.checked.package(),
                 &request,
@@ -897,7 +896,6 @@ fn run_prove(
         ProveInput::Provider { subject, item } => {
             let subject = Subject::new(subject, parameters)?;
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-            limits.subject.meter = parameters.accounting;
             let mut records = provider::run(
                 subject.checked.package(),
                 &subject.binding(),

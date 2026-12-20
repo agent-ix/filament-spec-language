@@ -9,6 +9,7 @@ use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::{SettingLimits, SettingName};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::{OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
+use fsl_replay_base::limits::ValueLimitsExt;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -58,7 +59,7 @@ pub(super) fn execute(
         };
         let bound = match SettingName::from_name(name) {
             Some(SettingName::Accounting(setting)) => limits
-                .accounting
+                .value
                 .bounds()
                 .into_iter()
                 .find(|(candidate, _)| *candidate == setting)
@@ -85,7 +86,7 @@ pub(super) fn execute(
             .map_err(|refusal| Failure::decode("", format!("model package intake: {refusal:?}")))?;
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.accounting_limits.work_units,
+            work_units: super::OUTPUT_WORK_UNITS,
             output_bytes: fsl_package_base::internal::emit_limit_values(
                 &limits.spine.package.emit(),
             )

@@ -99,10 +99,10 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
             )
             .ok()
         });
-    let mut meter = HybridReplayMeter::new(item.limits.accounting.0.work_units);
+    let mut meter = HybridReplayMeter::new(item.limits.engines.hybrid[0]);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: item.limits.accounting.0.work_units,
+            work_units: crate::backend_agreement::OUTPUT_WORK_UNITS,
             output_bytes: fsl_package_base::internal::emit_limit_values(
                 &item.limits.spine.package.emit(),
             )
@@ -433,9 +433,9 @@ mod tests {
 
     #[test]
     #[trace("TC-1193", "FR-448-AC-9")]
-    fn a_zero_accounting_limit_refuses_the_hybrid_replay_and_the_item_is_not_compared() {
+    fn a_zero_hybrid_step_limit_refuses_the_hybrid_replay_and_the_item_is_not_compared() {
         let mut limits = fsl_replay::CallerLimits::default();
-        limits.accounting.0.work_units = 0;
+        limits.engines.hybrid[0] = 0;
         with_hybrid_item(BRAKING, "Positive", limits, |item| {
             let wire = braking_counterexample("0");
             let mut backends =
