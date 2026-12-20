@@ -116,7 +116,7 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_results() {
 
 #[trace("FR-049-AC-2")]
 #[test]
-fn checked_expression_argument_refusals_take_no_evaluation_dispatch() {
+fn checked_expression_argument_refusals_precede_evaluation() {
     use filament_eval::CallFailure;
     use filament_semantic_value::call::InputRefusal;
 
@@ -170,10 +170,5 @@ fn checked_expression_argument_refusals_take_no_evaluation_dispatch() {
             )
             .expect_err("invalid arguments must be refused before the addition");
         assert_eq!(actual, CallFailure::Input(expected));
-        assert_eq!(
-            ctx.stop_record(None).steps,
-            0,
-            "admission refuses before any evaluation dispatch"
-        );
     }
 }

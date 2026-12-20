@@ -5,9 +5,7 @@
 //! owned `filament_exact` operation, and stop with the named bound when a
 //! configured value bound or the caller's cancellation is reached.
 
-use std::num::NonZeroU64;
-
-use filament_eval::{FamilyOutcome, StopAtStep};
+use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     compare_ieee, Bounds, CancelCause, IeeeComparison, IeeeFlag, IeeeFlags, IeeeValue, Integer,
     LimitKind, Outcome, Refusal, SemanticStop, Stop, Undefined, Value, ValueLimits,
@@ -23,8 +21,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-use crate::native_scalars::shown;
-use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::kernel::{self, bounds, built, outcome_text, storage};
 use crate::support::route;
 
 struct Run {
@@ -54,15 +51,20 @@ fn run(params: &str, result: &str, body: &str, arguments: Vec<Value>, call_bound
     )
 }
 
-/// `run` under the roomy fixture bounds, cancelled by the caller before its
-/// first dispatch: the call is admitted and its first node stops.
-fn cancelled(params: &str, result: &str, body: &str, arguments: Vec<Value>) -> Run {
-    let call_bounds = route::bounds();
-    let mut ctx = route::root(&call_bounds).stopping_at(StopAtStep {
-        step: NonZeroU64::MIN,
-        cause: CancelCause::Requested,
-    });
-    run_in(params, result, body, arguments, &mut ctx)
+/// A call whose handle the caller cancelled before it: the call fails with
+/// that cause and returns no evaluation.
+fn assert_cancelled(params: &str, result: &str, body: &str, arguments: Vec<Value>) {
+    let call_bounds = route::cancelled(CancelCause::Requested);
+    let stopped = checked(params, result, body).call(
+        &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
+        arguments,
+        &ObjectEnvironment::default(),
+        &mut route::root(&call_bounds),
+    );
+    assert!(
+        matches!(stopped, Err(CallFailure::Cancelled(CancelCause::Requested))),
+        "{body}: {stopped:?}"
+    );
 }
 
 /// `run` under `ctx`.
@@ -155,9 +157,15 @@ fn f64v(bits: u64) -> Value {
     Value::Float(IeeeValue::binary64(bits))
 }
 
-/// `Value` has no equality; outcomes compare by their rendering.
+/// `Value` has no equality; outcomes compare under kernel member equality,
+/// floats by their bits.
 fn same(actual: &Outcome<Value>, expected: Outcome<Value>) {
-    assert_eq!(shown::outcome(actual), shown::outcome(&expected));
+    assert!(
+        kernel::same_outcome(actual, &expected),
+        "{} is not {}",
+        outcome_text(actual),
+        outcome_text(&expected)
+    );
 }
 
 /// The run stopped at the integer-bit bound `bound`, located, with no value.
@@ -177,20 +185,6 @@ fn assert_integer_bits_stop(run: &Run, bound: u64) {
     assert!(
         run.located,
         "the bound stop carries its expression location"
-    );
-}
-
-/// The run stopped with the caller's requested cancellation.
-fn assert_cancelled(run: &Run) {
-    assert!(
-        matches!(
-            run.outcome,
-            Outcome::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            })
-        ),
-        "{:?}",
-        run.outcome
     );
 }
 
@@ -314,18 +308,16 @@ fn source_float_negation_is_total_for_each_rounding_profile() {
     }
 }
 
-/// F33: negation completes with the negated value, and when the caller
-/// cancels before its first dispatch stops with the caller's cancellation and no value.
+/// F33: a negation the caller cancelled returns the caller's cancellation and
+/// no value; the same negation uncancelled completes with the negated value.
 #[trace("FSpec-TC-193", "FR-397-AC-27")]
 #[test]
 fn f33_ieee_negation_stops_when_the_caller_cancels() {
+    assert_cancelled(&format!("a: {F32}"), F32, "-a", vec![f32v(0x3f80_0000)]);
+
     let complete = roomy(&format!("a: {F32}"), F32, "-a", vec![f32v(0x3f80_0000)]);
     same(&complete.outcome, Outcome::Completed(f32v(0xbf80_0000)));
     assert!(complete.flags.is_empty());
-
-    let cancelled = cancelled(&format!("a: {F32}"), F32, "-a", vec![f32v(0x3f80_0000)]);
-    assert_cancelled(&cancelled);
-    assert!(cancelled.flags.is_empty());
 }
 
 /// AC-21: binary64 negation preserves the source mode and flips only the sign
@@ -755,8 +747,7 @@ fn ac17_conversion_into_a_float_gives_the_published_bits() {
 /// FR-397-AC-28 (F17): a standalone numeric equality returns what the owned
 /// `compare_ieee` returns over the same operands: `qn = one` and
 /// `numericEqual(qn, one)` are false, `qn != one` is true and `one = one` is
-/// true, at both widths; a caller cancellation before the first dispatch
-/// stops the comparison.
+/// true, at both widths; a cancelled caller handle stops the comparison.
 #[trace("TC-1091", "FR-397-AC-28")]
 #[test]
 fn f17_standalone_numeric_equality_evaluates_as_compare_ieee() {
@@ -808,7 +799,11 @@ fn f17_standalone_numeric_equality_evaluates_as_compare_ieee() {
             &roomy(&params, "Boolean", "one = one", args()).outcome,
             Outcome::Completed(Value::Boolean(true)),
         );
-        assert_cancelled(&cancelled(&params, "Boolean", "qn = one", args()));
+        assert_cancelled(&params, "Boolean", "qn = one", args());
+        same(
+            &roomy(&params, "Boolean", "qn = one", args()).outcome,
+            Outcome::Completed(Value::Boolean(false)),
+        );
     }
 }
 

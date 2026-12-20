@@ -23,7 +23,7 @@ use fsl_semantics::value::Member;
 use ix_trace_rs::trace;
 
 use super::quantity_literals::{package_with, truth};
-use crate::native_scalars::shown;
+use crate::native_scalars::family_text;
 use crate::support::kernel::{self, bounds, built, storage};
 use crate::support::route;
 
@@ -1088,13 +1088,13 @@ fn package_class_conversions_and_compound_operations_match_source() {
     });
 }
 
-/// One route's outcome (its value rendered by [`shown`]), location, and the
+/// One route's outcome (its value rendered by [`family_text`]), location, and the
 /// stop record's location and frame depth. Frame records are not compared:
 /// a package read from bytes carries no callee identities. The step count
 /// is a build-specific diagnostic (S1) and is not compared either.
 fn record(evaluation: &Evaluation) -> (String, String, String) {
     (
-        shown::family(&evaluation.outcome),
+        family_text(&evaluation.outcome),
         format!("{:?}", evaluation.location),
         format!(
             "{:?}",

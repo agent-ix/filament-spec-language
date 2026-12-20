@@ -9,17 +9,14 @@
 //! that reads each atom from its source text, the seam the one clause
 //! evaluator (FR-107) fills.
 
-use core::num::NonZeroU64;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 
-use filament_eval::StopAtStep;
 use filament_exact::{CancelCause, Undefined};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{
     evaluate, evaluate_at, unrolling, AtomReading, CaptureReading, InsufficientData, LetterStop,
     PositionRefusal, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalRefusal,
@@ -241,6 +238,11 @@ pub(crate) struct Letters<'a> {
     refused_guards: Vec<u64>,
     /// The positions whose capture initializer is refused.
     refused_captures: Vec<u64>,
+    /// The position whose atom reading cancels the handle, when one is.
+    cancel_at_read: Option<(u64, filament_exact::Cancel)>,
+    /// The position whose step-counting question cancels the handle, when one
+    /// is.
+    cancel_at_step: Option<(u64, filament_exact::Cancel)>,
 }
 
 /// What a test forces an atom to read.
@@ -263,6 +265,8 @@ impl<'a> Letters<'a> {
             forced: Vec::new(),
             refused_guards: Vec::new(),
             refused_captures: Vec::new(),
+            cancel_at_read: None,
+            cancel_at_step: None,
         }
     }
 
@@ -317,6 +321,11 @@ impl TemporalLetters for Letters<'_> {
         _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         self.reads.push(position.index());
+        if let Some((at, cancel)) = &self.cancel_at_read {
+            if *at == position.index() {
+                cancel.cancel(CancelCause::Deadline);
+            }
+        }
         if self.refused.contains(&position.index()) {
             return Err(LetterStop::Refused);
         }
@@ -383,6 +392,11 @@ impl TemporalLetters for Letters<'_> {
     }
 
     fn counts_step(&self, position: TemporalPosition) -> bool {
+        if let Some((at, cancel)) = &self.cancel_at_step {
+            if *at == position.index() {
+                cancel.cancel(CancelCause::Deadline);
+            }
+        }
         !self.uncounted.contains(&position.index())
     }
 
@@ -391,37 +405,46 @@ impl TemporalLetters for Letters<'_> {
     }
 }
 
-/// A temporal visit bound of `visits`: the context stops before the visit
-/// after them, each visit being one dispatch of the context.
-fn visits(visits: u64) -> Option<NonZeroU64> {
-    NonZeroU64::new(visits + 1)
-}
-
-/// The dispatches `ctx` has taken.
-fn dispatched(ctx: &EvalContext<'_>) -> u64 {
-    ctx.stop_record(None).steps
-}
-
 /// The outcome of `fixture` on `trace` over `observations` under a context
-/// that stops before the dispatch `stop_at`, when one is given, the
-/// dispatches the run took and the positions it read.
+/// over `bounds`, or over the shared bounds that nothing cancels when none
+/// are given, and the positions it read.
 fn run(
     fixture: &Fixture,
     trace: TemporalTrace,
     observations: Vec<Observation>,
-    stop_at: Option<NonZeroU64>,
-) -> (TemporalOutcome, u64, Vec<u64>) {
+    bounds: Option<&filament_exact::Bounds>,
+) -> (TemporalOutcome, Vec<u64>) {
     let mut letters = Letters::new(fixture, observations);
-    let mut ctx = match stop_at {
-        Some(step) => crate::ctx().stopping_at(StopAtStep {
-            step,
-            cause: CancelCause::Deadline,
-        }),
+    let outcome = run_over(fixture, trace, &mut letters, bounds);
+    (outcome, letters.reads)
+}
+
+/// [`run`] reading through `letters`.
+fn run_over(
+    fixture: &Fixture,
+    trace: TemporalTrace,
+    letters: &mut Letters<'_>,
+    bounds: Option<&filament_exact::Bounds>,
+) -> TemporalOutcome {
+    let mut ctx = match bounds {
+        Some(bounds) => crate::support::route::root(bounds),
         None => crate::ctx(),
     };
-    let outcome =
-        evaluate(&fixture.clause, trace, &mut letters, &mut ctx).expect("the trace is readable");
-    (outcome, dispatched(&ctx), letters.reads)
+    evaluate(&fixture.clause, trace, letters, &mut ctx).expect("the trace is readable")
+}
+
+/// Bounds whose deadline has passed before any work.
+fn past_deadline() -> filament_exact::Bounds {
+    crate::support::route::cancelled(CancelCause::Deadline)
+}
+
+/// Bounds nothing has cancelled, and their handle.
+fn live_bounds() -> (filament_exact::Bounds, filament_exact::Cancel) {
+    let cancel = filament_exact::Cancel::new();
+    (
+        filament_exact::Bounds::new(crate::support::route::LIMITS, cancel.clone()),
+        cancel,
+    )
 }
 
 pub(crate) fn outcome(
@@ -599,9 +622,8 @@ fn a_lasso_with_an_uncounted_step_is_read_in_counted_steps() {
     assert!(matches!(&(at(vec![1], true)), TemporalOutcome::Holds));
 }
 
-/// Reading a lasso in counted steps is one visit per trace position; a
-/// context that stops during that read ends the run `Incomplete` at that
-/// point.
+/// A deadline that passes while a lasso is read in counted steps ends the run
+/// `Incomplete`.
 #[trace("TC-658", "FR-338-AC-6")]
 #[test]
 fn the_counted_step_read_stops_at_a_visit() {
@@ -612,14 +634,11 @@ fn the_counted_step_read_stops_at_a_visit() {
     };
     let mut letters = Letters::new(&fixture, counters(&[0, 1, 2]));
     letters.uncounted = vec![1];
-    let mut ctx = crate::ctx().stopping_at(StopAtStep {
-        step: visits(1).expect("a step"),
-        cause: CancelCause::Deadline,
-    });
-    let outcome =
-        evaluate(&fixture.clause, lasso, &mut letters, &mut ctx).expect("the lasso is readable");
+    let (bounds, cancel) = live_bounds();
+    letters.cancel_at_step = Some((1, cancel));
+    let outcome = run_over(&fixture, lasso, &mut letters, Some(&bounds));
     let TemporalOutcome::Incomplete(incomplete) = outcome else {
-        panic!("one visit cannot read three positions: {outcome:?}");
+        panic!("the deadline stops the counted-step read: {outcome:?}");
     };
     assert_eq!(incomplete.cause, StopCause::Deadline);
 }
@@ -860,28 +879,25 @@ fn positions_decode_from_decimal_ascii_and_refuse_everything_else() {
     assert_eq!(TemporalPosition::new(0).descriptor(), "0");
 }
 
-/// FR-327-AC-4: `eventually[0,2] holds(c.level = 2)` `on origin` makes 4
-/// visits (the `eventually` node at position 0 and the atom at positions 0,
-/// 1 and 2); a visit bound of 3 stops at the fourth visit with no truth
-/// value, a bound of 4 completes after 4 visits.
+/// FR-327-AC-4: `eventually[0,2] holds(c.level = 2)` `on origin` stopped by
+/// its deadline returns no truth value; the same request completes under a
+/// live handle, reading positions 0, 1 and 2.
 #[trace("TC-837", "FR-327-AC-4")]
 #[test]
 fn a_visit_bound_below_the_visits_returns_no_truth_value() {
     let fx = counter(EVENT, "eventually[0,2] holds(c.level = 2)");
-    let (settled, spent, reads) = run(&fx, finite(3), counters(&[0, 1, 2]), visits(4));
-    assert!(matches!(&(settled), TemporalOutcome::Holds));
-    assert_eq!(spent, 4);
-    assert_eq!(reads, [0, 1, 2]);
-
-    let (short, _, _) = run(&fx, finite(3), counters(&[0, 1, 2]), visits(3));
+    let (short, _) = run(&fx, finite(3), counters(&[0, 1, 2]), Some(&past_deadline()));
     let TemporalOutcome::Incomplete(incomplete) = short else {
-        panic!("a bound of three stops the fourth visit: {short:?}");
+        panic!("a passed deadline stops the run: {short:?}");
     };
     assert_eq!(incomplete.cause, StopCause::Deadline);
     assert_eq!(
         TemporalOutcome::Incomplete(incomplete).category(),
         Category::Incomplete
     );
+    let (settled, reads) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
+    assert!(matches!(&(settled), TemporalOutcome::Holds));
+    assert_eq!(reads, [0, 1, 2]);
 }
 
 /// FR-327-AC-5: `always[0,2] holds(2 / (2 - c.level) >= 1)` `on origin`
@@ -892,7 +908,7 @@ fn a_visit_bound_below_the_visits_returns_no_truth_value() {
 #[test]
 fn an_undefined_atom_at_a_position_the_clause_reads_is_returned_with_its_cause() {
     let fx = counter(EVENT, "always[0,2] holds(2 / (2 - c.level) >= 1)");
-    let (settled, _, _) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
+    let (settled, _) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
     {
         let actual = &(settled);
         let TemporalOutcome::Undefined(undefined) = actual else {
@@ -907,7 +923,7 @@ fn an_undefined_atom_at_a_position_the_clause_reads_is_returned_with_its_cause()
     assert_eq!(settled.category(), Category::Violation);
 
     let fx = counter(EVENT, "eventually[0,1] holds(2 / (2 - c.level) = 2)");
-    let (settled, _, reads) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
+    let (settled, reads) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
     assert!(matches!(&(settled), TemporalOutcome::Holds));
     assert_eq!(reads, [0, 1]);
 }
@@ -1039,13 +1055,13 @@ fn the_weak_whole_increment(
 
 /// FR-328-AC-6: with the fairness set `fair weak increment` over a supplied
 /// prefix, `always holds(c.level <= 1)` is `MissingFairnessPremise` naming
-/// `fair weak whole increment`, O-16 unsupported, with no position evaluated
-/// and no work charged; with an empty fairness set it is false at position 0.
+/// `fair weak whole increment`, O-16 unsupported, with no position
+/// evaluated; with an empty fairness set it is false at position 0.
 #[trace("TC-848", "FR-328-AC-6")]
 #[test]
 fn a_fairness_set_over_a_supplied_prefix_is_a_missing_premise_and_evaluates_nothing() {
     let fair = modelled("fair weak M::Counter::increment; always holds(c.level <= 1)");
-    let (settled, spent, reads) = run(&fair, finite(3), counters(&[0, 1, 2]), visits(0));
+    let (settled, reads) = run(&fair, finite(3), counters(&[0, 1, 2]), None);
     {
         let actual = &(settled);
         let expected = TemporalOutcome::MissingFairnessPremise {
@@ -1063,7 +1079,7 @@ fn a_fairness_set_over_a_supplied_prefix_is_a_missing_premise_and_evaluates_noth
         assert_eq!(actual, expected);
     };
     assert_eq!(settled.category(), Category::Unsupported);
-    assert_eq!((spent, reads), (0, Vec::new()));
+    assert_eq!(reads, Vec::<u64>::new());
 
     {
         let actual = &(prefix("always holds(c.level <= 1)"));
@@ -1164,24 +1180,23 @@ fn a_lasso_with_an_empty_loop_and_an_empty_finite_trace_are_refused() {
     let refused = evaluate(&fx.clause, finite(0), &mut letters, &mut meter);
     assert!(matches!(&(refused), Err(TemporalRefusal::EmptyTrace)));
     assert!(letters.reads.is_empty());
-    assert_eq!(dispatched(&meter), 0);
 }
 
-/// FR-329-AC-5: the first clause of AC-1 with a visit bound one short of its
-/// visit count returns `Incomplete` and no truth value.
+/// FR-329-AC-5: the first clause of AC-1 stopped before it finishes returns
+/// `Incomplete` and no truth value.
 #[trace("TC-839", "FR-329-AC-5")]
 #[test]
 fn a_lasso_one_visit_short_returns_incomplete() {
     let fx = config(RECURRENT_ZERO_AFTER_TWO);
-    let (settled, total, _) = run(&fx, lasso(0, 3), versions(&[0, 1, 2]), None);
-    assert!(matches!(&(settled), TemporalOutcome::Holds));
-    assert!(total > 0);
-    let (short, _, _) = run(&fx, lasso(0, 3), versions(&[0, 1, 2]), visits(total - 1));
+    let (bounds, cancel) = live_bounds();
+    let mut letters = Letters::new(&fx, versions(&[0, 1, 2]));
+    letters.cancel_at_read = Some((2, cancel));
+    let short = run_over(&fx, lasso(0, 3), &mut letters, Some(&bounds));
     let TemporalOutcome::Incomplete(incomplete) = short else {
-        panic!("one visit short stops the run: {short:?}");
+        panic!("the deadline stops the run: {short:?}");
     };
     assert_eq!(incomplete.cause, StopCause::Deadline);
-    let (whole, _, _) = run(&fx, lasso(0, 3), versions(&[0, 1, 2]), visits(total));
+    let (whole, _) = run(&fx, lasso(0, 3), versions(&[0, 1, 2]), None);
     assert!(matches!(&(whole), TemporalOutcome::Holds));
 }
 
@@ -1222,7 +1237,7 @@ fn a_fairness_set_over_an_observed_lasso_is_a_missing_premise_and_evaluates_noth
     };
     let clause = "always eventually holds(b.versionNumber = 2)";
     let fair = modelled(&format!("fair weak M::Counter::increment; {clause}"));
-    let (settled, spent, reads) = run(&fair, lasso(0, 3), observations(), visits(0));
+    let (settled, reads) = run(&fair, lasso(0, 3), observations(), None);
     {
         let actual = &(settled);
         let expected = TemporalOutcome::MissingFairnessPremise {
@@ -1240,7 +1255,7 @@ fn a_fairness_set_over_an_observed_lasso_is_a_missing_premise_and_evaluates_noth
         assert_eq!(actual, expected);
     };
     assert_eq!(settled.category(), Category::Unsupported);
-    assert_eq!((spent, reads), (0, Vec::new()));
+    assert_eq!(reads, Vec::<u64>::new());
 
     {
         let actual = &(outcome(&config(clause), lasso(0, 3), observations()));
@@ -1255,37 +1270,31 @@ fn a_fairness_set_over_an_observed_lasso_is_a_missing_premise_and_evaluates_noth
 /// and loop `(0,0) (1,0) (2,0)`, `eventually[0,4] holds(a.versionNumber = 0)`
 /// at position 2 reads positions 2 to 6 by wrapping and is true; `once[0,3]
 /// holds(a.versionNumber = 2)` at position 1 reads positions 1 and 0, the
-/// rest before position 0 as false, and is false; each visit is one dispatch.
+/// rest before position 0 as false, and is false.
 #[trace("TC-520", "FR-125-AC-3")]
 #[test]
 fn a_formula_is_read_at_a_position_by_wrapping_and_by_false_before_the_origin() {
     let at = |fx: &Fixture, position: u64| {
         let mut letters = Letters::new(fx, versions(&[0, 1, 2]));
         let mut meter = crate::ctx();
-        let settled = evaluate_at(
+        evaluate_at(
             &fx.clause,
             lasso(0, 3),
             TemporalPosition::new(position),
             &mut letters,
             &mut meter,
         )
-        .expect("the lasso is readable");
-        (settled, dispatched(&meter))
+        .expect("the lasso is readable")
     };
     let future = config("eventually[0,4] holds(a.versionNumber = 0)");
-    // Three atom reads (the loop's positions), the one operator visit, and
-    // one unit for the window position the trace does not represent (position
-    // 3 by wrapping, position -1 before the origin).
-    let (settled, spent) = at(&future, 2);
+    let settled = at(&future, 2);
     assert!(matches!(settled, TemporalOutcome::Holds));
-    assert_eq!(spent, 5);
     let past = config("once[0,3] holds(a.versionNumber = 2)");
-    let (settled, spent) = at(&past, 1);
+    let settled = at(&past, 1);
     let TemporalOutcome::Violated { at } = settled else {
         panic!("expected the past-window violation, got {settled:?}");
     };
     assert_eq!(at, TemporalPosition::new(1));
-    assert_eq!(spent, 5);
 }
 
 /// FR-125-AC-5: `always eventually (holds(a.versionNumber = 0) and
@@ -1345,7 +1354,7 @@ fn the_unrolling_follows_the_past_reach_and_reads_past_it_by_congruence() {
 #[test]
 fn the_letter_is_read_up_to_its_first_undefined_position_and_a_bounded_origin_to_its_horizon() {
     let fx = counter(INFINITE, "always holds(6 / (2 - c.level) >= 0)");
-    let (settled, _, reads) = run(&fx, finite(4), counters(&[0, 1, 2, 3]), None);
+    let (settled, reads) = run(&fx, finite(4), counters(&[0, 1, 2, 3]), None);
     {
         let actual = &(settled);
         let TemporalOutcome::Undefined(undefined) = actual else {
@@ -1360,7 +1369,7 @@ fn the_letter_is_read_up_to_its_first_undefined_position_and_a_bounded_origin_to
     assert_eq!(reads, [0, 1, 2]);
 
     let fx = counter(EVENT, "eventually[0,1] holds(6 / (2 - c.level) = 6)");
-    let (settled, _, reads) = run(&fx, finite(4), counters(&[0, 1, 2, 3]), None);
+    let (settled, reads) = run(&fx, finite(4), counters(&[0, 1, 2, 3]), None);
     assert!(matches!(&(settled), TemporalOutcome::Holds));
     assert_eq!(reads, [0, 1]);
 }
@@ -1443,17 +1452,16 @@ fn a_lasso_under_a_bounded_profile_is_refused() {
     assert!(letters.reads.is_empty());
 }
 
-/// A node is visited once per position however many windows read it:
-/// in three nested `eventually[0,1]` over an atom that is never true, the
-/// innermost visit at position 1 is read by two visits of the middle node
-/// and charged once. Six operator visits and three atom reads.
+/// An atom is read once per position however many windows read it: three
+/// nested `eventually[0,1]` over an atom that is never true are violated at
+/// position 0 after reading positions 0, 1 and 2 once each.
 #[test]
-fn a_node_visit_is_charged_once_per_position() {
+fn an_atom_is_read_once_per_position() {
     let fx = counter(
         EVENT,
         "eventually[0,1] eventually[0,1] eventually[0,1] holds(c.level > 5)",
     );
-    let (settled, spent, reads) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
+    let (settled, reads) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
     {
         let actual = &(settled);
         let TemporalOutcome::Violated { at: actual_at } = actual else {
@@ -1462,28 +1470,25 @@ fn a_node_visit_is_charged_once_per_position() {
         assert_eq!(*actual_at, TemporalPosition::new(0));
     };
     assert_eq!(reads, [0, 1, 2]);
-    // The innermost visit at position 2 scans position 3, past the trace,
-    // which is one more visit.
-    assert_eq!(spent, 3 + 6 + 1);
 }
 
-/// A window of 2^60 positions beside a past reach of 2^60 visits one step
-/// at a time, so a visit bound stops it instead of the scan running over
-/// the unrolled loop copies.
+/// A window of 2^60 positions beside a past reach of 2^60 is scanned one
+/// step at a time, so a deadline that passes during it stops the run instead
+/// of the scan running over the unrolled loop copies.
 #[test]
 fn a_window_over_unrepresented_positions_is_visited_per_step_and_stops_at_a_bound() {
     let fx = config(
         "eventually[0,1152921504606846976] holds(a.versionNumber = 9) \
          and once[0,1152921504606846976] holds(a.versionNumber = 9)",
     );
-    let (settled, spent, _) = run(&fx, lasso(0, 3), versions(&[0, 1, 2]), visits(10_000));
+    let (bounds, cancel) = live_bounds();
+    let mut letters = Letters::new(&fx, versions(&[0, 1, 2]));
+    letters.cancel_at_read = Some((2, cancel));
+    let settled = run_over(&fx, lasso(0, 3), &mut letters, Some(&bounds));
     let TemporalOutcome::Incomplete(incomplete) = settled else {
-        panic!("the bound stops the scan: {settled:?}");
+        panic!("the deadline stops the scan: {settled:?}");
     };
     assert_eq!(incomplete.cause, StopCause::Deadline);
-    // The record counts the dispatch the deadline stopped, one past the
-    // 10,000 completed visits.
-    assert_eq!(spent, 10_001);
 }
 
 /// An open `[a,*]` is the limit of the closed `[a,b]`: the left operand of

@@ -6,7 +6,6 @@
 use filament_semantic_value::checking::CheckMode;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
-use std::num::NonZeroU64;
 
 use filament_checked::key::DeclarationKey;
 use filament_eval::FamilyOutcome;
@@ -1431,24 +1430,6 @@ fn a_reference_is_not_followed() {
     );
 }
 
-/// The evaluation of `observations` under a context that stops before its
-/// dispatch `step`.
-fn evaluate_stopping_at(
-    documents: &Documents,
-    observations: &AdmittedObservations,
-    step: u64,
-) -> ValueInvariantEvaluation {
-    let bounds = route::bounds();
-    let mut ctx = route::root(&bounds).stopping_at(filament_eval::StopAtStep {
-        step: NonZeroU64::new(step).expect("a nonzero step"),
-        cause: filament_exact::CancelCause::Requested,
-    });
-    documents
-        .package
-        .evaluate_value_invariants(observations, &mut ctx, &mut invariant_output_owner())
-        .expect("a stop inside an invariant body is an outcome")
-}
-
 /// TC-1051 steps 9 and 10: one context is shared by every value, a stop ends
 /// the evaluation with the results before it, and an `ocl` clause has no
 /// result.
@@ -1461,32 +1442,58 @@ fn one_context_is_shared_and_a_stop_ends_the_evaluation() {
     let all = rows(&complete);
     assert!(all.len() > 1, "the fixture checks several values");
 
-    // A stop before the first dispatch has no result.
-    let first = evaluate_stopping_at(&documents, &observations, 1);
-    assert!(first.results.is_empty());
-    assert!(matches!(
-        first.outcome,
-        ValueInvariantOutcome::Stopped {
-            stop: filament_exact::Stop::Cancelled {
-                cause: filament_exact::CancelCause::Requested
-            },
-            ..
-        }
-    ));
+    // A handle cancelled before the call stops it with no result, and the
+    // same request then completes.
+    let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
+    let stopped = documents.package.evaluate_value_invariants(
+        &observations,
+        &mut route::root(&cancelled),
+        &mut invariant_output_owner(),
+    );
+    assert!(
+        matches!(
+            stopped,
+            Err(fsl_eval::value::ValueInvariantEvaluationFailure::Stopped(
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested
+                }
+            ))
+        ),
+        "a cancelled handle stops the walk"
+    );
+    assert_rows_equal(&rows(&evaluate(&documents, &observations)), &all);
 
-    // The first stop that leaves results keeps exactly the results before
-    // it, in order: the one context counts dispatches across every value.
-    let partial = (2..)
-        .map(|step| evaluate_stopping_at(&documents, &observations, step))
-        .find(|evaluation| !evaluation.results.is_empty())
-        .expect("a later stop keeps a result");
+    // A bound exceeded at the invocation argument, the last value walked,
+    // keeps exactly the results before it, in order.
+    let mut documents = documents_with(&fixture_f(|_| {}), &order_unit("requote"));
+    let o1 = order_json("o1", money_json(-5), &[1, -2], Some(-1), vec![]);
+    let wide = invoked(
+        &mut documents,
+        &[o1],
+        "i1",
+        "requote",
+        json!({"amount": money_json(1 << 40)}),
+    );
+    let whole = rows(&evaluate(&documents, &wide));
+    let narrow = route::bounds_of(filament_exact::ValueLimits {
+        integer_bits: 16,
+        ..route::LIMITS
+    });
+    let partial = documents
+        .package
+        .evaluate_value_invariants(
+            &wide,
+            &mut route::root(&narrow),
+            &mut invariant_output_owner(),
+        )
+        .expect("a stop inside an invariant body is an outcome");
     assert!(matches!(
         partial.outcome,
         ValueInvariantOutcome::Stopped { .. }
     ));
     let kept = rows(&partial);
-    assert!(kept.len() < all.len());
-    assert_rows_equal(&kept, &all[..kept.len()]);
+    assert!(!kept.is_empty() && kept.len() < whole.len());
+    assert_rows_equal(&kept, &whole[..kept.len()]);
 
     // An `ocl` clause is kept and has no result.
     let with_ocl = fixture_f(|document| {

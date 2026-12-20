@@ -31,6 +31,8 @@ struct Chain {
     evaluate: bool,
     /// The stop `state_findings` returns instead of findings, when set.
     stops: Option<fn() -> ExpansionStop>,
+    /// Set once state 0 has been expanded.
+    expanded: std::cell::Cell<bool>,
 }
 
 impl TransitionSystem for Chain {
@@ -54,6 +56,9 @@ impl TransitionSystem for Chain {
         state: &u64,
         _ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<Step, u64, String>, ExpansionStop> {
+        if *state == 0 {
+            self.expanded.set(true);
+        }
         let next = match state {
             0 => 1,
             _ => (1u64 << 53) + 1,
@@ -134,6 +139,7 @@ fn a_system_with_no_invariants_keeps_the_end_of_a_horizon_limited_walk() {
         &Chain {
             evaluate: false,
             stops: None,
+            expanded: std::cell::Cell::new(false),
         },
         1,
     );
@@ -152,6 +158,7 @@ fn the_state_at_the_horizon_is_evaluated_without_expanding_it() {
         &Chain {
             evaluate: true,
             stops: None,
+            expanded: std::cell::Cell::new(false),
         },
         1,
     );
@@ -182,6 +189,7 @@ fn a_stopped_or_cancelled_horizon_evaluation_is_reported_undetermined() {
         &Chain {
             evaluate: true,
             stops: Some(broken),
+            expanded: std::cell::Cell::new(false),
         },
         1,
     );
@@ -192,20 +200,14 @@ fn a_stopped_or_cancelled_horizon_evaluation_is_reported_undetermined() {
         ["undetermined 1: runtime_invariant"]
     );
 
-    // The walk polls once before expanding state 0; the second poll, before
-    // the horizon state is evaluated, reports the cancellation.
-    let mut polls = 0;
-    let run = walk_polled(
-        &Chain {
-            evaluate: true,
-            stops: None,
-        },
-        1,
-        || {
-            polls += 1;
-            polls > 1
-        },
-    );
+    // A cancellation raised while state 0 expands is reported before the
+    // horizon state is evaluated.
+    let chain = Chain {
+        evaluate: true,
+        stops: None,
+        expanded: std::cell::Cell::new(false),
+    };
+    let run = walk_polled(&chain, 1, || chain.expanded.get());
     assert_eq!(run.end, EnumerationEnd::MaxSteps);
     assert_eq!(run.states[0].findings, ["expanded 0"]);
     assert_eq!(run.states[1].findings, ["undetermined 1: cancelled"]);

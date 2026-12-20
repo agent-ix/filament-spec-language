@@ -6,10 +6,9 @@
 //! from its checked graph and from its written bytes returns equal outcomes,
 //! losses, locations and stop records.
 
-use std::num::NonZeroU64;
 use std::sync::Arc;
 
-use filament_eval::{CallFailure, FamilyOutcome, StopAtStep};
+use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     CancelCause, FieldValue, IeeeFlag, IeeeValue, Integer, Outcome, Stop, Value, ValueType,
 };
@@ -17,7 +16,6 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::location::ExpressionOwner as LocationOwner;
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::context::EvalContext;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -26,16 +24,17 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-use crate::native_scalars::shown;
+use crate::native_scalars::family_text;
 use crate::support::kernel::{self, bounds, built, storage};
 use crate::support::route;
 
 const F64: &str = "Float64[nearest-even]";
 
-/// One route's outcome (its value rendered by [`shown`]), loss records, stop
-/// location, and the stop record's location, depth and step. The routes'
+/// One route's outcome (its value rendered by [`family_text`]), loss records,
+/// stop location, and the stop record's location and frame depth. The routes'
 /// frame records are not compared: a package read from bytes carries no
-/// callee identities, so its frames name none.
+/// callee identities, so its frames name none. The step count is a
+/// build-specific diagnostic (S1) and is not compared either.
 #[derive(Debug, PartialEq)]
 struct Routed {
     outcome: String,
@@ -44,24 +43,9 @@ struct Routed {
     stop: String,
 }
 
-/// `source` and `packaged` stopped alike: the same outcome, losses and stop
-/// record, and the same location wherever the bytes route locates the stop.
-/// A dispatch of a node the package carries no body-location row for (an
-/// operand leaf) is located on the source route only.
-fn assert_stopped_alike(source: &Routed, packaged: &Routed, context: &str) {
-    assert_eq!(
-        (&source.outcome, &source.losses, &source.stop),
-        (&packaged.outcome, &packaged.losses, &packaged.stop),
-        "{context}"
-    );
-    if packaged.location != "None" {
-        assert_eq!(source.location, packaged.location, "{context}");
-    }
-}
-
 fn routed(evaluation: &filament_eval::Evaluation) -> Routed {
     Routed {
-        outcome: shown::family(&evaluation.outcome),
+        outcome: family_text(&evaluation.outcome),
         losses: format!("{:?}", evaluation.losses),
         location: format!("{:?}", evaluation.location),
         stop: format!(
@@ -69,21 +53,8 @@ fn routed(evaluation: &filament_eval::Evaluation) -> Routed {
             evaluation
                 .stop
                 .as_ref()
-                .map(|stop| (&stop.location, stop.depth, stop.steps))
+                .map(|stop| (&stop.location, stop.depth))
         ),
-    }
-}
-
-/// A route root over `bounds` that, given `stop_at`, stops before that
-/// dispatch as a cancellation requested there would.
-fn stop_context(bounds: &filament_exact::Bounds, stop_at: Option<NonZeroU64>) -> EvalContext<'_> {
-    let root = route::root(bounds);
-    match stop_at {
-        Some(step) => root.stopping_at(StopAtStep {
-            step,
-            cause: CancelCause::Requested,
-        }),
-        None => root,
     }
 }
 
@@ -132,7 +103,7 @@ fn unit_routes(
     arguments: &[Value],
 ) -> (Routed, Result<Routed, CallFailure>) {
     let (package, emission) = checked_unit(functions);
-    package_routes(&package, &emission, entry, arguments, None)
+    package_routes(&package, &emission, entry, arguments)
 }
 
 /// The checked package of a unit holding `functions`, and its emission.
@@ -279,14 +250,12 @@ fn signature_after<'a>(source: &'a str, marker: &str) -> &'a str {
 }
 
 /// `entry` called at `arguments` on the source route over `package` and on the
-/// package route over the bytes of `emission`, each under a fresh route root
-/// that stops before dispatch `stop_at` when one is given.
+/// package route over the bytes of `emission`, each under a fresh route root.
 fn package_routes(
     package: &CheckedPackage,
     emission: &Arc<fsl_package::Emission>,
     entry: &str,
     arguments: &[Value],
-    stop_at: Option<NonZeroU64>,
 ) -> (Routed, Result<Routed, CallFailure>) {
     let f = QualifiedName::unqualified(entry, &bounds(), &storage())
         .expect("the entry is an identifier");
@@ -296,7 +265,7 @@ fn package_routes(
             &f,
             copies(arguments),
             &ObjectEnvironment::default(),
-            &mut stop_context(&source_bounds, stop_at),
+            &mut route::root(&source_bounds),
         )
         .expect("the source call runs");
     let source = routed(&source);
@@ -335,7 +304,7 @@ fn package_routes(
             &f,
             copies(arguments),
             &ObjectEnvironment::default(),
-            &mut stop_context(&package_bounds, stop_at),
+            &mut route::root(&package_bounds),
         )
         .map(|packaged| routed(&packaged));
     (source, packaged)
@@ -528,9 +497,14 @@ const SQRTS: &str = "filament::value::ieee::sqrt(p) <= filament::value::ieee::sq
 
 /// The unit of FR-531-AC-36: `f` orders two square roots and `g` calls `f`.
 fn square_root_unit() -> String {
+    square_root_unit_of(F64)
+}
+
+/// [`square_root_unit`] over parameters of the type `float`.
+fn square_root_unit_of(float: &str) -> String {
     format!(
-        "function f using v(p: {F64}, q: {F64}, r: {F64}): Boolean pure {{ {SQRTS} }}\n\
-         function g using v(p: {F64}, q: {F64}, r: {F64}): Boolean pure {{ f(p, q, r) }}\n"
+        "function f using v(p: {float}, q: {float}, r: {float}): Boolean pure {{ {SQRTS} }}\n\
+         function g using v(p: {float}, q: {float}, r: {float}): Boolean pure {{ f(p, q, r) }}\n"
     )
 }
 
@@ -778,8 +752,7 @@ fn every_flag_raising_ieee_operation_is_located_alike_on_both_routes() {
                 ),
             ] {
                 let label = format!("{float}: {} as {entry}", row.term);
-                let (source, packaged) =
-                    package_routes(&package, &emission, entry, &arguments, None);
+                let (source, packaged) = package_routes(&package, &emission, entry, &arguments);
                 let packaged = packaged.unwrap_or_else(|failure| panic!("{label}: {failure:?}"));
                 assert_eq!(source, packaged, "{label}");
                 assert_eq!(
@@ -817,54 +790,37 @@ fn every_flag_raising_ieee_operation_is_located_alike_on_both_routes() {
     }
 }
 
-/// FR-531-AC-38: a call stopped before each of its dispatches, from the first
-/// until the call completes, returns the same stop and stop record on both
-/// routes and the same location wherever the bytes route locates it, and one
-/// stop is at the second `sqrt` of `f`'s body, `[1]`, not the lowered
-/// `[1, 0]`.
+/// FR-531-AC-38: a call that stops in a body returns the same stop and stop
+/// record on both routes at the same location, and the stop of the second
+/// `sqrt` of `f`'s body is located at `[1]`, not the lowered `[1, 0]`, called
+/// directly or through `g`. Under `exact` the square root of 4 is exact and
+/// that of 2 is not, so the second `sqrt` is the node that stops.
 #[trace("TC-3133", "FR-531-AC-38")]
 #[test]
 fn a_stop_in_a_body_is_located_alike_on_both_routes() {
-    let (package, emission) = checked_unit(&square_root_unit());
-    let mut located = std::collections::BTreeSet::new();
-    let mut step = NonZeroU64::MIN;
-    loop {
-        let (source, packaged) = package_routes(&package, &emission, "f", &twos(), Some(step));
+    let (package, emission) = checked_unit(&square_root_unit_of("Float64[exact]"));
+    let arguments = [
+        f64v(0x4010_0000_0000_0000),
+        f64v(0x4000_0000_0000_0000),
+        f64v(0x4000_0000_0000_0000),
+    ];
+    for entry in ["f", "g"] {
+        let (source, packaged) = package_routes(&package, &emission, entry, &arguments);
         let packaged = packaged.expect("the package call runs");
-        assert_stopped_alike(
-            &source,
-            &packaged,
-            &format!("stopped before dispatch {step}"),
-        );
-        if !source.outcome.contains("Cancelled") {
-            assert!(
-                source.outcome.contains("true"),
-                "{step}: {}",
-                source.outcome
-            );
-            break;
-        }
-        if packaged.location != "None" {
-            located.insert(packaged.location);
-        }
+        assert_eq!(source, packaged, "{entry}");
         assert!(
-            step.get() < 4096,
-            "the call completes within 4096 dispatches"
+            source.outcome.contains("IeeeNotExact"),
+            "{entry}: {}",
+            source.outcome
         );
-        step = step.saturating_add(1);
+        assert!(
+            source.location.contains("\"f\"")
+                && source.location.contains("depth: 1, last_index: Some(1)")
+                && !source.location.contains("depth: 2"),
+            "{entry}: {}",
+            source.location
+        );
     }
-    assert!(step.get() > 1, "the call dispatches at least once");
-    assert!(
-        located.iter().any(|location| location.contains("\"f\"")
-            && location.contains("depth: 1, last_index: Some(1)")),
-        "{located:?}"
-    );
-    assert!(
-        located
-            .iter()
-            .all(|location| !location.contains("depth: 2")),
-        "{located:?}"
-    );
 }
 
 /// The source object unit of QSL-2701 item 1: `Order::measure` carries a
@@ -958,7 +914,7 @@ fn a_source_models_clause_function_is_named_alike_on_both_routes() {
 
 /// FR-531-AC-40: the source-owned operation clause is selected by its
 /// operation anchor on both routes, and both evaluators retain the source
-/// identity and child paths across the full work-unit sweep. A label of
+/// identity and child paths when they complete, and a cancelled handle stops both. A label of
 /// another operation's precondition selects nothing on either route.
 #[trace("TC-3133", "FR-531-AC-40")]
 #[test]
@@ -1054,8 +1010,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         )
         .expect("the source-owned receiver admits in the checked package"),
     );
-    let evaluate_source_clause = |name: &str, stop_at: Option<NonZeroU64>| {
-        let bounds = route::bounds();
+    let evaluate_source_clause = |name: &str, bounds: &filament_exact::Bounds| {
         fsl_eval::value::evaluate_source_operation_clause(
             &package,
             &source_anchor,
@@ -1064,14 +1019,14 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             },
             vec![Value::Reference(reference.clone())],
             &source_objects,
-            &mut stop_context(&bounds, stop_at),
+            &mut route::root(bounds),
         )
     };
-    let evaluate_source = |stop_at| {
-        evaluate_source_clause("sqrtPre", stop_at)
+    let evaluate_source = || {
+        evaluate_source_clause("sqrtPre", &route::bounds())
             .expect("the checked source precondition evaluates")
     };
-    let source = evaluate_source(None);
+    let source = evaluate_source();
 
     let empty_models =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
@@ -1172,8 +1127,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         )
         .expect("the source-owned receiver admits in the bare world"),
     );
-    let evaluate_bytes = |stop_at| {
-        let bounds = route::bounds();
+    let evaluate_bytes = |bounds: &filament_exact::Bounds| {
         let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
         fsl_eval::value::evaluate_bare_source_operation_clause(
             &bare,
@@ -1183,10 +1137,9 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             },
             vec![Value::Reference(reference.clone())],
             &objects,
-            &mut stop_context(&bounds, stop_at),
+            &mut route::root(bounds),
             &mut native_budget,
         )
-        .expect("the selected bytes-only operation precondition evaluates")
     };
     let mut projection_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let debug_projection = bare
@@ -1206,7 +1159,8 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         Some(&ValueType::Reference(source_clause.context().clone())),
         "the bytes route preserves the source-owned receiver type"
     );
-    let packaged = evaluate_bytes(None);
+    let packaged = evaluate_bytes(&route::bounds())
+        .expect("the selected bytes-only operation precondition evaluates");
     assert!(matches!(
         &source.outcome,
         FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(true)))
@@ -1216,7 +1170,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(true)))
     ));
 
-    let source_refusal = evaluate_source_clause("rootCall", None)
+    let source_refusal = evaluate_source_clause("rootCall", &route::bounds())
         .expect_err("rootCall is a precondition of probe, not of size");
     let refusal_bounds = route::bounds();
     let mut refusal_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
@@ -1286,45 +1240,26 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             assert_eq!(loss.location.path(), path);
         }
     }
-    // Stopped before each dispatch until the clause completes, both routes
-    // return the same stop and stop record, and the same location wherever
-    // the bytes route locates it.
-    let mut step = NonZeroU64::MIN;
-    loop {
-        let source = evaluate_source(Some(step));
-        let packaged = evaluate_bytes(Some(step));
-        assert_stopped_alike(
-            &routed(&source),
-            &routed(&packaged),
-            &format!("stopped before {step}"),
-        );
-        let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = &source.outcome else {
-            assert!(
-                matches!(
-                    &source.outcome,
-                    FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
-                ),
-                "{step}: {:?}",
-                source.outcome
-            );
-            break;
-        };
-        assert!(
-            matches!(
-                stop,
-                Stop::Cancelled {
-                    cause: CancelCause::Requested
-                }
-            ),
-            "{step}: {stop:?}"
-        );
-        assert!(
-            step.get() < 4096,
-            "the clause completes within 4096 dispatches"
-        );
-        step = step.saturating_add(1);
-    }
-    assert!(step.get() > 1, "the clause dispatches at least once");
+    // Under a handle cancelled before the call, both routes return the
+    // caller's cancellation and no evaluation; the same clause then completes
+    // uncancelled.
+    let cancelled = route::cancelled(CancelCause::Requested);
+    let source_stop = evaluate_source_clause("sqrtPre", &cancelled)
+        .expect_err("a cancelled handle stops the source route");
+    assert!(
+        matches!(source_stop, CallFailure::Cancelled(CancelCause::Requested)),
+        "{source_stop:?}"
+    );
+    assert!(
+        matches!(
+            evaluate_bytes(&cancelled),
+            Err(fsl_eval::value::BareSourceOperationEvaluationFailure::Call(
+                CallFailure::Cancelled(CancelCause::Requested)
+            ))
+        ),
+        "the bytes route returns the caller's cancellation"
+    );
+    assert_eq!(routed(&evaluate_source()), routed(&source));
 }
 
 /// FR-531-AC-64: a checked source-object field read remains executable after

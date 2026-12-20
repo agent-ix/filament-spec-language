@@ -359,6 +359,8 @@ pub(crate) fn argument_applications_complete_alike_stepped_and_stop_located_when
         format!("{done:?}"),
         "steps change nothing"
     );
+    // The `Debug` above names only the kind of a completed value.
+    assert_eq!(completed_int(&stepped), completed_int(&done));
 
     let cancelled = route::cancelled(CancelCause::Deadline);
     let stopped = run_expression(&package, &expression, &cancelled, false)
@@ -710,6 +712,10 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         format!("{expected:?}"),
         "no_std/reference kernel-loss results differ"
     );
+    assert_eq!(
+        crate::support::family_text(&actual.outcome),
+        crate::support::family_text(&expected.outcome)
+    );
     Ok(actual)
 }
 
@@ -775,6 +781,10 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         })
         .expect("the prepared entry runs");
     assert_eq!(format!("{called:?}"), format!("{reference:?}"));
+    assert_eq!(
+        crate::support::family_text(&called.outcome),
+        crate::support::family_text(&reference.outcome)
+    );
     assert_eq!(called.losses, reference.losses);
 
     let limits = ExecuteLimits {
@@ -801,6 +811,10 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
     .map(|executed| executed.evaluation)
     .expect("the interpreter executes");
     assert_eq!(format!("{executed:?}"), format!("{reference:?}"));
+    assert_eq!(
+        crate::support::family_text(&executed.outcome),
+        crate::support::family_text(&reference.outcome)
+    );
     let refused = fsl_eval::execution::execute(
         &package,
         &request(ExecutionBackendChoice::Jit),

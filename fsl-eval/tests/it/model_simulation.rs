@@ -2931,9 +2931,23 @@ fn states_that_differ_only_in_extents_have_different_keys() {
                 && !objects["c2"].fields.contains_key(&field("next"))
         })
         .expect("c1 is recreated with the initial fields");
+    let objects_of = |state: &ModelState| {
+        state.populations[&counters()]
+            .iter()
+            .map(|(key, object)| {
+                let fields: Vec<_> = object
+                    .fields
+                    .iter()
+                    .map(|(name, value)| format!("{name:?}={}", crate::kernel::value_text(value)))
+                    .collect();
+                format!("{key}: {}", fields.join(", "))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(recreated.state().populations.len(), 1);
     assert_eq!(
-        format!("{:?}", recreated.state().populations),
-        format!("{:?}", origin.state().populations),
+        objects_of(recreated.state()),
+        objects_of(origin.state()),
         "the same objects"
     );
     assert_ne!(
