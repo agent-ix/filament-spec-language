@@ -4341,7 +4341,7 @@ mod tests {
 
     use super::super::fair_summary::at_least_as_fair_for_test as at_least_as_fair;
     use super::cas_fixture::{
-        cas_refines_counter, failing_compensation, key, World, SPEC, UNLIMITED,
+        cas_refines_counter, failing_compensation, key, World, SPEC,
     };
     use super::*;
     use crate::model_check::refinement_protocol::step::ClosureSearch;
@@ -4353,7 +4353,7 @@ mod tests {
             // A test request borrows the source refinement for the world's lifetime.
             refinement: Box::leak(Box::new(world.refinement())),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),

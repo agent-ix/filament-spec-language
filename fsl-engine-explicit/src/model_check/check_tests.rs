@@ -24,7 +24,6 @@ mod worker_determinism_tests {
             &documents,
             initial,
             &["a", "b", "c", "d"],
-            counter::UNLIMITED,
         );
 
         let refusal = with_ctx(|ctx| check_model(
@@ -75,7 +74,7 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
         with_ctx(|ctx| {
         let retained = fsl_foundation::budget::Budget::from_settings(
             &RetainedLimit(allowance), ctx.bounds().cancel(),
@@ -98,8 +97,8 @@ mod worker_determinism_tests {
             &retained,
             #[cfg(feature = "engine-probe")]
             None,
-            ctx,
             None,
+            ctx,
         )
         .map(|run| run.outcome);
         let paid = retained
@@ -163,7 +162,6 @@ mod worker_determinism_tests {
                     &documents,
                     initial.clone(),
                     &["a"],
-                    counter::UNLIMITED,
                 )
                 .simulation,
                 ctx,
@@ -224,7 +222,7 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
         let fingerprint = FingerprintOptions {
             bits: super::super::FingerprintBits::Bits64,
             seed: super::super::FingerprintSeed::from_hex(&"cd".repeat(32))
@@ -365,7 +363,6 @@ mod worker_determinism_tests {
             &documents,
             initial,
             &["a", "b", "c", "d"],
-            counter::UNLIMITED,
         );
         subject.simulation.limits.expansion.max_candidates = max_candidates;
         let worker_hook = hook(workers > 1, cancel_after_merged);
@@ -531,9 +528,7 @@ mod worker_determinism_tests {
             assert_eq!(
                 stats,
                 RunStats {
-                    #[cfg(feature = "test-support")]
                     generated_model_initial_states: 1,
-                    #[cfg(feature = "test-support")]
                     constructed_protocol_initial_states: 0,
                     product_states: 245,
                     product_edges: 1_920,
@@ -577,9 +572,7 @@ mod worker_determinism_tests {
         assert_eq!(
             sequential_stop.2,
             RunStats {
-                #[cfg(feature = "test-support")]
                 generated_model_initial_states: 1,
-                #[cfg(feature = "test-support")]
                 constructed_protocol_initial_states: 0,
                 product_states: 239,
                 product_edges: 1_024,

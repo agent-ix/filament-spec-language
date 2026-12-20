@@ -122,7 +122,7 @@ pub(crate) fn open_protocol_systems<'a>(
     over: ModelInstance,
     capacities: &[CapacityBinding],
 ) -> Result<RefinementSystems<'a>, ProtocolSystemsRefusal> {
-    open_protocol_systems_with_initial_limit(
+    fsl_eval::simulation::test_route::with_ctx(|ctx| open_protocol_systems_with_initial_limit(
         refinement,
         concrete,
         abstract_package,
@@ -130,7 +130,8 @@ pub(crate) fn open_protocol_systems<'a>(
         over,
         capacities,
         None,
-    )
+        ctx,
+    ))
 }
 
 /// Open a protocol refinement with the optional explicit-state budget for
@@ -152,6 +153,7 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
     over: ModelInstance,
     capacities: &[CapacityBinding],
     max_states: Option<usize>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementSystems<'a>, ProtocolSystemsRefusal> {
     let mapped = matches!(abstract_initial, AbstractInitial::Mapped);
     let mut systems = open_systems_inner(
@@ -161,6 +163,7 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
         abstract_initial,
         true,
         max_states.map(|count| (count, None)),
+        ctx,
     )?;
     let AbstractSide::Protocol { clause, .. } = abstract_side(refinement) else {
         return Err(SubjectRefusal::ProtocolAbstractSide.into());
@@ -212,25 +215,29 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
         capacities: capacities.to_vec(),
         memory,
     };
-    let model = ModelSystem::over_model(systems.abstract_request.clone(), &systems.abstract_model)
+    let model = ModelSystem::over_model(
+        systems.abstract_request.clone(),
+        &systems.abstract_model,
+        ctx,
+    )
         .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?;
     let model = if mapped {
         let initial = systems
             .abstract_system
-            .initial_states()
+            .initial_states(ctx)
             .map_err(SubjectRefusal::Stopped)?
             .iter()
             .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
             .collect::<Result<Vec<_>, ExpansionStop>>()
             .map_err(SubjectRefusal::Stopped)?;
         model
-            .with_initial_states(initial)
+            .with_initial_states(initial, ctx)
             .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?
     } else {
         model
     };
-    let protocol_system =
-        AbstractProtocolSystem::new(model, &subject).map_err(ProtocolSystemsRefusal::Protocol)?;
+    let protocol_system = AbstractProtocolSystem::new(model, &subject, ctx)
+        .map_err(ProtocolSystemsRefusal::Protocol)?;
     systems.abstract_protocol = Some(protocol_system);
     Ok(systems)
 }

@@ -1020,10 +1020,31 @@ mod tests {
     #[trace("FR-650-AC-1", "FSpec-FR-181-AC-26")]
     fn canonical_json_storage_failure_is_not_an_input_defect() {
         let path = Path::new();
-        assert!(canonical_json_result("[]", JsonObject::from_json_text("[]"), &path).is_ok());
+        let bounds = crate::route::test_bounds();
+        let exec = crate::route::route_exec(&bounds);
+        let types = TypeEnvironment::bounded(
+            Vec::new(),
+            Vec::new(),
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            exec.storage().budget(),
+        )
+        .unwrap();
+        let forms = Forms::new(&types, &[], &exec);
+        assert!(forms
+            .canonical_json_result(
+                "[]",
+                JsonObject::from_json_text("[]", &bounds, exec.storage().budget()),
+                &path,
+            )
+            .is_ok());
         for text in ["{", "{\"a\": 1}"] {
             let Err(ReadStop::Defect(error)) =
-                canonical_json_result(text, JsonObject::from_json_text(text), &path)
+                forms.canonical_json_result(
+                    text,
+                    JsonObject::from_json_text(text, &bounds, exec.storage().budget()),
+                    &path,
+                )
             else {
                 panic!("malformed or noncanonical text must be an input defect");
             };
@@ -1032,9 +1053,11 @@ mod tests {
             assert_eq!(error.path, "");
         }
         assert!(matches!(
-            canonical_json_result(
+            forms.canonical_json_result(
                 "[]",
-                Err(filament_exact::JsonObjectError::Allocation),
+                Err(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::Allocation { requested_bytes: 1 },
+                )),
                 &path
             ),
             Err(ReadStop::Fault("canonical-json-storage"))

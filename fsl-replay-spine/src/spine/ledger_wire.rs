@@ -357,7 +357,14 @@ mod tests {
                 })
                 .collect(),
         );
-        write_ledger(&ProgressLedger::from_entries([(binding, entry)])).expect("writes")
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
+        write_ledger(&ProgressLedger::from_entries([(binding, entry)]), &bounds, &storage)
+            .expect("within bounds")
+            .expect("writes")
     }
 
     /// FR-502 "membership use the identity only": a ledger file holding one
@@ -368,9 +375,17 @@ mod tests {
     fn a_repeated_identity_at_two_stamps_is_refused_when_read() {
         let bytes =
             |covered: &[(&str, u64)]| serde_json::to_vec(&ledger_covering(covered)).expect("bytes");
-        read_ledger(&bytes(&[("a", 0), ("b", 1)])).expect("distinct identities are read");
-        let refused =
-            read_ledger(&bytes(&[("a", 0), ("a", 1)])).expect_err("one identity at two stamps");
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
+        read_ledger(&bytes(&[("a", 0), ("b", 1)]), &bounds, &storage)
+            .expect("within bounds")
+            .expect("distinct identities are read");
+        let refused = read_ledger(&bytes(&[("a", 0), ("a", 1)]), &bounds, &storage)
+            .expect("within bounds")
+            .expect_err("one identity at two stamps");
         assert_eq!(refused.at, "ledger.entries[0].covered");
         assert!(
             refused.reason.contains("each identity held once"),

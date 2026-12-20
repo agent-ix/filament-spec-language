@@ -366,6 +366,11 @@ mod tests {
         let source = SourceIdentity::new("a", "u");
         let limits = SpineLimits::default();
         let cancel = Cancel::new();
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
         let parsed = spine::parse(
             &ParseRequest {
                 source: &source,
@@ -381,7 +386,8 @@ mod tests {
             &parsed,
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
-            &cancel,
+            &bounds,
+            &storage,
         )
         .expect("selects")
         .into_value();
@@ -392,7 +398,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )
         .expect("checks")

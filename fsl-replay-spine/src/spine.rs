@@ -664,24 +664,27 @@ mod tests {
     #[test]
     fn declared_type_storage_requests_reach_compile_diagnostics() {
         use filament_checked::model::state_graph::PredicateRole;
-        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
+        use filament_exact::{Needed, PhysicalStop};
         use fsl_semantics::check::{
             CheckingStage, SlotKind, StateGraphCause, StateModelRefusal, TemporalCause,
         };
-        for (amount, unit, name) in [
-            (13, StorageUnit::Bytes, "bytes"),
-            (31, StorageUnit::AdditionalElements, "additional-elements"),
+        for (amount, _unit) in [
+            (13, "bytes"),
+            (31, "additional-elements"),
         ] {
-            let request = StorageRequest::new(amount, unit);
             for (capacity, field, tag) in [
                 (false, "requested", "allocation-failed"),
                 (true, "upstream", "reservation-size-overflow"),
             ] {
                 let cause = || {
                     if capacity {
-                        CheckCause::TypeCheckCapacity(request)
+                        CheckCause::TypeCheckStorage(PhysicalStop::Capacity {
+                            requested: Needed::from_size(amount),
+                        })
                     } else {
-                        CheckCause::TypeCheckAllocation(request)
+                        CheckCause::TypeCheckStorage(PhysicalStop::Allocation {
+                            requested_bytes: amount as usize,
+                        })
                     }
                 };
                 let span = Span { start: 2, end: 5 };
@@ -745,7 +748,14 @@ mod tests {
                     assert_eq!(refusal.stage(), SpineStage::Check);
                     assert_eq!(
                         refusal.fields(),
-                        Some(BTreeMap::from([(field, format!("{name}:{amount}"))]))
+                        Some(BTreeMap::from([(
+                            field,
+                            if capacity {
+                                format!("Exact({amount})")
+                            } else {
+                                format!("bytes:{amount}")
+                            },
+                        )]))
                     );
                     let CompileRefusal::Check { refusals } = refusal else {
                         unreachable!()
@@ -763,7 +773,7 @@ mod tests {
     #[trace("TC-1339", "FR-534-AC-3")]
     #[test]
     fn temporal_multiple_projects_only_its_first_reported_cause() {
-        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
+        use filament_exact::{Needed, PhysicalStop};
         use fsl_semantics::check::TemporalCause;
         let span = Span { start: 1, end: 4 };
         let cause = CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
@@ -776,10 +786,9 @@ mod tests {
                 },
                 TemporalCause::TimedPredicate {
                     span,
-                    cause: Box::new(CheckCause::TypeCheckAllocation(StorageRequest::new(
-                        9,
-                        StorageUnit::Bytes,
-                    ))),
+                    cause: Box::new(CheckCause::TypeCheckStorage(PhysicalStop::Allocation {
+                        requested_bytes: 9,
+                    })),
                 },
             ],
         }));
@@ -808,10 +817,9 @@ mod tests {
                     },
                     SemanticCheckRefusal {
                         location: Location::root(Origin::Expression),
-                        cause: Box::new(CheckCause::TypeCheckCapacity(StorageRequest::new(
-                            23,
-                            StorageUnit::AdditionalElements,
-                        ))),
+                        cause: Box::new(CheckCause::TypeCheckStorage(PhysicalStop::Capacity {
+                            requested: Needed::Exact(23),
+                        })),
                     },
                 ],
                 None,
@@ -1381,7 +1389,7 @@ pub mod timed_fixture;
 #[cfg(feature = "test-support")]
 pub fn fixture_emission(
     package: &fsl_package_base::CheckedPackage,
-) -> Result<fsl_package_base::Emission, fsl_package_base::EmitRefusal> {
+) -> Result<std::sync::Arc<fsl_package_base::Emission>, fsl_package_base::EmitRefusal> {
     fsl_package::emit(
         package,
         &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),

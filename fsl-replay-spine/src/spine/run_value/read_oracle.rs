@@ -58,21 +58,29 @@ impl Forms<'_> {
             }
             ValueType::String => {
                 native(object, "string", &["text"], path)?;
-                Ok(Value::String(
-                    string_member(object, "text", path)?.to_owned(),
-                ))
+                Value::string(
+                    string_member(object, "text", path)?,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                )
+                .map_err(|stop| self.read_stop(stop, path))
             }
             ValueType::Bytes => {
                 native(object, "bytes", &["text"], path)?;
                 let text = string_member(object, "text", path)?;
                 let bytes = read_bytes(text)
                     .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", path))?;
-                self.leaf(Value::Bytes(bytes), value_type, path)
+                Value::bytes(&bytes, self.exec.bounds(), self.exec.storage().budget())
+                    .map_err(|stop| self.read_stop(stop, path))
             }
             ValueType::JsonObject => {
                 native(object, "json_object", &["text"], path)?;
                 let text = string_member(object, "text", path)?;
-                let json = JsonObject::from_json_text(text)
+                let json = JsonObject::from_json_text(
+                    text,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                )
                     .map(Value::JsonObject)
                     .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))?;
                 self.leaf(json, value_type, path)
@@ -80,9 +88,15 @@ impl Forms<'_> {
             ValueType::Text(declared) => {
                 native(object, "text", &["text"], path)?;
                 let text = string_member(object, "text", path)?;
+                let payload = TextPayload::construct(
+                    text,
+                    None,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                )
+                .map_err(|stop| self.read_stop(stop, path))?;
                 match filament_exact::admit_text(
-                    &TextPayload::from_utf8(text.as_bytes())
-                        .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))?,
+                    &payload,
                     declared,
                     self.exec.bounds(),
                     self.exec.storage().budget(),
@@ -109,7 +123,7 @@ impl Forms<'_> {
                     object,
                     "nanoseconds",
                     path,
-                )?)
+                )?, self.exec.bounds(), self.exec.storage().budget())
                 .map(Value::Timestamp)
                 .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
             }
@@ -134,11 +148,33 @@ impl Forms<'_> {
         if object.contains_key("absent") {
             let absent = tagged(object, "absent", path)?;
             expect_empty_object(absent, path, "absent")?;
-            return Ok(OptionValue::none(payload.clone()));
+            let payload = payload
+                .checked_copy(self.exec.bounds(), self.exec.storage().budget())
+                .map_err(|stop| self.read_stop(stop, path))?;
+            return match OptionValue::construct_admitted(
+                payload,
+                None,
+                self.exec.bounds(),
+                self.exec.storage().budget(),
+            ) {
+                filament_exact::Outcome::Completed(value) => Ok(value),
+                filament_exact::Outcome::Stopped(stop) => Err(self.read_stop(stop, path)),
+            };
         }
         let present = tagged(object, "present", path)?;
         let value = self.oracle_read_member(present, payload, path, "present")?;
-        Ok(OptionValue::from_admitted(payload.clone(), Some(value)))
+        let payload = payload
+            .checked_copy(self.exec.bounds(), self.exec.storage().budget())
+            .map_err(|stop| self.read_stop(stop, path))?;
+        match OptionValue::construct_admitted(
+            payload,
+            Some(value),
+            self.exec.bounds(),
+            self.exec.storage().budget(),
+        ) {
+            filament_exact::Outcome::Completed(value) => Ok(value),
+            filament_exact::Outcome::Stopped(stop) => Err(self.read_stop(stop, path)),
+        }
     }
 
     fn oracle_read_member(
@@ -191,7 +227,13 @@ impl Forms<'_> {
         path.pop();
         let kind = collection.kind();
         if kind.is_unique() {
-            if let Some(later) = first_duplicate(&elements) {
+            if let Some(later) = first_duplicate(
+                &elements,
+                self.exec.bounds(),
+                self.exec.storage().budget(),
+            )
+            .map_err(|stop| self.read_stop(stop, path))?
+            {
                 path.push(tag);
                 path.push(&later.to_string());
                 let found = defect(Code::InvalidRuntimeInput, "duplicate-member", path);
@@ -277,7 +319,9 @@ impl Forms<'_> {
                 path.pop();
             }
             filament_exact::from_admitted_map(
-                map_type.clone(),
+                map_type
+                    .checked_copy(self.exec.bounds(), self.exec.storage().budget())
+                    .map_err(|stop| self.read_stop(stop, path))?,
                 entries,
                 self.exec.bounds(),
                 self.exec.storage().budget(),
@@ -315,7 +359,8 @@ impl Forms<'_> {
         let tag = tag_of(object).ok_or_else(|| wrong_kind(path))?;
         let declaration = self
             .types
-            .composite(declared.clone())
+            .composite(declared, self.exec.bounds(), self.exec.storage().budget())
+            .map_err(|stop| self.read_stop(stop, path))?
             .ok_or(ReadStop::Fault("composite-declaration"))?;
         let wanted = match declaration.shape() {
             CompositeShape::Record(_) => "record",
@@ -346,7 +391,8 @@ impl Forms<'_> {
         let own = self.named_declaration(payload, declared, path, "record")?;
         let Some(CompositeShape::Record(fields)) = self
             .types
-            .composite(own.clone())
+            .composite(&own, self.exec.bounds(), self.exec.storage().budget())
+            .map_err(|stop| self.read_stop(stop, path))?
             .map(filament_semantic_value::declaration::CompositeDeclaration::shape)
         else {
             return Err(wrong_kind_at2(path, "record", "type"));
@@ -403,7 +449,12 @@ impl Forms<'_> {
                 slots.push((field.name(), slot));
             }
             self.types
-                .record(own.clone(), slots)
+                .record(
+                    own.clone(),
+                    slots,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                )
                 .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
         })();
         path.pop();
@@ -440,7 +491,8 @@ impl Forms<'_> {
         let own = self.named_declaration(payload, declared, path, "tuple")?;
         let Some(CompositeShape::Tuple(positions)) = self
             .types
-            .composite(own.clone())
+            .composite(&own, self.exec.bounds(), self.exec.storage().budget())
+            .map_err(|stop| self.read_stop(stop, path))?
             .map(filament_semantic_value::declaration::CompositeDeclaration::shape)
         else {
             return Err(wrong_kind_at2(path, "tuple", "type"));
@@ -470,7 +522,12 @@ impl Forms<'_> {
                 values.push(self.oracle_read_member(item, position, path, &index.to_string())?);
             }
             self.types
-                .tuple(own.clone(), values)
+                .tuple(
+                    own.clone(),
+                    values,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                )
                 .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
         })();
         path.pop();
@@ -488,7 +545,13 @@ impl Forms<'_> {
         let case = string_member_of(payload, "case", path, "variant")?;
         let (_, member) = self
             .types
-            .union_member_named(own.clone(), case)
+            .union_member_named(
+                &own,
+                case,
+                self.exec.bounds(),
+                self.exec.storage().budget(),
+            )
+            .map_err(|stop| self.read_stop(stop, path))?
             .ok_or_else(|| invalid_at2(path, "variant", "case"))?;
         let positions = member.positions();
         let Some(binding) = member.member() else {
@@ -534,7 +597,13 @@ impl Forms<'_> {
                 values.push(self.oracle_read_member(item, position, path, &index.to_string())?);
             }
             self.types
-                .union(own.clone(), variant.clone(), values)
+                .union(
+                    own.clone(),
+                    variant.clone(),
+                    values,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                )
                 .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
         })();
         path.pop();

@@ -15,7 +15,16 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 fn types() -> TypeEnvironment {
-    TypeEnvironment::new(Vec::new(), Vec::new()).expect("the empty environment is valid")
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    TypeEnvironment::bounded(
+        Vec::new(),
+        Vec::new(),
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds,
+        exec.storage().budget(),
+    )
+    .expect("the empty environment is valid")
 }
 
 fn read_integer(exec: &Exec, digits: &str) -> Result<Value, ReadStop> {

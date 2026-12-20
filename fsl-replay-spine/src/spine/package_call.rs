@@ -493,14 +493,21 @@ mod tests {
     #[ix_trace_rs::trace("FR-945-AC-1")]
     fn admitted_config_version_package_returns_typed_call_refusals() {
         let source = crate::reference_fixture::unit_text();
-        let models = fsl_model_intake::package_input([
-            crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
-        ])
-        .expect("the ConfigVersion model is valid");
         let identity = SourceIdentity::new("fsl-bench", "config_version");
         let path = "config_version";
         let limits = super::super::SpineLimits::default();
         let cancel = Cancel::new();
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
+        let models = fsl_model_intake::package_input(
+            [crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()],
+            &bounds,
+            &storage,
+        )
+        .expect("the ConfigVersion model is valid");
         let parsed = crate::spine::parse(
             &crate::spine::ParseRequest {
                 source: &identity,
@@ -512,7 +519,7 @@ mod tests {
         )
         .expect("ConfigVersion source parses")
         .into_value();
-        let selected = crate::spine::select(&parsed, &models, limits.model, &cancel)
+        let selected = crate::spine::select(&parsed, &models, limits.model, &bounds, &storage)
             .expect("ConfigVersion model selection succeeds")
             .into_value();
         let checked = crate::spine::check::<fsl_package::UseEmissionBudget>(
@@ -522,7 +529,8 @@ mod tests {
                 &selected,
                 &crate::spine::DependencyInput::default(),
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )
         .expect("ConfigVersion source checks")

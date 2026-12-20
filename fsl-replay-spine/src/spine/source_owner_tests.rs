@@ -33,6 +33,11 @@ fn compile<W: super::SourceWriter>() -> Result<CheckedUnit, FrontEndFailure> {
 fn compile_named<W: super::SourceWriter>(name: &str) -> Result<CheckedUnit, FrontEndFailure> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
     let parsed = parse(
         &ParseRequest {
             source: &SourceIdentity::new("test", name),
@@ -46,7 +51,7 @@ function f using v(): Boolean pure { true }
         &cancel,
     )?
     .into_value();
-    let models = select(&parsed, &Default::default(), limits.model, &cancel)?.into_value();
+    let models = select(&parsed, &Default::default(), limits.model, &bounds, &storage)?.into_value();
     check::<W>(
         &parsed,
         UnitCheckOptions::new(
@@ -54,7 +59,8 @@ function f using v(): Boolean pure { true }
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .map(|stage| stage.into_value())
@@ -160,7 +166,12 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool> SourceWrite
                 super::package::<UseEmissionBudget>(&other, SpineLimits::default().package, cancel)
                     .expect("second real emission")
                     .into_value();
-            let alternate = replacement.emission().clone();
+            let alternate = replacement.shared_emission().clone();
+            let alternate = Arc::try_unwrap({
+                drop(replacement);
+                alternate
+            })
+            .expect("the replacement emission is still uniquely owned");
             assert_ne!(alternate.package().name(), package.checked().package_name());
             assert!(output
                 .set((
@@ -197,7 +208,7 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool> SourceWrite
         package: &CheckedPackage,
         limits: EmitLimits,
         admitted: Option<&AdmittedPackages>,
-    ) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
+    ) -> Result<BTreeMap<LibraryName, std::sync::Arc<Emission>>, ImportViewRefusal> {
         UseEmissionBudget::dependencies(package, limits, admitted)
     }
 }

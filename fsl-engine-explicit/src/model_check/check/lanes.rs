@@ -875,16 +875,16 @@ mod tests {
             .handle;
         assert_ne!(one.index(), other.index());
         assert_eq!(one.index(), again.index());
-        let ab = [lane(1, b"a", b"", None), lane(2, b"b", b"", None)];
-        let ba = [lane(2, b"b", b"", None), lane(1, b"a", b"", None)];
+        let ab = || vec![lane(1, b"a", b"", None), lane(2, b"b", b"", None)];
+        let ba = || vec![lane(2, b"b", b"", None), lane(1, b"a", b"", None)];
         assert_eq!(
             store
-                .intern(ab.to_vec(), u64::MAX)
+                .intern(ab(), u64::MAX)
                 .expect("ab")
                 .handle
                 .index(),
             store
-                .intern(ba.to_vec(), u64::MAX)
+                .intern(ba(), u64::MAX)
                 .expect("ba")
                 .handle
                 .index()

@@ -6,6 +6,8 @@
 //! pre(self.value) + 1 }`, and the snapshots, requests and letters the
 //! model-check tests build from it.
 
+use std::sync::Arc;
+
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 
@@ -227,7 +229,9 @@ const SOURCE: UnitSource<'static> = UnitSource {
 };
 
 fn declarations_from_text(document: &[u8], text: String) -> PackageDeclarations {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        fsl_model_intake::package_input([document], ctx.bounds(), ctx.builder()).unwrap()
+    });
     shared_world::declarations(
         &text,
         &SOURCE,
@@ -385,7 +389,7 @@ pub(crate) fn package_with_activated_clause(
     name: &str,
     activation: &str,
     formula: &str,
-) -> (CheckedPackage, CheckedTemporalClause) {
+) -> (Arc<CheckedPackage>, ClauseView) {
     let body = body.to_owned() + &clause_text_on(name, activation, formula);
     let graph = declarations(document, &body)
         .check(
@@ -394,8 +398,8 @@ pub(crate) fn package_with_activated_clause(
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
-    let clause = graph.checked().temporal_clauses()[0].clause().clone();
-    (CheckedPackage::link(graph), clause)
+    let package = Arc::new(CheckedPackage::link(graph));
+    (Arc::clone(&package), ClauseView(package))
 }
 
 /// The checked package of `body` over `document` with the clauses `declared`
@@ -405,7 +409,7 @@ pub(crate) fn package_with_clauses(
     document: &[u8],
     body: &str,
     declared: &[(&str, &str, &str)],
-) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
+) -> (Arc<CheckedPackage>, ClauseView) {
     package_with_clauses_mode(document, body, declared, CheckMode::Linked)
 }
 
@@ -415,7 +419,7 @@ pub(crate) fn package_with_clauses_mode(
     body: &str,
     declared: &[(&str, &str, &str)],
     mode: CheckMode,
-) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
+) -> (Arc<CheckedPackage>, ClauseView) {
     let body = declared
         .iter()
         .fold(body.to_owned(), |text, (name, fairness, formula)| {
@@ -428,14 +432,56 @@ pub(crate) fn package_with_clauses_mode(
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
-    let clauses = graph
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .map(|node| node.clause().clone())
-        .collect::<Vec<_>>();
+    let package = Arc::new(CheckedPackage::link(graph));
+    let clauses = ClauseView(Arc::clone(&package));
     assert_eq!(clauses.len(), declared.len(), "{body}");
-    (CheckedPackage::link(graph), clauses)
+    (package, clauses)
+}
+
+/// Clause references backed by the owning checked package.
+pub(crate) struct ClauseView(Arc<CheckedPackage>);
+
+impl ClauseView {
+    pub(crate) fn len(&self) -> usize {
+        self.0.checked().temporal_clauses().len()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &CheckedTemporalClause> {
+        self.0
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .map(|node| node.clause())
+    }
+}
+
+impl std::ops::Index<usize> for ClauseView {
+    type Output = CheckedTemporalClause;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        self.0.checked().temporal_clauses()[index].clause()
+    }
+}
+
+pub(crate) struct ClauseIter<'a>(
+    std::slice::Iter<'a, filament_checked::model::temporal::CheckedTemporalClauseNode>,
+);
+
+impl<'a> Iterator for ClauseIter<'a> {
+    type Item = &'a CheckedTemporalClause;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|node| node.clause())
+    }
+}
+
+impl<'a> IntoIterator for &'a ClauseView {
+    type Item = &'a CheckedTemporalClause;
+    type IntoIter = ClauseIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        ClauseIter(self.0.checked().temporal_clauses().iter())
+    }
 }
 
 /// The `counters` snapshots of a subject's documents.
@@ -534,15 +580,27 @@ pub(crate) fn reference(
     documents: &ModelDocuments,
     object: &str,
 ) -> ObjectReference {
-    let (effective, universe) = declared_type_universe_for(
-        package.checked().model_selections(),
-        &documents.packages,
-        ModelNormalizationLimits::default(),
-        &key("Counter"),
-    )
-    .expect("the universe derives")
-    .expect("Counter is declared");
-    ObjectReference::new(universe, effective, ObjectId::new(object).expect("an id"))
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let (effective, universe) = declared_type_universe_for(
+            package.checked().model_selections(),
+            &documents.packages,
+            ModelNormalizationLimits::default(),
+            &key("Counter"),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the universe derives")
+        .expect("Counter is declared");
+        ObjectReference::construct(
+            universe,
+            effective,
+            ObjectId::construct(object.to_owned(), ctx.bounds(), ctx.builder())
+                .expect("an id"),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the reference fits")
+    })
 }
 
 /// The `value` of the counter `object` at `state`.
@@ -550,8 +608,16 @@ pub(crate) fn value(state: &ModelSimState, object: &str) -> i64 {
     match state.state().populations[&key("counters")][object]
         .fields
         .get(&key("Counter/value"))
+        .map(|stored| &**stored)
     {
-        Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
+        Some(Value::Integer(value)) => fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            value
+                .to_decimal_text(ctx.bounds(), ctx.builder())
+                .expect("the small value fits")
+                .as_str()
+                .parse()
+                .expect("a small value")
+        }),
         other => panic!("{object}.value is not an integer: {other:?}"),
     }
 }
@@ -569,6 +635,7 @@ impl ModelLetters for Letters {
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &EvalContext<'_>,
     ) -> crate::letters::Reads {
         crate::letters::unread()
     }

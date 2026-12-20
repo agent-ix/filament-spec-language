@@ -35,11 +35,43 @@ use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Strength, 
 use fsl_eval::simulation::model::ModelKeyExpansionError;
 use fsl_eval::simulation::Permutation;
 use fsl_foundation::exec::Exec;
+#[cfg(test)]
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+#[cfg(test)]
+use fsl_foundation::exec::StorageOwner;
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::fair_walk::LoopEdge;
 use super::graph::ProductStateId;
+
+#[cfg(test)]
+fn test_bounds() -> Bounds {
+    Bounds::new(
+        ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 12,
+            scale_expansion: 1 << 12,
+            text_input_bytes: 1 << 20,
+            text_scalars: 1 << 20,
+            normalized_scalars: 1 << 20,
+            unit_edges: 1 << 10,
+            value_occurrences: 1 << 20,
+        },
+        Cancel::new(),
+    )
+}
+
+#[cfg(test)]
+fn test_exec(bounds: &Bounds) -> Exec<'_> {
+    Exec::route_root(
+        bounds,
+        StorageOwner::new(
+            StorageBudget::new(StorageClass::Retained, 1 << 30),
+            "analysis.retained_bytes",
+        ),
+    )
+}
 
 /// One edge of the annotated quotient (AQ-1): its transition identity
 /// (`None` for the terminal stutter edge), canonical target and `π`.
@@ -1264,8 +1296,8 @@ mod tests {
             limit.clone(),
         )));
         let rename = |_: &String, _: &Permutation| Err(refusal.clone());
-        let bounds = exec::unlimited();
-        let route = exec::route(&bounds);
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
         let max_visits: u64 = 10;
         let mut analyzer = Analyzer::new(&quotient, &constraints, &rename, &route, max_visits)
             .expect("the empty quotient is well formed");
@@ -1315,8 +1347,8 @@ mod tests {
             .collect();
         quotient.acceptance = vec![waiting.clone()];
         let constraints = [weak_each(ids(&["upd(a)", "upd(b)", "upd(c)"]))];
-        let bounds = exec::unlimited();
-        let route = exec::route(&bounds);
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
         let max_visits: u64 = 1 << 30;
         let mut analyzer = filter(&quotient, &constraints, &route, max_visits);
         let analyses = analyzer.analyze(&waiting).expect("the analysis completes");
@@ -1419,8 +1451,8 @@ mod tests {
             .collect();
         assert_eq!(labels, ids(&["upd(a)", "upd(b)", "upd(c)"]));
         let constraints = [weak_each(labels)];
-        let bounds = exec::unlimited();
-        let route = exec::route(&bounds);
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
         let max_visits: u64 = 1 << 30;
         let mut analyzer = filter(&quotient, &constraints, &route, max_visits);
         let analyses = analyzer.analyze(&all).expect("the analysis completes");
@@ -1448,8 +1480,8 @@ mod tests {
             quotient.edges[last.index()][*position].target,
             spanning.group.entry
         );
-        let bounds = exec::unlimited();
-        let route = exec::route(&bounds);
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
         let max_visits: u64 = 1 << 30;
         let mut again = filter(&quotient, &constraints, &route, max_visits);
         let repeated = again.analyze(&all).expect("the analysis completes");
@@ -1504,8 +1536,8 @@ mod tests {
                 identities: fires.clone(),
             },
         ];
-        let bounds = exec::unlimited();
-        let route = exec::route(&bounds);
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
         let max_visits: u64 = 1 << 30;
         let mut analyzer = filter(&quotient, &constraints, &route, max_visits);
         let analyses = analyzer.analyze(&all).expect("the analysis completes");
@@ -1539,8 +1571,8 @@ mod tests {
         assert!(!removed.is_empty());
         assert_eq!(removed, enabling);
         assert!(Analysis::first_fair_in(&analyses).is_none());
-        let bounds = exec::unlimited();
-        let route = exec::route(&bounds);
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
         let max_visits: u64 = 1 << 30;
         let mut again = filter(&quotient, &constraints, &route, max_visits);
         let repeated = again.analyze(&all).expect("the analysis completes");
@@ -1552,8 +1584,8 @@ mod tests {
         // Without the strong constraint the loop that only flips is fair:
         // each `fire` is disabled somewhere in it.
         let weak = [weak_each(ids(&["flip(a)", "flip(b)"])), weak_each(fires)];
-        let bounds = exec::unlimited();
-        let route = exec::route(&bounds);
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
         let max_visits: u64 = 1 << 30;
         let mut analyzer = filter(&quotient, &weak, &route, max_visits);
         let analyses = analyzer.analyze(&all).expect("the analysis completes");
@@ -1565,8 +1597,8 @@ mod tests {
     #[test]
     fn identity_byte_refusal_survives_quotient_renaming() {
         let (_, quotient) = configs();
-        let bounds = exec::unlimited();
-        let route = exec::route(&bounds);
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
         let max_visits: u64 = 1 << 30;
         let rename = |_: &String, _: &Permutation| {
             Err(ModelKeyExpansionError::Key(ModelKeyError::Encoding(
@@ -1597,8 +1629,8 @@ mod tests {
         let all: BTreeSet<ProductStateId> = (0..states.len()).map(ProductStateId).collect();
         quotient.acceptance = vec![all.clone()];
         let constraints = [weak_each(ids(&["upd(a)", "upd(b)", "upd(c)"]))];
-        let bounds = exec::unlimited();
-        let route = exec::route(&bounds);
+        let bounds = test_bounds();
+        let route = test_exec(&bounds);
         let max_visits: u64 = 10;
         let mut analyzer = filter(&quotient, &constraints, &route, max_visits);
         assert!(matches!(

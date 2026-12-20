@@ -11,6 +11,8 @@
 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
+use std::ops::Index;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
@@ -131,7 +133,7 @@ pub(crate) fn clause(over: &str, fairness: &str, formula: &str) -> String {
 }
 
 /// The checked package of `text` over `domain`, and its declared clauses.
-pub(crate) fn checked(domain: &Domain, text: &str) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
+pub(crate) fn checked(domain: &Domain, text: &str) -> Arc<CheckedPackage> {
     checked_with_mode(domain, text, CheckMode::Linked)
 }
 
@@ -140,8 +142,15 @@ pub(crate) fn checked_with_mode(
     domain: &Domain,
     text: &str,
     mode: CheckMode,
-) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
-    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+) -> Arc<CheckedPackage> {
+    let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        fsl_model_intake::package_input(
+            [domain.document.as_slice()],
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap()
+    });
     let declarations = shared_world::declarations(
         text,
         &UnitSource {
@@ -162,13 +171,7 @@ pub(crate) fn checked_with_mode(
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
-    let clauses = graph
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .map(|node| node.clause().clone())
-        .collect();
-    (CheckedPackage::link(graph), clauses)
+    Arc::new(CheckedPackage::link(graph))
 }
 
 /// What this file holds next to the shared world.
@@ -176,8 +179,19 @@ pub(crate) struct UnitExtra {
     /// The native unit the package was checked from.
     pub(crate) unit: Vec<u8>,
     pub(crate) domain: Domain,
-    pub(crate) clauses: Vec<CheckedTemporalClause>,
+    pub(crate) clauses: ClauseView,
     pub(crate) keys: Vec<&'static str>,
+}
+
+/// Clause references backed by the world’s checked package.
+pub(crate) struct ClauseView(Arc<CheckedPackage>);
+
+impl Index<usize> for ClauseView {
+    type Output = CheckedTemporalClause;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        self.0.checked().temporal_clauses()[index].clause()
+    }
 }
 
 /// A world: a checked unit, its provisioned snapshots and initial states.
@@ -197,14 +211,14 @@ impl World {
         starts: &[(&'static str, Json)],
         mode: CheckMode,
     ) -> Self {
-        let (package, clauses) = checked_with_mode(&domain, text, mode);
+        let package = checked_with_mode(&domain, text, mode);
         let mut world = Self {
-            package,
+            package: Arc::clone(&package),
             documents: ModelDocuments::new(domain.document.clone()),
             initial: Vec::new(),
             extra: UnitExtra {
                 unit: text.as_bytes().to_vec(),
-                clauses,
+                clauses: ClauseView(package),
                 keys: starts.iter().map(|(key, _)| *key).collect(),
                 domain,
             },
@@ -281,7 +295,14 @@ impl World {
 
     pub(crate) fn integer(&self, state: &ModelSimState, object: &str, field: &str) -> i64 {
         match self.field(state, object, field) {
-            Value::Integer(value) => value.to_string().parse().expect("a small value"),
+            Value::Integer(value) => fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                value
+                    .to_decimal_text(ctx.bounds(), ctx.builder())
+                    .expect("the small value fits")
+                    .as_str()
+                    .parse()
+                    .expect("a small value")
+            }),
             other => panic!("{object}.{field} is not an integer: {other:?}"),
         }
     }
@@ -327,6 +348,7 @@ impl ModelLetters for Atoms<'_> {
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &EvalContext<'_>,
     ) -> crate::units::Reads {
         crate::units::unread()
     }

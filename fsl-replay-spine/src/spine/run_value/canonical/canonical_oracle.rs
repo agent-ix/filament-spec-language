@@ -55,7 +55,8 @@ impl Forms<'_> {
             ValueType::Reference(_) => "reference",
             ValueType::Composite(key) => match self
                 .types
-                .composite(key.clone())
+                .composite(key, self.bounds(), self.storage())
+                .map_err(|stop| self.read_stop(stop, path))?
                 .ok_or(ReadStop::Fault("composite-declaration"))?
                 .shape()
             {
@@ -123,7 +124,11 @@ impl Forms<'_> {
                 closed(object, &["type", "value"], path)?;
                 let text = string_member(object, "value", path)?;
                 if matches!(declared, ValueType::JsonObject) {
-                    canonical_json_result(text, JsonObject::from_json_text(text), path)?;
+                    self.canonical_json_result(
+                        text,
+                        JsonObject::from_json_text(text, self.bounds(), self.storage()),
+                        path,
+                    )?;
                 }
                 Ok(json!({"kind": wanted, "text": object["value"]}))
             }
@@ -212,16 +217,40 @@ impl Forms<'_> {
                     integer_text(&object["coefficient"], path, "coefficient", self.exec)?;
                     integer_text(&object["scale"], path, "scale", self.exec)?;
                     let unit = string_member(object, "unit", path)?;
-                    let unit = crate::id_text::unit_from_text(unit)
-                        .and_then(|unit| self.unit_name(&unit))
+                    let limits = fsl_foundation::identity_text::WireLimits::new(
+                        self.bounds(),
+                        self.storage(),
+                    );
+                    let unit = match crate::id_text::unit_from_text(unit, &limits)
+                        .map_err(|stop| self.read_stop(stop, path))?
+                    {
+                        Some(crate::id_text::UnitSpelling::Declared(node)) => UnitId::Declared(node),
+                        Some(crate::id_text::UnitSpelling::Compound(unit)) => unit,
+                        None => return Err(wrong_kind_at(path, "unit")),
+                    };
+                    let unit = self
+                        .unit_name(&unit)
+                        .map_err(|stop| self.read_stop(stop, path))?
                         .ok_or_else(|| wrong_kind_at(path, "unit"))?;
                     return Ok(json!({"kind": "quantity", "unit": unit,
                         "magnitude": {"kind": "decimal", "coefficient": object["coefficient"], "scale": object["scale"]}}));
                 }
                 closed(object, &["type", "numerator", "denominator", "unit"], path)?;
                 let unit = string_member(object, "unit", path)?;
-                let unit = crate::id_text::unit_from_text(unit)
-                    .and_then(|unit| self.unit_name(&unit))
+                let limits = fsl_foundation::identity_text::WireLimits::new(
+                    self.bounds(),
+                    self.storage(),
+                );
+                let unit = match crate::id_text::unit_from_text(unit, &limits)
+                    .map_err(|stop| self.read_stop(stop, path))?
+                {
+                    Some(crate::id_text::UnitSpelling::Declared(node)) => UnitId::Declared(node),
+                    Some(crate::id_text::UnitSpelling::Compound(unit)) => unit,
+                    None => return Err(wrong_kind_at(path, "unit")),
+                };
+                let unit = self
+                    .unit_name(&unit)
+                    .map_err(|stop| self.read_stop(stop, path))?
                     .ok_or_else(|| wrong_kind_at(path, "unit"))?;
                 Ok(json!({"kind": "quantity", "unit": unit,
                     "magnitude": {"kind": "rational", "numerator": object["numerator"], "denominator": object["denominator"]}}))
@@ -292,21 +321,33 @@ impl Forms<'_> {
         let name = object.get("name").ok_or_else(|| {
             defect_below(Code::InvalidRuntimeInput, "missing-member", path, &["name"])
         })?;
-        let declaration = self
-            .types
-            .composites()
-            .find(|candidate| declaration_form(&candidate.key()).is_ok_and(|form| &form == name))
-            .filter(|candidate| {
-                // Union declarations do not participate in composite
-                // generalization, but a value of the exact declared union
-                // type remains a valid argument of that type.
-                (candidate.key() == *declared
-                    && matches!(candidate.shape(), CompositeShape::Union(_)))
-                    || self
-                        .types
-                        .composite_conforms(candidate.key(), declared.clone())
-            })
-            .ok_or_else(|| wrong_kind_at(path, "name"))?;
+        let mut declaration = None;
+        for candidate in self.types.composites() {
+            if !declaration_form(&candidate.key()).is_ok_and(|form| &form == name) {
+                continue;
+            }
+            // Union declarations do not participate in composite
+            // generalization, but an exact union type remains valid.
+            let exact_union = candidate.key() == *declared
+                && matches!(candidate.shape(), CompositeShape::Union(_));
+            let conforms = if exact_union {
+                true
+            } else {
+                self.types
+                    .composite_conforms(
+                        &candidate.key(),
+                        declared,
+                        self.bounds(),
+                        self.storage(),
+                    )
+                    .map_err(|stop| self.read_stop(stop, path))?
+            };
+            if conforms {
+                declaration = Some(candidate);
+                break;
+            }
+        }
+        let declaration = declaration.ok_or_else(|| wrong_kind_at(path, "name"))?;
         let legacy_name = declaration_name(declaration);
         match declaration.shape() {
             CompositeShape::Record(fields) => {

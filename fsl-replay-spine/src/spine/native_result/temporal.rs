@@ -1950,6 +1950,12 @@ mod family_incomplete_reader_tests {
     #[test]
     #[trace("FR-090-AC-27")]
     fn temporal_reader_preserves_family_incomplete_snapshot() {
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
         let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
@@ -1959,7 +1965,7 @@ mod family_incomplete_reader_tests {
             source: None,
         };
         let verdict = crate::spine::TemporalVerdict::FamilyIncomplete(Box::new(cause));
-        let (wire, outcome) = super::verdict_wire(&verdict, None, None)
+        let (wire, outcome) = super::verdict_wire(&verdict, None, None, wire_limits)
             .expect("the temporal writer emits the family-incomplete row");
         assert!(outcome.is_none(), "family incomplete has no meter outcome");
         let decoded = decode(&serde_json::to_value(wire).expect("serializes the wire row"))
@@ -1978,7 +1984,7 @@ mod family_incomplete_reader_tests {
         ));
         assert_eq!(decoded.kind(), "family-incomplete");
         assert!(matches!(
-            decoded.verdict(),
+            decoded.verdict(&bounds, &storage).unwrap(),
             Some(crate::spine::TemporalVerdict::FamilyIncomplete(actual))
             if actual.code == "unavailable_observation"
                     && actual.cause == "missing-required-valuation"
@@ -2080,19 +2086,34 @@ mod shared_family_projection_tests {
         })
     }
 
+    fn resources() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        (
+            crate::route::test_bounds(),
+            filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                crate::route::DEFAULT_BUILDER_BYTES,
+            ),
+        )
+    }
+
     #[test]
     #[trace("FR-090-AC-27", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     fn shared_family_projection_preserves_original_wire_and_owner_denial() {
+        let (bounds, storage) = resources();
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
         let owned_visits = Arc::new(AtomicUsize::new(0));
         let mut owned = source(&owned_visits, true);
         let mut owned_owner = owner(1_000_000);
         owned
-            .project_fields(&mut |request| owned_owner.admit_value_funding(request))
+            .project_fields(&bounds, &storage, &mut |bytes| {
+                owned_owner.admit_output_bytes(bytes)
+            })
             .unwrap();
         let (owned_wire, _) = verdict_wire(
             &TemporalVerdict::FamilyIncomplete(Box::new(owned)),
             None,
             Some(&mut owned_owner),
+            wire_limits,
         )
         .unwrap();
         let shared_visits = Arc::new(AtomicUsize::new(0));
@@ -2101,7 +2122,8 @@ mod shared_family_projection_tests {
         let original_path = original.source_value_path().unwrap() as *const RuntimeValuePath;
         let mut shared_owner = owner(1_000_000);
         let verdict = TemporalVerdict::SharedFamilyIncomplete(Arc::clone(&original));
-        let (shared_wire, outcome) = verdict_wire(&verdict, None, Some(&mut shared_owner)).unwrap();
+        let (shared_wire, outcome) =
+            verdict_wire(&verdict, None, Some(&mut shared_owner), wire_limits).unwrap();
         assert!(outcome.is_none());
         let shared_wire = serde_json::to_value(shared_wire).unwrap();
         assert_eq!(shared_wire, serde_json::to_value(owned_wire).unwrap());
@@ -2123,7 +2145,7 @@ mod shared_family_projection_tests {
         assert_eq!(Arc::strong_count(&original), 2);
         let mut denied = owner(2);
         assert!(matches!(
-            retained_family_wire(&original, Some(&mut denied)),
+            retained_family_wire(&original, Some(&mut denied), wire_limits),
             Err(CauseCodecError::IncompleteProjectionAdmission(
                 OutputAdmissionFailure::Work {
                     limit: 2,
@@ -2138,7 +2160,7 @@ mod shared_family_projection_tests {
         let mut cached = source(&cached_visits, true);
         cached.fields = IncompleteFields::Unavailable;
         assert!(matches!(
-            retained_family_wire(&cached, Some(&mut owner(1_000_000))),
+            retained_family_wire(&cached, Some(&mut owner(1_000_000)), wire_limits),
             Err(CauseCodecError::IncompleteProjection(
                 IncompleteProjectionState::Unavailable
             ))
@@ -2147,7 +2169,7 @@ mod shared_family_projection_tests {
         let mut pending = source(&Arc::new(AtomicUsize::new(0)), true);
         pending.source = None;
         assert!(matches!(
-            retained_family_wire(&pending, Some(&mut owner(1_000_000))),
+            retained_family_wire(&pending, Some(&mut owner(1_000_000)), wire_limits),
             Err(CauseCodecError::IncompleteProjection(
                 IncompleteProjectionState::Pending
             ))
@@ -2155,7 +2177,7 @@ mod shared_family_projection_tests {
         let unavailable_visits = Arc::new(AtomicUsize::new(0));
         let unavailable = source(&unavailable_visits, false);
         assert!(matches!(
-            retained_family_wire(&unavailable, Some(&mut owner(1_000_000))),
+            retained_family_wire(&unavailable, Some(&mut owner(1_000_000)), wire_limits),
             Err(CauseCodecError::IncompleteProjection(
                 IncompleteProjectionState::Unavailable
             ))
@@ -2170,11 +2192,14 @@ mod shared_family_projection_tests {
         "FSpec-FR-145-AC-15"
     )]
     fn owned_temporal_disposition_moves_the_shared_source_and_preserves_denial() {
+        let (bounds, storage) = resources();
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
         let owned = source(&Arc::new(AtomicUsize::new(0)), true);
         let owned = crate::spine::temporal_disposition_json(
             Ok(TemporalOutcome::FamilyIncomplete(Box::new(owned))),
             None,
             &mut owner(1_000_000),
+            wire_limits,
         )
         .expect("the existing owned entry emits the original family row");
         let visits = Arc::new(AtomicUsize::new(0));
@@ -2186,6 +2211,7 @@ mod shared_family_projection_tests {
             ))),
             None,
             &mut owner(1_000_000),
+            wire_limits,
         )
         .expect("the same owned entry accepts a retained original cause");
         assert_eq!(actual, owned);
@@ -2196,6 +2222,7 @@ mod shared_family_projection_tests {
         let replay = replay_outcome_wire(
             &TemporalOutcome::FamilyIncompleteShared(Arc::clone(&original)),
             Some(&mut owner(1_000_000)),
+            wire_limits,
         )
         .unwrap();
         assert_eq!(replay, actual["temporal"]);
@@ -2207,6 +2234,7 @@ mod shared_family_projection_tests {
                 ))),
                 None,
                 &mut denied,
+                wire_limits,
             ),
             Err(NativeRunResultError::Witness(
                 CauseCodecError::IncompleteProjectionAdmission(OutputAdmissionFailure::Work {
@@ -2226,6 +2254,7 @@ mod shared_family_projection_tests {
                 Ok(TemporalOutcome::FamilyIncompleteShared(Arc::new(pending))),
                 None,
                 &mut owner(1_000_000),
+                wire_limits,
             ),
             Err(NativeRunResultError::Witness(
                 CauseCodecError::IncompleteProjection(IncompleteProjectionState::Pending)
@@ -2239,6 +2268,7 @@ mod shared_family_projection_tests {
                 ))),
                 None,
                 &mut owner(1_000_000),
+                wire_limits,
             ),
             Err(NativeRunResultError::Witness(
                 CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)

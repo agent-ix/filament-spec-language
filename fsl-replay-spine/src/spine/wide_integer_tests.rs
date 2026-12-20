@@ -49,18 +49,6 @@ fn int(lower: impl Into<Integer>, upper: impl Into<Integer>) -> ValueType {
 }
 
 /// The type of `u`'s parameter `x` in `compiled`.
-fn parameter_type(compiled: &ComposedUnit) -> ValueType {
-    compiled
-        .package
-        .checked()
-        .functions()
-        .callable("u")
-        .expect("`u` is declared")
-        .parameters()[0]
-        .1
-        .clone()
-}
-
 /// The text `refusal`'s region covers in `source`.
 fn covered<'a>(source: &'a str, refusal: &CompileRefusal) -> &'a str {
     let region = refusal.region().expect("the refusal is located");
@@ -113,7 +101,15 @@ fn bounds_up_to_i128_resolve_exactly() {
     for (parameter, body, expected) in cases {
         let compiled = compile(&unit(parameter, body))
             .unwrap_or_else(|refusal| panic!("{parameter}: {refusal}"));
-        assert_eq!(parameter_type(&compiled), expected, "{parameter}");
+        let actual = &compiled
+            .package
+            .checked()
+            .functions()
+            .callable("u")
+            .expect("`u` is declared")
+            .parameters()[0]
+            .1;
+        assert_eq!(actual, &expected, "{parameter}");
     }
 }
 

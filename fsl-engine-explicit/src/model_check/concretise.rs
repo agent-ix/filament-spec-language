@@ -437,6 +437,7 @@ mod tests {
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     #[test]
     fn trivial_lift_applies_the_selected_identity_allowance() {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let document = crate::counter::symmetric_document();
         let package = crate::counter::package_with_mode(
             &document,
@@ -450,16 +451,15 @@ mod tests {
             &documents,
             initial,
             &["a"],
-            crate::counter::UNLIMITED,
         );
-        let system = ModelSystem::new(subject.simulation).expect("counter admits");
+        let system = ModelSystem::new(subject.simulation, ctx).expect("counter admits");
         let root = system
             .initial_iter()
-            .next()
+            .next_with(ctx)
             .expect("one root")
             .expect("root builds");
         let key = system
-            .encoded_state_key(&root, IdentityLimits::default())
+            .encoded_state_key(&root, IdentityLimits::default(), ctx)
             .expect("root key");
         let exact = u64::try_from(key.as_bytes().len()).expect("fixture length fits");
         let group = SymmetryGroup::default();
@@ -470,10 +470,11 @@ mod tests {
             &root,
             0,
             IdentityLimits { input_bytes: exact },
+            ctx,
         ) else {
             panic!("trivial lift admits the exact completed root key");
         };
-        let Ok(loop_key) = lift.loop_key() else {
+        let Ok(loop_key) = lift.loop_key(ctx) else {
             panic!("exact loop key admits");
         };
         assert_eq!(loop_key, key);
@@ -485,6 +486,7 @@ mod tests {
                 &root,
                 0,
                 IdentityLimits { input_bytes: bound },
+                ctx,
             );
             let Err(LiftStop::Refusal(ModelCheckRefusal::Encoding(EncodingRefusal::Limit(limit)))) =
                 result
@@ -495,11 +497,13 @@ mod tests {
             assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
             assert!(limit.actual() > u128::from(bound));
         }
+        });
     }
 
     #[trace("FR-161-AC-5")]
     #[test]
     fn lift_charges_one_transition_per_edge() {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let document = crate::counter::symmetric_document();
         let package = crate::counter::package_with_mode(
             &document,
@@ -513,9 +517,8 @@ mod tests {
             &documents,
             initial,
             &["a", "b", "c"],
-            crate::counter::UNLIMITED,
         );
-        let system = ModelSystem::new(subject.simulation).expect("the counter subject admits");
+        let system = ModelSystem::new(subject.simulation, ctx).expect("the counter subject admits");
         let group = SymmetryGroup {
             classes: vec![SymmetryClass {
                 population: crate::counter::key("counters"),
@@ -524,11 +527,11 @@ mod tests {
         };
         let root = system
             .initial_iter()
-            .next()
+            .next_with(ctx)
             .expect("one initial state")
             .expect("the initial state builds");
         let (mut canonical, _) = system
-            .canonicalise(&root, &group)
+            .canonicalise(&root, &group, ctx.bounds(), ctx.builder())
             .expect("the initial state canonicalises");
         let (_, mut lift) = match Lift::start(
             &system,
@@ -537,6 +540,7 @@ mod tests {
             &canonical,
             3,
             IdentityLimits::default(),
+            ctx,
         ) {
             Ok(lift) => lift,
             Err(LiftStop::Expansion(_)) => panic!("the canonical root lifts"),
@@ -547,21 +551,26 @@ mod tests {
         let mut path = Vec::new();
         for _ in 0..3 {
             let (transition, target) = system
-                .successors(&canonical)
+                .successors(&canonical, ctx)
                 .expect("the counter expands")
                 .successors
                 .into_iter()
                 .next()
                 .expect("the counter has an enabled increment");
-            let (next, permutation) = system
-                .canonicalise(&target, &group)
+            let (next, permutation) = Permuter::canonicalise(
+                &system,
+                &target,
+                &group,
+                IdentityLimits::default(),
+                ctx,
+            )
                 .expect("the successor canonicalises");
             path.push((transition, next.clone(), permutation));
             canonical = next;
         }
 
         for (transition, target, permutation) in &path {
-            match lift.edge(transition, target, permutation) {
+            match lift.edge(transition, target, permutation, ctx) {
                 Ok(()) => {}
                 Err(LiftStop::Expansion(_)) => panic!("the lift expands"),
                 Err(LiftStop::Transitions) => panic!("the lift has three transition units"),
@@ -577,6 +586,7 @@ mod tests {
             &root,
             2,
             IdentityLimits::default(),
+            ctx,
         ) {
             Ok(lift) => lift,
             Err(LiftStop::Expansion(_)) => panic!("the canonical root lifts again"),
@@ -584,12 +594,13 @@ mod tests {
             Err(LiftStop::Refusal(_)) => panic!("the root is an initial state"),
         };
         let stopped = path.iter().find_map(|(transition, target, permutation)| {
-            match short_lift.edge(transition, target, permutation) {
+            match short_lift.edge(transition, target, permutation, ctx) {
                 Ok(()) => None,
                 Err(stop) => Some(matches!(stop, LiftStop::Transitions)),
             }
         });
         assert_eq!(stopped, Some(true));
         assert_eq!(short_lift.charged(), 2);
+        });
     }
 }

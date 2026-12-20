@@ -98,7 +98,7 @@ impl<'s, S: Eq> ModelRequest<'s, S> {
     /// never the constraint (FR-159 "Identity", FR-158).
     pub fn authored(
         &mut self,
-        item: &ModelTemporalItem<'s, S>,
+        item: &ModelTemporalItem<'s, '_, S>,
         requirements: &Requirements,
         selections: &BTreeSet<&str>,
     ) -> RequestIndex {
@@ -126,7 +126,7 @@ impl<'s, S: Eq> ModelRequest<'s, S> {
     /// snapshots. `None` for a refinement with no record.
     pub fn refinement(
         &mut self,
-        item: &ModelRefinementItem<'s, S>,
+        item: &ModelRefinementItem<'s, '_, S>,
         requirements: &Requirements,
         abstract_subject: AbstractSubject,
     ) -> Option<RequestIndex> {
@@ -154,7 +154,7 @@ impl<'s, S: Eq> ModelRequest<'s, S> {
     /// one model are two subjects.
     pub fn protocol(
         &mut self,
-        item: &ProtocolTemporalItem<'s, S>,
+        item: &ProtocolTemporalItem<'s, '_, S>,
         requirements: &Requirements,
     ) -> RequestIndex {
         let obligation = item.obligation().reduced(self.writer.reductions());
@@ -177,7 +177,11 @@ impl<'s, S: Eq> ModelRequest<'s, S> {
     /// derivation: state-graph claims share their model subject's derived
     /// items with temporal claims. The state-graph item's own request item
     /// is written from its record, so nothing is written here.
-    pub fn state_graph(&mut self, item: &ModelStateGraphItem<'s, S>, selections: &BTreeSet<&str>) {
+    pub fn state_graph(
+        &mut self,
+        item: &ModelStateGraphItem<'s, '_, S>,
+        selections: &BTreeSet<&str>,
+    ) {
         let reading = SubjectReading::read(item.package, |identity| selections.contains(identity));
         self.readings.push((item.subject, reading));
     }

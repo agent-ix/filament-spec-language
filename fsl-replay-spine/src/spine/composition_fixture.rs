@@ -93,6 +93,11 @@ pub fn compose_in_mode(
         function_modes,
     } = modes;
     let cancel = Cancel::new();
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
     let refusal = |failure| match refusal_or_fault(failure) {
         Ok(refusal) => refusal,
         Err(fault) => panic!("the front end faulted: {fault:?}"),
@@ -108,12 +113,19 @@ pub fn compose_in_mode(
     )
     .map_err(refusal)?
     .into_value();
-    let models = select(&parsed, packages, limits.model, &cancel)
+    let models = select(&parsed, packages, limits.model, &bounds, &storage)
         .map_err(refusal)?
         .into_value();
     let checked = if let Some(check_mode) = check_mode {
         let admitted = admit_parsed_unit_list(vec![parsed], dependencies)?;
-        let models = select_units(&admitted, packages, limits.model, limits.source, &cancel)
+        let models = select_units(
+            &admitted,
+            packages,
+            limits.model,
+            limits.source,
+            &bounds,
+            &storage,
+        )
             .map_err(refusal)?
             .into_value();
         check_units_controlled::<fsl_package::UseEmissionBudget>(
@@ -125,7 +137,8 @@ pub fn compose_in_mode(
                     &models,
                     dependencies,
                     limits,
-                    &cancel,
+                    &bounds,
+                    &storage,
                 )
             },
             CheckControls {
@@ -146,7 +159,8 @@ pub fn compose_in_mode(
                 &models,
                 dependencies,
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )
         .map_err(refusal)?

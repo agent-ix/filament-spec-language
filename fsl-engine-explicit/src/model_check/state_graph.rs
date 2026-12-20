@@ -951,7 +951,7 @@ pub fn check_state_graph_with_accounting(
         horizon: request.max_depth,
         seed,
         budgets,
-        walks: fsl_eval::simulation::model::WalkMemo::new(system.cache_owner().clone()),
+        walks: fsl_eval::simulation::model::WalkMemo::new(),
     };
     let mut phase_zero_started = false;
     let (sampled, halt) = phase_zero.run(

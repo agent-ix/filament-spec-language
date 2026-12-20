@@ -31,9 +31,9 @@ use std::collections::BTreeSet;
 /// requirements are not read by the derivation, so each caller item is
 /// written with a bounded `temporal-satisfaction` record.
 pub(crate) fn derived_items<S: Clone + Eq>(
-    temporal: &[ModelTemporalItem<'_, S>],
-    refinements: &[ModelRefinementItem<'_, S>],
-    state_graph: &[ModelStateGraphItem<'_, S>],
+    temporal: &[ModelTemporalItem<'_, '_, S>],
+    refinements: &[ModelRefinementItem<'_, '_, S>],
+    state_graph: &[ModelStateGraphItem<'_, '_, S>],
     selections: &[&str],
 ) -> Vec<(RequestItem, ItemObligation<S>)> {
     let selections: BTreeSet<&str> = selections.iter().copied().collect();
@@ -78,14 +78,14 @@ pub(crate) fn derived_items<S: Clone + Eq>(
 /// registered, after the temporal items `items` over protocol subjects, in
 /// that order, each written with a bounded `temporal-satisfaction` record.
 pub(crate) fn protocol_request<S: Clone + Eq>(
-    items: &[ProtocolTemporalItem<'_, S>],
+    items: &[ProtocolTemporalItem<'_, '_, S>],
 ) -> WrittenRequest<S> {
     protocol_request_under(items, &DerivedLimits::default())
 }
 
 /// [`protocol_request`] with the caller's derived-item settings `limits`.
 pub(crate) fn protocol_request_under<S: Clone + Eq>(
-    items: &[ProtocolTemporalItem<'_, S>],
+    items: &[ProtocolTemporalItem<'_, '_, S>],
     limits: &DerivedLimits,
 ) -> WrittenRequest<S> {
     let record = Requirements::new(Capability::TemporalSatisfaction, ClaimExtent::Bounded);

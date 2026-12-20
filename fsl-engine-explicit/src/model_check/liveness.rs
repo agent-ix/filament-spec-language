@@ -1985,8 +1985,17 @@ mod successor_retained_bytes_tests {
         }
     }
 
-    fn state(value: String) -> (ModelState, Value) {
-        let value = Value::String(value);
+    fn state(
+        text: &str,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> (ModelState, Value) {
+        let stored = filament_exact::StorageBox::admitted(
+            Value::string(text, ctx.bounds(), ctx.builder()).expect("state value admits"),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("state field admits");
+        let value = Value::string(text, ctx.bounds(), ctx.builder()).expect("comparison value admits");
         let state = ModelState {
             populations: BTreeMap::from([(
                 declaration("population"),
@@ -1994,7 +2003,7 @@ mod successor_retained_bytes_tests {
                     std::sync::Arc::<str>::from("object"),
                     std::sync::Arc::new(StateObject {
                         type_identity: declaration("Object"),
-                        fields: BTreeMap::from([(declaration("Object/value"), value.clone())]),
+                        fields: BTreeMap::from([(declaration("Object/value"), stored)]),
                     }),
                 )])),
             )]),
@@ -2006,14 +2015,16 @@ mod successor_retained_bytes_tests {
     #[test]
     #[trace("FR-255-AC-42")]
     fn deep_model_successor_fields_contribute_to_retained_bytes() {
-        let (small_state, small_value) = state(String::new());
-        let (deep_state, deep_value) = state("owned-state-payload".repeat(512));
-        let small_bytes = model_state_retained_bytes(&small_state);
-        let deep_bytes = model_state_retained_bytes(&deep_state);
-        let value_growth = deep_value.retained_bytes() - small_value.retained_bytes();
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let (small_state, _) = state("", ctx);
+        let (deep_state, _) = state(&"owned-state-payload".repeat(512), ctx);
+        let small_bytes = model_state_retained_bytes(&small_state, ctx).expect("small state measures");
+        let deep_bytes = model_state_retained_bytes(&deep_state, ctx).expect("deep state measures");
+        let value_growth = "owned-state-payload".repeat(512).len();
 
         assert!(deep_bytes > small_bytes);
         assert!(deep_bytes - small_bytes >= value_growth);
+        });
     }
 }
 

@@ -7,10 +7,11 @@
 #[trace("TC-657", "FR-212-AC-5")]
 #[test]
 fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
     let world = failing_compensation();
     let systems = crate::model_check::refinement_protocol::subject::open_protocol_systems(
         &world.refinement(),
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         ModelInstance {
@@ -25,7 +26,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
     let mut inputs = 0;
     let state = systems
         .concrete
-        .initial_states()
+        .initial_states(ctx)
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let StepVerdict::Passes { post: position, .. } = check_protocol_initial_with_transition_limit(
@@ -39,6 +40,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         0,
         None,
         ClosureSearch::new(&resident, None, None, &mut inputs, None),
+        ctx,
     )
     .expect("initial states settle")
     .verdict
@@ -47,7 +49,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
     };
     let (transition, post) = systems
         .concrete
-        .successors(&state)
+        .successors(&state, ctx)
         .expect("the concrete state expands")
         .successors
         .into_iter()
@@ -68,6 +70,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         0,
         None,
         ClosureSearch::new(&resident, None, None, &mut inputs, None),
+        ctx,
     )
     .expect("the step uses no scratch storage")
     .verdict
@@ -87,7 +90,6 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         .collect();
     let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
         .expect("both constraints name declared operations");
-    let cancel = Cancel::new();
     let mut run = Run {
         concrete_protocol: None,
         fairness: Vec::new(),
@@ -98,10 +100,8 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         abstract_protocol: Some(protocol),
         limits: ModelCheckLimits::default(),
         max_depth: None,
-        value_limits: UNLIMITED,
         max_candidates: systems.abstract_system.max_candidates(),
-        cancel: &cancel,
-        retained: published_item_budget(UNLIMITED, &cancel),
+        retained: published_item_budget(ctx.bounds().cancel()),
         nodes: Vec::new(),
         known: SeenSet::new(),
         resident,
@@ -123,7 +123,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
             .any(|step| step.kind() == StepKind::CFail)
     }) {
         let mut count = 0;
-        let Ok(start_enabled) = run.protocol_enabled(protocol, &path.start, &mut count) else {
+        let Ok(start_enabled) = run.protocol_enabled(protocol, &path.start, &mut count, ctx) else {
             panic!("the start expands");
         };
         let interior = path
@@ -131,7 +131,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
             .split_last()
             .map_or(&[][..], |(_, interior)| interior);
         let Ok(label) =
-            run.protocol_path_label(&start_enabled, interior, &path.transitions, &classes)
+            run.protocol_path_label(&start_enabled, interior, &path.transitions, &classes, ctx)
         else {
             panic!("the path labels");
         };
@@ -149,4 +149,5 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         failed += 1;
     }
     assert!(failed > 0, "some path fails the compensation of inc");
+    });
 }

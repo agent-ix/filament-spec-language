@@ -2,13 +2,16 @@
 //! Canonical normalization order, bounded prior-body oracle and deep native boundary.
 
 use super::*;
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass, ValueLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use ix_trace_rs::trace;
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, Mutex,
-};
+use std::sync::Mutex;
+
+fn supplied_run(limits: SuppliedLimits, cancel: Cancel) -> Mutex<SuppliedRun> {
+    let bounds = Bounds::new(crate::route::test_limits(), cancel);
+    let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
+    Mutex::new(SuppliedRun::new(limits, bounds, storage).unwrap())
+}
 
 fn kind_error(
     forms: &Forms<'_>,
@@ -16,12 +19,9 @@ fn kind_error(
     ty: &ValueType,
     prior: bool,
 ) -> (Code, &'static str, String) {
-    let run = Mutex::new(
-        SuppliedRun::new(
-            SuppliedLimits::default().with_conversion_work_units(u64::MAX),
-            Cancel::new(),
-        )
-        .unwrap(),
+    let run = supplied_run(
+        SuppliedLimits::default().with_conversion_work_units(u64::MAX),
+        Cancel::new(),
     );
     let result = if prior {
         let normalized = ConvertedJson(
@@ -65,7 +65,14 @@ fn kind_error(
 #[trace("FR-650-AC-3", "FR-650-AC-10")]
 fn malformed_deep_enum_and_quantity_members_keep_delayed_kind_refusals() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
-        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+        let bounds = crate::route::test_bounds();
+        let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
+        let packages = fsl_model_intake::package_input(
+            std::iter::empty::<&[u8]>(),
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let compiled = crate::spine::compose(
             fsl_foundation::SourceIdentity::new("test", "malformed-native-members"), "members.native",
             b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nenum Color { RED, GREEN }\ndimension Time;\nunit s : Time = rational(1, 1);\nfunction color using v(c: Color): Color pure { c }\nfunction amount using v(q: Quantity<s>): Quantity<s> pure { q }\n",
@@ -86,8 +93,16 @@ fn malformed_deep_enum_and_quantity_members_keep_delayed_kind_refusals() {
         let deep = ConvertedJson(pair([("type", Json::String("enum".into())), ("name", name), ("member", raw)]));
         assert_eq!(kind_error(&forms, &deep.0, &enum_ty, false), expected);
 
-        let unit = forms.unit_named("s").expect("declared source unit resolves");
-        let unit_text = crate::id_text::unit_text(&unit).expect("unit has a canonical form");
+        let unit = forms
+            .unit_named("s", &Path::new())
+            .expect("unit lookup succeeds")
+            .expect("declared source unit resolves");
+        let unit_text = crate::id_text::unit_text(
+            &unit,
+            &fsl_foundation::identity_text::WireLimits::new(&bounds, &storage),
+        )
+        .expect("unit spelling succeeds")
+        .expect("unit has a canonical form");
         let quantity_ty = ValueType::Quantity(unit);
         for member in ["numerator", "denominator"] {
             let mut shallow = pair([("type", Json::String("rational".into())), ("unit", Json::String(unit_text.clone())), ("numerator", Json::String("1".into())), ("denominator", Json::String("1".into()))]);
@@ -109,18 +124,11 @@ fn convert(
     limit: u64,
     cancelled: bool,
     prior: bool,
-) -> (Result<Json, String>, u64, usize) {
-    let polls = Arc::new(AtomicUsize::new(0));
-    let observed = polls.clone();
-    let cancel = Cancel::observing(move || {
-        observed.fetch_add(1, Ordering::Relaxed);
-    });
-    let run = Mutex::new(
-        SuppliedRun::new(
-            SuppliedLimits::default().with_conversion_work_units(limit),
-            cancel.clone(),
-        )
-        .unwrap(),
+) -> (Result<Json, String>, u64) {
+    let cancel = Cancel::new();
+    let run = supplied_run(
+        SuppliedLimits::default().with_conversion_work_units(limit),
+        cancel.clone(),
     );
     if cancelled {
         cancel.cancel(CancelCause::Requested);
@@ -139,7 +147,6 @@ fn convert(
     (
         result.map_err(|stop| format!("{stop:?}")),
         spent,
-        polls.load(Ordering::Relaxed),
     )
 }
 
@@ -160,12 +167,14 @@ fn canonical_mixed_conversion_matches_prior_output_errors_charges_and_polls() {
                 &canonical,
                 &ty,
                 3,
-                &Mutex::new(SuppliedRun::new(SuppliedLimits::default(), Cancel::new()).unwrap()),
+            &supplied_run(SuppliedLimits::default(), Cancel::new()),
             )
             .unwrap();
         let prior = forms.read(&native, &ty).unwrap();
-        assert!(matches!(types.admits(&ty, &value), Ok(true)));
-        assert!(matches!(types.admits(&ty, &prior), Ok(true)));
+        let bounds = crate::route::test_bounds();
+        let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
+        assert!(matches!(types.admits(&ty, &value, &bounds, &storage), Ok(true)));
+        assert!(matches!(types.admits(&ty, &prior, &bounds, &storage), Ok(true)));
         assert_eq!(forms.write(&value).unwrap(), forms.write(&prior).unwrap());
         // Every charge boundary is an independent first-refusal oracle.
         for limit in 0..=expected.1 {
@@ -194,18 +203,30 @@ fn canonical_mixed_conversion_matches_prior_output_errors_charges_and_polls() {
 #[test]
 #[trace("FR-650-AC-11", "FR-650-AC-20")]
 fn canonical_map_stops_before_later_entry_validation_and_disposes_completed_children() {
-    let types = TypeEnvironment::new([], []).unwrap();
     let bounds = crate::route::test_bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
+    let types = TypeEnvironment::bounded(
+        [],
+        [],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     let exec = crate::route::route_exec(&bounds);
     let forms = Forms::new(&types, &[], &exec);
-    let ty = ValueType::Map(Arc::new(
+    let ty = ValueType::map(
         MapType::new(
             ValueType::String,
-            ValueType::option(ValueType::Integer),
+            ValueType::option(ValueType::Integer, &bounds, &storage)
+                .expect("option descriptor is admitted"),
             None,
         )
         .unwrap(),
-    ));
+        &bounds,
+        &storage,
+    )
+    .expect("map descriptor is admitted");
     for entries in [
         json!([{"key":{"type":"integer","value":"1"},"value":null},{"extra":true}]),
         json!([{"key":{"type":"string","value":"a"},"value":{"type":"option","value":{"type":"integer","value":"2"}}},{"extra":true}]),
@@ -262,11 +283,26 @@ fn record_children_refuse_before_later_field_descriptors_are_validated() {
 #[trace("FR-650-AC-11", "FR-650-AC-13")]
 fn a_later_map_refusal_releases_actual_completed_deep_conversion_children() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
-        let types = TypeEnvironment::new([], []).unwrap();
         let bounds = crate::route::test_bounds();
+        let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
+        let types = TypeEnvironment::bounded(
+            [],
+            [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let exec = crate::route::route_exec(&bounds);
         let forms = Forms::new(&types, &[], &exec);
-        let map_type = |value| ValueType::Map(Arc::new(MapType::new(ValueType::String, value, None).unwrap()));
+        let map_type = |value| {
+            ValueType::map(
+                MapType::new(ValueType::String, value, None).unwrap(),
+                &bounds,
+                &storage,
+            )
+            .expect("map descriptor is admitted")
+        };
         let shallow_type = map_type(ValueType::Boolean);
         let native_shallow = json!({"map":[{"key":{"kind":"string","text":"a"},"value":{"boolean":true}},{"extra":true}]});
         let canonical_shallow = json!({"type":"map","entries":[{"key":{"type":"string","value":"a"},"value":{"type":"boolean","value":true}},{"extra":true}]});
@@ -278,7 +314,7 @@ fn a_later_map_refusal_releases_actual_completed_deep_conversion_children() {
         let mut native = ConvertedJson(single("boolean", Json::Bool(true)));
         let mut canonical = ConvertedJson(pair([("type", Json::String("boolean".into())), ("value", Json::Bool(true))]));
         for _ in 0..100_000 {
-            ty = ValueType::option(ty);
+            ty = ValueType::option(ty, &bounds, &storage).expect("option descriptor is admitted");
             native.0 = single("present", native.take());
             canonical.0 = pair([("type", Json::String("option".into())), ("value", canonical.take())]);
         }
@@ -326,8 +362,16 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let types = TypeEnvironment::new([], []).unwrap();
             let bounds = crate::route::test_bounds();
+            let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
+            let types = TypeEnvironment::bounded(
+                [],
+                [],
+                filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
             let exec = crate::route::route_exec(&bounds);
             let forms = Forms::new(&types, &[], &exec);
             let mut ty = ValueType::Boolean;
@@ -339,7 +383,8 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
             for level in 0..100_000 {
                 match level % 3 {
                     0 => {
-                        ty = ValueType::option(ty);
+                        ty = ValueType::option(ty, &bounds, &storage)
+                            .expect("option descriptor is admitted");
                         native.0 = single("present", native.take());
                         canonical.0 = pair([
                             ("type", Json::String("option".into())),
@@ -347,11 +392,12 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
                         ]);
                     }
                     1 => {
-                        ty = ValueType::Collection(Arc::new(CollectionType::new(
-                            CollectionKind::Sequence,
-                            ty,
-                            None,
-                        )));
+                        ty = ValueType::collection(
+                            CollectionType::new(CollectionKind::Sequence, ty, None),
+                            &bounds,
+                            &storage,
+                        )
+                        .expect("collection descriptor is admitted");
                         native.0 = single("sequence", Json::Array(vec![native.take()]));
                         canonical.0 = pair([
                             ("type", Json::String("sequence".into())),
@@ -359,9 +405,12 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
                         ]);
                     }
                     _ => {
-                        ty = ValueType::Map(Arc::new(
+                        ty = ValueType::map(
                             MapType::new(ValueType::String, ty, None).unwrap(),
-                        ));
+                            &bounds,
+                            &storage,
+                        )
+                        .expect("map descriptor is admitted");
                         native.0 = single(
                             "map",
                             Json::Array(vec![pair([
@@ -396,13 +445,10 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
             }
             let read = forms.read(&native.0, &ty).unwrap();
             assert!(deepest_boolean(&read));
-            let run = Mutex::new(
-                SuppliedRun::new(
+            let run = supplied_run(
                     SuppliedLimits::default().with_conversion_work_units(u64::MAX),
                     Cancel::new(),
-                )
-                .unwrap(),
-            );
+                );
             let read_canonical = forms.read_canonical(&canonical.0, &ty, 0, &run).unwrap();
             assert!(deepest_boolean(&read_canonical));
             // Change only the deepest value. Both paths must descend all levels.
