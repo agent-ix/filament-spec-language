@@ -22,8 +22,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     ModelKeyError, ModelKeyExpansionError, ModelSimState, ModelSystem,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    ExpansionStop, Permutation, SubjectSystem, SymmetryGroup, TransitionSystem,
+    ExpansionStop, InitialStream, Permutation, StateKeyError, SubjectSystem, SymmetryGroup,
+    TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::model_check::counterexample::{CounterexampleKind, ModelStep};
@@ -59,9 +61,21 @@ impl From<ModelKeyExpansionError> for LiftStop {
         match error {
             ModelKeyExpansionError::Expansion(stop) => Self::Expansion(stop),
             ModelKeyExpansionError::Key(ModelKeyError::Encoding(refusal)) => refusal.into(),
+            ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+                Self::Expansion(ExpansionStop::from_stop(stop))
+            }
             ModelKeyExpansionError::Key(_) => {
                 fault("a-concretised-key-has-byte-admission-only").into()
             }
+        }
+    }
+}
+
+impl From<StateKeyError> for LiftStop {
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => refusal.into(),
+            StateKeyError::Stopped(stop) => Self::Expansion(ExpansionStop::from_stop(stop)),
         }
     }
 }
@@ -75,15 +89,22 @@ pub(super) trait Permuter<State, Transition> {
         state: &State,
         group: &SymmetryGroup,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<(State, Permutation), ModelKeyExpansionError>;
 
-    fn permute(&self, state: &State, permutation: &Permutation) -> Result<State, ExpansionStop>;
+    fn permute(
+        &self,
+        state: &State,
+        permutation: &Permutation,
+        ctx: &EvalContext<'_>,
+    ) -> Result<State, ExpansionStop>;
 
     fn permute_transition(
         &self,
         transition: &Transition,
         permutation: &Permutation,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<Transition, ModelKeyExpansionError>;
 
     /// The image of the FR-120 identity an undefined guard names.
@@ -92,6 +113,7 @@ pub(super) trait Permuter<State, Transition> {
         transition: &ModelTransition,
         permutation: &Permutation,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelTransition, ModelKeyExpansionError>;
 }
 
@@ -102,16 +124,25 @@ impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
         state: &ModelSimState,
         group: &SymmetryGroup,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<(ModelSimState, Permutation), ModelKeyExpansionError> {
-        ModelSystem::canonicalise_with_identity(self, state, group, identity)
+        ModelSystem::canonicalise_with_identity(
+            self,
+            state,
+            group,
+            identity,
+            ctx.bounds(),
+            ctx.builder(),
+        )
     }
 
     fn permute(
         &self,
         state: &ModelSimState,
         permutation: &Permutation,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelSimState, ExpansionStop> {
-        ModelSystem::permute(self, state, permutation)
+        ModelSystem::permute(self, state, permutation, ctx.bounds(), ctx.builder())
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -120,8 +151,16 @@ impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
         transition: &ModelTransition,
         permutation: &Permutation,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelTransition, ModelKeyExpansionError> {
-        ModelSystem::permute_transition_with_identity(self, transition, permutation, identity)
+        ModelSystem::permute_transition_with_identity(
+            self,
+            transition,
+            permutation,
+            identity,
+            ctx.bounds(),
+            ctx.builder(),
+        )
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -130,8 +169,16 @@ impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
         transition: &ModelTransition,
         permutation: &Permutation,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelTransition, ModelKeyExpansionError> {
-        ModelSystem::permute_transition_with_identity(self, transition, permutation, identity)
+        ModelSystem::permute_transition_with_identity(
+            self,
+            transition,
+            permutation,
+            identity,
+            ctx.bounds(),
+            ctx.builder(),
+        )
     }
 }
 
@@ -173,25 +220,31 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
         root: &S::State,
         budget: usize,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(usize, Self), LiftStop> {
         let permuter = if group.is_trivial() {
             None
         } else {
             Some(permuter.ok_or_else(|| fault("a-reduced-path-has-a-symmetry"))?)
         };
-        let wanted = system.encoded_state_key(root, identity)?;
-        for (index, initial) in system.initial_iter().enumerate() {
+        let wanted = system.encoded_state_key(root, identity, ctx)?;
+        let mut initials = system.initial_iter();
+        let mut index = 0_usize;
+        while let Some(initial) = initials.next_with(ctx) {
+            let at = index;
+            index += 1;
             let initial = initial.map_err(|error| ModelCheckRefusal::Protocol(error.into()))?;
             let (canonical, permutation) = match permuter {
                 Some(permuter) => permuter
-                    .canonicalise(&initial, group, identity)
+                    .canonicalise(&initial, group, identity, ctx)
                     .map_err(LiftStop::from)?,
                 None => (initial.clone(), Permutation::identity()),
             };
-            if system.encoded_state_key(&canonical, identity)? != wanted {
+            if system.encoded_state_key(&canonical, identity, ctx)? != wanted {
                 continue;
             }
-            let key = system.encoded_state_key(&initial, identity)?;
+            let key = system.encoded_state_key(&initial, identity, ctx)?;
+            let index = at;
             return Ok((
                 index,
                 Self {
@@ -224,6 +277,7 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
         transition: &S::TransitionId,
         target: &S::State,
         permutation: &Permutation,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), LiftStop> {
         let Some(permuter) = self.permuter else {
             if let Some((step, state)) = self
@@ -233,6 +287,7 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
                     transition,
                     target,
                     self.identity,
+                    ctx,
                 )
                 .map_err(LiftStop::from)?
             {
@@ -241,7 +296,7 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
                 }
                 self.budget -= 1;
                 self.charged_steps += 1;
-                self.key = self.system.encoded_state_key(&state, self.identity)?;
+                self.key = self.system.encoded_state_key(&state, self.identity, ctx)?;
                 self.steps.push(ModelStep {
                     transition: self
                         .system
@@ -253,7 +308,7 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
                 self.concrete = state;
                 return Ok(());
             }
-            self.key = self.system.encoded_state_key(target, self.identity)?;
+            self.key = self.system.encoded_state_key(target, self.identity, ctx)?;
             self.concrete = target.clone();
             self.steps.push(ModelStep {
                 transition: self
@@ -271,13 +326,13 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
         self.budget -= 1;
         self.charged_steps += 1;
         let step = permuter
-            .permute_transition(transition, &self.sigma, self.identity)
+            .permute_transition(transition, &self.sigma, self.identity, ctx)
             .map_err(LiftStop::from)?;
         let sigma = self.sigma.compose(&permutation.inverse());
         let next = permuter
-            .permute(target, &sigma)
+            .permute(target, &sigma, ctx)
             .map_err(LiftStop::Expansion)?;
-        let key = self.system.encoded_state_key(&next, self.identity)?;
+        let key = self.system.encoded_state_key(&next, self.identity, ctx)?;
         // The canonical graph admitted this edge at its source state. The
         // subject symmetry maps its transition identity and target together,
         // so the lifted edge remains a subject step. Re-expanding the
@@ -301,10 +356,13 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
 
     /// Loop closure uses the cycle key; reported post-states use `key`.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(super) fn loop_key(&self) -> Result<fsl_eval::simulation::StateKey, LiftStop> {
+    pub(super) fn loop_key(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<fsl_eval::simulation::StateKey, LiftStop> {
         Ok(self
             .system
-            .loop_state_key_with_identity(&self.concrete, self.identity)?)
+            .loop_state_key_with_identity(&self.concrete, self.identity, ctx)?)
     }
 
     /// The number of concrete steps so far.
@@ -333,7 +391,11 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
     /// [`LiftStop`] when the expansion stops or the concrete guard is not a
     /// guard of the subject.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(super) fn site(&self, kind: &mut CounterexampleKind) -> Result<(), LiftStop> {
+    pub(super) fn site(
+        &self,
+        kind: &mut CounterexampleKind,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), LiftStop> {
         let CounterexampleKind::UndefinedEvaluation(evaluation) = kind else {
             return Ok(());
         };
@@ -343,11 +405,11 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
         };
         if let Some(guard) = &evaluation.site.transition {
             let guard = permuter
-                .permute_model_transition(guard, &self.sigma, self.identity)
+                .permute_model_transition(guard, &self.sigma, self.identity, ctx)
                 .map_err(LiftStop::from)?;
             let expansion = self
                 .system
-                .successors(&self.concrete)
+                .successors(&self.concrete, ctx)
                 .map_err(LiftStop::Expansion)?;
             let found = expansion.findings.iter().any(|finding| {
                 finding

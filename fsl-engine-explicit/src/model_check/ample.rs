@@ -17,11 +17,13 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{any_affects, independent, ExpansionStop, Footprint, Location};
 use fsl_semantics::model::footprint::SymbolicLocation;
 
+use crate::model_check::exec;
 use crate::model_check::refusal::LivenessRefusal;
 use crate::model_check::refusal::ModelCheckRefusal;
 
@@ -77,6 +79,7 @@ impl<'r, 'a> Por<'r, 'a> {
         instances: &'r [ModelInstance],
         fairness: &[FairnessConstraint],
         constraint: Option<&str>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, ModelCheckRefusal> {
         let mut atom_reads = BTreeSet::new();
         if let Some(atoms) = &atoms {
@@ -84,7 +87,7 @@ impl<'r, 'a> Por<'r, 'a> {
                 atom_reads.extend(
                     atoms
                         .letters
-                        .reads(EvaluatorFormulaNodeId::from_arena_index(node.index()))
+                        .reads(EvaluatorFormulaNodeId::from_arena_index(node.index()), ctx)
                         .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
                 );
             }
@@ -92,12 +95,12 @@ impl<'r, 'a> Por<'r, 'a> {
                 atom_reads.extend(
                     atoms
                         .letters
-                        .activation_reads()
+                        .activation_reads(ctx)
                         .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
                 );
             }
         }
-        Self::with_atom_reads(system, atom_reads, instances, fairness, constraint)
+        Self::with_atom_reads(system, atom_reads, instances, fairness, constraint, ctx)
     }
 
     /// This reduction with every step that writes a location in `reads`
@@ -117,13 +120,14 @@ impl<'r, 'a> Por<'r, 'a> {
         instances: &'r [ModelInstance],
         fairness: &[FairnessConstraint],
         constraint: Option<&str>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, ModelCheckRefusal> {
         system
-            .check_footprints_derivable()
+            .check_footprints_derivable(ctx)
             .map_err(ModelCheckRefusal::Footprint)?;
         let constraint_reads = match constraint {
             Some(name) => system
-                .constraint_reads(name)
+                .constraint_reads(name, ctx)
                 .map_err(ModelCheckRefusal::Footprint)?,
             None => BTreeSet::new(),
         };
@@ -151,12 +155,17 @@ impl<'r, 'a> Por<'r, 'a> {
     }
 
     /// The footprint of `transition`, derived once (FR-162 `footprint`).
-    fn footprint(&self, transition: &ModelTransition) -> Result<Rc<Footprint>, ExpansionStop> {
+    fn footprint(
+        &self,
+        transition: &ModelTransition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Rc<Footprint>, ExpansionStop> {
         if let Some(known) = self.footprints.borrow().get(transition) {
+            exec::poll(ctx)?;
             return Ok(Rc::clone(known));
         }
         let footprint = Rc::new(
-            fsl_eval::simulation::TransitionSystem::footprint(self.system, transition)
+            fsl_eval::simulation::TransitionSystem::footprint(self.system, transition, ctx)
                 .ok_or_else(|| self.broken())??,
         );
         self.footprints
@@ -172,6 +181,7 @@ impl<'r, 'a> Por<'r, 'a> {
             allocation_requested: None,
             cause: BROKEN,
             limit: None,
+            kernel: None,
         }
     }
 
@@ -185,12 +195,13 @@ impl<'r, 'a> Por<'r, 'a> {
         state: &ModelSimState,
         all: &[ModelTransition],
         footprints: &[Rc<Footprint>],
-    ) -> Vec<bool> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<bool>, ExpansionStop> {
         let mut read: BTreeSet<Location> = self.constraint_reads.clone();
         for instance in self.instances {
             read.extend(
                 self.system
-                    .atom_locations(&self.atom_reads, instance, state),
+                    .atom_locations(&self.atom_reads, instance, state, ctx)?,
             );
         }
         let mut visible: Vec<bool> = footprints
@@ -213,7 +224,7 @@ impl<'r, 'a> Por<'r, 'a> {
                 }
             }
         }
-        visible
+        Ok(visible)
     }
 
     /// FR-156 "Visibility" and FR-157 "Fairness visibility": whether
@@ -229,13 +240,17 @@ impl<'r, 'a> Por<'r, 'a> {
         &self,
         state: &ModelSimState,
         transition: &ModelTransition,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
-        let (all, footprints) = self.identities(state)?;
+        let (all, footprints) = self.identities(state, ctx)?;
         let at = all
             .iter()
             .position(|held| held == transition)
             .ok_or_else(|| self.broken())?;
-        Ok(self.visibility(state, &all, &footprints)[at])
+        self.visibility(state, &all, &footprints, ctx)?
+            .get(at)
+            .copied()
+            .ok_or_else(|| self.broken())
     }
 
     /// FR-156 "Candidates": the identities of the candidate seeded by the
@@ -250,8 +265,9 @@ impl<'r, 'a> Por<'r, 'a> {
         state: &ModelSimState,
         enabled: &[ModelTransition],
         seed: &ModelTransition,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
-        let (all, footprints) = self.identities(state)?;
+        let (all, footprints) = self.identities(state, ctx)?;
         let at = all
             .iter()
             .position(|held| held == seed)
@@ -269,11 +285,12 @@ impl<'r, 'a> Por<'r, 'a> {
     fn identities(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Vec<ModelTransition>, Vec<Rc<Footprint>>), ExpansionStop> {
-        let all = self.system.transition_identities(state)?;
+        let all = self.system.transition_identities(state, ctx)?;
         let footprints = all
             .iter()
-            .map(|transition| self.footprint(transition))
+            .map(|transition| self.footprint(transition, ctx))
             .collect::<Result<Vec<_>, _>>()?;
         Ok((all, footprints))
     }
@@ -328,13 +345,14 @@ impl<'r, 'a> Por<'r, 'a> {
         state: &ModelSimState,
         enabled: &[ModelTransition],
         fresh: &dyn Fn(&ModelTransition) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
         // C0, and a singleton is its own ample set.
         if enabled.len() <= 1 {
             return Ok(enabled.to_vec());
         }
-        let (all, footprints) = self.identities(state)?;
-        let visible = self.visibility(state, &all, &footprints);
+        let (all, footprints) = self.identities(state, ctx)?;
+        let visible = self.visibility(state, &all, &footprints, ctx)?;
         let is_enabled = Self::enabled_flags(&all, enabled);
         let mut best: Option<Vec<usize>> = None;
         for seed in 0..all.len() {

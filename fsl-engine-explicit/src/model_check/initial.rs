@@ -64,37 +64,47 @@ pub(super) enum Refused<E, I> {
 
 /// Key each initial state through `key` and coalesce equal keys into the
 /// first state that has the key, returning `(index, payload)` ascending
-/// by key. Stops as soon as the distinct count exceeds `max_states`, before
-/// constructing or keying the states that follow. A construction failure
-/// reached before that stop is passed through unchanged.
+/// by key. `next` pulls the next initial state under the route context
+/// `ctx`, which `key` also reads. Stops as soon as the distinct count exceeds
+/// `max_states`, before constructing or keying the states that follow. A
+/// construction failure reached before that stop is passed through unchanged.
 ///
 /// # Errors
 ///
 /// [`Refused::OverBudget`] past the budget, [`Refused::Construction`] with a
 /// source error, or [`Refused::Keying`] with a key error.
 #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
-pub(super) fn admit_initial<T, K: RootKey, P, E, I>(
-    states: impl IntoIterator<Item = Result<T, I>>,
+pub(super) fn admit_initial<T, K: RootKey, P, E, I, C: ?Sized>(
+    mut next: impl FnMut(&mut C) -> Option<Result<T, I>>,
     max_states: usize,
     ceiling: Option<u64>,
-    mut key: impl FnMut(usize, T) -> Result<(K, P), E>,
+    mut key: impl FnMut(usize, T, &mut C) -> Result<(K, P), E>,
     mut declaration: impl FnMut(usize, usize),
+    ctx: &mut C,
 ) -> Result<Vec<(usize, P)>, Refused<E, I>> {
     if let Some(bytes) = ceiling {
-        let mut source = states.into_iter();
-        return admit_bounded_initial(max_states, bytes, |_| source.next(), key, declaration);
+        return admit_bounded_initial(
+            max_states,
+            bytes,
+            |_, ctx| next(ctx),
+            key,
+            declaration,
+            ctx,
+        );
     }
     let mut roots = BTreeMap::new();
-    for (index, state) in states.into_iter().enumerate() {
+    let mut index = 0_usize;
+    while let Some(state) = next(ctx) {
         let state = state.map_err(Refused::Construction)?;
         #[cfg(feature = "test-support")]
         KEYED.with(|keyed| keyed.set(keyed.get().saturating_add(1)));
-        let (bytes, payload) = key(index, state).map_err(Refused::Keying)?;
+        let (bytes, payload) = key(index, state, ctx).map_err(Refused::Keying)?;
         let first = roots.entry(bytes).or_insert((index, payload)).0;
         if roots.len() > max_states {
             return Err(Refused::OverBudget);
         }
         declaration(index, first);
+        index += 1;
     }
     Ok(roots.into_values().collect())
 }
@@ -102,12 +112,13 @@ pub(super) fn admit_initial<T, K: RootKey, P, E, I>(
 /// Protocol projection can borrow an already settled payload without keeping
 /// a second index or running the same start transition again.
 #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
-pub(super) fn admit_bounded_initial<T, K: RootKey, P, E, I>(
+pub(super) fn admit_bounded_initial<T, K: RootKey, P, E, I, C: ?Sized>(
     max_states: usize,
     ceiling: u64,
-    mut next: impl FnMut(&[(usize, P)]) -> Option<Result<T, I>>,
-    mut key: impl FnMut(usize, T) -> Result<(K, P), E>,
+    mut next: impl FnMut(&[(usize, P)], &mut C) -> Option<Result<T, I>>,
+    mut key: impl FnMut(usize, T, &mut C) -> Result<(K, P), E>,
     mut declaration: impl FnMut(usize, usize),
+    ctx: &mut C,
 ) -> Result<Vec<(usize, P)>, Refused<E, I>> {
     if ceiling < Resident::minimum() {
         return Err(Refused::SpillLimit(ceiling));
@@ -119,11 +130,11 @@ pub(super) fn admit_bounded_initial<T, K: RootKey, P, E, I>(
     let result = (|| {
         let mut roots = Vec::new();
         for index in 0.. {
-            let Some(state) = next(&roots) else { break };
+            let Some(state) = next(&roots, ctx) else { break };
             let state = state.map_err(Refused::Construction)?;
             #[cfg(feature = "test-support")]
             KEYED.with(|keyed| keyed.set(keyed.get().saturating_add(1)));
-            let (bytes, payload) = key(index, state).map_err(Refused::Keying)?;
+            let (bytes, payload) = key(index, state, ctx).map_err(Refused::Keying)?;
             if let Some(first) = seen.get(bytes.root_bytes()).map_err(Refused::Storage)? {
                 declaration(index, first);
                 continue;

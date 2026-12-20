@@ -1,43 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The execution contexts of the explicit-state routes.
+//! The route context as the explicit-state engine reads it.
 //!
-//! A route root builds the shared [`Bounds`] once, from the run's value limits
-//! and cancellation handle, and then one route-level [`Exec`] over it for the
-//! discrete visits its own search bounds count. The evaluator's context (step
-//! counter, frame stack, stop-at-step) is built from the same bounds by the
-//! system the route evaluates, and is passed to every evaluator call. Nothing
-//! here counts work: a visit is one state, edge or permutation step admitted
-//! against the run's `max_transitions`.
+//! The engine builds no context of its own: every entry takes the caller's
+//! [`EvalContext`], created at the route root. The engine admits its own
+//! discrete visits (a state, an edge or a permutation step) against the run's
+//! `max_transitions` through the route-level counters of that context, and
+//! reads a stop record for its outcome. Nothing here counts work.
 
-use filament_exact::{
-    Bounds, Cancel, CancelCause, LimitKind, StorageBudget, StorageClass, ValueLimits,
-};
-use fsl_foundation::exec::{Exec, StorageOwner};
+use filament_exact::{CancelCause, Stop};
+use fsl_eval::context::EvalContext;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::setting::Setting;
 use fsl_foundation::stop_record::{RoutePosition, StopCause, StopRecord};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-
-/// The shared bounds of one route: the value limits and the run's
-/// cancellation handle.
-#[must_use]
-pub(crate) fn bounds(limits: ValueLimits, cancel: &Cancel) -> Bounds {
-    Bounds::new(limits, cancel.clone())
-}
-
-/// The route-level context over `bounds`, owning the retained bytes the route
-/// holds for `analysis.retained_bytes`.
-pub(crate) fn route<'b>(bounds: &'b Bounds) -> Exec<'b> {
-    let retained = Setting::AnalysisRetainedBytes
-        .default_bound()
-        .unwrap_or(u64::MAX);
-    Exec::route_root(
-        bounds,
-        StorageOwner::new(
-            StorageBudget::new(StorageClass::Retained, retained),
-            Setting::AnalysisRetainedBytes.name(),
-        ),
-    )
-}
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 
 /// Admit one graph visit (a state, an edge or a permutation step) against
 /// `max_transitions`, observing cancellation first.
@@ -59,25 +34,19 @@ pub(crate) fn at(exec: &Exec<'_>, kind: &'static str, index: u64) {
 pub(crate) enum Reached {
     /// A cancellation or the deadline: never a verdict.
     Interrupted(CancelCause),
-    /// A named bound and its configured value.
+    /// A named search bound and its configured value.
     Limit(ModelCheckLimit, u64),
-    /// A bound this engine reports without a named limit.
-    Unnamed,
+    /// Any other bound: a value, storage, live-frame or input limit, kept as
+    /// its own record.
+    Stopped(Box<StopRecord>),
 }
 
 /// Read a stop record for an engine outcome.
-pub(crate) fn reached(record: &StopRecord) -> Reached {
+pub(crate) fn reached(record: Box<StopRecord>) -> Reached {
     let bound = record.bound.unwrap_or(0);
     match record.cause {
         StopCause::Cancelled => Reached::Interrupted(CancelCause::Requested),
         StopCause::Deadline => Reached::Interrupted(CancelCause::Deadline),
-        StopCause::ValueLimit => record
-            .setting
-            .and_then(|setting| setting.strip_prefix("value."))
-            .and_then(LimitKind::from_code)
-            .map_or(Reached::Unnamed, |counter| {
-                Reached::Limit(ModelCheckLimit::ValueLimit { counter }, bound)
-            }),
         StopCause::SearchLimit => match record.setting {
             Some(name) if name == Setting::ModelCheckMaxTransitions.name() => {
                 Reached::Limit(ModelCheckLimit::MaxTransitions, bound)
@@ -85,27 +54,49 @@ pub(crate) fn reached(record: &StopRecord) -> Reached {
             Some(name) if name == Setting::ModelCheckMaxStates.name() => {
                 Reached::Limit(ModelCheckLimit::MaxStates, bound)
             }
-            _ => Reached::Unnamed,
+            _ => Reached::Stopped(record),
         },
-        StopCause::StorageLimit | StopCause::LiveFrames | StopCause::InputLimit => Reached::Unnamed,
+        StopCause::ValueLimit
+        | StopCause::StorageLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => Reached::Stopped(record),
     }
 }
 
-/// Bounds no value reaches, for test worlds that exercise a route and not a
-/// limit.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn unlimited() -> Bounds {
-    bounds(
-        ValueLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-        },
-        &Cancel::new(),
-    )
+/// The incomplete cause and named limit a stop record settles.
+pub(crate) fn incomplete(record: Box<StopRecord>) -> (IncompleteCause, Option<ReachedLimit>) {
+    match reached(record) {
+        Reached::Interrupted(source) => (IncompleteCause::Cancelled { source }, None),
+        Reached::Limit(limit, value) => (
+            IncompleteCause::ResourceExhausted,
+            Some(ReachedLimit { limit, value }),
+        ),
+        Reached::Stopped(stop) => (IncompleteCause::Stopped { stop }, None),
+    }
+}
+
+/// Poll the route's cancellation where no evaluator dispatch is taken: a
+/// cache hit or a loop over retained data (R7, R10).
+///
+/// # Errors
+///
+/// The kernel's cancellation stop, carrying the observed cause.
+pub(crate) fn poll(ctx: &EvalContext<'_>) -> Result<(), Stop> {
+    let cancel = ctx.bounds().cancel();
+    if cancel.poll() {
+        if let Some(cause) = cancel.cause() {
+            return Err(Stop::Cancelled { cause });
+        }
+    }
+    Ok(())
+}
+
+/// The portable record of a kernel stop at the route, or the stop itself
+/// back when it is a semantic or physical failure, which has its own outcome.
+///
+/// # Errors
+///
+/// The original stop, when it is no bound or interruption.
+pub(crate) fn record(ctx: &EvalContext<'_>, stop: Stop) -> Result<Box<StopRecord>, Stop> {
+    ctx.portable_stop(stop, None).map_err(|not| not.0)
 }

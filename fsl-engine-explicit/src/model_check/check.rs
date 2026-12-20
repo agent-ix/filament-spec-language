@@ -94,7 +94,7 @@ use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Bounds, Cancel};
+use fsl_eval::context::EvalContext;
 use fsl_foundation::stop_record::StopRecord;
 
 use crate::model_check::exec;
@@ -126,7 +126,7 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     WeakAccessShape, DEFAULT_MEMORY_BOUND,
 };
-use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionLimit, ExpansionStop,
     InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, SubjectSystem,
@@ -142,7 +142,6 @@ use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep as FoldStep, InstanceVerdict,
 };
-#[cfg(feature = "test-support")]
 use fsl_replay_base::limits::{model_check_limits::ModelCheckLimits, SmtRunLimits};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, LoopProofCounterexample, LoopProofFailure, LoopProofObligation,
@@ -152,7 +151,6 @@ use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{
     CheckItem, Instance, ItemRefusal, ModelCheckItem, Translation,
 };
-use fsl_replay_base::model_check::limits::value_bound;
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
@@ -739,13 +737,36 @@ impl From<EncodingRefusal> for Halt {
     }
 }
 
+impl From<StateKeyError> for Halt {
+    /// An encoding refusal stays one; a kernel stop is carried unchanged to
+    /// the run's end, which settles it as the run's stop.
+    fn from(error: StateKeyError) -> Self {
+        Self::Refusal(key_refusal(error))
+    }
+}
+
+/// A state key failure as a refusal: an encoding refusal stays one, and a
+/// kernel stop is carried unchanged for [`settle_stop`].
+pub(super) fn key_refusal(error: StateKeyError) -> ModelCheckRefusal {
+    match error {
+        StateKeyError::Encoding(refusal) => ModelCheckRefusal::Encoding(refusal),
+        StateKeyError::Stopped(stop) => stopped_refusal(stop),
+    }
+}
+
 /// What a `holds` atom that gave no reading refuses the check with
 /// (QSL-1039); the exhausted bound, which stops the check with a limit
 /// instead, is returned as the `Err`.
-pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Box<StopRecord>> {
+pub(super) fn atom_refusal(
+    stop: AtomStop,
+    ctx: &EvalContext<'_>,
+) -> Result<ModelCheckRefusal, Box<StopRecord>> {
     match stop {
         AtomStop::Encoding(error) => Ok(ModelCheckRefusal::Encoding(error)),
-        AtomStop::Incomplete(record) => Err(record),
+        AtomStop::Stopped(stop) => match exec::record(ctx, stop) {
+            Ok(record) => Err(record),
+            Err(other) => Ok(stopped_refusal(other)),
+        },
         AtomStop::FamilyIncomplete(cause) => Ok(ModelCheckRefusal::FamilyIncomplete(cause)),
         AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(*outcome)),
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
@@ -2646,25 +2667,83 @@ impl ProtocolRun<'_> {
 /// broke an invariant.
 pub(super) fn expansion_stopped(
     stop: ExpansionStop,
-    value_limits: &filament_exact::ValueLimits,
+    ctx: &EvalContext<'_>,
     max_candidates: u64,
 ) -> Result<Option<(IncompleteCause, Option<ReachedLimit>)>, ModelCheckRefusal> {
     if let Some(requested) = stop.allocation_requested {
         return Err(EncodingRefusal::Allocation { requested }.into());
     }
-    let limit = match stop.limit {
-        Some(ExpansionLimit::ValueLimit(counter)) => ReachedLimit {
-            limit: ModelCheckLimit::ValueLimit { counter },
-            value: value_bound(value_limits, counter),
-        },
-        Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: max_candidates,
-        },
-        None if stop.is_internal_failure() => return Ok(None),
-        None => return Ok(Some((IncompleteCause::ResourceExhausted, None))),
+    if let Some(kernel) = stop.kernel_stop() {
+        // A value, storage or live-frame bound, or an interruption, is the
+        // route's own stop record; a semantic kernel refusal is a broken
+        // expansion.
+        return Ok(exec::record(ctx, kernel.clone())
+            .ok()
+            .map(exec::incomplete));
+    }
+    match stop.limit {
+        Some(ExpansionLimit::MaxCandidates) => Ok(Some((
+            IncompleteCause::ResourceExhausted,
+            Some(ReachedLimit {
+                limit: ModelCheckLimit::MaxCandidates,
+                value: max_candidates,
+            }),
+        ))),
+        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
+            Ok(Some((IncompleteCause::ResourceExhausted, None)))
+        }
+        None if stop.is_internal_failure() => Ok(None),
+        None => Ok(Some((IncompleteCause::ResourceExhausted, None))),
+    }
+}
+
+/// A refusal that carries a kernel stop unchanged, for a helper whose error
+/// is a [`ModelCheckRefusal`]; [`settle_stop`] turns it into the run's
+/// stopped outcome at the entry.
+pub(super) fn stopped_refusal(stop: filament_exact::Stop) -> ModelCheckRefusal {
+    ModelCheckRefusal::StateUnobservable(ExpansionStop::from_stop(stop))
+}
+
+/// The kernel stop a refusal carries, if it carries one.
+fn carried_stop(refusal: &ModelCheckRefusal) -> Option<&filament_exact::Stop> {
+    match refusal {
+        ModelCheckRefusal::StateUnobservable(stop) => stop.kernel_stop(),
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Stopped(stop))
+        | ModelCheckRefusal::Item(
+            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
+        ) => Some(stop),
+        _ => None,
+    }
+}
+
+/// A stop is never a refusal: a refusal that carries a bound or an
+/// interruption of the route settles as the run's stopped outcome; every
+/// other refusal stays one.
+///
+/// # Errors
+///
+/// The refusal, when it carries no such stop.
+pub(super) fn settle_stop<T: SubjectTransition>(
+    result: Result<ModelCheckOutcome<T>, ModelCheckRefusal>,
+    ctx: &EvalContext<'_>,
+) -> Result<ModelCheckOutcome<T>, ModelCheckRefusal> {
+    let Err(refusal) = result else {
+        return result;
     };
-    Ok(Some((IncompleteCause::ResourceExhausted, Some(limit))))
+    let Some(stop) = carried_stop(&refusal).cloned() else {
+        return Err(refusal);
+    };
+    match exec::record(ctx, stop) {
+        Ok(record) => {
+            let (cause, limit) = exec::incomplete(record);
+            Ok(ModelCheckOutcome::Stopped {
+                cause,
+                limit,
+                stats: RunStats::default(),
+            })
+        }
+        Err(_) => Err(refusal),
+    }
 }
 
 /// Apply the shared preservation and capability policy before constructing
@@ -3623,6 +3702,7 @@ pub(super) fn precheck(
     item: &ModelCheckItem<'_>,
     system: &ModelSystem<'_>,
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Admitted, ModelCheckRefusal> {
     let form = TableForm::of(item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
     if let Some(reduction) = reduce::not_preserving(reductions, form) {
@@ -3632,7 +3712,7 @@ pub(super) fn precheck(
         })));
     }
     let group = reduce::admit(system, &reductions.symmetry).map_err(ModelCheckRefusal::Symmetry)?;
-    let closed = match reduce::closure_under_limit(system, &group, max_states) {
+    let closed = match reduce::closure_under_limit(system, &group, max_states, ctx) {
         Ok(closed) => closed,
         Err(reduce::ClosureRefusal::OverBudget) => {
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
@@ -3645,9 +3725,8 @@ pub(super) fn precheck(
             }));
         }
         Err(reduce::ClosureRefusal::Stopped(stop)) => {
-            let (cause, limit) =
-                expansion_stopped(stop, &system.value_limits(), system.max_candidates())?
-                    .ok_or_else(|| fault("model-expansion-invariant"))?;
+            let (cause, limit) = expansion_stopped(stop, ctx, system.max_candidates())?
+                .ok_or_else(|| fault("model-expansion-invariant"))?;
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
                 cause,
                 limit,
@@ -3688,8 +3767,11 @@ pub(super) fn precheck(
 pub(super) fn claim_bindings(
     system: &ModelSystem<'_>,
     over: &filament_exact::ValueType,
+    ctx: &EvalContext<'_>,
 ) -> Result<ClaimBindings, ModelCheckRefusal> {
-    system.claim_bindings(over).map_err(not_simulated)
+    system
+        .claim_bindings(over, ctx.bounds(), ctx.builder())
+        .map_err(not_simulated)
 }
 
 /// The undecided cause of a claim with no instance (FR-125-AC-13).
@@ -3711,7 +3793,12 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
         NotSimulated::UnboundCapacity(names) => ModelCheckRefusal::UnboundCapacity(names),
         NotSimulated::Extent(failure) => ModelCheckRefusal::Extent(Box::new(failure)),
         NotSimulated::KeyEncoding(error) => ModelCheckRefusal::Encoding(error),
-        _ => fault("bounds-precheck-returns-only-requires-bound-or-extent"),
+        NotSimulated::Stopped(stop) => stopped_refusal(stop),
+        NotSimulated::GeneratorMismatch { .. }
+        | NotSimulated::EmptyInitial
+        | NotSimulated::ProtocolInitial(_) => {
+            fault("bounds-precheck-returns-only-requires-bound-or-extent")
+        }
     }
 }
 
@@ -3730,20 +3817,6 @@ fn prepare_stop<T: SubjectTransition>(
                 stats: RunStats::default(),
             })
         }
-        ModelCheckRefusal::Translation(AutomatonError::ValueLimit { limit_kind, limit })
-        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::ValueLimit {
-            limit_kind,
-            limit,
-        })) => Ok(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::ValueLimit {
-                    counter: limit_kind,
-                },
-                value: limit,
-            }),
-            stats: RunStats::default(),
-        }),
         other => Err(other),
     }
 }
@@ -3756,8 +3829,9 @@ fn prepare<'a>(
     max_automaton_states: u64,
     counting: Counting,
     on_each: bool,
-    bounds: &Bounds,
+    ctx: &EvalContext<'_>,
 ) -> Result<Prepared<'a>, ModelCheckRefusal> {
+    let cancel = ctx.bounds().cancel();
     let ModelCheckItem::Clause { clause, letters } = item else {
         // The derived items read one atom, true at every position, so they
         // share an automaton.
@@ -3803,13 +3877,15 @@ fn prepare<'a>(
                 evaluator_clause,
                 counting == Counting::ByKind,
                 max_automaton_states,
-                bounds,
+                cancel.clone(),
             )
         } else {
             match counting {
-                Counting::Every => translate(evaluator_clause, max_automaton_states, bounds),
+                Counting::Every => {
+                    translate(evaluator_clause, max_automaton_states, cancel.clone())
+                }
                 Counting::ByKind => {
-                    translate_counted(evaluator_clause, max_automaton_states, bounds)
+                    translate_counted(evaluator_clause, max_automaton_states, cancel.clone())
                 }
             }
         }
