@@ -15,7 +15,6 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::simulation::model::{SearchItem, TimedSystem, EN1_DIGITAL};
 use fsl_replay_base::not_digitisable::vocabulary::{NotDigitisable, NotDigitisableRule};
@@ -118,7 +117,6 @@ pub fn digitisation_decline(
     };
     let formula = clause.formula();
     let nodes = formula.nodes();
-    let zero = Rational::from_integer(Integer::zero());
     // The occurrences in the normal form of the operators that count for (c):
     // (node, whether (d) is broken, whether (e) is broken).
     let mut counted = Vec::new();
@@ -131,7 +129,7 @@ pub fn digitisation_decline(
         let bounds = |interval: Option<&CheckedInterval>| match interval {
             None => (false, false),
             Some(CheckedInterval::Timed(interval)) => {
-                let late = *interval.lower() != zero;
+                let late = !interval.lower().is_zero();
                 (late || interval.is_bounded(), late && interval.is_bounded())
             }
             Some(CheckedInterval::Steps(interval)) => {

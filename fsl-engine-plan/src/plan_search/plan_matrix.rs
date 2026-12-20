@@ -3,17 +3,15 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{Integer, NonZeroInteger, Rational};
+use filament_exact::{Integer, IntegerArithmetic, Rational};
 use fsl_engine_kernel::zone_check::dbm::Dbm;
-use fsl_eval::automaton::{
-    fund_plan_matrix, plan_clock_bound, plan_clock_ratio, policy_number, AutomatonError,
-    PolicyStateError,
-};
+use fsl_eval::automaton::{AutomatonError, PolicyStateError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
 
-use super::timed_regions::PlanZones;
+use super::timed_regions::{kernel_stop, PlanZones};
+use crate::route;
 
 type Stop = PlanRegionFailure;
 
@@ -31,7 +29,7 @@ impl PlanClockBound {
         }
     }
 
-    pub(super) fn owned(&self, owner: &PlanZones<'_, '_>) -> Result<Self, Stop> {
+    pub(super) fn owned(&self, owner: &PlanZones<'_>) -> Result<Self, Stop> {
         Ok(match self {
             Self::Infinite => Self::Infinite,
             Self::Finite { value, strict } => Self::Finite {
@@ -41,8 +39,8 @@ impl PlanClockBound {
         })
     }
 
-    fn order(&self, owner: &PlanZones<'_, '_>, right: &Self) -> Result<Ordering, Stop> {
-        owner.visit_units(1)?;
+    fn order(&self, owner: &PlanZones<'_>, right: &Self) -> Result<Ordering, Stop> {
+        owner.poll()?;
         Ok(match (self, right) {
             (Self::Infinite, Self::Infinite) => Ordering::Equal,
             (Self::Infinite, _) => Ordering::Greater,
@@ -60,8 +58,8 @@ impl PlanClockBound {
         })
     }
 
-    fn plus(&self, owner: &PlanZones<'_, '_>, other: &Self) -> Result<Self, Stop> {
-        owner.visit_units(1)?;
+    fn plus(&self, owner: &PlanZones<'_>, other: &Self) -> Result<Self, Stop> {
+        owner.poll()?;
         Ok(match (self, other) {
             (
                 Self::Finite {
@@ -102,14 +100,14 @@ fn invalid() -> Stop {
 }
 
 impl Matrix {
-    pub(super) fn universe(owner: &mut PlanZones<'_, '_>, size: usize) -> Result<Self, Stop> {
+    pub(super) fn universe(owner: &mut PlanZones<'_>, size: usize) -> Result<Self, Stop> {
         let mut bounds = Vec::new();
         let entries = size.checked_mul(size).ok_or_else(invalid)?;
         owner.reserve(&mut bounds, entries)?;
-        owner.visit_units(entries)?;
+        owner.poll()?;
         bounds.resize_with(entries, || PlanClockBound::Infinite);
         for index in 0..size {
-            owner.visit_units(2)?;
+            owner.poll()?;
             bounds[index] = PlanClockBound::closed(Integer::zero());
             bounds[index * size + index] = PlanClockBound::closed(Integer::zero());
         }
@@ -135,11 +133,11 @@ impl Matrix {
         Ok(&self.bounds[row * self.size + column])
     }
 
-    pub(super) fn copied(&self, owner: &mut PlanZones<'_, '_>) -> Result<Self, Stop> {
+    pub(super) fn copied(&self, owner: &mut PlanZones<'_>) -> Result<Self, Stop> {
         let mut bounds = Vec::new();
         owner.reserve(&mut bounds, self.bounds.len())?;
         for bound in &self.bounds {
-            owner.visit_units(1)?;
+            owner.poll()?;
             bounds.push(bound.owned(owner)?);
         }
         Ok(Self {
@@ -149,7 +147,7 @@ impl Matrix {
         })
     }
 
-    pub(super) fn agrees(&self, owner: &PlanZones<'_, '_>, other: &Self) -> Result<bool, Stop> {
+    pub(super) fn agrees(&self, owner: &PlanZones<'_>, other: &Self) -> Result<bool, Stop> {
         if self.size != other.size || self.empty != other.empty {
             return Ok(false);
         }
@@ -161,7 +159,7 @@ impl Matrix {
         Ok(true)
     }
 
-    pub(super) fn from_schedule(owner: &mut PlanZones<'_, '_>, zone: &Dbm) -> Result<Self, Stop> {
+    pub(super) fn from_schedule(owner: &mut PlanZones<'_>, zone: &Dbm) -> Result<Self, Stop> {
         let size = zone.dim();
         let mut bounds = Vec::new();
         owner.reserve(&mut bounds, size.checked_mul(size).ok_or_else(invalid)?)?;
@@ -180,9 +178,9 @@ impl Matrix {
         })
     }
 
-    pub(super) fn elapse(&mut self, owner: &PlanZones<'_, '_>) -> Result<(), Stop> {
+    pub(super) fn elapse(&mut self, owner: &PlanZones<'_>) -> Result<(), Stop> {
         for index in 1..self.size {
-            owner.visit_units(1)?;
+            owner.poll()?;
             self.bounds[index * self.size] = PlanClockBound::Infinite;
         }
         Ok(())
@@ -190,7 +188,7 @@ impl Matrix {
 
     pub(super) fn narrow(
         &mut self,
-        owner: &PlanZones<'_, '_>,
+        owner: &PlanZones<'_>,
         row: usize,
         column: usize,
         bound: &PlanClockBound,
@@ -207,7 +205,7 @@ impl Matrix {
 
     pub(super) fn restricted(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_>,
         row: usize,
         column: usize,
         bound: &PlanClockBound,
@@ -225,7 +223,7 @@ impl Matrix {
 
     fn classify(
         &self,
-        owner: &PlanZones<'_, '_>,
+        owner: &PlanZones<'_>,
         row: usize,
         column: usize,
         bound: &PlanClockBound,
@@ -246,7 +244,7 @@ impl Matrix {
 
     fn close_at(
         &mut self,
-        owner: &PlanZones<'_, '_>,
+        owner: &PlanZones<'_>,
         row: usize,
         column: usize,
         bound: &PlanClockBound,
@@ -267,9 +265,9 @@ impl Matrix {
         Ok(())
     }
 
-    pub(super) fn double(&mut self, owner: &PlanZones<'_, '_>) -> Result<(), Stop> {
+    pub(super) fn double(&mut self, owner: &PlanZones<'_>) -> Result<(), Stop> {
         for bound in &mut self.bounds {
-            owner.visit_units(1)?;
+            owner.poll()?;
             if let PlanClockBound::Finite { value, .. } = bound {
                 *value = owner.sum(value, value)?;
             }
@@ -278,49 +276,59 @@ impl Matrix {
     }
 }
 
-impl PlanZones<'_, '_> {
+impl PlanZones<'_> {
     pub(super) fn sum(&self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
-        self.scalar(|admission| left.add_reserved(right, admission))
+        route::integer(IntegerArithmetic::Add(left, right), &self.exec).map_err(kernel_stop)
     }
 
     pub(super) fn difference(&self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
-        self.scalar(|admission| left.sub_reserved(right, admission))
+        route::integer(IntegerArithmetic::Subtract(left, right), &self.exec).map_err(kernel_stop)
+    }
+
+    pub(super) fn product(&self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
+        route::integer(IntegerArithmetic::Multiply(left, right), &self.exec).map_err(kernel_stop)
     }
 
     pub(super) fn order(&self, left: &Integer, right: &Integer) -> Result<Ordering, Stop> {
-        policy_number(self.system, |mut funding| {
-            left.compare_with_funding(right, &mut funding)
-        })
-        .map_err(Into::into)
+        route::order(left, right, &self.exec).map_err(kernel_stop)
     }
 
     pub(super) fn ratio(&self, value: &Integer, scale: &Integer) -> Result<Rational, Stop> {
-        plan_clock_ratio(self.system, value, scale).map_err(Into::into)
+        if scale.is_zero() {
+            return Err(PolicyStateError::Invalid.into());
+        }
+        route::ratio(value, scale, &self.exec).map_err(kernel_stop)
     }
 
-    pub(super) fn scalar(
+    /// The integral matrix coordinate of `bound` in this word's scale. Idle
+    /// timestamps past the cut keep the common physical cut index.
+    pub(super) fn clock_bound(
         &self,
-        operation: impl FnOnce(
-            &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        ) -> Result<Integer, filament_exact::IntegerReserveError>,
-    ) -> Result<Integer, Stop> {
-        let value = fund_plan_matrix(self.system, |admission, _| operation(admission))?.map_err(
-            |original| match original {
-                filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid,
-                filament_exact::IntegerReserveError::Allocation { requested } => {
-                    PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation {
-                        requested,
-                    })
-                }
-            },
-        )?;
-        fund_plan_matrix(self.system, |admission, _| admission.integer(&value))?
-            .map_err(PolicyStateError::from)?;
-        Ok(value)
+        position: usize,
+        start: usize,
+        bound: &Rational,
+    ) -> Result<(usize, usize, Integer), Stop> {
+        let value = route::scaled_clock(self.scale, bound, &self.exec)
+            .map_err(kernel_stop)?
+            .ok_or(PolicyStateError::Invalid)?;
+        let (row, column) = (position.min(self.cut), start.min(self.cut));
+        if position <= self.cut && start <= self.cut {
+            return Ok((row, column, value));
+        }
+        let time = Integer::from(position.saturating_sub(self.cut) as u64);
+        let origin = Integer::from(start.saturating_sub(self.cut) as u64);
+        let difference = self.difference(&time, &origin)?;
+        let adjustment = self.product(&difference, self.scale)?;
+        Ok((row, column, self.difference(&value, &adjustment)?))
+    }
+
+    /// The exact quotient of an even `sum` by two.
+    pub(super) fn half(&self, sum: &Integer) -> Result<Integer, Stop> {
+        route::floor_quotient(sum, &Integer::from(2_u64), &self.exec).map_err(kernel_stop)
     }
 }
 
-impl PlanZones<'_, '_> {
+impl PlanZones<'_> {
     #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
     pub(super) fn retain_dense_cell(
         &mut self,
@@ -384,10 +392,8 @@ impl PlanZones<'_, '_> {
                 _ => &grid,
             };
             let sum = self.sum(&low, high)?;
-            let two = Integer::from(2_u64);
             if sum.is_even() {
-                let divisor = NonZeroInteger::try_from(&two).map_err(|_| invalid())?;
-                self.scalar(|budget| sum.exact_div_reserved(divisor, budget))?
+                self.half(&sum)?
             } else {
                 zone.double(self)?;
                 *scale = self.sum(scale, scale)?;
@@ -428,8 +434,7 @@ impl PlanZones<'_, '_> {
         reversed: bool,
         strict: bool,
     ) -> Result<Option<Matrix>, Stop> {
-        let (left, right, value) =
-            plan_clock_bound(self.system, self.scale, self.cut, position, start, bound)?;
+        let (left, right, value) = self.clock_bound(position, start, bound)?;
         let (left, right, value) = if reversed {
             (right, left, self.difference(&Integer::zero(), &value)?)
         } else {

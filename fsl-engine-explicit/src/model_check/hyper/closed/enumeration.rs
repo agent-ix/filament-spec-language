@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use filament_exact::Meter;
 use fsl_eval::hyper::{
     judge_closed_tuple, ClosedExecution, ClosedInputs, ClosedStep, ClosedVerdict,
 };
 use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind,
@@ -20,7 +20,7 @@ use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 use super::super::{fault, widen, Run, Totals};
-use super::reduction::{charge, Admission, ClosedOrderMember, Order, Scope, Stop};
+use super::reduction::{Admission, ClosedOrderMember, Order, Scope, Stop};
 use super::{ConstraintReading, Reading};
 
 struct Open {
@@ -60,11 +60,11 @@ impl Run<'_, '_> {
         inputs: &ClosedInputs<'_>,
         horizon: u64,
         totals: &mut Totals,
-        meter: &mut Meter,
         matched: &mut bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Scope, Stop> {
         let selected = self.symmetric || self.request.reductions.constraint.is_some();
-        let members = self.closed_order_members(inputs.instance, selected, meter)?;
+        let members = self.closed_order_members(inputs.instance, selected, ctx)?;
         let mut initial = Vec::with_capacity(self.slots.len());
         for subject in &self.slots {
             let system = self
@@ -73,12 +73,12 @@ impl Run<'_, '_> {
                 .ok_or_else(|| fault("a-finite-variable-names-a-subject"))?;
             let mut paths = Vec::new();
             for (index, state) in system
-                .try_initial()
+                .try_initial(ctx)
                 .map_err(|stop| Stop::Expansion(*subject, stop))?
                 .into_iter()
                 .enumerate()
             {
-                charge(meter, self.cancel)?;
+                self.charge(ctx)?;
                 paths.push(ClosedExecution {
                     initial: index,
                     states: vec![state],
@@ -105,11 +105,11 @@ impl Run<'_, '_> {
             selected,
             &mut frontier,
             &mut serial,
-            meter,
+            ctx,
         )?;
         let mut scope = Scope::default();
         while let Some(((order, _, _), work)) = frontier.pop_first() {
-            charge(meter, self.cancel)?;
+            self.charge(ctx)?;
             match work {
                 Work::Choices(choices) => {
                     if let Some(component) = choices.ranges.iter().position(|range| range.len() > 1)
@@ -126,7 +126,7 @@ impl Run<'_, '_> {
                             selected,
                             &mut frontier,
                             &mut serial,
-                            meter,
+                            ctx,
                         )?;
                         self.queue_closed_choices(
                             right,
@@ -134,7 +134,7 @@ impl Run<'_, '_> {
                             selected,
                             &mut frontier,
                             &mut serial,
-                            meter,
+                            ctx,
                         )?;
                         continue;
                     }
@@ -158,7 +158,7 @@ impl Run<'_, '_> {
                         },
                         &mut scope,
                         totals,
-                        meter,
+                        ctx,
                     )? {
                         continue;
                     }
@@ -199,7 +199,7 @@ impl Run<'_, '_> {
                             .last()
                             .ok_or_else(|| fault("a-finite-prefix-has-a-current-state"))?;
                         let expanded = system
-                            .successors(state)
+                            .successors(state, ctx)
                             .map_err(|stop| Stop::Expansion(component, stop))?;
                         // A contract conjunction with no value is no disabled
                         // step (ADR-018 UE-6); a refused one leaves the
@@ -211,8 +211,12 @@ impl Run<'_, '_> {
                                 // is refuted there, never read as a disabled step
                                 // (ADR-018 UE-6, ADR-023 HV-8).
                                 let tuple = node.paths.iter().collect::<Vec<_>>();
-                                let outcome =
-                                    self.read_prefix_undefined(inputs.instance, &tuple, totals)?;
+                                let outcome = self.read_prefix_undefined(
+                                    inputs.instance,
+                                    &tuple,
+                                    totals,
+                                    ctx,
+                                )?;
                                 return Err(Stop::Outcome(Box::new(outcome)));
                             }
                             Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
@@ -231,10 +235,14 @@ impl Run<'_, '_> {
                         }
                         let mut options = Vec::with_capacity(expanded.successors.len());
                         for (transition, state) in expanded.successors {
-                            charge(meter, self.cancel)?;
+                            self.charge(ctx)?;
                             let (_, post_state) = system
-                                .state_key(&state, filament_semantic_value::identity_limits::IdentityLimits::default())
-                                .map_err(crate::model_check::refusal::ModelCheckRefusal::Encoding)?;
+                                .state_key(
+                                    &state,
+                                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                    ctx,
+                                )
+                                .map_err(crate::model_check::check::key_refusal)?;
                             let mut following = path.clone();
                             following.states.push(state);
                             following.steps.push(ClosedStep {
@@ -256,8 +264,8 @@ impl Run<'_, '_> {
                             &node.paths,
                             &mut scope,
                             totals,
-                            meter,
                             matched,
+                            ctx,
                         )?;
                         continue;
                     }
@@ -279,7 +287,7 @@ impl Run<'_, '_> {
                         selected,
                         &mut frontier,
                         &mut serial,
-                        meter,
+                        ctx,
                     )?;
                 }
             }
@@ -294,11 +302,11 @@ impl Run<'_, '_> {
         selected: bool,
         frontier: &mut Frontier,
         serial: &mut usize,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), Stop> {
-        charge(meter, self.cancel)?;
+        self.charge(ctx)?;
         let order =
-            self.closed_choice_order(&choices.paths, &choices.ranges, members, selected, meter)?;
+            self.closed_choice_order(&choices.paths, &choices.ranges, members, selected, ctx)?;
         frontier.insert((order, 1, *serial), Work::Choices(choices));
         *serial += 1;
         Ok(())
@@ -310,8 +318,8 @@ impl Run<'_, '_> {
         paths: &[ClosedExecution],
         scope: &mut Scope,
         totals: &mut Totals,
-        meter: &mut Meter,
         matched: &mut bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), Stop> {
         let canonical = self.retain_closed(
             paths,
@@ -319,7 +327,7 @@ impl Run<'_, '_> {
             Admission::Complete,
             scope,
             totals,
-            meter,
+            ctx,
         )?;
         let representative = scope
             .complete
@@ -329,11 +337,12 @@ impl Run<'_, '_> {
             return Ok(());
         }
         let tuple = representative.paths.iter().collect::<Vec<_>>();
-        match self.tuple_reading(judge_closed_tuple(inputs, &tuple), matched, totals)? {
+        let verdict = judge_closed_tuple(inputs, &tuple, ctx);
+        match self.tuple_reading(verdict, matched, totals, ctx)? {
             Reading::Continue => Ok(()),
             Reading::Ended(outcome) => Err(Stop::Outcome(Box::new(outcome))),
             Reading::Undefined { found, .. } => Err(Stop::Outcome(Box::new(
-                self.undefined_outcome(inputs.instance, &tuple, *found, totals)?,
+                self.undefined_outcome(inputs.instance, &tuple, *found, totals, ctx)?,
             ))),
             Reading::Refuted(position) => Err(Stop::Outcome(Box::new(HyperOutcome::Violated {
                 counterexample: Box::new(HyperCounterexample {
@@ -353,13 +362,11 @@ impl Run<'_, '_> {
         prefix: Prefix<'_>,
         scope: &mut Scope,
         totals: &mut Totals,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, Stop> {
         let paths = prefix.paths.iter().collect::<Vec<_>>();
-        let reading = self.closed_admission(inputs, &paths, prefix.position, totals)?;
-        if self.cancel.cause().is_some() {
-            return Err(Stop::Cancelled);
-        }
+        let reading = self.closed_admission(inputs, &paths, prefix.position, totals, ctx)?;
+        ctx.route().poll().map_err(Stop::Stopped)?;
         match reading {
             ConstraintReading::Allowed => Ok(true),
             ConstraintReading::Unmatched => Ok(false),
@@ -370,15 +377,15 @@ impl Run<'_, '_> {
                     Admission::Boundary,
                     scope,
                     totals,
-                    meter,
+                    ctx,
                 )?;
                 Ok(false)
             }
             ConstraintReading::Ended(outcome) => Err(Stop::Outcome(Box::new(outcome))),
             ConstraintReading::Stopped(ClosedVerdict::Undefined(found)) => Err(Stop::Outcome(
-                Box::new(self.undefined_outcome(inputs.instance, &paths, *found, totals)?),
+                Box::new(self.undefined_outcome(inputs.instance, &paths, *found, totals, ctx)?),
             )),
-            ConstraintReading::Stopped(verdict) => match self.stopped_reading(verdict, totals)? {
+            ConstraintReading::Stopped(verdict) => match self.stopped_reading(verdict, totals, ctx)? {
                 Reading::Ended(outcome) => Err(Stop::Outcome(Box::new(outcome))),
                 Reading::Continue | Reading::Refuted(_) | Reading::Undefined { .. } => {
                     Err(fault("a-stopped-prefix-admission-ends-the-item").into())

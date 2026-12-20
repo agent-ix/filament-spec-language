@@ -51,7 +51,6 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Cancel, Rational};
 use fsl_engine_kernel::model_check::refinement_kernel::{
     step::{check_initial, check_step},
     subject::{open_systems, RefinementSystems},
@@ -61,6 +60,7 @@ use fsl_eval::simulation::model::{
     PlaceConstraint, TimedSubjectRefusal, TimedSystem,
 };
 use fsl_eval::simulation::BOUND_POSITIONS;
+use fsl_eval::context::EvalContext;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::simulation::vocabulary::CertifiedPosition;
 use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, Taken};
@@ -77,9 +77,11 @@ use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
 
 use super::certificate::Proof;
-use super::concretise::{concretise, Stage, Target};
+use super::concretise::{Stage, Target};
 use super::divergence::{Escape, EscapeWitness};
+use crate::numbers::not_positive;
 use super::search::{
+    copy_constraint,
     not_simulated, widen, Halt, Inserted, Judged, Run, Searched, ZoneArrival, ZoneCheckLimit,
     ZoneCheckLimits, ZoneCheckRefusal, ZoneStop, ZoneUndecided,
 };
@@ -143,9 +145,9 @@ impl From<ZoneCheckRefusal> for TimedRefinementRefusal {
 /// invariant.
 pub fn check_timed_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, false).map(|run| run.outcome)
+    check_refinement_with_time_source(request, ctx, false).map(|run| run.outcome)
 }
 
 /// EN-6's refinement product for an untimed concrete model with arbitrary
@@ -154,9 +156,9 @@ pub fn check_timed_refinement<S>(
 /// occupy the auxiliary zone dimensions.
 pub fn check_free_delay_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, true).map(|run| run.outcome)
+    check_refinement_with_time_source(request, ctx, true).map(|run| run.outcome)
 }
 
 fn timed_subject_refusal(refusal: TimedSubjectRefusal) -> TimedRefinementRefusal {
@@ -182,16 +184,16 @@ pub struct TimedRefinementRun<'a, S> {
 #[implements("FR-940-AC-61")]
 pub fn check_timed_refinement_retaining_systems<'a, S>(
     request: TimedRefinementRequest<'a, S>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, cancel, false)
+    check_refinement_with_time_source(request, ctx, false)
 }
 
 #[implements("FR-940-AC-61")]
 #[implements("FR-230-AC-78")]
 fn check_refinement_with_time_source<'a, S>(
     request: TimedRefinementRequest<'a, S>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     free_delay: bool,
 ) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
     let refinement = request.refinement;
@@ -204,15 +206,20 @@ fn check_refinement_with_time_source<'a, S>(
         &request.concrete,
         request.abstract_package,
         request.abstract_initial.clone(),
+        ctx,
     )
     .map_err(TimedRefinementRefusal::Subject)?;
     let outcome = (|| {
         // Timed constructors classify data domains with their actual clock
         // profile bound. An untimed abstract subject keeps the generic preflight.
         let timed = if free_delay {
-            TimedSystem::free_delay(&concrete, fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS)
+            TimedSystem::free_delay(
+                &concrete,
+                fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+                ctx,
+            )
         } else {
-            TimedSystem::new(&concrete, refinement.concrete_model())
+            TimedSystem::new(&concrete, refinement.concrete_model(), ctx)
         }
         .map_err(timed_subject_refusal)?;
         if timed.carries_clocks() {
@@ -224,11 +231,11 @@ fn check_refinement_with_time_source<'a, S>(
             .is_some()
         {
             Some(
-                TimedSystem::new(&abstract_system, refinement.abstract_model())
+                TimedSystem::new(&abstract_system, refinement.abstract_model(), ctx)
                     .map_err(timed_subject_refusal)?,
             )
         } else {
-            check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
+            check_model_bounds(&abstract_system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
             None
         };
         if auxiliary_timed
@@ -237,21 +244,29 @@ fn check_refinement_with_time_source<'a, S>(
         {
             return Err(ZoneCheckRefusal::CarriedClocks.into());
         }
-        let mut run = Run::new(
+        let mut run = match Run::new(
             &timed,
             Judged::Refinement,
             None,
             &[],
             request.limits,
-            cancel,
-            fsl_foundation::budget::Budget::from_settings(
-                &request.limits,
-                timed.system().meter_limits(),
-                cancel,
-            ),
-        );
+            ctx,
+        ) {
+            Ok(run) => run,
+            Err(halt) => {
+                return Ok(TimedRefinementOutcome {
+                    safety: safety_of_halt(halt)?,
+                    liveness: None,
+                });
+            }
+        };
         if let Some(auxiliary_timed) = &auxiliary_timed {
-            run.include_auxiliary_timed(auxiliary_timed);
+            if let Err(halt) = run.include_auxiliary_timed(auxiliary_timed) {
+                return Ok(TimedRefinementOutcome {
+                    safety: safety_of_halt(halt)?,
+                    liveness: None,
+                });
+            }
         }
         let mut product = Product {
             refinement,
@@ -295,23 +310,7 @@ fn check_refinement_with_time_source<'a, S>(
         });
         let safety = match ended {
             Ok(outcome) => outcome,
-            Err(Halt::Refusal(refusal)) => return Err(refusal.into()),
-            Err(Halt::Outcome(searched)) => match *searched {
-                Searched::Stopped { cause, stats } => TimedSafetyOutcome::Stopped {
-                    cause: TimedRefinementStop::Zone(cause),
-                    stats,
-                },
-                Searched::Undecided { cause, stats } => TimedSafetyOutcome::Undecided {
-                    cause: TimedRefinementUndecided::Zone(cause),
-                    stats,
-                },
-                Searched::Graph { .. }
-                | Searched::Holds { .. }
-                | Searched::HoldsReduced { .. }
-                | Searched::Violated { .. } => {
-                    return Err(ZoneCheckRefusal::Fault("refinement-halt").into());
-                }
-            },
+            Err(halt) => safety_of_halt(halt)?,
         };
         let liveness = if refinement
             .facts()
@@ -336,11 +335,41 @@ fn check_refinement_with_time_source<'a, S>(
     })
 }
 
+/// A state-key error as the run's halt: a kernel stop stays a stop.
+fn key_halt(run: &Run<'_, '_, '_, '_>, error: fsl_eval::simulation::StateKeyError) -> Halt {
+    match error {
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => run.stopped(stop),
+        _ => Halt::from(ZoneCheckRefusal::Fault("position-key")),
+    }
+}
+
+/// The safety outcome a halted run settles: its stop or undecided cause, the
+/// refusal otherwise.
+fn safety_of_halt<S>(halt: Halt) -> Result<TimedSafetyOutcome<S>, ZoneCheckRefusal> {
+    match halt {
+        Halt::Refusal(refusal) => Err(refusal),
+        Halt::Outcome(searched) => match *searched {
+            Searched::Stopped { cause, stats } => Ok(TimedSafetyOutcome::Stopped {
+                cause: TimedRefinementStop::Zone(cause),
+                stats,
+            }),
+            Searched::Undecided { cause, stats } => Ok(TimedSafetyOutcome::Undecided {
+                cause: TimedRefinementUndecided::Zone(cause),
+                stats,
+            }),
+            Searched::Graph { .. }
+            | Searched::Holds { .. }
+            | Searched::HoldsReduced { .. }
+            | Searched::Violated { .. } => Err(ZoneCheckRefusal::Fault("refinement-halt")),
+        },
+    }
+}
+
 /// The liveness half over the product of a holding safety half; its
 /// counts are the liveness product's own.
 fn liveness(
     product: &mut Product<'_, '_>,
-    run: &mut Run<'_, '_, '_>,
+    run: &mut Run<'_, '_, '_, '_>,
 ) -> Result<TimedLivenessOutcome, TimedRefinementRefusal> {
     let (decided, stats) = product.liveness(run);
     Ok(match decided {
@@ -470,6 +499,7 @@ impl Product<'_, '_> {
     /// source ordinals and compact target order.
     pub(super) fn candidate_stutters(
         &self,
+        run: &Run<'_, '_, '_, '_>,
         source: usize,
         target: usize,
         survivors: &[usize],
@@ -496,13 +526,13 @@ impl Product<'_, '_> {
                     .ok_or(ZoneCheckRefusal::Fault("candidate-stutter-target-ordinal"))?;
                 let pre_state = self
                     .abstract_system
-                    .state_key_of(pre_state)
-                    .map_err(|_| ZoneCheckRefusal::Fault("candidate-stutter-source-key"))?
+                    .state_key_of(pre_state, &run.ctx())
+                    .map_err(|error| key_halt(run, error))?
                     .0;
                 let post_state = self
                     .abstract_system
-                    .state_key_of(post_state)
-                    .map_err(|_| ZoneCheckRefusal::Fault("candidate-stutter-target-key"))?
+                    .state_key_of(post_state, &run.ctx())
+                    .map_err(|error| key_halt(run, error))?
                     .0;
                 if pre_state != post_state {
                     return Err(ZoneCheckRefusal::Fault("candidate-stutter-state-preserved").into());
@@ -518,11 +548,11 @@ impl Product<'_, '_> {
             .collect()
     }
 
-    fn search<S>(&mut self, run: &mut Run<'_, '_, '_>) -> Result<Ended<S>, Halt> {
+    fn search<S>(&mut self, run: &mut Run<'_, '_, '_, '_>) -> Result<Ended<S>, Halt> {
         let concrete = run.timed.system();
         let initial = run
             .timed
-            .initial()
+            .initial(&run.ctx())
             .map_err(|stop| Halt::from(ZoneCheckRefusal::NativeConstruction(stop)))?;
         let scale = run.scale.clone();
         let mut queue = VecDeque::new();
@@ -542,6 +572,7 @@ impl Product<'_, '_> {
                 self.abstract_system,
                 index,
                 discrete.state(),
+                &mut run.ctx(),
             );
             let judged = self.judge(verdict, run)?;
             let candidate_blocks = match &judged {
@@ -694,7 +725,7 @@ impl Product<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     fn store(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         state: ModelSimState,
         q: usize,
         zone: Dbm,
@@ -735,7 +766,7 @@ impl Product<'_, '_> {
     /// or the run ends.
     fn expand<S>(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         node: usize,
         queue: &mut VecDeque<usize>,
     ) -> Result<Option<TimedSafetyOutcome<S>>, Halt> {
@@ -828,6 +859,7 @@ impl Product<'_, '_> {
                         transition: Some(&fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(step.transition().clone())),
                         post: step.post(),
                     },
+                    &mut run.ctx(),
                 );
                 let edge = match self.judge(result.verdict, run)? {
                     Judgement::Passes(next, taken) => Edge::Passes(next, taken),
@@ -913,7 +945,7 @@ impl Product<'_, '_> {
                         continue;
                     }
                 }
-                Some(Edge::Fails(failed)) => {
+                Some(Edge::Fails(_)) => {
                     // ADR-026 TV-1 and TS-4: the failing step refutes only
                     // when the behaviour can go on from it, time diverging:
                     // its post-state, the successor's zone, has a valuation
@@ -936,7 +968,11 @@ impl Product<'_, '_> {
                         )?;
                         continue;
                     }
-                    let failed = (**failed).clone();
+                    // The failure ends the run here, so the judged edge is taken.
+                    let Some(Edge::Fails(failed)) = judged.remove(&successor.step) else {
+                        return Err(ZoneCheckRefusal::Fault("refinement-edge").into());
+                    };
+                    let failed = *failed;
                     let counterexample = self.counterexample(
                         run,
                         CounterexampleContext {
@@ -976,7 +1012,7 @@ impl Product<'_, '_> {
     /// together with those edges.
     fn auxiliary_invariants(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
         zone: &mut Dbm,
     ) -> Result<(), Halt> {
@@ -999,7 +1035,7 @@ impl Product<'_, '_> {
 
     /// One candidate's invariants at its clock block index.
     fn candidate_invariants_at(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         timed: &TimedSystem<'_, '_>,
         block: usize,
         candidate: &ModelState,
@@ -1007,19 +1043,20 @@ impl Product<'_, '_> {
         let state = timed
             .system()
             .pre_state(candidate.clone(), timed.system().declared_anchor());
-        let mut constraints = run.timed(timed.invariants(&state))?;
-        constraints.sort();
-        Ok(auxiliary_constraints(
+        let mut constraints = run.timed(timed.invariants(&state, &mut run.ctx()))?;
+        sort_constraints(run, &mut constraints)?;
+        auxiliary_constraints(
+            run,
             run.timed.places().len() + block * timed.places().len(),
             &constraints,
-        ))
+        )
     }
 
     /// A point in `zone` at which every alive candidate's mapped abstract
     /// invariant is false: where no candidate run goes on.
     fn auxiliary_invariant_failure(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
         zone: &Dbm,
     ) -> Result<Option<Dbm>, Halt> {
@@ -1041,7 +1078,7 @@ impl Product<'_, '_> {
             let invariants = Self::candidate_invariants_at(run, timed, block, candidate)?;
             let mut next = Vec::new();
             for region in &regions {
-                for branch in negation_branches(&invariants) {
+                for branch in negation_branches(run, &invariants)? {
                     let mut piece = region.clone();
                     run.constrain(&mut piece, &branch)?;
                     if !piece.is_empty() {
@@ -1063,18 +1100,19 @@ impl Product<'_, '_> {
     /// auxiliary invariant failure path, as for one candidate.
     fn alive_at_zero(
         &mut self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
         zone: &mut Dbm,
     ) -> Result<usize, Halt> {
         let Some(timed) = run.auxiliary_timed else {
             return Ok(q);
         };
-        let position = self
-            .positions
-            .get(q)
-            .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
-            .clone();
+        let position = run.kernel(
+            self.positions
+                .get(q)
+                .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
+                .copy_within(run.bounds, &run.builder),
+        )?;
         let mut alive = Vec::with_capacity(position.abstract_states.len());
         let mut alive_ordinals = Vec::new();
         for (ordinal, candidate) in position.abstract_states.iter().enumerate() {
@@ -1107,7 +1145,7 @@ impl Product<'_, '_> {
                 physical_clock_block_count(&position),
             ),
         )?;
-        let mut pruned = position;
+        let mut pruned = run.kernel(position.copy_within(run.bounds, &run.builder))?;
         pruned.abstract_states = alive;
         pruned.candidate_clock_blocks = layout;
         self.intern(pruned, run)
@@ -1115,7 +1153,7 @@ impl Product<'_, '_> {
 
     /// Stop the run when `count` pieces exceed the transitions its limit
     /// leaves.
-    fn bounded(run: &Run<'_, '_, '_>, count: usize) -> Result<(), Halt> {
+    fn bounded(run: &Run<'_, '_, '_, '_>, count: usize) -> Result<(), Halt> {
         if u64::try_from(count).unwrap_or(u64::MAX) > run.transitions_left() {
             return Err(run.stop(ZoneStop::LimitReached(
                 ZoneCheckLimit::MaxSymbolicTransitions(run.limits.max_symbolic_transitions),
@@ -1128,14 +1166,14 @@ impl Product<'_, '_> {
     /// hold and the disjoint convex branches where they fail, in the order
     /// of [`negation_branches`]. The checker splits the same way.
     fn split(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         zone: &Dbm,
         constraints: &[PlaceConstraint],
     ) -> Result<(Dbm, Vec<Dbm>), Halt> {
         let mut inside = zone.clone();
         run.constrain(&mut inside, constraints)?;
         let mut outside = Vec::new();
-        for branch in negation_branches(constraints) {
+        for branch in negation_branches(run, constraints)? {
             let mut piece = zone.clone();
             run.constrain(&mut piece, &branch)?;
             if !piece.is_empty() {
@@ -1153,7 +1191,7 @@ impl Product<'_, '_> {
     /// are kept: the caller decides what they are. The checker splits the
     /// same way.
     fn pattern_pieces(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         zone: Dbm,
         invariants: &[Vec<PlaceConstraint>],
     ) -> Result<Vec<PatternPiece>, Halt> {
@@ -1176,19 +1214,19 @@ impl Product<'_, '_> {
                 if !inside.is_empty() {
                     let mut alive = piece.alive.clone();
                     alive.push(index);
-                    let mut cut = piece.cut.clone();
-                    cut.extend(own.iter().cloned());
+                    let mut cut = run.copy_constraints(&piece.cut)?;
+                    cut.extend(run.copy_constraints(own)?);
                     next.push(PatternPiece {
                         zone: inside,
                         alive,
                         cut,
                     });
                 }
-                for branch in negation_branches(own) {
+                for branch in negation_branches(run, own)? {
                     let mut outside = piece.zone.clone();
                     run.constrain(&mut outside, &branch)?;
                     if !outside.is_empty() {
-                        let mut cut = piece.cut.clone();
+                        let mut cut = run.copy_constraints(&piece.cut)?;
                         cut.extend(branch);
                         next.push(PatternPiece {
                             zone: outside,
@@ -1207,7 +1245,7 @@ impl Product<'_, '_> {
     /// [`Self::pattern_pieces`] of `zone` over `candidates`; a piece where
     /// none holds has an empty alive list.
     fn entry_pieces(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         timed: &TimedSystem<'_, '_>,
         zone: Dbm,
         candidates: &[ModelState],
@@ -1225,7 +1263,7 @@ impl Product<'_, '_> {
     /// `Some(None)` when the row's operation has no guarded step.
     fn rows(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         timed: &TimedSystem<'_, '_>,
         source: usize,
         target: usize,
@@ -1239,8 +1277,8 @@ impl Product<'_, '_> {
         for (block, candidate) in source_position.abstract_states.iter().enumerate() {
             let key = self
                 .abstract_system
-                .state_key_of(candidate)
-                .map_err(|_| Halt::from(ZoneCheckRefusal::Fault("position-key")))?
+                .state_key_of(candidate, &run.ctx())
+                .map_err(|error| key_halt(run, error))?
                 .0;
             let state = timed
                 .system()
@@ -1263,25 +1301,32 @@ impl Product<'_, '_> {
                 let mut found = Vec::new();
                 for (block, _, state) in &candidate_states {
                     if let Some(step) = run
-                        .timed(timed.guarded_steps(state))?
+                        .timed(timed.guarded_steps(state, &mut run.ctx()))?
                         .into_iter()
                         .find(|step| transitions.contains(step.transition()))
                     {
+                        let post_key = self
+                            .abstract_system
+                            .state_key_of(step.post().state(), &run.ctx())
+                            .map_err(|error| key_halt(run, error))?
+                            .0;
+                        let mut post_candidate = 0;
+                        for (index, candidate) in
+                            self.positions[target].abstract_states.iter().enumerate()
+                        {
+                            let key = self
+                                .abstract_system
+                                .state_key_of(candidate, &run.ctx())
+                                .map_err(|error| key_halt(run, error))?
+                                .0;
+                            if key == post_key {
+                                post_candidate = index;
+                                break;
+                            }
+                        }
                         found.push(Row {
                             block: *block,
-                            post_candidate: self.positions[target]
-                                .abstract_states
-                                .iter()
-                                .position(|candidate| {
-                                    self.abstract_system.state_key_of(candidate).is_ok_and(
-                                        |(key, _)| {
-                                            self.abstract_system
-                                                .state_key_of(step.post().state())
-                                                .is_ok_and(|(post_key, _)| key == post_key)
-                                        },
-                                    )
-                                })
-                                .unwrap_or(0),
+                            post_candidate,
                             step: Some(step),
                             post_key: None,
                         });
@@ -1303,7 +1348,7 @@ impl Product<'_, '_> {
                         let step = match &row.transition {
                             None => None,
                             Some(transition) => Some(
-                                run.timed(timed.guarded_steps(state))?
+                                run.timed(timed.guarded_steps(state, &mut run.ctx()))?
                                     .into_iter()
                                     .find(|step| step.transition() == transition)
                                     .ok_or(ZoneCheckRefusal::Fault("auxiliary-candidate-step"))?,
@@ -1335,7 +1380,7 @@ impl Product<'_, '_> {
     /// abstract clock guard's failures, with the operation they name.
     fn step_pieces(
         &mut self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         source: usize,
         target: usize,
         taken: &Taken,
@@ -1349,6 +1394,7 @@ impl Product<'_, '_> {
                     transform: None,
                     candidate_stutters: if matches!(taken, Taken::Stutter) {
                         self.candidate_stutters(
+                            run,
                             source,
                             target,
                             &(0..self.positions[source].abstract_states.len()).collect::<Vec<_>>(),
@@ -1363,11 +1409,12 @@ impl Product<'_, '_> {
         };
         let concrete_clocks = run.timed.places().len();
         let abstract_clocks = timed.places().len();
-        let post = self
-            .positions
-            .get(target)
-            .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
-            .clone();
+        let post = run.kernel(
+            self.positions
+                .get(target)
+                .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
+                .copy_within(run.bounds, &run.builder),
+        )?;
         let rows = match self.rows(run, timed, source, target, taken)? {
             None => Vec::new(),
             Some(None) => return Ok((Vec::new(), vec![(zone, "mapped-operation".to_owned())])),
@@ -1387,12 +1434,14 @@ impl Product<'_, '_> {
                     Some(
                         step.parts()
                             .iter()
-                            .map(|part| auxiliary_constraints(offset, part))
-                            .collect::<Vec<_>>(),
+                            .map(|part| auxiliary_constraints(run, offset, part))
+                            .collect::<Result<Vec<_>, Halt>>()?,
                     )
                 }
             };
-            if let Some((members, _)) = groups.iter_mut().find(|(_, existing)| existing == &covers)
+            if let Some((members, _)) = groups
+                .iter_mut()
+                .find(|(_, existing)| same_covers(existing, &covers))
             {
                 members.push(ordinal);
             } else {
@@ -1489,33 +1538,33 @@ impl Product<'_, '_> {
             for (block, row) in ordered_holding.iter().enumerate() {
                 let Some(step) = &row.step else { continue };
                 let offset = run.timed.places().len() + block * timed.places().len();
-                let period = timed.tick_of(step.operation());
-                if period > Rational::from_integer(filament_exact::Integer::zero()) {
-                    let amount = run.scaled(&period);
+                let period = timed
+                    .tick_of(step.operation())
+                    .filter(|period| !not_positive(period));
+                if let Some(period) = period {
+                    let amount = run.scaled(period)?;
                     let clocks: Vec<_> = (0..timed.places().len())
                         .map(|place| offset + place + 1)
                         .collect();
                     zone.translate_clocks(&clocks, &amount)?;
-                    all_advances.extend(
-                        (0..timed.places().len()).map(|place| (offset + place, period.clone())),
-                    );
+                    for place in 0..timed.places().len() {
+                        all_advances.push((offset + place, run.kernel(run.num().copy(period))?));
+                    }
                 }
                 all_carries.extend(
                     step.carries()
                         .iter()
                         .map(|(to, from)| (offset + to, offset + from)),
                 );
-                all_resets.extend(
-                    step.resets()
-                        .iter()
-                        .map(|(place, value)| (offset + place, value.clone())),
-                );
+                for (place, value) in step.resets() {
+                    all_resets.push((offset + place, run.kernel(run.num().copy(value))?));
+                }
             }
             if !all_carries.is_empty() || !all_resets.is_empty() || !all_advances.is_empty() {
                 transform = Some(super::concretise::ClockTransform {
                     carries: all_carries.clone(),
-                    resets: all_resets.clone(),
-                    advances: all_advances.clone(),
+                    resets: run.kernel(run.num().copy_indexed(&all_resets))?,
+                    advances: run.kernel(run.num().copy_indexed(&all_advances))?,
                 });
                 zone.assign_clocks(
                     &all_carries
@@ -1524,8 +1573,8 @@ impl Product<'_, '_> {
                         .collect::<Vec<_>>(),
                     &all_resets
                         .iter()
-                        .map(|(place, value)| (place + 1, run.scaled(value)))
-                        .collect::<Vec<_>>(),
+                        .map(|(place, value)| Ok((place + 1, run.scaled(value)?)))
+                        .collect::<Result<Vec<_>, Halt>>()?,
                 )?;
             }
             // The post candidates of the holding rows.
@@ -1542,8 +1591,8 @@ impl Product<'_, '_> {
                     .ok_or(ZoneCheckRefusal::Fault("auxiliary-post-candidate"))?;
                 let key = self
                     .abstract_system
-                    .state_key_of(candidate)
-                    .map_err(|_| Halt::from(ZoneCheckRefusal::Fault("position-key")))?
+                    .state_key_of(candidate, &run.ctx())
+                    .map_err(|error| key_halt(run, error))?
                     .0;
                 candidates.push(candidate.clone());
                 candidate_keys.push(key);
@@ -1631,7 +1680,7 @@ impl Product<'_, '_> {
                         ),
                     )?;
                 }
-                let mut position = post.clone();
+                let mut position = run.kernel(post.copy_within(run.bounds, &run.builder))?;
                 position.abstract_states = unique_states;
                 position.candidate_clock_blocks = (0..position.abstract_states.len()).collect();
                 let kept = match taken {
@@ -1678,7 +1727,7 @@ impl Product<'_, '_> {
                 pieces.push(StepPiece {
                     zone,
                     target: leads,
-                    transform: transform.clone(),
+                    transform: run.kernel(copy_transform(&run.num(), &transform))?,
                     candidate_stutters,
                     taken: kept,
                 });
@@ -1698,7 +1747,7 @@ impl Product<'_, '_> {
     /// the checker requires.
     fn deaths<S>(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         node: usize,
         queue: &mut VecDeque<usize>,
     ) -> Result<Option<TimedSafetyOutcome<S>>, Halt> {
@@ -1710,11 +1759,12 @@ impl Product<'_, '_> {
             return Ok(None);
         }
         let q = run.nodes[node].q;
-        let position = self
-            .positions
-            .get(q)
-            .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
-            .clone();
+        let position = run.kernel(
+            self.positions
+                .get(q)
+                .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?
+                .copy_within(run.bounds, &run.builder),
+        )?;
         let count = position.abstract_states.len();
         if count == 0 {
             return Ok(None);
@@ -1726,7 +1776,7 @@ impl Product<'_, '_> {
                 .ok_or(ZoneCheckRefusal::Fault("candidate-clock-layout"))?;
             invariants.push(Self::candidate_invariants_at(run, timed, block, candidate)?);
         }
-        let concrete = run.timed(run.timed.invariants(&state))?;
+        let concrete = run.timed(run.timed.invariants(&state, &mut run.ctx()))?;
         let mut base = run.nodes[node].zone.clone();
         run.up_zone(&mut base)?;
         run.constrain(&mut base, &concrete)?;
@@ -1813,7 +1863,7 @@ impl Product<'_, '_> {
                 )?;
                 continue;
             }
-            let mut survivors = position.clone();
+            let mut survivors = run.kernel(position.copy_within(run.bounds, &run.builder))?;
             survivors.abstract_states = piece
                 .alive
                 .iter()
@@ -1855,7 +1905,7 @@ impl Product<'_, '_> {
     /// positions as state keys, and each edge's `taken` in certificate order.
     fn certificate(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         initial: &[usize],
         root: usize,
         witness: &EscapeWitness,
@@ -1883,7 +1933,9 @@ impl Product<'_, '_> {
             .map(|edge| self.taken[edge].clone())
             .collect();
         let concrete = run.timed.system();
-        let encodes = |_| Halt::from(ZoneCheckRefusal::Fault("position-key"));
+        let encodes = |_: fsl_foundation::diagnostic::EncodingRefusal| {
+            Halt::from(ZoneCheckRefusal::Fault("position-key"))
+        };
         let mut positions = Vec::with_capacity(reserved);
         for position in &self.positions {
             let abstract_states: Vec<fsl_eval::simulation::StateKey> = position
@@ -1891,11 +1943,11 @@ impl Product<'_, '_> {
                 .iter()
                 .map(|state| {
                     self.abstract_system
-                        .state_key_of(state)
+                        .state_key_of(state, &run.ctx())
                         .map(|(bytes, _)| {
                             fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
                         })
-                        .map_err(encodes)
+                        .map_err(|error| key_halt(run, error))
                 })
                 .collect::<Result<_, _>>()?;
             let candidate_blocks = run.auxiliary_timed.map(|_| {
@@ -1909,8 +1961,8 @@ impl Product<'_, '_> {
             positions.push(CertifiedPosition {
                 concrete: fsl_eval::simulation::StateKey::from_canonical_bytes(
                     concrete
-                        .state_key_of(&position.concrete)
-                        .map_err(encodes)?
+                        .state_key_of(&position.concrete, &run.ctx())
+                        .map_err(|error| key_halt(run, error))?
                         .0,
                 ),
                 history: position.history.key(concrete).map_err(encodes)?,
@@ -1932,7 +1984,7 @@ impl Product<'_, '_> {
     fn judge<S>(
         &mut self,
         verdict: StepVerdict,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
     ) -> Result<Judgement<S>, Halt> {
         Ok(match verdict {
             StepVerdict::Passes { post, taken } => {
@@ -1992,18 +2044,20 @@ impl Product<'_, '_> {
     fn intern(
         &mut self,
         position: RefinementPosition,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
     ) -> Result<usize, Halt> {
         let concrete = run.timed.system();
-        let encodes = |_| Halt::from(ZoneCheckRefusal::Fault("position-key"));
-        let (state, _) = concrete.state_key_of(&position.concrete).map_err(encodes)?;
+        let encodes = |_: fsl_foundation::diagnostic::EncodingRefusal| {
+            Halt::from(ZoneCheckRefusal::Fault("position-key"))
+        };
+        let (state, _) = concrete.state_key_of(&position.concrete, &run.ctx()).map_err(|error| key_halt(run, error))?;
         let history = position.history.key(concrete).map_err(encodes)?;
         let mut candidates = Vec::with_capacity(position.abstract_states.len());
         for candidate in &position.abstract_states {
             candidates.push(
                 self.abstract_system
-                    .state_key_of(candidate)
-                    .map_err(encodes)?
+                    .state_key_of(candidate, &run.ctx())
+                    .map_err(|error| key_halt(run, error))?
                     .0,
             );
         }
@@ -2030,7 +2084,7 @@ impl Product<'_, '_> {
     /// checked.
     fn counterexample(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         context: CounterexampleContext<'_>,
     ) -> Result<TemporalCounterexample, Halt> {
         let CounterexampleContext {
@@ -2047,21 +2101,22 @@ impl Product<'_, '_> {
             // A death edge is a silent stage held to the survivors' invariants
             // and the dying candidate's failing one.
             if let Some(Some(cut)) = self.death_cuts.get(*edge) {
-                stage.invariants.extend(cut.iter().cloned());
+                let cut = run.copy_constraints(cut)?;
+                stage.invariants.extend(cut);
                 stage.silent = true;
             }
             let Some(Some(transform)) = self.auxiliary_transforms.get(*edge) else {
                 continue;
             };
             stage.auxiliary_carries.clone_from(&transform.carries);
-            stage.auxiliary_resets.clone_from(&transform.resets);
-            stage.auxiliary_advances.clone_from(&transform.advances);
+            stage.auxiliary_resets = run.kernel(run.num().copy_indexed(&transform.resets))?;
+            stage.auxiliary_advances = run.kernel(run.num().copy_indexed(&transform.advances))?;
         }
         let state: &ModelSimState = &lifted.state;
         stages.push(Stage {
-            invariants: run.timed(run.timed.invariants(state))?,
+            invariants: run.timed(run.timed.invariants(state, &mut run.ctx()))?,
             elapses: run.elapses(state)?,
-            target: run.timed(run.timed.invariants(step.post()))?,
+            target: run.timed(run.timed.invariants(step.post(), &mut run.ctx()))?,
             step: Some((step.clone(), part)),
             position: Vec::new(),
             position_resets: Vec::new(),
@@ -2085,21 +2140,19 @@ impl Product<'_, '_> {
                 .max()
                 .unwrap_or(0),
         );
-        let within = targets.into_iter().find_map(|zone| {
-            concretise(
-                run.timed,
-                clocks,
-                &stages,
-                &Target::Within(zone),
-                &run.scale,
-            )
-            .ok()
-        });
+        let mut within = None;
+        for zone in targets {
+            if let Some(concrete) = run.concrete(clocks, &stages, &Target::Within(zone), &run.scale)? {
+                within = Some(concrete);
+                break;
+            }
+        }
         let concrete = match within {
             Some(concrete) => concrete,
             None => {
-                let concrete = concretise(run.timed, clocks, &stages, &Target::Any, &run.scale)
-                    .map_err(|_| ZoneCheckRefusal::Fault("concretisation"))?;
+                let concrete = run
+                    .concrete(clocks, &stages, &Target::Any, &run.scale)?
+                    .ok_or(ZoneCheckRefusal::Fault("concretisation"))?;
                 // FR-241 names no cause for a finite path with no divergent
                 // concretisation; `LassoNotConcretized` is reused, as for a
                 // claim (spec gap STD-493).
@@ -2114,17 +2167,93 @@ impl Product<'_, '_> {
 }
 
 /// Move auxiliary-place constraints after the concrete model's places.
-fn auxiliary_constraints(offset: usize, constraints: &[PlaceConstraint]) -> Vec<PlaceConstraint> {
-    constraints
-        .iter()
-        .map(|constraint| {
-            PlaceConstraint::new(
-                offset + constraint.place(),
-                constraint.op(),
-                constraint.bound().clone(),
-            )
+pub(super) fn auxiliary_constraints(
+    run: &Run<'_, '_, '_, '_>,
+    offset: usize,
+    constraints: &[PlaceConstraint],
+) -> Result<Vec<PlaceConstraint>, Halt> {
+    let num = run.num();
+    run.kernel(
+        constraints
+            .iter()
+            .map(|constraint| copy_constraint(&num, offset + constraint.place(), constraint))
+            .collect(),
+    )
+}
+
+/// Order `constraints` by place, comparison and bound.
+fn sort_constraints(
+    run: &Run<'_, '_, '_, '_>,
+    constraints: &mut Vec<PlaceConstraint>,
+) -> Result<(), Halt> {
+    let num = run.num();
+    let rank = |op: ClockOp| match op {
+        ClockOp::Less => 0,
+        ClockOp::LessOrEqual => 1,
+        ClockOp::Equal => 2,
+        ClockOp::GreaterOrEqual => 3,
+        ClockOp::Greater => 4,
+    };
+    let mut sorted: Vec<PlaceConstraint> = Vec::with_capacity(constraints.len());
+    for constraint in constraints.drain(..) {
+        let mut at = sorted.len();
+        while at > 0 {
+            let held = &sorted[at - 1];
+            let order = held
+                .place()
+                .cmp(&constraint.place())
+                .then(rank(held.op()).cmp(&rank(constraint.op())));
+            let order = match order {
+                std::cmp::Ordering::Equal => run.kernel(num.order(held.bound(), constraint.bound()))?,
+                other => other,
+            };
+            if order == std::cmp::Ordering::Greater {
+                at -= 1;
+            } else {
+                break;
+            }
+        }
+        sorted.insert(at, constraint);
+    }
+    *constraints = sorted;
+    Ok(())
+}
+
+/// A copy of a clock transform under `num`.
+pub(super) fn copy_transform(
+    num: &crate::numbers::Numbers<'_>,
+    transform: &Option<super::concretise::ClockTransform>,
+) -> Result<Option<super::concretise::ClockTransform>, filament_exact::Stop> {
+    transform
+        .as_ref()
+        .map(|transform| {
+            Ok(super::concretise::ClockTransform {
+                carries: transform.carries.clone(),
+                resets: num.copy_indexed(&transform.resets)?,
+                advances: num.copy_indexed(&transform.advances)?,
+            })
         })
-        .collect()
+        .transpose()
+}
+
+/// Whether two cover lists hold the same constraints.
+fn same_covers(
+    left: &Option<Vec<Vec<PlaceConstraint>>>,
+    right: &Option<Vec<Vec<PlaceConstraint>>>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.len() == right.len()
+                && left.iter().zip(right).all(|(a, b)| {
+                    a.len() == b.len()
+                        && a.iter().zip(b).all(|(p, q)| {
+                            p.place() == q.place() && p.op() == q.op() && p.bound() == q.bound()
+                        })
+                })
+        }
+        _ => false,
+    }
 }
 
 /// Number of trailing clocks after concrete and per-candidate blocks.
@@ -2269,20 +2398,24 @@ struct CounterexampleContext<'a> {
 
 /// The convex branches whose union negates the conjunction `constraints`:
 /// the first `k` constraints hold and the `k`-th fails.
-fn negation_branches(constraints: &[PlaceConstraint]) -> Vec<Vec<PlaceConstraint>> {
+fn negation_branches(
+    run: &Run<'_, '_, '_, '_>,
+    constraints: &[PlaceConstraint],
+) -> Result<Vec<Vec<PlaceConstraint>>, Halt> {
+    let num = run.num();
     let mut branches = Vec::new();
     for (index, constraint) in constraints.iter().enumerate() {
         for op in negations(constraint.op()) {
-            let mut branch = constraints[..index].to_vec();
+            let mut branch = run.copy_constraints(&constraints[..index])?;
             branch.push(PlaceConstraint::new(
                 constraint.place(),
                 op,
-                constraint.bound().clone(),
+                run.kernel(num.copy(constraint.bound()))?,
             ));
             branches.push(branch);
         }
     }
-    branches
+    Ok(branches)
 }
 
 /// The convex branches that negate one atomic clock comparison.

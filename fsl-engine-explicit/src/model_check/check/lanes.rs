@@ -34,7 +34,6 @@ pub(super) struct LaneBound {
 }
 
 /// One activation of a clause (see the module comment).
-#[derive(Clone)]
 pub(super) struct Lane {
     /// The monitor state the activation has reached. An armed lane has none
     /// yet and carries the monitor's initial state.
@@ -81,6 +80,26 @@ impl Lane {
         };
         (self.state.index(), key, self.bound, self.armed)
     }
+
+    /// A copy of the lane, its captured values copied under the route's
+    /// bounds and storage.
+    fn copy(&self, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            state: self.state,
+            values: copy_values(&self.values, ctx)?,
+            key: self.key.clone(),
+            bound: self.bound,
+            armed: self.armed,
+        })
+    }
+}
+
+/// `values` copied under the route's bounds and storage.
+fn copy_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, Stop> {
+    values
+        .iter()
+        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+        .collect()
 }
 
 /// The interned sets of lanes a run has met.
@@ -363,6 +382,7 @@ where
         instance: usize,
         from: StateId,
         counted: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<(StateId, Option<CounterexampleKind>, Option<bool>, bool)> {
         let Item::Clause {
             bindings,
@@ -420,7 +440,10 @@ where
             .lanes
             .lanes(from)
             .ok_or_else(|| fault("a-lane-handle-names-a-lane-set"))?
-            .to_vec();
+            .iter()
+            .map(|lane| lane.copy(ctx))
+            .collect::<Result<_, Stop>>()
+            .map_err(|stop| Self::kernel_stop(stop, ctx))?;
         let state = node
             .state
             .as_ref()
@@ -432,21 +455,22 @@ where
             letters.at_step(position.clone());
         }
         if reads_position {
-            self.poll()?;
-            letters.begin_position(&self.system.atom_state(state)).map_err(|stop| self.lane_stop(stop))?;
+            self.poll(ctx)?;
+            letters
+                .begin_position(&self.system.atom_state(state), ctx)
+                .map_err(|stop| Self::lane_stop(stop, ctx))?;
         }
         let mut guard = None;
         if let Some(when) = (*when).filter(|_| reads_position) {
-            self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            self.poll(ctx)?;
             let reading = letters
-                .activation(binding, &self.system.atom_state(state), &mut meter)
-                .map_err(|stop| self.lane_stop(stop))?;
+                .activation(binding, &self.system.atom_state(state), ctx)
+                .map_err(|stop| Self::lane_stop(stop, ctx))?;
             match reading {
                 AtomReading::True => guard = Some(when),
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    let site = self.site(node, None, UndefinedLocus::Activation, None)?;
+                    let site = self.site(node, None, UndefinedLocus::Activation, None, ctx)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -462,13 +486,20 @@ where
         let mut next: Vec<Lane> = Vec::with_capacity(previous.len() + 1);
         let mut finding = None;
         let mut armed: Vec<Lane> = Vec::new();
-        for lane in &previous {
+        for lane in previous {
             if lane.armed {
-                armed.push(lane.clone());
+                armed.push(lane);
                 continue;
             }
-            let (stepped, found) =
-                self.step_lane(node, (binding, lane), base, read, position.as_ref(), scoped)?;
+            let (stepped, found) = self.step_lane(
+                node,
+                (binding, lane),
+                base,
+                read,
+                position.as_ref(),
+                scoped,
+                ctx,
+            )?;
             if let Some(found) = found {
                 return Ok((from, Some(found), None, false));
             }
@@ -494,7 +525,7 @@ where
             // Over a model subject or a protocol with one instance, or an
             // `on each` activation at a step of a live instance: one lane,
             // bound to that instance.
-            let (values, key) = self.fix_captures(node, binding, state)?;
+            let (values, key) = self.fix_captures(node, binding, state, ctx)?;
             let values = match values {
                 Ok(values) => values,
                 Err(undefined) => return Ok((from, Some(undefined), None, false)),
@@ -527,7 +558,7 @@ where
             // position (FR-093). It waits as an armed lane. A memory-step
             // or stutter activation binds only to instances started later;
             // it does not retroactively bind to an already running instance.
-            let (values, key) = self.fix_captures(node, binding, state)?;
+            let (values, key) = self.fix_captures(node, binding, state, ctx)?;
             let values = match values {
                 Ok(values) => values,
                 Err(undefined) => return Ok((from, Some(undefined), None, false)),
@@ -543,9 +574,11 @@ where
         if scoped {
             if let Some(started) = position.as_ref().filter(|position| position.starts()) {
                 for origin in armed.iter().filter(|lane| lane.armed) {
+                    let values = copy_values(&origin.values, ctx)
+                        .map_err(|stop| Self::kernel_stop(stop, ctx))?;
                     forks.push(Lane {
                         state: self.start_state()?,
-                        values: origin.values.clone(),
+                        values,
                         key: origin.key.clone(),
                         bound: started.instance().map(|instance| LaneBound {
                             instance,
@@ -560,11 +593,12 @@ where
         for lane in forks {
             let (stepped, found) = self.step_lane(
                 node,
-                (binding, &lane),
+                (binding, lane),
                 activation_letter,
                 read,
                 position.as_ref(),
                 scoped,
+                ctx,
             )?;
             if let Some(found) = found {
                 return Ok((from, Some(found), None, false));
@@ -595,6 +629,7 @@ where
         node: &Node<S::State, S::TransitionId>,
         binding: &ModelInstance,
         state: &S::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<(Result<Vec<Value>, CounterexampleKind>, CaptureKey)> {
         let Item::Clause {
             letters,
@@ -604,13 +639,12 @@ where
         else {
             return Err(fault("only-a-clause-reads-letters").into());
         };
-        self.poll()?;
-        let mut meter = Meter::new(self.meter);
+        self.poll(ctx)?;
         let (reading, values) = letters
-            .capture_values(binding, &self.system.atom_state(state), &mut meter)
-            .map_err(|stop| self.lane_stop(stop))?;
+            .capture_values(binding, &self.system.atom_state(state), ctx)
+            .map_err(|stop| Self::lane_stop(stop, ctx))?;
         if let CaptureReading::Undefined { capture, cause } = reading {
-            let site = self.site(node, None, UndefinedLocus::Capture(capture), None)?;
+            let site = self.site(node, None, UndefinedLocus::Capture(capture), None, ctx)?;
             let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause });
             return Ok((Err(kind), CaptureKey::default()));
         }
@@ -623,10 +657,10 @@ where
                 .ok_or_else(|| fault("a-read-capture-is-fixed"))?;
             let live = letters
                 .capture_key(value)
-                .map_err(|stop| self.lane_stop(stop))?;
+                .map_err(|stop| Self::lane_stop(stop, ctx))?;
             let dead = letters
                 .capture_dead_key(*index, value)
-                .map_err(|stop| self.lane_stop(stop))?;
+                .map_err(|stop| Self::lane_stop(stop, ctx))?;
             key.live.extend_from_slice(&widen(live.len()).to_le_bytes());
             key.live.extend_from_slice(&live);
             key.dead.extend_from_slice(&widen(dead.len()).to_le_bytes());
@@ -645,11 +679,12 @@ where
     fn step_lane(
         &mut self,
         node: &Node<S::State, S::TransitionId>,
-        (binding, lane): (&ModelInstance, &Lane),
+        (binding, lane): (&ModelInstance, Lane),
         base: Letter,
         read: &[FormulaNodeId],
         position: Option<&StepPosition>,
         scoped: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<(Lane, Option<CounterexampleKind>)> {
         let Item::Clause { letters, .. } = self.item else {
             return Err(fault("only-a-clause-reads-letters").into());
@@ -679,27 +714,32 @@ where
         let mut letter = base;
         for (index, formula_atom) in read.iter().enumerate() {
             let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
-            self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            self.poll(ctx)?;
             let reading = letters
                 .atom_under(
                     EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
                     binding,
                     &self.system.atom_state(state),
                     &lane.values,
-                    &mut meter,
+                    ctx,
                 )
-                .map_err(|stop| self.lane_stop(stop))?;
+                .map_err(|stop| Self::lane_stop(stop, ctx))?;
             match reading {
                 AtomReading::True => letter = letter.with(atom),
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    let site = self.site(node, None, UndefinedLocus::Atom(*formula_atom), None)?;
+                    let site = self.site(
+                        node,
+                        None,
+                        UndefinedLocus::Atom(*formula_atom),
+                        None,
+                        ctx,
+                    )?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
                     });
-                    return Ok((lane.clone(), Some(kind)));
+                    return Ok((lane, Some(kind)));
                 }
             }
         }
@@ -716,8 +756,8 @@ where
         Ok((
             Lane {
                 state: stepped,
-                values: lane.values.clone(),
-                key: lane.key.clone(),
+                values: lane.values,
+                key: lane.key,
                 bound,
                 armed: false,
             },
@@ -726,16 +766,10 @@ where
     }
 
     /// The halt of an evaluation stop in a lane's read.
-    fn lane_stop(&self, stop: AtomStop) -> Halt {
-        match atom_refusal(stop) {
+    fn lane_stop(stop: AtomStop, ctx: &EvalContext<'_>) -> Halt {
+        match atom_refusal(stop, ctx) {
             Ok(refusal) => Halt::Refusal(refusal),
-            Err(incomplete) => Self::stopped(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                incomplete.limit,
-            )
-            .into(),
+            Err(record) => Self::stopped_by(record).into(),
         }
     }
 }

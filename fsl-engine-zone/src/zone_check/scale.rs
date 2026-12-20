@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Scaling a check's constants to integers (ADR-026 EZ-2, FR-238).
 
-use filament_exact::Rational;
+use filament_exact::{Rational, Stop};
+use fsl_foundation::exec::Exec;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::One;
+
+use crate::numbers::Numbers;
 
 /// Every constant of a check multiplied by one scale factor, the least
 /// common multiple of their denominators, so each is an integer.
@@ -29,18 +32,32 @@ impl ScaledConstants {
 
 /// Scale every constant of the model and the claim by the least common
 /// multiple of their denominators.
-pub fn scale_constants(constants: &[Rational]) -> ScaledConstants {
-    let factor = constants.iter().fold(BigInt::one(), |factor, constant| {
-        factor.lcm(constant.denominator().as_big())
-    });
-    let constants = constants
-        .iter()
-        .map(|constant| {
-            let multiplier = &factor / constant.denominator().as_big();
-            constant.numerator().as_big() * multiplier
-        })
+///
+/// # Errors
+///
+/// The kernel stop of reading a part of a constant under the route `exec`.
+pub fn scale_constants(constants: &[Rational], exec: &Exec<'_>) -> Result<ScaledConstants, Stop> {
+    let constants: Vec<&Rational> = constants.iter().collect();
+    scale_refs(&Numbers::of(exec), &constants)
+}
+
+/// [`scale_constants`] over borrowed constants, under `num`.
+pub(super) fn scale_refs(
+    num: &Numbers<'_>,
+    constants: &[&Rational],
+) -> Result<ScaledConstants, Stop> {
+    let mut parts = Vec::with_capacity(constants.len());
+    let mut factor = BigInt::one();
+    for constant in constants {
+        let denominator = num.to_big(constant.denominator())?;
+        factor = factor.lcm(&denominator);
+        parts.push((num.to_big(constant.numerator())?, denominator));
+    }
+    let constants = parts
+        .into_iter()
+        .map(|(numerator, denominator)| numerator * (&factor / denominator))
         .collect();
-    ScaledConstants { factor, constants }
+    Ok(ScaledConstants { factor, constants })
 }
 
 #[cfg(test)]
@@ -53,19 +70,26 @@ mod tests {
     use crate::zone_check::{Bound, Dbm};
 
     fn rational(numerator: BigInt, denominator: i64) -> Rational {
-        Rational::new(Integer::from_big(numerator), Integer::from(denominator))
-            .expect("a non-zero denominator")
+        let num = crate::zone_check::test_exec::numbers();
+        num.ratio(
+            &num.integer_of_big(&numerator).expect("an integer"),
+            &Integer::from(denominator),
+        )
+        .expect("a non-zero denominator")
     }
 
     /// FR-238-AC-1: `1/3`, `5/2` and `1` scale by 6 to 2, 15 and 6.
     #[trace("TC-693", "FR-238-AC-1")]
     #[test]
     fn tc_693_constants_scale_by_the_lcm_of_their_denominators() {
+        let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
+        let exec = fsl_foundation::exec::Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
         let scaled = scale_constants(&[
             rational(BigInt::from(1), 3),
             rational(BigInt::from(5), 2),
             rational(BigInt::from(1), 1),
-        ]);
+        ], &exec)
+        .expect("scaled");
         assert_eq!(scaled.factor(), &BigInt::from(6));
         assert_eq!(
             scaled.constants(),
@@ -79,7 +103,10 @@ mod tests {
     #[test]
     fn tc_693_a_huge_constant_scales_and_computes_without_overflow() {
         let huge = BigInt::from(10).pow(30);
-        let scaled = scale_constants(&[rational(huge.clone(), 1), rational(BigInt::from(1), 7)]);
+        let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
+        let exec = fsl_foundation::exec::Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+        let scaled = scale_constants(&[rational(huge.clone(), 1), rational(BigInt::from(1), 7)], &exec)
+            .expect("scaled");
         assert_eq!(scaled.factor(), &BigInt::from(7));
         let c: BigInt = &huge * 7_u32;
         assert_eq!(scaled.constants(), [c.clone(), BigInt::from(1)]);

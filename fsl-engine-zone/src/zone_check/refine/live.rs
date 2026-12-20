@@ -25,7 +25,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::physical_clock_block_count;
-use filament_exact::{Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -38,7 +37,6 @@ use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
 };
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, PlaceConstraint};
-use fsl_eval::simulation::ExpansionLimit;
 use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, Taken};
 use fsl_replay_base::model_check::counterexample::refinement::RefinementFailure;
 use fsl_replay_base::model_check::counterexample::{
@@ -62,10 +60,12 @@ use super::super::concretise::ClockTransform;
 use super::{
     Judgement, Product, TimedRefinementStop, TimedRefinementUndecided, TimedSafetyOutcome,
 };
-use crate::zone_check::concretise::{concretise, Stage, Target};
+use crate::numbers::not_positive;
+use crate::zone_check::concretise::{Stage, Target};
+use crate::zone_check::refine::copy_transform;
 use crate::zone_check::liveness::{next_cell, CellAtom, Cells, Sign};
 use crate::zone_check::search::{
-    constrain_at, scaled, widen, zone_bytes, Halt, Run, ZoneCheckRefusal, ZoneStats, ZoneUndecided,
+    widen, zone_bytes, Halt, Run, ZoneCheckRefusal, ZoneStats, ZoneUndecided,
 };
 use crate::zone_check::{Bound, Dbm};
 use fsl_engine_kernel::model_check::fair_summary::FairScope;
@@ -122,7 +122,7 @@ enum Via {
     Stutter,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Arc {
     from: usize,
     to: usize,
@@ -155,12 +155,12 @@ struct Live {
     judged: BTreeMap<JudgedKey, Option<(usize, Taken)>>,
     /// What each position's abstract candidates enable over the abstract
     /// clocks, by position; empty with an untimed abstract side.
-    views: BTreeMap<usize, AbstractView>,
+    views: BTreeMap<usize, std::rc::Rc<AbstractView>>,
 }
 
 /// The dense divergence clock follows the concrete clocks, the currently
 /// allocated abstract candidate blocks, and the optional horizon clock.
-fn divergence_clock(run: &Run<'_, '_, '_>, position: &RefinementPosition) -> usize {
+fn divergence_clock(run: &Run<'_, '_, '_, '_>, position: &RefinementPosition) -> usize {
     run.dim_with_auxiliary_blocks(physical_clock_block_count(position))
 }
 
@@ -168,7 +168,7 @@ fn divergence_clock(run: &Run<'_, '_, '_>, position: &RefinementPosition) -> usi
 /// (FR-899 "Timed subjects"): the guard constants of the `F_A` classes
 /// split the cells, and each candidate step's enabling parts decide which
 /// cells enable it.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct AbstractView {
     /// The cell atoms of the `F_A` operations' enabling parts, on the zone's
     /// clocks.
@@ -197,7 +197,7 @@ impl Product<'_, '_> {
     /// it is: its vertices, its arcs and its zones' bytes.
     pub(super) fn liveness(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
     ) -> (Result<Lived, Halt>, ZoneStats) {
         let mut live = match self.live_product(run) {
             Ok(live) => live,
@@ -217,7 +217,7 @@ impl Product<'_, '_> {
     }
 
     /// The empty liveness product of `run`'s subject.
-    fn live_product(&self, run: &Run<'_, '_, '_>) -> Result<Live, Halt> {
+    fn live_product(&self, run: &Run<'_, '_, '_, '_>) -> Result<Live, Halt> {
         let concrete_fairness: Vec<_> = self
             .refinement
             .facts()
@@ -252,7 +252,7 @@ impl Product<'_, '_> {
     }
 
     /// The decision over `live`, built here.
-    fn decide_live(&mut self, run: &mut Run<'_, '_, '_>, live: &mut Live) -> Result<Lived, Halt> {
+    fn decide_live(&mut self, run: &mut Run<'_, '_, '_, '_>, live: &mut Live) -> Result<Lived, Halt> {
         if let Some(ends) = self.build(run, live)? {
             return Ok(Lived::Ends(ends));
         }
@@ -408,12 +408,13 @@ impl Product<'_, '_> {
     /// Explore the product breadth first, then the idle tails.
     fn build(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
     ) -> Result<Option<Decided>, Halt> {
         let concrete = run.timed.system();
         let mut queue = VecDeque::new();
-        for (index, initial) in run.timed.initial()?.iter().enumerate() {
+        let initials = run.timed.initial(&run.ctx())?;
+        for (index, initial) in initials.iter().enumerate() {
             run.poll()?;
             let state = initial.discrete().clone();
             let verdict = fsl_engine_kernel::model_check::refinement_kernel::step::check_initial(
@@ -422,6 +423,7 @@ impl Product<'_, '_> {
                 self.abstract_system,
                 index,
                 state.state(),
+                &mut run.ctx(),
             );
             let mut q = match self.judge(verdict, run)? {
                 Judgement::Passes(q, _) => q,
@@ -441,7 +443,7 @@ impl Product<'_, '_> {
             );
             q = self.alive_at_zero(run, q, &mut zero)?;
             self.auxiliary_invariants(run, q, &mut zero)?;
-            let extra = self.abstract_view(run, live, q)?.atoms;
+            let extra = self.abstract_view(run, live, q)?.atoms.clone();
             for (cell, piece) in run.split(&mut live.cells, &state, &extra, &zero)? {
                 let Some(zone) = run.close(&mut live.cells, &state, &extra, piece, &cell)? else {
                     continue;
@@ -477,7 +479,7 @@ impl Product<'_, '_> {
                 && match run.timed.tick_period() {
                     Some(_) => run.steps_for(&node.state)?.is_empty(),
                     None => {
-                        run.timed(run.timed.is_quiescent(&node.state))?
+                        run.timed(run.timed.is_quiescent(&node.state, &mut run.ctx()))?
                             && run.elapses(&node.state)?
                     }
                 };
@@ -501,7 +503,7 @@ impl Product<'_, '_> {
     /// The vertices `at`'s edges create, in canonical order.
     fn expand_live(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         at: usize,
     ) -> Result<Result<Vec<usize>, Decided>, Halt> {
@@ -521,20 +523,22 @@ impl Product<'_, '_> {
             run.steps_for(&node.state)?
         };
         for (index, step) in steps.iter().enumerate() {
-            let target = run.timed(run.timed.invariants(step.post()))?;
-            let tick =
-                run.timed.tick_of(step.operation()) > Rational::from_integer(Integer::zero());
+            let target = run.timed(run.timed.invariants(step.post(), &mut run.ctx()))?;
+            let tick = run
+                .timed
+                .tick_of(step.operation())
+                .is_some_and(|period| !not_positive(period));
             for (part_index, part) in step.parts().iter().enumerate() {
                 run.poll()?;
                 let mut next = node.zone.clone();
-                constrain_at(&mut next, part, &scale)?;
+                run.constrain(&mut next, part)?;
                 if next.is_empty() {
                     continue;
                 }
                 for (place, value) in step.resets() {
-                    next.reset(place + 1, &scaled(value, &scale))?;
+                    next.reset(place + 1, &run.scaled(value)?)?;
                 }
-                constrain_at(&mut next, &target, &scale)?;
+                run.constrain(&mut next, &target)?;
                 if next.is_empty() {
                     continue;
                 }
@@ -562,7 +566,7 @@ impl Product<'_, '_> {
                     if landed.is_empty() {
                         continue;
                     }
-                    let extra = self.abstract_view(run, live, q)?.atoms;
+                    let extra = self.abstract_view(run, live, q)?.atoms.clone();
                     for (cell, piece) in run.split(&mut live.cells, &post, &extra, &landed)? {
                         let Some(entered) =
                             run.close(&mut live.cells, &post, &extra, piece, &cell)?
@@ -588,7 +592,7 @@ impl Product<'_, '_> {
                                 part: part_index,
                             },
                             taken: Some(taken.clone()),
-                            auxiliary_transform: auxiliary_transform.clone(),
+                            auxiliary_transform: run.kernel(copy_transform(&run.num(), &auxiliary_transform))?,
                             candidate_stutters: candidate_stutters.clone(),
                             cut: Vec::new(),
                         };
@@ -604,7 +608,7 @@ impl Product<'_, '_> {
             // arrival: the delay is then a silent death edge to the pruned
             // position (FR-899 "Timed subjects"), and a cell where none
             // holds is time-locked, no behaviour.
-            let invariants = run.timed(run.timed.invariants(&node.state))?;
+            let invariants = run.timed(run.timed.invariants(&node.state, &mut run.ctx()))?;
             let mut later = node.zone.clone();
             let position = self
                 .positions
@@ -612,16 +616,16 @@ impl Product<'_, '_> {
                 .ok_or(ZoneCheckRefusal::Fault("auxiliary-position"))?;
             let blocks = physical_clock_block_count(position);
             run.up_zone_with_blocks(&mut later, blocks)?;
-            constrain_at(&mut later, &invariants, &scale)?;
-            let extra = self.abstract_view(run, live, node.q)?.atoms;
+            run.constrain(&mut later, &invariants)?;
+            let extra = self.abstract_view(run, live, node.q)?.atoms.clone();
             for (cell, piece) in run.split(&mut live.cells, &node.state, &extra, &later)? {
                 if !next_cell(&node.cell, &cell) {
                     continue;
                 }
                 for (target_q, alive, cut, survivors) in self.delay_pieces(run, node.q, piece)? {
-                    let target_extra = self.abstract_view(run, live, target_q)?.atoms;
+                    let target_extra = self.abstract_view(run, live, target_q)?.atoms.clone();
                     let candidate_stutters =
-                        self.candidate_stutters(node.q, target_q, &survivors)?;
+                        self.candidate_stutters(run, node.q, target_q, &survivors)?;
                     for (target_cell, part) in
                         run.split(&mut live.cells, &node.state, &target_extra, &alive)?
                     {
@@ -658,7 +662,7 @@ impl Product<'_, '_> {
                             cut: if target_q == node.q {
                                 Vec::new()
                             } else {
-                                cut.clone()
+                                run.copy_constraints(&cut)?
                             },
                         };
                         created.extend(add_node(run, live, next, Some(arc))?);
@@ -695,6 +699,7 @@ impl Product<'_, '_> {
                         taken: None,
                         auxiliary_transform: None,
                         candidate_stutters: self.candidate_stutters(
+                            run,
                             node.q,
                             node.q,
                             &(0..self.positions[node.q].abstract_states.len()).collect::<Vec<_>>(),
@@ -712,7 +717,7 @@ impl Product<'_, '_> {
     /// position `check_step` gives a stutter.
     fn stutter(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         at: usize,
     ) -> Result<Result<Vec<usize>, Decided>, Halt> {
@@ -759,7 +764,7 @@ impl Product<'_, '_> {
                 created.extend(add_node(run, live, next, Some(arc))?);
                 continue;
             }
-            let extra = self.abstract_view(run, live, q)?.atoms;
+            let extra = self.abstract_view(run, live, q)?.atoms.clone();
             for (cell, piece) in run.split(&mut live.cells, &node.state, &extra, &landed)? {
                 let Some(zone) = run.close(&mut live.cells, &node.state, &extra, piece, &cell)?
                 else {
@@ -770,7 +775,7 @@ impl Product<'_, '_> {
                     zone,
                     ..next.clone()
                 };
-                created.extend(add_node(run, live, next, Some(arc.clone()))?);
+                created.extend(add_node(run, live, next, Some(copy_arc(run, &arc)?))?);
             }
         }
         Ok(Ok(created))
@@ -784,7 +789,7 @@ impl Product<'_, '_> {
     /// it.
     fn delay_pieces(
         &mut self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
         zone: Dbm,
     ) -> Result<Vec<DelayPiece>, Halt> {
@@ -819,7 +824,8 @@ impl Product<'_, '_> {
                 leads.push((q, piece.zone, Vec::new(), piece.alive));
                 continue;
             }
-            let mut survivors = self.positions[q].clone();
+            let mut survivors =
+                run.kernel(self.positions[q].copy_within(run.bounds, &run.builder))?;
             survivors.abstract_states = piece
                 .alive
                 .iter()
@@ -849,7 +855,7 @@ impl Product<'_, '_> {
     /// stutter) from `node` to `post`, once per position, state and step.
     fn moved(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         node: &Node,
         transition: Option<(usize, &ModelTransition)>,
@@ -873,6 +879,7 @@ impl Product<'_, '_> {
                 transition: transition.map(|(_, transition)| fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(transition.clone())).as_ref(),
                 post,
             },
+            &mut run.ctx(),
         );
         let moved = match self.judge(result.verdict, run)? {
             Judgement::Passes(q, taken) => Some((q, taken)),
@@ -890,13 +897,14 @@ impl Product<'_, '_> {
     /// mapped states (ADR-020 CO-2).
     fn abstract_enabled(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
     ) -> Result<Result<Vec<ModelTransition>, Decided>, Halt> {
         let mut here = Vec::new();
         for candidate in &self.positions[q].abstract_states {
             run.poll()?;
-            let expansion = match self.abstract_system.expand_state(candidate) {
+            let expanded = self.abstract_system.expand_state(candidate, &mut run.ctx());
+            let expansion = match expanded {
                 Ok(expansion) => expansion,
                 Err(stop) if stop.is_internal_failure() => {
                     return Ok(Err(Decided::Fault {
@@ -904,19 +912,11 @@ impl Product<'_, '_> {
                         stats: run.stats(),
                     }));
                 }
-                Err(stop) => {
-                    let reached = match stop.limit {
-                        Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
-                            limit: ModelCheckLimit::EvaluationMeter { counter },
-                            value: fsl_replay_base::model_check::limits::meter_bound(
-                                &self.abstract_system.meter(),
-                                counter,
-                            ),
-                        },
-                        Some(ExpansionLimit::MaxCandidates) | None => ReachedLimit {
-                            limit: ModelCheckLimit::MaxCandidates,
-                            value: self.abstract_system.max_candidates(),
-                        },
+                Err(_) => {
+                    run.poll()?;
+                    let reached = ReachedLimit {
+                        limit: ModelCheckLimit::MaxCandidates,
+                        value: self.abstract_system.max_candidates(),
                     };
                     return Ok(Err(Decided::Stopped {
                         cause: TimedRefinementStop::Step(reached),
@@ -948,15 +948,15 @@ impl Product<'_, '_> {
     /// clocks, computed once (FR-899 "Timed subjects").
     fn abstract_view(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         live: &mut Live,
         q: usize,
-    ) -> Result<AbstractView, Halt> {
+    ) -> Result<std::rc::Rc<AbstractView>, Halt> {
         if let Some(view) = live.views.get(&q) {
-            return Ok(view.clone());
+            return Ok(std::rc::Rc::clone(view));
         }
-        let view = self.build_view(run, q)?;
-        live.views.insert(q, view.clone());
+        let view = std::rc::Rc::new(self.build_view(run, q)?);
+        live.views.insert(q, std::rc::Rc::clone(&view));
         Ok(view)
     }
 
@@ -964,7 +964,7 @@ impl Product<'_, '_> {
     /// position `q` with its enabling parts (FR-232) on the zone's clocks,
     /// and the guard constants of the `F_A` operations' steps as cell atoms.
     /// Empty with an untimed abstract side.
-    fn build_view(&self, run: &Run<'_, '_, '_>, q: usize) -> Result<AbstractView, Halt> {
+    fn build_view(&self, run: &Run<'_, '_, '_, '_>, q: usize) -> Result<AbstractView, Halt> {
         let mut view = AbstractView::default();
         let Some(timed) = run.auxiliary_timed else {
             return Ok(view);
@@ -990,25 +990,26 @@ impl Product<'_, '_> {
                 .ok_or(ZoneCheckRefusal::Fault("candidate-clock-layout"))?;
             let key = self
                 .abstract_system
-                .state_key_of(candidate)
-                .map_err(|_| ZoneCheckRefusal::Fault("abstract-view-state-key"))?
+                .state_key_of(candidate, &run.ctx())
+                .map_err(|error| match error {
+                    fsl_eval::simulation::StateKeyError::Stopped(stop) => run.stopped(stop),
+                    _ => Halt::from(ZoneCheckRefusal::Fault("abstract-view-state-key")),
+                })?
                 .0;
             let state = timed
                 .system()
                 .pre_state(candidate.clone(), timed.system().declared_anchor());
             let offset = run.timed.places().len() + block * timed.places().len();
-            for step in run.timed(timed.guarded_steps(&state))? {
+            let guarded = run.timed(timed.guarded_steps(&state, &mut run.ctx()))?;
+            for step in guarded {
                 let parts: Vec<Vec<PlaceConstraint>> = run
                     .enabling_parts_in(timed, &step)?
                     .iter()
-                    .map(|part| super::auxiliary_constraints(offset, part))
-                    .collect();
+                    .map(|part| super::auxiliary_constraints(run, offset, part))
+                    .collect::<Result<_, Halt>>()?;
                 if constrained.contains(step.operation()) {
                     for constraint in parts.iter().flatten() {
-                        atoms.insert((
-                            constraint.place() + 1,
-                            scaled(constraint.bound(), &run.scale),
-                        ));
+                        atoms.insert((constraint.place() + 1, run.scaled(constraint.bound())?));
                     }
                 }
                 view.steps
@@ -1023,10 +1024,7 @@ impl Product<'_, '_> {
                 .candidate_clock_block(ordinal)
                 .ok_or(ZoneCheckRefusal::Fault("candidate-clock-layout"))?;
             for constraint in Self::candidate_invariants_at(run, timed, block, candidate)? {
-                atoms.insert((
-                    constraint.place() + 1,
-                    scaled(constraint.bound(), &run.scale),
-                ));
+                atoms.insert((constraint.place() + 1, run.scaled(constraint.bound())?));
             }
         }
         view.atoms = atoms.into_iter().collect();
@@ -1037,7 +1035,7 @@ impl Product<'_, '_> {
     /// cell of the position (so each is enabled at every instant of it or
     /// at none): the candidate's state key and the transition identity.
     fn enabled_at_zone(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         view: &AbstractView,
         zone: &Dbm,
     ) -> Result<Vec<(usize, Vec<u8>, ModelTransition)>, Halt> {
@@ -1046,7 +1044,7 @@ impl Product<'_, '_> {
             run.poll()?;
             for part in parts {
                 let mut at = zone.clone();
-                constrain_at(&mut at, part, &run.scale)?;
+                run.constrain(&mut at, part)?;
                 if !at.is_empty() {
                     let held = (*ordinal, key.clone(), transition.clone());
                     if !here.contains(&held) {
@@ -1065,7 +1063,7 @@ impl Product<'_, '_> {
     /// successors. A stop or an undetermined successor ends the half.
     fn vertex_candidates(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &Live,
         at: usize,
     ) -> Result<FairLasso, Halt> {
@@ -1087,26 +1085,22 @@ impl Product<'_, '_> {
             run.poll()?;
             let (key, _) = self
                 .abstract_system
-                .state_key_of(candidate)
-                .map_err(|_| ZoneCheckRefusal::Fault("candidate-loop-state-key"))?;
-            let expansion = match self.abstract_system.expand_state(candidate) {
+                .state_key_of(candidate, &run.ctx())
+                .map_err(|error| match error {
+                    fsl_eval::simulation::StateKeyError::Stopped(stop) => run.stopped(stop),
+                    _ => Halt::from(ZoneCheckRefusal::Fault("candidate-loop-state-key")),
+                })?;
+            let expanded = self.abstract_system.expand_state(candidate, &mut run.ctx());
+            let expansion = match expanded {
                 Ok(expansion) => expansion,
                 Err(stop) if stop.is_internal_failure() => {
                     return Err(ZoneCheckRefusal::Fault("candidate-loop-expansion").into());
                 }
-                Err(stop) => {
-                    let reached = match stop.limit {
-                        Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
-                            limit: ModelCheckLimit::EvaluationMeter { counter },
-                            value: fsl_replay_base::model_check::limits::meter_bound(
-                                &self.abstract_system.meter(),
-                                counter,
-                            ),
-                        },
-                        Some(ExpansionLimit::MaxCandidates) | None => ReachedLimit {
-                            limit: ModelCheckLimit::MaxCandidates,
-                            value: self.abstract_system.max_candidates(),
-                        },
+                Err(_) => {
+                    run.poll()?;
+                    let reached = ReachedLimit {
+                        limit: ModelCheckLimit::MaxCandidates,
+                        value: self.abstract_system.max_candidates(),
                     };
                     return Ok(Err(Decided::Stopped {
                         cause: TimedRefinementStop::Step(reached),
@@ -1152,7 +1146,7 @@ impl Product<'_, '_> {
 
     fn candidate_loop_has_fair_run(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &Live,
         cycle: &[usize],
         scope: FairScope,
@@ -1318,8 +1312,9 @@ impl Product<'_, '_> {
                                 row.transition
                                     .and_then(|identity| reverse.get(&identity))
                                     .is_some_and(|transition| {
-                                        timed.tick_of(transition.operation())
-                                            > Rational::from_integer(Integer::zero())
+                                        timed
+                                            .tick_of(transition.operation())
+                                            .is_some_and(|period| !not_positive(period))
                                     })
                             })
                             .collect::<Vec<_>>()
@@ -1357,7 +1352,7 @@ impl Product<'_, '_> {
     /// applies the same rule.
     fn first_unfair_constraint(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &Live,
         cycle: &[usize],
     ) -> Result<Result<usize, Decided>, Halt> {
@@ -1394,7 +1389,7 @@ impl Product<'_, '_> {
     )]
     fn fair_model(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         class: &AbstractClass,
         enabled: &[Vec<ModelTransition>],
@@ -1526,7 +1521,7 @@ impl Product<'_, '_> {
     #[implements("FR-430-AC-5", "FR-899-AC-9")]
     fn lasso(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         _class: &AbstractClass,
         named: usize,
@@ -1595,8 +1590,7 @@ impl Product<'_, '_> {
                 .dim()
                 .saturating_sub(1)
                 .max(stages.iter().map(stage_place_count).max().unwrap_or(0));
-            let Ok(concrete) = concretise(run.timed, places, &stages, &Target::Any, &run.scale)
-            else {
+            let Some(concrete) = run.concrete(places, &stages, &Target::Any, &run.scale)? else {
                 return Ok(None);
             };
             let entry = concrete.prefix.len();
@@ -1664,10 +1658,13 @@ impl Product<'_, '_> {
         );
         // The loop's unreset clocks stand past every constant of either
         // model (FR-236).
-        let ceiling = run.auxiliary_timed.map_or_else(
-            || run.timed.max_constant(),
-            |auxiliary| run.timed.max_constant().max(auxiliary.max_constant()),
-        );
+        let mut ceiling = run.timed(run.timed.max_constant(&run.ctx()))?;
+        if let Some(auxiliary) = run.auxiliary_timed {
+            let other = run.timed(auxiliary.max_constant(&run.ctx()))?;
+            if run.kernel(run.num().greater(&other, &ceiling))? {
+                ceiling = other;
+            }
+        }
         Ok(run
             .timed_lasso(places, &ceiling, stem_stages, &cycle_stages)?
             .map(|(prefix, entry)| {
@@ -1688,7 +1685,7 @@ impl Product<'_, '_> {
 /// holds an aM-equivalent zone; the new vertex, or `None` with `arc`
 /// recorded to the equivalent one.
 fn add_node(
-    run: &mut Run<'_, '_, '_>,
+    run: &mut Run<'_, '_, '_, '_>,
     live: &mut Live,
     node: Node,
     arc: Option<Arc>,
@@ -1737,7 +1734,7 @@ fn add_node(
     Ok(Some(index))
 }
 
-fn bounds_for_zone(run: &Run<'_, '_, '_>, zone: &Dbm) -> Result<Vec<Option<BigInt>>, Halt> {
+fn bounds_for_zone(run: &Run<'_, '_, '_, '_>, zone: &Dbm) -> Result<Vec<Option<BigInt>>, Halt> {
     let dense = run.timed.tick_period().is_none();
     let model_dim = zone.dim().saturating_sub(usize::from(dense));
     let (lower, upper) = run.bounds_for(model_dim)?;
@@ -1752,7 +1749,7 @@ fn bounds_for_zone(run: &Run<'_, '_, '_>, zone: &Dbm) -> Result<Vec<Option<BigIn
     Ok(bounds)
 }
 
-fn add_arc(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: Arc) -> Result<(), Halt> {
+fn add_arc(run: &mut Run<'_, '_, '_, '_>, live: &mut Live, arc: Arc) -> Result<(), Halt> {
     run.charge_edge()?;
     run.escape_edge();
     live.out[arc.from].push(live.arcs.len());
@@ -1776,7 +1773,7 @@ fn path_to(live: &Live, node: usize) -> Vec<usize> {
 /// starts at an initial vertex and ends at `end`; resets of `z` take no
 /// stage.
 fn stages_along(
-    run: &mut Run<'_, '_, '_>,
+    run: &mut Run<'_, '_, '_, '_>,
     live: &mut Live,
     path: &[usize],
     end: usize,
@@ -1850,16 +1847,41 @@ fn extra_atoms(live: &Live, q: usize) -> Vec<CellAtom> {
         .map_or_else(Vec::new, |view| view.atoms.clone())
 }
 
+/// A copy of `arc` under the run's storage.
+fn copy_arc(run: &Run<'_, '_, '_, '_>, arc: &Arc) -> Result<Arc, Halt> {
+    Ok(Arc {
+        from: arc.from,
+        to: arc.to,
+        via: arc.via,
+        taken: arc.taken.clone(),
+        auxiliary_transform: run.kernel(copy_transform(&run.num(), &arc.auxiliary_transform))?,
+        candidate_stutters: arc.candidate_stutters.clone(),
+        cut: run.copy_constraints(&arc.cut)?,
+    })
+}
+
 /// The stage of `arc`, a step or a delay into the next cell.
-fn stage(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage, Halt> {
-    let arc = live.arcs[arc].clone();
-    let source = live.nodes[arc.from].clone();
-    let target = live.nodes[arc.to].clone();
-    let invariants = run.timed(run.timed.invariants(&source.state))?;
+fn stage(run: &mut Run<'_, '_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage, Halt> {
+    let (from, to, via) = {
+        let arc = &live.arcs[arc];
+        (arc.from, arc.to, arc.via)
+    };
+    let transform = run.kernel(copy_transform(
+        &run.num(),
+        &live.arcs[arc].auxiliary_transform,
+    ))?;
+    let cut = run.copy_constraints(&live.arcs[arc].cut)?;
+    let (auxiliary_carries, auxiliary_resets, auxiliary_advances) = match transform {
+        Some(transform) => (transform.carries, transform.resets, transform.advances),
+        None => (Vec::new(), Vec::new(), Vec::new()),
+    };
+    let source = live.nodes[from].clone();
+    let target = live.nodes[to].clone();
+    let invariants = run.timed(run.timed.invariants(&source.state, &mut run.ctx()))?;
     let elapses = run.elapses(&source.state)?;
     let source_atoms = extra_atoms(live, source.q);
     let target_atoms = extra_atoms(live, target.q);
-    Ok(match arc.via {
+    Ok(match via {
         Via::Step { step, part } => {
             let steps = run.steps_for(&source.state)?;
             let step = steps
@@ -1867,10 +1889,11 @@ fn stage(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage
                 .cloned()
                 .ok_or(ZoneCheckRefusal::Fault("edge-step"))?;
             let post = step.post().clone();
+            let post_invariants = run.timed(run.timed.invariants(&post, &mut run.ctx()))?;
             Stage {
                 invariants,
                 elapses,
-                target: run.timed(run.timed.invariants(&post))?,
+                target: post_invariants,
                 before: run.cell_zone(
                     &mut live.cells,
                     &source.state,
@@ -1878,18 +1901,9 @@ fn stage(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage
                     &source.cell,
                 )?,
                 after: None,
-                auxiliary_carries: arc
-                    .auxiliary_transform
-                    .as_ref()
-                    .map_or_else(Vec::new, |transform| transform.carries.clone()),
-                auxiliary_resets: arc
-                    .auxiliary_transform
-                    .as_ref()
-                    .map_or_else(Vec::new, |transform| transform.resets.clone()),
-                auxiliary_advances: arc
-                    .auxiliary_transform
-                    .as_ref()
-                    .map_or_else(Vec::new, |transform| transform.advances.clone()),
+                auxiliary_carries,
+                auxiliary_resets,
+                auxiliary_advances,
                 piece: run.cell_zone(&mut live.cells, &post, &target_atoms, &target.cell)?,
                 step: Some((step, part)),
                 position: Vec::new(),
@@ -1902,7 +1916,7 @@ fn stage(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage
             let cell =
                 run.cell_zone(&mut live.cells, &target.state, &target_atoms, &target.cell)?;
             Stage {
-                invariants: invariants.clone(),
+                invariants: run.copy_constraints(&invariants)?,
                 elapses,
                 target: invariants,
                 before: None,
@@ -1910,7 +1924,7 @@ fn stage(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage
                 auxiliary_carries: Vec::new(),
                 auxiliary_resets: Vec::new(),
                 auxiliary_advances: Vec::new(),
-                piece: dying_piece(run, cell, &arc.cut)?,
+                piece: dying_piece(run, cell, &cut)?,
                 step: None,
                 position: Vec::new(),
                 position_resets: Vec::new(),
@@ -1926,7 +1940,7 @@ fn stage(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage
 /// hold and each dying candidate's has failed, so the delay lands after the
 /// death instant and not before it (FR-900 "Delay").
 fn dying_piece(
-    run: &Run<'_, '_, '_>,
+    run: &Run<'_, '_, '_, '_>,
     cell: Option<Dbm>,
     cut: &[PlaceConstraint],
 ) -> Result<Option<Dbm>, Halt> {
@@ -1940,11 +1954,11 @@ fn dying_piece(
         .unwrap_or(run.dim())
         .max(cell.as_ref().map_or(0, Dbm::dim));
     let mut zone = cell.map_or_else(|| Dbm::universe(dim), |zone| zone.widened(dim));
-    constrain_at(&mut zone, cut, &run.scale)?;
+    run.constrain(&mut zone, cut)?;
     Ok(Some(zone))
 }
 
-fn fairness(run: &Run<'_, '_, '_>, error: FairnessError) -> Halt {
+fn fairness(run: &Run<'_, '_, '_, '_>, error: FairnessError) -> Halt {
     match error {
         FairnessError::Cancelled => run.stop(crate::zone_check::search::ZoneStop::Cancelled),
         _ => ZoneCheckRefusal::Fault("fairness-graph").into(),

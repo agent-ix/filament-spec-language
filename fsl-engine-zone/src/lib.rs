@@ -4,6 +4,7 @@
 
 //! ADR-040 layer A2: native zone checking and task schedulability engines.
 
+mod numbers;
 pub mod schedulability;
 pub mod task_admission;
 pub mod tie_rule;

@@ -2,6 +2,7 @@
 //! Ownership and exact boundaries of task-region intersections.
 
 use super::*;
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::trace;
 
 fn cut(i: usize, j: usize, value: i64, strict: bool) -> Cut {
@@ -124,7 +125,7 @@ fn empty_and_invalid_cut_controls_keep_the_existing_order() {
 
 /// The recursive region walk [`RegionWalk::regions`] replaces, kept as the
 /// oracle it is compared with.
-impl RegionWalk<'_> {
+impl RegionWalk<'_, '_, '_> {
     fn regions_recursive(&self, zone: &Dbm) -> Done<Vec<Dbm>> {
         let mut out = Vec::new();
         if zone.is_empty() {
@@ -280,41 +281,14 @@ impl RegionWalk<'_> {
     }
 }
 
-/// A `zone_check.max_check_work` bound for a test budget.
-struct CheckWork(u64);
-
-impl fsl_foundation::SettingLimits for CheckWork {
-    fn bounds(&self) -> Vec<(Setting, u64)> {
-        vec![(Setting::ZoneCheckMaxCheckWork, self.0)]
-    }
-
-    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        if setting == Setting::ZoneCheckMaxCheckWork {
-            self.0 = bound;
-            true
-        } else {
-            false
-        }
-    }
-}
-
-fn budget(work: u64) -> Budget {
-    Budget::from_settings(
-        &CheckWork(work),
-        filament_exact::ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
+/// A ledger over `ctx` whose `zone_check.max_check_work` is `work`.
+fn ledger<'e, 'b>(ctx: &'e mut EvalContext<'b>, work: u64) -> Ledger<'e, 'b> {
+    Ledger::new(
+        ctx,
+        ZoneCheckLimits {
+            max_check_work: Some(work),
+            ..ZoneCheckLimits::default()
         },
-        &filament_exact::Cancel::new(),
     )
 }
 
@@ -402,10 +376,16 @@ fn the_region_walk_matches_the_recursive_walk() {
         } else {
             u64::MAX
         };
-        let (expected_budget, actual_budget) = (budget(work), budget(work));
+        let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
+        let mut expected_ctx = crate::zone_check::test_exec::context(&bounds);
+        let mut actual_ctx = crate::zone_check::test_exec::context(&bounds);
+        let (expected_ledger, actual_ledger) = (
+            ledger(&mut expected_ctx, work),
+            ledger(&mut actual_ctx, work),
+        );
         let expected = outcome(
             RegionWalk {
-                budget: &expected_budget,
+                ledger: &expected_ledger,
                 dim,
                 ceilings: &ceilings,
                 diagonals: &diagonals,
@@ -414,7 +394,7 @@ fn the_region_walk_matches_the_recursive_walk() {
         );
         let actual = outcome(
             RegionWalk {
-                budget: &actual_budget,
+                ledger: &actual_ledger,
                 dim,
                 ceilings: &ceilings,
                 diagonals: &diagonals,
@@ -422,10 +402,7 @@ fn the_region_walk_matches_the_recursive_walk() {
             .regions(&zone),
         );
         assert_eq!(actual, expected);
-        assert_eq!(
-            actual_budget.consumed(Setting::ZoneCheckMaxCheckWork),
-            expected_budget.consumed(Setting::ZoneCheckMaxCheckWork)
-        );
+        assert_eq!(actual_ledger.work(), expected_ledger.work());
         stopped += usize::from(expected.is_err());
         regions += expected.map_or(0, |found| found.len());
     }
@@ -468,20 +445,17 @@ fn a_hundred_thousand_diagonals_refine_on_a_small_stack() {
         let many: Vec<Diagonal> = (0..DEPTH).map(|_| diagonal()).collect();
         let zone = Dbm::universe(3);
         let walk = |diagonals: &[Diagonal], work| {
-            let budget = budget(work);
+            let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
+            let mut ctx = crate::zone_check::test_exec::context(&bounds);
+            let ledger = ledger(&mut ctx, work);
             let found = RegionWalk {
-                budget: &budget,
+                ledger: &ledger,
                 dim: 3,
                 ceilings: &ceilings,
                 diagonals,
             }
             .regions(&zone);
-            (
-                outcome(found),
-                budget
-                    .consumed(Setting::ZoneCheckMaxCheckWork)
-                    .expect("zone_check.max_check_work is a Budget row"),
-            )
+            (outcome(found), ledger.work())
         };
         let (expected, _) = walk(&one, u64::MAX);
         let (found, spent) = walk(&many, u64::MAX);
@@ -496,7 +470,7 @@ fn a_hundred_thousand_diagonals_refine_on_a_small_stack() {
         let Err(stop) = stopped else {
             panic!("a 50,000-unit bound stops a walk that needs more");
         };
-        assert!(stop.starts_with("Budget("), "{stop}");
+        assert!(stop.starts_with("Stopped("), "{stop}");
         assert_eq!(charged, 50_000);
     });
 }

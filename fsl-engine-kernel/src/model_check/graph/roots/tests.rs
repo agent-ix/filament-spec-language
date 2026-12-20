@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
-use fsl_eval::simulation::Expansion;
+use fsl_eval::simulation::{Expansion, InitialStream, Plain};
 use fsl_foundation::RequestIndex;
 use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
 use fsl_replay_base::outcome::accounting::AccountingSettlement;
@@ -20,8 +20,8 @@ impl TransitionSystem for Repeated {
     type Finding = ();
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Root, Self::InitialError>> + '_ {
-        (0..INPUTS).map(|i| Ok(([3, 2, 1, 2][(i % 4) as usize], i)))
+    fn initial_iter(&self) -> impl InitialStream<Root, Self::InitialError> + '_ {
+        Plain((0..INPUTS).map(|i| Ok(([3, 2, 1, 2][(i % 4) as usize], i))))
     }
 
     fn key(&self, state: &Root) -> u8 {
@@ -29,7 +29,7 @@ impl TransitionSystem for Repeated {
         state.0
     }
 
-    fn successors(&self, _: &Root) -> Result<Expansion<u8, Root, ()>, ExpansionStop> {
+    fn successors(&self, _: &Root, _: &mut EvalContext<'_>) -> Result<Expansion<u8, Root, ()>, ExpansionStop> {
         Ok(Expansion {
             successors: Vec::new(),
             findings: Vec::new(),
@@ -40,11 +40,11 @@ impl TransitionSystem for Repeated {
 impl RetainedTransitionSystem for Repeated {
     type Reconstruction = Root;
 
-    fn reconstruction(&self, state: &Root) -> Result<Root, filament_canonical::Error> {
+    fn reconstruction(&self, state: &Root, _: &EvalContext<'_>) -> Result<Root, ReconstructionError> {
         Ok(*state)
     }
 
-    fn restore(&self, reconstruction: &Root) -> Result<Root, StateRebuildError> {
+    fn restore(&self, reconstruction: &Root, _: &EvalContext<'_>) -> Result<Root, StateRebuildError> {
         Ok(*reconstruction)
     }
 }
@@ -103,6 +103,8 @@ fn stats(states: usize) -> Stats {
     "FR-621-AC-37"
 )]
 fn root_order_keeps_the_first_declaration_and_the_stopped_frontier() {
+    let bounds = crate::test_route::bounds();
+    let mut ctx = crate::test_route::root(&bounds);
     for fingerprint in options() {
         for ceiling in [None, Some(Resident::minimum()), Some(1024)] {
             for max in [0, 1, 3] {
@@ -116,6 +118,7 @@ fn root_order_keeps_the_first_declaration_and_the_stopped_frontier() {
                     config(ceiling, fingerprint, max),
                     || false,
                     Some(&mut accounting),
+                    &mut ctx,
                 )
                 .unwrap();
                 #[cfg(feature = "test-support")]
@@ -163,6 +166,8 @@ fn root_order_keeps_the_first_declaration_and_the_stopped_frontier() {
 #[test]
 #[trace("TC-3245", "FR-126-AC-26", "FR-126-AC-33", "FR-126-AC-34")]
 fn refused_root_keeps_prior_current_and_pending_keys_without_reencoding() {
+    let bounds = crate::test_route::bounds();
+    let mut ctx = crate::test_route::root(&bounds);
     for fingerprint in options() {
         for ceiling in [None, Some(Resident::minimum()), Some(1024)] {
             let system = Repeated::default();
@@ -170,8 +175,10 @@ fn refused_root_keeps_prior_current_and_pending_keys_without_reencoding() {
             let cause = CatalogCode::new("cancelled", "caller-cancelled");
             let run = retain_reduced_admitting_with_accounting(
                 &system,
-                &SymmetryGroup::default(),
-                None,
+                Reduction {
+                    group: &SymmetryGroup::default(),
+                    ample: None,
+                },
                 config(ceiling, fingerprint, 3),
                 || false,
                 |state, len| {
@@ -183,6 +190,7 @@ fn refused_root_keeps_prior_current_and_pending_keys_without_reencoding() {
                     }
                 },
                 None,
+                &mut ctx,
             )
             .unwrap();
             assert_eq!(system.0.get(), INPUTS);
@@ -231,6 +239,8 @@ fn colliding_fingerprints_keep_the_first_canonical_root() {
 #[test]
 #[trace("TC-3245", "FR-126-AC-35")]
 fn journal_failures_are_typed_even_on_bounded_frontiers() {
+    let bounds = crate::test_route::bounds();
+    let mut ctx = crate::test_route::root(&bounds);
     for operation in ["write", "read", "flush", "verify", "close"] {
         fsl_replay_base::model_check::spill::inject_failure_once("frontier", operation);
         let result = retain_with_fingerprint(
@@ -238,6 +248,7 @@ fn journal_failures_are_typed_even_on_bounded_frontiers() {
             config(Some(Resident::minimum()), None, 1),
             || false,
             None,
+            &mut ctx,
         );
         let Err(RetainError::SpillStorage(error)) = result else {
             panic!("missing {operation} error")
@@ -257,15 +268,15 @@ impl TransitionSystem for Distinct {
     type Finding = ();
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<u32, Self::InitialError>> + '_ {
-        (0..512u32).rev().map(Ok)
+    fn initial_iter(&self) -> impl InitialStream<u32, Self::InitialError> + '_ {
+        Plain((0..512u32).rev().map(Ok))
     }
 
     fn key(&self, state: &u32) -> u32 {
         *state
     }
 
-    fn successors(&self, _: &u32) -> Result<Expansion<u8, u32, ()>, ExpansionStop> {
+    fn successors(&self, _: &u32, _: &mut EvalContext<'_>) -> Result<Expansion<u8, u32, ()>, ExpansionStop> {
         Ok(Expansion {
             successors: Vec::new(),
             findings: Vec::new(),
@@ -275,10 +286,10 @@ impl TransitionSystem for Distinct {
 
 impl RetainedTransitionSystem for Distinct {
     type Reconstruction = u32;
-    fn reconstruction(&self, state: &u32) -> Result<u32, filament_canonical::Error> {
+    fn reconstruction(&self, state: &u32, _: &EvalContext<'_>) -> Result<u32, ReconstructionError> {
         Ok(*state)
     }
-    fn restore(&self, reconstruction: &u32) -> Result<u32, StateRebuildError> {
+    fn restore(&self, reconstruction: &u32, _: &EvalContext<'_>) -> Result<u32, StateRebuildError> {
         Ok(*reconstruction)
     }
 }
@@ -286,6 +297,8 @@ impl RetainedTransitionSystem for Distinct {
 #[test]
 #[trace("TC-3245", "FR-126-AC-26", "FR-126-AC-33", "FR-126-AC-34")]
 fn distinct_root_offsets_stay_on_disk_at_zero_partial_and_full_admission() {
+    let bounds = crate::test_route::bounds();
+    let mut ctx = crate::test_route::root(&bounds);
     let mut expected: Vec<_> = (0..512u32)
         .map(|v| (encode(&v, IdentityLimits::default()).unwrap(), v))
         .collect();
@@ -304,6 +317,7 @@ fn distinct_root_offsets_stay_on_disk_at_zero_partial_and_full_admission() {
                     config(ceiling, fingerprint, max),
                     || false,
                     None,
+                    &mut ctx,
                 )
                 .unwrap();
                 #[cfg(feature = "test-support")]

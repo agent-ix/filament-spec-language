@@ -31,6 +31,8 @@
 //! states through the permutations, as FR-161 lifts EN-1's.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
+use std::cell::{RefCell, RefMut};
+use std::rc::Rc;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 
@@ -39,7 +41,7 @@ use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
-use filament_exact::{Cancel, Integer, Meter, Rational, ScalarLimits};
+use filament_exact::{Bounds, Cancel, Rational, Stop, StorageBudget, StorageClass, StorageLease};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -48,10 +50,14 @@ use fsl_eval::simulation::model::{
     UndecidedReading,
 };
 use fsl_eval::simulation::{
-    ExpansionLimit, ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
+    ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::budget::{Budget, BudgetStop};
+use crate::numbers::{not_positive, Numbers};
+use fsl_eval::context::EvalContext;
+use fsl_eval_kernel::automaton::TimedClaimError;
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::{RoutePosition, StopCause, StopClass, StopRecord};
 use fsl_foundation::{ReductionKind, Setting};
 use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
 use fsl_replay_base::instance_records::vocabulary::{
@@ -61,10 +67,8 @@ use fsl_replay_base::model_check::counterexample::{
     undefined_finding, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::model_check::outcome::ReductionCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use num_bigint::BigInt;
 
@@ -88,10 +92,11 @@ fn plus_stats(left: ZoneStats, right: ZoneStats) -> ZoneStats {
 use super::certificate::Proof;
 
 type ClockBounds = (Vec<Option<BigInt>>, Vec<Option<BigInt>>);
-use super::concretise::{concretise, Concrete, Target};
+use super::concretise::{concretise, Concrete, NotConcretised, Stage, Target};
 use super::divergence::Escape;
 use super::liveness::Liveness;
-use super::{scale_constants, Bound, Dbm, DbmError};
+use super::scale::scale_refs;
+use super::{Bound, Dbm, DbmError};
 use fsl_engine_kernel::model_check::reduce::{
     admit, closure_under_limit, instance_groups, ClosureRefusal,
 };
@@ -285,18 +290,10 @@ impl SymbolicEdge {
 pub fn explore_timed_state_graph(
     subject: &TimedSystem<'_, '_>,
     limits: ZoneCheckLimits,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedStateGraph, ZoneCheckRefusal> {
-    let budget = Budget::from_settings(&limits, subject.system().meter_limits(), cancel);
-    let mut run = Run::new(
-        subject,
-        Judged::StateGraph,
-        None,
-        &[],
-        limits,
-        cancel,
-        budget,
-    );
+    let mut run = Run::new(subject, Judged::StateGraph, None, &[], limits, ctx)
+        .map_err(refusal_of)?;
     let (initials, stats) = match run.search() {
         Ok(Searched::Graph { initials, stats }) => (initials, stats),
         Ok(Searched::Stopped { cause, .. }) => return Err(ZoneCheckRefusal::Stopped(cause)),
@@ -338,7 +335,9 @@ pub fn explore_timed_state_graph(
         if undefined.iter().any(|found| found.node == node) {
             continue;
         }
-        if let Err(TimedStop::Undecided(reading)) = subject.guarded_steps(&state.state) {
+        if let Err(TimedStop::Undecided(reading)) =
+            subject.guarded_steps(&state.state, &mut run.ctx())
+        {
             if reading.cause.is_some() {
                 undefined.push(TimedStateGraphUndefined {
                     node,
@@ -385,9 +384,12 @@ pub fn explore_timed_state_graph(
         if undefined.iter().any(|found| found.node == node) {
             continue;
         }
-        let expansion = model_system.successors(&graph_node.state)?;
-        let TerminalClass::Undefined { model, cause } =
-            model_system.terminal_class(&graph_node.state, !expansion.successors.is_empty())?
+        let expansion = model_system.successors(&graph_node.state, &mut run.ctx())?;
+        let TerminalClass::Undefined { model, cause } = model_system.terminal_class(
+            &graph_node.state,
+            !expansion.successors.is_empty(),
+            &mut run.ctx(),
+        )?
         else {
             continue;
         };
@@ -429,6 +431,7 @@ pub fn concretise_timed_state_graph_path(
     subject: &TimedSystem<'_, '_>,
     graph: &TimedStateGraph,
     edges: &[usize],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<ModelStep>, ZoneCheckRefusal> {
     if edges.is_empty() {
         return Ok(Vec::new());
@@ -452,7 +455,7 @@ pub fn concretise_timed_state_graph_path(
             .get(edge.to)
             .ok_or(ZoneCheckRefusal::Fault("state-graph-target-index"))?;
         let steps = subject
-            .guarded_steps(&source.state)
+            .guarded_steps(&source.state, ctx)
             .map_err(|_| ZoneCheckRefusal::Fault("state-graph-guarded-steps"))?;
         let step = steps
             .get(edge.step_index)
@@ -462,14 +465,14 @@ pub fn concretise_timed_state_graph_path(
         }
         stages.push(super::concretise::Stage {
             invariants: subject
-                .invariants(&source.state)
+                .invariants(&source.state, ctx)
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-invariants"))?,
             elapses: subject.tick_period().is_none()
                 && !subject
-                    .is_urgent(&source.state)
+                    .is_urgent(&source.state, ctx)
                     .map_err(|_| ZoneCheckRefusal::Fault("state-graph-elapses"))?,
             target: subject
-                .invariants(step.post())
+                .invariants(step.post(), ctx)
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-target-invariants"))?,
             step: Some((step.clone(), edge.part_index)),
             position: Vec::new(),
@@ -495,9 +498,13 @@ pub fn concretise_timed_state_graph_path(
         &stages,
         &super::concretise::Target::Within(target.zone.clone()),
         &graph.scale,
+        ctx,
     )
     .map(|concrete| concrete.prefix)
-    .map_err(|_| ZoneCheckRefusal::Fault("state-graph-path-concretisation"))
+    .map_err(|error| match error {
+        NotConcretised::Stopped(stop) => refusal_of_stop(stop),
+        _ => ZoneCheckRefusal::Fault("state-graph-path-concretisation"),
+    })
 }
 
 /// What makes a node bad.
@@ -526,6 +533,23 @@ pub(super) enum Badness {
     Deadlock(Dbm),
 }
 
+/// The refusal that carries a kernel stop.
+pub(super) fn refusal_of_stop(stop: Stop) -> ZoneCheckRefusal {
+    ExpansionStop::from(stop).into()
+}
+
+/// The refusal a halt of a run that has no outcome to carry is read as.
+pub(super) fn refusal_of(halt: Halt) -> ZoneCheckRefusal {
+    match halt {
+        Halt::Refusal(refusal) => refusal,
+        Halt::Outcome(outcome) => match *outcome {
+            Searched::Stopped { cause, .. } => ZoneCheckRefusal::Stopped(cause),
+            Searched::Undecided { .. } => ZoneCheckRefusal::Fault("state-graph-stopped"),
+            _ => ZoneCheckRefusal::Fault("state-graph-halt"),
+        },
+    }
+}
+
 /// A halt of the search.
 pub(super) enum Halt {
     Outcome(Box<Searched>),
@@ -541,6 +565,36 @@ impl From<ZoneCheckRefusal> for Halt {
 impl From<ExpansionStop> for Halt {
     fn from(stop: ExpansionStop) -> Self {
         Self::Refusal(stop.into())
+    }
+}
+
+impl From<Stop> for Halt {
+    fn from(stop: Stop) -> Self {
+        Self::Refusal(ExpansionStop::from(stop).into())
+    }
+}
+
+impl From<TimedClaimError> for Halt {
+    fn from(error: TimedClaimError) -> Self {
+        Self::Refusal(timed_claim(error))
+    }
+}
+
+/// The refusal of a native timed claim's error: its automaton refusal, or
+/// the kernel stop it ended on.
+pub(super) fn timed_claim(error: TimedClaimError) -> ZoneCheckRefusal {
+    match error {
+        TimedClaimError::Automaton(error) => ZoneCheckRefusal::Automaton(error),
+        TimedClaimError::Stopped(stop) => ExpansionStop::from(stop).into(),
+    }
+}
+
+impl From<fsl_eval::simulation::model::ModelKeyError> for Halt {
+    fn from(error: fsl_eval::simulation::model::ModelKeyError) -> Self {
+        match error {
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => stop.into(),
+            _ => Self::Refusal(ZoneCheckRefusal::Fault("model-key")),
+        }
     }
 }
 
@@ -568,8 +622,9 @@ impl From<DbmError> for Halt {
 #[implements("FR-230-AC-78")]
 pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
+    let cancel = ctx.bounds().cancel();
     // FR-337 "Capture observation" (QSL-4251): the timed routes keep no
     // capture lanes, so a clause whose `holds` condition reads a capture is
     // refused before any state is read.
@@ -609,13 +664,12 @@ pub fn check_timed_model<S: Clone>(
     // FR-239's bound check ran when the timed subject was built.
     let system = request.subject.system();
     let symmetric = !reductions.symmetry.is_empty();
-    let budget = Budget::from_settings(&request.limits, system.meter_limits(), cancel);
     // The time-lock search and the liveness product read the unreduced
     // graph's edges. A time-lock item, or a TT-3 or TT-4 clause, settles
     // V-8 naming symmetry, as an unapplied reduction does, before its
     // declarations are admitted; a TT-1 or TT-2 clause under a fairness is
     // reduced to one instance per orbit.
-    if symmetric && reads_unreduced_graph(&request, &budget)? {
+    if symmetric && reads_unreduced_graph(&request, ctx)? {
         return Ok(reduced(ZoneReduction::Unsupported {
             reduction: ReductionKind::Symmetry,
         }));
@@ -628,6 +682,7 @@ pub fn check_timed_model<S: Clone>(
         system,
         &group,
         usize::try_from(max_states).unwrap_or(usize::MAX),
+        ctx,
     ) {
         Ok(closed) => closed,
         Err(ClosureRefusal::OverBudget) => {
@@ -651,37 +706,33 @@ pub fn check_timed_model<S: Clone>(
     // run over every instance.
     let plans = match request.item {
         ZoneCheckItem::Clause { clause, .. } => {
-            let over = system.claim_instances(&clause.over().1);
-            let initial_count =
-                match request
-                    .subject
-                    .visit_initials(&mut budget.meter(), cancel, |_| Err(()))
-                {
-                    Ok(result) => usize::from(result.is_err()),
-                    Err(TimedStop::MaxClocks { max_clocks }) => {
-                        return Ok(ZoneCheckOutcome::Stopped {
-                            cause: ZoneStop::LimitReached(ZoneCheckLimit::MaxClocks(max_clocks)),
-                            stats: ZoneStats::default(),
-                        })
-                    }
-                    Err(_) if cancel.cause().is_some() => {
-                        return Ok(ZoneCheckOutcome::Stopped {
-                            cause: ZoneStop::Cancelled,
-                            stats: ZoneStats::default(),
-                        })
-                    }
-                    Err(TimedStop::Expansion(stop)) if stop.limit.is_some() => {
-                        let cause = ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop));
-                        return Ok(ZoneCheckOutcome::Undecided {
-                            limit_reached: evaluation_limit(&cause, &system.meter_limits()),
-                            cause,
-                            non_zeno: None,
-                            stats: ZoneStats::default(),
-                        });
-                    }
-                    Err(TimedStop::Expansion(stop)) => return Err(stop.into()),
-                    Err(_) => return Err(ZoneCheckRefusal::Fault("timed-initial")),
-                };
+            let over = system.claim_instances(&clause.over().1, ctx.bounds(), ctx.builder());
+            let initial_count = match request.subject.visit_initials(|_| Err(()), ctx) {
+                Ok(result) => usize::from(result.is_err()),
+                Err(TimedStop::MaxClocks { max_clocks }) => {
+                    return Ok(ZoneCheckOutcome::Stopped {
+                        cause: ZoneStop::LimitReached(ZoneCheckLimit::MaxClocks(max_clocks)),
+                        stats: ZoneStats::default(),
+                    })
+                }
+                Err(_) if cancel.cause().is_some() => {
+                    return Ok(ZoneCheckOutcome::Stopped {
+                        cause: ZoneStop::Cancelled,
+                        stats: ZoneStats::default(),
+                    })
+                }
+                Err(TimedStop::Expansion(stop)) if stop.limit.is_some() => {
+                    let cause = ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop));
+                    return Ok(ZoneCheckOutcome::Undecided {
+                        limit_reached: None,
+                        cause,
+                        non_zeno: None,
+                        stats: ZoneStats::default(),
+                    });
+                }
+                Err(TimedStop::Expansion(stop)) => return Err(stop.into()),
+                Err(_) => return Err(ZoneCheckRefusal::Fault("timed-initial")),
+            };
             let started = claim_start(initial_count, over);
             let instances = match started.map_err(not_simulated)? {
                 Ok(instances) => instances.as_slice().to_vec(),
@@ -726,7 +777,7 @@ pub fn check_timed_model<S: Clone>(
     let mut total = ZoneStats::default();
     let mut spent = Spent::default();
     for plan in plans {
-        let (judged, window, live) = match judge_plan(&request, plan.instances, cancel, &budget) {
+        let (judged, window, live) = match judge_plan(&request, plan.instances, ctx) {
             Ok(judged) => judged,
             // A cancel that fires while the claim's automaton is translated stops
             // the run, as one that fires in the search does.
@@ -739,18 +790,21 @@ pub fn check_timed_model<S: Clone>(
             }
             Err(refusal) => return Err(refusal),
         };
-        let automaton_constants = live
-            .as_ref()
-            .map_or_else(Vec::new, PositionAutomaton::all_constants);
+        let automaton_constants = match live.as_ref() {
+            Some(live) => live
+                .all_constants(ctx.bounds(), ctx.builder())
+                .map_err(timed_claim)?,
+            None => Vec::new(),
+        };
         let mut run = Run::new(
             request.subject,
             judged,
             window,
             &automaton_constants,
             request.limits,
-            cancel,
-            budget.clone(),
-        );
+            ctx,
+        )
+        .map_err(refusal_of)?;
         run.live = live;
         run.group = plan.group.clone();
         run.reduced = symmetric;
@@ -820,13 +874,7 @@ pub fn check_timed_model<S: Clone>(
     let combined = fold
         .finish()
         .map_err(|_| ZoneCheckRefusal::Fault("instance-fold"))?;
-    settle_plans(
-        combined,
-        total,
-        request.obligation,
-        symmetric,
-        system.meter_limits(),
-    )
+    settle_plans(combined, total, request.obligation, symmetric)
 }
 
 /// What an item's searches have charged against `max_symbolic_states`,
@@ -882,7 +930,6 @@ fn settle_plans<S>(
     stats: ZoneStats,
     obligation: ItemObligation<S>,
     symmetric: bool,
-    meter: ScalarLimits,
 ) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
     match combined {
         Combined::Refuted { outcome, .. }
@@ -897,7 +944,7 @@ fn settle_plans<S>(
                 stats,
             }),
             PlanEnd::Undecided { cause, non_zeno } => Ok(ZoneCheckOutcome::Undecided {
-                limit_reached: evaluation_limit(&cause, &meter),
+                limit_reached: None,
                 cause,
                 non_zeno,
                 stats,
@@ -936,22 +983,6 @@ fn settle_plans<S>(
     }
 }
 
-/// Keep a denied evaluation counter's original configured allowance while
-/// the timed member's no-value result remains inconclusive.
-#[implements("FR-235-AC-10")]
-fn evaluation_limit(cause: &ZoneUndecided, meter: &ScalarLimits) -> Option<ReachedLimit> {
-    let ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop)) = cause else {
-        return None;
-    };
-    let Some(ExpansionLimit::EvaluationMeter(counter)) = stop.limit else {
-        return None;
-    };
-    Some(ReachedLimit {
-        limit: ModelCheckLimit::EvaluationMeter { counter },
-        value: meter_bound(meter, counter),
-    })
-}
-
 /// Whether `request`'s item admits no symmetry: the time-lock-freedom item,
 /// or a TT-3 or TT-4 clause the liveness product decides (FR-240). A TT-1
 /// or TT-2 clause under a fairness is decided on the product too, and keeps
@@ -959,7 +990,7 @@ fn evaluation_limit(cause: &ZoneUndecided, meter: &ScalarLimits) -> Option<Reach
 /// explored unreduced, and the product reads no canonical state.
 fn reads_unreduced_graph<S>(
     request: &ZoneCheckRequest<'_, '_, '_, S>,
-    budget: &Budget,
+    ctx: &EvalContext<'_>,
 ) -> Result<bool, ZoneCheckRefusal> {
     Ok(match request.item {
         ZoneCheckItem::TimeLockFreedom => true,
@@ -973,7 +1004,11 @@ fn reads_unreduced_graph<S>(
             } else {
                 // One derivation of the instances (FR-125); none to read
                 // is an item `check_timed_model` settles undecided.
-                let instances = match request.subject.system().claim_instances(&clause.over().1) {
+                let instances = match request.subject.system().claim_instances(
+                    &clause.over().1,
+                    ctx.bounds(),
+                    ctx.builder(),
+                ) {
                     Ok(instances) => instances.as_slice().len(),
                     Err(NoClaimInstances::NotSimulated(error)) => return Err(not_simulated(error)),
                     Err(NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance) => 0,
@@ -981,10 +1016,9 @@ fn reads_unreduced_graph<S>(
                 flat_window(
                     clause,
                     instances,
-                    request.subject.tick_period().cloned(),
-                    budget.held_bound(fsl_foundation::held_setting!(
-                        Setting::ZoneCheckMaxAutomatonStates
-                    )),
+                    request.subject.tick_period(),
+                    request.limits.max_automaton_states,
+                    ctx,
                 )?
                 .is_none()
             }
@@ -1013,14 +1047,11 @@ fn reduced<S>(cause: ZoneReduction) -> ZoneCheckOutcome<S> {
 fn judge_plan<'r, S>(
     request: &ZoneCheckRequest<'r, '_, '_, S>,
     instances: Vec<ModelInstance>,
-    _cancel: &Cancel,
-    budget: &Budget,
+    ctx: &EvalContext<'_>,
 ) -> Result<(Judged<'r>, Option<WindowClaim>, Option<PositionAutomaton>), ZoneCheckRefusal> {
     let mut window = None;
     let mut live = None;
-    let max_automaton_states = budget.held_bound(fsl_foundation::held_setting!(
-        Setting::ZoneCheckMaxAutomatonStates
-    ));
+    let max_automaton_states = request.limits.max_automaton_states;
     let judged = match request.item {
         ZoneCheckItem::Clause { clause, letters } => {
             let evaluator_clause = clause;
@@ -1048,8 +1079,9 @@ fn judge_plan<'r, S>(
                 flat_window(
                     clause,
                     instances.len(),
-                    request.subject.tick_period().cloned(),
+                    request.subject.tick_period(),
                     max_automaton_states,
+                    ctx,
                 )?
             } {
                 window = Some(claim);
@@ -1072,16 +1104,20 @@ fn judge_plan<'r, S>(
                 // more clocks than the construction builds is no form EN-6
                 // decides: both are `UnsupportedForm`, as the FR-245
                 // checker reads them (`UnsupportedItem`).
-                let automaton =
-                    position_automaton(evaluator_clause, max_automaton_states, budget.meter())
-                        .map_err(|error| match error {
-                            AutomatonError::ProfileNotTranslated { .. }
-                            | AutomatonError::RepeatedPunctualInterval
-                            | AutomatonError::ClockLimit { .. } => {
-                                ZoneCheckRefusal::UnsupportedForm
-                            }
-                            other => ZoneCheckRefusal::Automaton(other),
-                        })?;
+                let automaton = position_automaton(
+                    evaluator_clause,
+                    max_automaton_states,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                    .map_err(|error| match error {
+                    TimedClaimError::Automaton(
+                        AutomatonError::ProfileNotTranslated { .. }
+                        | AutomatonError::RepeatedPunctualInterval
+                        | AutomatonError::ClockLimit { .. },
+                    ) => ZoneCheckRefusal::UnsupportedForm,
+                    other => timed_claim(other),
+                })?;
                 live = Some(automaton);
                 Judged::Liveness(Claim {
                     clause,
@@ -1114,11 +1150,12 @@ pub fn canonical_symbolic_state(
     group: &SymmetryGroup,
     state: &ModelSimState,
     zone: &Dbm,
+    ctx: &EvalContext<'_>,
 ) -> Result<(ModelSimState, Dbm, Permutation), ZoneCheckRefusal> {
-    let (canonical, permutation) = subject
-        .system()
-        .canonicalise(state, group)
-        .map_err(|_| ZoneCheckRefusal::Fault("canonicalise"))?;
+    let (canonical, permutation) =
+        subject
+            .system()
+            .canonicalise(state, group, ctx.bounds(), ctx.builder())?;
     let zone = renamed_zone(subject, zone, &permutation)?;
     Ok((canonical, zone, permutation))
 }
@@ -1197,7 +1234,7 @@ pub(super) struct Claim<'r> {
     pub(super) instances: Vec<ModelInstance>,
 }
 
-pub(super) struct Run<'r, 's, 'a> {
+pub(super) struct Run<'r, 's, 'a, 'b> {
     pub(super) timed: &'r TimedSystem<'s, 'a>,
     /// The abstract model's clocks, which share every delay with the
     /// concrete clocks and follow them in each product zone.
@@ -1211,10 +1248,17 @@ pub(super) struct Run<'r, 's, 'a> {
     pub(super) live: Option<PositionAutomaton>,
     /// The pieces of the horizon axis a TT-2 position is read on, computed
     /// once: under a tick source, one, since the automaton keeps the stamp.
-    pub(super) pieces: Vec<(Vec<PlaceConstraint>, Rational)>,
+    pub(super) pieces: Rc<Vec<(Vec<PlaceConstraint>, Rational)>>,
     pub(super) limits: ZoneCheckLimits,
-    pub(super) budget: Budget,
-    pub(super) cancel: &'r Cancel,
+    /// The route context every subject read runs under. Reads are one at a
+    /// time, so a read borrows it for the call and drops it before the next.
+    ctx: RefCell<&'r mut EvalContext<'b>>,
+    pub(super) bounds: &'b Bounds,
+    pub(super) builder: StorageBudget,
+    pub(super) cancel: &'b Cancel,
+    /// The byte owner of every zone the run stores, bounded by `max_zone_bytes`.
+    zone_storage: StorageBudget,
+    zone_lease: Option<StorageLease>,
     pub(super) scale: BigInt,
     pub(super) lower: Vec<Option<BigInt>>,
     pub(super) upper: Vec<Option<BigInt>>,
@@ -1252,18 +1296,17 @@ pub(super) struct Run<'r, 's, 'a> {
     reduced: bool,
 }
 
-impl<'r, 's, 'a> Run<'r, 's, 'a> {
+impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
     pub(super) fn new(
         timed: &'r TimedSystem<'s, 'a>,
         judged: Judged<'r>,
         window: Option<WindowClaim>,
         automaton_constants: &[Rational],
         limits: ZoneCheckLimits,
-        cancel: &'r Cancel,
-        budget: Budget,
-    ) -> Self {
+        ctx: &'r mut EvalContext<'b>,
+    ) -> Result<Self, Halt> {
         let (scale, mut lower, mut upper) =
-            scaled_bounds(timed, window.as_ref(), automaton_constants);
+            scaled_bounds(timed, window.as_ref(), automaton_constants, ctx)?;
         if matches!(
             judged,
             Judged::StateGraph | Judged::DeadlockFreedom | Judged::TimeLockFreedom
@@ -1281,19 +1324,28 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             }
         }
         let pieces = match (&window, timed.tick_period()) {
-            (Some(window), None) => window.pieces(timed.places().len()),
-            _ => vec![(Vec::new(), zero_stamp())],
+            (Some(window), None) => window
+                .pieces(timed.places().len(), ctx.bounds(), ctx.builder())
+                .map_err(timed_claim)?,
+            _ => vec![(
+                Vec::new(),
+                Numbers::under(ctx.bounds(), ctx.builder()).zero()?,
+            )],
         };
-        Self {
+        Ok(Self {
             timed,
             auxiliary_timed: None,
             judged,
             window,
             live: None,
-            pieces,
+            pieces: Rc::new(pieces),
             limits,
-            budget,
-            cancel,
+            cancel: ctx.bounds().cancel(),
+            bounds: ctx.bounds(),
+            builder: ctx.builder().clone(),
+            ctx: RefCell::new(ctx),
+            zone_storage: StorageBudget::new(StorageClass::Retained, limits.max_zone_bytes),
+            zone_lease: None,
             scale,
             lower,
             upper,
@@ -1313,13 +1365,16 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             first_undecided: None,
             group: SymmetryGroup::default(),
             reduced: false,
-        }
+        })
     }
 
     /// Add the abstract model's clocks to the common product-zone scale.
-    pub(super) fn include_auxiliary_timed(&mut self, auxiliary: &'r TimedSystem<'s, 'a>) {
+    pub(super) fn include_auxiliary_timed(
+        &mut self,
+        auxiliary: &'r TimedSystem<'s, 'a>,
+    ) -> Result<(), Halt> {
         let (auxiliary_scale, auxiliary_lower, auxiliary_upper) =
-            scaled_bounds(auxiliary, None, &[]);
+            scaled_bounds(auxiliary, None, &[], &self.ctx())?;
         // An abstract time invariant is an upper bound, but the death and
         // `AbstractTimeInvariant` splits test its negation, a lower-bound
         // comparison: each abstract clock keeps `L = U = max(L, U)`, so
@@ -1332,12 +1387,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 (most.clone(), most)
             })
             .unzip();
-        let common_scale = scale_constants(&[
-            Rational::from_integer(Integer::from_big(self.scale.clone())),
-            Rational::from_integer(Integer::from_big(auxiliary_scale.clone())),
-        ])
-        .factor()
-        .clone();
+        let common_scale = num_integer::Integer::lcm(&self.scale, &auxiliary_scale);
         let concrete_multiplier = &common_scale / &self.scale;
         let auxiliary_multiplier = &common_scale / auxiliary_scale;
         let scale_bounds = |bounds: Vec<Option<BigInt>>, multiplier: &BigInt| {
@@ -1354,6 +1404,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             .extend(scale_bounds(auxiliary_upper, &auxiliary_multiplier));
         self.scale = common_scale;
         self.auxiliary_timed = Some(auxiliary);
+        Ok(())
     }
 
     /// The authored clause the run judges, if any.
@@ -1381,6 +1432,30 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
     }
 
+    /// The route context, borrowed for one read of the subject.
+    pub(super) fn ctx(&self) -> RefMut<'_, EvalContext<'b>> {
+        RefMut::map(self.ctx.borrow_mut(), |ctx| &mut **ctx)
+    }
+
+    /// Exact arithmetic under the run's bounds and builder storage.
+    pub(super) fn num(&self) -> Numbers<'_> {
+        Numbers::under(self.bounds, &self.builder)
+    }
+
+    /// A kernel stop as the run's halt: a cancellation is the cancel stop,
+    /// any other stop is the refusal that carries it.
+    pub(super) fn kernel<T>(&self, result: Result<T, Stop>) -> Result<T, Halt> {
+        result.map_err(|stop| self.stopped(stop))
+    }
+
+    /// A kernel stop as the run's halt.
+    pub(super) fn stopped(&self, stop: Stop) -> Halt {
+        match stop {
+            Stop::Cancelled { .. } => self.stop(ZoneStop::Cancelled),
+            stop => Halt::from(stop),
+        }
+    }
+
     pub(super) fn stop(&self, cause: ZoneStop) -> Halt {
         Halt::Outcome(Box::new(Searched::Stopped {
             cause,
@@ -1393,6 +1468,15 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             cause,
             stats: self.stats(),
         }))
+    }
+
+    /// Record the search position a stop reports: a state, step or
+    /// candidate index.
+    pub(super) fn at(&self, kind: &'static str, index: usize) {
+        self.ctx().set_position(RoutePosition {
+            kind,
+            index: widen(index),
+        });
     }
 
     pub(super) fn poll(&self) -> Result<(), Halt> {
@@ -1409,17 +1493,33 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         let Some(bound) = self.limits.max_check_work else {
             return self.poll();
         };
-        self.budget
-            .charge(Setting::ZoneCheckMaxCheckWork, 1)
-            .map_err(|stop| match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => {
-                    self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxCheckWork(bound)))
-                }
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            })
+        self.visited(
+            Setting::ZoneCheckMaxCheckWork,
+            bound,
+            ZoneCheckLimit::MaxCheckWork(bound),
+        )
+    }
+
+    /// Count one discrete visit of `setting` against `bound`, on the route's
+    /// shared counters; an interruption is a cancel stop and a refused visit
+    /// is `limit`.
+    pub(super) fn visited(
+        &self,
+        setting: Setting,
+        bound: u64,
+        limit: ZoneCheckLimit,
+    ) -> Result<(), Halt> {
+        let counted = counted(self.ctx().route(), setting, bound);
+        match counted {
+            Ok(()) => Ok(()),
+            Err(record) if record.cause.class() == StopClass::Interrupted => {
+                Err(self.stop(ZoneStop::Cancelled))
+            }
+            Err(record) if record.cause == StopCause::SearchLimit => {
+                Err(self.stop(ZoneStop::LimitReached(limit)))
+            }
+            Err(_) => Err(ZoneCheckRefusal::Fault("zone-search-stop").into()),
+        }
     }
 
     #[implements("FR-230-AC-78")]
@@ -1446,22 +1546,27 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             fsl_eval::simulation::model::TimedState,
         ) -> Result<Option<T>, Halt>,
     ) -> Result<Option<T>, Halt> {
-        let mut index = 0usize;
-        let mut meter = self.budget.meter();
-        let result = self.timed.visit_initials(&mut meter, self.cancel, |state| {
-            match visit(self, index, state) {
-                Ok(None) => {
-                    index = index
-                        .checked_add(1)
-                        .ok_or_else(|| Err(Halt::from(ZoneCheckRefusal::Fault("initial-index"))))?;
-                    Ok(())
-                }
-                outcome => Err(outcome),
-            }
-        });
+        let mut starts = Vec::new();
+        let result = {
+            let ctx = self.ctx();
+            self.timed.visit_initials(
+                |state| {
+                    starts.push(state);
+                    Ok::<(), std::convert::Infallible>(())
+                },
+                &ctx,
+            )
+        };
         match result {
-            Ok(Ok(())) => Ok(None),
-            Ok(Err(outcome)) => outcome,
+            Ok(Ok(())) => {
+                for (index, state) in starts.into_iter().enumerate() {
+                    if let Some(found) = visit(self, index, state)? {
+                        return Ok(Some(found));
+                    }
+                }
+                Ok(None)
+            }
+            Ok(Err(never)) => match never {},
             Err(TimedStop::Expansion(stop)) if stop.limit.is_none() => {
                 self.poll()?;
                 Err(stop.into())
@@ -1470,8 +1575,9 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
     }
 
-    pub(super) fn scaled(&self, value: &Rational) -> BigInt {
-        scaled(value, &self.scale)
+    pub(super) fn scaled(&self, value: &Rational) -> Result<BigInt, Halt> {
+        let scaled = scaled(&self.num(), value, &self.scale);
+        self.kernel(scaled)
     }
 
     /// The dimension of every zone: the reference clock, the clock places
@@ -1530,18 +1636,66 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         Ok((lower, upper))
     }
 
+    /// Whether the clock `place` holds a valuation at `state`.
+    pub(super) fn live_place(
+        &self,
+        place: &fsl_eval::simulation::model::ClockPlace,
+        state: &ModelSimState,
+    ) -> Result<bool, Halt> {
+        let live = self
+            .timed
+            .live(place, state, &self.ctx())
+            .map_err(TimedStop::Expansion);
+        self.timed(live)
+    }
+
+    /// The concretisation of `stages` into `target`, or `None` when the path has
+    /// none; a kernel stop is a halt, never an absent path.
+    pub(super) fn concretised(
+        &self,
+        stages: &[Stage],
+        target: &Target,
+    ) -> Result<Option<Concrete>, Halt> {
+        match concretise(
+            self.timed,
+            self.dim() - 1,
+            stages,
+            target,
+            &self.scale,
+            &self.ctx(),
+        ) {
+            Ok(concrete) => Ok(Some(concrete)),
+            Err(NotConcretised::Stopped(stop)) => self.kernel(Err(stop)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// A copy of `constraints`.
+    pub(super) fn copy_constraints(
+        &self,
+        constraints: &[PlaceConstraint],
+    ) -> Result<Vec<PlaceConstraint>, Halt> {
+        let copied = copy_constraints(&self.num(), constraints);
+        self.kernel(copied)
+    }
+
     /// Intersect `zone` with `constraints`.
     pub(super) fn constrain(
         &self,
         zone: &mut Dbm,
         constraints: &[PlaceConstraint],
-    ) -> Result<(), DbmError> {
-        constrain_at(zone, constraints, &self.scale)
+    ) -> Result<(), Halt> {
+        constrain_at(&self.num(), zone, constraints, &self.scale)
+    }
+
+    /// Apply `step`'s clock carries and resets to `zone`.
+    pub(super) fn apply_clocks(&self, zone: &mut Dbm, step: &GuardedStep) -> Result<(), Halt> {
+        apply_step_clocks(&self.num(), zone, step, &self.scale)
     }
 
     /// Whether time may elapse at `state`.
     pub(super) fn elapses(&self, state: &ModelSimState) -> Result<bool, Halt> {
-        Ok(self.timed.tick_period().is_none() && !self.timed(self.timed.is_urgent(state))?)
+        Ok(self.timed.tick_period().is_none() && !self.timed(self.timed.is_urgent(state, &mut self.ctx()))?)
     }
 
     /// Let dense clocks and auxiliary run clocks elapse, keeping timed
@@ -1600,11 +1754,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         zone: &mut Dbm,
         factor: &BigInt,
     ) -> Result<(), Halt> {
-        let invariants = self.timed(self.timed.invariants(state))?;
-        constrain_at(zone, &invariants, factor)?;
+        let invariants = self.timed(self.timed.invariants(state, &mut self.ctx()))?;
+        constrain_at(&self.num(), zone, &invariants, factor)?;
         if !zone.is_empty() && self.elapses(state)? {
             self.up_zone(zone)?;
-            constrain_at(zone, &invariants, factor)?;
+            constrain_at(&self.num(), zone, &invariants, factor)?;
         }
         self.free_inactive_banks(state, zone)
     }
@@ -1617,10 +1771,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     ) -> Result<(), Halt> {
         if self.timed.has_nested_banks() && !zone.is_empty() {
             let mask = self.timed(fsl_eval::simulation::model::TimedSystem::live_mask(
-                self.timed,
-                state,
-                &mut self.budget.meter(),
-                self.cancel,
+                self.timed, state, &self.ctx(),
             ))?;
             for (i, live) in mask.into_iter().enumerate() {
                 if self.timed.bank_start(i).is_some() && !live {
@@ -1675,18 +1826,23 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     ) -> Result<Vec<Successor>, Halt> {
         let mut found = Vec::new();
         for (index, step) in self.steps_for(state)?.iter().enumerate() {
-            let target = self.timed(self.timed.invariants(step.post()))?;
-            let tick = self.timed.tick_of(step.operation())
-                > Rational::from_integer(filament_exact::Integer::zero());
+            self.at("step", index);
+            let target = self.timed(self.timed.invariants(step.post(), &mut self.ctx()))?;
+            let tick = self
+                .timed
+                .tick_of(step.operation())
+                .is_some_and(|period| !not_positive(period));
             for (part_index, part) in step.parts().iter().enumerate() {
                 self.poll()?;
+                self.at("candidate", part_index);
                 let mut next = zone.clone();
-                constrain_at(&mut next, part, factor)?;
+                let num = self.num();
+                constrain_at(&num, &mut next, part, factor)?;
                 if next.is_empty() {
                     continue;
                 }
-                apply_step_clocks(&mut next, step, factor)?;
-                constrain_at(&mut next, &target, factor)?;
+                apply_step_clocks(&num, &mut next, step, factor)?;
+                constrain_at(&num, &mut next, &target, factor)?;
                 if next.is_empty() {
                     continue;
                 }
@@ -1724,7 +1880,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             let mut zone = Dbm::zero(dim);
             // Position 0 is read at time 0, before time elapses.
             let q = match run.window {
-                Some(_) => run.window_position(None, &discrete, Stamp::At(&zero_stamp()), false)?,
+                Some(_) => {
+                    let zero = run.num().zero()?;
+                    run.window_position(None, &discrete, Stamp::At(&zero), false)?
+                }
                 None => 0,
             };
             run.settle(&discrete, &mut zone)?;
@@ -1759,6 +1918,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             return Err(self.undecided(TimedVacuity::NoInitialState.into()));
         }
         while let Some(node) = queue.pop_front() {
+            self.at("state", node);
             self.poll()?;
             let mut created = Vec::new();
             if let Err(halt) = self.expand(node, &mut created) {
@@ -1904,19 +2064,14 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         // (FR-230 "Presence bit"): its dimension is free, so nodes differing
         // only in a dead clock are one.
         let mask = if self.timed.has_nested_banks() {
-            Some(
-                self.timed(
-                    self.timed
-                        .live_mask(&state, &mut self.budget.meter(), self.cancel),
-                )?,
-            )
+            Some(self.timed(self.timed.live_mask(&state, &self.ctx()))?)
         } else {
             None
         };
         for (index, place) in self.timed.places().iter().enumerate() {
             if !mask
                 .as_ref()
-                .map_or_else(|| self.timed.live(place, &state), |mask| mask[index])
+                .map_or_else(|| self.live_place(place, &state), |mask| Ok(mask[index]))?
             {
                 zone.free(index + 1)?;
             }
@@ -1924,7 +2079,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         let (mut key, _) = self
             .timed
             .system()
-            .state_key(&state, IdentityLimits::default())
+            .state_key(&state, IdentityLimits::default(), &self.ctx())
             .map_err(|_| ZoneCheckRefusal::Fault("state-key"))?;
         key.extend_from_slice(&widen(q).to_be_bytes());
         if let Some(stored) = self.passed.get(&key) {
@@ -1992,6 +2147,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             &self.group,
             &state,
             &zone,
+            &self.ctx(),
         )?)
     }
 
@@ -2012,34 +2168,34 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// `max_symbolic_states` and `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_vertex(&mut self, bytes: u64) -> Result<(), Halt> {
-        if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxSymbolicStates, 1) {
-            return Err(match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
-                    ZoneCheckLimit::MaxSymbolicStates(self.limits.max_symbolic_states),
-                )),
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            });
-        }
+        self.visited(
+            Setting::ZoneCheckMaxSymbolicStates,
+            self.limits.max_symbolic_states,
+            ZoneCheckLimit::MaxSymbolicStates(self.limits.max_symbolic_states),
+        )?;
         self.charge_bytes(bytes)
     }
 
     /// Charge `bytes` of stored zones against `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_bytes(&mut self, bytes: u64) -> Result<(), Halt> {
-        if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxZoneBytes, bytes) {
-            return Err(match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
-                    ZoneCheckLimit::MaxZoneBytes(self.limits.max_zone_bytes),
-                )),
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            });
-        }
+        self.poll()?;
+        let total = self
+            .zone_bytes
+            .saturating_add(self.carried.bytes)
+            .saturating_add(bytes);
+        let reserved = if let Some(lease) = self.zone_lease.as_mut() {
+            lease.resize(total)
+        } else {
+            self.zone_storage.reserve(total).map(|lease| {
+                self.zone_lease = Some(lease);
+            })
+        };
+        reserved.map_err(|_| {
+            self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(
+                self.limits.max_zone_bytes,
+            )))
+        })?;
         self.zone_bytes += bytes;
         Ok(())
     }
@@ -2048,30 +2204,19 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// the search's and every divergence check's together.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_edge(&mut self) -> Result<(), Halt> {
-        if let Err(stop) = self
-            .budget
-            .charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)
-        {
-            return Err(match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
-                    ZoneCheckLimit::MaxSymbolicTransitions(self.limits.max_symbolic_transitions),
-                )),
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            });
-        }
-        Ok(())
+        self.visited(
+            Setting::ZoneCheckMaxSymbolicTransitions,
+            self.limits.max_symbolic_transitions,
+            ZoneCheckLimit::MaxSymbolicTransitions(self.limits.max_symbolic_transitions),
+        )
     }
 
     /// The symbolic transitions `max_symbolic_transitions` leaves, which
     /// FR-241's loop elimination may keep as constraints at once.
     pub(super) fn transitions_left(&self) -> u64 {
-        let transitions = fsl_foundation::held_setting!(Setting::ZoneCheckMaxSymbolicTransitions);
-        self.budget
-            .held_bound(transitions)
-            .saturating_sub(self.budget.held_consumed(transitions))
+        self.limits
+            .max_symbolic_transitions
+            .saturating_sub(self.spent().edges)
     }
 
     /// Charge against the shared budgets what the item's earlier searches
@@ -2184,7 +2329,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         if let Some(steps) = self.steps.get(&key) {
             return Ok(steps.clone());
         }
-        let steps = self.timed(self.timed.guarded_expansion(state))?;
+        let steps = self.timed(self.timed.guarded_expansion(state, &mut self.ctx()))?;
         #[cfg(any(test, feature = "test-support"))]
         let steps = fsl_engine_kernel::model_check::scripted::apply_guarded_for_test(state, steps);
         let mut steps = steps;
@@ -2192,7 +2337,8 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             // The state-graph route retains the undefined guard and
             // explores no step past it.
             if let Some(finding) = steps.undefined.clone() {
-                match self.timed.undefined_stop(finding) {
+                let stop = self.timed.undefined_stop(finding, &self.ctx());
+                match stop {
                     TimedStop::Undecided(reading) if reading.cause.is_some() => {
                         self.undefined.push((key.clone(), *reading));
                         steps = fsl_eval::simulation::model::GuardedSteps {
@@ -2213,7 +2359,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     pub(super) fn key(&self, state: &ModelSimState) -> Result<Vec<u8>, Halt> {
         self.timed
             .system()
-            .state_key(state, IdentityLimits::default())
+            .state_key(state, IdentityLimits::default(), &self.ctx())
             .map(|(key, _)| key)
             .map_err(|_| ZoneCheckRefusal::Fault("state-key").into())
     }
@@ -2260,8 +2406,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             return Err(ZoneCheckRefusal::Fault("window").into());
         };
         let tail = window.state(q).is_some_and(|state| state.tail);
-        let period = self.timed.tick_period().cloned();
-        let pieces = self.pieces.clone();
+        let timed = self.timed;
+        let period = timed.tick_period();
+        let pieces = Rc::clone(&self.pieces);
+        let zero = self.num().zero()?;
         // A step's position, read on each piece of the horizon axis, or
         // under a tick source after its tick; none in the idle tail, which
         // takes no further step.
@@ -2278,12 +2426,12 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 if at.is_empty() {
                     continue;
                 }
-                let advance = match (&period, successor.tick) {
-                    (Some(period), true) => period.clone(),
-                    _ => zero_stamp(),
+                let advance = match (period, successor.tick) {
+                    (Some(period), true) => period,
+                    _ => &zero,
                 };
                 let stamp = match period {
-                    Some(_) => Stamp::After(&advance),
+                    Some(_) => Stamp::After(advance),
                     None => Stamp::At(stamp),
                 };
                 let read = self.window_step(q, &successor.state, stamp, false)?;
@@ -2308,9 +2456,12 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         // a stutter position after a delay; under a tick source at a
         // terminal state, whose stutter step is a tick (FR-231). Either
         // leaves it in the idle tail.
-        let idles = match &period {
+        let idles = match period {
             Some(_) => tail || terminal,
-            None => self.timed(self.timed.is_quiescent(&state))? && self.elapses(&state)?,
+            None => {
+                self.timed(self.timed.is_quiescent(&state, &mut self.ctx()))?
+                    && self.elapses(&state)?
+            }
         };
         if idles {
             for (piece, (constraints, stamp)) in pieces.iter().enumerate() {
@@ -2319,7 +2470,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 if at.is_empty() {
                     continue;
                 }
-                let stamp = match &period {
+                let stamp = match period {
                     Some(period) => Stamp::After(period),
                     None => Stamp::At(stamp),
                 };
@@ -2367,7 +2518,8 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             .window
             .as_mut()
             .ok_or(ZoneCheckRefusal::Fault("window"))?;
-        let limits = self.timed.system().meter_limits();
+        let mut guard = self.ctx.borrow_mut();
+        let ctx: &mut EvalContext<'_> = &mut guard;
         let mut atoms = |instance: usize, atom| {
             let instance = claim
                 .instances
@@ -2375,13 +2527,14 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 .ok_or(WindowAtomStop::Instance)?;
             claim
                 .letters
-                .atom(atom, instance, state, &mut Meter::new(limits))
+                .atom(atom, instance, state, ctx)
                 .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
         };
         let read = match from {
-            None => window.initial(&mut atoms),
-            Some(q) => window.step(q, stamp, stutter, &mut atoms),
+            None => window.initial(&mut atoms, self.bounds, &self.builder),
+            Some(q) => window.step(q, stamp, stutter, &mut atoms, self.bounds, &self.builder),
         };
+        drop(guard);
         self.read(read)
     }
 
@@ -2394,6 +2547,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             }
             Read::Fault(_) => Err(ZoneCheckRefusal::Fault("window-stamp").into()),
             Read::Atom(stop) => Err(ZoneCheckRefusal::Atom(stop.to_string()).into()),
+            Read::Stopped(TimedClaimError::Automaton(AutomatonError::Cancelled(_))) => {
+                Err(self.stop(ZoneStop::Cancelled))
+            }
+            Read::Stopped(error) => Err(error.into()),
             Read::AutomatonStates => Err(self.stop(ZoneStop::LimitReached(
                 ZoneCheckLimit::MaxAutomatonStates(self.limits.max_automaton_states),
             ))),
@@ -2557,10 +2714,9 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         let evaluator_atom = EvaluatorFormulaNodeId::from_arena_index(atom.index());
         let state = &self.nodes[node].state;
         for instance in &claim.instances {
-            let mut meter = Meter::new(self.timed.system().meter_limits());
             let reading = claim
                 .letters
-                .atom(evaluator_atom, instance, state, &mut meter)
+                .atom(evaluator_atom, instance, state, &mut self.ctx())
                 .map_err(|stop| ZoneCheckRefusal::Atom(format!("{stop:?}")))?;
             match reading {
                 AtomReading::True => {}
@@ -2585,7 +2741,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     #[implements("FR-124-AC-10", "FR-124-AC-11", "FR-239-AC-17")]
     fn deadlock(&mut self, node: usize) -> Result<Option<Result<Badness, ()>>, Halt> {
         let state = self.nodes[node].state.clone();
-        if !self.timed(self.timed.is_quiescent(&state))? {
+        if !self.timed(self.timed.is_quiescent(&state, &mut self.ctx()))? {
             return Ok(None);
         }
         let dim = self.nodes[node].zone.dim();
@@ -2599,7 +2755,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         if uncovered.is_empty() {
             return Ok(None);
         }
-        let undefined = match self.timed.system().terminal_class(&state, false) {
+        let undefined = match self
+            .timed
+            .system()
+            .terminal_class(&state, false, &mut self.ctx())
+        {
             Ok(TerminalClass::Deadlocked) => None,
             Ok(TerminalClass::Undefined { model, cause }) => Some((model, cause)),
             Ok(TerminalClass::Intended | TerminalClass::NotTerminal) => return Ok(None),
@@ -2678,7 +2838,8 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         timed: &TimedSystem<'_, '_>,
         step: &GuardedStep,
     ) -> Result<Vec<Vec<PlaceConstraint>>, Halt> {
-        let target = self.timed(timed.invariants(step.post()))?;
+        let target = self.timed(timed.invariants(step.post(), &mut self.ctx()))?;
+        let num = self.num();
         let mut pulled_back = Vec::with_capacity(target.len());
         for bound in target {
             if let Some((_, value)) = step
@@ -2686,12 +2847,13 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 .iter()
                 .find(|(place, _)| *place == bound.place())
             {
+                let order = self.kernel(num.order(value, bound.bound()))?;
                 let holds = match bound.op() {
-                    ClockOp::Less => value < bound.bound(),
-                    ClockOp::LessOrEqual => value <= bound.bound(),
-                    ClockOp::Equal => value == bound.bound(),
-                    ClockOp::GreaterOrEqual => value >= bound.bound(),
-                    ClockOp::Greater => value > bound.bound(),
+                    ClockOp::Less => order.is_lt(),
+                    ClockOp::LessOrEqual => order.is_le(),
+                    ClockOp::Equal => order.is_eq(),
+                    ClockOp::GreaterOrEqual => order.is_ge(),
+                    ClockOp::Greater => order.is_gt(),
                 };
                 if !holds {
                     return Ok(Vec::new());
@@ -2703,17 +2865,17 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 .iter()
                 .find(|(target, _)| *target == bound.place())
                 .map_or(bound.place(), |(_, source)| *source);
-            pulled_back.push(PlaceConstraint::new(
-                place,
-                bound.op(),
-                bound.bound().clone(),
-            ));
+            pulled_back.push(self.kernel(copy_constraint(&num, place, &bound))?);
         }
-        Ok(step
-            .parts()
-            .iter()
-            .map(|part| part.iter().chain(&pulled_back).cloned().collect())
-            .collect())
+        let mut parts = Vec::with_capacity(step.parts().len());
+        for part in step.parts() {
+            let mut combined = Vec::with_capacity(part.len() + pulled_back.len());
+            for constraint in part.iter().chain(&pulled_back) {
+                combined.push(self.kernel(copy_constraint(&num, constraint.place(), constraint))?);
+            }
+            parts.push(combined);
+        }
+        Ok(parts)
     }
 
     /// The node whose real edge created `node`; `None` for an initial one.
@@ -2728,7 +2890,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     fn entry_zone(&mut self, node: usize) -> Result<Dbm, Halt> {
         let dim = self.nodes[node].zone.dim();
         let state = self.nodes[node].state.clone();
-        let invariants = self.timed(self.timed.invariants(&state))?;
+        let invariants = self.timed(self.timed.invariants(&state, &mut self.ctx()))?;
         let mut zone = match self.parent[node].map(|edge| self.edges[edge].clone()) {
             None => Dbm::zero(dim),
             Some(SymbolicEdge {
@@ -2748,7 +2910,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                         .get(part)
                         .ok_or(ZoneCheckRefusal::Fault("edge-part"))?,
                 )?;
-                apply_step_clocks(&mut zone, step, &self.scale)?;
+                apply_step_clocks(&self.num(), &mut zone, step, &self.scale)?;
                 zone
             }
             Some(_) => return Err(ZoneCheckRefusal::Fault("entry-parent").into()),
@@ -2772,11 +2934,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 .parts()
                 .get(*part)
                 .ok_or(ZoneCheckRefusal::Fault("path-part"))?;
-            let target = self.timed(self.timed.invariants(step.post()))?;
+            let target = self.timed(self.timed.invariants(step.post(), &mut self.ctx()))?;
             self.constrain(&mut region, &target)?;
-            region = preimage_step_clocks(&region, step, &self.scale)?;
+            region = preimage_step_clocks(&self.num(), &region, step, &self.scale)?;
             self.constrain(&mut region, part)?;
-            let invariants = self.timed(self.timed.invariants(source))?;
+            let invariants = self.timed(self.timed.invariants(source, &mut self.ctx()))?;
             self.constrain(&mut region, &invariants)?;
             if self.elapses(source)? {
                 region.down();
@@ -2794,12 +2956,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         concrete: &Concrete,
     ) -> Result<bool, Halt> {
         use num_integer::Integer as _;
-        let factor = concrete
-            .last_clocks
-            .iter()
-            .fold(self.scale.clone(), |factor, value| {
-                factor.lcm(value.denominator().as_big())
-            });
+        let num = self.num();
+        let mut factor = self.scale.clone();
+        for value in &concrete.last_clocks {
+            factor = factor.lcm(&self.kernel(num.to_big(value.denominator()))?);
+        }
         let finer = &factor / &self.scale;
         let rescale = |bounds: &[Option<BigInt>]| -> Vec<Option<BigInt>> {
             bounds
@@ -2817,7 +2978,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
         let mut point = Dbm::universe(places + 1 + diverge_horizon);
         for (place, value) in concrete.last_clocks.iter().take(places).enumerate() {
-            let value = scaled(value, &factor);
+            let value = self.kernel(scaled(&num, value, &factor))?;
             point.constrain(place + 1, 0, Bound::le(value.clone()))?;
             point.constrain(0, place + 1, Bound::le(-value))?;
         }
@@ -2880,7 +3041,12 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                         let wanted = self
                             .timed
                             .system()
-                            .permute_transition(canonical.transition(), &sigma)
+                            .permute_transition(
+                                canonical.transition(),
+                                &sigma,
+                                self.bounds,
+                                &self.builder,
+                            )
                             .map_err(|_| ZoneCheckRefusal::Fault("lifted-transition"))?;
                         self.steps_for(&concrete)?
                             .into_iter()
@@ -2894,17 +3060,24 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             let post = step
                 .as_ref()
                 .map_or_else(|| concrete.clone(), |(step, _)| step.post().clone());
-            let target = self.timed(self.timed.invariants(&post))?;
+            let target = self.timed(self.timed.invariants(&post, &mut self.ctx()))?;
             stutters += usize::from(step.is_none());
             let position = match (&pieces, piece) {
-                (Some(pieces), Some(piece)) => pieces
-                    .get(piece)
-                    .map(|(constraints, _)| constraints.clone())
-                    .ok_or(ZoneCheckRefusal::Fault("edge-piece"))?,
+                (Some(pieces), Some(piece)) => {
+                    let (constraints, _) = pieces
+                        .get(piece)
+                        .ok_or(ZoneCheckRefusal::Fault("edge-piece"))?;
+                    let num = self.num();
+                    let mut copied = Vec::with_capacity(constraints.len());
+                    for constraint in constraints {
+                        copied.push(self.kernel(copy_constraint(&num, constraint.place(), constraint))?);
+                    }
+                    copied
+                }
                 _ => Vec::new(),
             };
             stages.push(super::concretise::Stage {
-                invariants: self.timed(self.timed.invariants(&concrete))?,
+                invariants: self.timed(self.timed.invariants(&concrete, &mut self.ctx()))?,
                 elapses: self.elapses(&concrete)?,
                 target,
                 step,
@@ -2946,8 +3119,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         Ok(self
             .timed
             .system()
-            .permute(state, permutation)
-            .map_err(|_| ZoneCheckRefusal::Fault("permute"))?)
+            .permute(state, permutation, self.bounds, &self.builder)?)
     }
 
     /// FR-241: the counterexample through the real edges to `node`.
@@ -3018,27 +3190,19 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 targets
             }
         };
-        let within = targets.into_iter().find_map(|zone| {
-            concretise(
-                self.timed,
-                self.dim() - 1,
-                &stages,
-                &Target::Within(zone),
-                &self.scale,
-            )
-            .ok()
-        });
+        let mut within = None;
+        for zone in targets {
+            if let Some(concrete) = self.concretised(&stages, &Target::Within(zone))? {
+                within = Some(concrete);
+                break;
+            }
+        }
         let concrete = match within {
             Some(concrete) => concrete,
             None => {
-                let concrete = concretise(
-                    self.timed,
-                    self.dim() - 1,
-                    &stages,
-                    &Target::Any,
-                    &self.scale,
-                )
-                .map_err(|_| ZoneCheckRefusal::Fault("concretisation"))?;
+                let concrete = self
+                    .concretised(&stages, &Target::Any)?
+                    .ok_or(ZoneCheckRefusal::Fault("concretisation"))?;
                 if !self.point_diverges(&state, &concrete)? {
                     // FR-241 names no cause for a finite path with no
                     // divergent concretisation, only `LassoNotConcretized`
@@ -3051,16 +3215,16 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         let (discrete_key, _) = self
             .timed
             .system()
-            .state_key(&state, IdentityLimits::default())
+            .state_key(&state, IdentityLimits::default(), &self.ctx())
             .map_err(|_| ZoneCheckRefusal::Fault("state-key"))?;
-        let present: Vec<Rational> = self
-            .timed
-            .places()
-            .iter()
-            .zip(&concrete.last_clocks)
-            .filter(|(place, _)| self.timed.live(place, &state))
-            .map(|(_, value)| value.clone())
-            .collect();
+        let num = self.num();
+        let mut present: Vec<Rational> = Vec::new();
+        for (place, value) in self.timed.places().iter().zip(&concrete.last_clocks) {
+            if self.live_place(place, &state)? {
+                present.push(self.kernel(num.copy(value))?);
+            }
+        }
+        let stamp = self.kernel(num.copy(&concrete.last_stamp))?;
         let discrete_key = fsl_eval::simulation::StateKey::from_canonical_bytes(discrete_key);
         let (kind, over_binding, fairness) = match badness {
             Badness::False(instance) => (
@@ -3089,7 +3253,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                             locus,
                             transition,
                             time: Some(Box::new(TimedPoint {
-                                stamp: concrete.last_stamp.clone(),
+                                stamp,
                                 clocks: present,
                             })),
                         },
@@ -3107,7 +3271,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                         locus: UndefinedLocus::Terminal(model),
                         transition: None,
                         time: Some(Box::new(TimedPoint {
-                            stamp: concrete.last_stamp.clone(),
+                            stamp,
                             clocks: present,
                         })),
                     },
@@ -3186,51 +3350,54 @@ pub(super) struct Successor {
 
 /// Apply one timed model step's simultaneous clock carries and resets.
 pub(super) fn apply_step_clocks(
+    num: &Numbers<'_>,
     zone: &mut Dbm,
     step: &GuardedStep,
     factor: &BigInt,
-) -> Result<(), DbmError> {
+) -> Result<(), Halt> {
     let carries: Vec<_> = step
         .carries()
         .iter()
         .map(|(target, source)| (target + 1, source + 1))
         .collect();
-    let resets: Vec<_> = step
+    let resets = step
         .resets()
         .iter()
-        .map(|(place, value)| (place + 1, scaled(value, factor)))
-        .collect();
-    zone.assign_clocks(&carries, &resets)
+        .map(|(place, value)| Ok((place + 1, scaled(num, value, factor)?)))
+        .collect::<Result<Vec<_>, Stop>>()?;
+    Ok(zone.assign_clocks(&carries, &resets)?)
 }
 
 /// The exact predecessor zone through one timed model step's clock update.
 pub(super) fn preimage_step_clocks(
+    num: &Numbers<'_>,
     zone: &Dbm,
     step: &GuardedStep,
     factor: &BigInt,
-) -> Result<Dbm, DbmError> {
+) -> Result<Dbm, Halt> {
     let carries: Vec<_> = step
         .carries()
         .iter()
         .map(|(target, source)| (target + 1, source + 1))
         .collect();
-    let resets: Vec<_> = step
+    let resets = step
         .resets()
         .iter()
-        .map(|(place, value)| (place + 1, scaled(value, factor)))
-        .collect();
-    zone.preimage_clocks(&carries, &resets)
+        .map(|(place, value)| Ok((place + 1, scaled(num, value, factor)?)))
+        .collect::<Result<Vec<_>, Stop>>()?;
+    Ok(zone.preimage_clocks(&carries, &resets)?)
 }
 
 /// Intersect `zone` with `constraints`, bounds in units of `1 / factor`.
 pub(super) fn constrain_at(
+    num: &Numbers<'_>,
     zone: &mut Dbm,
     constraints: &[PlaceConstraint],
     factor: &BigInt,
-) -> Result<(), DbmError> {
+) -> Result<(), Halt> {
     for constraint in constraints {
         let clock = constraint.place() + 1;
-        let bound = scaled(constraint.bound(), factor);
+        let bound = scaled(num, constraint.bound(), factor)?;
         match constraint.op() {
             ClockOp::Less => zone.constrain(clock, 0, Bound::lt(bound))?,
             ClockOp::LessOrEqual => zone.constrain(clock, 0, Bound::le(bound))?,
@@ -3243,6 +3410,30 @@ pub(super) fn constrain_at(
         }
     }
     Ok(())
+}
+
+/// A copy of every constraint of `constraints`.
+pub(super) fn copy_constraints(
+    num: &Numbers<'_>,
+    constraints: &[PlaceConstraint],
+) -> Result<Vec<PlaceConstraint>, Stop> {
+    constraints
+        .iter()
+        .map(|constraint| copy_constraint(num, constraint.place(), constraint))
+        .collect()
+}
+
+/// A copy of `constraint` over `place`.
+pub(super) fn copy_constraint(
+    num: &Numbers<'_>,
+    place: usize,
+    constraint: &PlaceConstraint,
+) -> Result<PlaceConstraint, Stop> {
+    Ok(PlaceConstraint::new(
+        place,
+        constraint.op(),
+        num.copy(constraint.bound())?,
+    ))
 }
 
 /// `zone` intersected with `other`.
@@ -3284,13 +3475,13 @@ pub(super) enum Split {
 /// `zone` without the union of `covers`, as [`uncovered`] gives it, over the
 /// covers as listed. A cover that holds all of a piece drops it, and one
 /// disjoint from it is skipped. The pieces still to be read are held in a
-/// list, not on the call stack, so any number of covers can be read; `meter`
+/// list, not on the call stack, so any number of covers can be read; `admit`
 /// stops the subtraction by returning an error.
 #[implements("FR-852-AC-33")]
 pub(super) fn subtract<E>(
     zone: &Dbm,
     covers: &[Dbm],
-    meter: &mut impl FnMut(Split) -> Result<(), E>,
+    admit: &mut impl FnMut(Split) -> Result<(), E>,
     dbm_fault: impl Fn(DbmError) -> E,
 ) -> Result<Vec<Dbm>, E> {
     let mut parts = Vec::new();
@@ -3305,7 +3496,7 @@ pub(super) fn subtract<E>(
             parts.push(piece);
             continue;
         };
-        meter(Split::Read)?;
+        admit(Split::Read)?;
         if cover.includes(&piece).map_err(&dbm_fault)? {
             continue;
         }
@@ -3340,7 +3531,7 @@ pub(super) fn subtract<E>(
                 if outside.is_empty() {
                     continue;
                 }
-                meter(Split::Piece(pending.len() + parts.len() + made.len() + 1))?;
+                admit(Split::Piece(pending.len() + parts.len() + made.len() + 1))?;
                 made.push((outside, next + 1));
             }
         }
@@ -3349,46 +3540,76 @@ pub(super) fn subtract<E>(
     Ok(parts)
 }
 
+/// The largest of `values`, by the bounded order.
+fn largest<'v>(
+    num: &Numbers<'_>,
+    values: impl IntoIterator<Item = &'v Rational>,
+) -> Result<Option<&'v Rational>, Stop> {
+    let mut greatest: Option<&Rational> = None;
+    for value in values {
+        greatest = match greatest {
+            Some(best) if !num.greater(value, best)? => Some(best),
+            _ => Some(value),
+        };
+    }
+    Ok(greatest)
+}
+
+/// Note `bound` as a lower or upper constant of `clock` by `op`.
+fn record<'m>(
+    lower: &mut [Vec<&'m Rational>],
+    upper: &mut [Vec<&'m Rational>],
+    clock: usize,
+    op: ClockOp,
+    bound: &'m Rational,
+) {
+    if clock >= lower.len() {
+        return;
+    }
+    if matches!(
+        op,
+        ClockOp::Greater | ClockOp::GreaterOrEqual | ClockOp::Equal
+    ) {
+        lower[clock].push(bound);
+    }
+    if matches!(op, ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal) {
+        upper[clock].push(bound);
+    }
+}
+
+/// The scale factor and each place's lower and upper constants.
+type ScaledBounds = (BigInt, Vec<Option<BigInt>>, Vec<Option<BigInt>>);
+
 /// Each place's `L` and `U` and the scale factor: every constant of the
 /// timed model, with 1, scaled to integers.
 fn scaled_bounds(
     timed: &TimedSystem<'_, '_>,
     window: Option<&WindowClaim>,
     automaton_constants: &[Rational],
-) -> (BigInt, Vec<Option<BigInt>>, Vec<Option<BigInt>>) {
-    let mut constants = vec![Rational::from_integer(filament_exact::Integer::one())];
+    ctx: &EvalContext<'_>,
+) -> Result<ScaledBounds, Halt> {
+    let num = Numbers::under(ctx.bounds(), ctx.builder());
+    let one = num.one()?;
+    let mut constants: Vec<&Rational> = vec![&one];
+    let horizon: &[Rational] = window.map_or(&[], |window| window.constants());
     let Some(model) = timed.timed_model() else {
-        constants.extend(automaton_constants.iter().cloned());
-        let factor = scale_constants(&constants).factor().clone();
-        let horizon: Vec<Rational> =
-            window.map_or_else(Vec::new, |window| window.constants().to_vec());
-        let max = |values: &[Rational]| values.iter().max().map(|value| scaled(value, &factor));
+        constants.extend(automaton_constants);
+        let factor = scale_refs(&num, &constants)?.factor().clone();
         let mut lower = Vec::new();
         let mut upper = Vec::new();
         if window.is_some() {
-            lower.push(max(&horizon));
-            upper.push(max(&horizon));
+            let top = largest(&num, horizon)?
+                .map(|value| scaled(&num, value, &factor))
+                .transpose()?;
+            lower.push(top.clone());
+            upper.push(top);
         }
-        return (factor, lower, upper);
+        return Ok((factor, lower, upper));
     };
     // Per clock field: (lower, upper) constants compared with it.
     let fields = model.clocks().len();
-    let mut lower: Vec<Vec<Rational>> = vec![Vec::new(); fields];
-    let mut upper: Vec<Vec<Rational>> = vec![Vec::new(); fields];
-    let mut record = |clock: usize, op: ClockOp, bound: &Rational| {
-        if clock >= fields {
-            return;
-        }
-        if matches!(
-            op,
-            ClockOp::Greater | ClockOp::GreaterOrEqual | ClockOp::Equal
-        ) {
-            lower[clock].push(bound.clone());
-        }
-        if matches!(op, ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal) {
-            upper[clock].push(bound.clone());
-        }
-    };
+    let mut lower: Vec<Vec<&Rational>> = vec![Vec::new(); fields];
+    let mut upper: Vec<Vec<&Rational>> = vec![Vec::new(); fields];
     // Every guard part, and every part of a quantifier family below one
     // (FR-230 "Quantified reads"): a family's template constrains each slot
     // place of its clock.
@@ -3400,6 +3621,8 @@ fn scaled_bounds(
     while let Some(part) = parts.pop() {
         for constraint in part.clocks() {
             record(
+                &mut lower,
+                &mut upper,
                 constraint.clock().index(),
                 constraint.op(),
                 constraint.bound(),
@@ -3410,6 +3633,8 @@ fn scaled_bounds(
     for invariant in model.invariants() {
         for constraint in invariant.bounds() {
             record(
+                &mut lower,
+                &mut upper,
                 constraint.clock().index(),
                 constraint.op(),
                 constraint.bound(),
@@ -3418,49 +3643,60 @@ fn scaled_bounds(
     }
     for resets in model.resets() {
         for reset in resets.resets() {
-            record(reset.clock().index(), ClockOp::Equal, reset.value());
+            record(
+                &mut lower,
+                &mut upper,
+                reset.clock().index(),
+                ClockOp::Equal,
+                reset.value(),
+            );
         }
     }
-    constants.extend(lower.iter().flatten().cloned());
-    constants.extend(upper.iter().flatten().cloned());
-    let horizon: Vec<Rational> = window.map_or_else(Vec::new, |window| window.constants().to_vec());
-    constants.extend(horizon.iter().cloned());
+    constants.extend(lower.iter().flatten());
+    constants.extend(upper.iter().flatten());
+    constants.extend(horizon);
     // A timed claim automaton's interval ends are exact at the scale too.
-    constants.extend(automaton_constants.iter().cloned());
-    let factor = scale_constants(&constants).factor().clone();
-    let max = |values: &[Rational]| values.iter().max().map(|value| scaled(value, &factor));
+    constants.extend(automaton_constants);
+    let factor = scale_refs(&num, &constants)?.factor().clone();
     // A clock carried into another field is compared with its constants too.
-    let of_places = |fields: Vec<Vec<Rational>>| -> Vec<Option<BigInt>> {
-        let mut largest: Vec<Option<Rational>> = fields
-            .into_iter()
-            .map(|values| values.into_iter().max())
-            .collect();
-        timed.raise_by_carries(&mut largest);
-        timed
+    let of_places = |fields: Vec<Vec<&Rational>>| -> Result<Vec<Option<BigInt>>, Halt> {
+        let mut greatest: Vec<Option<BigInt>> = Vec::with_capacity(fields.len());
+        for values in fields {
+            greatest.push(
+                largest(&num, values)?
+                    .map(|value| scaled(&num, value, &factor))
+                    .transpose()?,
+            );
+        }
+        timed.raise_by_carries_with_budget(
+            &mut greatest,
+            |after, before| Ok(after > before),
+            ctx,
+        )?;
+        Ok(timed
             .places()
             .iter()
-            .map(|place| {
-                largest[place.clock().index()]
-                    .as_ref()
-                    .map(|value| scaled(value, &factor))
-            })
-            .collect()
+            .map(|place| greatest[place.clock().index()].clone())
+            .collect())
     };
-    let mut lower = of_places(lower);
-    let mut upper = of_places(upper);
+    let mut lower = of_places(lower)?;
+    let mut upper = of_places(upper)?;
     // The horizon clock is compared with every interval end, from both
     // sides.
     if window.is_some() {
-        lower.push(max(&horizon));
-        upper.push(max(&horizon));
+        let top = largest(&num, horizon)?
+            .map(|value| scaled(&num, value, &factor))
+            .transpose()?;
+        lower.push(top.clone());
+        upper.push(top);
     }
-    (factor, lower, upper)
+    Ok((factor, lower, upper))
 }
 
 /// `value` in units of `1 / scale`; exact when `scale` is a multiple of its
 /// denominator.
-pub(super) fn scaled(value: &Rational, scale: &BigInt) -> BigInt {
-    value.numerator().as_big() * scale / value.denominator().as_big()
+pub(super) fn scaled(num: &Numbers<'_>, value: &Rational, scale: &BigInt) -> Result<BigInt, Stop> {
+    Ok(num.to_big(value.numerator())? * scale / num.to_big(value.denominator())?)
 }
 
 /// The bytes a stored zone takes, by its bounds' magnitudes.
@@ -3482,11 +3718,6 @@ pub(super) fn widen(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
-/// Time 0.
-fn zero_stamp() -> Rational {
-    Rational::from_integer(filament_exact::Integer::zero())
-}
-
 /// FR-126's refusals before any state is explored: `RequiresBound`, or an
 /// extent that could not be classified.
 pub(super) fn not_simulated(refusal: NotSimulated) -> ZoneCheckRefusal {
@@ -3506,8 +3737,9 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ZoneCheckRefusal {
 fn flat_window(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     instances: usize,
-    period: Option<Rational>,
+    period: Option<&Rational>,
     max_states: u64,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<WindowClaim>, ZoneCheckRefusal> {
     if !matches!(
         clause.timed_form(),
@@ -3516,7 +3748,18 @@ fn flat_window(
         return Ok(None);
     }
     let formula = clause.formula();
-    match WindowClaim::new(formula, instances, period, max_states) {
+    let period = period
+        .map(|period| period.checked_copy(ctx.bounds(), ctx.builder()))
+        .transpose()
+        .map_err(|stop| ZoneCheckRefusal::from(ExpansionStop::from(stop)))?;
+    match WindowClaim::new(
+        formula,
+        instances,
+        period,
+        max_states,
+        ctx.bounds(),
+        ctx.builder(),
+    ) {
         Ok(claim) => Ok(Some(claim)),
         Err(WindowRefusal::NestedWindow) => Ok(None),
         Err(refusal) => Err(refusal.into()),
@@ -3525,3 +3768,18 @@ fn flat_window(
 
 #[cfg(test)]
 mod tests;
+
+/// Poll the route, then count one discrete visit of `setting` against
+/// `bound` on the route's keyed counters.
+///
+/// # Errors
+///
+/// The stop record of a cancel, a deadline or a refused visit.
+pub(super) fn counted(
+    exec: &Exec<'_>,
+    setting: Setting,
+    bound: u64,
+) -> Result<(), Box<StopRecord>> {
+    exec.poll()?;
+    exec.visit(setting.name(), bound)
+}

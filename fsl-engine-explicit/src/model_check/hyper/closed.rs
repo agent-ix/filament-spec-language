@@ -31,13 +31,14 @@ mod reduction;
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
-use filament_exact::{LimitKind, Meter};
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{
     closed_executions, horizon, judge_closed_tuple, match_closed_step, search_partner,
     ClosedExecution, ClosedInputs, ClosedLocus, ClosedStop, ClosedUndefined, ClosedVerdict,
     MatchPart, MatchReading, ParameterBinding, PartnerSearch, Tuples,
 };
 use fsl_eval::simulation::{ConstraintValue, TransitionSystem};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::instance_records::vocabulary::InstanceVerdict;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::hyper_counterexample::{
@@ -51,7 +52,11 @@ use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 
 use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};
-use super::{combined, exhausted, fault, instance_verdict, stopped, widen, Ending, Run, Totals};
+use super::{
+    combined, exhausted, fault, instance_verdict, stop_ending, stopped, widen, Run, Totals,
+};
+use crate::model_check::check::key_refusal;
+use crate::model_check::exec;
 use crate::model_check::refusal::HyperRefusal;
 use crate::model_check::refusal::ModelCheckRefusal;
 
@@ -88,6 +93,7 @@ impl Run<'_, '_> {
         &self,
         instances: &[Vec<ParameterBinding>],
         mut totals: Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let source_clause = self.request.clause;
         let evaluator_clause = self.request.evaluator_clause;
@@ -95,7 +101,7 @@ impl Run<'_, '_> {
             horizon(evaluator_clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
         let limits = self.request.limits;
         if !self.witness && !self.projected {
-            return self.decide_closed_universal(instances, depth, totals);
+            return self.decide_closed_universal(instances, depth, totals, ctx);
         }
         let mut lists: Vec<Vec<ClosedExecution>> = Vec::with_capacity(self.systems.len());
         for (index, system) in self.systems.iter().enumerate() {
@@ -105,12 +111,12 @@ impl Run<'_, '_> {
                 .filter_map(|key| system.operation_text_of(key))
                 .map(str::to_owned)
                 .collect();
-            match closed_executions(system, depth, limits.limits.max_states, &skips, self.cancel) {
+            match closed_executions(system, depth, limits.limits.max_states, &skips, ctx) {
                 Ok(list) => {
                     totals.states = totals.states.saturating_add(widen(list.len()));
                     lists.push(list);
                 }
-                Err(stop) => return self.closed_stop(stop, index, instances, &totals),
+                Err(stop) => return self.closed_stop(stop, index, instances, &totals, ctx),
             }
         }
         totals.depth = depth;
@@ -131,8 +137,6 @@ impl Run<'_, '_> {
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
-                meter: self.request.meter,
-                cancel: self.cancel,
             };
             let mut lens = Vec::with_capacity(universals);
             for slot in self.slots.iter().take(universals) {
@@ -173,12 +177,17 @@ impl Run<'_, '_> {
                         .skip(universals)
                         .map(|slot| lists.get(*slot).map_or(&[][..], Vec::as_slice))
                         .collect();
-                    let searched =
-                        search_partner(&inputs, &universal, &existentials, limits.max_witness_set);
-                    self.partner_reading(searched, &mut matched, &totals)?
+                    let searched = search_partner(
+                        &inputs,
+                        &universal,
+                        &existentials,
+                        limits.max_witness_set,
+                        ctx,
+                    );
+                    self.partner_reading(searched, &mut matched, &totals, ctx)?
                 } else {
-                    let verdict = judge_closed_tuple(&inputs, &universal);
-                    self.tuple_reading(verdict, &mut matched, &totals)?
+                    let verdict = judge_closed_tuple(&inputs, &universal, ctx);
+                    self.tuple_reading(verdict, &mut matched, &totals, ctx)?
                 };
                 match reading {
                     Reading::Continue => {}
@@ -199,7 +208,9 @@ impl Run<'_, '_> {
                                     .ok_or_else(|| fault("a-partner-execution-is-listed"))?,
                             );
                         }
-                        ended = Some(self.undefined_outcome(instance, &tuple, *found, &totals)?);
+                        ended = Some(self.undefined_outcome(
+                            instance, &tuple, *found, &totals, ctx,
+                        )?);
                         break;
                     }
                     Reading::Refuted(position) => {
@@ -243,12 +254,12 @@ impl Run<'_, '_> {
         instances: &[Vec<ParameterBinding>],
         depth: u64,
         mut totals: Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let selected = self.symmetric || self.request.reductions.constraint.is_some();
         totals.depth = depth;
         let source_clause = self.request.clause;
         let evaluator_clause = self.request.evaluator_clause;
-        let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let mut matched = false;
         let mut reductions = Vec::new();
         let count = NonZeroUsize::new(instances.len())
@@ -265,19 +276,17 @@ impl Run<'_, '_> {
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
-                meter: self.request.meter,
-                cancel: self.cancel,
             };
             let scope = match self.enumerate_closed_joint(
                 &inputs,
                 depth,
                 &mut totals,
-                &mut meter,
                 &mut matched,
+                ctx,
             ) {
                 Ok(scope) => scope,
                 Err(stop) => {
-                    let outcome = self.closed_graph_stop(stop, &totals)?;
+                    let outcome = self.closed_graph_stop(stop, &totals, ctx)?;
                     return Ok(Some(instance_verdict(Some(outcome))));
                 }
             };
@@ -342,21 +351,16 @@ impl Run<'_, '_> {
         &self,
         stop: reduction::Stop,
         totals: &Totals,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         match stop {
-            reduction::Stop::Cancelled => self.cancelled(totals),
-            reduction::Stop::Meter(counter) => Ok(self.meter_stop(counter, totals)),
+            reduction::Stop::Stopped(record) => Ok(Self::record_stop(record, totals)),
             reduction::Stop::Limit(limit, value) => Ok(exhausted(limit, value, totals)),
             reduction::Stop::Refused(refusal) => Err(*refusal),
             reduction::Stop::Outcome(outcome) => Ok(*outcome),
-            reduction::Stop::Expansion(component, stop) => {
-                match self.expansion_ending(Some(component), stop)? {
-                    Ending::Complete => Err(fault("a-stopped-joint-expansion-stops")),
-                    Ending::Stopped(cause, limit, count) => {
-                        Ok(stopped(cause, limit, count, totals))
-                    }
-                }
-            }
+            reduction::Stop::Expansion(component, stop) => self
+                .expansion_ending(Some(component), stop, ctx)?
+                .stopped_outcome(totals, ctx, "a-stopped-joint-expansion-stops"),
         }
     }
 
@@ -368,9 +372,10 @@ impl Run<'_, '_> {
         tuple: &[&ClosedExecution],
         position: usize,
         totals: &Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintReading, ModelCheckRefusal> {
         if position > 0 && fsl_eval::hyper::has_universal_match(inputs.clause) {
-            match match_closed_step(inputs, tuple, position, MatchPart::Universal) {
+            match match_closed_step(inputs, tuple, position, MatchPart::Universal, ctx) {
                 Ok(MatchReading::Holds) => {}
                 Ok(MatchReading::Fails) => return Ok(ConstraintReading::Unmatched),
                 Ok(MatchReading::Undefined { conjunct, cause }) => {
@@ -422,7 +427,7 @@ impl Run<'_, '_> {
                 .get(component)
                 .and_then(|slot| self.systems.get(*slot))
                 .ok_or_else(|| fault("a-closed-constraint-has-a-component-system"))?;
-            match system.constraint_value(state, constraint) {
+            match system.constraint_value(state, constraint, ctx) {
                 Ok(ConstraintValue::Holds) => {}
                 Ok(ConstraintValue::Boundary) => cut = true,
                 Ok(ConstraintValue::Undefined { cause, .. }) => {
@@ -434,12 +439,10 @@ impl Run<'_, '_> {
                     )));
                 }
                 Err(stop) => {
-                    return match self.expansion_ending(Some(component), stop)? {
-                        Ending::Complete => Err(fault("a-stopped-constraint-expansion-stops")),
-                        Ending::Stopped(cause, limit, count) => Ok(ConstraintReading::Ended(
-                            stopped(cause, limit, count, totals),
-                        )),
-                    };
+                    return self
+                        .expansion_ending(Some(component), stop, ctx)?
+                        .stopped_outcome(totals, ctx, "a-stopped-constraint-expansion-stops")
+                        .map(ConstraintReading::Ended);
                 }
             }
         }
@@ -456,6 +459,7 @@ impl Run<'_, '_> {
         verdict: ClosedVerdict,
         matched: &mut bool,
         totals: &Totals,
+        ctx: &EvalContext<'_>,
     ) -> Result<Reading, ModelCheckRefusal> {
         Ok(match verdict {
             ClosedVerdict::UniversalUnmatched | ClosedVerdict::ExistentialUnmatched => {
@@ -470,7 +474,7 @@ impl Run<'_, '_> {
                 found,
                 existentials: Vec::new(),
             },
-            stopped => self.stopped_reading(stopped, totals)?,
+            stopped => self.stopped_reading(stopped, totals, ctx)?,
         })
     }
 
@@ -480,6 +484,7 @@ impl Run<'_, '_> {
         searched: PartnerSearch,
         matched: &mut bool,
         totals: &Totals,
+        ctx: &EvalContext<'_>,
     ) -> Result<Reading, ModelCheckRefusal> {
         Ok(match searched {
             PartnerSearch::UniversalUnmatched => Reading::Continue,
@@ -504,8 +509,12 @@ impl Run<'_, '_> {
                 None,
                 totals,
             )),
-            PartnerSearch::Stopped(verdict) => self.stopped_reading(verdict, totals)?,
-            PartnerSearch::Cancelled => Reading::Ended(self.cancelled(totals)?),
+            PartnerSearch::Stopped(verdict) => self.stopped_reading(verdict, totals, ctx)?,
+            PartnerSearch::Cancelled(stop) => Reading::Ended(stop_ending(stop, ctx)?.stopped_outcome(
+                totals,
+                ctx,
+                "a-cancelled-search-stops",
+            )?),
         })
     }
 
@@ -514,6 +523,7 @@ impl Run<'_, '_> {
         &self,
         verdict: ClosedVerdict,
         totals: &Totals,
+        ctx: &EvalContext<'_>,
     ) -> Result<Reading, ModelCheckRefusal> {
         match verdict {
             ClosedVerdict::MatchUndetermined { .. } => {
@@ -524,21 +534,10 @@ impl Run<'_, '_> {
             }
             // The callers that hold the tuple build the refutation.
             ClosedVerdict::Undefined(_) => Err(fault("an-undefined-reading-is-a-refutation")),
-            ClosedVerdict::Incomplete {
-                limit: counter,
-                cancelled,
-                ..
-            } => {
-                if let Some(source) = cancelled {
-                    return Ok(Reading::Ended(stopped(
-                        IncompleteCause::Cancelled { source },
-                        None,
-                        None,
-                        totals,
-                    )));
-                }
-                Ok(Reading::Ended(self.meter_stop(counter, totals)))
-            }
+            ClosedVerdict::Incomplete(record) => Ok(Reading::Ended(Self::record_stop(record, totals))),
+            ClosedVerdict::Stopped { stop, .. } => Ok(Reading::Ended(
+                stop_ending(stop, ctx)?.stopped_outcome(totals, ctx, "a-kernel-stop-stops")?,
+            )),
             ClosedVerdict::FamilyIncomplete(cause) => Ok(Reading::Ended(stopped(
                 IncompleteCause::FamilySemanticIncomplete(cause),
                 None,
@@ -563,12 +562,11 @@ impl Run<'_, '_> {
         }
     }
 
-    fn meter_stop(&self, counter: LimitKind, totals: &Totals) -> HyperOutcome {
-        exhausted(
-            ModelCheckLimit::EvaluationMeter { counter },
-            fsl_replay_base::model_check::limits::meter_bound(&self.request.meter, counter),
-            totals,
-        )
+    /// The outcome of a stop record: an interruption, a named bound, or any
+    /// other bound kept as its own record.
+    pub(super) fn record_stop(record: Box<StopRecord>, totals: &Totals) -> HyperOutcome {
+        let (cause, limit) = exec::incomplete(record);
+        stopped(cause, limit, None, totals)
     }
 
     /// The outcome a stopped enumeration of subject `index`'s executions
@@ -580,9 +578,12 @@ impl Run<'_, '_> {
         index: usize,
         instances: &[Vec<ParameterBinding>],
         totals: &Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         match stop {
-            ClosedStop::Cancelled => self.cancelled(totals),
+            ClosedStop::Cancelled(stop) => {
+                stop_ending(stop, ctx)?.stopped_outcome(totals, ctx, "a-cancelled-run-stops")
+            }
             ClosedStop::Encoding(refusal) => Err(ModelCheckRefusal::Encoding(refusal)),
             ClosedStop::Executions { limit } => {
                 Ok(exhausted(ModelCheckLimit::MaxStates, widen(limit), totals))
@@ -607,11 +608,15 @@ impl Run<'_, '_> {
                         .get(*slot)
                         .ok_or_else(|| fault("an-undefined-subject-is-admitted"))?;
                     let Some(initial) = system
-                        .try_initial()
+                        .try_initial(ctx)
                         .map_err(|stop| {
-                            crate::model_check::check::not_simulated(
-                                fsl_eval::simulation::NotSimulated::native_construction(stop),
-                            )
+                            if stop.kernel_stop().is_some() {
+                                ModelCheckRefusal::StateUnobservable(stop)
+                            } else {
+                                crate::model_check::check::not_simulated(
+                                    fsl_eval::simulation::NotSimulated::native_construction(stop),
+                                )
+                            }
                         })?
                         .into_iter()
                         .next()
@@ -628,7 +633,7 @@ impl Run<'_, '_> {
                     });
                 }
                 let tuple: Vec<&ClosedExecution> = executions.iter().collect();
-                self.read_prefix_undefined(instance, &tuple, totals)
+                self.read_prefix_undefined(instance, &tuple, totals, ctx)
             }
             ClosedStop::Refused => Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::UndecidedSuccessor,
@@ -636,10 +641,11 @@ impl Run<'_, '_> {
             }),
             ClosedStop::Expansion(stop) => {
                 let component = self.slots.iter().position(|slot| *slot == index);
-                Ok(match self.expansion_ending(component, stop)? {
-                    Ending::Stopped(cause, limit, count) => stopped(cause, limit, count, totals),
-                    Ending::Complete => return Err(fault("a-stopped-expansion-stops")),
-                })
+                self.expansion_ending(component, stop, ctx)?.stopped_outcome(
+                    totals,
+                    ctx,
+                    "a-stopped-expansion-stops",
+                )
             }
         }
     }
@@ -654,14 +660,13 @@ impl Run<'_, '_> {
         instance: &[ParameterBinding],
         tuple: &[&ClosedExecution],
         totals: &Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let inputs = ClosedInputs {
             clause: self.request.evaluator_clause,
             instance,
             letters: self.request.letters,
             matcher: self.request.matcher,
-            meter: self.request.meter,
-            cancel: self.cancel,
         };
         let systems = self
             .slots
@@ -669,21 +674,18 @@ impl Run<'_, '_> {
             .map(|slot| self.systems.get(*slot))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| fault("a-prefix-component-has-a-system"))?;
-        match read_closed_undefined(&inputs, &systems, tuple) {
-            ClosedRead::Undefined(found) => self.undefined_outcome(instance, tuple, *found, totals),
+        match read_closed_undefined(&inputs, &systems, tuple, ctx) {
+            ClosedRead::Undefined(found) => {
+                self.undefined_outcome(instance, tuple, *found, totals, ctx)
+            }
             ClosedRead::Unmatched | ClosedRead::Clear => Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::UndecidedSuccessor,
                 stats: totals.stats(),
             }),
-            ClosedRead::Expansion { component, stop } => {
-                match self.expansion_ending(Some(component), stop)? {
-                    Ending::Stopped(cause, limit, count) => {
-                        Ok(stopped(cause, limit, count, totals))
-                    }
-                    Ending::Complete => Err(fault("a-stopped-expansion-stops")),
-                }
-            }
-            ClosedRead::Stopped(verdict) => match self.stopped_reading(verdict, totals)? {
+            ClosedRead::Expansion { component, stop } => self
+                .expansion_ending(Some(component), stop, ctx)?
+                .stopped_outcome(totals, ctx, "a-stopped-expansion-stops"),
+            ClosedRead::Stopped(verdict) => match self.stopped_reading(verdict, totals, ctx)? {
                 Reading::Ended(outcome) => Ok(outcome),
                 _ => Err(fault("a-stopped-prefix-reading-ends-the-item")),
             },
@@ -700,6 +702,7 @@ impl Run<'_, '_> {
         tuple: &[&ClosedExecution],
         found: ClosedUndefined,
         totals: &Totals,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let variables = self.variables();
         let mut state_keys = Vec::with_capacity(found.components.len());
@@ -713,10 +716,15 @@ impl Run<'_, '_> {
             let execution = tuple
                 .get(*component)
                 .ok_or_else(|| fault("an-undefined-component-is-traced"))?;
-            let key =
-                closed_found_state_key(system, self.request.evaluator_clause, execution, &found)
-                    .map_err(ModelCheckRefusal::Encoding)?
-                    .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
+            let key = closed_found_state_key(
+                system,
+                self.request.evaluator_clause,
+                execution,
+                &found,
+                ctx,
+            )
+            .map_err(key_refusal)?
+            .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
             state_keys.push(key);
             named.push(
                 variables

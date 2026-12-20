@@ -18,14 +18,26 @@
 //! is the stored one renamed by that composition's inverse, and so is each
 //! step taken from it.
 
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{copy_population, ComponentStep, HyperState, HyperTransition};
-use fsl_eval::simulation::{Permutation, TransitionSystem};
+use fsl_eval::simulation::{ExpansionStop, Permutation, TransitionSystem};
 
 use crate::model_check::graph::{ProductStateId, RetainedEdge};
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 
 use super::{Explored, Run};
+
+/// What a permutation or a concrete expansion that failed refuses with: a
+/// kernel stop stays the stop it is, carried for the entry to settle; any
+/// other failure breaks `invariant`.
+pub(super) fn permute_refusal(stop: ExpansionStop, invariant: &'static str) -> ModelCheckRefusal {
+    if stop.kernel_stop().is_some() {
+        ModelCheckRefusal::StateUnobservable(stop)
+    } else {
+        fault(invariant)
+    }
+}
 
 /// A path of retained edges as the concrete joint behaviour it stands for.
 pub(super) struct Lifted {
@@ -103,6 +115,7 @@ impl Run<'_, '_> {
         &self,
         state: HyperState,
         renaming: &Permutation,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperState, ModelCheckRefusal> {
         if renaming.is_identity() {
             return Ok(state);
@@ -113,8 +126,10 @@ impl Run<'_, '_> {
             .enumerate()
             .map(|(component, held)| {
                 self.system_of(component)?
-                    .permute(held, renaming)
-                    .map_err(|_| fault("a-key-renaming-permutes-a-stored-state"))
+                    .permute(held, renaming, ctx.bounds(), ctx.builder())
+                    .map_err(|stop| {
+                        permute_refusal(stop, "a-key-renaming-permutes-a-stored-state")
+                    })
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(HyperState::new(components, state.property))
@@ -137,6 +152,7 @@ impl Run<'_, '_> {
         &self,
         step: &HyperTransition,
         renaming: &Permutation,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperTransition, ModelCheckRefusal> {
         if renaming.is_identity() {
             return Ok(step.clone());
@@ -147,9 +163,9 @@ impl Run<'_, '_> {
             .map(|(component, taken)| match taken {
                 ComponentStep::Model(transition) => self
                     .system_of(component)?
-                    .permute_transition(transition, renaming)
+                    .permute_transition(transition, renaming, ctx.bounds(), ctx.builder())
                     .map(ComponentStep::Model)
-                    .map_err(|_| fault("a-key-renaming-permutes-a-transition")),
+                    .map_err(|stop| permute_refusal(stop, "a-key-renaming-permutes-a-transition")),
                 other => Ok(other.clone()),
             })
             .collect::<Result<_, _>>()
@@ -162,6 +178,7 @@ impl Run<'_, '_> {
         &self,
         state: &HyperState,
         step: &HyperTransition,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<fsl_eval::simulation::StateKey>, ModelCheckRefusal> {
         let posts = state
             .components
@@ -174,8 +191,8 @@ impl Run<'_, '_> {
                     return Ok(held.clone());
                 };
                 system
-                    .successors(held)
-                    .map_err(|_| fault("a-concrete-state-expands"))?
+                    .successors(held, ctx)
+                    .map_err(|stop| permute_refusal(stop, "a-concrete-state-expands"))?
                     .successors
                     .into_iter()
                     .find(|(candidate, _)| candidate == transition)
@@ -183,17 +200,18 @@ impl Run<'_, '_> {
                     .ok_or_else(|| fault("a-concrete-step-is-enabled"))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.state_keys(&HyperState::new(posts, fsl_eval::hyper::Property::Dead))
+        self.state_keys(&HyperState::new(posts, fsl_eval::hyper::Property::Dead), ctx)
     }
 
     /// `edges`, a path from `root`, as the concrete behaviour it stands for.
     pub(super) fn lift(
         &self,
-        run: &Explored<'_, '_>,
+        run: &Explored<'_, '_, '_>,
         root: ProductStateId,
         edges: &[&RetainedEdge<HyperTransition>],
+        ctx: &EvalContext<'_>,
     ) -> Result<Lifted, ModelCheckRefusal> {
-        let stored = |id: ProductStateId| run.state_at(id);
+        let stored = |id: ProductStateId| run.state_at(id, ctx);
         let reorder = |state: &HyperState, positions: &[usize]| {
             HyperState::new(
                 through(&state.components, positions),
@@ -217,6 +235,7 @@ impl Run<'_, '_> {
             let step = self.renamed_step(
                 &HyperTransition(through(&transition.0, &positions)),
                 &stored_keys.inverse(),
+                ctx,
             )?;
             positions = positions
                 .iter()
@@ -228,8 +247,9 @@ impl Run<'_, '_> {
                 })
                 .collect::<Result<_, _>>()?;
             stored_keys = key_part(&permutation).compose(&stored_keys);
-            let concrete = self.renamed(reorder(&target, &positions), &stored_keys.inverse())?;
-            steps.push((step, self.state_keys(&concrete)?));
+            let concrete =
+                self.renamed(reorder(&target, &positions), &stored_keys.inverse(), ctx)?;
+            steps.push((step, self.state_keys(&concrete, ctx)?));
             states.push(concrete);
         }
         Ok(Lifted {

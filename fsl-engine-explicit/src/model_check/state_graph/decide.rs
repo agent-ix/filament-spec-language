@@ -27,6 +27,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::model::state_graph::PredicateRole;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::PredicateReading;
 use fsl_eval::simulation::StateKey;
 use fsl_replay_base::model_check::counterexample::ModelStep;
@@ -44,20 +45,22 @@ use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_eval::simulation::model::ModelSystem;
 
 /// Decide `form` for `view` over `graph`, with `sampled`, phase 0's witness
-/// per initial state (empty when phase 0 drew none for the instance).
+/// per initial state (empty when phase 0 drew none for the instance). A
+/// fingerprint run replays keys under the route context `ctx`.
 pub(super) fn decide_with_replay(
     graph: &ExploredStateGraph,
     form: StateGraphFormKind,
     view: &InstanceView<'_>,
-    sampled: &[Option<GraphWitness>],
+    sampled: Vec<Option<GraphWitness>>,
     system: Option<&ModelSystem<'_>>,
     replay: Option<&StateReplay>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
     let reader = Reader::new(graph, view, system, replay);
     match form {
-        StateGraphFormKind::Possible => reader.possible(sampled),
-        StateGraphFormKind::AlwaysPossible => reader.always_possible(),
-        StateGraphFormKind::UniquePath => reader.unique_path(),
+        StateGraphFormKind::Possible => reader.possible(sampled, ctx),
+        StateGraphFormKind::AlwaysPossible => reader.always_possible(ctx),
+        StateGraphFormKind::UniquePath => reader.unique_path(ctx),
     }
 }
 
@@ -110,7 +113,11 @@ impl<'g> Reader<'g> {
         }
     }
 
-    fn key_at(&self, node: StateGraphNodeIndex) -> Result<StateKey, ModelCheckRefusal> {
+    fn key_at(
+        &self,
+        node: StateGraphNodeIndex,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<StateKey, ModelCheckRefusal> {
         let graph_node = self
             .graph
             .nodes
@@ -120,7 +127,7 @@ impl<'g> Reader<'g> {
             return Ok(key.clone());
         }
         match (self.system, self.replay) {
-            (Some(system), Some(replay)) => replay.key_at(system, self.graph, node),
+            (Some(system), Some(replay)) => replay.key_at(system, self.graph, node, ctx),
             _ => Err(fault("fingerprint-violation-has-replay-context")),
         }
     }
@@ -162,8 +169,11 @@ impl<'g> Reader<'g> {
     /// one of the subject's expressions, is undefined, with where and why. A
     /// node where both are reports the predicate.
     #[implements("FR-168-AC-11", "FR-168-AC-12", "FR-168-AC-13")]
-    fn first_undefined(&self) -> Result<Option<(usize, GraphUndefined)>, ModelCheckRefusal> {
-        let predicate = self.first_undefined_predicate()?;
+    fn first_undefined(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<(usize, GraphUndefined)>, ModelCheckRefusal> {
+        let predicate = self.first_undefined_predicate(ctx)?;
         let subject = self
             .graph
             .subject_undefined
@@ -176,6 +186,7 @@ impl<'g> Reader<'g> {
     /// [`Self::first_undefined`] over the claim's predicates alone.
     fn first_undefined_predicate(
         &self,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<(usize, GraphUndefined)>, ModelCheckRefusal> {
         for node in 0..self.count() {
             for label in &self.graph.nodes[node].labels {
@@ -190,7 +201,7 @@ impl<'g> Reader<'g> {
                     GraphUndefined {
                         predicate: Some(label.role),
                         transition: None,
-                        state_key: self.key_at(StateGraphNodeIndex(node))?,
+                        state_key: self.key_at(StateGraphNodeIndex(node), ctx)?,
                         locus: location.clone(),
                         cause: cause.clone(),
                     },
@@ -256,7 +267,7 @@ impl<'g> Reader<'g> {
         })
     }
 
-    fn step(&self, edge: usize) -> Result<ModelStep, ModelCheckRefusal> {
+    fn step(&self, edge: usize, ctx: &mut EvalContext<'_>) -> Result<ModelStep, ModelCheckRefusal> {
         let edge = &self.graph.edges[edge];
         Ok(ModelStep {
             transition: self
@@ -264,18 +275,18 @@ impl<'g> Reader<'g> {
                 .transition(edge)
                 .expect("retained edge has an interned transition")
                 .clone(),
-            post_state: self.key_at(edge.target)?,
+            post_state: self.key_at(edge.target, ctx)?,
             delay: None,
         })
     }
 
     /// The canonical breadth-first path to `node`.
-    fn stem(&self, node: usize) -> Result<ModelPath, ModelCheckRefusal> {
+    fn stem(&self, node: usize, ctx: &mut EvalContext<'_>) -> Result<ModelPath, ModelCheckRefusal> {
         Ok(ModelPath {
             initial: initial_index(self.graph.root_of(StateGraphNodeIndex(node)))?,
             steps: self
                 .graph
-                .path_to_with(StateGraphNodeIndex(node), |node| self.key_at(node))?,
+                .path_to_with(StateGraphNodeIndex(node), |node| self.key_at(node, ctx))?,
         })
     }
 
@@ -283,9 +294,10 @@ impl<'g> Reader<'g> {
         &self,
         node: usize,
         undefined: GraphUndefined,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
         Ok(StateGraphOutcome::Undefined {
-            stem: self.stem(node)?,
+            stem: self.stem(node, ctx)?,
             undefined,
         })
     }
@@ -294,7 +306,8 @@ impl<'g> Reader<'g> {
     /// state, else an undefined evaluation.
     fn possible(
         &self,
-        sampled: &[Option<GraphWitness>],
+        mut sampled: Vec<Option<GraphWitness>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
         // A subject with no initial state never reaches the decision, so a
         // graph with none is a run that stopped before inserting them: it
@@ -307,20 +320,20 @@ impl<'g> Reader<'g> {
         reaching.extend(self.open_nodes());
         let e_plus = self.backward(&reaching, |_| true);
         let d_p = self.backward(&targets, |node| !self.is_open(node));
-        let undefined = self.first_undefined()?;
+        let undefined = self.first_undefined(ctx)?;
         let mut witnesses = Vec::with_capacity(self.graph.initial.len());
         let mut trap: Option<(usize, usize)> = None;
         for (index, node) in self.graph.initial.iter().enumerate() {
             let node = node.0;
-            if let Some(Some(witness)) = sampled.get(index) {
-                witnesses.push(witness.clone());
+            if let Some(witness) = sampled.get_mut(index).and_then(Option::take) {
+                witnesses.push(witness);
                 continue;
             }
             if d_p[node] != FAR {
                 witnesses.push(GraphWitness {
                     path: ModelPath {
                         initial: initial_index(index)?,
-                        steps: self.descend(node, &d_p, |_| true)?,
+                        steps: self.descend(node, &d_p, |_| true, ctx)?,
                     },
                     source: WitnessSource::Explored,
                 });
@@ -333,7 +346,7 @@ impl<'g> Reader<'g> {
         }
         if witnesses.len() == self.graph.initial.len() {
             return match undefined {
-                Some((node, undefined)) => self.undefined(node, undefined),
+                Some((node, undefined)) => self.undefined(node, undefined, ctx),
                 None if self.complete() => Ok(StateGraphOutcome::Witnessed {
                     paths: witnesses,
                     certificate: self.ranked(&d_p)?,
@@ -354,14 +367,17 @@ impl<'g> Reader<'g> {
                     },
                 })
             }
-            (_, Some((node, undefined))) => self.undefined(node, undefined),
+            (_, Some((node, undefined))) => self.undefined(node, undefined, ctx),
             (_, None) => self.no_decision(),
         }
     }
 
     /// `always possible`: a reachable trap where `from` holds, else an
     /// undefined evaluation, else `Holds` on a complete run.
-    fn always_possible(&self) -> Result<StateGraphOutcome, ModelCheckRefusal> {
+    fn always_possible(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
         let mut reaching = self.nodes_where(PredicateRole::Target);
         reaching.extend(self.open_nodes());
         let e_plus = self.backward(&reaching, |_| true);
@@ -371,15 +387,17 @@ impl<'g> Reader<'g> {
                 && self.holds(*node, PredicateRole::From) == Some(true)
         });
         let targets = self.nodes_where(PredicateRole::Target);
-        self.settle(trap.map(|node| (node, Evidence::Trap)), || {
-            self.ranked(&self.backward(&targets, |_| true))
-        })
+        self.settle(
+            trap.map(|node| (node, Evidence::Trap)),
+            || self.ranked(&self.backward(&targets, |_| true)),
+            ctx,
+        )
     }
 
     /// `unique path`: a known node where `from` holds with two paths, else a
     /// known one with none, else an undefined evaluation, else `Holds` on a
     /// complete run.
-    fn unique_path(&self) -> Result<StateGraphOutcome, ModelCheckRefusal> {
+    fn unique_path(&self, ctx: &mut EvalContext<'_>) -> Result<StateGraphOutcome, ModelCheckRefusal> {
         let to: Vec<usize> = self.nodes_where(PredicateRole::Target);
         let is_to = {
             let mut flags = vec![false; self.count()];
@@ -412,10 +430,10 @@ impl<'g> Reader<'g> {
         match pair {
             Some(node) => {
                 let d_y = self.backward_over(&to, &h_edge);
-                let evidence = self.path_pair(node, &d_y, &h_edge)?;
-                self.settle_with(node, evidence)
+                let evidence = self.path_pair(node, &d_y, &h_edge, ctx)?;
+                self.settle_with(node, evidence, ctx)
             }
-            None => self.settle(trap, || self.counted(&in_h, &counts, &order)),
+            None => self.settle(trap, || self.counted(&in_h, &counts, &order), ctx),
         }
     }
 
@@ -576,10 +594,11 @@ impl<'g> Reader<'g> {
         node: usize,
         distance: &[usize],
         admit: impl Fn(usize) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelStep>, ModelCheckRefusal> {
         self.descend_edges(node, distance, &admit)
             .into_iter()
-            .map(|edge| self.step(edge))
+            .map(|edge| self.step(edge, ctx))
             .collect()
     }
 
@@ -610,6 +629,7 @@ impl<'g> Reader<'g> {
         node: usize,
         d_y: &[usize],
         h_edge: &impl Fn(usize) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evidence, ModelCheckRefusal> {
         let first = self.descend_edges(node, d_y, h_edge);
         let second = self
@@ -618,11 +638,11 @@ impl<'g> Reader<'g> {
         Ok(Evidence::PairOf {
             first: first
                 .iter()
-                .map(|edge| self.step(*edge))
+                .map(|edge| self.step(*edge, ctx))
                 .collect::<Result<_, _>>()?,
             second: second
                 .iter()
-                .map(|edge| self.step(*edge))
+                .map(|edge| self.step(*edge, ctx))
                 .collect::<Result<_, _>>()?,
         })
     }
@@ -692,18 +712,19 @@ impl<'g> Reader<'g> {
         &self,
         node: usize,
         evidence: Evidence,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
-        if let Some((at, undefined)) = self.first_undefined()? {
+        if let Some((at, undefined)) = self.first_undefined(ctx)? {
             if at <= node {
-                return self.undefined(at, undefined);
+                return self.undefined(at, undefined, ctx);
             }
         }
         Ok(match evidence {
             Evidence::Trap => StateGraphOutcome::Trapped {
-                stem: self.stem(node)?,
+                stem: self.stem(node, ctx)?,
             },
             Evidence::PairOf { first, second } => StateGraphOutcome::PathPair {
-                stem: self.stem(node)?,
+                stem: self.stem(node, ctx)?,
                 first,
                 second,
             },
@@ -716,12 +737,13 @@ impl<'g> Reader<'g> {
         &self,
         trap: Option<(usize, Evidence)>,
         certificate: impl FnOnce() -> Result<StateGraphCertificate, ModelCheckRefusal>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
         if let Some((node, evidence)) = trap {
-            return self.settle_with(node, evidence);
+            return self.settle_with(node, evidence, ctx);
         }
-        if let Some((at, undefined)) = self.first_undefined()? {
-            return self.undefined(at, undefined);
+        if let Some((at, undefined)) = self.first_undefined(ctx)? {
+            return self.undefined(at, undefined, ctx);
         }
         Ok(if self.complete() {
             StateGraphOutcome::Holds {

@@ -113,7 +113,8 @@ use filament_checked::model::hyper::CopyGroup;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -134,8 +135,8 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances,
 };
 use fsl_eval::simulation::{
-    Expansion, ExpansionLimit, ExpansionStop, ExplorationLimits, Limit, Outcome, SymmetryClass,
-    SymmetryGroup, TransitionSystem,
+    Expansion, ExpansionStop, ExplorationLimits, InitialStream, Limit, Outcome,
+    SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
@@ -152,7 +153,6 @@ use fsl_replay_base::model_check::hyper_counterexample::{
 use fsl_replay_base::model_check::hyper_outcome::{
     BoundCovers, HyperOutcome, HyperReducedScope, HyperReductionCause,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::{
     AppliedReduction, ProductStateKey, ReductionCause, RunStats, UndecidedCause,
 };
@@ -167,10 +167,11 @@ use super::check::{
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
     retain_reduced_admitting_with_accounting, retain_with_fingerprint, GraphExploration,
-    ProductStateId, RetainConfig, RetainedEdge, RetainedGraph, RetainedTransitionSystem,
-    StateRebuildError,
+    ProductStateId, ReconstructionError, Reduction, RetainConfig, RetainedEdge, RetainedGraph,
+    RetainedTransitionSystem, StateRebuildError,
 };
 use super::reduce;
+use crate::model_check::exec;
 use crate::model_check::refusal::HyperRefusal;
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
@@ -193,10 +194,17 @@ pub use single::check_single_existential_capturing;
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 
 /// The refusal that an atom's recorded stop settles, as the temporal check
-/// maps a letter stop (FR-487): the product records an exhausted meter as its
-/// own halt, so a stop here is never one.
-pub(super) fn atom_halt(stop: fsl_eval::model_subject::AtomStop) -> ModelCheckRefusal {
-    atom_refusal(stop).unwrap_or_else(|_| fault("an-exhausted-atom-meter-is-a-meter-halt"))
+/// maps a letter stop (FR-487). A bound or an interruption is carried as the
+/// route's stop, which the entry settles as the run's stopped outcome.
+pub(super) fn atom_halt(
+    stop: fsl_eval::model_subject::AtomStop,
+    ctx: &EvalContext<'_>,
+) -> ModelCheckRefusal {
+    match stop {
+        fsl_eval::model_subject::AtomStop::Stopped(stop) => super::check::stopped_refusal(stop),
+        other => atom_refusal(other, ctx)
+            .unwrap_or_else(|_| fault("an-atom-stop-other-than-a-kernel-stop-is-no-record")),
+    }
 }
 
 /// The cause a refused `analysis.retained_bytes` charge gives the exploration
@@ -233,9 +241,6 @@ pub struct HyperCheckRequest<'a> {
     /// (ADR-023 HV-3): a lasso of more joint steps for an HP-2 or HP-3 item,
     /// more moves for an HP-6 item.
     pub max_depth: Option<usize>,
-    /// The evaluation meter budget of each atom and each `μ_U` evaluation,
-    /// and of the finite graph pass's traversal/canonicalization work.
-    pub meter: ScalarLimits,
     /// The reductions the request selects. Copy-swap is not among them: the
     /// compiler applies it when the clause has the symmetry (FR-174).
     pub reductions: Reductions,
@@ -272,21 +277,67 @@ type CombineHyperInstances = fn(
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
-    cancel: &Cancel,
     combine_instances: CombineHyperInstances,
     encode_product_key: fn(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,
     ) -> Result<ProductStateKey, ModelCheckRefusal>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
-    check_hyper_inner(
+    let result = check_hyper_inner(
         request,
-        cancel,
         None,
         None,
         combine_instances,
         encode_product_key,
-    )
+        ctx,
+    );
+    settle_hyper_stop(result, ctx)
+}
+
+/// A stop is never a refusal: a refusal that carries a bound or an
+/// interruption of the route settles as the hyper run's stopped outcome,
+/// as [`super::check::settle_stop`] does for a model-check outcome.
+///
+/// # Errors
+///
+/// The refusal, when it carries no such stop.
+pub(super) fn settle_hyper_stop(
+    result: Result<HyperOutcome, ModelCheckRefusal>,
+    ctx: &EvalContext<'_>,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
+    let Err(refusal) = result else {
+        return result;
+    };
+    use fsl_eval::simulation::model::{FootprintError, ModelKeyError};
+    use fsl_eval::simulation::protocol::ProtocolRefusal;
+    use fsl_replay_base::model_check::identity::ClauseRootRefusal;
+    use fsl_replay_base::model_check::item::ItemRefusal;
+    use fsl_semantics::model::observation::AdmissionFailure;
+    let carried = match &refusal {
+        ModelCheckRefusal::StateUnobservable(stop)
+        | ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => stop.kernel_stop(),
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Stopped(stop))
+        | ModelCheckRefusal::Footprint(FootprintError::Stopped(stop))
+        | ModelCheckRefusal::Item(
+            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
+        ) => Some(stop),
+        ModelCheckRefusal::Admission(failure) => match failure.as_ref() {
+            AdmissionFailure::Stopped(stop) => Some(stop),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(stop) = carried.cloned() else {
+        return Err(refusal);
+    };
+    match exec::record(ctx, stop) {
+        Ok(record) => {
+            let (cause, limit) = exec::incomplete(record);
+            Ok(stopped(cause, limit, None, &Totals::default()))
+        }
+        Err(_) => Err(refusal),
+    }
 }
 
 /// The analyzer's accounting-aware producer entry, requiring the same faithful
@@ -295,7 +346,6 @@ pub fn check_hyper(
 #[doc(hidden)]
 pub fn check_hyper_capturing_reductions(
     request: HyperCheckRequest<'_>,
-    cancel: &Cancel,
     used: &std::cell::Cell<bool>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     combine_instances: CombineHyperInstances,
@@ -303,26 +353,29 @@ pub fn check_hyper_capturing_reductions(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,
     ) -> Result<ProductStateKey, ModelCheckRefusal>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
-    check_hyper_inner(
+    let result = check_hyper_inner(
         request,
-        cancel,
         Some(used),
         Some(accounting),
         combine_instances,
         encode_product_key,
-    )
+        ctx,
+    );
+    settle_hyper_stop(result, ctx)
 }
 
 #[implements("FR-126-AC-33", "FR-126-AC-35", "FR-621-AC-37")]
 fn check_hyper_inner(
     request: HyperCheckRequest<'_>,
-    cancel: &Cancel,
     used_reductions: Option<&std::cell::Cell<bool>>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     combine_instances: CombineInstances,
     encode_product_key: EncodeProductKey,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    let cancel = ctx.bounds().cancel();
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(
@@ -363,12 +416,18 @@ fn check_hyper_inner(
                 .get(index)
                 .and_then(|owned| owned.get(index))
                 .and_then(Option::as_ref);
-            alias::alias_system_for_clause(&subject.simulation, provision, clause, alias.as_str())
-                .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
+            alias::alias_system_for_clause(
+                &subject.simulation,
+                provision,
+                clause,
+                alias.as_str(),
+                ctx,
+            )
+            .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
         })
         .collect::<Result<Vec<_>, _>>()?;
     for system in &systems {
-        check_model_bounds(system, BOUND_POSITIONS).map_err(not_simulated)?;
+        check_model_bounds(system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
     }
     let slot_of = |alias: &str| {
         clause
@@ -387,12 +446,13 @@ fn check_hyper_inner(
         &request.reductions,
         &systems,
         request.limits.limits.max_states,
+        ctx,
     )? {
         Ok(keys) => keys,
         Err(outcome) => return Ok(outcome),
     };
     let symmetric = !request.reductions.symmetry.is_empty();
-    let (instances, empty) = match instances(clause, &systems, &slot_of)? {
+    let (instances, empty) = match instances(clause, &systems, &slot_of, ctx)? {
         Ok(tuples) => (tuples, None),
         Err(empty) => (Vec::new(), Some(empty)),
     };
@@ -427,10 +487,10 @@ fn check_hyper_inner(
         retained: request
             .retained
             .cloned()
-            .unwrap_or_else(|| published_item_budget(request.meter, cancel)),
+            .unwrap_or_else(|| published_item_budget(cancel)),
         retain_stop: std::cell::RefCell::new(None),
     };
-    run.decide(&instances)
+    run.decide(&instances, ctx)
 }
 
 /// Whether the clause is decided over closed finite execution tuples rather
@@ -448,6 +508,7 @@ fn admit_reductions(
     reductions: &Reductions,
     systems: &[ModelSystem<'_>],
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<SymmetryGroup, HyperOutcome>, ModelCheckRefusal> {
     let mut group = SymmetryGroup::default();
     if !reductions.symmetry.is_empty() {
@@ -455,7 +516,7 @@ fn admit_reductions(
             .first()
             .ok_or_else(|| fault("a-symmetric-run-has-a-subject"))?;
         group = reduce::admit(system, &reductions.symmetry).map_err(ModelCheckRefusal::Symmetry)?;
-        let closed = match reduce::closure_under_limit(system, &group, max_states) {
+        let closed = match reduce::closure_under_limit(system, &group, max_states, ctx) {
             Ok(closed) => closed,
             Err(reduce::ClosureRefusal::OverBudget) => {
                 return Ok(Err(exhausted(
@@ -465,12 +526,9 @@ fn admit_reductions(
                 )));
             }
             Err(reduce::ClosureRefusal::Stopped(stop)) => {
-                let (cause, limit) = super::check::expansion_stopped(
-                    stop,
-                    &system.meter(),
-                    system.max_candidates(),
-                )?
-                .ok_or_else(|| fault("model-expansion-invariant"))?;
+                let (cause, limit) =
+                    super::check::expansion_stopped(stop, ctx, system.max_candidates())?
+                        .ok_or_else(|| fault("model-expansion-invariant"))?;
                 return Ok(Err(stopped(cause, limit, None, &Totals::default())));
             }
             Err(reduce::ClosureRefusal::Encoding(refusal)) => return Err(refusal.into()),
@@ -562,6 +620,7 @@ fn instances(
     clause: &CheckedHyperClause,
     systems: &[ModelSystem<'_>],
     slot_of: &impl Fn(&str) -> Result<usize, ModelCheckRefusal>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Result<Vec<Vec<ParameterBinding>>, EmptyClaim>, ModelCheckRefusal> {
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
@@ -575,7 +634,7 @@ fn instances(
         });
     }
     let subjects: Vec<&ModelSystem<'_>> = systems.iter().collect();
-    match claim_instance_tuples(&subjects, &requests) {
+    match claim_instance_tuples(&subjects, &requests, ctx.bounds(), ctx.builder()) {
         Ok(tuples) => Ok(Ok(tuples)),
         Err(NoClaimInstances::NotSimulated(refusal)) => Err(not_simulated(refusal)),
         Err(NoClaimInstances::NoInitialState) => Ok(Err(EmptyClaim::NoInitialState)),
@@ -692,7 +751,7 @@ impl TransitionSystem for Watched<'_, '_> {
         self.system.same_successor_payload(left, right)
     }
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
         self.system.initial_iter()
     }
 
@@ -703,9 +762,10 @@ impl TransitionSystem for Watched<'_, '_> {
     fn successors(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
-        self.system.successors(state).inspect_err(|&stop| {
-            self.stop.set(Some(stop));
+        self.system.successors(state, ctx).inspect_err(|stop| {
+            self.stop.set(Some(stop.clone()));
         })
     }
 }
@@ -716,20 +776,22 @@ impl RetainedTransitionSystem for Watched<'_, '_> {
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-        filament_canonical::to_vec(
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
+        Ok(filament_canonical::to_vec(
             &self.system.key(state),
             filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
-        )
+        )?)
     }
 
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
         self.system
-            .restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
-            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+            .restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default(), ctx)
+            .map_err(super::graph::model_restore_error)
     }
 }
 
@@ -740,27 +802,80 @@ enum Ending {
     /// A limit or a cancellation stopped the run; the count is the one a
     /// counted budget reached (FR-184).
     Stopped(IncompleteCause, Option<ReachedLimit>, Option<u64>),
+    /// A kernel stop seen where the route context could not be read; it is
+    /// recorded as the route's stop by [`Ending::settle`].
+    Halted(filament_exact::Stop),
+}
+
+impl Ending {
+    /// This ending with a kernel stop recorded as the route's stop.
+    ///
+    /// # Errors
+    ///
+    /// The stop carried as a refusal when it is no bound or interruption.
+    fn settle(self, ctx: &EvalContext<'_>) -> Result<Self, ModelCheckRefusal> {
+        match self {
+            Self::Halted(stop) => stop_ending(stop, ctx),
+            other => Ok(other),
+        }
+    }
+
+    /// The stopped outcome of an ending that stops the run; `invariant`
+    /// names the broken invariant when it does not.
+    ///
+    /// # Errors
+    ///
+    /// A fault for a complete ending, or a kernel stop that is no bound or
+    /// interruption, carried as a refusal.
+    fn stopped_outcome(
+        self,
+        totals: &Totals,
+        ctx: &EvalContext<'_>,
+        invariant: &'static str,
+    ) -> Result<HyperOutcome, ModelCheckRefusal> {
+        match self.settle(ctx)? {
+            Self::Stopped(cause, limit, count) => Ok(stopped(cause, limit, count, totals)),
+            Self::Complete | Self::Halted(_) => Err(fault(invariant)),
+        }
+    }
+}
+
+/// The ending a kernel stop settles: the route's stop record, or the stop
+/// carried as a refusal when it is a semantic or physical failure.
+///
+/// # Errors
+///
+/// [`ModelCheckRefusal`] carrying the stop unchanged.
+fn stop_ending(stop: filament_exact::Stop, ctx: &EvalContext<'_>) -> Result<Ending, ModelCheckRefusal> {
+    match exec::record(ctx, stop) {
+        Ok(record) => {
+            let (cause, limit) = exec::incomplete(record);
+            Ok(Ending::Stopped(cause, limit, None))
+        }
+        Err(other) => Err(super::check::stopped_refusal(other)),
+    }
 }
 
 /// The product of one instance: the self-composition of an HP-2 clause, the
 /// witness-set product of an HP-3 clause or the projected product of an HP-6
 /// clause.
-enum Built<'r, 's> {
-    Universal(HyperProduct<'r, 's>),
-    Witness(WitnessProduct<'r, 's>),
-    Projected(ProjectedProduct<'r, 's>),
+enum Built<'r, 's, 'b> {
+    Universal(HyperProduct<'r, 's, 'b>),
+    Witness(WitnessProduct<'r, 's, 'b>),
+    Projected(ProjectedProduct<'r, 's, 'b>),
 }
 
-impl Built<'_, '_> {
+impl Built<'_, '_, '_> {
     fn state_at(
         &self,
         graph: &HyperGraph,
         id: ProductStateId,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperState, ModelCheckRefusal> {
         let rebuilt = match self {
-            Self::Universal(product) => graph.state_at(product, id),
-            Self::Witness(product) => graph.state_at(product, id),
-            Self::Projected(product) => graph.state_at(product, id),
+            Self::Universal(product) => graph.state_at(product, id, ctx),
+            Self::Witness(product) => graph.state_at(product, id, ctx),
+            Self::Projected(product) => graph.state_at(product, id, ctx),
         };
         rebuilt.map_err(|error| error.model_refusal(IdentityLimits::default()))
     }
@@ -818,9 +933,9 @@ impl Built<'_, '_> {
 }
 
 /// One explored instance.
-struct Explored<'r, 's> {
+struct Explored<'r, 's, 'b> {
     instance: &'r [ParameterBinding],
-    product: Built<'r, 's>,
+    product: Built<'r, 's, 'b>,
     graph: HyperGraph,
     /// Whether the graph is the quotient by the clause's copy group.
     reduced: bool,
@@ -828,9 +943,13 @@ struct Explored<'r, 's> {
     bounded: bool,
 }
 
-impl Explored<'_, '_> {
-    fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
-        self.product.state_at(&self.graph, id)
+impl Explored<'_, '_, '_> {
+    fn state_at(
+        &self,
+        id: ProductStateId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<HyperState, ModelCheckRefusal> {
+        self.product.state_at(&self.graph, id, ctx)
     }
 }
 
@@ -881,7 +1000,7 @@ enum Found {
 
 /// What one instance of a clause gave: its explored product, when it was
 /// built, and the outcome it ends with when it does not hold.
-type InstanceRun<'r, 'a> = (Option<Explored<'r, 'a>>, Option<HyperOutcome>);
+type InstanceRun<'r, 'a, 'b> = (Option<Explored<'r, 'a, 'b>>, Option<HyperOutcome>);
 
 /// The FR-621 reading of what one instance, or one tuple of it, ended with:
 /// a refutation stands, a cancellation ends the run, and every other outcome
@@ -956,7 +1075,7 @@ enum Candidate {
 enum FirstHit {
     Violated(Box<HyperCounterexample>),
     Undecided(UndecidedCause),
-    /// The evaluator that confirms a counterexample ran out of its meter: the
+    /// The evaluator that confirms a counterexample ran out of a value limit: the
     /// item is stopped, not decided.
     Stopped(HyperOutcome),
     /// An undefined evaluation whose counterexample FR-177 cannot state: an
@@ -1105,9 +1224,10 @@ struct Run<'r, 'a> {
 }
 
 impl<'a> Run<'_, 'a> {
-    fn decide(
+    fn decide<'b>(
         mut self,
         instances: &[Vec<ParameterBinding>],
+        ctx: &mut EvalContext<'b>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let mut totals = Totals::default();
         if self.cancel.poll() {
@@ -1133,7 +1253,7 @@ impl<'a> Run<'_, 'a> {
             });
         }
         if uses_closed_executions(self.request.clause) {
-            return self.decide_closed(instances, totals);
+            return self.decide_closed(instances, totals, ctx);
         }
         self.spill = match super::graph::admit_spill(
             self.request.spill_memory_ceiling_bytes,
@@ -1145,20 +1265,21 @@ impl<'a> Run<'_, 'a> {
             Ok(spill) => spill,
             Err(bytes) => return Ok(exhausted(ModelCheckLimit::SpillMemoryBytes, bytes, &totals)),
         };
-        if let Some(outcome) = self.precheck(&mut totals)? {
+        if let Some(outcome) = self.precheck(&mut totals, ctx)? {
             return Ok(outcome);
         }
         if self.witness {
-            return self.decide_witness(instances, totals);
+            return self.decide_witness(instances, totals, ctx);
         }
         if self.projected {
-            return self.decide_projected(instances, totals);
+            return self.decide_projected(instances, totals, ctx);
         }
         self.each_instance(
             instances,
             totals,
-            |instance, totals| self.universal_instance(instance, totals),
-            |explored, totals| self.clean(explored, totals),
+            |instance, totals, ctx| self.universal_instance(instance, totals, ctx),
+            |explored, totals, ctx| self.clean(explored, totals, ctx),
+            ctx,
         )
     }
 
@@ -1169,15 +1290,21 @@ impl<'a> Run<'_, 'a> {
     /// outcome. `holds` builds the outcome of a run whose instances all
     /// held.
     #[implements("FR-176-AC-8", "FR-177-AC-11", "FR-177-AC-12")]
-    fn each_instance<'x>(
+    fn each_instance<'x, 'b: 'x>(
         &'x self,
         instances: &'x [Vec<ParameterBinding>],
         mut totals: Totals,
         mut decide: impl FnMut(
             &'x [ParameterBinding],
             &mut Totals,
-        ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal>,
-        holds: impl FnOnce(&[Explored<'x, 'a>], &Totals) -> Result<HyperOutcome, ModelCheckRefusal>,
+            &mut EvalContext<'b>,
+        ) -> Result<InstanceRun<'x, 'a, 'b>, ModelCheckRefusal>,
+        holds: impl FnOnce(
+            &[Explored<'x, 'a, 'b>],
+            &Totals,
+            &mut EvalContext<'b>,
+        ) -> Result<HyperOutcome, ModelCheckRefusal>,
+        ctx: &mut EvalContext<'b>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let mut explored = Vec::with_capacity(instances.len());
         let count = NonZeroUsize::new(instances.len())
@@ -1188,7 +1315,7 @@ impl<'a> Run<'_, 'a> {
             let Some(instance) = remaining.next() else {
                 return Ok(None);
             };
-            let (run, outcome) = decide(instance, &mut totals)?;
+            let (run, outcome) = decide(instance, &mut totals, &mut *ctx)?;
             explored.extend(run);
             Ok(Some(instance_verdict(outcome)))
         };
@@ -1196,29 +1323,30 @@ impl<'a> Run<'_, 'a> {
             .ok_or_else(|| fault("every-instance-was-decided"))?;
         match combined(selected, &totals) {
             Some(outcome) => Ok(outcome),
-            None => holds(&explored, &totals),
+            None => holds(&explored, &totals, ctx),
         }
     }
 
     /// One instance of an HP-2 item: its first phase's finding, else its
     /// second phase's lasso, else the state constraint or search horizon
     /// that cut it.
-    fn universal_instance<'x>(
+    fn universal_instance<'x, 'b>(
         &'x self,
         instance: &'x [ParameterBinding],
         totals: &mut Totals,
-    ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal> {
+        ctx: &'x mut EvalContext<'b>,
+    ) -> Result<InstanceRun<'x, 'a, 'b>, ModelCheckRefusal> {
         let horizon = self.request.max_depth;
         let cut = totals.boundary;
-        let run = match self.explore(instance, horizon, totals)? {
+        let run = match self.explore(instance, horizon, totals, ctx)? {
             Ok(run) => run,
             Err(outcome) => return Ok((None, Some(outcome))),
         };
-        if let Some((_, hit)) = self.first_phase(&run, totals)? {
+        if let Some((_, hit)) = self.first_phase(&run, totals, ctx)? {
             let outcome = Self::finding(hit, totals)?;
             return Ok((Some(run), Some(outcome)));
         }
-        let outcome = match self.second_phase(&run, totals)? {
+        let outcome = match self.second_phase(&run, totals, ctx)? {
             Second::Lasso(counterexample) => Some(HyperOutcome::Violated {
                 counterexample,
                 stats: totals.stats(),
@@ -1265,16 +1393,18 @@ impl<'a> Run<'_, 'a> {
     }
 
     /// Decide an HP-3 item (FR-177), one instance at a time.
-    fn decide_witness(
+    fn decide_witness<'b>(
         &self,
         instances: &[Vec<ParameterBinding>],
         totals: Totals,
+        ctx: &mut EvalContext<'b>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         self.each_instance(
             instances,
             totals,
-            |instance, totals| self.witness_instance(instance, totals),
-            |explored, totals| self.clean(explored, totals),
+            |instance, totals, ctx| self.witness_instance(instance, totals, ctx),
+            |explored, totals, ctx| self.clean(explored, totals, ctx),
+            ctx,
         )
     }
 
@@ -1284,19 +1414,20 @@ impl<'a> Run<'_, 'a> {
     /// are at (ADR-023 HV-8). An undefined evaluation ranks before a refused
     /// `match` at one position, and a refused `match` before an empty
     /// witness set, which it may have dropped a member of.
-    fn witness_instance<'x>(
+    fn witness_instance<'x, 'b>(
         &'x self,
         instance: &'x [ParameterBinding],
         totals: &mut Totals,
-    ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal> {
+        ctx: &'x mut EvalContext<'b>,
+    ) -> Result<InstanceRun<'x, 'a, 'b>, ModelCheckRefusal> {
         let horizon = self.request.max_depth;
-        let run = match self.explore(instance, horizon, totals)? {
+        let run = match self.explore(instance, horizon, totals, ctx)? {
             Ok(run) => run,
             Err(outcome) => return Ok((None, Some(outcome))),
         };
         // The least (position, rank) so far.
         let mut best: Option<(usize, u8, Verdict)> = None;
-        match self.first_phase(&run, totals)? {
+        match self.first_phase(&run, totals, ctx)? {
             Some((depth, FirstHit::Violated(counterexample))) => {
                 Self::offer(&mut best, depth, 0, Verdict::Violated(counterexample));
             }
@@ -1309,7 +1440,7 @@ impl<'a> Run<'_, 'a> {
             }
             None => {}
         }
-        match self.exhaustion(&run, totals)? {
+        match self.exhaustion(&run, totals, ctx)? {
             Exhausted::Lasso(counterexample, position) => {
                 Self::offer(&mut best, position, 2, Verdict::Violated(counterexample));
             }
@@ -1397,14 +1528,16 @@ impl<'a> Run<'_, 'a> {
     /// while the lasso it describes does not change.
     fn exhaustion(
         &self,
-        run: &Explored<'_, '_>,
+        run: &Explored<'_, '_, '_>,
         totals: &Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Exhausted, ModelCheckRefusal> {
         let graph = &run.graph;
         let mut empty = BTreeSet::new();
         for index in 0..graph.states().len() {
             let id = ProductStateId(index);
-            if matches!(&run.state_at(id)?.property, Property::Witnesses(set) if set.is_empty()) {
+            if matches!(&run.state_at(id, ctx)?.property, Property::Witnesses(set) if set.is_empty())
+            {
                 empty.insert(id);
             }
         }
@@ -1513,18 +1646,18 @@ impl<'a> Run<'_, 'a> {
             let (Some(last), Some(left)) = (path.get(length - 1), path.get(entry_at - 1)) else {
                 return Err(fault("a-lasso-step-is-a-path-edge"));
             };
-            let from_last = run.state_at(last.source)?;
-            let from_left = run.state_at(left.source)?;
+            let from_last = run.state_at(last.source, ctx)?;
+            let from_left = run.state_at(left.source, ctx)?;
             let same = last.transition == left.transition
-                && self.state_keys(&from_last)? == self.state_keys(&from_left)?;
+                && self.state_keys(&from_last, ctx)? == self.state_keys(&from_left, ctx)?;
             if !same {
                 break;
             }
             entry_at -= 1;
             length -= 1;
         }
-        let lifted = self.lift(run, root, &path[..length])?;
-        let traces = self.traces(run, &lifted, None, None, false)?;
+        let lifted = self.lift(run, root, &path[..length], ctx)?;
+        let traces = self.traces(run, &lifted, None, None, false, ctx)?;
         let counterexample = HyperCounterexample {
             kind: HyperCounterexampleKind::WitnessExhausted {
                 loop_entry: widen(entry_at),
@@ -1542,8 +1675,9 @@ impl<'a> Run<'_, 'a> {
     /// behaviours (ADR-023 HM-7), otherwise holding.
     fn clean(
         &self,
-        explored: &[Explored<'_, '_>],
+        explored: &[Explored<'_, '_, '_>],
         totals: &Totals,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         if fsl_semantics::source::has_universal_match(self.request.clause) {
             let mut matched = false;
@@ -1588,12 +1722,12 @@ impl<'a> Run<'_, 'a> {
         Ok(
             if reductions.is_empty() && self.request.reductions.constraint.is_none() {
                 HyperOutcome::Holds {
-                    certificates: self.certificates(explored)?,
+                    certificates: self.certificates(explored, ctx)?,
                     stats: totals.stats(),
                 }
             } else {
                 HyperOutcome::HoldsReduced {
-                    certificates: self.certificates(explored)?,
+                    certificates: self.certificates(explored, ctx)?,
                     scope: HyperReducedScope::Product,
                     reductions,
                     stats: totals.stats(),
@@ -1618,7 +1752,11 @@ impl<'a> Run<'_, 'a> {
     /// request's limits. A subject that alone reaches a limit stops the item
     /// before any product is built.
     #[implements("FR-621-AC-37")]
-    fn precheck(&self, totals: &mut Totals) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
+    fn precheck(
+        &self,
+        totals: &mut Totals,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
         let limits = self.request.limits.limits;
         for system in &self.systems {
             let watched = Watched {
@@ -1630,8 +1768,10 @@ impl<'a> Run<'_, 'a> {
             let mut accounting = self.accounting.as_ref().map(RefCell::borrow_mut);
             let exploration = retain_reduced_admitting_with_accounting(
                 &watched,
-                &SymmetryGroup::default(),
-                None,
+                Reduction {
+                    group: &SymmetryGroup::default(),
+                    ample: None,
+                },
                 RetainConfig {
                     limits,
                     identity: IdentityLimits::default(),
@@ -1642,6 +1782,7 @@ impl<'a> Run<'_, 'a> {
                 || self.cancel.poll() && self.cancel.cause().is_some(),
                 |_: &_, key_len: usize| self.admit(key_len),
                 accounting.as_mut().map(|capture| &mut ***capture),
+                ctx,
             )
             .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
             totals.fingerprint_key_inputs = totals
@@ -1663,15 +1804,14 @@ impl<'a> Run<'_, 'a> {
                 Outcome::Stopped { .. } => {
                     let ending = match (self.retain_stop.borrow_mut().take(), watched.stop.take()) {
                         (Some(ending), _) => ending,
-                        (None, Some(stop)) => self.expansion_ending(None, stop)?,
+                        (None, Some(stop)) => self.expansion_ending(None, stop, ctx)?,
                         (None, None) => {
                             return Err(fault("a-stopped-expansion-recorded-its-stop"));
                         }
                     };
-                    let Ending::Stopped(cause, limit, count) = ending else {
-                        return Err(fault("a-stop-is-an-ending-that-stops"));
-                    };
-                    return Ok(Some(stopped(cause, limit, count, totals)));
+                    return ending
+                        .stopped_outcome(totals, ctx, "a-stop-is-an-ending-that-stops")
+                        .map(Some);
                 }
                 Outcome::BoundReached { .. } => {
                     return Err(fault("the-precheck-sets-no-horizon"));
@@ -1687,54 +1827,33 @@ impl<'a> Run<'_, 'a> {
         &self,
         component: Option<usize>,
         stop: ExpansionStop,
+        ctx: &EvalContext<'_>,
     ) -> Result<Ending, ModelCheckRefusal> {
-        if let Some(requested) = stop.allocation_requested {
-            return Err(
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into(),
-            );
-        }
-        let reached = |limit, value| {
-            Ending::Stopped(
-                IncompleteCause::ResourceExhausted,
-                Some(ReachedLimit { limit, value }),
-                None,
-            )
-        };
-        Ok(match stop.limit {
-            Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
-                ModelCheckLimit::EvaluationMeter { counter },
-                meter_bound(&self.request.meter, counter),
-            ),
-            Some(ExpansionLimit::MaxCandidates) => {
-                let subject = component
-                    .and_then(|component| self.slots.get(component).copied())
-                    .unwrap_or(0);
-                reached(
-                    ModelCheckLimit::MaxCandidates,
-                    self.request.subjects.get(subject).map_or(0, |subject| {
-                        subject.simulation.limits.expansion.max_candidates
-                    }),
-                )
-            }
-            None if stop.is_internal_failure() => return Err(fault("model-expansion-invariant")),
-            None => Ending::Stopped(IncompleteCause::ResourceExhausted, None, None),
-        })
+        let subject = component
+            .and_then(|component| self.slots.get(component).copied())
+            .unwrap_or(0);
+        let max_candidates = self.request.subjects.get(subject).map_or(0, |subject| {
+            subject.simulation.limits.expansion.max_candidates
+        });
+        let (cause, limit) = super::check::expansion_stopped(stop, ctx, max_candidates)?
+            .ok_or_else(|| fault("model-expansion-invariant"))?;
+        Ok(Ending::Stopped(cause, limit, None))
     }
 
     /// The ending a product's recorded halt settles.
-    fn halt_ending(&self, halt: HyperProductHalt) -> Result<Ending, ModelCheckRefusal> {
+    fn halt_ending(
+        &self,
+        halt: HyperProductHalt,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Ending, ModelCheckRefusal> {
         Ok(match halt {
             HyperProductHalt::Expansion { component, stop } => {
-                self.expansion_ending(Some(component), stop)?
+                self.expansion_ending(Some(component), stop, ctx)?
             }
-            HyperProductHalt::Meter(counter) => Ending::Stopped(
-                IncompleteCause::ResourceExhausted,
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: meter_bound(&self.request.meter, counter),
-                }),
-                None,
-            ),
+            HyperProductHalt::Stopped(stop)
+            | HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Stopped(stop)) => {
+                stop_ending(stop, ctx)?
+            }
             HyperProductHalt::WitnessSet(count) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
@@ -1763,7 +1882,7 @@ impl<'a> Run<'_, 'a> {
             HyperProductHalt::ConstraintUndefined(cause) => {
                 return Err(HyperRefusal::ConstraintUndefined { cause }.into());
             }
-            HyperProductHalt::Atom(stop) => return Err(atom_halt(stop)),
+            HyperProductHalt::Atom(stop) => return Err(atom_halt(stop, ctx)),
             HyperProductHalt::Encoding(refusal) => {
                 return Err(ModelCheckRefusal::Encoding(refusal))
             }
@@ -1773,11 +1892,12 @@ impl<'a> Run<'_, 'a> {
 
     /// The product of `instance`, with its initial states read. `Err(outcome)`
     /// is a run that ended before it had a graph to explore.
-    fn build<'x>(
+    fn build<'x, 'b>(
         &'x self,
         instance: &'x [ParameterBinding],
         totals: &Totals,
-    ) -> Result<Result<Built<'x, 'a>, HyperOutcome>, ModelCheckRefusal> {
+        ctx: &'x mut EvalContext<'b>,
+    ) -> Result<Result<Built<'x, 'a, 'b>, HyperOutcome>, ModelCheckRefusal> {
         let clause = self.request.clause;
         let evaluator_clause = self.request.evaluator_clause;
         let limits = &self.request.limits;
@@ -1793,8 +1913,7 @@ impl<'a> Run<'_, 'a> {
                 matcher: fsl_semantics::source::has_universal_match(clause)
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
-                meter: self.request.meter,
-                cancel: self.cancel,
+                ctx,
             })
             .map(Built::Projected)
         } else if self.witness {
@@ -1811,8 +1930,7 @@ impl<'a> Run<'_, 'a> {
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
-                meter: self.request.meter,
-                cancel: self.cancel,
+                ctx,
             })
             .map(Built::Witness)
         } else {
@@ -1826,8 +1944,7 @@ impl<'a> Run<'_, 'a> {
                 matcher: fsl_semantics::source::has_universal_match(clause)
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
-                meter: self.request.meter,
-                cancel: self.cancel,
+                ctx,
                 key_generators: reduce::generators(&self.stabiliser_of(instance))
                     .into_iter()
                     .map(|(_, generator)| generator)
@@ -1853,15 +1970,6 @@ impl<'a> Run<'_, 'a> {
                     totals,
                 )));
             }
-            Err(AutomatonError::Work { limit_kind, limit }) => {
-                return Ok(Err(exhausted(
-                    ModelCheckLimit::EvaluationMeter {
-                        counter: limit_kind,
-                    },
-                    limit,
-                    totals,
-                )));
-            }
             Err(AutomatonError::Cancelled(source)) => {
                 return Ok(Err(stopped(
                     IncompleteCause::Cancelled { source },
@@ -1878,7 +1986,9 @@ impl<'a> Run<'_, 'a> {
             Built::Projected(product) => product.start(),
         };
         if started.is_err() {
-            return self.halted(&built, totals).map(Err);
+            // QSL-4942 context gap: the product holds the route context, so
+            // the halt is read through a context the product has borrowed.
+            return self.halted(&built, totals, ctx).map(Err);
         }
         Ok(Ok(built))
     }
@@ -1893,6 +2003,7 @@ impl<'a> Run<'_, 'a> {
         cap: Option<usize>,
         totals: &Totals,
         take_halt: impl FnOnce() -> Option<HyperProductHalt>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<
         GraphExploration<HyperState, HyperTransition, HyperFinding, HyperReconstruction>,
         ModelCheckRefusal,
@@ -1909,8 +2020,7 @@ impl<'a> Run<'_, 'a> {
         let mut accounting = self.accounting.as_ref().map(RefCell::borrow_mut);
         let retained = retain_reduced_admitting_with_accounting(
             product,
-            group,
-            None,
+            Reduction { group, ample: None },
             RetainConfig {
                 limits: totals.remaining(self.request.limits.limits),
                 identity,
@@ -1921,6 +2031,7 @@ impl<'a> Run<'_, 'a> {
             || self.cancel.poll() && self.cancel.cause().is_some(),
             |_: &HyperState, key_len: usize| self.admit(key_len),
             accounting.as_mut().map(|capture| &mut ***capture),
+            ctx,
         );
         match retained {
             Ok(graph) => Ok(graph),
@@ -1954,7 +2065,10 @@ impl<'a> Run<'_, 'a> {
             Err(BudgetStop::Cancelled(source)) => {
                 Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
             }
-            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
+            // The admission hook has no route context: the kernel stop is
+            // kept as it is and recorded when the run's ending is settled.
+            Err(BudgetStop::Kernel(stop)) => Ending::Halted(stop),
+            Err(BudgetStop::NotHeld(_)) => {
                 Ending::Stopped(IncompleteCause::ResourceExhausted, None, None)
             }
         };
@@ -2003,7 +2117,11 @@ impl<'a> Run<'_, 'a> {
     /// The group `product` canonicalises under: the clause's copy classes when
     /// it swaps them, and the stabiliser of the keys `instance` binds in the
     /// selected key symmetry. Only an HP-2 product takes the latter.
-    fn reduced_by(&self, product: &Built<'_, '_>, instance: &[ParameterBinding]) -> SymmetryGroup {
+    fn reduced_by(
+        &self,
+        product: &Built<'_, '_, '_>,
+        instance: &[ParameterBinding],
+    ) -> SymmetryGroup {
         let mut classes = Vec::new();
         if product.swaps_copies() {
             classes.extend(self.group.classes.iter().cloned());
@@ -2017,13 +2135,19 @@ impl<'a> Run<'_, 'a> {
     /// Explore `instance`'s product. `Err(outcome)` is a run that ended
     /// before it had a graph to examine.
     #[implements("FR-621-AC-37")]
-    fn explore<'x>(
+    fn explore<'x, 'b>(
         &'x self,
         instance: &'x [ParameterBinding],
         cap: Option<usize>,
         totals: &mut Totals,
-    ) -> Result<Result<Explored<'x, 'a>, HyperOutcome>, ModelCheckRefusal> {
-        let product = match self.build(instance, totals)? {
+        ctx: &'x mut EvalContext<'b>,
+    ) -> Result<Result<Explored<'x, 'a, 'b>, HyperOutcome>, ModelCheckRefusal> {
+        // QSL-4942 context gap: `build` lends `ctx` to the product for its
+        // whole life, while the retained exploration, the halt reading and
+        // every later phase need the same context again. The engine builds
+        // none of its own, so this does not borrow-check until the products
+        // stop holding the route context.
+        let product = match self.build(instance, totals, ctx)? {
             Ok(product) => product,
             Err(outcome) => return Ok(Err(outcome)),
         };
@@ -2037,13 +2161,13 @@ impl<'a> Run<'_, 'a> {
         }
         let exploration = match &product {
             Built::Universal(product) => {
-                self.retained(product, &group, cap, totals, || product.take_halt())?
+                self.retained(product, &group, cap, totals, || product.take_halt(), ctx)?
             }
             Built::Witness(product) => {
-                self.retained(product, &group, cap, totals, || product.take_halt())?
+                self.retained(product, &group, cap, totals, || product.take_halt(), ctx)?
             }
             Built::Projected(product) => {
-                self.retained(product, &group, cap, totals, || product.take_halt())?
+                self.retained(product, &group, cap, totals, || product.take_halt(), ctx)?
             }
         };
         let transitions = match &exploration.outcome {
@@ -2083,7 +2207,7 @@ impl<'a> Run<'_, 'a> {
             Outcome::Stopped { .. } => match self.retain_stop.borrow_mut().take() {
                 Some(ending) => ending,
                 None => match product.take_halt() {
-                    Some(halt) => self.halt_ending(halt)?,
+                    Some(halt) => self.halt_ending(halt, ctx)?,
                     None => return Err(fault("a-stopped-expansion-recorded-its-halt")),
                 },
             },
@@ -2094,7 +2218,7 @@ impl<'a> Run<'_, 'a> {
                 return Err(fault("the-product-sets-no-horizon-without-a-cap"));
             }
         };
-        if let Ending::Stopped(cause, limit, count) = ending {
+        if let Ending::Stopped(cause, limit, count) = ending.settle(ctx)? {
             return Ok(Err(stopped(cause, limit, count, totals)));
         }
         Ok(Ok(Explored {
@@ -2109,14 +2233,16 @@ impl<'a> Run<'_, 'a> {
     /// The outcome of a product that halted before it had a graph.
     fn halted(
         &self,
-        product: &Built<'_, '_>,
+        product: &Built<'_, '_, '_>,
         totals: &Totals,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         match product.take_halt() {
-            Some(halt) => match self.halt_ending(halt)? {
-                Ending::Stopped(cause, limit, count) => Ok(stopped(cause, limit, count, totals)),
-                Ending::Complete => Err(fault("a-halted-start-is-a-stop")),
-            },
+            Some(halt) => self.halt_ending(halt, ctx)?.stopped_outcome(
+                totals,
+                ctx,
+                "a-halted-start-is-a-stop",
+            ),
             None => Err(fault("a-halted-start-recorded-its-halt")),
         }
     }
@@ -2128,8 +2254,9 @@ impl<'a> Run<'_, 'a> {
     #[implements("FR-177-AC-7")]
     fn first_phase(
         &self,
-        run: &Explored<'_, '_>,
+        run: &Explored<'_, '_, '_>,
         totals: &Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<(usize, FirstHit)>, ModelCheckRefusal> {
         // The candidates rank by depth, an undefined evaluation before a
         // refused one at one depth, then by discovery order: the first state
@@ -2145,7 +2272,7 @@ impl<'a> Run<'_, 'a> {
         };
         for (index, state) in run.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            let rebuilt = run.state_at(id)?;
+            let rebuilt = run.state_at(id, ctx)?;
             match &rebuilt.property {
                 Property::Undefined {
                     atom,
@@ -2277,14 +2404,16 @@ impl<'a> Run<'_, 'a> {
                 finalize_refused_candidate(depth, candidate)
             }
             Some((depth, _, Candidate::Rejected(id))) => {
-                let hit = match self.confirmed_rejection(run, id, totals)? {
-                    Ok(()) => FirstHit::Violated(Box::new(self.projected_counterexample(run, id)?)),
+                let hit = match self.confirmed_rejection(run, id, totals, ctx)? {
+                    Ok(()) => FirstHit::Violated(Box::new(
+                        self.projected_counterexample(run, id, ctx)?,
+                    )),
                     Err(outcome) => FirstHit::Stopped(outcome),
                 };
                 Some((depth, hit))
             }
             Some((depth, _, Candidate::Found(id, found))) => {
-                match self.undefined_counterexample(run, id, found) {
+                match self.undefined_counterexample(run, id, found, ctx) {
                     Ok(counterexample) => {
                         Some((depth, FirstHit::Violated(Box::new(counterexample))))
                     }
@@ -2301,15 +2430,16 @@ impl<'a> Run<'_, 'a> {
     fn state_keys(
         &self,
         state: &HyperState,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<fsl_eval::simulation::StateKey>, ModelCheckRefusal> {
         self.slots
             .iter()
             .zip(&state.components)
             .map(|(slot, component)| {
                 self.systems[*slot]
-                    .state_key(component, IdentityLimits::default())
+                    .state_key(component, IdentityLimits::default(), ctx)
                     .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
-                    .map_err(ModelCheckRefusal::Encoding)
+                    .map_err(super::check::key_refusal)
             })
             .collect()
     }
@@ -2346,11 +2476,12 @@ impl<'a> Run<'_, 'a> {
     #[implements("FR-262-AC-14")]
     fn traces(
         &self,
-        run: &Explored<'_, '_>,
+        run: &Explored<'_, '_, '_>,
         lifted: &Lifted,
         last: Option<(&HyperTransition, &[fsl_eval::simulation::StateKey])>,
         partner: Option<&PartnerPath<'_>>,
         marked: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<HyperTrace>, ModelCheckRefusal> {
         let root_state = lifted
             .states
@@ -2367,18 +2498,26 @@ impl<'a> Run<'_, 'a> {
             let (initial, steps, marks) = if component < universals {
                 let system = &self.systems[self.slots[component]];
                 let start = system
-                    .state_key(&root_state.components[component], IdentityLimits::default())
-                    .map_err(ModelCheckRefusal::Encoding)?
+                    .state_key(&root_state.components[component], IdentityLimits::default(), ctx)
+                    .map_err(super::check::key_refusal)?
                     .0;
-                let initial = system
-                    .try_initial()
+                let mut initial = None;
+                for (index, state) in system
+                    .try_initial(ctx)
                     .map_err(ModelCheckRefusal::StateUnobservable)?
                     .iter()
-                    .position(|state| {
-                        system
-                            .state_key(state, IdentityLimits::default())
-                            .is_ok_and(|(bytes, _)| bytes == start)
-                    })
+                    .enumerate()
+                {
+                    // A stop while keying an initial state stays a stop.
+                    let (bytes, _) = system
+                        .state_key(state, IdentityLimits::default(), ctx)
+                        .map_err(super::check::key_refusal)?;
+                    if bytes == start {
+                        initial = Some(index);
+                        break;
+                    }
+                }
+                let initial = initial
                     .and_then(|index| u32::try_from(index).ok())
                     .ok_or_else(|| fault("a-root-component-is-an-initial-state"))?;
                 let mut steps = Vec::with_capacity(lifted.steps.len() + 1);
@@ -2467,12 +2606,13 @@ impl<'a> Run<'_, 'a> {
     /// the partner of the member the evaluation was made on.
     fn undefined_counterexample(
         &self,
-        run: &Explored<'_, '_>,
+        run: &Explored<'_, '_, '_>,
         at: ProductStateId,
         found: Found,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<HyperCounterexample, ModelCheckRefusal> {
         let (root, path) = tree_path(&run.graph, at);
-        let lifted = self.lift(run, root, &path)?;
+        let lifted = self.lift(run, root, &path, ctx)?;
         // The stored state the finding was made at, as the concrete tuple of
         // the lifted path (FR-174): its components, and what the finding says
         // of them, are read through the positions the path composes to.
@@ -2498,7 +2638,7 @@ impl<'a> Run<'_, 'a> {
                     Built::Witness(_) | Built::Projected(_) => Some(evaluator_atom),
                 }
                 .ok_or_else(|| fault("a-copy-permutation-is-an-element-of-the-copy-group"))?;
-                let mut keys = self.state_keys(state)?;
+                let mut keys = self.state_keys(state, ctx)?;
                 if let Some(read) = &read {
                     keys.extend_from_slice(read.state_keys());
                 }
@@ -2525,8 +2665,8 @@ impl<'a> Run<'_, 'a> {
                 let (step, posts) = if lifted.renaming.is_identity() {
                     (step, through(&posts, positions))
                 } else {
-                    let step = self.renamed_step(&step, &lifted.renaming)?;
-                    let posts = self.concrete_posts(state, &step)?;
+                    let step = self.renamed_step(&step, &lifted.renaming, ctx)?;
+                    let posts = self.concrete_posts(state, &step, ctx)?;
                     (step, posts)
                 };
                 // An HP-3 clause's existential paths end at the pre-state, the
@@ -2576,7 +2716,7 @@ impl<'a> Run<'_, 'a> {
             }
             Found::MatchAt { conjunct, cause } => (
                 stem,
-                self.state_keys(state)?,
+                self.state_keys(state, ctx)?,
                 variables,
                 HyperLocus::Match { conjunct },
                 None,
@@ -2626,7 +2766,7 @@ impl<'a> Run<'_, 'a> {
                     .iter()
                     .position(|stored| *stored == component)
                     .ok_or_else(|| fault("a-lifted-path-holds-every-component"))?;
-                let state_keys = self.state_keys(state)?;
+                let state_keys = self.state_keys(state, ctx)?;
                 let state_key = state_keys
                     .get(component)
                     .cloned()
@@ -2638,8 +2778,15 @@ impl<'a> Run<'_, 'a> {
                 let guard_of = guard_of
                     .map(|guard| {
                         self.system_of(component)?
-                            .permute_transition(&guard, &lifted.renaming)
-                            .map_err(|_| fault("a-key-renaming-permutes-a-transition"))
+                            .permute_transition(
+                                &guard,
+                                &lifted.renaming,
+                                ctx.bounds(),
+                                ctx.builder(),
+                            )
+                            .map_err(|stop| {
+                                lift::permute_refusal(stop, "a-key-renaming-permutes-a-transition")
+                            })
                     })
                     .transpose()?;
                 (
@@ -2667,6 +2814,7 @@ impl<'a> Run<'_, 'a> {
             last.as_ref().map(|(step, posts)| (step, posts.as_slice())),
             path_of.as_ref(),
             false,
+            ctx,
         )?;
         Ok(HyperCounterexample {
             kind: HyperCounterexampleKind::Undefined(HyperUndefined {
@@ -2687,7 +2835,7 @@ impl<'a> Run<'_, 'a> {
     /// constraints scoped to their own variables (HC-4).
     fn fair_graph(
         &self,
-        run: &Explored<'_, '_>,
+        run: &Explored<'_, '_, '_>,
     ) -> Result<(Graph, Vec<Constraint>), ModelCheckRefusal> {
         let graph = &run.graph;
         let joints: BTreeSet<&HyperTransition> = graph
@@ -2823,7 +2971,12 @@ impl<'a> Run<'_, 'a> {
     /// bad prefix: the states the automaton still has a run in, so the
     /// `Dead` states the product keeps for UE-1 accept nothing.
     #[implements("FR-126-AC-27")]
-    fn accepting(&self, run: &Explored<'_, '_>, base: &Graph) -> Result<Graph, ModelCheckRefusal> {
+    fn accepting(
+        &self,
+        run: &Explored<'_, '_, '_>,
+        base: &Graph,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Graph, ModelCheckRefusal> {
         let mut graph = base.clone();
         let acceptance_set_count = run.product.automaton().acceptance_set_count();
         let vertices: Vec<Vertex> = graph.vertices().collect();
@@ -2831,7 +2984,7 @@ impl<'a> Run<'_, 'a> {
             let mut live = Vec::new();
             for (index, _) in run.graph.states().iter().enumerate() {
                 if matches!(
-                    run.state_at(ProductStateId(index))?.property,
+                    run.state_at(ProductStateId(index), ctx)?.property,
                     Property::After(_)
                 ) {
                     live.push(
@@ -2849,7 +3002,7 @@ impl<'a> Run<'_, 'a> {
         for set in 0..acceptance_set_count {
             let mut members = Vec::new();
             for (index, _) in run.graph.states().iter().enumerate() {
-                let state = run.state_at(ProductStateId(index))?;
+                let state = run.state_at(ProductStateId(index), ctx)?;
                 let is_accepting = match &state.property {
                     Property::After(at) => run.product.automaton().is_accepting_in(set, *at),
                     Property::Dead
@@ -2877,7 +3030,7 @@ impl<'a> Run<'_, 'a> {
     /// Whether the product has a fair cycle with the acceptance sets set
     /// aside: a tuple of fair behaviours matched at every joint step (HM-7).
     /// `None` when the run was cancelled.
-    fn fair_cycle(&self, run: &Explored<'_, '_>) -> Result<Option<bool>, ModelCheckRefusal> {
+    fn fair_cycle(&self, run: &Explored<'_, '_, '_>) -> Result<Option<bool>, ModelCheckRefusal> {
         let (graph, constraints) = self.fair_graph(run)?;
         let all: BTreeSet<Vertex> = graph.vertices().collect();
         match analyze(&graph, &all, &constraints, self.cancel) {
@@ -2894,12 +3047,13 @@ impl<'a> Run<'_, 'a> {
     /// variable.
     fn second_phase(
         &self,
-        run: &Explored<'_, '_>,
+        run: &Explored<'_, '_, '_>,
         totals: &Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Second, ModelCheckRefusal> {
         let (base, constraints) = self.fair_graph(run)?;
         let model = FairModel {
-            graph: self.accepting(run, &base)?,
+            graph: self.accepting(run, &base, ctx)?,
             constraints,
         };
         let all: BTreeSet<Vertex> = model.graph.vertices().collect();
@@ -2917,15 +3071,15 @@ impl<'a> Run<'_, 'a> {
         let (root, stem) = tree_path(&run.graph, ProductStateId(entry.index()));
         // Under the copy group the loop may close on a permuted state, and is
         // then traversed until the concrete tuple closes (FR-174).
-        let components = run.state_at(root)?.components.len();
+        let components = run.state_at(root, ctx)?.components.len();
         let repeats = self.repeats(&loop_path, components)?;
         let loop_len = loop_path.len().saturating_mul(repeats);
         let mut path = stem.clone();
         for _ in 0..repeats {
             path.extend(loop_path.iter().copied());
         }
-        let lifted = self.lift(run, root, &path)?;
-        let traces = self.traces(run, &lifted, None, None, false)?;
+        let lifted = self.lift(run, root, &path, ctx)?;
+        let traces = self.traces(run, &lifted, None, None, false, ctx)?;
         // The positions of the lasso: the stem's states, then the loop's but
         // the last, which is the entry again.
         let sequence: Vec<&HyperState> = lifted
@@ -2933,7 +3087,7 @@ impl<'a> Run<'_, 'a> {
             .iter()
             .take(stem.len().saturating_add(loop_len))
             .collect();
-        let at = match self.false_position(run, &sequence, stem.len(), loop_len, totals)? {
+        let at = match self.false_position(run, &sequence, stem.len(), loop_len, totals, ctx)? {
             Ok(at) => at,
             Err(outcome) => return Ok(Second::Stopped(outcome)),
         };
@@ -2954,11 +3108,12 @@ impl<'a> Run<'_, 'a> {
     /// confirms the automaton's verdict.
     fn false_position(
         &self,
-        run: &Explored<'_, '_>,
+        run: &Explored<'_, '_, '_>,
         sequence: &[&HyperState],
         prefix: usize,
         loop_len: usize,
         totals: &Totals,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<u64, HyperOutcome>, ModelCheckRefusal> {
         let component = ComponentTrace::Lasso {
             prefix: widen(prefix),
@@ -2970,27 +3125,39 @@ impl<'a> Run<'_, 'a> {
             instance: run.instance,
             sequence: sequence.to_vec(),
         };
-        let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let evaluator_clause = self.request.clause;
-        let outcome = evaluate_tuple(evaluator_clause, &components, &mut letters, &mut meter)
+        let outcome = evaluate_tuple(evaluator_clause, &components, &mut letters, ctx)
             .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
         Ok(match outcome {
             TemporalOutcome::Violated { at } => Ok(at.index()),
-            TemporalOutcome::Incomplete(incomplete) => Err(exhausted(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                incomplete.limit,
+            TemporalOutcome::Incomplete(record) => Err(Self::record_stop(record, totals)),
+            TemporalOutcome::WindowLimitReached(_) => Err(stopped(
+                IncompleteCause::ResourceExhausted,
+                None,
+                None,
                 totals,
             )),
-            TemporalOutcome::WindowLimitReached(_) => Err(exhausted(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits,
-                },
-                self.request.meter.work_units,
+            TemporalOutcome::FamilyIncomplete(cause) => Err(stopped(
+                IncompleteCause::FamilySemanticIncomplete(cause),
+                None,
+                None,
                 totals,
             )),
-            _ => return Err(fault("the-evaluator-confirms-the-automaton")),
+            TemporalOutcome::FamilyIncompleteShared(cause) => Err(stopped(
+                IncompleteCause::SharedFamilySemanticIncomplete(cause),
+                None,
+                None,
+                totals,
+            )),
+            // The automaton rejected the lasso: the evaluator reading it
+            // anything but violated is a broken invariant.
+            TemporalOutcome::Holds
+            | TemporalOutcome::Undefined(_)
+            | TemporalOutcome::InsufficientData(_)
+            | TemporalOutcome::Pending
+            | TemporalOutcome::MissingFairnessPremise { .. } => {
+                return Err(fault("the-evaluator-confirms-the-automaton"))
+            }
         })
     }
 }
@@ -3031,7 +3198,7 @@ impl TupleLetters for Positions<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let mut states: Vec<&ModelSimState> = Vec::with_capacity(components.len());
         for (component, read) in components.iter().enumerate() {
@@ -3052,7 +3219,7 @@ impl TupleLetters for Positions<'_> {
                 EvaluatorFormulaNodeId::from_arena_index(atom.index()),
                 self.instance,
                 &states,
-                meter,
+                ctx,
             )
             .map_err(LetterStop::from)
     }

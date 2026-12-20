@@ -74,7 +74,7 @@
 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
-use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+use fsl_eval::simulation::model::{FootprintError, ModelKeyError, ModelKeyExpansionError};
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
 
@@ -94,7 +94,12 @@ use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Incomplete, Meter};
+use filament_exact::Stop;
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::InitialStream;
+use fsl_foundation::stop_record::StopRecord;
+
+use crate::model_check::exec;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -123,7 +128,7 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     WeakAccessShape, DEFAULT_MEMORY_BOUND,
 };
-use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionLimit, ExpansionStop,
     InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, SubjectSystem,
@@ -139,8 +144,6 @@ use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep as FoldStep, InstanceVerdict,
 };
-#[cfg(feature = "test-support")]
-use fsl_replay_base::limits::spine_limits::default_accounting;
 use fsl_replay_base::limits::{model_check_limits::ModelCheckLimits, SmtRunLimits};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, LoopProofCounterexample, LoopProofFailure, LoopProofObligation,
@@ -150,7 +153,6 @@ use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{
     CheckItem, Instance, ItemRefusal, ModelCheckItem, Translation,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
@@ -312,16 +314,21 @@ impl<'a> ModelCheckRequest<'a> {
 /// classifies the terminal states of the identities its subject reads alone
 /// (FR-124-AC-12); every other item reads every selection.
 #[implements("FR-281-AC-22")]
-fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, AdmissionFailure> {
+fn read_system<'a>(
+    request: &ModelCheckRequest<'a>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelSystem<'a>, ModelCheckRefusal> {
     let simulation = request.subject.simulation.clone();
     let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
-        ModelSystem::new_over_read_identities(simulation)
+        ModelSystem::new_over_read_identities(simulation, ctx)
     } else {
-        ModelSystem::new(simulation)
-    }?;
-    Ok(system
+        ModelSystem::new(simulation, ctx)
+    }
+    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    system
         .with_identity_limits(request.limits.identity)
-        .with_proof_bounds(&request.subject.proof_bounds))
+        .with_proof_bounds(&request.subject.proof_bounds, ctx.bounds(), ctx.builder())
+        .map_err(stopped_refusal)
 }
 
 #[implements("FSpec-FR-828-AC-6", "FR-503-AC-7")]
@@ -737,17 +744,53 @@ impl From<EncodingRefusal> for Halt {
     }
 }
 
+impl From<StateKeyError> for Halt {
+    /// An encoding refusal stays one; a kernel stop is carried unchanged to
+    /// the run's end, which settles it as the run's stop.
+    fn from(error: StateKeyError) -> Self {
+        Self::Refusal(key_refusal(error))
+    }
+}
+
+/// A state key failure as a refusal: an encoding refusal stays one, and a
+/// kernel stop is carried unchanged for [`settle_stop`].
+pub(super) fn key_refusal(error: StateKeyError) -> ModelCheckRefusal {
+    match error {
+        StateKeyError::Encoding(refusal) => ModelCheckRefusal::Encoding(refusal),
+        StateKeyError::Stopped(stop) => stopped_refusal(stop),
+    }
+}
+
 /// What a `holds` atom that gave no reading refuses the check with
-/// (QSL-1039); the exhausted meter, which stops the check with a limit
+/// (QSL-1039); the exhausted bound, which stops the check with a limit
 /// instead, is returned as the `Err`.
-pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Incomplete> {
+pub(super) fn atom_refusal(
+    stop: AtomStop,
+    ctx: &EvalContext<'_>,
+) -> Result<ModelCheckRefusal, Box<StopRecord>> {
     match stop {
         AtomStop::Encoding(error) => Ok(ModelCheckRefusal::Encoding(error)),
-        AtomStop::Incomplete(incomplete) => Err(incomplete),
+        AtomStop::Stopped(stop) => match exec::record(ctx, stop) {
+            Ok(record) => Err(record),
+            Err(other) => Ok(stopped_refusal(other)),
+        },
         AtomStop::FamilyIncomplete(cause) => Ok(ModelCheckRefusal::FamilyIncomplete(cause)),
         AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(*outcome)),
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
         AtomStop::Fault(fault) => Ok(ModelCheckRefusal::Fault(fault)),
+    }
+}
+
+/// The refusal an atom stop settles where no route context is at hand: a
+/// kernel stop rides in the refusal unchanged and the entry settles it.
+pub(super) fn carried_atom_refusal(stop: AtomStop) -> ModelCheckRefusal {
+    match stop {
+        AtomStop::Stopped(stop) => stopped_refusal(stop),
+        AtomStop::Encoding(error) => ModelCheckRefusal::Encoding(error),
+        AtomStop::FamilyIncomplete(cause) => ModelCheckRefusal::FamilyIncomplete(cause),
+        AtomStop::Refused(outcome) => ModelCheckRefusal::AtomRefused(*outcome),
+        AtomStop::Unobservable(stop) => ModelCheckRefusal::StateUnobservable(stop),
+        AtomStop::Fault(fault) => ModelCheckRefusal::Fault(fault),
     }
 }
 
@@ -829,17 +872,17 @@ pub(super) fn refuse_capture_read(
 #[implements("FR-126-AC-34")]
 pub fn check_model(
     request: ModelCheckRequest<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let retained = published_budget(&request.subject, cancel);
+    let retained = published_budget(ctx);
     check_model_with_probe(
         request,
-        cancel,
         false,
         &retained,
         #[cfg(feature = "engine-probe")]
         None,
         None,
+        ctx,
     )
     .map(|run| run.outcome)
 }
@@ -848,17 +891,17 @@ pub fn check_model(
 #[cfg(feature = "engine-probe")]
 pub fn check_model_with_probe_counters(
     request: ModelCheckRequest<'_>,
-    cancel: &Cancel,
     probe: &super::ModelCheckProbe,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let retained = published_budget(&request.subject, cancel);
-    check_model_with_probe(request, cancel, false, &retained, Some(probe), None)
+    let retained = published_budget(ctx);
+    check_model_with_probe(request, false, &retained, Some(probe), None, ctx)
         .map(|run| run.outcome)
 }
 
 /// The allowance of a run whose caller set no engine setting.
-fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
-    published_item_budget(subject.simulation.limits.meter, cancel)
+fn published_budget(ctx: &EvalContext<'_>) -> Budget {
+    published_item_budget(ctx.bounds().cancel())
 }
 
 /// A model outcome paired with the actual runtime selected by the instance
@@ -887,19 +930,19 @@ impl ModelCheckRun<'_> {
 #[doc(hidden)]
 pub fn check_model_retaining_system_with_accounting<'a>(
     request: ModelCheckRequest<'a>,
-    cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     check_model_with_probe(
         request,
-        cancel,
         stutter_closure,
         retained,
         #[cfg(feature = "engine-probe")]
         None,
         Some(accounting),
+        ctx,
     )
 }
 
@@ -908,30 +951,64 @@ pub fn check_model_retaining_system_with_accounting<'a>(
 #[doc(hidden)]
 pub fn check_model_with_stutter_closure_with_accounting(
     request: ModelCheckRequest<'_>,
-    cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     check_model_retaining_system_with_accounting(
         request,
-        cancel,
         stutter_closure,
         retained,
         accounting,
+        ctx,
     )
     .map(|run| run.outcome)
+}
+
+/// A run whose refusal carries a route stop settles as that stop
+/// ([`settle_stop`]); the admitted system is not retained then.
+fn settle_run<'a>(
+    result: Result<ModelCheckRun<'a>, ModelCheckRefusal>,
+    ctx: &EvalContext<'_>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    match result {
+        Ok(run) => Ok(run),
+        Err(refusal) => settle_stop(Err(refusal), ctx).map(ModelCheckRun::without_system),
+    }
 }
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
 #[implements("FR-621-AC-37", "FSpec-FR-828-AC-6")]
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
-    cancel: &Cancel,
+    stutter_closure: bool,
+    retained: &Budget,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    let result = decide_model(
+        request,
+        stutter_closure,
+        retained,
+        #[cfg(feature = "engine-probe")]
+        probe,
+        accounting,
+        ctx,
+    );
+    settle_run(result, ctx)
+}
+
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
+#[implements("FR-621-AC-37", "FSpec-FR-828-AC-6")]
+fn decide_model<'a>(
+    request: ModelCheckRequest<'a>,
     stutter_closure: bool,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     if request.workers == 0 {
@@ -963,12 +1040,12 @@ fn check_model_with_probe<'a>(
             }
             return super::liveness::check(
                 request,
-                cancel,
                 stutter_closure,
                 retained,
                 #[cfg(feature = "engine-probe")]
                 probe,
                 accounting.as_deref_mut(),
+                ctx,
             );
         }
     }
@@ -976,19 +1053,18 @@ fn check_model_with_probe<'a>(
         return first_refuted_instance(request.limits, |cap, limits, listed| {
             check_reduced(
                 &request,
-                cancel,
                 cap,
                 limits,
                 listed,
                 retained,
                 accounting.as_deref_mut(),
+                ctx,
             )
         });
     }
     first_refuted_instance(request.limits, |cap, limits, listed| {
         check_safety(
             &request,
-            cancel,
             cap,
             limits,
             listed,
@@ -996,6 +1072,7 @@ fn check_model_with_probe<'a>(
             #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
+            ctx,
         )
     })
 }
@@ -1244,13 +1321,13 @@ fn restat(
 #[implements("FR-621-AC-37")]
 fn check_safety<'a>(
     request: &ModelCheckRequest<'a>,
-    cancel: &Cancel,
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
@@ -1259,18 +1336,16 @@ fn check_safety<'a>(
         max_automaton_states,
         Counting::Every,
         false,
-        Meter::new(request.subject.simulation.limits.meter).with_cancel(cancel.clone()),
+        ctx,
     ) {
         Ok(prepared) => prepared,
         Err(refusal) => return prepare_stop(refusal).map(ModelCheckRun::without_system),
     };
-    let meter = request.subject.simulation.limits.meter;
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
-    let system =
-        read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system = read_system(request, ctx)?;
     let outcome = (|| {
-        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
         // A loop-proof item is decided over a protocol subject only; a stated
         // subject kind below must not instance it over a model.
         if matches!(
@@ -1286,7 +1361,8 @@ fn check_safety<'a>(
                     subject: &request.subject,
                     system: &system,
                     temporal_clock_selections: request.temporal_clock_selections,
-                    cancel,
+                    bounds: ctx.bounds(),
+                    storage: ctx.builder(),
                 },
                 SubjectKind::Ordinary,
                 &request.limits,
@@ -1319,7 +1395,7 @@ fn check_safety<'a>(
             }
             // FR-125: the instances come from the subject's universes; a
             // certified proof's are those its certificate's translations carry.
-            let claim = claim_bindings(&system, &clause.over().1)?;
+            let claim = claim_bindings(&system, &clause.over().1, ctx)?;
             empty = claim.empty();
             *bindings = if certified {
                 instances
@@ -1356,11 +1432,9 @@ fn check_safety<'a>(
             state_keys: None,
             product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
-            meter,
             max_candidates,
             #[cfg(feature = "engine-probe")]
             probe,
-            cancel,
             retained,
             nodes: Vec::new(),
             reconstructions: Vec::new(),
@@ -1419,7 +1493,7 @@ fn check_safety<'a>(
                 stats: run.stats(),
             });
         }
-        run.decide(&instances)
+        run.decide(&instances, ctx)
     })();
     outcome.map(|outcome| ModelCheckRun {
         outcome,
@@ -1492,11 +1566,11 @@ pub struct ProtocolCheckRequest<'a> {
 #[implements("FR-126-AC-34")]
 pub fn check_protocol(
     request: ProtocolCheckRequest<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    let retained = published_budget(&request.subject.model, cancel);
-    check_protocol_retaining(request, &Reductions::default(), cancel, &retained)
+    let retained = published_budget(ctx);
+    check_protocol_retaining(request, &Reductions::default(), &retained, ctx)
 }
 
 /// Run the ordinary protocol check while contributing search attempts to
@@ -1508,20 +1582,20 @@ pub fn check_protocol(
 #[implements("FR-621-AC-37", "FR-126-AC-33", "FR-126-AC-34")]
 pub fn check_protocol_with_accounting(
     request: ProtocolCheckRequest<'_>,
-    cancel: &Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    let retained = published_budget(&request.subject.model, cancel);
+    let retained = published_budget(ctx);
     let constraint = request.constraint;
     check_protocol_finalizing_with_accounting(
         request,
         constraint,
         &Reductions::default(),
-        cancel,
         &retained,
         &mut OutcomeOnly,
         Some(accounting),
+        ctx,
     )
 }
 
@@ -1539,9 +1613,9 @@ pub fn check_protocol_with_accounting(
 pub fn check_protocol_constrained(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    check_protocol_finalizing_published(request, constraint, cancel, &mut OutcomeOnly)
+    check_protocol_finalizing_published(request, constraint, &mut OutcomeOnly, ctx)
 }
 
 /// [`check_protocol`] storing its states on the item's allowance
@@ -1549,17 +1623,17 @@ pub fn check_protocol_constrained(
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
-    cancel: &Cancel,
     retained: &Budget,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     let constraint = request.constraint;
     check_protocol_finalizing(
         request,
         constraint,
         reductions,
-        cancel,
         retained,
         &mut OutcomeOnly,
+        ctx,
     )
 }
 
@@ -1572,22 +1646,20 @@ pub(crate) fn check_protocol_retaining(
 pub fn check_protocol_with_cycle_reads(
     request: ProtocolCheckRequest<'_>,
     reads: &CycleReads,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    let retained = published_budget(&request.subject.model, cancel);
+    let retained = published_budget(ctx);
     let constraint = request.constraint;
     check_protocol_prepared(
         request,
         constraint,
         &Reductions::default(),
         &StepReads::Explicit(reads.clone()),
-        SearchControl {
-            cancel,
-            retained: &retained,
-        },
+        &retained,
         &mut OutcomeOnly,
         None,
+        ctx,
     )
     .and_then(|output| output)
 }
@@ -1673,20 +1745,20 @@ test_support_public!(pub(super),
 fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
-    cancel: &Cancel,
     finalizer: &mut F,
+    ctx: &mut EvalContext<'_>,
 ) -> F::Output {
     if let Err(original) = reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes) {
         return finalizer.unprepared(Err(original), None);
     }
-    let retained = published_budget(&request.subject.model, cancel);
+    let retained = published_budget(ctx);
     check_protocol_finalizing(
         request,
         constraint,
         &Reductions::default(),
-        cancel,
         &retained,
         finalizer,
+        ctx,
     )
 }
 );
@@ -1735,12 +1807,12 @@ fn check_protocol_finalizing<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     reductions: &Reductions,
-    cancel: &Cancel,
     retained: &Budget,
     finalizer: &mut F,
+    ctx: &mut EvalContext<'_>,
 ) -> F::Output {
     check_protocol_finalizing_with_accounting(
-        request, constraint, reductions, cancel, retained, finalizer, None,
+        request, constraint, reductions, retained, finalizer, None, ctx,
     )
 }
 );
@@ -1751,10 +1823,10 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     reductions: &Reductions,
-    cancel: &Cancel,
     retained: &Budget,
     finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> F::Output {
     let reads = super::cycle_reads::of_item(&request.item);
     match check_protocol_prepared(
@@ -1762,20 +1834,14 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
         constraint,
         reductions,
         &reads,
-        SearchControl { cancel, retained },
+        retained,
         finalizer,
         accounting.as_deref_mut(),
+        ctx,
     ) {
         Ok(output) => output,
-        Err(refusal) => finalizer.unprepared(Err(refusal), accounting),
+        Err(refusal) => finalizer.unprepared(settle_stop(Err(refusal), ctx), accounting),
     }
-}
-
-/// What bounds one protocol search: cancellation and the retained budget.
-#[derive(Clone, Copy)]
-struct SearchControl<'a> {
-    cancel: &'a Cancel,
-    retained: &'a Budget,
 }
 
 #[implements("FR-226-AC-13", "FR-621-AC-37")]
@@ -1792,11 +1858,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     _constraint: Option<&str>,
     reductions: &Reductions,
     reads: &StepReads,
-    control: SearchControl<'_>,
+    retained: &Budget,
     finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<F::Output, ModelCheckRefusal> {
-    let SearchControl { cancel, retained } = control;
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
@@ -1822,19 +1888,19 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 constraint,
                 reductions.partial_order,
                 reads,
-                control,
+                retained,
                 finalizer,
                 accounting.as_deref_mut(),
+                ctx,
             );
         }
     }
     let max_automaton_states = request.limits.max_automaton_states;
     let subject = &request.subject;
     let simulation = subject.model.simulation.clone();
-    let meter = simulation.limits.meter;
     let max_candidates = simulation.limits.expansion.max_candidates;
     let no_initial = simulation.initial.is_empty();
-    let model = ModelSystem::new(simulation)
+    let model = ModelSystem::new(simulation, ctx)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?
         .with_identity_limits(request.limits.identity);
     let definition = subject
@@ -1857,7 +1923,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         max_automaton_states,
         Counting::ByKind,
         on_each,
-        Meter::new(request.subject.model.simulation.limits.meter).with_cancel(cancel.clone()),
+        ctx,
     ) {
         Ok(prepared) => prepared,
         Err(refusal) => {
@@ -1889,6 +1955,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             &capacities,
             subject.model.simulation.input.evaluator,
             BOUND_POSITIONS,
+            ctx,
         )
         .map_err(not_simulated)?;
     } else if let ProtocolDefinition::Package(form) = definition {
@@ -1896,9 +1963,10 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             &subject.model.simulation.input,
             *form,
             subject.memory.clone(),
+            ctx,
         )
         .map_err(|refusal| ModelCheckRefusal::Protocol(refusal.into_protocol()))?;
-        check_package_protocol_bounds(&model, &program, &capacities, BOUND_POSITIONS)
+        check_package_protocol_bounds(&model, &program, &capacities, BOUND_POSITIONS, ctx)
             .map_err(not_simulated)?;
     }
     let live_instances = live_instance_bound(request.max_live_instances);
@@ -1912,7 +1980,8 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 subject: &subject.model,
                 system: &model,
                 temporal_clock_selections: request.temporal_clock_selections,
-                cancel,
+                bounds: ctx.bounds(),
+                storage: ctx.builder(),
             },
             SubjectKind::Protocol,
             &request.limits,
@@ -1951,7 +2020,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         if certified {
             *canonical = bounded_translations(&instances);
         }
-        let claim = claim_bindings(&model, &clause.over().1)?;
+        let claim = claim_bindings(&model, &clause.over().1, ctx)?;
         empty = claim.empty();
         *bindings = if certified {
             instances
@@ -1979,9 +2048,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         max_depth: request.max_depth,
         fingerprint: request.fingerprint,
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
-        meter,
         max_candidates,
-        cancel,
         retained,
         max_automaton_states,
         instance_bound,
@@ -2002,10 +2069,10 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             loop_proof_target,
             ProtocolFinalization {
                 finalizer,
-                policy: (&meter, max_candidates, live_instances),
+                policy: (max_candidates, live_instances),
                 accounting,
             },
-            |system, finalizer, mut accounting| {
+            |system, finalizer, mut accounting, ctx| {
                 let bound = system.has_channels().then_some(MemoryBound {
                     member: MemoryBoundMember::MaxMessages,
                     value: request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND),
@@ -2016,10 +2083,16 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                     )
                     .with_max_live_instances(live_instances)
                     .with_step_reads(reads);
-                let outcome =
-                    protocol_run.decide(&system, automaton, bound, accounting.as_deref_mut());
+                let outcome = protocol_run.decide(
+                    &system,
+                    automaton,
+                    bound,
+                    accounting.as_deref_mut(),
+                    ctx,
+                );
                 finalizer.prepared_with_accounting(outcome, system, accounting)
             },
+            ctx,
         ),
         SubjectMemory::Tso(tso) => {
             let bound = MemoryBound {
@@ -2033,10 +2106,10 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 loop_proof_target,
                 ProtocolFinalization {
                     finalizer,
-                    policy: (&meter, max_candidates, live_instances),
+                    policy: (max_candidates, live_instances),
                     accounting,
                 },
-                |system, finalizer, mut accounting| {
+                |system, finalizer, mut accounting, ctx| {
                     let system = system
                         .with_channel_message_bound(
                             request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND),
@@ -2048,9 +2121,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                         automaton,
                         Some(bound),
                         accounting.as_deref_mut(),
+                        ctx,
                     );
                     finalizer.prepared_with_accounting(outcome, system, accounting)
                 },
+                ctx,
             )
         }
         SubjectMemory::Ra(ra) => {
@@ -2066,10 +2141,10 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 loop_proof_target,
                 ProtocolFinalization {
                     finalizer,
-                    policy: (&meter, max_candidates, live_instances),
+                    policy: (max_candidates, live_instances),
                     accounting,
                 },
-                |system, finalizer, mut accounting| {
+                |system, finalizer, mut accounting, ctx| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
@@ -2079,18 +2154,21 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                         automaton,
                         Some(bound),
                         accounting.as_deref_mut(),
+                        ctx,
                     );
                     finalizer.prepared_with_accounting(outcome, system, accounting)
                 },
+                ctx,
             )
         }
     };
     Ok(built)
 }
 
-struct ProtocolFinalization<'f, 'm, 'a, F> {
+struct ProtocolFinalization<'f, 'a, F> {
     finalizer: &'f mut F,
-    policy: (&'m filament_exact::ScalarLimits, u64, u64),
+    /// `max_candidates` and the live-instance bound.
+    policy: (u64, u64),
     accounting: Option<&'a mut Result<ItemAccounting, AccountingError>>,
 }
 
@@ -2100,19 +2178,21 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
     subject: &'a ProtocolSubject<'a>,
     memory: M,
     loop_proof_target: Option<fsl_eval::simulation::protocol::ProtocolLoopProofTarget>,
-    finalization: ProtocolFinalization<'_, '_, '_, F>,
+    finalization: ProtocolFinalization<'_, '_, F>,
     success: impl FnOnce(
         ProtocolSystem<'a, M>,
         &mut F,
         Option<&mut Result<ItemAccounting, AccountingError>>,
+        &mut EvalContext<'_>,
     ) -> F::Output,
+    ctx: &mut EvalContext<'_>,
 ) -> F::Output {
     let ProtocolFinalization {
         finalizer,
         policy,
         accounting,
     } = finalization;
-    let (meter, max_candidates, live_instances) = policy;
+    let (max_candidates, live_instances) = policy;
     let Some(definition) = subject
         .model
         .simulation
@@ -2124,32 +2204,24 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
                 ProtocolRefusal::UnknownProtocol {
                     protocol: subject.protocol.clone(),
                 },
-                meter,
+                ctx,
                 max_candidates,
             ),
             model,
             accounting,
         );
     };
+    // The constructor holds the context while it builds; the run over the
+    // built system takes it back once construction returns.
     if finalizer.retains_diagnostic_preparation() {
-        let finish = |result: Result<ProtocolSystem<'a, M>, ProtocolRefusal>,
-                      recovered: Option<ProtocolPreparation<'a>>| match result
-        {
-            Ok(system) => success(system, finalizer, accounting),
-            Err(refusal) => finalizer.construction_prepared(
-                construction_refusal(refusal, meter, max_candidates),
-                recovered.expect("failed construction retains its same original model owner"),
-                live_instances,
-                accounting,
-            ),
-        };
-        match definition {
+        let (result, recovered) = match definition {
             ProtocolDefinition::Source(_) => ProtocolSystem::new_with_preparation_recovery(
                 model,
                 subject,
                 memory,
                 loop_proof_target,
-                finish,
+                ctx,
+                |result, recovered| (result, recovered),
             ),
             ProtocolDefinition::Package(_) => {
                 ProtocolSystem::new_package_with_preparation_recovery(
@@ -2157,34 +2229,45 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
                     subject,
                     memory,
                     loop_proof_target,
-                    finish,
+                    ctx,
+                    |result, recovered| (result, recovered),
                 )
             }
-        }
-    } else {
-        let finish = |result: Result<ProtocolSystem<'a, M>, ProtocolRefusal>,
-                      recovered: Option<ModelSystem<'a>>| match result {
-            Ok(system) => success(system, finalizer, accounting),
-            Err(refusal) => finalizer.model_prepared(
-                construction_refusal(refusal, meter, max_candidates),
-                recovered.expect("failed construction retains its original admitted model"),
+        };
+        match result {
+            Ok(system) => success(system, finalizer, accounting, ctx),
+            Err(refusal) => finalizer.construction_prepared(
+                construction_refusal(refusal, ctx, max_candidates),
+                recovered.expect("failed construction retains its same original model owner"),
+                live_instances,
                 accounting,
             ),
-        };
-        match definition {
+        }
+    } else {
+        let (result, recovered) = match definition {
             ProtocolDefinition::Source(_) => ProtocolSystem::new_with_model_recovery(
                 model,
                 subject,
                 memory,
                 loop_proof_target,
-                finish,
+                ctx,
+                |result, recovered| (result, recovered),
             ),
             ProtocolDefinition::Package(_) => ProtocolSystem::new_package_with_model_recovery(
                 model,
                 subject,
                 memory,
                 loop_proof_target,
-                finish,
+                ctx,
+                |result, recovered| (result, recovered),
+            ),
+        };
+        match result {
+            Ok(system) => success(system, finalizer, accounting, ctx),
+            Err(refusal) => finalizer.model_prepared(
+                construction_refusal(refusal, ctx, max_candidates),
+                recovered.expect("failed construction retains its original admitted model"),
+                accounting,
             ),
         }
     }
@@ -2210,15 +2293,14 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
     constraint: Option<&str>,
     partial_order: bool,
     reads: &StepReads,
-    control: SearchControl<'_>,
+    retained: &Budget,
     finalizer: &mut F,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<F::Output, ModelCheckRefusal> {
-    let SearchControl { cancel, retained } = control;
     let subject = &request.subject;
-    let meter = subject.model.simulation.limits.meter;
     let max_candidates = subject.model.simulation.limits.expansion.max_candidates;
-    let model = ModelSystem::new(subject.model.simulation.clone())
+    let model = ModelSystem::new(subject.model.simulation.clone(), ctx)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let definition = subject
         .model
@@ -2252,6 +2334,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
             &capacities,
             subject.model.simulation.input.evaluator,
             BOUND_POSITIONS,
+            ctx,
         )
         .map_err(not_simulated)?;
     } else if let ProtocolDefinition::Package(form) = definition {
@@ -2259,9 +2342,10 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
             &subject.model.simulation.input,
             *form,
             subject.memory.clone(),
+            ctx,
         )
         .map_err(|refusal| ModelCheckRefusal::Protocol(refusal.into_protocol()))?;
-        check_package_protocol_bounds(&model, &program, &capacities, BOUND_POSITIONS)
+        check_package_protocol_bounds(&model, &program, &capacities, BOUND_POSITIONS, ctx)
             .map_err(not_simulated)?;
     }
     let memory = SubjectMemory::of(
@@ -2287,10 +2371,10 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 None,
                 ProtocolFinalization {
                     finalizer,
-                    policy: (&meter, max_candidates, live_instances),
+                    policy: (max_candidates, live_instances),
                     accounting: accounting.as_deref_mut(),
                 },
-                |system, finalizer, mut accounting| {
+                |system, finalizer, mut accounting, ctx| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
@@ -2313,19 +2397,19 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                             constraint,
                             retained,
                         },
-                        cancel,
                         accounting.as_deref_mut(),
+                        ctx,
                     );
                     let outcome = match outcome {
-                        Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
-                            refusal,
-                            &subject.model.simulation.limits.meter,
-                            subject.model.simulation.limits.expansion.max_candidates,
-                        ),
+                        Err(ModelCheckRefusal::Protocol(refusal)) => {
+                            construction_refusal(refusal, ctx, max_candidates)
+                        }
                         outcome => outcome,
                     };
+                    let outcome = settle_stop(outcome, ctx);
                     finalizer.prepared_with_accounting(outcome, system, accounting)
                 },
+                ctx,
             )
         }
         SubjectMemory::Tso(tso) => {
@@ -2340,10 +2424,10 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 None,
                 ProtocolFinalization {
                     finalizer,
-                    policy: (&meter, max_candidates, live_instances),
+                    policy: (max_candidates, live_instances),
                     accounting: accounting.as_deref_mut(),
                 },
-                |system, finalizer, mut accounting| {
+                |system, finalizer, mut accounting, ctx| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
@@ -2366,19 +2450,19 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                             constraint,
                             retained,
                         },
-                        cancel,
                         accounting.as_deref_mut(),
+                        ctx,
                     );
                     let outcome = match outcome {
-                        Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
-                            refusal,
-                            &subject.model.simulation.limits.meter,
-                            subject.model.simulation.limits.expansion.max_candidates,
-                        ),
+                        Err(ModelCheckRefusal::Protocol(refusal)) => {
+                            construction_refusal(refusal, ctx, max_candidates)
+                        }
                         outcome => outcome,
                     };
+                    let outcome = settle_stop(outcome, ctx);
                     finalizer.prepared_with_accounting(outcome, system, accounting)
                 },
+                ctx,
             )
         }
         SubjectMemory::Sc => finish_protocol_system(
@@ -2388,10 +2472,10 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
             None,
             ProtocolFinalization {
                 finalizer,
-                policy: (&meter, max_candidates, live_instances),
+                policy: (max_candidates, live_instances),
                 accounting,
             },
-            |system, finalizer, mut accounting| {
+            |system, finalizer, mut accounting, ctx| {
                 let system = system
                     .with_channel_message_bound(channel_bound)
                     .with_max_live_instances(live_instances)
@@ -2414,19 +2498,19 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         constraint,
                         retained,
                     },
-                    cancel,
                     accounting.as_deref_mut(),
+                    ctx,
                 );
                 let outcome = match outcome {
-                    Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
-                        refusal,
-                        &subject.model.simulation.limits.meter,
-                        subject.model.simulation.limits.expansion.max_candidates,
-                    ),
+                    Err(ModelCheckRefusal::Protocol(refusal)) => {
+                        construction_refusal(refusal, ctx, max_candidates)
+                    }
                     outcome => outcome,
                 };
+                let outcome = settle_stop(outcome, ctx);
                 finalizer.prepared_with_accounting(outcome, system, accounting)
             },
+            ctx,
         ),
     };
     Ok(decided)
@@ -2440,7 +2524,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
 /// ([`expansion_stopped`]); every other refusal refuses.
 fn construction_refusal(
     refusal: ProtocolRefusal,
-    meter: &filament_exact::ScalarLimits,
+    ctx: &EvalContext<'_>,
     max_candidates: u64,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     match refusal {
@@ -2448,13 +2532,13 @@ fn construction_refusal(
             cause: MemoryCause::WeakAccessShape(shape),
             stats: RunStats::default(),
         }),
-        ProtocolRefusal::InitialStop(stop) => expansion_stopped(stop, meter, max_candidates)?
+        ProtocolRefusal::InitialStop(stop) => expansion_stopped(stop.clone(), ctx, max_candidates)?
             .map(|(cause, limit)| ModelCheckOutcome::Stopped {
                 cause,
                 limit,
                 stats: RunStats::default(),
             })
-            .ok_or(ModelCheckRefusal::Protocol(refusal)),
+            .ok_or(ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop))),
         refusal => Err(ModelCheckRefusal::Protocol(refusal)),
     }
 }
@@ -2474,9 +2558,7 @@ struct ProtocolRun<'r> {
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
-    meter: filament_exact::ScalarLimits,
     max_candidates: u64,
-    cancel: &'r Cancel,
     retained: &'r Budget,
     max_automaton_states: u64,
     /// The instance bound of an `activation on each` protocol.
@@ -2516,6 +2598,7 @@ impl ProtocolRun<'_> {
         automaton: Box<dyn SafetyAutomaton>,
         bound: Option<MemoryBound>,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>
     where
         M: MemoryModel + Sync,
@@ -2541,7 +2624,7 @@ impl ProtocolRun<'_> {
         };
         let ample = self
             .partial_order
-            .then(|| protocol_ample_of(system, self.item, self.constraint))
+            .then(|| protocol_ample_of(system, self.item, self.constraint, ctx))
             .transpose()?;
         let mut run = Run {
             accounting,
@@ -2561,11 +2644,9 @@ impl ProtocolRun<'_> {
             state_keys: None,
             product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
-            meter: self.meter,
             max_candidates: self.max_candidates,
             #[cfg(feature = "engine-probe")]
             probe: None,
-            cancel: self.cancel,
             retained: self.retained,
             nodes: Vec::new(),
             reconstructions: Vec::new(),
@@ -2625,40 +2706,106 @@ impl ProtocolRun<'_> {
                 stats: run.stats(),
             });
         }
-        match run.decide(self.instances) {
+        let outcome = match run.decide(self.instances, ctx) {
             Err(ModelCheckRefusal::Protocol(refusal)) => {
-                construction_refusal(refusal, &self.meter, self.max_candidates)
+                construction_refusal(refusal, ctx, self.max_candidates)
             }
             outcome => outcome,
-        }
+        };
+        settle_stop(outcome, ctx)
     }
 }
 
 /// FR-126: the `Stopped` cause and limit an expansion stop ends a run
 /// with, naming the limit it reached and that limit's configured value (the
-/// counter's bound in `meter`, or `max_candidates`); `None` for a stop that
+/// counter's bound in `value_limits`, or `max_candidates`); `None` for a stop that
 /// broke an invariant.
 pub(super) fn expansion_stopped(
     stop: ExpansionStop,
-    meter: &filament_exact::ScalarLimits,
+    ctx: &EvalContext<'_>,
     max_candidates: u64,
 ) -> Result<Option<(IncompleteCause, Option<ReachedLimit>)>, ModelCheckRefusal> {
     if let Some(requested) = stop.allocation_requested {
         return Err(EncodingRefusal::Allocation { requested }.into());
     }
-    let limit = match stop.limit {
-        Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
-            limit: ModelCheckLimit::EvaluationMeter { counter },
-            value: meter_bound(meter, counter),
+    if let Some(kernel) = stop.kernel_stop() {
+        // A value, storage or live-frame bound, or an interruption, is the
+        // route's own stop record; a semantic or physical kernel stop is
+        // carried unchanged in the refusal.
+        return match exec::record(ctx, kernel.clone()) {
+            Ok(record) => Ok(Some(exec::incomplete(record))),
+            Err(_) => Err(ModelCheckRefusal::StateUnobservable(stop)),
+        };
+    }
+    match stop.limit {
+        Some(ExpansionLimit::MaxCandidates) => Ok(Some((
+            IncompleteCause::ResourceExhausted,
+            Some(ReachedLimit {
+                limit: ModelCheckLimit::MaxCandidates,
+                value: max_candidates,
+            }),
+        ))),
+        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
+            Ok(Some((IncompleteCause::ResourceExhausted, None)))
+        }
+        None if stop.is_internal_failure() => Ok(None),
+        None => Ok(Some((IncompleteCause::ResourceExhausted, None))),
+    }
+}
+
+/// A refusal that carries a kernel stop unchanged, for a helper whose error
+/// is a [`ModelCheckRefusal`]; [`settle_stop`] turns it into the run's
+/// stopped outcome at the entry.
+pub(super) fn stopped_refusal(stop: filament_exact::Stop) -> ModelCheckRefusal {
+    ModelCheckRefusal::StateUnobservable(ExpansionStop::from_stop(stop))
+}
+
+/// The kernel stop a refusal carries, if it carries one.
+fn carried_stop(refusal: &ModelCheckRefusal) -> Option<&filament_exact::Stop> {
+    match refusal {
+        ModelCheckRefusal::StateUnobservable(stop)
+        | ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => stop.kernel_stop(),
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Stopped(stop))
+        | ModelCheckRefusal::Footprint(FootprintError::Stopped(stop))
+        | ModelCheckRefusal::Item(
+            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
+        ) => Some(stop),
+        ModelCheckRefusal::Admission(failure) => match failure.as_ref() {
+            AdmissionFailure::Stopped(stop) => Some(stop),
+            _ => None,
         },
-        Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: max_candidates,
-        },
-        None if stop.is_internal_failure() => return Ok(None),
-        None => return Ok(Some((IncompleteCause::ResourceExhausted, None))),
+        _ => None,
+    }
+}
+
+/// A stop is never a refusal: a refusal that carries a bound or an
+/// interruption of the route settles as the run's stopped outcome; every
+/// other refusal stays one.
+///
+/// # Errors
+///
+/// The refusal, when it carries no such stop.
+pub(super) fn settle_stop<T: SubjectTransition>(
+    result: Result<ModelCheckOutcome<T>, ModelCheckRefusal>,
+    ctx: &EvalContext<'_>,
+) -> Result<ModelCheckOutcome<T>, ModelCheckRefusal> {
+    let Err(refusal) = result else {
+        return result;
     };
-    Ok(Some((IncompleteCause::ResourceExhausted, Some(limit))))
+    let Some(stop) = carried_stop(&refusal).cloned() else {
+        return Err(refusal);
+    };
+    match exec::record(ctx, stop) {
+        Ok(record) => {
+            let (cause, limit) = exec::incomplete(record);
+            Ok(ModelCheckOutcome::Stopped {
+                cause,
+                limit,
+                stats: RunStats::default(),
+            })
+        }
+        Err(_) => Err(refusal),
+    }
 }
 
 /// Apply the shared preservation and capability policy before constructing
@@ -2751,40 +2898,39 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 #[implements("FR-621-AC-37")]
 fn check_reduced<'a>(
     request: &ModelCheckRequest<'a>,
-    cancel: &Cancel,
     cap: Option<usize>,
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
-    let meter = request.subject.simulation.limits.meter;
-    let prepare_item = || {
+    let prepare_item = |ctx: &EvalContext<'_>| {
         prepare(
             request.item,
             max_automaton_states,
             Counting::Every,
             false,
-            Meter::new(meter).with_cancel(cancel.clone()),
+            ctx,
         )
     };
     // The form is refused before admission reads any snapshot.
-    if let Err(refusal) = prepare_item() {
+    if let Err(refusal) = prepare_item(ctx) {
         return prepare_stop(refusal).map(ModelCheckRun::without_system);
     }
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
-    let system =
-        read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system = read_system(request, ctx)?;
     let outcome = (|| {
-        check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
+        check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
         let group = match precheck(
             reductions,
             &request.item,
             &system,
             request.limits.limits.max_states,
+            ctx,
         )? {
             Admitted::Group(group) => group,
             Admitted::Settled(outcome) => return Ok(outcome),
@@ -2798,7 +2944,7 @@ fn check_reduced<'a>(
         let symmetric = !reductions.symmetry.is_empty();
         let plans = match request.item {
             ModelCheckItem::Clause { clause, .. } => {
-                let claim = claim_bindings(&system, &clause.over().1)?;
+                let claim = claim_bindings(&system, &clause.over().1, ctx)?;
                 if let Some(empty) = claim.empty() {
                     return Ok(ModelCheckOutcome::Undecided {
                         cause: empty_cause(empty),
@@ -2850,7 +2996,7 @@ fn check_reduced<'a>(
         let mut horizon = false;
         let mut applied = Vec::new();
         for plan in plans {
-            let (mut item, automaton, _) = match prepare_item() {
+            let (mut item, automaton, _) = match prepare_item(ctx) {
                 Ok(prepared) => prepared,
                 Err(refusal) => return prepare_stop(refusal),
             };
@@ -2858,7 +3004,7 @@ fn check_reduced<'a>(
                 *bindings = plan.bindings;
             }
             let ample = if reductions.partial_order {
-                Some(ample_of(&system, &item, reductions.constraint.as_deref())?)
+                Some(ample_of(&system, &item, reductions.constraint.as_deref(), ctx)?)
             } else {
                 None
             };
@@ -2879,11 +3025,9 @@ fn check_reduced<'a>(
                 state_keys: None,
                 product_identity: product::Identity::default(),
                 fingerprint_key_inputs: 0,
-                meter,
                 max_candidates,
                 #[cfg(feature = "engine-probe")]
                 probe: None,
-                cancel,
                 retained,
                 nodes: Vec::new(),
                 reconstructions: Vec::new(),
@@ -2916,7 +3060,7 @@ fn check_reduced<'a>(
                 instance_limited: BTreeSet::new(),
             };
             run.capture_search_entry();
-            let explored = run.explore();
+            let explored = run.explore(ctx);
             total = sum(total, run.stats());
             let halt = match explored {
                 Err(halt) => halt,
@@ -2951,7 +3095,7 @@ fn check_reduced<'a>(
                         return Err(fault("a-found-refutation-is-held"));
                     };
                     let Violation { kind, at, binding } = *violation;
-                    match run.model_counterexample(kind, at, binding) {
+                    match run.model_counterexample(kind, at, binding, ctx) {
                         Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
                             counterexample: Box::new(counterexample),
                             stats: total,
@@ -2996,7 +3140,7 @@ fn check_reduced<'a>(
                     let Violation { kind, at, binding } = *violation;
                     // FR-161 "Length and limits": a stop while concretising
                     // settles V-7.
-                    match run.model_counterexample(kind, at, binding) {
+                    match run.model_counterexample(kind, at, binding, ctx) {
                         Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
                             counterexample: Box::new(counterexample),
                             stats: total,
@@ -3075,13 +3219,12 @@ fn check_reduced<'a>(
 /// The ample-set choice and the enforcing expansion of a partial-order run
 /// (FR-156, FR-155 "Read enforcement"), read by [`Run`] through [`Chooser`].
 trait Chooser<State, Transition> {
-    /// Expand a BFS batch without sharing coordinator state. Implementors
-    /// may parallelize their pure system expansion and return results in the
-    /// supplied state order.
+    /// Expand a BFS batch under the route context, without sharing
+    /// coordinator state, returning results in the supplied state order.
     fn expand_batch(
         &self,
-        states: Vec<State>,
-        workers: usize,
+        states: &[State],
+        ctx: &mut EvalContext<'_>,
     ) -> Vec<Result<Expansion<Transition, State, ModelFinding>, ExpansionStop>>;
 
     /// The ample set among `enabled` at `state`, where `fresh` says whether
@@ -3092,6 +3235,7 @@ trait Chooser<State, Transition> {
         state: &State,
         enabled: &[Transition],
         fresh: &dyn Fn(&Transition) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Transition>, ExpansionStop>;
 }
 
@@ -3250,12 +3394,13 @@ struct ModelAmple<'r, 'a> {
 impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
     fn expand_batch(
         &self,
-        states: Vec<ModelSimState>,
-        workers: usize,
+        states: &[ModelSimState],
+        ctx: &mut EvalContext<'_>,
     ) -> Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>> {
-        parallel_map(states, workers, |state| {
-            self.system.successors_enforced(state)
-        })
+        states
+            .iter()
+            .map(|state| self.system.successors_enforced(state, ctx))
+            .collect()
     }
 
     fn choose(
@@ -3263,11 +3408,12 @@ impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
         state: &ModelSimState,
         enabled: &[ModelTransition],
         fresh: &dyn Fn(&ModelTransition) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
         let mut enabled = enabled.to_vec();
         enabled.sort();
         enabled.dedup();
-        self.por.ample(state, &enabled, fresh)
+        self.por.ample(state, &enabled, fresh, ctx)
     }
 }
 
@@ -3293,11 +3439,14 @@ where
 {
     fn expand_batch(
         &self,
-        states: Vec<ProtocolState<M>>,
-        workers: usize,
+        states: &[ProtocolState<M>],
+        ctx: &mut EvalContext<'_>,
     ) -> Vec<Result<Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>, ExpansionStop>>
     {
-        parallel_map(states, workers, |state| self.system.successors(state))
+        states
+            .iter()
+            .map(|state| self.system.successors(state, ctx))
+            .collect()
     }
 
     #[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8")]
@@ -3306,6 +3455,7 @@ where
         state: &ProtocolState<M>,
         enabled: &[ProtocolTransition],
         fresh: &dyn Fn(&ProtocolTransition) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ProtocolTransition>, ExpansionStop> {
         let mut enabled = enabled.to_vec();
         enabled.sort();
@@ -3313,12 +3463,12 @@ where
         if enabled.len() <= 1 || self.has_fairness {
             return Ok(enabled);
         }
-        let all = self.system.transition_identities(state)?;
+        let all = self.system.transition_identities(state, ctx)?;
         let footprints = all
             .iter()
             .map(|transition| {
                 self.system
-                    .por_footprint(transition)
+                    .por_footprint(transition, ctx)
                     .map_err(|original| match original {
                         ProtocolFootprintError::Expansion(stop) => stop,
                         ProtocolFootprintError::Model(_)
@@ -3331,6 +3481,7 @@ where
                                 "established-invariant-broken",
                             ),
                             limit: None,
+                            kernel: None,
                         },
                     })
             })
@@ -3341,7 +3492,9 @@ where
                 &self.atom_reads,
                 binding,
                 state.model(),
-            ));
+                ctx,
+            )
+            .map_err(ExpansionStop::from_stop)?);
         }
         // ModelLetters' checked holds footprints are model locations. Protocol
         // anchor reads are carried separately so a mixed claim cannot hide an
@@ -3450,6 +3603,7 @@ fn protocol_ample_of<'r, 'a, M>(
     system: &'r ProtocolSystem<'a, M>,
     item: &Item<'_>,
     constraint: Option<&str>,
+    ctx: &EvalContext<'_>,
 ) -> Result<ProtocolAmple<'r, 'a, M>, ModelCheckRefusal>
 where
     M: MemoryModel + Sync,
@@ -3471,14 +3625,14 @@ where
             for node in atoms {
                 reads.extend(
                     letters
-                        .reads(EvaluatorFormulaNodeId::from_arena_index(node.index()))
+                        .reads(EvaluatorFormulaNodeId::from_arena_index(node.index()), ctx)
                         .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
                 );
             }
             if when.is_some() || *captured != CaptureSite::Never {
                 reads.extend(
                     letters
-                        .activation_reads()
+                        .activation_reads(ctx)
                         .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
                 );
             }
@@ -3494,7 +3648,7 @@ where
         _ => (BTreeSet::new(), Vec::new(), false, None),
     };
     let constraint_reads = constraint
-        .map(|name| system.model().constraint_reads(name))
+        .map(|name| system.model().constraint_reads(name, ctx))
         .transpose()
         .map_err(ModelCheckRefusal::Footprint)?
         .unwrap_or_default();
@@ -3541,6 +3695,7 @@ fn ample_of<'r, 'a>(
     system: &'r ModelSystem<'a>,
     item: &'r Item<'r>,
     constraint: Option<&str>,
+    ctx: &EvalContext<'_>,
 ) -> Result<ModelAmple<'r, 'a>, ModelCheckRefusal> {
     let por = match item {
         Item::Clause {
@@ -3561,19 +3716,22 @@ fn ample_of<'r, 'a>(
             bindings,
             fairness,
             constraint,
+            ctx,
         ),
         Item::Deadlock | Item::Race | Item::LoopInvariant { .. } | Item::LoopTermination { .. } => {
-            Por::new(system, None, &[], &[], constraint)
+            Por::new(system, None, &[], &[], constraint, ctx)
         }
         // FR-951: the invariant's letter reads what its body reads, so
         // every step that writes a location it reads is visible.
-        Item::Invariant { name } => Por::new(system, None, &[], &[], constraint).and_then(|por| {
-            Ok(por.with_visible_reads(
-                system
-                    .constraint_reads(name)
-                    .map_err(ModelCheckRefusal::Footprint)?,
-            ))
-        }),
+        Item::Invariant { name } => {
+            Por::new(system, None, &[], &[], constraint, ctx).and_then(|por| {
+                Ok(por.with_visible_reads(
+                    system
+                        .constraint_reads(name, ctx)
+                        .map_err(ModelCheckRefusal::Footprint)?,
+                ))
+            })
+        }
     }?;
     Ok(ModelAmple { system, por })
 }
@@ -3616,6 +3774,7 @@ pub(super) fn precheck(
     item: &ModelCheckItem<'_>,
     system: &ModelSystem<'_>,
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Admitted, ModelCheckRefusal> {
     let form = TableForm::of(item).ok_or_else(|| fault("a-decided-item-has-a-table-row"))?;
     if let Some(reduction) = reduce::not_preserving(reductions, form) {
@@ -3625,7 +3784,7 @@ pub(super) fn precheck(
         })));
     }
     let group = reduce::admit(system, &reductions.symmetry).map_err(ModelCheckRefusal::Symmetry)?;
-    let closed = match reduce::closure_under_limit(system, &group, max_states) {
+    let closed = match reduce::closure_under_limit(system, &group, max_states, ctx) {
         Ok(closed) => closed,
         Err(reduce::ClosureRefusal::OverBudget) => {
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
@@ -3638,7 +3797,7 @@ pub(super) fn precheck(
             }));
         }
         Err(reduce::ClosureRefusal::Stopped(stop)) => {
-            let (cause, limit) = expansion_stopped(stop, &system.meter(), system.max_candidates())?
+            let (cause, limit) = expansion_stopped(stop, ctx, system.max_candidates())?
                 .ok_or_else(|| fault("model-expansion-invariant"))?;
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
                 cause,
@@ -3680,8 +3839,11 @@ pub(super) fn precheck(
 pub(super) fn claim_bindings(
     system: &ModelSystem<'_>,
     over: &filament_exact::ValueType,
+    ctx: &EvalContext<'_>,
 ) -> Result<ClaimBindings, ModelCheckRefusal> {
-    system.claim_bindings(over).map_err(not_simulated)
+    system
+        .claim_bindings(over, ctx.bounds(), ctx.builder())
+        .map_err(not_simulated)
 }
 
 /// The undecided cause of a claim with no instance (FR-125-AC-13).
@@ -3703,7 +3865,12 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
         NotSimulated::UnboundCapacity(names) => ModelCheckRefusal::UnboundCapacity(names),
         NotSimulated::Extent(failure) => ModelCheckRefusal::Extent(Box::new(failure)),
         NotSimulated::KeyEncoding(error) => ModelCheckRefusal::Encoding(error),
-        _ => fault("bounds-precheck-returns-only-requires-bound-or-extent"),
+        NotSimulated::Stopped(stop) => stopped_refusal(stop),
+        NotSimulated::GeneratorMismatch { .. }
+        | NotSimulated::EmptyInitial
+        | NotSimulated::ProtocolInitial(_) => {
+            fault("bounds-precheck-returns-only-requires-bound-or-extent")
+        }
     }
 }
 
@@ -3722,20 +3889,6 @@ fn prepare_stop<T: SubjectTransition>(
                 stats: RunStats::default(),
             })
         }
-        ModelCheckRefusal::Translation(AutomatonError::Work { limit_kind, limit })
-        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
-            limit_kind,
-            limit,
-        })) => Ok(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: limit_kind,
-                },
-                value: limit,
-            }),
-            stats: RunStats::default(),
-        }),
         other => Err(other),
     }
 }
@@ -3743,13 +3896,14 @@ fn prepare_stop<T: SubjectTransition>(
 /// Read the item: a TP-1, TP-2 or TP-3 clause's translation, or the
 /// deadlock-freedom item's monitor of `always holds(not deadlocked)`.
 #[implements("FR-337-AC-12", "FR-338-AC-27")]
-fn prepare(
-    item: ModelCheckItem<'_>,
+fn prepare<'a>(
+    item: ModelCheckItem<'a>,
     max_automaton_states: u64,
     counting: Counting,
     on_each: bool,
-    meter: Meter,
-) -> Result<Prepared<'_>, ModelCheckRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<Prepared<'a>, ModelCheckRefusal> {
+    let cancel = ctx.bounds().cancel();
     let ModelCheckItem::Clause { clause, letters } = item else {
         // The derived items read one atom, true at every position, so they
         // share an automaton.
@@ -3786,8 +3940,8 @@ fn prepare(
         }
     };
     let evaluator_clause = clause;
-    // Translate once, retaining one work ledger. Rebuilding after `prepare`
-    // would give the lane automaton a fresh WorkUnits allowance.
+    // Translate once. Rebuilding after `prepare` would translate the lane
+    // automaton a second time.
     let lanes = !letters.captured_reads().is_empty() || on_each && letters.step_reads().reads_any();
     let automaton =
         if lanes && matches!(clause.activation(), Activation::Each { guarded: false }) {
@@ -3795,13 +3949,15 @@ fn prepare(
                 evaluator_clause,
                 counting == Counting::ByKind,
                 max_automaton_states,
-                meter,
+                cancel.clone(),
             )
         } else {
             match counting {
-                Counting::Every => translate(evaluator_clause, max_automaton_states, meter),
+                Counting::Every => {
+                    translate(evaluator_clause, max_automaton_states, cancel.clone())
+                }
                 Counting::ByKind => {
-                    translate_counted(evaluator_clause, max_automaton_states, meter)
+                    translate_counted(evaluator_clause, max_automaton_states, cancel.clone())
                 }
             }
         }
@@ -3915,10 +4071,15 @@ trait Reducer<State> {
         state: &State,
         group: &SymmetryGroup,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<(State, Permutation), ModelKeyExpansionError>;
 
-    fn constraint_value(&self, state: &State, name: &str)
-        -> Result<ConstraintValue, ExpansionStop>;
+    fn constraint_value(
+        &self,
+        state: &State,
+        name: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ConstraintValue, ExpansionStop>;
 }
 
 impl Reducer<ModelSimState> for ModelSystem<'_> {
@@ -3927,16 +4088,25 @@ impl Reducer<ModelSimState> for ModelSystem<'_> {
         state: &ModelSimState,
         group: &SymmetryGroup,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<(ModelSimState, Permutation), ModelKeyExpansionError> {
-        ModelSystem::canonicalise_with_identity(self, state, group, identity)
+        ModelSystem::canonicalise_with_identity(
+            self,
+            state,
+            group,
+            identity,
+            ctx.bounds(),
+            ctx.builder(),
+        )
     }
 
     fn constraint_value(
         &self,
         state: &ModelSimState,
         name: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionStop> {
-        ModelSystem::constraint_value(self, state, name)
+        ModelSystem::constraint_value(self, state, name, ctx)
     }
 }
 
@@ -3948,6 +4118,7 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         _group: &SymmetryGroup,
         _identity: IdentityLimits,
+        _ctx: &EvalContext<'_>,
     ) -> Result<(ProtocolState<M>, Permutation), ModelKeyExpansionError> {
         Ok((state.clone(), Permutation::identity()))
     }
@@ -3956,8 +4127,9 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         name: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionStop> {
-        self.model().constraint_value(state.model(), name)
+        self.model().constraint_value(state.model(), name, ctx)
     }
 }
 
@@ -3983,11 +4155,9 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     state_keys: Option<StateKeyStore>,
     product_identity: product::Identity,
     fingerprint_key_inputs: u64,
-    meter: filament_exact::ScalarLimits,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
     probe: Option<&'r super::probe::ModelCheckProbe>,
-    cancel: &'r Cancel,
     /// The item's allowance for the states this run stores.
     retained: &'r Budget,
     nodes: Vec<Node<S::State, S::TransitionId>>,
@@ -4092,41 +4262,41 @@ where
         WORKER_TEST_FRONTIER.with(|slot| *slot.borrow_mut() = frontier);
     }
 
-    /// Expand a bounded BFS batch on scoped workers. The coordinator consumes
-    /// these indexed outcomes in queue order, so expansion completion order
+    /// Expand a bounded BFS batch under the route context. The coordinator
+    /// consumes these indexed outcomes in queue order, so expansion order
     /// cannot change a finding, refusal, or budget boundary.
     fn expand_batch(
         &self,
         positions: &[usize],
-    ) -> Step<Vec<IndexedExpansion<S::TransitionId, S::State>>>
-    where
-        ModelFinding: Send,
-    {
+        ctx: &mut EvalContext<'_>,
+    ) -> Step<Vec<IndexedExpansion<S::TransitionId, S::State>>> {
         let system = self.system;
         let identity = self.limits.identity;
         let chooser = self.chooser;
         let mut states = Vec::with_capacity(positions.len());
         for &position in positions {
-            states.push((position, self.state_at(position)?));
+            states.push((position, self.state_at(position, ctx)?));
         }
-        let outcomes = match chooser {
-            Some(chooser) => chooser
-                .expand_batch(
-                    states.iter().map(|(_, state)| state.clone()).collect(),
-                    self.workers,
-                )
-                .into_iter()
-                .map(|result| {
-                    result
-                        .map(|expansion| (expansion, Cut::default()))
-                        .map_err(Into::into)
-                })
+        let outcomes: Vec<_> = match chooser {
+            Some(chooser) => {
+                let batch = states
+                    .iter()
+                    .map(|(_, state)| state.clone())
+                    .collect::<Vec<_>>();
+                chooser
+                    .expand_batch(&batch, ctx)
+                    .into_iter()
+                    .map(|result| {
+                        result
+                            .map(|expansion| (expansion, Cut::default()))
+                            .map_err(Into::into)
+                    })
+                    .collect()
+            }
+            None => states
+                .iter()
+                .map(|(_, state)| system.successors_bounded_with_identity(state, identity, ctx))
                 .collect(),
-            None => parallel_map(
-                states.iter().map(|(_, state)| state.clone()).collect(),
-                self.workers,
-                |state| system.successors_bounded_with_identity(state, identity),
-            ),
         };
         Ok(states
             .into_iter()
@@ -4158,14 +4328,14 @@ where
     /// the BFS frontier.
     #[implements("FR-126-AC-27", "FR-126-AC-33")]
     #[implements("FR-259-AC-7")]
-    fn state_at(&self, index: usize) -> Step<S::State> {
+    fn state_at(&self, index: usize, ctx: &mut EvalContext<'_>) -> Step<S::State> {
         let Some(node) = self.nodes.get(index) else {
             return Err(fault("a-parent-path-names-a-node").into());
         };
         if let Some(Some(reconstruction)) = self.reconstructions.get(index) {
             return self
                 .system
-                .restore_with_identity(reconstruction, self.limits.identity)
+                .restore_with_identity(reconstruction, self.limits.identity, ctx)
                 .map_err(|error| -> Halt { error.model_refusal(self.limits.identity).into() });
         }
         if let Some(state) = &node.state {
@@ -4189,7 +4359,7 @@ where
         }
         let mut state = if let Some(Some(reconstruction)) = self.reconstructions.get(root) {
             self.system
-                .restore_with_identity(reconstruction, self.limits.identity)
+                .restore_with_identity(reconstruction, self.limits.identity, ctx)
                 .map_err(|error| -> Halt { error.model_refusal(self.limits.identity).into() })?
         } else if let Some(state) = self.nodes[root].state.as_ref() {
             state.as_ref().clone()
@@ -4207,13 +4377,19 @@ where
                     &observed,
                     |state: &S::State| state,
                 );
-                std::iter::from_fn(|| next(&[])).nth(index)
+                let initial = std::iter::from_fn(|| next(&[], ctx)).nth(index);
+                initial
             } else {
-                self.system
-                    .initial_for_check_with_identity(max_states, &self.group, self.limits.identity)
-                    .nth(index)
-            }
-            .ok_or_else(|| fault("a-root-index-names-an-initial-state"))?
+                let mut stream = self.system.initial_for_check_with_identity(
+                    max_states,
+                    &self.group,
+                    self.limits.identity,
+                );
+                let initial = std::iter::from_fn(|| stream.next_with(ctx)).nth(index);
+                initial
+            };
+            let initial = initial
+                .ok_or_else(|| fault("a-root-index-names-an-initial-state"))?
             .map_err(|error| -> Halt {
                 match error {
                     InitialStateRefusal::OverBudget(limit) => {
@@ -4225,16 +4401,16 @@ where
                     InitialStateRefusal::Encoding(refusal) => {
                         ModelCheckRefusal::Encoding(refusal).into()
                     }
-                    InitialStateRefusal::Expansion(stop) => self.expansion_stop(stop),
+                    InitialStateRefusal::Expansion(stop) => self.expansion_stop(stop, ctx),
                 }
             })?;
-            self.canonical(initial)?.0
+            self.canonical(initial, ctx)?.0
         };
         while root != index {
             let child = if let Some(child) = path.pop() {
                 child
             } else {
-                self.poll()?;
+                self.poll(ctx)?;
                 let mut child = index;
                 while let Some((parent, _)) = &self.nodes[child].parent {
                     if *parent == root {
@@ -4254,7 +4430,7 @@ where
                 ParentStep::Stutter => continue,
                 ParentStep::Reconstruct { .. } => None,
             };
-            state = self.restore_edge(&state, child, transition)?.1;
+            state = self.restore_edge(&state, child, transition, ctx)?.1;
         }
         Ok(state)
     }
@@ -4376,11 +4552,7 @@ where
                         &lane.values,
                         lane.bound.is_some_and(|bound| bound.removed),
                     )
-                    .map_err(|stop| {
-                        atom_refusal(stop).unwrap_or_else(|_| {
-                            fault("capture-values-encode-within-their-admitted-limits")
-                        })
-                    })?;
+                    .map_err(carried_atom_refusal)?;
                 if values.len() != translation.capture_nodes().len() {
                     return Err(fault("read-capture-values-match-their-parameter-nodes"));
                 }
@@ -4628,9 +4800,10 @@ where
         Ok(ClosureCertificate { states })
     }
 
-    fn poll(&self) -> Result<(), Finish> {
-        if self.cancel.poll() {
-            if let Some(source) = self.cancel.cause() {
+    fn poll(&self, ctx: &EvalContext<'_>) -> Result<(), Finish> {
+        let cancel = ctx.bounds().cancel();
+        if cancel.poll() {
+            if let Some(source) = cancel.cause() {
                 return Err(Finish::Stopped(
                     Box::new(IncompleteCause::Cancelled { source }),
                     None,
@@ -4645,6 +4818,22 @@ where
             Box::new(IncompleteCause::ResourceExhausted),
             Some(ReachedLimit { limit, value }),
         )
+    }
+
+    /// The finish a stop record settles: an interruption, a named bound, or
+    /// the route's own record of any other bound.
+    fn stopped_by(record: Box<StopRecord>) -> Finish {
+        let (cause, limit) = exec::incomplete(record);
+        Finish::Stopped(Box::new(cause), limit)
+    }
+
+    /// The halt a kernel stop settles: the route's stop record for a bound or
+    /// an interruption, else the refusal that carries the stop as it is.
+    fn kernel_stop(stop: Stop, ctx: &EvalContext<'_>) -> Halt {
+        match exec::record(ctx, stop) {
+            Ok(record) => Self::stopped_by(record).into(),
+            Err(stop) => stopped_refusal(stop).into(),
+        }
     }
 
     /// Retain an atom reading only after charging its key, map nodes, slot
@@ -4676,9 +4865,13 @@ where
             Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
                 Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
-            Err(AtomReadingCacheStop::Budget(
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_),
-            )) => Err(fault("a-byte-charge-is-no-kernel-charge").into()),
+            // A kernel stop stays the stop it is; the entry settles it.
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Kernel(stop))) => {
+                Err(stopped_refusal(stop).into())
+            }
+            Err(AtomReadingCacheStop::Budget(BudgetStop::NotHeld(_))) => {
+                Err(fault("a-byte-charge-names-a-held-setting").into())
+            }
             Err(AtomReadingCacheStop::MissingSlot) => {
                 Err(fault("a-clause-atom-has-a-cache-slot").into())
             }
@@ -4690,13 +4883,6 @@ where
             AutomatonError::StateLimit { limit } => {
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
             }
-            AutomatonError::Work { limit_kind, limit } => Self::stopped(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: limit_kind,
-                },
-                limit,
-            )
-            .into(),
             AutomatonError::Cancelled(source) => {
                 Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
             }
@@ -4744,9 +4930,10 @@ where
     fn decide(
         &mut self,
         instances: &[Instance],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
         self.capture_search_entry();
-        let outcome = self.decide_inner(instances);
+        let outcome = self.decide_inner(instances, ctx);
         self.finish_search(outcome)
     }
 
@@ -4782,8 +4969,9 @@ where
     fn decide_inner(
         &mut self,
         instances: &[Instance],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
-        let explored = self.explore();
+        let explored = self.explore(ctx);
         if explored.is_ok() {
             if self.reachability_is_exhaustive() {
                 if let Some(shape) = self.deferred_local_shape()? {
@@ -4796,7 +4984,7 @@ where
             if !self.has_unresolved_local_access() {
                 if let Some((_, violation)) = self.first_bad.take() {
                     let Violation { kind, at, binding } = *violation;
-                    let counterexample = match self.counterexample(kind, at, binding) {
+                    let counterexample = match self.counterexample(kind, at, binding, ctx) {
                         Ok(counterexample) => counterexample,
                         Err(Halt::Refusal(refusal)) => return Err(refusal),
                         Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
@@ -4877,7 +5065,7 @@ where
                     depth: widen(self.max_depth.unwrap_or(0)),
                     stats: self.stats(),
                 }
-            } else if let Some(outcome) = self.zero_progress_outcome()? {
+            } else if let Some(outcome) = self.zero_progress_outcome(ctx)? {
                 outcome
             } else if let Some(options) = self.fingerprint {
                 ModelCheckOutcome::FingerprintComplete {
@@ -4921,7 +5109,7 @@ where
                 let Some((_, violation)) = self.first_bad.take() else {
                     return Err(fault("a-found-refutation-is-held"));
                 };
-                self.refutation(*violation)
+                self.refutation(*violation, ctx)
             }
             Err(Halt::Finish(Finish::Undecided(cause))) => Ok(ModelCheckOutcome::Undecided {
                 cause,
@@ -4938,7 +5126,7 @@ where
             }),
             Err(Halt::Finish(Finish::Violated(violation))) => {
                 let Violation { kind, at, binding } = *violation;
-                let counterexample = match self.counterexample(kind, at, binding) {
+                let counterexample = match self.counterexample(kind, at, binding, ctx) {
                     Ok(counterexample) => counterexample,
                     Err(Halt::Refusal(refusal)) => return Err(refusal),
                     Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
@@ -4964,9 +5152,10 @@ where
     fn refutation(
         &self,
         violation: Violation,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
         let Violation { kind, at, binding } = violation;
-        let counterexample = match self.counterexample(kind, at, binding) {
+        let counterexample = match self.counterexample(kind, at, binding, ctx) {
             Ok(counterexample) => counterexample,
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
@@ -4986,7 +5175,7 @@ where
 
     /// Count initial attempts before canonical coalescing, then seed the FIFO.
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
-    fn seed_frontier(&mut self) -> Step<()> {
+    fn seed_frontier(&mut self, ctx: &mut EvalContext<'_>) -> Step<()> {
         if let Some(ceiling) = self.spill_memory_ceiling_bytes {
             if Resident::minimum()
                 .checked_add(product::WORKSPACE)
@@ -4995,7 +5184,7 @@ where
                 return Err(Self::stopped(ModelCheckLimit::SpillMemoryBytes, ceiling).into());
             }
         }
-        self.poll()?;
+        self.poll(ctx)?;
         let start = self.exploration_start_state()?;
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are constructed.
@@ -5003,11 +5192,11 @@ where
         let mut attempts = self.fingerprint_key_inputs;
         let distinct = std::cell::Cell::new(0);
         let max_states = self.limits.limits.max_states;
-        let key = |_: usize, state: S::State| {
-            let (state, permutation) = self.canonical(state)?;
+        let key = |_: usize, state: S::State, ctx: &mut EvalContext<'_>| {
+            let (state, permutation) = self.canonical(state, ctx)?;
             let key = self
                 .system
-                .visited_state_key(&state, self.limits.identity)?;
+                .visited_state_key(&state, self.limits.identity, ctx)?;
             if let Some(options) = self.fingerprint {
                 Self::count_attempt(options, &mut attempts, capture.as_deref_mut())?;
                 #[cfg(feature = "engine-probe")]
@@ -5025,22 +5214,31 @@ where
                 &distinct,
                 |(state, _): &(S::State, Permutation)| state,
             );
-            admit_bounded_initial(max_states, ceiling, next, key, |index, first| {
-                if index == first {
-                    distinct.set(distinct.get() + 1);
-                }
-            })
+            admit_bounded_initial(
+                max_states,
+                ceiling,
+                next,
+                key,
+                |index, first| {
+                    if index == first {
+                        distinct.set(distinct.get() + 1);
+                    }
+                },
+                ctx,
+            )
         } else {
+            let mut stream = self.system.initial_for_check_with_identity(
+                max_states,
+                &self.group,
+                self.limits.identity,
+            );
             admit_initial(
-                self.system.initial_for_check_with_identity(
-                    max_states,
-                    &self.group,
-                    self.limits.identity,
-                ),
+                |ctx: &mut EvalContext<'_>| stream.next_with(ctx),
                 max_states,
                 None,
                 key,
                 |_, _| {},
+                ctx,
             )
         };
         // Include even the root that crossed the limit, before any recovery
@@ -5064,7 +5262,7 @@ where
             }
             Refused::Construction(InitialStateRefusal::Encoding(refusal)) => refusal.into(),
             Refused::Construction(InitialStateRefusal::Expansion(stop)) => {
-                self.expansion_stop(stop)
+                self.expansion_stop(stop, ctx)
             }
             Refused::Keying(halt) => halt,
             Refused::SpillLimit(bytes) => {
@@ -5077,10 +5275,11 @@ where
             if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                 break;
             }
-            let key = product::Original(
-                self.system
-                    .visited_state_key(&state, self.limits.identity)?,
-            );
+            let key = product::Original(self.system.visited_state_key(
+                &state,
+                self.limits.identity,
+                ctx,
+            )?);
             let node = Node {
                 state: Some(Box::new(state)),
                 identity: NodeIdentity::Memory(Vec::new()),
@@ -5092,15 +5291,15 @@ where
                 permutation,
                 boundary: false,
             };
-            self.create(key, node, &before, None, 0)?;
+            self.create(key, node, &before, None, 0, ctx)?;
         }
         Ok(())
     }
 
     /// The breadth-first first phase.
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
-    fn explore(&mut self) -> Step<()> {
-        self.seed_frontier()?;
+    fn explore(&mut self, ctx: &mut EvalContext<'_>) -> Step<()> {
+        self.seed_frontier(ctx)?;
         #[cfg(test)]
         let mut merged_states = 0usize;
         drive_fifo(|| {
@@ -5120,10 +5319,10 @@ where
                     .map_err(ModelCheckRefusal::SpillStorage)?;
                 &many
             };
-            let mut expanded_batch = self.expand_batch(batch_positions)?.into_iter();
+            let mut expanded_batch = self.expand_batch(batch_positions, ctx)?.into_iter();
             for &expected in batch_positions {
                 #[cfg(test)]
-                cancel_at_test_merge(self.cancel, merged_states);
+                cancel_at_test_merge(ctx.bounds().cancel(), merged_states);
                 let (at, state, expanded) = expanded_batch
                     .next()
                     .unwrap_or_else(|| panic!("every queued expansion has a result"));
@@ -5154,7 +5353,7 @@ where
                     self.snapshot_worker_frontier(at);
                     merged_states = merged_states.saturating_add(1);
                 }
-                self.poll()?;
+                self.poll(ctx)?;
                 if self.first_bad.as_ref().is_some_and(|(bad, _)| *bad == at)
                     && !self.has_unresolved_local_access()
                 {
@@ -5215,10 +5414,10 @@ where
                 }
                 let (expansion, cut) = match expanded {
                     Ok(expanded) => expanded,
-                    Err(stop) => return Err(self.key_expansion_stop(stop)),
+                    Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
                 };
                 self.record_weak_access_classification(&expansion.findings)?;
-                self.contracts(at, &expansion.findings)?;
+                self.contracts(at, &expansion.findings, ctx)?;
                 if cut.memory {
                     self.bound_limited.insert(self.node_identity(at)?);
                     // ADR-025 MB-3: a state whose only enabled steps are cut
@@ -5244,7 +5443,7 @@ where
                     }
                 }
                 if matches!(self.item, Item::Deadlock) {
-                    let after = self.deadlock_letter(at, &state, &expansion, cut)?;
+                    let after = self.deadlock_letter(at, &state, &expansion, cut, ctx)?;
                     self.nodes[at].monitor = std::iter::once(after).collect();
                 }
                 if self.chooser.is_none()
@@ -5275,19 +5474,21 @@ where
                     let order = self
                         .system
                         .encoded_transition_key(&transition, self.limits.identity)?;
-                    let (state, permutation) = self.canonical(state)?;
-                    let key = product::Original(
-                        self.system
-                            .visited_state_key(&state, self.limits.identity)?,
-                    );
+                    let (state, permutation) = self.canonical(state, ctx)?;
+                    let key = product::Original(self.system.visited_state_key(
+                        &state,
+                        self.limits.identity,
+                        ctx,
+                    )?);
                     steps.push((order, key, Some(transition), state, permutation));
                 }
                 steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
                 if terminal && self.stutters() {
-                    let key = product::Original(
-                        self.system
-                            .visited_state_key(&state, self.limits.identity)?,
-                    );
+                    let key = product::Original(self.system.visited_state_key(
+                        &state,
+                        self.limits.identity,
+                        ctx,
+                    )?);
                     steps.push((
                         Vec::new(),
                         key,
@@ -5314,7 +5515,7 @@ where
                                 permutation,
                                 boundary: false,
                             };
-                            let (after, canonical, bad) = self.advance(&node, &before)?;
+                            let (after, canonical, bad) = self.advance(&node, &before, ctx)?;
                             self.count_candidate()?;
                             let product = self.product(&key, &after, node.distance, &canonical);
                             let known = self.lookup_product(product)?;
@@ -5326,7 +5527,9 @@ where
                     self.horizon_cut |= unexplored;
                     continue;
                 }
-                let mut reads = self.ample(at, &state, &before, &mut steps)?.into_iter();
+                let mut reads = self
+                    .ample(at, &state, &before, &mut steps, ctx)?
+                    .into_iter();
                 for (order, key, transition, state, permutation) in steps {
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(
@@ -5350,7 +5553,7 @@ where
                         permutation,
                         boundary: false,
                     };
-                    self.create(key, node, &before, reads.next().flatten(), order.len())?;
+                    self.create(key, node, &before, reads.next().flatten(), order.len(), ctx)?;
                     if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                         break;
                     }
@@ -5385,9 +5588,14 @@ where
         state: &S::State,
         before: &[StateId],
         steps: &mut Vec<Successor<S>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<Vec<Option<Reading>>> {
+        // A reading holds a counterexample kind, which is not `Clone`.
+        let unread = |count: usize| -> Vec<Option<Reading>> {
+            std::iter::repeat_with(|| None).take(count).collect()
+        };
         let Some(chooser) = self.chooser else {
-            return Ok(vec![None; steps.len()]);
+            return Ok(unread(steps.len()));
         };
         let mut enabled: Vec<S::TransitionId> = Vec::new();
         for transition in steps.iter().filter_map(|step| step.2.as_ref()) {
@@ -5396,7 +5604,7 @@ where
             }
         }
         if enabled.len() <= 1 {
-            return Ok(vec![None; steps.len()]);
+            return Ok(unread(steps.len()));
         }
         // C3 on product states (POR-8): a step is fresh when its product
         // state is bad, which is always created, or not yet discovered.
@@ -5423,7 +5631,7 @@ where
                 permutation: permutation.clone(),
                 boundary: false,
             };
-            let (after, canonical, bad) = self.advance(&node, before)?;
+            let (after, canonical, bad) = self.advance(&node, before, ctx)?;
             let product = self.product(key, &after, node.distance, &canonical);
             let known = self.lookup_product(product)?;
             fresh.push(bad.is_some() || known.is_none());
@@ -5436,8 +5644,8 @@ where
                 .any(|(step, fresh)| step.2.as_ref() == Some(transition) && !fresh)
         };
         let chosen = chooser
-            .choose(state, &enabled, &|transition| !reaches_known(transition))
-            .map_err(|stop| self.expansion_stop(stop))?;
+            .choose(state, &enabled, &|transition| !reaches_known(transition), ctx)
+            .map_err(|stop| self.expansion_stop(stop, ctx))?;
         self.reduction_applied |= chosen.len() < enabled.len();
         let kept: Vec<bool> = steps
             .iter()
@@ -5459,14 +5667,14 @@ where
     /// `state`'s canonical form under the run's group and the permutation
     /// that maps `state` to it (FR-152); `state` itself and the identity
     /// under the trivial group.
-    fn canonical(&self, state: S::State) -> Step<(S::State, Permutation)> {
+    fn canonical(&self, state: S::State, ctx: &EvalContext<'_>) -> Step<(S::State, Permutation)> {
         if self.group.is_trivial() {
             return Ok((state, Permutation::identity()));
         }
         self.reducer
             .ok_or_else(|| fault("a-reduced-run-has-a-reducer"))?
-            .canonicalise(&state, &self.group, self.limits.identity)
-            .map_err(|error| self.key_expansion_stop(error))
+            .canonicalise(&state, &self.group, self.limits.identity, ctx)
+            .map_err(|error| self.key_expansion_stop(error, ctx))
     }
 
     /// Whether a terminal state takes the terminal stutter edge: a TP-1 or
@@ -5515,8 +5723,9 @@ where
     /// "Protocol non-progress acceptance"), or when the search is cancelled.
     fn zero_progress_outcome(
         &self,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<ModelCheckOutcome<S::TransitionId>>, ModelCheckRefusal> {
-        Ok(match self.zero_progress() {
+        Ok(match self.zero_progress(ctx) {
             Ok(None) => None,
             Ok(Some(counterexample)) => Some(ModelCheckOutcome::Violated {
                 counterexample: Box::new(counterexample),
@@ -5539,7 +5748,10 @@ where
     /// the cycle forever never meets the interval; it is a counterexample when
     /// the scheduler constraints and the claim's own admit it, each read over
     /// the complete subject at every state of the cycle (FR-212).
-    fn zero_progress(&self) -> Step<Option<TemporalCounterexample<S::TransitionId>>> {
+    fn zero_progress(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Step<Option<TemporalCounterexample<S::TransitionId>>> {
         let Item::Clause {
             uncounted: Some(_),
             bindings,
@@ -5568,16 +5780,16 @@ where
             let mut graph = ZeroProgress::<S>::new();
             let mut vertex_of = BTreeMap::new();
             for node in &touched {
-                self.poll()?;
-                let state = self.state_at(*node)?;
+                self.poll(ctx)?;
+                let state = self.state_at(*node, ctx)?;
                 let reexpanded;
                 let enabled: Vec<&S::TransitionId> = match self.enabled.get(node) {
                     Some(enabled) => enabled.iter().collect(),
                     None => {
                         reexpanded = self
                             .system
-                            .successors_bounded_with_identity(&state, self.limits.identity)
-                            .map_err(|error| self.key_expansion_stop(error))?
+                            .successors_bounded_with_identity(&state, self.limits.identity, ctx)
+                            .map_err(|error| self.key_expansion_stop(error, ctx))?
                             .0;
                         reexpanded
                             .successors
@@ -5599,14 +5811,14 @@ where
                     self.system,
                     self.item.fairness(),
                     self.item.protocol_fairness(),
-                    self.cancel,
+                    ctx,
                 )
-                .map_err(|error| self.progress_stop(error))?;
+                .map_err(|error| Self::progress_stop(error, ctx))?;
             let Some(found) = found else {
                 continue;
             };
             return self
-                .zero_progress_lasso(instance, &touched, found)
+                .zero_progress_lasso(instance, &touched, found, ctx)
                 .map(Some);
         }
         Ok(None)
@@ -5640,11 +5852,11 @@ where
     }
 
     /// The halt of a failed search for a fair cycle.
-    fn progress_stop(&self, error: ZeroProgressError) -> Halt {
+    fn progress_stop(error: ZeroProgressError, ctx: &EvalContext<'_>) -> Halt {
         match error {
             ZeroProgressError::Encoding(refusal) => refusal.into(),
             ZeroProgressError::Fairness(error) => ModelCheckRefusal::from(error).into(),
-            ZeroProgressError::Cancelled => match self.cancel.cause() {
+            ZeroProgressError::Cancelled => match ctx.bounds().cancel().cause() {
                 Some(source) => {
                     Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
                 }
@@ -5663,6 +5875,7 @@ where
         instance: usize,
         touched: &[usize],
         found: FairLoop<S::TransitionId>,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<TemporalCounterexample<S::TransitionId>> {
         let FairLoop {
             graph,
@@ -5680,9 +5893,11 @@ where
                 .copied()
                 .ok_or_else(|| fault("a-vertex-is-a-node"))
         };
-        let (initial_state, mut lift) = self.lift_path(node_of(entry)?)?;
+        let (initial_state, mut lift) = self.lift_path(node_of(entry)?, ctx)?;
         let entry_position = lift.len();
-        let entry_key = lift.loop_key().map_err(|stop| self.lift_stop(stop))?;
+        let entry_key = lift
+            .loop_key(ctx)
+            .map_err(|stop| self.lift_stop(stop, ctx))?;
         for (_, edge) in &walk {
             let EdgeLabel::Transition(identity) = edge.label else {
                 return Err(fault("a-zero-progress-edge-is-a-transition").into());
@@ -5691,11 +5906,15 @@ where
                 .ok()
                 .and_then(|number| transitions.get(number))
                 .ok_or_else(|| fault("an-edge-names-a-transition"))?;
-            let target_state = self.state_at(node_of(edge.target)?)?;
-            lift.edge(transition, &target_state, &Permutation::identity())
-                .map_err(|stop| self.lift_stop(stop))?;
+            let target_state = self.state_at(node_of(edge.target)?, ctx)?;
+            lift.edge(transition, &target_state, &Permutation::identity(), ctx)
+                .map_err(|stop| self.lift_stop(stop, ctx))?;
         }
-        if lift.loop_key().map_err(|stop| self.lift_stop(stop))? != entry_key {
+        if lift
+            .loop_key(ctx)
+            .map_err(|stop| self.lift_stop(stop, ctx))?
+            != entry_key
+        {
             return Err(fault("a-lifted-zero-progress-loop-closes-by-cycle-key").into());
         }
         let mut counterexample = self.finished(
@@ -5704,6 +5923,7 @@ where
             self.binding_of(instance),
             initial_state,
             lift.into_steps(),
+            ctx,
         )?;
         counterexample.lasso = Some(Lasso {
             entry: entry_position,
@@ -5867,6 +6087,7 @@ where
         before: &[StateId],
         read: Option<Reading>,
         transition_bytes: usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<()> {
         let spill_exact_key = self.spill_memory_ceiling_bytes.is_some();
         node.identity = NodeIdentity::Memory(if spill_exact_key {
@@ -5881,7 +6102,7 @@ where
         }
         let (after, canonical, mut bad) = match read {
             Some(read) => read,
-            None => self.advance(&node, before)?,
+            None => self.advance(&node, before, ctx)?,
         };
         node.monitor = after.into_iter().collect();
         let product = self.product(&key, &node.monitor, node.distance, &canonical);
@@ -5951,6 +6172,7 @@ where
                         .as_ref()
                         .expect("new nodes retain their state while read"),
                     name,
+                    ctx,
                 ) {
                     Ok(ConstraintValue::Holds) => {}
                     Ok(ConstraintValue::Boundary) => {
@@ -5965,6 +6187,7 @@ where
                             None,
                             UndefinedLocus::Constraint(name.to_owned()),
                             None,
+                            ctx,
                         )?;
                         bad = Some((
                             CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
@@ -5981,7 +6204,7 @@ where
                         )
                         .into());
                     }
-                    Err(stop) => return Err(self.expansion_stop(stop)),
+                    Err(stop) => return Err(self.expansion_stop(stop, ctx)),
                 }
             }
         }
@@ -6034,10 +6257,18 @@ where
                 .ok_or_else(|| fault("a-spilled-node-has-a-live-state-to-snapshot"))?;
             Some(
                 self.system
-                    .reconstruction_with_identity(state, self.limits.identity)
-                    .map_err(|error| {
-                        super::graph::StateRebuildError::Encoding(error)
-                            .model_refusal(self.limits.identity)
+                    .reconstruction_with_identity(state, self.limits.identity, ctx)
+                    .map_err(|error| -> Halt {
+                        match error {
+                            super::graph::ReconstructionError::Encoding(error) => {
+                                super::graph::StateRebuildError::Encoding(error)
+                                    .model_refusal(self.limits.identity)
+                                    .into()
+                            }
+                            super::graph::ReconstructionError::Stopped(stop) => {
+                                self.expansion_stop(stop, ctx)
+                            }
+                        }
                     })?,
             )
         } else {
@@ -6147,9 +6378,9 @@ where
             Err(BudgetStop::Cancelled(source)) => {
                 Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
-            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
-                Err(fault("a-byte-charge-is-no-kernel-charge").into())
-            }
+            // A kernel stop stays the stop it is; the entry settles it.
+            Err(BudgetStop::Kernel(stop)) => Err(stopped_refusal(stop).into()),
+            Err(BudgetStop::NotHeld(_)) => Err(fault("a-byte-charge-names-a-held-setting").into()),
         }
     }
 
@@ -6161,6 +6392,7 @@ where
         &mut self,
         node: &Node<S::State, S::TransitionId>,
         before: &[StateId],
+        ctx: &mut EvalContext<'_>,
     ) -> Step<Reading> {
         if matches!(
             self.item,
@@ -6169,7 +6401,7 @@ where
             return Ok((before.to_vec(), Vec::new(), None));
         }
         if let Item::Invariant { name } = self.item {
-            return self.invariant_letter(node, before, name);
+            return self.invariant_letter(node, before, name, ctx);
         }
         if matches!(self.item, Item::Race) {
             let bad = match &node.parent {
@@ -6201,7 +6433,8 @@ where
         let mut canonical = Vec::new();
         let mut bad = None;
         for (instance, from) in before.iter().enumerate() {
-            let (state, finding, holds, activates) = self.read(node, instance, *from, counted)?;
+            let (state, finding, holds, activates) =
+                self.read(node, instance, *from, counted, ctx)?;
             after.push(state);
             if let Item::Clause {
                 canonical: translations,
@@ -6253,9 +6486,10 @@ where
         instance: usize,
         from: StateId,
         counted: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<(StateId, Option<CounterexampleKind>, Option<bool>, bool)> {
         if self.item.keys_by_lanes() {
-            return self.read_lanes(node, instance, from, counted);
+            return self.read_lanes(node, instance, from, counted, ctx);
         }
         let Item::Clause {
             bindings,
@@ -6296,28 +6530,21 @@ where
             });
         }
         if reads_position {
-            self.poll()?;
+            self.poll(ctx)?;
             let state = node
                 .state
                 .as_ref()
                 .expect("new nodes retain their state while read");
             letters
-                .begin_position(&self.system.atom_state(state))
-                .map_err(|stop| match atom_refusal(stop) {
+                .begin_position(&self.system.atom_state(state), ctx)
+                .map_err(|stop| match atom_refusal(stop, ctx) {
                     Ok(refusal) => Halt::Refusal(refusal),
-                    Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                    .into(),
+                    Err(record) => Self::stopped_by(record).into(),
                 })?;
         }
         // UE-1: a guarded activation's condition is read before the atoms.
         if let Some(when) = (*when).filter(|_| reads_position) {
-            self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            self.poll(ctx)?;
             let reading = letters
                 .activation(
                     binding,
@@ -6326,23 +6553,17 @@ where
                             .as_ref()
                             .expect("new nodes retain their state while read"),
                     ),
-                    &mut meter,
+                    ctx,
                 )
-                .map_err(|stop| match atom_refusal(stop) {
+                .map_err(|stop| match atom_refusal(stop, ctx) {
                     Ok(refusal) => Halt::Refusal(refusal),
-                    Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                    .into(),
+                    Err(record) => Self::stopped_by(record).into(),
                 })?;
             match reading {
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    let site = self.site(node, None, UndefinedLocus::Activation, None)?;
+                    let site = self.site(node, None, UndefinedLocus::Activation, None, ctx)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -6360,8 +6581,7 @@ where
             CaptureSite::Activations => activates,
         };
         if capturing && reads_position {
-            self.poll()?;
-            let mut meter = Meter::new(self.meter);
+            self.poll(ctx)?;
             let reading = letters
                 .captures(
                     binding,
@@ -6370,20 +6590,14 @@ where
                             .as_ref()
                             .expect("new nodes retain their state while read"),
                     ),
-                    &mut meter,
+                    ctx,
                 )
-                .map_err(|stop| match atom_refusal(stop) {
+                .map_err(|stop| match atom_refusal(stop, ctx) {
                     Ok(refusal) => Halt::Refusal(refusal),
-                    Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                    .into(),
+                    Err(record) => Self::stopped_by(record).into(),
                 })?;
             if let CaptureReading::Undefined { capture, cause } = reading {
-                let site = self.site(node, None, UndefinedLocus::Capture(capture), None)?;
+                let site = self.site(node, None, UndefinedLocus::Capture(capture), None, ctx)?;
                 let kind =
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause });
                 return Ok((from, Some(kind), None, false));
@@ -6394,7 +6608,7 @@ where
         let mut holds = None;
         for (index, formula_atom) in read.iter().enumerate() {
             let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
-            self.poll()?;
+            self.poll(ctx)?;
             // Spill mode already has the state's identity in its node and
             // disk-backed seen set. Avoid retaining another full exact key
             // per model state as an atom-reading cache key; reads are pure
@@ -6413,7 +6627,6 @@ where
             let reading = match cached {
                 Some(reading) => reading,
                 None => {
-                    let mut meter = Meter::new(self.meter);
                     #[cfg(feature = "engine-probe")]
                     if let Some(probe) = self.probe {
                         probe.safety_atom();
@@ -6427,17 +6640,11 @@ where
                                     .as_ref()
                                     .expect("new nodes retain their state while read"),
                             ),
-                            &mut meter,
+                            ctx,
                         )
-                        .map_err(|stop| match atom_refusal(stop) {
+                        .map_err(|stop| match atom_refusal(stop, ctx) {
                             Ok(refusal) => Halt::Refusal(refusal),
-                            Err(incomplete) => Self::stopped(
-                                ModelCheckLimit::EvaluationMeter {
-                                    counter: incomplete.limit_kind,
-                                },
-                                incomplete.limit,
-                            )
-                            .into(),
+                            Err(record) => Self::stopped_by(record).into(),
                         })?;
                     // A step read depends on the step into the node, which the
                     // state-keyed cache does not hold.
@@ -6463,7 +6670,8 @@ where
                 }
                 AtomReading::False => holds = holds.or(Some(false)),
                 AtomReading::Undefined(cause) => {
-                    let site = self.site(node, None, UndefinedLocus::Atom(*formula_atom), None)?;
+                    let site =
+                        self.site(node, None, UndefinedLocus::Atom(*formula_atom), None, ctx)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -6507,16 +6715,18 @@ where
         index: Option<usize>,
         locus: UndefinedLocus,
         transition: Option<ModelTransition>,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<UndefinedSite> {
         let state = match node.state.as_ref() {
             Some(state) => state.as_ref().clone(),
-            None => {
-                self.state_at(index.ok_or_else(|| fault("an-expanded-site-has-a-node-index"))?)?
-            }
+            None => self.state_at(
+                index.ok_or_else(|| fault("an-expanded-site-has-a-node-index"))?,
+                ctx,
+            )?,
         };
         let state_key = self
             .system
-            .encoded_state_key(&state, self.limits.identity)?;
+            .encoded_state_key(&state, self.limits.identity, ctx)?;
         Ok(UndefinedSite {
             position: widen(node.depth),
             state_key,
@@ -6529,7 +6739,12 @@ where
     /// ADR-018 UE-6 and V-6 (ADR-027 TS-4): the first contract conjunction
     /// or protocol constraint the expansion evaluated undefined ends the run
     /// with a violation; otherwise a refused one leaves it undecided.
-    fn contracts(&self, at: usize, findings: &[ModelFinding]) -> Step<()> {
+    fn contracts(
+        &self,
+        at: usize,
+        findings: &[ModelFinding],
+        ctx: &mut EvalContext<'_>,
+    ) -> Step<()> {
         if let Some(shape) = findings.iter().find_map(|finding| match finding {
             ModelFinding::WeakAccessShape(shape) => Some(shape),
             _ => None,
@@ -6543,6 +6758,7 @@ where
                     Some(at),
                     UndefinedLocus::Contract(contract.clause),
                     contract.guard_of,
+                    ctx,
                 )?;
                 return Err(Finish::violated(
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
@@ -6560,6 +6776,7 @@ where
                     Some(at),
                     UndefinedLocus::Protocol(node),
                     None,
+                    ctx,
                 )?;
                 return Err(Finish::violated(
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
@@ -6628,8 +6845,9 @@ where
         node: &Node<S::State, S::TransitionId>,
         before: &[StateId],
         name: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<Reading> {
-        self.poll()?;
+        self.poll(ctx)?;
         let reducer = self
             .reducer
             .ok_or_else(|| fault("an-invariant-run-reads-a-model-state"))?;
@@ -6638,12 +6856,18 @@ where
                 .as_ref()
                 .expect("new nodes retain their state while read"),
             name,
+            ctx,
         ) {
             Ok(ConstraintValue::Holds) => None,
             Ok(ConstraintValue::Boundary) => Some((CounterexampleKind::Formula, 0)),
             Ok(ConstraintValue::Undefined { cause, .. }) => {
-                let site =
-                    self.site(node, None, UndefinedLocus::Invariant(name.to_owned()), None)?;
+                let site = self.site(
+                    node,
+                    None,
+                    UndefinedLocus::Invariant(name.to_owned()),
+                    None,
+                    ctx,
+                )?;
                 Some((
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
                     0,
@@ -6656,7 +6880,7 @@ where
                 )
                 .into());
             }
-            Err(stop) => return Err(self.expansion_stop(stop)),
+            Err(stop) => return Err(self.expansion_stop(stop, ctx)),
         };
         let letter = if bad.is_none() {
             Letter::from_bits(1)
@@ -6686,10 +6910,11 @@ where
         state: &S::State,
         expansion: &Expansion<S::TransitionId, S::State, ModelFinding>,
         cut: Cut,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<StateId> {
-        let class = match self.system.terminal_class(state, expansion, cut) {
+        let class = match self.system.terminal_class(state, expansion, cut, ctx) {
             Ok(class) => class,
-            Err(stop) => return Err(self.expansion_stop(stop)),
+            Err(stop) => return Err(self.expansion_stop(stop, ctx)),
         };
         let deadlocked = match class {
             TerminalClass::NotTerminal | TerminalClass::Intended => false,
@@ -6700,6 +6925,7 @@ where
                     Some(at),
                     UndefinedLocus::Terminal(model),
                     None,
+                    ctx,
                 )?;
                 return Err(Finish::violated(
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
@@ -6730,18 +6956,18 @@ where
 
     /// An expansion stop: a named budget settles V-7 naming it, a broken
     /// invariant refuses, any other stop settles V-7 with no limit.
-    fn key_expansion_stop(&self, error: ModelKeyExpansionError) -> Halt {
+    fn key_expansion_stop(&self, error: ModelKeyExpansionError, ctx: &EvalContext<'_>) -> Halt {
         match error {
-            ModelKeyExpansionError::Expansion(stop) => self.expansion_stop(stop),
+            ModelKeyExpansionError::Expansion(stop) => self.expansion_stop(stop, ctx),
             ModelKeyExpansionError::Key(ModelKeyError::Encoding(error)) => error.into(),
             ModelKeyExpansionError::Key(other) => ModelCheckRefusal::KeyConstruction(other).into(),
         }
     }
 
-    fn expansion_stop(&self, stop: ExpansionStop) -> Halt {
+    fn expansion_stop(&self, stop: ExpansionStop, ctx: &EvalContext<'_>) -> Halt {
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
-        match expansion_stopped(stop, &self.meter, self.max_candidates) {
+        match expansion_stopped(stop, ctx, self.max_candidates) {
             Ok(Some((cause, limit))) => Finish::Stopped(Box::new(cause), limit).into(),
             Ok(None) => fault("model-expansion-invariant").into(),
             Err(refusal) => refusal.into(),
@@ -6763,9 +6989,14 @@ where
         path
     }
 
-    fn replay_transition(&self, parent: usize, child: usize) -> Step<S::TransitionId> {
-        let state = self.state_at(parent)?;
-        Ok(self.restore_edge(&state, child, None)?.0)
+    fn replay_transition(
+        &self,
+        parent: usize,
+        child: usize,
+        ctx: &mut EvalContext<'_>,
+    ) -> Step<S::TransitionId> {
+        let state = self.state_at(parent, ctx)?;
+        Ok(self.restore_edge(&state, child, None, ctx)?.0)
     }
 
     /// Retain just the first canonical match instead of sorting and storing
@@ -6776,11 +7007,12 @@ where
         state: &S::State,
         child: usize,
         required: Option<&S::TransitionId>,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<(S::TransitionId, S::State)> {
         let expansion = self
             .system
-            .successors_bounded_with_identity(state, self.limits.identity)
-            .map_err(|error| self.key_expansion_stop(error))?
+            .successors_bounded_with_identity(state, self.limits.identity, ctx)
+            .map_err(|error| self.key_expansion_stop(error, ctx))?
             .0;
         let mut best: Option<(Vec<u8>, StateKey, _, _)> = None;
         for (transition, successor) in expansion.successors {
@@ -6790,10 +7022,10 @@ where
             let order = self
                 .system
                 .encoded_transition_key(&transition, self.limits.identity)?;
-            let (canonical, _) = self.canonical(successor)?;
+            let (canonical, _) = self.canonical(successor, ctx)?;
             let key = self
                 .system
-                .visited_state_key(&canonical, self.limits.identity)?;
+                .visited_state_key(&canonical, self.limits.identity, ctx)?;
             if self.matches_identity(child, key.as_bytes())?
                 && best.as_ref().is_none_or(|(first, original, _, _)| {
                     (&order, key.as_bytes()) < (first, original.as_bytes())
@@ -6815,30 +7047,34 @@ where
         mut kind: CounterexampleKind,
         at: usize,
         over_binding: Option<ModelInstance>,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<TemporalCounterexample<S::TransitionId>> {
         if !self.group.is_trivial() {
             return Err(fault("an-unreduced-path-is-concrete").into());
         }
-        let (initial_state, lift) = self.lift_path(at)?;
-        lift.site(&mut kind).map_err(|stop| self.lift_stop(stop))?;
-        self.finished(kind, at, over_binding, initial_state, lift.into_steps())
+        let (initial_state, lift) = self.lift_path(at, ctx)?;
+        lift.site(&mut kind, ctx)
+            .map_err(|stop| self.lift_stop(stop, ctx))?;
+        self.finished(kind, at, over_binding, initial_state, lift.into_steps(), ctx)
     }
 
-    fn lift_path(&self, at: usize) -> Step<(usize, Lift<'_, S>)> {
+    fn lift_path(&self, at: usize, ctx: &mut EvalContext<'_>) -> Step<(usize, Lift<'_, S>)> {
         let path = self.path(at);
         let root = path.first().ok_or_else(|| fault("a-path-has-a-root"))?;
+        let root_state = self.state_at(*root, ctx)?;
         let (initial_state, mut lift) = Lift::start(
             self.system,
             None,
             &self.group,
-            &self.state_at(*root)?,
+            &root_state,
             self.limits
                 .limits
                 .max_transitions
                 .saturating_sub(self.edges),
             self.limits.identity,
+            ctx,
         )
-        .map_err(|stop| self.lift_stop(stop))?;
+        .map_err(|stop| self.lift_stop(stop, ctx))?;
         for index in path.iter().skip(1) {
             let node = &self.nodes[*index];
             let Some((parent, step)) = node.parent.as_ref() else {
@@ -6847,21 +7083,20 @@ where
             let transition = match step {
                 ParentStep::Stored(transition) => transition.clone(),
                 ParentStep::Stutter => continue,
-                ParentStep::Reconstruct { .. } => self.replay_transition(*parent, *index)?,
+                ParentStep::Reconstruct { .. } => {
+                    self.replay_transition(*parent, *index, ctx)?
+                }
             };
-            lift.edge(
-                &transition,
-                &self.state_at(*index)?,
-                &Permutation::identity(),
-            )
-            .map_err(|stop| self.lift_stop(stop))?;
+            let target = self.state_at(*index, ctx)?;
+            lift.edge(&transition, &target, &Permutation::identity(), ctx)
+                .map_err(|stop| self.lift_stop(stop, ctx))?;
         }
         Ok((initial_state, lift))
     }
 
-    fn lift_stop(&self, stop: LiftStop) -> Halt {
+    fn lift_stop(&self, stop: LiftStop, ctx: &EvalContext<'_>) -> Halt {
         match stop {
-            LiftStop::Expansion(stop) => self.expansion_stop(stop),
+            LiftStop::Expansion(stop) => self.expansion_stop(stop, ctx),
             LiftStop::Transitions => Self::stopped(
                 ModelCheckLimit::MaxTransitions,
                 widen(self.limits.limits.max_transitions),
@@ -6878,13 +7113,15 @@ where
         over_binding: Option<ModelInstance>,
         initial_state: usize,
         prefix: Vec<ModelStep<S::TransitionId>>,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<TemporalCounterexample<S::TransitionId>> {
         let fairness = self.fairness.to_vec();
         let blocked = if matches!(kind, CounterexampleKind::Deadlock) {
             let steps: Vec<&S::TransitionId> = prefix.iter().map(|step| &step.transition).collect();
+            let state = self.state_at(at, ctx)?;
             self.system
-                .blocked_with_identity(&self.state_at(at)?, &steps, self.limits.identity)
-                .map_err(|error| self.key_expansion_stop(error))?
+                .blocked_with_identity(&state, &steps, self.limits.identity, ctx)
+                .map_err(|error| self.key_expansion_stop(error, ctx))?
         } else {
             Vec::new()
         };
@@ -6921,13 +7158,14 @@ impl Run<'_, '_, ModelSystem<'_>> {
         mut kind: CounterexampleKind,
         at: usize,
         over_binding: Option<ModelInstance>,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<TemporalCounterexample> {
         if self.group.is_trivial() {
-            return self.counterexample(kind, at, over_binding);
+            return self.counterexample(kind, at, over_binding, ctx);
         }
         let path = self.path(at);
-        let (initial_state, prefix) = self.concretise(&path, &mut kind)?;
-        self.finished(kind, at, over_binding, initial_state, prefix)
+        let (initial_state, prefix) = self.concretise(&path, &mut kind, ctx)?;
+        self.finished(kind, at, over_binding, initial_state, prefix, ctx)
     }
 
     /// ADR-021 EI-6 (FR-161 "Start", "Steps"): the subject's initial state
@@ -6939,22 +7177,23 @@ impl Run<'_, '_, ModelSystem<'_>> {
         &self,
         path: &[usize],
         kind: &mut CounterexampleKind,
+        ctx: &mut EvalContext<'_>,
     ) -> Step<(usize, Vec<ModelStep>)> {
         let root = *path.first().ok_or_else(|| fault("a-path-has-a-root"))?;
-        let root_state = self.state_at(root)?;
+        let root_state = self.state_at(root, ctx)?;
         let mut replayed_edges = Vec::new();
         for index in path.iter().skip(1) {
             let node = &self.nodes[*index];
             if let Some((_, ParentStep::Stored(transition))) = &node.parent {
                 replayed_edges.push((
                     transition.clone(),
-                    self.state_at(*index)?,
+                    self.state_at(*index, ctx)?,
                     node.permutation.clone(),
                 ));
             } else if let Some((parent, ParentStep::Reconstruct { .. })) = &node.parent {
                 replayed_edges.push((
-                    self.replay_transition(*parent, *index)?,
-                    self.state_at(*index)?,
+                    self.replay_transition(*parent, *index, ctx)?,
+                    self.state_at(*index, ctx)?,
                     node.permutation.clone(),
                 ));
             }
@@ -6972,15 +7211,16 @@ impl Run<'_, '_, ModelSystem<'_>> {
                 &root_state,
                 budget,
                 self.limits.identity,
+                ctx,
             )?;
             for (transition, target, permutation) in &replayed_edges {
-                lift.edge(transition, target, permutation)?;
+                lift.edge(transition, target, permutation, ctx)?;
             }
-            lift.site(kind)?;
+            lift.site(kind, ctx)?;
             Ok((initial, lift.into_steps()))
         })();
         lifted.map_err(|stop| match stop {
-            LiftStop::Expansion(stop) => self.expansion_stop(stop),
+            LiftStop::Expansion(stop) => self.expansion_stop(stop, ctx),
             LiftStop::Transitions => Self::stopped(
                 ModelCheckLimit::MaxTransitions,
                 widen(self.limits.limits.max_transitions),
@@ -6996,13 +7236,13 @@ impl Run<'_, '_, ModelSystem<'_>> {
 /// bounded set of anchors it reads. Used by focused integration tests.
 ///
 /// # Errors
-/// The refusal `prepare` gives the item.
+/// The refusal `prepare` gives the item under the caller's route context.
 #[cfg(feature = "test-support")]
 pub fn every_protocol_step_is_visible_for_test(
     item: ModelCheckItem<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<bool, ModelCheckRefusal> {
-    let meter = Meter::new(default_accounting(u64::MAX));
-    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, meter)?;
+    let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, ctx)?;
     Ok(matches!(
         prepared,
         Item::Clause {

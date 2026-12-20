@@ -36,11 +36,12 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Integer, Rational};
+use crate::numbers::Numbers;
+use num_bigint::BigInt;
 use fsl_eval::simulation::model::PlaceConstraint;
 use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
 
-use super::concretise::{concretise, Concrete, Stage, Target};
+use super::concretise::{Concrete, Stage, Target};
 use super::search::{constrain_at, uncovered, zone_bytes, Halt, Run};
 use super::{Bound, Dbm, DbmError, ZoneCheckRefusal};
 
@@ -105,12 +106,12 @@ struct Place {
 struct Move {
     to: usize,
     part: Vec<PlaceConstraint>,
-    resets: Vec<(usize, Rational)>,
+    resets: Vec<(usize, BigInt)>,
     carries: Vec<(usize, usize)>,
     target: Vec<PlaceConstraint>,
 }
 
-impl Run<'_, '_, '_> {
+impl Run<'_, '_, '_, '_> {
     /// FR-240: the first time-lock of the completed graph in canonical
     /// order, local before non-local at one node, as a counterexample.
     pub(super) fn first_time_lock(&mut self) -> Result<Option<TemporalCounterexample>, Halt> {
@@ -123,7 +124,7 @@ impl Run<'_, '_, '_> {
                 // edges, so some piece concretises.
                 for lock in locks {
                     if let Some(concrete) = self.lock_path(node, &Target::Within(lock))? {
-                        return Ok(Some(time_lock(concrete)?));
+                        return Ok(Some(time_lock(concrete, &self.num())?));
                     }
                 }
                 return Err(ZoneCheckRefusal::Fault("time-lock-concretisation").into());
@@ -140,7 +141,7 @@ impl Run<'_, '_, '_> {
                 if self.point_diverges(&state, &concrete.concrete)? {
                     return Err(ZoneCheckRefusal::Fault("time-lock-confirmation").into());
                 }
-                return Ok(Some(time_lock(concrete)?));
+                return Ok(Some(time_lock(concrete, &self.num())?));
             }
         }
         Ok(None)
@@ -204,38 +205,44 @@ impl Run<'_, '_, '_> {
                     // No reachable valuation takes the step.
                     continue;
                 };
-                let target = self.timed(self.timed.invariants(step.post()))?;
+                let target = self.timed(self.timed.invariants(step.post(), &mut self.ctx()))?;
                 for part in step.parts() {
+                    let mut resets = Vec::with_capacity(step.resets().len());
+                    for (place, value) in step.resets() {
+                        resets.push((*place, self.scaled(value)?));
+                    }
                     moves.push(Move {
                         to,
-                        part: part.clone(),
-                        resets: step.resets().to_vec(),
+                        part: self.copy_constraints(part)?,
+                        resets,
                         carries: step.carries().to_vec(),
-                        target: target.clone(),
+                        target: self.copy_constraints(&target)?,
                     });
                 }
             }
             places.push(Place {
-                invariants: self.timed(self.timed.invariants(state))?,
+                invariants: self.timed(self.timed.invariants(state, &mut self.ctx()))?,
                 elapses: self.elapses(state)?,
-                quiescent: self.timed(self.timed.is_quiescent(state))?,
+                quiescent: self.timed(self.timed.is_quiescent(state, &mut self.ctx()))?,
                 moves,
             });
         }
         let dim = self.dim() + 1;
         let z = dim - 1;
         let scale = self.scale.clone();
-        let within = |place: &Place| -> Result<Dbm, DbmError> {
+        let builder = self.builder.clone();
+        let num = Numbers::under(self.bounds, &builder);
+        let within = |place: &Place| -> Result<Dbm, Halt> {
             let mut zone = Dbm::universe(dim);
-            constrain_at(&mut zone, &place.invariants, &scale)?;
+            constrain_at(&num, &mut zone, &place.invariants, &scale)?;
             Ok(zone)
         };
         // The time predecessors of `zone` within `place`'s invariants.
-        let before = |place: &Place, mut zone: Dbm| -> Result<Dbm, DbmError> {
-            constrain_at(&mut zone, &place.invariants, &scale)?;
+        let before = |place: &Place, mut zone: Dbm| -> Result<Dbm, Halt> {
+            constrain_at(&num, &mut zone, &place.invariants, &scale)?;
             if place.elapses && !zone.is_empty() {
                 zone.down();
-                constrain_at(&mut zone, &place.invariants, &scale)?;
+                constrain_at(&num, &mut zone, &place.invariants, &scale)?;
             }
             Ok(zone)
         };
@@ -267,7 +274,7 @@ impl Run<'_, '_, '_> {
                     for step in &place.moves {
                         for zone in inner[step.to].0.clone() {
                             let mut pre = zone;
-                            constrain_at(&mut pre, &step.target, &scale)?;
+                            constrain_at(&num, &mut pre, &step.target, &scale)?;
                             let carries: Vec<_> = step
                                 .carries
                                 .iter()
@@ -276,10 +283,10 @@ impl Run<'_, '_, '_> {
                             let resets: Vec<_> = step
                                 .resets
                                 .iter()
-                                .map(|(clock, value)| (clock + 1, self.scaled(value)))
+                                .map(|(clock, value)| (clock + 1, value.clone()))
                                 .collect();
                             pre = pre.preimage_clocks(&carries, &resets)?;
-                            constrain_at(&mut pre, &step.part, &scale)?;
+                            constrain_at(&num, &mut pre, &step.part, &scale)?;
                             grew |= self.hold(&mut inner[at], before(place, pre)?)?;
                         }
                     }
@@ -366,12 +373,12 @@ impl Run<'_, '_, '_> {
             // of the time invariants holds strictly: a lower bound holds of
             // the zone and of every later instant.
             let mut delaying = Dbm::universe(dim);
-            for invariant in self.timed(self.timed.invariants(&state))? {
+            for invariant in self.timed(self.timed.invariants(&state, &mut self.ctx()))? {
                 if matches!(
                     invariant.op(),
                     ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
                 ) {
-                    let bound = self.scaled(invariant.bound());
+                    let bound = self.scaled(invariant.bound())?;
                     delaying.constrain(invariant.place() + 1, 0, Bound::lt(bound))?;
                 }
             }
@@ -386,9 +393,9 @@ impl Run<'_, '_, '_> {
     fn lock_path(&mut self, node: usize, target: &Target) -> Result<Option<LockPath>, Halt> {
         let (initial, mut stages, _) = self.stages_to(node)?;
         let state = self.nodes[node].state.clone();
-        let invariants = self.timed(self.timed.invariants(&state))?;
+        let invariants = self.timed(self.timed.invariants(&state, &mut self.ctx()))?;
         stages.push(Stage {
-            invariants: invariants.clone(),
+            invariants: self.copy_constraints(&invariants)?,
             elapses: self.elapses(&state)?,
             target: invariants,
             step: None,
@@ -403,24 +410,26 @@ impl Run<'_, '_, '_> {
             silent: false,
             fixed: None,
         });
-        Ok(
-            concretise(self.timed, self.dim() - 1, &stages, target, &self.scale)
-                .ok()
-                .map(|concrete| LockPath { initial, concrete }),
-        )
+        Ok(self
+            .concretised(&stages, target)?
+            .map(|concrete| LockPath { initial, concrete }))
     }
 }
 
 /// FR-236's `TimeLock` counterexample of the path `concrete` from the
 /// initial state `initial`.
-fn time_lock(LockPath { initial, concrete }: LockPath) -> Result<TemporalCounterexample, Halt> {
-    let stem = concrete
-        .prefix
-        .iter()
-        .try_fold(Rational::from_integer(Integer::zero()), |sum, step| {
-            step.delay.as_ref().map(|delay| sum.add(delay))
-        })
-        .ok_or(ZoneCheckRefusal::Fault("time-lock-delay"))?;
+fn time_lock(
+    LockPath { initial, concrete }: LockPath,
+    num: &Numbers<'_>,
+) -> Result<TemporalCounterexample, Halt> {
+    let mut stem = num.zero()?;
+    for step in &concrete.prefix {
+        let delay = step
+            .delay
+            .as_ref()
+            .ok_or(ZoneCheckRefusal::Fault("time-lock-delay"))?;
+        stem = num.add(&stem, delay)?;
+    }
     Ok(TemporalCounterexample {
         initial_state: initial,
         prefix: concrete.prefix,
@@ -430,7 +439,7 @@ fn time_lock(LockPath { initial, concrete }: LockPath) -> Result<TemporalCounter
         lasso: None,
         blocked: Vec::new(),
         refinement: None,
-        final_delay: Some(concrete.last_stamp.sub(&stem)),
+        final_delay: Some(num.sub(&concrete.last_stamp, &stem)?),
         closure_stutters: Vec::new(),
     })
 }

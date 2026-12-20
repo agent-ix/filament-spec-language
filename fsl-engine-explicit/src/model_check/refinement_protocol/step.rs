@@ -10,28 +10,37 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_engine_kernel::model_check::refinement_kernel::{
     expression::read_expression,
     history::history_environment,
-    map::{lift_value, object_of},
+    map::{lift_value, object_of, MapError},
     read::step_target,
     step::{
-        check_initial, check_step_inner, fails, fault, passes, protocol_class_named, state_key,
-        step_row, stop_verdict, undefined, visible_part, Soft, StepProduct,
+        check_initial, check_step_inner, fails, fault, passes, protocol_class_named, step_row,
+        stop_verdict, undefined, visible_part, Soft, StepProduct,
     },
 };
 use fsl_engine_kernel::model_check::refinement_protocol_system::AbstractProtocolSystem;
-use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem, ResolvedStep, RowReading};
-use fsl_eval::simulation::protocol::StepKind;
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::{
+    ModelFinding, ModelSimState, ModelSystem, ResolvedStep, RowReading,
+};
+use fsl_eval::simulation::{ExpansionStop, StateKeyError};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, ProtocolCandidate, ProtocolTrace, Taken};
+use fsl_replay_base::certificate::simulation::vocabulary::{
+    ProtocolCandidate, ProtocolTrace, Taken,
+};
 use fsl_replay_base::model_check::counterexample::{
-    MappingRowRef, MappingSite, RefinementFailure, StepArgument, UndefinedEvaluation, UndefinedLocus,
-    UndefinedSite,
+    MappingRowRef, MappingSite, RefinementFailure, StepArgument, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use fsl_replay_base::model_check::refusal::ModelCheckRefusal;
-use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined, Undetermined};
+use fsl_replay_base::proof_result::refinement_values::{
+    EvalFailure, MappingUndetermined, Undetermined,
+};
 use fsl_replay_base::refinement::failure::vocabulary::{StepResult, StepVerdict};
 use fsl_replay_base::refinement::map::vocabulary::Lifting;
-use fsl_replay_base::refinement::read::vocabulary::{MappingTarget as StepTarget, RefinementRead, StepMapping};
+use fsl_replay_base::refinement::read::vocabulary::{
+    MappingTarget as StepTarget, RefinementRead, StepMapping,
+};
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_semantics::model::state::ModelState;
@@ -55,6 +64,7 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
     already_consumed: u64,
     retained: Option<&Budget>,
     search: ClosureSearch<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepResult, ModelCheckRefusal> {
     let verdict = check_initial(
         refinement,
@@ -62,6 +72,7 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
         abstract_system,
         index,
         concrete_initial,
+        ctx,
     );
     let StepVerdict::Passes { post, taken } = verdict else {
         return Ok(StepResult {
@@ -69,18 +80,20 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
             abstract_successors: 0,
         });
     };
-    let visible_key =
-        match abstract_system.state_key_of(&visible_part(refinement, &post.abstract_states[0])) {
-            Ok((key, _)) => key,
-            Err(_) => {
-                return Ok(StepResult {
-                    verdict: fault("mapped-state-encodes"),
-                    abstract_successors: 0,
-                })
-            }
-        };
+    let visible_key = match abstract_system
+        .state_key_of(&visible_part(refinement, &post.abstract_states[0]), ctx)
+    {
+        Ok((key, _)) => key,
+        Err(error) => {
+            return Ok(StepResult {
+                verdict: key_verdict(abstract_system, error, "mapped-state-encodes"),
+                abstract_successors: 0,
+            })
+        }
+    };
     let mut roots = Vec::new();
-    for candidate in protocol.initial() {
+    let mut initial = protocol.initial();
+    while let Some(candidate) = initial.next_with(ctx) {
         let candidate = candidate.map_err(ModelCheckRefusal::Protocol)?;
         let Some(state) = protocol.model_state(&candidate) else {
             return Ok(StepResult {
@@ -88,12 +101,16 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
                 abstract_successors: 0,
             });
         };
-        let Ok((key, _)) = abstract_system.state_key_of(&visible_part(refinement, state.state()))
-        else {
-            return Ok(StepResult {
-                verdict: fault("initial-state-encodes"),
-                abstract_successors: 0,
-            });
+        let key = match abstract_system
+            .state_key_of(&visible_part(refinement, state.state()), ctx)
+        {
+            Ok((key, _)) => key,
+            Err(error) => {
+                return Ok(StepResult {
+                    verdict: key_verdict(abstract_system, error, "initial-state-encodes"),
+                    abstract_successors: 0,
+                });
+            }
         };
         if key == visible_key {
             roots.push(candidate);
@@ -107,6 +124,7 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
         max_transitions,
         retained,
         search,
+        ctx,
     ) {
         Ok(closure) => closure,
         Err(ClosureError::Storage(error)) => return Err(error.into()),
@@ -160,12 +178,12 @@ pub(crate) fn check_protocol_step_with_transition_limit(
     already_consumed: u64,
     retained: Option<&Budget>,
     search: ClosureSearch<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepResult, ModelCheckRefusal> {
     let row = step
         .transition
         .and_then(|transition| step_row(refinement, transition));
-    let protocol_node =
-        row.is_some_and(|row| matches!(step_target(row), StepTarget::Node { .. }));
+    let protocol_node = row.is_some_and(|row| matches!(step_target(row), StepTarget::Node { .. }));
     let model_result = check_step_inner(
         refinement,
         concrete_system,
@@ -176,6 +194,7 @@ pub(crate) fn check_protocol_step_with_transition_limit(
             allow_protocol_node: protocol_node,
             merge_candidate_states: false,
         },
+        ctx,
     );
     let StepVerdict::Passes { mut post, taken } = model_result.verdict else {
         if matches!(
@@ -209,6 +228,7 @@ pub(crate) fn check_protocol_step_with_transition_limit(
             already_consumed,
             retained,
             search,
+            ctx,
         );
     }
     if protocol_node {
@@ -225,6 +245,7 @@ pub(crate) fn check_protocol_step_with_transition_limit(
             already_consumed,
             retained,
             search,
+            ctx,
         );
     }
     // In a protocol refinement, each protocol candidate already identifies
@@ -256,24 +277,25 @@ pub(crate) fn check_protocol_step_with_transition_limit(
             });
         }
     };
-    let visible_key =
-        match abstract_system.state_key_of(&visible_part(refinement, &post.abstract_states[0])) {
-            Ok((key, _)) => key,
-            Err(_) => {
-                return Ok(StepResult {
-                    verdict: fault("mapped-state-encodes"),
-                    abstract_successors: model_result.abstract_successors,
-                });
-            }
-        };
+    let visible_key = match abstract_system
+        .state_key_of(&visible_part(refinement, &post.abstract_states[0]), ctx)
+    {
+        Ok((key, _)) => key,
+        Err(error) => {
+            return Ok(StepResult {
+                verdict: key_verdict(abstract_system, error, "mapped-state-encodes"),
+                abstract_successors: model_result.abstract_successors,
+            });
+        }
+    };
     let mut matching = Vec::new();
     let mut count = model_result.abstract_successors;
     for before in &pre.abstract_protocol_states {
-        let expansion = match protocol.successors(before) {
+        let expansion = match protocol.successors(before, ctx) {
             Ok(expansion) => expansion,
-            Err(_) => {
+            Err(stop) => {
                 return Ok(StepResult {
-                    verdict: fault("protocol-expansion"),
+                    verdict: carried(protocol.model(), stop, "protocol-expansion"),
                     abstract_successors: count,
                 });
             }
@@ -293,13 +315,16 @@ pub(crate) fn check_protocol_step_with_transition_limit(
                     abstract_successors: count,
                 });
             };
-            let Ok((key, _)) =
-                abstract_system.state_key_of(&visible_part(refinement, state.state()))
-            else {
-                return Ok(StepResult {
-                    verdict: fault("protocol-model-state-encodes"),
-                    abstract_successors: count,
-                });
+            let key = match abstract_system
+                .state_key_of(&visible_part(refinement, state.state()), ctx)
+            {
+                Ok((key, _)) => key,
+                Err(error) => {
+                    return Ok(StepResult {
+                        verdict: key_verdict(abstract_system, error, "protocol-model-state-encodes"),
+                        abstract_successors: count,
+                    });
+                }
             };
             if key == visible_key {
                 match make_protocol_trace(
@@ -307,6 +332,7 @@ pub(crate) fn check_protocol_step_with_transition_limit(
                     before.clone(),
                     vec![transition],
                     vec![candidate],
+                    ctx,
                 ) {
                     Ok(trace) => matching.push(trace),
                     Err(verdict) => {
@@ -330,6 +356,7 @@ pub(crate) fn check_protocol_step_with_transition_limit(
         max_transitions,
         retained,
         search,
+        ctx,
     ) {
         Ok(closure) => closure,
         Err(ClosureError::Storage(error)) => return Err(error.into()),
@@ -345,10 +372,11 @@ pub(crate) fn check_protocol_step_with_transition_limit(
         .iter()
         .map(|path| path.endpoint().clone())
         .collect::<Vec<_>>();
-    candidates.sort_by_key(|candidate| protocol.state_key(candidate).ok().map(|(key, _)| key));
+    let keys: &EvalContext<'_> = ctx;
+    candidates.sort_by_key(|candidate| protocol.state_key(candidate, keys).ok().map(|(key, _)| key));
     candidates.dedup_by(|later, earlier| {
-        protocol.state_key(later).ok().map(|(key, _)| key)
-            == protocol.state_key(earlier).ok().map(|(key, _)| key)
+        protocol.state_key(later, keys).ok().map(|(key, _)| key)
+            == protocol.state_key(earlier, keys).ok().map(|(key, _)| key)
     });
     if candidates.is_empty() {
         return Ok(StepResult {
@@ -393,6 +421,7 @@ fn check_protocol_any_step(
     already_consumed: u64,
     retained: Option<&Budget>,
     search: ClosureSearch<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepResult, ModelCheckRefusal> {
     let mapped = match post.abstract_states.first() {
         Some(state) => state,
@@ -404,23 +433,34 @@ fn check_protocol_any_step(
         }
     };
     let visible = visible_part(refinement, mapped);
-    let Ok((visible_key, _)) = abstract_system.state_key_of(&visible) else {
-        return Ok(StepResult {
-            verdict: fault("mapped-state-encodes"),
-            abstract_successors: count,
-        });
+    let visible_key = match abstract_system.state_key_of(&visible, ctx) {
+        Ok((key, _)) => key,
+        Err(error) => {
+            return Ok(StepResult {
+                verdict: key_verdict(abstract_system, error, "mapped-state-encodes"),
+                abstract_successors: count,
+            });
+        }
     };
     let pre_visible = pre
         .abstract_states
         .first()
         .map(|state| visible_part(refinement, state));
-    let stuttered = pre_visible
-        .and_then(|state| abstract_system.state_key_of(&state).ok())
-        .is_some_and(|(key, _)| key == visible_key);
+    let stuttered = match pre_visible.map(|state| abstract_system.state_key_of(&state, ctx)) {
+        None => false,
+        Some(Ok((key, _))) => key == visible_key,
+        Some(Err(fsl_eval::simulation::StateKeyError::Encoding(_))) => false,
+        Some(Err(error)) => {
+            return Ok(StepResult {
+                verdict: key_verdict(abstract_system, error, "pre-state-encodes"),
+                abstract_successors: count,
+            });
+        }
+    };
     let mut seeds: Vec<ProtocolTrace> = if stuttered {
         let mut traces = Vec::new();
         for state in &pre.abstract_protocol_states {
-            match make_protocol_trace(protocol, state.clone(), Vec::new(), Vec::new()) {
+            match make_protocol_trace(protocol, state.clone(), Vec::new(), Vec::new(), ctx) {
                 Ok(trace) => traces.push(trace),
                 Err(verdict) => {
                     return Ok(StepResult {
@@ -446,11 +486,11 @@ fn check_protocol_any_step(
     let internal: std::collections::BTreeSet<&str> =
         super::read::abstract_internal_names(refinement).collect();
     for before in &pre.abstract_protocol_states {
-        let expansion = match protocol.successors(before) {
+        let expansion = match protocol.successors(before, ctx) {
             Ok(expansion) => expansion,
-            Err(_) => {
+            Err(stop) => {
                 return Ok(StepResult {
-                    verdict: fault("protocol-expansion"),
+                    verdict: carried(protocol.model(), stop, "protocol-expansion"),
                     abstract_successors: count,
                 });
             }
@@ -469,13 +509,16 @@ fn check_protocol_any_step(
                     abstract_successors: count,
                 });
             };
-            let Ok((key, _)) =
-                abstract_system.state_key_of(&visible_part(refinement, state.state()))
-            else {
-                return Ok(StepResult {
-                    verdict: fault("protocol-model-state-encodes"),
-                    abstract_successors: count,
-                });
+            let key = match abstract_system
+                .state_key_of(&visible_part(refinement, state.state()), ctx)
+            {
+                Ok((key, _)) => key,
+                Err(error) => {
+                    return Ok(StepResult {
+                        verdict: key_verdict(abstract_system, error, "protocol-model-state-encodes"),
+                        abstract_successors: count,
+                    });
+                }
             };
             if key == visible_key {
                 match make_protocol_trace(
@@ -483,6 +526,7 @@ fn check_protocol_any_step(
                     before.clone(),
                     vec![transition],
                     vec![candidate],
+                    ctx,
                 ) {
                     Ok(trace) => seeds.push(trace),
                     Err(verdict) => {
@@ -506,6 +550,7 @@ fn check_protocol_any_step(
         max_transitions,
         retained,
         search,
+        ctx,
     ) {
         Ok(closure) => closure,
         Err(ClosureError::Storage(error)) => return Err(error.into()),
@@ -521,10 +566,11 @@ fn check_protocol_any_step(
         .iter()
         .map(|path| path.endpoint().clone())
         .collect::<Vec<_>>();
-    candidates.sort_by_key(|candidate| protocol.state_key(candidate).ok().map(|(key, _)| key));
+    let keys: &EvalContext<'_> = ctx;
+    candidates.sort_by_key(|candidate| protocol.state_key(candidate, keys).ok().map(|(key, _)| key));
     candidates.dedup_by(|later, earlier| {
-        protocol.state_key(later).ok().map(|(key, _)| key)
-            == protocol.state_key(earlier).ok().map(|(key, _)| key)
+        protocol.state_key(later, keys).ok().map(|(key, _)| key)
+            == protocol.state_key(earlier, keys).ok().map(|(key, _)| key)
     });
     if candidates.is_empty() {
         return Ok(StepResult {
@@ -579,6 +625,7 @@ fn check_protocol_node_step(
     already_consumed: u64,
     retained: Option<&Budget>,
     search: ClosureSearch<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepResult, ModelCheckRefusal> {
     let Some(transition) = step.transition else {
         return Ok(StepResult {
@@ -615,21 +662,33 @@ fn check_protocol_node_step(
             abstract_successors: count,
         });
     };
-    let Ok(Some(resolved)) = concrete_system.resolve_step(&pre.concrete, application, step.post)
-    else {
-        return Ok(StepResult {
-            verdict: fault("a-protocol-node-row-resolves-its-concrete-step"),
-            abstract_successors: count,
-        });
+    let resolved = match concrete_system.resolve_step(&pre.concrete, application, step.post, ctx) {
+        Ok(Some(resolved)) => resolved,
+        Ok(None) => {
+            return Ok(StepResult {
+                verdict: fault("a-protocol-node-row-resolves-its-concrete-step"),
+                abstract_successors: count,
+            });
+        }
+        Err(stop) => {
+            return Ok(StepResult {
+                verdict: carried(
+                    concrete_system,
+                    stop,
+                    "a-protocol-node-row-resolves-its-concrete-step",
+                ),
+                abstract_successors: count,
+            });
+        }
     };
     let (evaluated, soft) = match evaluate_node_arguments(
         refinement,
         (concrete_system, abstract_system),
         pre,
         step,
-        row,
-        &resolved,
+        (row, &resolved),
         &protocol.node_binder_types(node),
+        ctx,
     ) {
         Ok(result) => result,
         Err(verdict) => {
@@ -661,19 +720,22 @@ fn check_protocol_node_step(
             abstract_successors: count,
         });
     };
-    let Ok((visible_key, _)) = abstract_system.state_key_of(&visible) else {
-        return Ok(StepResult {
-            verdict: fault("mapped-state-encodes"),
-            abstract_successors: count,
-        });
+    let visible_key = match abstract_system.state_key_of(&visible, ctx) {
+        Ok((key, _)) => key,
+        Err(error) => {
+            return Ok(StepResult {
+                verdict: key_verdict(abstract_system, error, "mapped-state-encodes"),
+                abstract_successors: count,
+            });
+        }
     };
     let mut matching = Vec::new();
     for before in &pre.abstract_protocol_states {
-        let expansion = match protocol.successors(before) {
+        let expansion = match protocol.successors(before, ctx) {
             Ok(expansion) => expansion,
-            Err(_) => {
+            Err(stop) => {
                 return Ok(StepResult {
-                    verdict: fault("protocol-expansion"),
+                    verdict: carried(protocol.model(), stop, "protocol-expansion"),
                     abstract_successors: count,
                 });
             }
@@ -696,13 +758,16 @@ fn check_protocol_node_step(
                     abstract_successors: count,
                 });
             };
-            let Ok((key, _)) =
-                abstract_system.state_key_of(&visible_part(refinement, state.state()))
-            else {
-                return Ok(StepResult {
-                    verdict: fault("protocol-model-state-encodes"),
-                    abstract_successors: count,
-                });
+            let key = match abstract_system
+                .state_key_of(&visible_part(refinement, state.state()), ctx)
+            {
+                Ok((key, _)) => key,
+                Err(error) => {
+                    return Ok(StepResult {
+                        verdict: key_verdict(abstract_system, error, "protocol-model-state-encodes"),
+                        abstract_successors: count,
+                    });
+                }
             };
             if key == visible_key {
                 match make_protocol_trace(
@@ -710,6 +775,7 @@ fn check_protocol_node_step(
                     before.clone(),
                     vec![candidate_transition],
                     vec![candidate],
+                    ctx,
                 ) {
                     Ok(trace) => matching.push(trace),
                     Err(verdict) => {
@@ -733,6 +799,7 @@ fn check_protocol_node_step(
         max_transitions,
         retained,
         search,
+        ctx,
     ) {
         Ok(closure) => closure,
         Err(ClosureError::Storage(error)) => return Err(error.into()),
@@ -748,10 +815,11 @@ fn check_protocol_node_step(
         .iter()
         .map(|path| path.endpoint().clone())
         .collect::<Vec<_>>();
-    candidates.sort_by_key(|candidate| protocol.state_key(candidate).ok().map(|(key, _)| key));
+    let keys: &EvalContext<'_> = ctx;
+    candidates.sort_by_key(|candidate| protocol.state_key(candidate, keys).ok().map(|(key, _)| key));
     candidates.dedup_by(|later, earlier| {
-        protocol.state_key(later).ok().map(|(key, _)| key)
-            == protocol.state_key(earlier).ok().map(|(key, _)| key)
+        protocol.state_key(later, keys).ok().map(|(key, _)| key)
+            == protocol.state_key(earlier, keys).ok().map(|(key, _)| key)
     });
     if candidates.is_empty() {
         return Ok(StepResult {
@@ -844,11 +912,12 @@ fn protocol_closure(
     transition_limit: u64,
     retained: Option<&Budget>,
     search: ClosureSearch<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(Vec<ProtocolCandidate>, u64), ClosureError> {
-    let traces = seeds
-        .into_iter()
-        .map(|start| make_protocol_trace(system, start, Vec::new(), Vec::new()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut traces = Vec::with_capacity(seeds.len());
+    for start in seeds {
+        traces.push(make_protocol_trace(system, start, Vec::new(), Vec::new(), ctx)?);
+    }
     let (traces, expanded) = protocol_closure_traces(
         refinement,
         system,
@@ -857,13 +926,14 @@ fn protocol_closure(
         transition_limit,
         retained,
         search,
+        ctx,
     )?;
     let mut keyed = Vec::new();
     for trace in traces {
         let candidate = trace.endpoint().clone();
         let (key, _) = system
-            .state_key(&candidate)
-            .map_err(|_| Box::new(fault("protocol-state-encodes")))?;
+            .state_key(&candidate, ctx)
+            .map_err(|error| Box::new(protocol_key_verdict(system, error)))?;
         keyed.push((key, candidate));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -879,18 +949,19 @@ fn make_protocol_trace(
     start: ProtocolCandidate,
     transitions: Vec<fsl_eval::simulation::protocol::ProtocolTransition>,
     candidates: Vec<ProtocolCandidate>,
+    ctx: &EvalContext<'_>,
 ) -> Result<ProtocolTrace, Box<StepVerdict>> {
     let start_key = system
-        .state_key(&start)
-        .map_err(|_| Box::new(fault("protocol-state-encodes")))?
+        .state_key(&start, ctx)
+        .map_err(|error| Box::new(protocol_key_verdict(system, error)))?
         .0;
     let candidate_keys = candidates
         .iter()
         .map(|candidate| {
             system
-                .state_key(candidate)
+                .state_key(candidate, ctx)
                 .map(|(key, _)| key)
-                .map_err(|_| Box::new(fault("protocol-state-encodes")))
+                .map_err(|error| Box::new(protocol_key_verdict(system, error)))
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ProtocolTrace {
@@ -945,10 +1016,47 @@ fn charge_closure_path(
         Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
             Undetermined::UndecidedSuccessor,
         ))),
-        Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
-            Err(Box::new(fault("a-byte-charge-is-no-kernel-charge")))
-        }
+        // A kernel stop stays the route's stop.
+        Err(BudgetStop::Kernel(stop)) => Err(Box::new(StepVerdict::NativeConstruction(
+            ExpansionStop::from_stop(stop),
+        ))),
+        Err(BudgetStop::NotHeld(_)) => Err(Box::new(fault("a-byte-charge-is-no-kernel-charge"))),
     }
+}
+
+/// The verdict for a stopped evaluation whose own failure is the broken
+/// invariant `invariant`: a carried stop stays the stop.
+pub(super) fn carried(
+    system: &ModelSystem<'_>,
+    stop: ExpansionStop,
+    invariant: &'static str,
+) -> StepVerdict {
+    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
+        stop_verdict(system, stop)
+    } else {
+        fault(invariant)
+    }
+}
+
+/// The verdict for a state key `error` of `system`: an encoding refusal is
+/// the broken invariant `invariant`, and a stop is carried.
+pub(super) fn key_verdict(
+    system: &ModelSystem<'_>,
+    error: StateKeyError,
+    invariant: &'static str,
+) -> StepVerdict {
+    match error {
+        StateKeyError::Encoding(_) => fault(invariant),
+        StateKeyError::Stopped(stop) => stop_verdict(system, ExpansionStop::from_stop(stop)),
+    }
+}
+
+/// [`key_verdict`] for a protocol candidate's state key.
+pub(super) fn protocol_key_verdict(
+    system: &AbstractProtocolSystem<'_>,
+    error: StateKeyError,
+) -> StepVerdict {
+    key_verdict(system.model(), error, "protocol-state-encodes")
 }
 
 pub(crate) fn protocol_class(
@@ -1040,6 +1148,7 @@ pub(crate) fn check_protocol_state_relations(
     ),
     edges: &[fsl_replay_base::certificate::simulation::vocabulary::CertifiedEdge],
     position_index: u64,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolStateRelation, ProtocolRelationError> {
     use fsl_eval::simulation::model::TerminalClass;
     use std::collections::{BTreeMap, BTreeSet};
@@ -1052,23 +1161,18 @@ pub(crate) fn check_protocol_state_relations(
             continue;
         };
         let row = step_row(refinement, transition);
-        if row.is_some_and(|row| {
-            matches!(
-                step_target(row),
-                StepTarget::Stutter | StepTarget::Any
-            )
-        }) {
+        if row.is_some_and(|row| matches!(step_target(row), StepTarget::Stutter | StepTarget::Any))
+        {
             concrete_stable = false;
         }
         let mut record_visible =
             |transition: &fsl_eval::simulation::protocol::ProtocolTransition| {
-                let class =
-                    protocol_transition_class(protocol, transition).ok_or_else(|| {
-                        ProtocolRelationError::Fault(InternalFault::new(
-                            "refinement-relation",
-                            "protocol-transition-has-class",
-                        ))
-                    })?;
+                let class = protocol_transition_class(protocol, transition).ok_or_else(|| {
+                    ProtocolRelationError::Fault(InternalFault::new(
+                        "refinement-relation",
+                        "protocol-transition-has-class",
+                    ))
+                })?;
                 if internal.contains(class.as_str())
                     || transition.kind() == fsl_eval::simulation::protocol::StepKind::Finish
                 {
@@ -1119,7 +1223,7 @@ pub(crate) fn check_protocol_state_relations(
     let mut expanded = 0_u64;
     for candidate in &position.abstract_protocol_states {
         let Some((expansion, terminal)) = protocol
-            .successors_and_terminal(candidate)
+            .successors_and_terminal(candidate, ctx)
             .map_err(ProtocolRelationError::Expansion)?
         else {
             return Err(ProtocolRelationError::Fault(InternalFault::new(
@@ -1214,7 +1318,7 @@ pub(crate) fn check_protocol_state_relations(
         let class = match terminal {
             Some(class) => class,
             None => concrete
-                .terminal_class(concrete_state, false)
+                .terminal_class(concrete_state, false, ctx)
                 .map_err(ProtocolRelationError::Expansion)?,
         };
         let concrete_intended = match class {
@@ -1261,24 +1365,35 @@ fn evaluate_node_arguments(
     systems: (&ModelSystem<'_>, &ModelSystem<'_>),
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
-    row: &dyn StepMapping,
-    resolved: &ResolvedStep,
-    declared: &[filament_exact::ValueType],
+    (row, resolved): (&dyn StepMapping, &ResolvedStep),
+    declared: &[&filament_exact::ValueType],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<NodeArgumentValues, StepVerdict> {
     let (concrete_system, abstract_system) = systems;
     let concrete_operation = &resolved.operation;
     let StepTarget::Node { arguments, .. } = step_target(row) else {
         return Err(fault("a-protocol-node-row-targets-a-node"));
     };
-    let observed = history_environment(&pre.history, concrete_system, &pre.concrete)
-        .map_err(|_| fault("pre-history-names-its-objects"))
-        .and_then(|history| {
-            concrete_system
-                .observe_with_history(&pre.concrete, history)
-                .map_err(|_| fault("pre-state-observes"))
+    let history = history_environment(&pre.history, concrete_system, &pre.concrete, ctx)
+        .map_err(|error| match error {
+            MapError::Failed(_) => fault("pre-history-names-its-objects"),
+            MapError::Stopped(stop) => stop_verdict(concrete_system, stop),
         })?;
-    let mut bindings = vec![Value::Reference(resolved.receiver.clone())];
-    bindings.extend(resolved.arguments.iter().cloned());
+    let observed = concrete_system
+        .observe_with_history(&pre.concrete, history, ctx)
+        .map_err(|stop| carried(concrete_system, stop, "pre-state-observes"))?;
+    let bindings = |ctx: &EvalContext<'_>| -> Result<Vec<Value>, StepVerdict> {
+        let mut bindings = Vec::with_capacity(resolved.arguments.len().saturating_add(1));
+        bindings.push(Value::Reference(resolved.receiver.clone()));
+        for argument in &resolved.arguments {
+            bindings.push(
+                argument
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| stop_verdict(concrete_system, ExpansionStop::from_stop(stop)))?,
+            );
+        }
+        Ok(bindings)
+    };
     let object = object_of(concrete_system, &pre.concrete, &resolved.receiver);
     let mut soft = Soft::default();
     let mut values = Vec::with_capacity(arguments.len());
@@ -1292,17 +1407,21 @@ fn evaluate_node_arguments(
             operation: concrete_operation.clone(),
             argument: StepArgument::Parameter(index),
         };
+        let copied = bindings(ctx)?;
         let evaluated =
-            match read_expression(*expression, concrete_system, &observed, bindings.clone()) {
-                Err(_) => return Err(fault("node-row-argument-evaluates")),
+            match read_expression(*expression, concrete_system, &observed, copied, ctx) {
+                Err(stop) => return Err(carried(concrete_system, stop, "node-row-argument-evaluates")),
                 Ok(RowReading::Value(value)) => {
                     match lift_value(
                         refinement,
                         concrete_system,
                         abstract_system,
-                        declared.get(index),
+                        declared.get(index).copied(),
                         value,
-                    ) {
+                        ctx,
+                    )
+                    .map_err(|stop| stop_verdict(concrete_system, stop))?
+                    {
                         Ok(value) => Ok(value),
                         Err(Lifting::Unmapped(concrete_type)) => Err(StepVerdict::Undetermined(
                             Undetermined::Mapping(Box::new(MappingUndetermined {
@@ -1315,8 +1434,11 @@ fn evaluate_node_arguments(
                     }
                 }
                 Ok(RowReading::Undefined(cause)) => {
-                    let Ok((bytes, _)) = concrete_system.state_key_of(step.post.state()) else {
-                        return Err(fault("post-state-encodes"));
+                    let bytes = match concrete_system.state_key_of(step.post.state(), ctx) {
+                        Ok((bytes, _)) => bytes,
+                        Err(error) => {
+                            return Err(key_verdict(concrete_system, error, "post-state-encodes"))
+                        }
                     };
                     Err(undefined(UndefinedEvaluation {
                         site: UndefinedSite {
