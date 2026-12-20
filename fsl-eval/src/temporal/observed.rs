@@ -25,11 +25,12 @@ use filament_exact::{ObjectReference, Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::engine::DecisiveSearch;
 use super::facts::ClauseFacts;
 use super::finite_window::{evaluate_finite_window, TimestampedTrace, Valuation};
-use super::letters::{classify, copy_value, copy_values, Classified};
+use super::letters::{classify, copy_value, copy_values, letter_stop, Classified};
 use super::observed_aggregate;
 use super::tape::{TapeEntry, TapeLetter, TapeReading};
 use super::window::{
@@ -1189,7 +1190,11 @@ impl ObservedLetters<'_> {
 
 impl TemporalLetters for ObservedLetters<'_> {
     #[implements("FSpec-FR-370-AC-23")]
-    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+    fn begin_position(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), LetterStop> {
         // The tape caches only letters that already passed admission. Silent
         // extension positions carry no live observation.
         if self.is_silent(position) || self.taped(position).is_some() {
@@ -1221,6 +1226,7 @@ impl TemporalLetters for ObservedLetters<'_> {
             objects,
             position,
             &mut self.stopped,
+            ctx,
         )
     }
 
@@ -2165,12 +2171,26 @@ fn check_position_population(
     objects: &ObjectEnvironment,
     position: TemporalPosition,
     stopped: &mut Option<HoldsStop>,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), LetterStop> {
-    if let Some(refusal) =
-        evaluator.temporal_population_refusal(clause, key, claim, &|_, population| {
-            objects.population_size_by_declaration(population)
-        })?
-    {
+    let checked = evaluator
+        .temporal_population_refusal(
+            clause,
+            key,
+            claim,
+            &|_, population| objects.population_size_by_declaration(population),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|failure| match failure {
+            AdmissionFailure::Stopped(stop) => LetterStop::of_kernel(ctx, stop),
+            AdmissionFailure::Fault(fault) => LetterStop::Fault(fault),
+            AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => letter_stop(
+                "temporal.population",
+                "population-check-returns-no-admission-record",
+            ),
+        })?;
+    if let Some(refusal) = checked {
         *stopped = Some(HoldsStop::Refused {
             at: position,
             evaluation: population_refusal_evaluation(refusal.clone()),
@@ -2533,7 +2553,11 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
 
 impl TemporalLetters for PackageLetters<'_> {
     #[implements("FSpec-FR-370-AC-23")]
-    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+    fn begin_position(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), LetterStop> {
         let PackagePositions::Objects { environments, .. } = self.positions else {
             return Ok(());
         };
@@ -2550,6 +2574,7 @@ impl TemporalLetters for PackageLetters<'_> {
             objects,
             position,
             &mut self.stopped,
+            ctx,
         )
     }
 
@@ -2925,7 +2950,11 @@ struct PackageWindowLetters<'a> {
 }
 
 impl TemporalLetters for PackageWindowLetters<'_> {
-    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+    fn begin_position(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), LetterStop> {
         if self
             .valuations
             .silent_from
@@ -2933,7 +2962,7 @@ impl TemporalLetters for PackageWindowLetters<'_> {
         {
             return Ok(());
         }
-        self.inner.begin_position(position)
+        self.inner.begin_position(position, ctx)
     }
 
     #[implements("FR-531-AC-78")]
