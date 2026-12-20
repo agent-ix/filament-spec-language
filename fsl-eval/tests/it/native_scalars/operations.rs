@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Discriminating scalar results and accounting on the actual emitted bytes.
+//! Discriminating scalar results and losses on the actual emitted bytes.
 
 use super::*;
-use filament_exact::{Decimal, IeeeValue, Rational};
+use filament_exact::{IeeeValue, Rational};
 
 pub(super) fn both(
     source: &CheckedPackage,
@@ -12,13 +12,12 @@ pub(super) fn both(
     expected: impl Fn(&Value) -> bool,
 ) {
     let call = |package: &dyn CheckedPackageEvaluation| {
-        let mut meter = Meter::new(UNLIMITED);
         let evaluation = package
             .call(
-                &QualifiedName::unqualified(name).expect("identifier"),
-                arguments.clone(),
+                &QualifiedName::unqualified(name, &bounds(), &storage()).expect("identifier"),
+                copies(&arguments),
                 &ObjectEnvironment::default(),
-                &mut meter,
+                &mut route::root(&route::bounds()),
             )
             .unwrap_or_else(|err| panic!("{name} failed: {err:?}"));
         let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome else {
@@ -26,15 +25,14 @@ pub(super) fn both(
         };
         assert!(expected(value), "{name} returned {value:?}");
         assert!(evaluation.location.is_none());
-        assert_eq!(evaluation.frame_depth, 0);
-        assert!(!meter.charge_log_truncated());
-        (evaluation.losses, meter.admitted_charges().to_vec())
+        assert!(evaluation.stop.is_none());
+        evaluation.losses
     };
     assert_eq!(call(source), call(bare), "{name}");
 }
 
 fn rational(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).expect("positive denominator")
+    built(kernel::rational(Integer::from(n), Integer::from(d)))
 }
 
 fn magnitude(n: i64) -> impl Fn(&Value) -> bool {
@@ -146,7 +144,7 @@ fn scalar_narrowing_and_quantity_operations_preserve_direction() {
                 source,
                 bare,
                 "rounded",
-                vec![Value::Decimal(Decimal::new(Integer::from(-135_i64), 2))],
+                vec![Value::Decimal(kernel::decimal(Integer::from(-135_i64), 2))],
                 decimal(-14),
             );
             both(

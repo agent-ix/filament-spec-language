@@ -10,36 +10,24 @@
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    FieldValue, Integer, JsonObject, Meter, Outcome, ScalarLimits, TextPayload, TextProfile,
-    TextType, Uuid, Value,
+    FieldValue, Integer, JsonObject, Outcome, TextPayload, TextProfile, TextType, Uuid, Value,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
+
 mod collections;
 mod operations;
 mod text;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 fn try_package(functions: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     let text = format!(
@@ -56,7 +44,7 @@ fn try_package(functions: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefus
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -91,10 +79,10 @@ fn run(
 ) -> Result<Outcome<Value>, CallFailure> {
     package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier"),
             arguments,
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .map(|evaluation| match evaluation.outcome {
             FamilyOutcome::Evaluated(outcome) => outcome,
@@ -118,7 +106,7 @@ fn assert_pair(
     expected: bool,
 ) {
     assert_eq!(
-        truth(package, eq, vec![a.clone(), b.clone()]),
+        truth(package, eq, vec![copy(&a), copy(&b)]),
         expected,
         "{eq}"
     );
@@ -126,7 +114,17 @@ fn assert_pair(
 }
 
 fn string(text: &str) -> Value {
-    Value::String(text.to_owned())
+    built(Value::string(text, &bounds(), &storage()))
+}
+
+/// A copy of `value` under the roomy fixture limits.
+fn copy(value: &Value) -> Value {
+    built(value.checked_copy(&bounds(), &storage()))
+}
+
+/// Copies of `values` under the roomy fixture limits.
+fn copies(values: &[Value]) -> Vec<Value> {
+    values.iter().map(copy).collect()
 }
 
 fn uuid(text: &str) -> Value {
@@ -145,11 +143,10 @@ const STRING_UUID: &str = "\
 
 fn nfc_text(payload: &str) -> Value {
     let nfc = TextType::new(0, 8, TextProfile::Nfc).expect("a Text type");
-    let Outcome::Completed(text) = filament_exact::admit_text(
-        &TextPayload::from_utf8(payload.as_bytes()).expect("UTF-8"),
-        &nfc,
-        &mut Meter::new(UNLIMITED),
-    ) else {
+    let payload = built(TextPayload::construct(payload, None, &bounds(), &storage()));
+    let Outcome::Completed(text) =
+        filament_exact::admit_text(&payload, &nfc, &bounds(), &storage())
+    else {
         panic!("the payload is admitted");
     };
     Value::Text(text)
@@ -317,7 +314,7 @@ fn bytes_equality_length_concat_and_literals() {
          function catb using v(a: Bytes, b: Bytes): Bytes pure { concat(a, b) }\n\
          function lit using v(): Boolean pure { eqb(Bytes(\"00ff\"), Bytes(\"00ff\")) }\n",
     );
-    let bytes = |octets: &[u8]| Value::Bytes(octets.to_vec());
+    let bytes = |octets: &[u8]| built(Value::bytes(octets, &bounds(), &storage()));
     assert_pair(&package, ("eqb", "neb"), bytes(&[]), bytes(&[]), true);
     assert_pair(
         &package,
@@ -350,13 +347,13 @@ fn bytes_equality_length_concat_and_literals() {
     }
     let joined = run(&package, "catb", vec![bytes(&[0, 255]), bytes(&[16])]).unwrap();
     assert!(
-        matches!(joined, Outcome::Completed(Value::Bytes(ref octets)) if octets == &[0, 255, 16]),
+        matches!(joined, Outcome::Completed(Value::Bytes(ref octets)) if octets.as_slice() == [0, 255, 16]),
         "{joined:?}"
     );
     for (left, right) in [(&[][..], &[0, 255][..]), (&[0, 255][..], &[][..])] {
         let outcome = run(&package, "catb", vec![bytes(left), bytes(right)]).unwrap();
         assert!(
-            matches!(&outcome, Outcome::Completed(Value::Bytes(value)) if value == &[0, 255]),
+            matches!(&outcome, Outcome::Completed(Value::Bytes(value)) if value.as_slice() == [0, 255]),
             "{outcome:?}"
         );
     }
@@ -373,7 +370,8 @@ fn json_object_equality_and_literals() {
          function lit using v(): Boolean pure { JsonObject(\"{\\\"a\\\":1}\") = JsonObject(\"{\\\"a\\\":1}\") }\n",
     );
     assert!(truth(&package, "lit", vec![]));
-    let json = |text| Value::JsonObject(JsonObject::from_json_text(text).unwrap());
+    let json =
+        |text| Value::JsonObject(JsonObject::from_json_text(text, &bounds(), &storage()).unwrap());
     for (left, right, expected) in [
         (
             r#"{"a":1,"b":[true,null]}"#,
@@ -408,8 +406,8 @@ fn debug_of(result: &Result<Outcome<Value>, CallFailure>) -> String {
 fn both_routes(functions: &str, entry: &str, arguments: &[Value]) -> (String, String) {
     with_routes(functions, |source, bare| {
         (
-            debug_of(&run(source, entry, arguments.to_vec())),
-            debug_of(&run(bare, entry, arguments.to_vec())),
+            debug_of(&run(source, entry, copies(arguments))),
+            debug_of(&run(bare, entry, copies(arguments))),
         )
     })
 }
@@ -426,7 +424,8 @@ fn with_routes<T>(
     )
     .expect("the checked package emits its native literals");
     let no_models =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
+            .expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -462,8 +461,8 @@ fn checked_text_equality_preserves_the_operand_profile() {
         r#"function e3 using v(x: Text[0, 8; nfc]): Boolean pure { x = Text("é") }"#,
         |source, bare| {
             let argument = nfc_text("e\u{301}");
-            assert!(truth(source, "e3", vec![argument.clone()]));
-            bare.project_function("e3")
+            assert!(truth(source, "e3", vec![copy(&argument)]));
+            bare.project_function("e3", &bounds(), &storage())
                 .expect("the checked Text equality projects")
                 .expect("the emitted function exists");
             assert!(matches!(
@@ -503,7 +502,7 @@ const JSON_ROUTES: &str = "\
 #[test]
 fn bytes_composition_and_literal_length() {
     let package = package(BYTES_ROUTES);
-    let bytes = |octets: &[u8]| Value::Bytes(octets.to_vec());
+    let bytes = |octets: &[u8]| built(Value::bytes(octets, &bounds(), &storage()));
     assert!(truth(
         &package,
         "e12",
@@ -521,7 +520,7 @@ fn bytes_composition_and_literal_length() {
     ));
     let left = run(&package, "catb", vec![bytes(&[1, 2]), bytes(&[3])]).unwrap();
     assert!(
-        matches!(&left, Outcome::Completed(Value::Bytes(value)) if value == &[1, 2, 3]),
+        matches!(&left, Outcome::Completed(Value::Bytes(value)) if value.as_slice() == [1, 2, 3]),
         "{left:?}"
     );
 }
@@ -546,7 +545,8 @@ fn native_literals_compare_over_record_call_and_let_routes() {
 #[test]
 fn json_object_admits_every_canonical_root_and_compares_by_value() {
     let package = package(JSON_ROUTES);
-    let json = |text| Value::JsonObject(JsonObject::from_json_text(text).unwrap());
+    let json =
+        |text| Value::JsonObject(JsonObject::from_json_text(text, &bounds(), &storage()).unwrap());
     let roots = [
         "{}",
         "[]",
@@ -580,7 +580,7 @@ fn json_object_admits_every_canonical_root_and_compares_by_value() {
 #[trace("TC-1231", "FR-091-AC-56", "FR-093-AC-78", "FR-940-AC-70")]
 #[test]
 fn source_and_strict_package_routes_agree_on_native_literals_and_operations() {
-    let bytes = |octets: &[u8]| Value::Bytes(octets.to_vec());
+    let bytes = |octets: &[u8]| built(Value::bytes(octets, &bounds(), &storage()));
     let cases: Vec<(&str, &str, Vec<Value>)> = vec![
         (BYTES_ROUTES, "via_record", vec![]),
         (BYTES_ROUTES, "via_call", vec![]),
@@ -640,22 +640,31 @@ fn a_duration_parameter_is_the_seconds_quantity_in_equality_conversion_and_arith
         parameter("qty", 0),
         "D1: Duration is the type of a Quantity<s> parameter"
     );
-    let rational = |numerator: i64, denominator: i64| {
-        Rational::from_integer(Integer::from(numerator))
-            .div(&Rational::from_integer(Integer::from(denominator)))
-            .expect("a nonzero denominator")
+    let rational = |numerator: i64, denominator: i64| -> Rational {
+        built(kernel::rational(
+            Integer::from(numerator),
+            Integer::from(denominator),
+        ))
     };
     let seconds = |name: &str, index: usize, value: Rational| {
         Value::Quantity(Quantity::new(value, parameter(name, index)))
     };
     // D2.
-    for (value, expected) in [(rational(3, 2), true), (rational(2, 1), false)] {
+    for ((numerator, denominator), expected) in [((3, 2), true), ((2, 1), false)] {
         assert_eq!(
-            truth(&package, "dur", vec![seconds("dur", 0, value.clone())]),
+            truth(
+                &package,
+                "dur",
+                vec![seconds("dur", 0, rational(numerator, denominator))]
+            ),
             expected
         );
         assert_eq!(
-            truth(&package, "qty", vec![seconds("qty", 0, value)]),
+            truth(
+                &package,
+                "qty",
+                vec![seconds("qty", 0, rational(numerator, denominator))]
+            ),
             expected
         );
     }
