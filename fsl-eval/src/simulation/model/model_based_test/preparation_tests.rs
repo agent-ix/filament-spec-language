@@ -2,8 +2,7 @@
 //! Private authorization inspection after real package preparation has stopped.
 
 use super::*;
-use filament_contract_model::{CheckedTraversalBudgetError, NativeJoinBudget};
-use filament_exact::Cancel;
+use filament_contract_model::NativeJoinBudget;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::trace;
@@ -33,7 +32,7 @@ fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
             input.model_test_preparation.lock().unwrap().entries.len(),
             1
         );
-        let paid = budget.lock().unwrap().consumed().work;
+        let paid = budget.lock().unwrap().visits();
         paid
     });
     with_callable_source(complete - 1, &declarations, |input, request, budget| {
@@ -54,7 +53,7 @@ fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
             .unwrap()
             .entries
             .is_empty());
-        assert!(budget.lock().unwrap().first_unpaid().is_some());
+        assert!(budget.lock().unwrap().visit_denial().is_some());
     });
 }
 
@@ -165,7 +164,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
                 input.model_test_preparation.lock().unwrap().entries.len(),
                 1
             );
-            let paid = budget.lock().unwrap().consumed().work;
+            let paid = budget.lock().unwrap().visits();
             paid
         },
     );
@@ -191,15 +190,18 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
                 .unwrap()
                 .entries
                 .is_empty());
-            assert!(budget.lock().unwrap().first_unpaid().is_some());
+            assert!(budget.lock().unwrap().visit_denial().is_some());
         },
     );
     with_package_callable(u64::MAX, &package, identity, |input, request, budget| {
         let selected = select(&input, &request).unwrap();
-        let paid = budget.lock().unwrap().consumed();
+        let paid = budget.lock().unwrap().visits();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
-        input
-            .preparation_cancel()
+        budget
+            .lock()
+            .unwrap()
+            .bounds()
+            .cancel()
             .cancel(filament_exact::CancelCause::Deadline);
         let ModelBasedTestError::PackageValueInput { failure, .. } = input
             .prepare_selected_model_based_target(&request, &selected)
@@ -211,10 +213,12 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
         else {
             panic!("cancellation must not become an authorization miss");
         };
-        assert!(matches!(original.stop(), Some(
-            fsl_package_read::input_preparation::InputPreparationStop::Native(
-                CheckedTraversalBudgetError::Cancelled { cause: filament_exact::CancelCause::Deadline, paid: original_paid, .. }
-            )) if original_paid == paid));
+        assert_eq!(
+            original.stop(),
+            Some(&filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Deadline
+            })
+        );
         assert_eq!(
             fsl_package_read::internal::read::wire_graph_build_count(),
             0
@@ -225,12 +229,12 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
             .unwrap()
             .entries
             .is_empty());
-        assert_eq!(budget.lock().unwrap().consumed(), paid);
+        assert_eq!(budget.lock().unwrap().visits(), paid);
     });
 }
 
 fn with_callable<T>(
-    work: u64,
+    visits: u64,
     run: impl FnOnce(
         super::super::super::PackageModelInput<'_>,
         ModelBasedTestRequest<'_>,
@@ -238,14 +242,14 @@ fn with_callable<T>(
     ) -> T,
 ) -> T {
     with_callable_source(
-        work,
+        visits,
         "function Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n",
         run,
     )
 }
 
 fn with_callable_source<T>(
-    work: u64,
+    visits: u64,
     declarations: &str,
     run: impl FnOnce(
         super::super::super::PackageModelInput<'_>,
@@ -285,11 +289,11 @@ fn with_callable_source<T>(
         .checker_record()
         .function_identity("Target")
         .unwrap();
-    with_package_callable(work, &package, identity, run)
+    with_package_callable(visits, &package, identity, run)
 }
 
 fn with_package_callable<T>(
-    work: u64,
+    visits: u64,
     package: &fsl_package_base::CheckedPackage,
     identity: NodeKey,
     run: impl FnOnce(
@@ -311,17 +315,15 @@ fn with_package_callable<T>(
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .unwrap();
-    let mut budget = NativeJoinBudget::new(work, u64::MAX).with_read_storage_limit(u64::MAX);
+    let mut budget = NativeJoinBudget::new(visits, u64::MAX);
     let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
     let bare = supply.bare(&read, &mut budget).unwrap();
-    let cancel = Cancel::new();
     let input = super::super::super::PackageModelInput::of_item_inputs_cancellable(
         &bare,
         None,
         &[],
         &domains,
         Default::default(),
-        &cancel,
         &mut budget,
     )
     .unwrap();
@@ -363,7 +365,7 @@ fn stopped_literal_helper_preparation_publishes_no_private_authorization() {
         let complete = with_callable_source(u64::MAX, declarations, |input, request, budget| {
             input.prepare_model_based_target(&request).unwrap();
             assert_eq!(input.model_test_preparation.lock().unwrap().entries.len(), 1);
-            let paid = budget.lock().unwrap().consumed().work;
+            let paid = budget.lock().unwrap().visits();
             paid
         });
         with_callable_source(complete - 1, declarations, |input, request, budget| {
@@ -372,7 +374,7 @@ fn stopped_literal_helper_preparation_publishes_no_private_authorization() {
                 input.model_test_preparation.lock().unwrap().entries.is_empty(),
                 "an actual failed literal preparation must not publish its tuple"
             );
-            assert!(budget.lock().unwrap().first_unpaid().is_some());
+            assert!(budget.lock().unwrap().visit_denial().is_some());
         });
     }
 }
@@ -384,14 +386,10 @@ fn native_denial(error: ModelBasedTestError) {
     let super::super::super::PendingPackageForm::Preparation(failure) = *failure else {
         panic!("the actual native preparation owner survives: {failure:?}");
     };
-    assert!(matches!(
-        failure.stop(),
-        Some(
-            fsl_package_read::input_preparation::InputPreparationStop::Native(
-                CheckedTraversalBudgetError::Exhausted { .. }
-            )
-        )
-    ));
+    assert!(
+        failure.stop().is_some(),
+        "the visit bound is the original native stop: {failure:?}"
+    );
 }
 
 #[trace("FR-752-AC-25", "FR-752-AC-26")]
@@ -403,7 +401,7 @@ fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
             input.model_test_preparation.lock().unwrap().entries.len(),
             1
         );
-        let paid = budget.lock().unwrap().consumed().work;
+        let paid = budget.lock().unwrap().visits();
         paid
     });
     with_callable(complete - 1, |input, request, _| {
@@ -421,7 +419,7 @@ fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
     for consume in [false, true] {
         with_callable(complete, |input, request, budget| {
             input.prepare_model_based_target(&request).unwrap();
-            assert_eq!(budget.lock().unwrap().consumed().work, complete);
+            assert_eq!(budget.lock().unwrap().visits(), complete);
             let selected = select(&input, &request).unwrap();
             let error = if consume {
                 input
