@@ -1467,7 +1467,9 @@ pub(super) fn lift(
         if denominator.is_zero() {
             return Ok(None);
         }
-        meter.ratio(&Integer::from(numerator), &denominator).map(Some)
+        meter
+            .ratio(&Integer::from(numerator), &denominator)
+            .map(Some)
     };
     let mut model = Vec::new();
     model
@@ -1523,16 +1525,17 @@ pub(super) fn aged(
     meter: &ProbabilityCheck<'_>,
 ) -> Result<Owed<Age>, ProbabilityDocumentError> {
     let mut failure = None;
-    let aged = owed.each_due(&mut |due| {
-        match meter.add(&due.mark, by).and_then(|mark| held(meter, mark)) {
-            Ok(mark) => Owed::Wait(Due {
-                mark,
-                ..due.clone()
-            }),
-            Err(error) => {
-                failure.get_or_insert(error);
-                Owed::Wait(due.clone())
-            }
+    let aged = owed.each_due(&mut |due| match meter
+        .add(&due.mark, by)
+        .and_then(|mark| held(meter, mark))
+    {
+        Ok(mark) => Owed::Wait(Due {
+            mark,
+            ..due.clone()
+        }),
+        Err(error) => {
+            failure.get_or_insert(error);
+            Owed::Wait(due.clone())
         }
     });
     match failure {
@@ -1940,7 +1943,19 @@ mod tests {
 
     use super::*;
     use crate::probability_certificate::region_key::NativeRegionKey;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
+
+    fn with_check<T>(body: impl FnOnce(&ProbabilityCheck<'_>) -> T) -> T {
+        let limits = crate::probability_certificate::document::tests::limits();
+        let fixture = FixtureContext::new();
+        let bounds = crate::probability_certificate::ProbabilityBounds::new(
+            &limits,
+            fixture.bounds().cancel(),
+        );
+        let check = ProbabilityCheck::start(&bounds);
+        body(&check)
+    }
 
     #[test]
     #[trace("FR-204-AC-21")]
@@ -1964,16 +1979,42 @@ mod tests {
         let owed = at_origin(&clause, &mut [], &|index| index == 1, &age(0, 1));
         let clocks = race_clocks(&clause, &owed).expect("pending interval clocks");
         assert_eq!(clocks, vec![(age(0, 1), 4), (age(0, 1), 2)]);
-        let at = |ages: &[Age]| at_race_clocks(&clause, &owed, &clocks, ages, &[], &[], 1);
-        let pending = at(&[age(2, 3), age(2, 3)]).expect("inside both intervals");
+        let at = |ages: &[Age]| {
+            with_check(|check| {
+                at_race_clocks(
+                    &clause,
+                    &owed,
+                    &clocks,
+                    ages,
+                    RaceClocks {
+                        model: &[],
+                        caps: &[],
+                        base: 1,
+                    },
+                    check,
+                )
+            })
+        };
+        let pending = at(&[age(2, 3), age(2, 3)])
+            .expect("the race clocks are admitted")
+            .expect("inside both intervals");
         assert_eq!(pending.settled(), None);
-        let expired = at(&[age(2, 1), age(2, 1)]).expect("after the first expiry");
+        let expired = at(&[age(2, 1), age(2, 1)])
+            .expect("the race clocks are admitted")
+            .expect("after the first expiry");
         assert_eq!(expired.settled(), Some(false));
-        assert!(at(&[age(2, 1)]).is_none());
+        assert!(at(&[age(2, 1)])
+            .expect("the race clocks are admitted")
+            .is_none());
     }
 
     fn age(numerator: u64, denominator: u64) -> Age {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("an age")
+        with_check(|check| {
+            let value = check
+                .ratio(&Integer::from(numerator), &Integer::from(denominator))
+                .expect("an age");
+            held(check, value).expect("the age is admitted")
+        })
     }
 
     fn load(file: &str) -> Option<Value> {
@@ -2375,8 +2416,15 @@ mod tests {
             )),
         ));
         let late = |value: bool| move |_: usize| value;
-        let later =
-            |owed: &Owed<Age>, by: Age| place(&clause, &[], &[], 1, &aged(owed, &by)).unwrap().1;
+        let later = |owed: &Owed<Age>, by: Age| {
+            with_check(|check| {
+                let aged = aged(owed, &by, check).expect("the obligation ages");
+                place(&clause, &[], &[], 1, &aged, check)
+                    .expect("the obligation is placed")
+                    .expect("the interval is mapped")
+                    .1
+            })
+        };
         let origin = at_origin(&clause, &mut [], &late(false), &age(0, 1));
         assert_eq!(
             write_member(&origin).1,
@@ -2418,10 +2466,16 @@ mod tests {
             }),
         ));
         let origin = at_origin(&clause, &mut [], &|_| false, &age(0, 1));
-        let later = aged(&origin, &age(1, 3));
-        let model = [age(2, 3), age(3, 1)];
+        let later =
+            with_check(|check| aged(&origin, &age(1, 3), check).expect("the obligation ages"));
+        let model_ages = [age(2, 3), age(3, 1)];
+        let model = model_ages.map(|value| value.as_ref().fixture_copy());
         let caps = [3, 3];
-        let (places, owed) = place(&clause, &model, &caps, 1, &later).expect("placed");
+        let (places, owed) = with_check(|check| {
+            place(&clause, &model, &caps, 1, &later, check)
+                .expect("the obligation is placed")
+                .expect("the interval is mapped")
+        });
         assert_eq!(
             places,
             vec![
@@ -2436,8 +2490,18 @@ mod tests {
             write_member(&owed).1,
             br#"["eventually","0","0","1"]"#.to_vec()
         );
-        let (values, lifted) = lift(&places, &caps, 1, &owed).expect("lifted");
-        assert_eq!(values, vec![age(2, 3), age(3, 1)]);
+        let (values, lifted) = with_check(|check| {
+            lift(&places, &caps, 1, &owed, check)
+                .expect("the places lift")
+                .expect("the places are representable")
+        });
+        assert_eq!(
+            values,
+            vec![
+                age(2, 3).as_ref().fixture_copy(),
+                age(3, 1).as_ref().fixture_copy()
+            ]
+        );
         assert_eq!(race_clocks(&clause, &lifted), Some(vec![(age(1, 3), 3)]));
     }
 
@@ -2455,14 +2519,26 @@ mod tests {
             }),
         ));
         let origin = at_origin(&clause, &mut [], &|_| false, &age(0, 1));
-        let model: Vec<Age> = (1..=20).map(|k| age(k, 21)).collect();
+        let model_ages: Vec<Age> = (1..=20).map(|k| age(k, 21)).collect();
+        let model: Vec<Rational> = model_ages
+            .iter()
+            .map(|value| value.as_ref().fixture_copy())
+            .collect();
         let caps = vec![5; 20];
-        let (places, owed) =
-            place(&clause, &model, &caps, 1, &aged(&origin, &age(1, 2))).expect("placed");
+        let (places, owed) = with_check(|check| {
+            let aged = aged(&origin, &age(1, 2), check).expect("the obligation ages");
+            place(&clause, &model, &caps, 1, &aged, check)
+                .expect("the obligation is placed")
+                .expect("the interval is mapped")
+        });
         assert_eq!(ranks_of(&places).iter().max(), Some(&21));
-        let (values, _) = lift(&places, &caps, 1, &owed).expect("lifted");
-        assert_eq!(values[0], age(1, 22));
-        assert_eq!(values[19], age(21, 22));
+        let (values, _) = with_check(|check| {
+            lift(&places, &caps, 1, &owed, check)
+                .expect("the places lift")
+                .expect("the places are representable")
+        });
+        assert_eq!(values[0], age(1, 22).as_ref().fixture_copy());
+        assert_eq!(values[19], age(21, 22).as_ref().fixture_copy());
         assert_eq!(owed.dues()[0].rank, 11);
     }
 

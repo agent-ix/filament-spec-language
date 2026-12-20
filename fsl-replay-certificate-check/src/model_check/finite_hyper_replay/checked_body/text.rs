@@ -3,17 +3,17 @@
 //! on the kernel's bounded parse, arithmetic and IEEE rounding.
 
 use super::stop::membership_stop;
-use filament_eval::Exec;
 use filament_exact::{
     evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic, exact_to_ieee,
-    Decimal, DecimalOperation, DecimalType, FloatType, IeeeFlags, IeeeValue, IeeeWidth, Integer,
-    IntegerArithmetic, IeeeFlag, LimitKind, Needed, Quantity, Rational, RationalArithmetic,
-    Refusal, RoundingMode, SemanticStop, Stop, Undefined, Value, ValueType,
+    Decimal, DecimalOperation, DecimalType, FloatType, IeeeFlag, IeeeFlags, IeeeValue, IeeeWidth,
+    Integer, IntegerArithmetic, LimitKind, Needed, Quantity, Rational, RationalArithmetic, Refusal,
+    RoundingMode, SemanticStop, Stop, Undefined, Value, ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::quantity::{UnitScope, UnitTable};
 use fsl_eval::value::stop::{into_stop, refused, undefined};
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 /// The conversion's result: the value and the loss its rounding recorded.
@@ -43,7 +43,7 @@ pub(super) fn convert(
         _ => return Err(malformed_number()),
     };
     admit_input(input, text, profile, exec)?;
-    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
     let ceiling = bounds.limits().integer_bits;
 
     match target {
@@ -150,7 +150,7 @@ fn admit_input(
 
 fn convert_decimal(text: &str, target: &DecimalType, exec: &Exec<'_>) -> Result<Converted, Stop> {
     let decimal = parse_decimal(text, exec)?.ok_or_else(malformed_number)?;
-    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
     let result = into_stop(evaluate_decimal(
         DecimalOperation::Round(&decimal),
         target,
@@ -178,7 +178,7 @@ fn convert_float(text: &str, target: &FloatType, exec: &Exec<'_>) -> Result<Conv
             round_float(&value, negative_zero, target, exec)
         }
         ParsedFloat::Extreme { overflow, negative } => {
-            let (bounds, storage) = (exec.bounds(), exec.builder());
+            let (bounds, storage) = (exec.bounds(), exec.storage().budget());
             let magnitude = if overflow {
                 rational(
                     &Integer::power_of_ten(400, bounds, storage)?,
@@ -221,7 +221,7 @@ fn round_float(
         target.width(),
         target.rounding(),
         exec.bounds(),
-        exec.builder(),
+        exec.storage().budget(),
     ))?;
     let loss = (result.flags() != IeeeFlags::EMPTY).then_some(ValueLoss::IeeeFlags(result.flags()));
     Ok((Value::Float(result.value()), loss))
@@ -239,7 +239,12 @@ fn declared_unit_name<'a>(table: &'a UnitTable, unit: &filament_exact::UnitId) -
 
 /// The rational `numerator / denominator`, reduced.
 fn rational(numerator: &Integer, denominator: &Integer, exec: &Exec<'_>) -> Result<Rational, Stop> {
-    Rational::from_parts(numerator, denominator, exec.bounds(), exec.builder())
+    Rational::from_parts(
+        numerator,
+        denominator,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
 }
 
 /// The product of two integers under the context's limits.
@@ -248,7 +253,7 @@ fn multiply(left: &Integer, right: &Integer, exec: &Exec<'_>) -> Result<Integer,
         IntegerArithmetic::Multiply(left, right),
         None,
         exec.bounds(),
-        exec.builder(),
+        exec.storage().budget(),
     ))
 }
 
@@ -261,7 +266,7 @@ fn parse_integer(text: &str, exec: &Exec<'_>) -> Result<Option<Integer>, Stop> {
     if !natural(digits) || (negative && digits == "0") {
         return Ok(None);
     }
-    Integer::parse_canonical(text, exec.bounds(), exec.builder()).map(Some)
+    Integer::parse_canonical(text, exec.bounds(), exec.storage().budget()).map(Some)
 }
 
 fn parse_decimal(text: &str, exec: &Exec<'_>) -> Result<Option<Decimal>, Stop> {
@@ -272,7 +277,7 @@ fn parse_decimal(text: &str, exec: &Exec<'_>) -> Result<Option<Decimal>, Stop> {
         parts.coefficient,
         parts.scale,
         exec.bounds(),
-        exec.builder(),
+        exec.storage().budget(),
     )
     .map(Some)
 }
@@ -314,7 +319,7 @@ fn parse_decimal_parts(
     } else {
         digits.to_owned()
     };
-    let coefficient = Integer::parse_canonical(&spelling, exec.bounds(), exec.builder())?;
+    let coefficient = Integer::parse_canonical(&spelling, exec.bounds(), exec.storage().budget())?;
     let Ok(scale) = u32::try_from(fraction.map_or(0, str::len)) else {
         return Ok(None);
     };
@@ -334,7 +339,8 @@ fn parse_rational(text: &str, exec: &Exec<'_>) -> Result<Option<Rational>, Stop>
         let Some(numerator) = parse_integer(numerator, exec)? else {
             return Ok(None);
         };
-        let denominator = Integer::parse_canonical(denominator, exec.bounds(), exec.builder())?;
+        let denominator =
+            Integer::parse_canonical(denominator, exec.bounds(), exec.storage().budget())?;
         return rational(&numerator, &denominator, exec).map(Some);
     }
     let Some(decimal) = parse_decimal(text, exec)? else {
@@ -342,7 +348,7 @@ fn parse_rational(text: &str, exec: &Exec<'_>) -> Result<Option<Rational>, Stop>
     };
     decimal
         .representation()
-        .to_rational(exec.bounds(), exec.builder())
+        .to_rational(exec.bounds(), exec.storage().budget())
         .map(Some)
 }
 
@@ -413,7 +419,7 @@ fn parse_float(text: &str, exec: &Exec<'_>) -> Result<Option<ParsedFloat>, Stop>
             negative,
         }));
     }
-    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
     let value = if let Some((exponent_negative, exponent)) = exponent {
         let adjusted = adjusted_exponent(digits, scale, exponent_negative, exponent);
         if adjusted > 400 {
@@ -534,29 +540,30 @@ fn negative_zero_value(width: IeeeWidth) -> IeeeValue {
 #[cfg(test)]
 mod tests {
     use filament_exact::{Cancel, CancelCause, ValueLimits};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::exec_fixture::{Root, LIMITS};
+    use crate::exec_fixture::LIMITS;
 
     fn run(
         text: &str,
         target: &ValueType,
         exec: &Exec<'_>,
     ) -> Result<(Value, Option<ValueLoss>), Stop> {
-        let types = TypeEnvironment::new([], []).expect("empty type environment");
+        let types = TypeEnvironment::default();
         convert(
             &types,
             &UnitScope::new(types.units()),
             target,
-            &Value::String(text.to_owned()),
+            &Value::String(text.to_owned().into()),
             exec,
         )
     }
 
     fn integer(text: &str) -> Option<Integer> {
-        let root = Root::new();
-        let exec = root.exec();
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         let canonical = match text.as_bytes() {
             [] => false,
             [b'0'] => true,
@@ -569,41 +576,44 @@ mod tests {
             .and_then(Result::ok)
     }
 
-    fn rational(text: &str) -> Option<Rational> {
-        let root = Root::new();
-        let exec = root.exec();
-        parse_rational(text, &exec).ok().flatten()
+    fn rational(text: &str, exec: &Exec<'_>) -> Result<Option<Rational>, Stop> {
+        parse_rational(text, exec)
     }
 
     #[trace("FSpec-FR-478-AC-1", "FSpec-FR-478-AC-2", "FSpec-FR-478-AC-7")]
     #[test]
     fn grammar_keeps_exact_large_integers_and_reduces_rationals() {
         let large = "170141183460469231731687303715884105728";
-        assert_eq!(
-            integer(large),
-            Some(Integer::from_str(large).expect("integer"))
-        );
+        assert_eq!(integer(large), Some(fixture_integer(large)));
         for text in [
             "", "+5", "05", "-0", " 5", "5 ", "1,000", "1e3", "1.0", "2/1", "٣", "５",
         ] {
             assert_eq!(integer(text), None, "{text}");
         }
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         for text in [".5", "5.", "-0.00", "1.2.3", "1,5", "1e3", "3/4"] {
-            assert!(decimal_parts(text, false).is_none(), "{text}");
+            assert!(
+                parse_decimal_parts(text, false, &exec).unwrap().is_none(),
+                "{text}"
+            );
         }
         assert_eq!(
-            rational("2/4"),
-            Rational::new(Integer::one(), Integer::from(2_i64)).ok()
+            rational("2/4", &exec).unwrap(),
+            Some(fixture_rational(1, 2))
         );
-        assert_eq!(rational("0.5"), rational("2/4"));
+        assert_eq!(
+            rational("0.5", &exec).unwrap(),
+            rational("2/4", &exec).unwrap()
+        );
     }
 
     #[trace("FSpec-FR-478-AC-8", "FSpec-FR-478-AC-9")]
     #[test]
     fn ieee_vectors_cover_width_direction_signed_zero_and_extremes() {
         use filament_exact::IeeeFlag::{Inexact, Overflow, Underflow};
-        use IeeeWidth::{Binary32, Binary64};
         use filament_exact::RoundingMode::{NearestEven, TowardPositive, TowardZero};
+        use IeeeWidth::{Binary32, Binary64};
         let cases: &[(&str, IeeeWidth, RoundingMode, u64, &[IeeeFlag])] = &[
             (
                 "0.1",
@@ -646,9 +656,9 @@ mod tests {
         ];
         for &(text, width, mode, expected, flags) in cases {
             let target = ValueType::Float(FloatType::new(width, mode));
-            let root = Root::new();
+            let fixture = FixtureContext::new();
             let (Value::Float(value), loss) =
-                run(text, &target, &root.exec()).expect("the declared text conversion fits")
+                run(text, &target, &fixture.exec()).expect("the declared text conversion fits")
             else {
                 panic!("expected IEEE value");
             };
@@ -659,18 +669,24 @@ mod tests {
                 (!expected_flags.is_empty()).then_some(ValueLoss::IeeeFlags(expected_flags))
             );
         }
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         for text in [
             "1E3", "1e+3", "1e03", "1e-0", ".5", "5.", "1e", "Infinity", "NaN", "-nan", "+inf",
             "0x1p3",
         ] {
-            assert!(float_input(text).is_none(), "{text}");
+            assert!(parse_float(text, &exec).unwrap().is_none(), "{text}");
         }
     }
 
     #[trace("FSpec-FR-478-AC-8", "FSpec-FR-478-AC-9")]
     #[test]
     fn ieee_ties_and_tininess_use_the_unbounded_rounded_exponent() {
-        let halfway = rational("1.000000059604644775390625").expect("exact halfway");
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        let halfway = rational("1.000000059604644775390625", &exec)
+            .unwrap()
+            .expect("exact halfway");
         for (mode, expected) in [
             (RoundingMode::NearestEven, 0x3f80_0000),
             (RoundingMode::NearestAway, 0x3f80_0001),
@@ -678,22 +694,30 @@ mod tests {
             (RoundingMode::TowardPositive, 0x3f80_0001),
             (RoundingMode::TowardNegative, 0x3f80_0000),
         ] {
-            let (value, flags) =
-                round_binary(&halfway, IeeeWidth::Binary32, mode).expect("rounding");
+            let target = FloatType::new(IeeeWidth::Binary32, mode);
+            let (Value::Float(value), Some(ValueLoss::IeeeFlags(flags))) =
+                round_float(&halfway, false, &target, &exec).expect("rounding")
+            else {
+                panic!("inexact IEEE result");
+            };
             assert_eq!(value.bits(), expected);
             assert_eq!(flags, [IeeeFlag::Inexact].into_iter().collect());
         }
-        let almost_normal = Rational::new(
-            Integer::from((1_u64 << 26) - 3),
-            Integer::from_big(num_bigint::BigInt::from(1) << 152_u32),
+        let numerator = fixture_integer_value(((1_u64 << 26) - 3) as i64);
+        let denominator = fixture_integer("5708990770823839524233143877797980545530986496");
+        let almost_normal = Rational::from_parts(
+            &numerator,
+            &denominator,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("positive denominator");
-        let (value, flags) = round_binary(
-            &almost_normal,
-            IeeeWidth::Binary32,
-            RoundingMode::NearestEven,
-        )
-        .expect("subnormal rounding");
+        let target = FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven);
+        let (Value::Float(value), Some(ValueLoss::IeeeFlags(flags))) =
+            round_float(&almost_normal, false, &target, &exec).expect("subnormal rounding")
+        else {
+            panic!("inexact IEEE result");
+        };
         assert_eq!(value.bits(), 0x0080_0000);
         assert_eq!(
             flags,
@@ -712,8 +736,8 @@ mod tests {
                     .expect("decimal target"),
             )
         };
-        let root = Root::new();
-        let exec = root.exec();
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         let (Value::Decimal(value), Some(ValueLoss::Decimal(loss))) =
             run("1.555", &target(RoundingMode::NearestEven), &exec).expect("rounded")
         else {
@@ -724,7 +748,10 @@ mod tests {
             &Integer::from(156_i64)
         );
         assert_eq!(value.representation().scale(), 2);
-        assert_eq!(loss.exact(), rational("1.555").expect("exact decimal"));
+        assert_eq!(
+            loss.exact(),
+            rational("1.555", &exec).unwrap().expect("exact decimal")
+        );
         assert_eq!(loss.rounded_coefficient(), &Integer::from(156_i64));
         assert!(matches!(
             run("1.555", &target(RoundingMode::Exact), &exec),
@@ -742,16 +769,13 @@ mod tests {
         ));
         let stopped = |result: Result<(Value, Option<ValueLoss>), Stop>| matches!(&result, Err(stop) if !matches!(stop, Stop::Semantic(SemanticStop::Refused(_)) | Stop::Semantic(SemanticStop::Undefined(_))));
         let cancel = Cancel::new();
-        let root = Root::with_cancel(&cancel);
-        let exec = root.exec();
+        let fixture = FixtureContext::new().with_cancel(cancel.clone());
+        let exec = fixture.exec();
         assert!(run("0.1", &target, &exec).is_ok());
-        let narrow = Root::with_limits(
-            ValueLimits {
-                text_input_bytes: 2,
-                ..LIMITS
-            },
-            &Cancel::new(),
-        );
+        let narrow = FixtureContext::new().with_limits(ValueLimits {
+            text_input_bytes: 2,
+            ..LIMITS
+        });
         assert!(stopped(run("0.1", &target, &narrow.exec())));
         cancel.cancel(CancelCause::Requested);
         assert!(stopped(run("0.1", &target, &exec)));

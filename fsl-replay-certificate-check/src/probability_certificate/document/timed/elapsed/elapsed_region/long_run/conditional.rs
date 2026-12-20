@@ -1126,7 +1126,19 @@ fn ratio(
 mod tests {
     use super::*;
     use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
+
+    fn fixture_eval(fixture: &FixtureContext) -> fsl_eval::context::EvalContext<'_> {
+        fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "fixture.builder",
+                pending: "fixture.pending",
+            },
+        )
+    }
 
     #[trace("FR-204-AC-45")]
     #[test]
@@ -1239,11 +1251,12 @@ mod tests {
                             && candidate.elapsed == action.elapsed
                             && candidate.taken == action.taken
                             && candidate.observed == action.observed));
-                        assert!(action
-                            .successors
-                            .iter()
-                            .all(|(target, probability)| probability <= &crate::probability_certificate::document::timed::probability_fixture_integer(0)
-                                || view.nodes.contains_key(target)));
+                        assert!(action.successors.iter().all(
+                            |(target, probability)| !fixture_less(
+                                &fixture_rational(0, 1),
+                                probability
+                            ) || view.nodes.contains_key(target)
+                        ));
                     }
                 }
                 let expected_laws = graph
@@ -1369,7 +1382,11 @@ mod tests {
         crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body)
     }
 
-    fn fixture(world: &crate::timed_world::World, budget: &mut Budget<'_, '_>) -> SourceGraph {
+    fn fixture(
+        world: &crate::timed_world::World,
+        budget: &mut Budget<'_, '_>,
+        eval: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> SourceGraph {
         let system = world.system();
         let claim = world
             .package
@@ -1379,7 +1396,7 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Each")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject(), eval).unwrap();
         enumerate_every_free(&timed, claim, 1, &[1], budget).unwrap()
     }
 
@@ -1397,7 +1414,9 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, original.subject(), &eval).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits =
             crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
@@ -1418,7 +1437,7 @@ mod tests {
             1,
             "the half branches are one stochastic root"
         );
-        let half = crate::exec_fixture::fixture_rational(1, 2);
+        let half = fixture_rational(1, 2);
         assert!(graph
             .nodes
             .values()
@@ -1501,7 +1520,9 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, original.subject(), &eval).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits =
             crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
@@ -1605,7 +1626,7 @@ mod tests {
             action.observed = true;
             for (target, probability) in &mut action.successors {
                 if target == &waiting {
-                    *probability = meter.integer(0)?;
+                    *probability = fixture_rational(0, 1);
                 }
             }
         }
@@ -1723,7 +1744,9 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, original.subject(), &eval).unwrap();
         let cancel = crate::Cancel::new();
         let limits =
             crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
@@ -1905,8 +1928,8 @@ mod tests {
             let rows = waiting_rows(graph, &can_activate, &resettable, 1, budget).unwrap();
             let root = root_key(&graph.roots[0].1, 0, 1, budget).unwrap();
             assert!(rows[&root].reset && !rows[&root].forced);
-            let zero = crate::probability_certificate::document::timed::probability_fixture_integer(0);
-            let one = crate::probability_certificate::document::timed::probability_fixture_integer(1);
+            let zero = fixture_rational(0, 1);
+            let one = fixture_rational(1, 1);
             let values = rows.keys().map(|key| (key, &zero)).collect();
             let ranks = rows.keys().map(|key| (key, 1)).collect();
             let post = graph
@@ -1975,7 +1998,9 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, original.subject(), &eval).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
@@ -2009,7 +2034,9 @@ mod tests {
             .cloned()
             .collect::<BTreeSet<_>>();
         let can_fail = predecessors(&graph, dead, &mut budget).unwrap();
-        let half = crate::exec_fixture::fixture_rational(1, 2);
+        let half = fixture_rational(1, 2);
+        let zero = fixture_rational(0, 1);
+        let one = fixture_rational(1, 1);
         // One independent Boolean B draw is the only activation event.
         let values = graph
             .nodes
@@ -2018,11 +2045,11 @@ mod tests {
                 (
                     key.clone(),
                     if !can_activate.contains(key) {
-                        meter.integer(0)?
+                        zero.fixture_copy()
                     } else if can_fail.contains(key) {
-                        half.clone()
+                        half.fixture_copy()
                     } else {
-                        meter.integer(1)?
+                        one.fixture_copy()
                     },
                 )
             })
@@ -2044,7 +2071,7 @@ mod tests {
                     .iter()
                     .flat_map(|action| &action.successors)
                     .filter(|(target, probability)| {
-                        probability > &meter.integer(0)? && values[target] > meter.integer(0)?
+                        fixture_less(&zero, probability) && fixture_less(&zero, &values[target])
                     })
                     .filter_map(|(target, _)| ranks.get(target))
                     .min()
@@ -2073,16 +2100,13 @@ mod tests {
         assert_eq!(values[&root], half);
         let fire = graph.nodes.iter().find(|(_, node)| matches!(&node.control, GeneralLongRunControl::Fire { tie, .. } if tie.len() == 3)).unwrap().0;
         let numerator = workload::tests::terminal_mass(&graph, fire, &mut BTreeSet::new());
-        assert_eq!(
-            numerator,
-            crate::exec_fixture::fixture_rational(1, 12)
-        );
-        assert_eq!(
-            numerator.div(&half).unwrap(),
-            crate::exec_fixture::fixture_rational(1, 6)
-        );
-        let mut forged = values.clone();
-        forged.insert(root.clone(), meter.integer(1)?);
+        assert_eq!(numerator, fixture_rational(1, 12));
+        assert_eq!(fixture_add(&numerator, &numerator), fixture_rational(1, 6));
+        let mut forged = values
+            .iter()
+            .map(|(key, value)| (key.clone(), value.fixture_copy()))
+            .collect::<BTreeMap<_, _>>();
+        forged.insert(root.clone(), one.fixture_copy());
         assert!(matches!(
             verify(&forged, &ranks, &mut budget).unwrap(),
             Some(ProbabilityCertificateRejection {
@@ -2093,7 +2117,7 @@ mod tests {
                 }
             })
         ));
-        forged.insert(root, meter.integer(0)?);
+        forged.insert(root, zero.fixture_copy());
         assert!(
             verify(&forged, &ranks, &mut budget).unwrap().is_some(),
             "reachable activation is not a zero denominator or vacuity"
@@ -2142,13 +2166,15 @@ mod tests {
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
         let mut storage = 0;
+        let fixture_context = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture_context);
         let mut budget = Budget {
             limits,
             cancel: &cancel,
             meter,
             storage: &mut storage,
         };
-        let mut graph = fixture(&world, &mut budget);
+        let mut graph = fixture(&world, &mut budget, &mut eval);
         let waiting = graph
             .nodes
             .iter()
@@ -2167,19 +2193,19 @@ mod tests {
             SourceAction::deterministic(
                 ProductAction::TerminalStutter,
                 waiting.clone(),
-                meter.integer(0)?,
+                fixture_rational(0, 1),
                 None,
                 false,
             ),
             SourceAction::deterministic(
                 ProductAction::IdleDelay,
                 terminal.clone(),
-                meter.integer(0)?,
+                fixture_rational(0, 1),
                 None,
                 true,
             ),
         ];
-        let half = crate::exec_fixture::fixture_rational(1, 2);
+        let half = fixture_rational(1, 2);
         let rows = BTreeMap::from([(
             waiting.clone(),
             Waiting {
@@ -2213,7 +2239,7 @@ mod tests {
         assert!(
             matches!(
                 run(
-                    meter.integer(0)?,
+                    fixture_rational(0, 1),
                     LongRunPolicyChoice::Deterministic(ProductAction::TerminalStutter)
                 ),
                 Some(ProbabilityCertificateRejection {
@@ -2225,7 +2251,7 @@ mod tests {
         );
         assert_eq!(
             run(
-                half.clone(),
+                half.fixture_copy(),
                 LongRunPolicyChoice::Deterministic(ProductAction::IdleDelay)
             ),
             None
@@ -2233,7 +2259,7 @@ mod tests {
         assert!(
             matches!(
                 run(
-                    meter.integer(1)?,
+                    fixture_rational(1, 1),
                     LongRunPolicyChoice::Deterministic(ProductAction::TerminalStutter)
                 ),
                 Some(ProbabilityCertificateRejection {
@@ -2246,7 +2272,7 @@ mod tests {
         assert!(
             matches!(
                 run(
-                    half.clone(),
+                    half.fixture_copy(),
                     LongRunPolicyChoice::Deterministic(ProductAction::Reset)
                 ),
                 Some(ProbabilityCertificateRejection {
@@ -2279,13 +2305,15 @@ mod tests {
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
         let mut storage = 0;
+        let fixture_context = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture_context);
         let mut budget = Budget {
             limits,
             cancel: &cancel,
             meter,
             storage: &mut storage,
         };
-        let mut graph = fixture(&world, &mut budget);
+        let mut graph = fixture(&world, &mut budget, &mut eval);
         let keys = graph
             .nodes
             .iter()
@@ -2305,7 +2333,7 @@ mod tests {
             graph.nodes.get_mut(source).unwrap().actions = vec![SourceAction::deterministic(
                 ProductAction::IdleDelay,
                 keys[2].clone(),
-                meter.integer(0)?,
+                fixture_rational(0, 1),
                 None,
                 true,
             )];
@@ -2313,14 +2341,14 @@ mod tests {
         graph.nodes.get_mut(&keys[2]).unwrap().actions = vec![SourceAction::deterministic(
             ProductAction::IdleDelay,
             terminal.clone(),
-            meter.integer(0)?,
+            fixture_rational(0, 1),
             None,
             true,
         )];
         graph.nodes.get_mut(&keys[3]).unwrap().actions = vec![SourceAction::deterministic(
             ProductAction::TerminalStutter,
             keys[3].clone(),
-            meter.integer(0)?,
+            fixture_rational(0, 1),
             None,
             false,
         )];
@@ -2368,8 +2396,8 @@ mod tests {
                 Err(Error::MalformedMember(at)) if at == member)
             );
         }
-        let lower = crate::exec_fixture::fixture_rational(1, 4);
-        let upper = crate::exec_fixture::fixture_rational(3, 4);
+        let lower = fixture_rational(1, 4);
+        let upper = fixture_rational(3, 4);
         let proof = ResetProof {
             graph: &graph,
             rows: &rows,
@@ -2405,7 +2433,9 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Each")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, original.subject(), &eval).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits =
             crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
@@ -2419,7 +2449,7 @@ mod tests {
             meter,
             storage: &mut storage,
         };
-        let mut graph = fixture(&world, &mut budget);
+        let mut graph = fixture(&world, &mut budget, &mut eval);
         assert!(
             graph.nodes.values().any(active),
             "the original source really activates"
@@ -2431,7 +2461,7 @@ mod tests {
                 node.actions = vec![SourceAction::deterministic(
                     ProductAction::TerminalStutter,
                     key.clone(),
-                    meter.integer(0)?,
+                    fixture_rational(0, 1),
                     None,
                     false,
                 )];

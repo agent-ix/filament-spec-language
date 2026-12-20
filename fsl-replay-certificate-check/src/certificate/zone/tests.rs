@@ -6,6 +6,7 @@
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::stop_record::StopCause;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::exec_fixture::Root;
@@ -14,17 +15,17 @@ use super::reference::{self, RawZone, RefBound, Update};
 use super::{Integer, Zone, ZoneError};
 
 fn universe(dim: usize) -> Zone {
-    let root = Root::new();
-    Zone::universe(dim, &root.ctx()).expect("a fixture zone fits its bounded context")
+    let fixture = FixtureContext::new();
+    Zone::universe(dim, &fixture.exec()).expect("a fixture zone fits its bounded context")
 }
 
-fn same_zone(left: &Zone, right: &Zone, ctx: &fsl_eval::context::EvalContext<'_>) -> bool {
+fn same_zone(left: &Zone, right: &Zone, ctx: &(impl super::Route + ?Sized)) -> bool {
     left.dim() == right.dim()
         && (0..left.dim())
             .all(|i| (0..left.dim()).all(|j| left.bound(i, j, ctx) == right.bound(i, j, ctx)))
 }
 
-fn large_power_of_two(ctx: &fsl_eval::context::EvalContext<'_>, shift: usize) -> Integer {
+fn large_power_of_two(ctx: &(impl super::Route + ?Sized), shift: usize) -> Integer {
     let two = Integer::from(2_i64);
     (0..shift).fold(Integer::one(), |value, _| {
         crate::certificate::exact_ops::integer(
@@ -37,8 +38,8 @@ fn large_power_of_two(ctx: &fsl_eval::context::EvalContext<'_>, shift: usize) ->
 
 #[test]
 fn reindex_preserves_relations_and_can_split_a_clock_block() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut zone = universe(3);
     zone.constrain(1, 0, &Integer::from(4_i64), false, &ctx)
         .expect("x is a clock");
@@ -143,15 +144,15 @@ fn grid(dim: usize, top: i64) -> Vec<Vec<i64>> {
 fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
     const S: i64 = 3;
     const TOP: i64 = 6 * S;
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut rng = Seeded(0x5eed_0700);
     let mut outcomes = [0_u32; 2];
     for _ in 0..600 {
         let dim = usize::try_from(rng.below(3) + 1).expect("a small dimension");
         let points = grid(dim, TOP);
         let raw = rng.raw(dim, 4);
-        let mut zone: Zone = raw.to_zone();
+        let mut zone: Zone = raw.to_zone(&ctx);
         zone.close(&ctx).unwrap();
         let in_zone: Vec<bool> = points.iter().map(|p| raw.contains(p, S)).collect();
         for (p, expected) in points.iter().zip(&in_zone) {
@@ -217,7 +218,7 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
         }
 
         let other_raw = rng.raw(dim, 4);
-        let mut other: Zone = other_raw.to_zone();
+        let mut other: Zone = other_raw.to_zone(&ctx);
         other.close(&ctx).unwrap();
         let in_other: Vec<bool> = points.iter().map(|p| other_raw.contains(p, S)).collect();
         let grid_included = in_other.iter().zip(&in_zone).all(|(o, z)| !o || *z);
@@ -285,8 +286,8 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
 #[trace("TC-685", "FR-230-AC-20")]
 #[test]
 fn carried_clock_updates_are_simultaneous_and_have_an_exact_preimage() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut before = Zone::zero(4, &ctx).unwrap();
     before
         .reset(1, &Integer::from(2_i64), &ctx)
@@ -344,8 +345,8 @@ fn carried_clock_updates_are_simultaneous_and_have_an_exact_preimage() {
 #[trace("TC-685", "FR-230-AC-20")]
 #[test]
 fn a_carried_place_can_copy_one_pre_clock_to_two_post_places() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut before = Zone::zero(3, &ctx).unwrap();
     before
         .reset(1, &Integer::from(4_i64), &ctx)
@@ -369,8 +370,8 @@ fn a_carried_place_can_copy_one_pre_clock_to_two_post_places() {
 #[trace("TC-700", "FR-245-AC-4")]
 #[test]
 fn tc_700_checker_zone_refuses_out_of_shape_operations() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut zone = Zone::zero(2, &ctx).unwrap();
     assert_eq!(
         zone.constrain(2, 0, &Integer::one(), false, &ctx),
@@ -408,8 +409,8 @@ fn tc_700_checker_zone_refuses_out_of_shape_operations() {
 #[trace("TC-692")]
 #[test]
 fn extrapolation_bounds_the_zones_of_a_growing_clock() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let point = |values: &[i64]| {
         let mut zone = Zone::<Integer>::zero(values.len() + 1, &ctx).unwrap();
         for (clock, value) in values.iter().enumerate() {
@@ -477,14 +478,14 @@ fn extrapolation_bounds_the_zones_of_a_growing_clock() {
 #[test]
 fn extrapolation_agrees_with_the_reference_on_a_grid() {
     const S: i64 = 3;
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut rng = Seeded(0x5eed_0692);
     for _ in 0..600 {
         let dim = usize::try_from(rng.below(3) + 1).expect("a small dimension");
         let points = grid(dim, 10 * S);
         let raw = rng.raw(dim, 4);
-        let mut zone: Zone = raw.to_zone();
+        let mut zone: Zone = raw.to_zone(&ctx);
         zone.close(&ctx).unwrap();
         let before: Vec<bool> = points
             .iter()
@@ -526,14 +527,14 @@ fn extrapolation_agrees_with_the_reference_on_a_grid() {
 #[test]
 fn free_agrees_with_the_reference_on_a_grid() {
     const S: i64 = 3;
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut rng = Seeded(0x5eed_f7ee);
     for _ in 0..300 {
         let dim = usize::try_from(rng.below(2) + 2).expect("a small dimension");
         let points = grid(dim, 6 * S);
         let raw = rng.raw(dim, 4);
-        let mut zone: Zone = raw.to_zone();
+        let mut zone: Zone = raw.to_zone(&ctx);
         zone.close(&ctx).unwrap();
         let x = 1 + rng.below(dim as u64 - 1) as usize;
         let mut freed = zone.copy(&ctx).unwrap();
@@ -563,14 +564,14 @@ fn free_agrees_with_the_reference_on_a_grid() {
 #[test]
 fn down_and_minus_agree_with_point_membership() {
     const S: i64 = 3;
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut rng = Seeded(0x5eed_0245);
     for _ in 0..300 {
         let dim = usize::try_from(rng.below(3) + 1).expect("a small dimension");
         let points = grid(dim, 6 * S);
         let raw = rng.raw(dim, 4);
-        let mut zone: Zone = raw.to_zone();
+        let mut zone: Zone = raw.to_zone(&ctx);
         zone.close(&ctx).unwrap();
         let mut down = zone.copy(&ctx).unwrap();
         down.down(&ctx).unwrap();
@@ -592,7 +593,7 @@ fn down_and_minus_agree_with_point_membership() {
         }
 
         let other_raw = rng.raw(dim, 4);
-        let mut other: Zone = other_raw.to_zone();
+        let mut other: Zone = other_raw.to_zone(&ctx);
         other.close(&ctx).unwrap();
         let pieces = zone.minus(&other, &ctx).expect("equal dimensions");
         for p in &points {
@@ -613,7 +614,8 @@ fn down_and_minus_agree_with_point_membership() {
             dim,
             (0..dim).flat_map(|i| {
                 let zone = &zone;
-                (0..dim).map(move |j| zone.bound(i, j, &ctx).expect("in range"))
+                let ctx = &ctx;
+                (0..dim).map(move |j| zone.bound(i, j, ctx).expect("in range"))
             }),
             &ctx,
         )
@@ -640,8 +642,8 @@ fn stopped_by(error: &fsl_eval::simulation::model::ModelKeyError, cause: StopCau
 #[trace("FR-204-AC-45")]
 #[test]
 fn checker_zone_copy_stops_on_a_byte_bound_and_a_deadline() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut zone = universe(2);
     let large = large_power_of_two(&ctx, 130);
     zone.cells[2] = Some(large);
@@ -655,8 +657,8 @@ fn checker_zone_copy_stops_on_a_byte_bound_and_a_deadline() {
         "a denied copy never mutates the original matrix"
     );
     let cancel = Cancel::new();
-    let root = Root::with_cancel(&cancel);
-    let exec = root.ctx();
+    let root = FixtureContext::new().with_cancel(cancel.clone());
+    let exec = root.exec();
     assert!(same_zone(
         &zone.clone_with_budget(&exec).unwrap(),
         &original,
@@ -672,13 +674,13 @@ fn checker_zone_copy_stops_on_a_byte_bound_and_a_deadline() {
 #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16")]
 #[test]
 fn checker_zone_closed_hull_matches_independent_matrix_closure() {
-    let root = Root::new();
-    let exec = root.ctx();
+    let root = FixtureContext::new();
+    let exec = root.exec();
     let mut rng = Seeded(0x0007_25c1_05ed);
     let mut nonempty = 0;
     for _ in 0..400 {
         let dim = usize::try_from(rng.below(3) + 1).unwrap();
-        let mut zone: Zone = rng.raw(dim, 4).to_zone();
+        let mut zone: Zone = rng.raw(dim, 4).to_zone(&exec);
         zone.close(&exec).unwrap();
         let actual = zone.nonempty_closed_hull(&exec).unwrap();
         if zone.is_empty() {
@@ -688,8 +690,9 @@ fn checker_zone_closed_hull_matches_independent_matrix_closure() {
         nonempty += 1;
         let bounds = (0..dim).flat_map(|left| {
             let zone = &zone;
+            let exec = &exec;
             (0..dim).map(move |right| {
-                zone.bound(left, right, &exec)
+                zone.bound(left, right, exec)
                     .unwrap()
                     .map(|(value, _)| (value, false))
             })
@@ -722,8 +725,8 @@ fn checker_zone_closed_hull_matches_independent_matrix_closure() {
 #[trace("FR-204-AC-45", "FSpec-FR-725-AC-16")]
 #[test]
 fn checker_zone_universe_and_reindex_stop_on_a_byte_bound_and_a_deadline() {
-    let root = Root::new();
-    let exec = root.ctx();
+    let root = FixtureContext::new();
+    let exec = root.exec();
     assert!(same_zone(
         &Zone::universe_with_budget(2, &exec).unwrap(),
         &universe(2),
@@ -753,8 +756,8 @@ fn checker_zone_universe_and_reindex_stop_on_a_byte_bound_and_a_deadline() {
     assert!(stopped_by(&error, StopCause::StorageLimit), "{error:?}");
 
     let cancel = Cancel::new();
-    let root = Root::with_cancel(&cancel);
-    let exec = root.ctx();
+    let root = FixtureContext::new().with_cancel(cancel.clone());
+    let exec = root.exec();
     cancel.cancel(CancelCause::Deadline);
     let error = zone.reindex_with_budget(&clocks, &exec).unwrap_err();
     assert!(stopped_by(&error, StopCause::Deadline), "{error:?}");
@@ -767,8 +770,8 @@ fn checker_zone_universe_stops_on_an_integer_value_limit() {
         integer_bits: 0,
         ..crate::exec_fixture::LIMITS
     };
-    let root = Root::with_limits(limits, &Cancel::new());
-    let exec = root.ctx();
+    let root = FixtureContext::new().with_limits(limits);
+    let exec = root.exec();
     let error = Zone::universe_with_budget(2, &exec).unwrap_err();
     assert!(stopped_by(&error, StopCause::ValueLimit), "{error:?}");
 }
@@ -778,8 +781,8 @@ fn checker_zone_universe_stops_on_an_integer_value_limit() {
 #[trace("FR-204-AC-45", "FSpec-FR-725-AC-16")]
 #[test]
 fn checker_zone_closed_hull_stops_on_a_byte_bound_and_a_deadline() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let large = large_power_of_two(&ctx, 200);
     let mut zone = universe(2);
     let negative = crate::certificate::exact_ops::integer(
@@ -795,8 +798,8 @@ fn checker_zone_closed_hull_stops_on_a_byte_bound_and_a_deadline() {
     assert!(stopped_by(&error, StopCause::StorageLimit), "{error:?}");
     assert!(same_zone(&zone, &original, &ctx));
     let cancel = Cancel::new();
-    let root = Root::with_cancel(&cancel);
-    let exec = root.ctx();
+    let root = FixtureContext::new().with_cancel(cancel.clone());
+    let exec = root.exec();
     let hull = zone.nonempty_closed_hull(&exec).unwrap().unwrap();
     let negative = crate::certificate::exact_ops::integer(
         filament_exact::IntegerArithmetic::Negate(&large),
@@ -835,8 +838,8 @@ fn closed_three_clock_matrix() -> Vec<Option<(Integer, bool)>> {
 #[trace("FR-245-AC-14")]
 #[test]
 fn a_stored_zone_is_canonical_only_when_it_is_its_own_closure() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let honest = Zone::<Integer>::from_matrix(3, closed_three_clock_matrix(), &ctx).expect("3 x 3");
     assert!(honest.is_canonical(&ctx).unwrap());
     let stored = |cell: Option<Integer>| {
@@ -867,8 +870,8 @@ const ASSERTION_TOP: i64 = 6 * ASSERTION_SCALE;
 /// and rejects a preimage one tighter, one looser, or refused.
 #[test]
 fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut zone = universe(3);
     zone.constrain(1, 0, &Integer::from(4_i64), false, &ctx)
         .expect("x is a clock");
@@ -913,8 +916,8 @@ fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
 /// acceptance of a matrix with a missing cell.
 #[test]
 fn the_from_matrix_assertion_rejects_an_off_by_one_zone() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let matrix = |upper: i64| -> Vec<Option<(i64, bool)>> {
         vec![
             Some((0, false)),
@@ -935,7 +938,7 @@ fn the_from_matrix_assertion_rejects_an_off_by_one_zone() {
     let points = grid(2, ASSERTION_TOP);
     let exact = matrix(4);
     let agrees = |cells: &[Option<(i64, bool)>], result: &Result<Zone, ZoneError>, p: &[i64]| {
-        reference::from_matrix_agrees(2, cells, result, p, ASSERTION_SCALE)
+        reference::from_matrix_agrees(2, cells, result, p, ASSERTION_SCALE, &ctx)
     };
     assert!(points.iter().all(|p| agrees(&exact, &build(&exact), p)));
     assert!(
@@ -968,8 +971,8 @@ fn the_from_matrix_assertion_rejects_an_off_by_one_zone() {
 /// refusal naming the wrong clock.
 #[test]
 fn the_bound_assertion_rejects_an_off_by_one_decoding() {
-    let root = Root::new();
-    let ctx = root.ctx();
+    let root = FixtureContext::new();
+    let ctx = root.exec();
     let mut zone = universe(2);
     zone.constrain(1, 0, &Integer::from(4_i64), true, &ctx)
         .expect("x is a clock");

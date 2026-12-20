@@ -2,41 +2,58 @@
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
+    const FIXTURE_LIMITS: ProbabilityDocumentLimits = ProbabilityDocumentLimits {
+        bytes: 1_000_000,
+        storage_bytes: 8_000_000,
+        states: 100,
+        edges: 100,
+        scalar_bits: 128,
+        state_edge_visits: 10_000_000,
+    };
+
     fn ratio(numerator: i64, denominator: i64) -> Rational {
-        crate::exec_fixture::fixture_rational(numerator, denominator)
+        fixture_rational(numerator, denominator)
     }
 
     #[trace("FR-203-AC-12")]
     #[test]
     fn checked_mixed_initial_entries_reject_missing_duplicate_and_nonactivation_values() {
+        let fixture = FixtureContext::new();
         let value = ratio(3, 4);
         let accepted = ExactProbabilityAcceptance {
-            value: value.clone(),
+            value: value.fixture_copy(),
             side: ProbabilityBoundSide::AtMost,
             certificate: ExactProbabilityCertificate { values: Vec::new() },
             document: None,
             bound: None,
             policy: Vec::new(),
             initial_values: Some(CheckedInitialValues {
-                values: vec![(0, None), (1, Some(value.clone()))],
+                values: vec![(0, None), (1, Some(value.fixture_copy()))],
                 bindings: vec![None, None],
                 instances: Some(vec![None, None]),
             }),
         };
-        let entry = crate::ExactEntry {
+        let make_entry = || crate::ExactEntry {
             initial: 1,
             instance: None,
             binding: None,
             value: crate::ExactOrBounds::Exact {
-                value: crate::ExactRational::new(value),
+                value: crate::ExactRational::new(
+                    value.fixture_copy(),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("the fixture rational is admitted"),
             },
             extremum: None,
         };
+        let entry = make_entry();
         assert!(accepted.initial_entries_match(std::slice::from_ref(&entry)));
         assert!(!accepted.initial_entries_match(&[]));
-        assert!(!accepted.initial_entries_match(&[entry.clone(), entry.clone()]));
+        assert!(!accepted.initial_entries_match(&[make_entry(), make_entry()]));
         let mut nonactivating = entry;
         nonactivating.initial = 0;
         assert!(!accepted.initial_entries_match(&[nonactivating]));
@@ -463,6 +480,9 @@ mod tests {
 
     #[test]
     fn checker_mec_progress_uses_the_checked_deadline_clock() {
+        let fixture = FixtureContext::new();
+        let bounds = ProbabilityBounds::new(&FIXTURE_LIMITS, fixture.bounds().cancel());
+        let check_context = ProbabilityCheck::start(&bounds);
         let key = |elapsed| {
             digital_probability_product_key(DigitalProductKeyInput {
                 binding: None,
@@ -538,7 +558,7 @@ mod tests {
             &graph(no_clock),
             &Cancel::new(),
             Some(&positive_cost),
-            &mut GraphWork::default(),
+            &mut GraphWork::unmetered(&check_context),
         )
         .expect("clockless time progress is understood")
         .is_empty());
@@ -548,7 +568,7 @@ mod tests {
                 &graph(one_clock),
                 &Cancel::new(),
                 Some(&reset_cost),
-                &mut GraphWork::default(),
+                &mut GraphWork::unmetered(&check_context),
             )
             .expect("a positive-cost reset loop remains nonprogressive")
             .len(),
@@ -983,6 +1003,9 @@ mod tests {
 
     #[test]
     fn strict_upper_terminal_rewards_at_zero_follow_tight_actions() {
+        let fixture = FixtureContext::new();
+        let bounds = ProbabilityBounds::new(&FIXTURE_LIMITS, fixture.bounds().cancel());
+        let check_context = ProbabilityCheck::start(&bounds);
         let ratio = |numerator: i64, denominator: i64| {
             ratio(numerator, denominator)
         };
@@ -1054,7 +1077,7 @@ mod tests {
                 &activated.iter().copied().map(key).collect(),
                 TerminalOrder::Topological,
                 &Cancel::new(),
-                &mut GraphWork::default(),
+                &mut GraphWork::unmetered(&check_context),
             )
             .expect("the check settles")
         };
@@ -1092,6 +1115,9 @@ mod tests {
     #[trace("FR-203-AC-24")]
     #[test]
     fn exact_terminal_reward_checks_every_initial_root() {
+        let fixture = FixtureContext::new();
+        let bounds = ProbabilityBounds::new(&FIXTURE_LIMITS, fixture.bounds().cancel());
+        let check_context = ProbabilityCheck::start(&bounds);
         let ratio = |numerator: i64, denominator: i64| {
             ratio(numerator, denominator)
         };
@@ -1146,7 +1172,7 @@ mod tests {
                 &BTreeSet::new(),
                 TerminalOrder::Topological,
                 &Cancel::new(),
-                &mut GraphWork::default(),
+                &mut GraphWork::unmetered(&check_context),
             )
             .expect("the check settles")
         };
@@ -1233,7 +1259,18 @@ mod tests {
                 key(*state),
                 CheckerState {
                     terminal: None,
-                    choices: state_choices.clone(),
+                    choices: state_choices
+                        .iter()
+                        .map(|choice| {
+                            choice
+                                .iter()
+                                .map(|edge| ProbabilityEdge {
+                                    target: edge.target.clone(),
+                                    probability: edge.probability.fixture_copy(),
+                                })
+                                .collect()
+                        })
+                        .collect(),
                 },
             );
         }
@@ -1261,14 +1298,17 @@ mod tests {
     #[trace("TC-2490", "FR-921-AC-14")]
     #[test]
     fn a_chain_and_a_leaky_loop_stop_for_every_scheduler() {
+        let fixture = FixtureContext::new();
+        let bounds = ProbabilityBounds::new(&FIXTURE_LIMITS, fixture.bounds().cancel());
+        let check_context = ProbabilityCheck::start(&bounds);
         let chain = hand_graph(&[(0, vec![vec![edge(1, 1, 1)]])], &[1]);
         assert_eq!(
-            stops_for_every_scheduler(&chain, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&chain, &[], &Cancel::new(), &mut GraphWork::unmetered(&check_context)),
             Ok(None)
         );
         let leaky = hand_graph(&[(0, vec![vec![edge(0, 1, 2), edge(1, 1, 2)]])], &[1]);
         assert_eq!(
-            stops_for_every_scheduler(&leaky, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&leaky, &[], &Cancel::new(), &mut GraphWork::unmetered(&check_context)),
             Ok(None)
         );
     }
@@ -1280,9 +1320,12 @@ mod tests {
     #[trace("TC-2490", "FR-921-AC-14")]
     #[test]
     fn a_positive_time_self_loop_does_not_stop() {
+        let fixture = FixtureContext::new();
+        let bounds = ProbabilityBounds::new(&FIXTURE_LIMITS, fixture.bounds().cancel());
+        let check_context = ProbabilityCheck::start(&bounds);
         let choosing = hand_graph(&[(0, vec![vec![edge(1, 1, 1)], vec![edge(0, 1, 1)]])], &[1]);
         assert_eq!(
-            stops_for_every_scheduler(&choosing, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&choosing, &[], &Cancel::new(), &mut GraphWork::unmetered(&check_context)),
             Ok(Some(key(0)))
         );
         let only = hand_graph(
@@ -1293,7 +1336,7 @@ mod tests {
             &[1],
         );
         assert_eq!(
-            stops_for_every_scheduler(&only, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&only, &[], &Cancel::new(), &mut GraphWork::unmetered(&check_context)),
             Ok(Some(key(0)))
         );
     }
@@ -1307,6 +1350,9 @@ mod tests {
     #[trace("TC-2490", "FR-921-AC-14")]
     #[test]
     fn a_zero_time_component_with_an_exit_stops_only_collapsed() {
+        let fixture = FixtureContext::new();
+        let bounds = ProbabilityBounds::new(&FIXTURE_LIMITS, fixture.bounds().cancel());
+        let check_context = ProbabilityCheck::start(&bounds);
         let graph = hand_graph(
             &[
                 (0, vec![vec![edge(2, 1, 1)]]),
@@ -1323,12 +1369,12 @@ mod tests {
                 &graph,
                 &component,
                 &Cancel::new(),
-                &mut GraphWork::default()
+                &mut GraphWork::unmetered(&check_context)
             ),
             Ok(None)
         );
         assert_eq!(
-            stops_for_every_scheduler(&graph, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&graph, &[], &Cancel::new(), &mut GraphWork::unmetered(&check_context)),
             Ok(Some(key(0)))
         );
         let closed = hand_graph(
@@ -1343,7 +1389,7 @@ mod tests {
                 &closed,
                 &component,
                 &Cancel::new(),
-                &mut GraphWork::default()
+                &mut GraphWork::unmetered(&check_context)
             ),
             Ok(Some(key(0)))
         );
@@ -1358,7 +1404,7 @@ mod tests {
         let values: BTreeMap<_, _> = [(key(0), rational(1)), (key(1), rational(1))]
             .into_iter()
             .collect();
-        let stopped = |pass: &dyn Fn(&mut GraphWork<'_>) -> Option<ExactProbabilityGraphError>| {
+        let stopped = |pass: &dyn Fn(&mut GraphWork<'_, '_>) -> Option<ExactProbabilityGraphError>| {
             let limits = ProbabilityDocumentLimits {
                 bytes: 1_000_000,
                 storage_bytes: 1_000_000,
@@ -1426,6 +1472,9 @@ mod tests {
     #[trace("TC-2490", "FR-921-AC-15")]
     #[test]
     fn a_component_is_valued_at_its_best_exit() {
+        let fixture = FixtureContext::new();
+        let bounds = ProbabilityBounds::new(&FIXTURE_LIMITS, fixture.bounds().cancel());
+        let check_context = ProbabilityCheck::start(&bounds);
         let graph = hand_graph(
             &[(
                 0,
@@ -1453,7 +1502,7 @@ mod tests {
                 &values,
                 ProbabilityObjective::Maximum,
                 &Cancel::new(),
-                &mut GraphWork::default()
+                &mut GraphWork::unmetered(&check_context)
             ),
             Ok(Ok(rational(1)))
         );
@@ -1464,7 +1513,7 @@ mod tests {
                 &values,
                 ProbabilityObjective::Minimum,
                 &Cancel::new(),
-                &mut GraphWork::default()
+                &mut GraphWork::unmetered(&check_context)
             ),
             Ok(Ok(rational(0)))
         );
@@ -1476,7 +1525,7 @@ mod tests {
                 &values,
                 ProbabilityObjective::Maximum,
                 &Cancel::new(),
-                &mut GraphWork::default()
+                &mut GraphWork::unmetered(&check_context)
             ),
             Ok(Err(key(0)))
         );

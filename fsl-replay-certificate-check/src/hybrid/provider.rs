@@ -740,6 +740,7 @@ fn rational_wire(value: &Rational) -> Result<Value, filament_exact::Stop> {
 mod plan_schedule_tests {
     use filament_exact::Rational;
     use fsl_semantics::check::{CompareOp, HybridTerm, LogicOp, VariableIndex};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     use super::{
@@ -758,7 +759,10 @@ mod plan_schedule_tests {
         };
 
         assert_eq!(
-            schedule.to_wire().unwrap(),
+            schedule
+                .to_wire()
+                .expect("wire spelling completes")
+                .expect("the schedule is well formed"),
             serde_json::json!({
                 "steps": [{
                     "delay": {"numerator": "8", "denominator": "1"},
@@ -781,15 +785,15 @@ mod plan_schedule_tests {
         let crossing = HybridTerm::Compare(
             CompareOp::Ge,
             Box::new(variable),
-            Box::new(HybridTerm::Constant(eight.clone())),
+            Box::new(HybridTerm::Constant(eight.fixture_copy())),
         );
         let before = vec![Interval {
-            lower: Some(zero.clone()),
+            lower: Some(zero.fixture_copy()),
             upper: Some(zero),
         }];
         let after = vec![Interval {
-            lower: Some(eight.clone()),
-            upper: Some(eight.clone()),
+            lower: Some(eight.fixture_copy()),
+            upper: Some(eight.fixture_copy()),
         }];
 
         let conjunction = HybridTerm::Logic(
@@ -812,7 +816,7 @@ mod plan_schedule_tests {
             Box::new(HybridTerm::Compare(
                 CompareOp::Ge,
                 Box::new(HybridTerm::Variable(VariableIndex::new(0))),
-                Box::new(HybridTerm::Constant(eight.clone())),
+                Box::new(HybridTerm::Constant(eight.fixture_copy())),
             )),
             Box::new(HybridTerm::Boolean(false)),
         );
@@ -832,7 +836,7 @@ mod plan_schedule_tests {
             Box::new(HybridTerm::Compare(
                 CompareOp::Ge,
                 Box::new(HybridTerm::Variable(VariableIndex::new(0))),
-                Box::new(HybridTerm::Constant(eight.clone())),
+                Box::new(HybridTerm::Constant(eight.fixture_copy())),
             )),
         );
         assert!(!mode_at_boundary(
@@ -860,7 +864,10 @@ mod plan_schedule_tests {
             })),
             exact_certificate: None,
         };
-        let refusal = answer.check_trace_bounds().unwrap_err();
+        let refusal = answer
+            .check_trace_bounds()
+            .expect("trace bounds read completes")
+            .unwrap_err();
         assert_eq!(refusal.pointer, "/trace/start/time/lower");
         assert_eq!(refusal.code, RefusalCode::WrongValueKind);
     }
@@ -902,20 +909,29 @@ mod plan_schedule_tests {
         .expect("the genuine plan source parses")
         .into_value();
         let packages = fsl_semantics::model::intake::ModelPackageInput::new();
-        let selected = crate::spine::select(&parsed, &packages, limits.model, &cancel)
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let selected = crate::spine::select(
+                &parsed,
+                &packages,
+                limits.model,
+                ctx.bounds(),
+                ctx.builder(),
+            )
             .expect("the plan needs no external model")
             .into_value();
-        fsl_replay_spine::spine::source_fixture::fixture_check(
-            (&parsed).into(),
-            crate::spine::UnitCheckOptions::new(
-                "plan-checker".to_owned(),
-                &selected,
-                &crate::spine::DependencyInput::default(),
-                limits,
-                &cancel,
-            ),
-        )
-        .expect("the actual hybrid and synthesis declarations check")
+            fsl_replay_spine::spine::source_fixture::fixture_check(
+                (&parsed).into(),
+                crate::spine::UnitCheckOptions::new(
+                    "plan-checker".to_owned(),
+                    &selected,
+                    &crate::spine::DependencyInput::default(),
+                    limits,
+                    ctx.bounds(),
+                    ctx.builder(),
+                ),
+            )
+            .expect("the actual hybrid and synthesis declarations check")
+        })
         .into_value()
     }
 
@@ -933,6 +949,7 @@ mod plan_schedule_tests {
             panic!("the genuine authored synthesis requires its declared final mode");
         };
         super::check_exact_hybrid_plan_certificate(graph, model, schedule, *mode, certificate)
+            .expect("the bounded plan certificate check completes")
     }
 
     fn exact(n: i64) -> Rational {

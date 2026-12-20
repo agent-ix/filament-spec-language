@@ -8,6 +8,7 @@ use filament_exact::{
     OrderingOperator, Outcome, Rational, RationalArithmetic, Stop, StorageBudget,
 };
 use fsl_eval::context::EvalContext;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::stop_record::{NotAStop, StopRecord};
 use std::cell::RefCell;
 
@@ -28,6 +29,16 @@ impl Route for EvalContext<'_> {
 
     fn storage(&self) -> &StorageBudget {
         self.builder()
+    }
+}
+
+impl Route for Exec<'_> {
+    fn bounds(&self) -> &Bounds {
+        Exec::bounds(self)
+    }
+
+    fn storage(&self) -> &StorageBudget {
+        Exec::storage(self).budget()
     }
 }
 
