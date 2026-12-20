@@ -8,10 +8,10 @@ mod body_read;
 mod literal_read;
 #[path = "declaring_context/parameter_read.rs"]
 mod parameter_read;
-use filament_contract_model::{NativeJoinCharge, NativeJoinDeniedCharge};
+use crate::support::kernel::built;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_package::AnalysisView;
+use fsl_package_read::input_preparation::InputPreparation;
 
 #[derive(Clone, Copy, Debug)]
 enum Boundary {
@@ -50,31 +50,107 @@ fn callable(input: &PackageModelInput<'_>) -> (fsl_package::ValueFunction, Occur
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
-        .expect("the original invocation funds the actual declaration key");
-    let declaration = OccurrenceKey::new(
+        .expect("the original invocation holds the actual declaration key");
+    (function, occurrence(key, &function))
+}
+
+/// The occurrence of `function`'s declaration at `key`.
+fn occurrence(key: filament_exact::NodeKey, function: &fsl_package::ValueFunction) -> OccurrenceKey {
+    let bounds = route::bounds();
+    let storage = route::builder(route::STORAGE_BYTES);
+    let role = built(Role::construct(
+        function.declaration.role.as_wire().to_owned(),
+        &bounds,
+        &storage,
+    ));
+    OccurrenceKey::new(
         key,
-        Origin::construct(
-            Role::construct(
-                function.declaration.role.as_wire(),
-                &route::bounds(),
-                &route::builder(route::STORAGE_BYTES),
-            ),
+        built(Origin::construct(
+            role,
             function.declaration.ordinal,
-            &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
-        ),
+            &bounds,
+            &storage,
+        )),
+    )
+}
+
+/// A loan of the caller's `bounds` and `storage` at the control locus `form`.
+fn loan<'a>(
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    form: &'static str,
+) -> InputPreparation<'a> {
+    InputPreparation::new(
+        bounds,
+        storage,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form,
+        },
+    )
+}
+
+/// The least byte bound of a live owner under which `admits` holds, over a
+/// read that `admits` at [`route::STORAGE_BYTES`] and refuses at zero.
+fn least_admitting(admits: impl Fn(u64) -> bool) -> u64 {
+    assert!(admits(route::STORAGE_BYTES), "the generous owner admits");
+    let mut least = 0;
+    let mut most = route::STORAGE_BYTES;
+    while least < most {
+        let middle = least + (most - least) / 2;
+        if admits(middle) {
+            most = middle;
+        } else {
+            least = middle + 1;
+        }
+    }
+    least
+}
+
+/// The read `read` holds bytes on its caller's owner: the least admitting
+/// bound admits, one byte below stops on storage, and no byte outlives it.
+fn assert_holds_its_bytes(
+    read: impl Fn(&StorageBudget) -> Result<(), fsl_package_read::CallableReadFailure>,
+    form: &str,
+) {
+    let run = |bytes: u64| {
+        let storage = route::builder(bytes);
+        let result = read(&storage);
+        assert_eq!(storage.live(), 0, "{form}: every byte returns to the owner");
+        result
+    };
+    let least = least_admitting(|bytes| run(bytes).is_ok());
+    assert!(least > 0, "{form} holds bytes on the caller's owner");
+    let error = run(least - 1).expect_err("one byte below the held bytes stops the read");
+    let fsl_package_read::CallableReadFailure::Preparation(failure) = error else {
+        panic!("{form}: the original preparation owner keeps the stop: {error:?}")
+    };
+    assert!(
+        matches!(failure.stop(), Some(Stop::Physical(_))),
+        "{form}: a short owner is a storage stop: {failure:?}"
     );
-    (function, declaration)
+}
+
+/// The read `read` under a cancelled caller stops with the cancellation.
+fn assert_stops_on_cancellation(
+    read: impl FnOnce(&Bounds) -> Result<(), fsl_package_read::CallableReadFailure>,
+    form: &str,
+) {
+    let error = read(&route::cancelled(CancelCause::Deadline))
+        .expect_err("the cancelled caller stops the read");
+    let fsl_package_read::CallableReadFailure::Preparation(failure) = error else {
+        panic!("{form}: the original preparation owner keeps the stop: {error:?}")
+    };
+    assert_eq!(failure.stop(), Some(&DEADLINE), "{form}");
 }
 
 #[trace("FR-753-AC-8", "FR-752-AC-26")]
 #[test]
 fn the_signature_reader_refuses_another_admitted_world_before_any_charge() {
     let world = callable_world();
-    let cancel = Cancel::new();
-    with_input(&world, u64::MAX, &cancel, |owner, ledger| {
+    with_input(&world, |owner, _| {
         let (function, occurrence) = callable(&owner);
-        with_input(&world, u64::MAX, &cancel, |other, other_ledger| {
+        with_input(&world, |other, _| {
             let foreign = other
                 .value_world_for(
                     other.package(),
@@ -83,17 +159,11 @@ fn the_signature_reader_refuses_another_admitted_world_before_any_charge() {
                 )
                 .unwrap();
             assert!(!foreign.belongs_to(owner.package()));
-            let original_paid = ledger_state(&ledger);
-            let other_paid = ledger_state(&other_ledger);
-            let mut budget = ledger.lock().unwrap();
-            let mut preparation = fsl_package::input_preparation::InputPreparation::new(
-                Some(&mut budget),
-                &cancel,
-                NativeJoinLocus {
-                    source: NativeJoinLocusSource::Package,
-                    form: "foreign-signature-control",
-                },
-            );
+            // A cancelled handle and an empty owner: any access before the
+            // refusal would stop instead of refusing.
+            let bounds = route::cancelled(CancelCause::Deadline);
+            let storage = route::builder(0);
+            let mut preparation = loan(&bounds, &storage, "foreign-signature-control");
             assert!(matches!(
                 owner.package().value_function_parameters_in_world(
                     &function,
@@ -104,9 +174,7 @@ fn the_signature_reader_refuses_another_admitted_world_before_any_charge() {
                 Err(fsl_package_read::bare_slot::CallableReadFailure::InvalidBinding)
             ));
             drop(preparation);
-            drop(budget);
-            assert_eq!(ledger_state(&ledger), original_paid);
-            assert_eq!(ledger_state(&other_ledger), other_paid);
+            assert_eq!(storage.live(), 0);
         });
     });
 }
@@ -117,27 +185,19 @@ impl Boundary {
         input: &PackageModelInput<'_>,
         function: &fsl_package::ValueFunction,
         declaration: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(), PendingPackageForm> {
         let declaring = input.package();
         match self {
             Self::World => {
-                let world = input.value_world_for(
-                    declaring,
-                    &route::bounds(),
-                    &route::builder(route::STORAGE_BYTES),
-                )?;
+                let world = input.value_world_for(declaring, bounds, storage)?;
                 assert!(world.belongs_to(declaring));
                 assert!(Arc::ptr_eq(&world, input.refinement_world_owner()));
             }
             Self::Signature => {
                 let parameters = input
-                    .value_parameters_for(
-                        declaring,
-                        function,
-                        declaration,
-                        &route::bounds(),
-                        &route::builder(route::STORAGE_BYTES),
-                    )?
+                    .value_parameters_for(declaring, function, declaration, bounds, storage)?
                     .expect("the real selected callable has a complete signature");
                 assert_eq!(parameters.len(), 1);
                 assert_eq!(parameters[0].name, "x");
@@ -147,12 +207,7 @@ impl Boundary {
                 ));
             }
             Self::Key => {
-                let key = input.prepare_node_key(
-                    declaring,
-                    &function.node,
-                    &route::bounds(),
-                    &route::builder(route::STORAGE_BYTES),
-                )?;
+                let key = input.prepare_node_key(declaring, &function.node, bounds, storage)?;
                 assert_eq!(&key, declaration.node());
             }
         }
@@ -167,80 +222,61 @@ fn warm_all(
 ) {
     for boundary in BOUNDARIES {
         boundary
-            .query(input, function, declaration)
+            .query(
+                input,
+                function,
+                declaration,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .unwrap_or_else(|error| panic!("the original {boundary:?} owner warms: {error:?}"));
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct LedgerState {
-    paid: NativeJoinCharge,
-    read_storage_paid: u64,
-    denied: Option<NativeJoinDeniedCharge>,
-    denied_read_storage: Option<u128>,
-    locus: Option<NativeJoinLocus>,
-}
-
-fn ledger_state(ledger: &SharedBudget) -> LedgerState {
-    let budget = ledger.lock().unwrap();
-    LedgerState {
-        paid: budget.consumed(),
-        read_storage_paid: budget.read_storage_consumed(),
-        denied: budget.first_unpaid(),
-        denied_read_storage: budget.first_unpaid_read_storage(),
-        locus: budget.first_unpaid_locus(),
-    }
-}
-
-fn original_stop(failure: PendingPackageForm) -> CheckedTraversalBudgetError {
+fn preparation_stop(failure: PendingPackageForm) -> Stop {
     let PendingPackageForm::Preparation(failure) = failure else {
         panic!(
             "the declaring boundary preserves the original native preparation stop: {failure:?}"
         );
     };
-    match failure.stop() {
-        Some(InputPreparationStop::Native(stop)) => stop,
-        other => panic!("a retained original ledger owns this native stop: {other:?}"),
-    }
+    failure
+        .stop()
+        .cloned()
+        .unwrap_or_else(|| panic!("the preparation retains its kernel stop: {failure:?}"))
 }
 
 #[trace("FR-752-AC-26")]
 #[test]
-fn warm_declaring_boundaries_refuse_rebinding_before_touching_either_ledger() {
+fn warm_declaring_boundaries_refuse_rebinding_before_touching_the_caller() {
     let world = callable_world();
     for change_identity_policy in [false, true] {
-        with_input(&world, u64::MAX, &Cancel::new(), |input, original| {
+        with_input(&world, |input, original| {
             let (function, declaration) = callable(&input);
             warm_all(&input, &function, &declaration);
-            let original_before = ledger_state(&original);
             let replacement = if change_identity_policy {
                 Arc::clone(&original)
             } else {
-                Arc::new(Mutex::new(
-                    NativeJoinBudget::new(0, 0).with_read_storage_limit(0),
-                ))
+                Arc::new(Mutex::new(NativeJoinBudget::new(0, 0)))
             };
-            let replacement_before = ledger_state(&replacement);
             let policy = if change_identity_policy {
                 IdentityLimits::default().with_input_bytes(1_048_576)
             } else {
                 IdentityLimits::default()
             };
-            let input = input.with_reference_budget(Arc::clone(&replacement), policy);
+            let input = input.with_reference_budget(replacement, policy);
+            // A cancelled handle and an empty owner: an access before the
+            // binding check would stop instead of refusing.
+            let bounds = route::cancelled(CancelCause::Deadline);
+            let storage = route::builder(0);
             for boundary in BOUNDARIES {
                 let failure = boundary
-                    .query(&input, &function, &declaration)
+                    .query(&input, &function, &declaration, &bounds, &storage)
                     .expect_err("a warm cached value cannot cross an invocation rebind");
                 assert!(
                     matches!(failure, PendingPackageForm::InvalidBinding),
                     "{boundary:?} must refuse the original binding before access: {failure:?}",
                 );
-                assert_eq!(ledger_state(&original), original_before, "{boundary:?}");
-                assert_eq!(
-                    ledger_state(&replacement),
-                    replacement_before,
-                    "{boundary:?}"
-                );
+                assert_eq!(storage.live(), 0, "{boundary:?}");
             }
         });
     }
@@ -248,10 +284,9 @@ fn warm_declaring_boundaries_refuse_rebinding_before_touching_either_ledger() {
 
 #[trace("FR-752-AC-26")]
 #[test]
-fn identical_declaring_binding_keeps_each_native_hit_charged_and_cancellable() {
+fn identical_declaring_binding_keeps_each_native_hit_cancellable() {
     let world = callable_world();
-    let cancel = Cancel::new();
-    with_input(&world, u64::MAX, &cancel, |input, original| {
+    with_input(&world, |input, original| {
         let (function, declaration) = callable(&input);
         warm_all(&input, &function, &declaration);
         let input = input.with_reference_budget(Arc::clone(&original), IdentityLimits::default());
@@ -264,89 +299,30 @@ fn identical_declaring_binding_keeps_each_native_hit_charged_and_cancellable() {
             &original,
         ));
         for boundary in BOUNDARIES {
-            let before = ledger_state(&original);
             boundary
-                .query(&input, &function, &declaration)
+                .query(
+                    &input,
+                    &function,
+                    &declaration,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
                 .expect("identical reattachment retains the actual warmed facts");
-            let after = ledger_state(&original);
-            assert!(
-                after.paid.work > before.paid.work,
-                "{boundary:?} still pays its native hit"
-            );
-            assert!(after.paid.storage >= before.paid.storage);
         }
-        cancel.cancel(CancelCause::Deadline);
-        let before_cancelled_hits = ledger_state(&original);
+        let cancelled = route::cancelled(CancelCause::Deadline);
         for boundary in BOUNDARIES {
-            let stop = original_stop(
+            let stop = preparation_stop(
                 boundary
-                    .query(&input, &function, &declaration)
-                    .expect_err("a warmed declaring fact cannot bypass original cancellation"),
+                    .query(
+                        &input,
+                        &function,
+                        &declaration,
+                        &cancelled,
+                        &route::builder(route::STORAGE_BYTES),
+                    )
+                    .expect_err("a warmed declaring fact cannot bypass the caller's cancellation"),
             );
-            let CheckedTraversalBudgetError::Cancelled { cause, paid, .. } = stop else {
-                panic!("{boundary:?} retains cancellation instead of exhaustion: {stop:?}");
-            };
-            assert_eq!(cause, CancelCause::Deadline);
-            assert_eq!(paid, before_cancelled_hits.paid);
-            assert_eq!(
-                ledger_state(&original),
-                before_cancelled_hits,
-                "{boundary:?}"
-            );
+            assert_eq!(stop, DEADLINE, "{boundary:?} keeps the cancellation's cause");
         }
     });
-}
-
-#[trace("FR-752-AC-26")]
-#[test]
-fn each_warm_declaring_boundary_retains_the_original_first_unpaid_charge() {
-    let world = callable_world();
-    for boundary in BOUNDARIES {
-        let exact_prefix_work = with_input(&world, u64::MAX, &Cancel::new(), |input, original| {
-            let (function, declaration) = callable(&input);
-            warm_all(&input, &function, &declaration);
-            let prefix = ledger_state(&original);
-            boundary
-                .query(&input, &function, &declaration)
-                .expect("the original generous allowance pays the actual hit");
-            assert!(
-                ledger_state(&original).paid.work > prefix.paid.work,
-                "{boundary:?}"
-            );
-            prefix.paid.work
-        });
-        with_input(
-            &world,
-            exact_prefix_work,
-            &Cancel::new(),
-            |input, original| {
-                let (function, declaration) = callable(&input);
-                warm_all(&input, &function, &declaration);
-                let prefix = ledger_state(&original);
-                assert_eq!(prefix.paid.work, exact_prefix_work);
-                let stop =
-                    original_stop(boundary.query(&input, &function, &declaration).expect_err(
-                        "the next warmed-boundary charge exceeds the original allowance",
-                    ));
-                let CheckedTraversalBudgetError::Exhausted {
-                    denied,
-                    bound,
-                    paid,
-                    locus,
-                } = stop
-                else {
-                    panic!("{boundary:?} retains the original native work exhaustion: {stop:?}");
-                };
-                let actual = ledger_state(&original);
-                assert_eq!(bound, exact_prefix_work);
-                assert_eq!(paid, prefix.paid);
-                assert_eq!(actual.paid, paid);
-                assert_eq!(actual.read_storage_paid, prefix.read_storage_paid);
-                assert_eq!(actual.denied, Some(denied));
-                assert_eq!(actual.locus, Some(locus));
-                assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-                assert!(u128::from(paid.work) + denied.amount > u128::from(bound));
-            },
-        );
-    }
 }
