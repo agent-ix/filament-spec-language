@@ -9,7 +9,6 @@ use crate::certificate::scc::ComponentVisit;
 use crate::probability_certificate::region_key::NativeRegionKey;
 use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
 use fsl_eval::simulation::model::DelayClass;
-use fsl_foundation::exec::Exec;
 use ix_trace_rs::{implements, string_edge};
 
 pub(in crate::probability_certificate::document) mod long_run;
@@ -60,7 +59,6 @@ enum Measure {
     Censored,
 }
 
-#[derive(Clone)]
 struct Position {
     state: ModelSimState,
     region: CheckerRegion,
@@ -69,7 +67,6 @@ struct Position {
     pending: Vec<Identity>,
 }
 
-#[derive(Clone)]
 struct Action {
     name: ProductAction,
     aliases: Vec<ProductAction>,
@@ -78,7 +75,6 @@ struct Action {
     positive_targets: BTreeSet<usize>,
 }
 
-#[derive(Clone)]
 struct Network {
     initials: Vec<usize>,
     initial_states: Vec<TimedState>,
@@ -88,7 +84,7 @@ struct Network {
     rewards: Vec<Option<(Rational, bool)>>,
 }
 
-struct Context<'a, 'm, 's> {
+struct Context<'a, 'm, 's, 'c> {
     system: &'a ModelSystem<'m>,
     timed: &'a TimedSystem<'s, 'm>,
     query: Option<Query<'a>>,
@@ -102,7 +98,8 @@ struct Context<'a, 'm, 's> {
     threshold: u64,
     threshold_negative: bool,
     limits: ProbabilityDocumentLimits,
-    exec: &'a Exec<'a>,
+    cancel: &'a Cancel,
+    meter: &'a ProbabilityCheck<'c>,
     storage: &'a mut u64,
     edges: usize,
     source_clock_identities: Vec<Vec<u8>>,
@@ -129,13 +126,17 @@ pub(in super::super) fn eligible(
         )
 }
 
-impl<'a, 'm, 's> Context<'a, 'm, 's> {
+impl<'a, 'm, 's, 'c> Context<'a, 'm, 's, 'c> {
     fn query(&self) -> Result<&Query<'a>, Error> {
         self.query.as_ref().ok_or(Error::Unsupported)
     }
 
-    fn poll(&self) -> Result<(), Error> {
-        poll(self.exec)
+    fn work(&mut self, count: usize) -> Result<(), Error> {
+        charge_work(
+            self.meter,
+            self.cancel,
+            u64::try_from(count).unwrap_or(u64::MAX),
+        )
     }
 
     fn retain(&mut self, bytes: usize) -> Result<(), Error> {
@@ -146,24 +147,37 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         check_scalar(value, self.limits)
     }
 
+    /// A bounded copy of `position`, under the check.
+    fn position_copy(&self, position: &Position) -> Result<Position, Error> {
+        Ok(Position {
+            state: position.state.clone(),
+            region: position.region.clone(),
+            phase: position.phase,
+            tail: position.tail,
+            pending: copy_identities(position.pending.iter(), self.meter)?,
+        })
+    }
+
     fn expected(
         &mut self,
         edges: &[(usize, Rational)],
         values: &[Rational],
     ) -> Result<Rational, Error> {
-        let mut sum = zero();
+        let mut sum = self.meter.integer(0)?;
         for (to, probability) in edges {
             let weighted = super::super::super::arithmetic(
                 filament_exact::RationalArithmetic::Multiply(
                     probability,
                     values.get(*to).ok_or(Error::Malformed)?,
                 ),
-                self.exec,
+                self.meter,
+                self.cancel,
             )?;
             self.scalar(&weighted)?;
             sum = super::super::super::arithmetic(
                 filament_exact::RationalArithmetic::Add(&sum, &weighted),
-                self.exec,
+                self.meter,
+                self.cancel,
             )?;
             self.scalar(&sum)?;
         }
@@ -176,20 +190,28 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &self.meter.ctx(),
             )
-            .map_err(Error::KeyEncoding)?;
+            .map_err(|error| state_key_error(self.meter, error))?;
         serde_json::from_slice(&bytes).map_err(|_| Error::Malformed)
     }
 
     #[implements("FR-877-AC-7")]
     fn fixed(&self, state: &ModelSimState) -> Result<(), Error> {
-        if self
+        for place in self.timed.places() {
+            if !self
+                .timed
+                .live(place, state, &self.meter.ctx())
+                .map_err(|stop| expansion_stop(self.meter, stop))?
+            {
+                return Err(Error::Unsupported);
+            }
+        }
+        let live = self
             .timed
-            .places()
-            .iter()
-            .any(|place| !self.timed.live(place, state))
-            || self.timed.live_clocks(state) != u64::try_from(self.caps.len()).unwrap_or(u64::MAX)
-        {
+            .live_clocks(state, &self.meter.ctx())
+            .map_err(|stop| expansion_stop(self.meter, stop))?;
+        if live != u64::try_from(self.caps.len()).unwrap_or(u64::MAX) {
             return Err(Error::Unsupported);
         }
         Ok(())
@@ -205,8 +227,12 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         }
         let values = self
             .system
-            .state_predicates_with_cancel(state, &[(predicate, self.binding.as_ref())], self.exec.bounds().cancel())
-            .map_err(|_| Error::Unsupported)?;
+            .state_predicates(
+                state,
+                &[(predicate, self.binding.as_ref())],
+                &mut self.meter.ctx_mut(),
+            )
+            .map_err(|stop| expansion_stop(self.meter, stop))?;
         match values.as_slice() {
             [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
             [fsl_eval::simulation::model::PredicateReading::False] => Ok(false),
@@ -243,7 +269,8 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
     /// Project an exact valuation, retaining the joint nonzero fraction order.
     #[implements("FR-877-AC-7", "FR-877-AC-10")]
     fn region(&self, values: &[Rational], caps: &[u64]) -> Result<CheckerRegion, Error> {
-        CheckerRegion::from_valuation(values, caps, self.scale).ok_or(Error::Unsupported)
+        CheckerRegion::from_valuation(values, caps, self.scale, self.meter)?
+            .ok_or(Error::Unsupported)
     }
 
     #[implements("FR-877-AC-7", "FR-877-AC-10")]
@@ -251,7 +278,9 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         if CheckerRegion::from_places(caps, &region.places()).as_ref() != Some(region) {
             return Err(Error::Unsupported);
         }
-        region.representative(self.scale).ok_or(Error::Unsupported)
+        region
+            .representative(self.scale, self.meter)?
+            .ok_or(Error::Unsupported)
     }
 
     #[implements("FR-877-AC-7", "FR-877-AC-10")]
@@ -272,22 +301,29 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 ClockPlace::Open { integer, .. } => *integer,
                 ClockPlace::Saturated => continue,
             };
-            let gap = rational_units(whole.checked_add(1).ok_or(Error::Unsupported)?, self.scale)?
-                .sub(value);
-            if gap <= zero() {
+            let end = rational_units(
+                whole.checked_add(1).ok_or(Error::Unsupported)?,
+                self.scale,
+                self.meter,
+            )?;
+            let gap = self.meter.sub(&end, value)?;
+            if !crate::probability_certificate::positive(&gap) {
                 return Err(Error::Unsupported);
             }
-            if boundary.as_ref().is_none_or(|held| gap < *held) {
+            let closer = match &boundary {
+                None => true,
+                Some(held) => self.meter.lt(&gap, held)?,
+            };
+            if closer {
                 boundary = Some(gap);
             }
         }
-        Ok(boundary.and_then(|gap| {
-            if zero_fraction {
-                gap.div(&rational_units(2, 1).ok()?)
-            } else {
-                Some(gap)
-            }
-        }))
+        match boundary {
+            Some(gap) if zero_fraction => Ok(Some(
+                self.meter.div(&gap, &rational_units(2, 1, self.meter)?)?,
+            )),
+            other => Ok(other),
+        }
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-921-AC-33", "FR-204-AC-45")]
@@ -316,7 +352,8 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             self.discrete(&position.state)?,
             region.places(),
             position.tail,
-            tied_pending_member(self.system, &position.pending).map_err(Error::Graph)?
+            tied_pending_member(self.system, &position.pending, self.meter)
+                .map_err(Error::Graph)?
         )
         .into_bytes())
     }
@@ -344,10 +381,16 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 "model",
                 "object_type",
                 owner.node(),
+                self.meter.bounds(),
+                self.meter.storage(),
             )
-            .map_err(|_| Error::Unsupported)?;
-            let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring)
-                .map_err(|_| Error::Unsupported)?;
+            .map_err(|stop| self.meter.stop_error(stop))?;
+            let declaring = fsl_foundation::node_wire::node_key_to_json(
+                &declaring,
+                self.meter.bounds(),
+                self.meter.storage(),
+            )
+            .map_err(|stop| self.meter.stop_error(stop))?;
             let receiver: JsonValue = serde_json::from_str(
                 &fsl_eval::simulation::model::reference_canonical_text(place.object())
                     .map_err(|_| Error::Unsupported)?,
@@ -379,8 +422,12 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             discrete: self.discrete(&position.state)?,
             unit: json!([
                 "declared",
-                fsl_foundation::node_wire::node_key_to_json(self.timed.source().unit_node())
-                    .map_err(|_| Error::Unsupported)?
+                fsl_foundation::node_wire::node_key_to_json(
+                    self.timed.source().unit_node(),
+                    self.meter.bounds(),
+                    self.meter.storage()
+                )
+                .map_err(|stop| self.meter.stop_error(stop))?
             ]),
             scale: self.scale,
             clocks,
@@ -412,7 +459,8 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 Some(json!(["measure", null, phase]).into())
             },
             accumulator: None,
-            pending: tied_pending_member(self.system, &position.pending).map_err(Error::Graph)?,
+            pending: tied_pending_member(self.system, &position.pending, self.meter)
+                .map_err(Error::Graph)?,
             corner: None,
         };
         if !source && self.route == TimedProbabilityRoute::Digital {
@@ -465,9 +513,9 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         if position.tail {
             return Ok(Some((
                 if position.phase == Measure::Inactive {
-                    zero()
+                    self.meter.integer(0)?
                 } else {
-                    zero().sub(&self.query()?.q)
+                    self.meter.sub(&self.meter.integer(0)?, self.query()?.q)?
                 },
                 false,
             )));
@@ -490,7 +538,14 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             Measure::Inactive | Measure::Active => return Ok(None),
         };
         Ok(Some((
-            (if within { one() } else { zero() }).sub(&self.query()?.q),
+            self.meter.sub(
+                &(if within {
+                    self.meter.integer(1)?
+                } else {
+                    self.meter.integer(0)?
+                }),
+                self.query()?.q,
+            )?,
             within,
         )))
     }
@@ -547,7 +602,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 self.edges as u64,
             ));
         }
-        self.poll()?;
+        self.work(action.edges.len())?;
         self.retain(
             action
                 .edges
@@ -579,7 +634,9 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         let initials = if self.query.is_none() {
             self.source_initial()?
         } else {
-            self.timed.initial()?
+            self.timed
+                .initial(&self.meter.ctx())
+                .map_err(|stop| expansion_stop(self.meter, stop))?
         };
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::NoInitialState.into());
@@ -615,9 +672,9 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             let region = if self.query.is_none() {
                 self.source_zero_region()?
             } else {
-                let mut values = initial.clocks().values().to_vec();
+                let mut values = copies(self.meter, initial.clocks().values())?;
                 if source || phase != Measure::Inactive {
-                    values.push(zero());
+                    values.push(self.meter.integer(0)?);
                 }
                 self.region(&values, &self.caps_for(phase, source))?
             };
@@ -645,11 +702,11 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         }
         let mut at = 0;
         while at < graph.positions.len() {
-            self.poll()?;
+            self.work(1)?;
             let current = if self.query.is_none() {
                 self.source_position(&graph.positions[at])?
             } else {
-                graph.positions[at].clone()
+                self.position_copy(&graph.positions[at])?
             };
             self.fixed(&current.state)?;
             if graph.rewards[at].is_some() {
@@ -670,14 +727,18 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             let model_values = if self.query.is_none() {
                 self.source_values_copy(model_slice)?
             } else {
-                model_slice.to_vec()
+                copies(self.meter, model_slice)?
             };
             let concrete_state = if self.query.is_none() {
                 self.source_model_copy(&current.state)?
             } else {
                 current.state.clone()
             };
-            let concrete = TimedState::new(concrete_state, ClockValuation::new(model_values));
+            let concrete = TimedState::new(
+                concrete_state,
+                ClockValuation::new(model_values, self.meter.bounds(), self.meter.storage())
+                    .map_err(|stop| self.meter.stop_error(stop))?,
+            );
             if source && self.delays == DelayClass::Mixed {
                 let progress = current
                     .region
@@ -691,7 +752,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         at,
                         Action {
                             name: ProductAction::UnitDelay,
-                            edges: vec![(at, one())],
+                            edges: vec![(at, self.meter.integer(1)?)],
                             tick: true,
                             aliases: Vec::new(),
                             positive_targets: BTreeSet::new(),
@@ -708,7 +769,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 if crossed {
                     let next = Position {
                         region: current.region.reset(self.caps.len(), 0),
-                        ..current.clone()
+                        ..self.position_copy(&current)?
                     };
                     let target = self.admit(&mut graph, &mut indices, next, source)?;
                     self.push(
@@ -716,7 +777,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         at,
                         Action {
                             name: ProductAction::TerminalStutter,
-                            edges: vec![(target, one())],
+                            edges: vec![(target, self.meter.integer(1)?)],
                             tick: true,
                             aliases: Vec::new(),
                             positive_targets: BTreeSet::new(),
@@ -751,7 +812,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         },
                         phase: current.phase,
                         tail: current.tail,
-                        pending: current.pending.clone(),
+                        pending: copy_identities(current.pending.iter(), self.meter)?,
                     };
                     let target = self.admit(&mut graph, &mut indices, next, source)?;
                     self.push(
@@ -759,7 +820,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         at,
                         Action {
                             name: ProductAction::TerminalStutter,
-                            edges: vec![(target, one())],
+                            edges: vec![(target, self.meter.integer(1)?)],
                             tick: last == ClockPlace::Integer(1),
                             aliases: Vec::new(),
                             positive_targets: BTreeSet::new(),
@@ -771,7 +832,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 source && current.region.place(self.caps.len()) == Some(ClockPlace::Integer(1));
             if !tick_due {
                 let delay = if !source && self.route == TimedProbabilityRoute::Digital {
-                    Some(rational_units(1, self.scale)?)
+                    Some(rational_units(1, self.scale, self.meter)?)
                 } else if self.query.is_none() {
                     self.source_delay(&current.region)?
                 } else {
@@ -783,22 +844,16 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     }
                     if self
                         .timed
-                        .delay(&concrete, &delay)
-                        .map_err(|error| {
-                            if self.query.is_none() {
-                                self.source_timed_failure(error)
-                            } else {
-                                Error::Unsupported
-                            }
-                        })?
+                        .delay(&concrete, &delay, &mut self.meter.ctx_mut())
+                        .map_err(|stop| timed_stop_error(self.meter, stop))?
                         .is_some()
                     {
                         let region = if !source && self.route == TimedProbabilityRoute::Digital {
                             self.region(
                                 &values
                                     .iter()
-                                    .map(|value| value.add(&delay))
-                                    .collect::<Vec<_>>(),
+                                    .map(|value| self.meter.add(value, &delay))
+                                    .collect::<Result<Vec<_>, Error>>()?,
                                 &caps,
                             )?
                         } else {
@@ -829,7 +884,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                                 phase,
                                 state,
                                 tail: current.tail,
-                                pending: current.pending.clone(),
+                                pending: copy_identities(current.pending.iter(), self.meter)?,
                             },
                             source,
                         )?;
@@ -838,7 +893,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             at,
                             Action {
                                 name: ProductAction::UnitDelay,
-                                edges: vec![(target, one())],
+                                edges: vec![(target, self.meter.integer(1)?)],
                                 tick: false,
                                 aliases: Vec::new(),
                                 positive_targets: BTreeSet::new(),
@@ -849,25 +904,25 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             }
             let steps = if self.query.is_none() {
                 let mut admission = crate::ProbabilityKeyAdmission::new(
-                    self.exec,
+                    self.meter,
                     self.storage,
                     self.limits.storage_bytes,
+                    self.cancel,
                 );
                 let (steps, refused) = self
                     .timed
                     .steps_with_budget_and_findings(
                         &concrete,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        &mut admission,
-                        self.exec.bounds().cancel(),
+                        &mut admission.meter().ctx_mut(),
                     )
                     .map_err(|error| admission.refusal(error))?;
                 if let Some(finding) = refused {
                     if matches!(
                         finding.refused_evaluation(),
-                        Some(fsl_eval::simulation::model::ClauseOutcome::Incomplete(_))
+                        Some(fsl_eval::simulation::model::ClauseOutcome::Stopped(_))
                     ) {
-                        return Err(crate::probability_certificate::document::reset_long_run::refused_finding(&finding, self.exec));
+                        return Err(crate::probability_certificate::document::reset_long_run::refused_finding(&finding, self.cancel));
                     }
                     return Err(Error::Unsupported);
                 }
@@ -876,15 +931,15 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     .ok_or(Error::Unsupported)?
             } else {
                 self.timed
-                    .steps(&concrete)
-                    .map_err(|_| Error::Unsupported)?
+                    .steps(&concrete, &mut self.meter.ctx_mut())
+                    .map_err(|stop| timed_stop_error(self.meter, stop))?
             };
             let actions = if self.query.is_none() {
                 self.source_actions(&current.state, false)?
             } else {
                 self.system
-                    .actions_with_cancel(&current.state, self.exec.bounds().cancel())
-                    .map_err(|_| Error::Unsupported)?
+                    .actions(&current.state, &mut self.meter.ctx_mut())
+                    .map_err(|stop| expansion_stop(self.meter, stop))?
                     .map_err(|_| Error::Unsupported)?
             };
             let workload = matches!(
@@ -894,7 +949,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             admit_workload(self.system, self.claim, &actions)?;
             let mut weighted = Vec::new();
             for action in actions {
-                self.poll()?;
+                self.work(1)?;
                 let mut outcomes = if self.query.is_none() {
                     self.retain(
                         action
@@ -908,11 +963,11 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     Vec::new()
                 };
                 let mut enabled = true;
-                let mut mass = zero();
+                let mut mass = self.meter.integer(0)?;
                 for draw in &action.draws {
-                    self.poll()?;
+                    self.work(1)?;
                     self.scalar(&draw.probability)?;
-                    if draw.probability < zero() {
+                    if is_negative(&draw.probability) {
                         return Err(Error::Unsupported);
                     }
                     if draw.probability.is_zero() {
@@ -932,7 +987,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             TimedState,
                         )> = None;
                         for candidate in &steps {
-                            self.poll()?;
+                            self.work(1)?;
                             if candidate.0.transition() != transition
                                 || self.state_bytes(candidate.1.discrete())?
                                     != self.state_bytes(post)?
@@ -951,12 +1006,16 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         }
                         selected
                     } else {
-                        steps.iter().find(|(step, timed_post)| {
-                            step.transition() == transition
-                                && self
-                                    .discrete(timed_post.discrete())
-                                    .is_ok_and(|state| wanted.as_ref() == Some(&state))
-                        })
+                        let mut found = None;
+                        for candidate in &steps {
+                            if candidate.0.transition() == transition
+                                && wanted.as_ref() == Some(&self.discrete(candidate.1.discrete())?)
+                            {
+                                found = Some(candidate);
+                                break;
+                            }
+                        }
+                        found
                     };
                     let Some((step, timed_post)) = selected else {
                         enabled = false;
@@ -974,14 +1033,14 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     let region = if self.query.is_none() {
                         self.source_post_region(&current.region, step)?
                     } else {
-                        let mut after = timed_post.clocks().values().to_vec();
+                        let mut after = copies(self.meter, timed_post.clocks().values())?;
                         if source {
-                            after.push(values.last().ok_or(Error::Malformed)?.clone());
+                            after.push(self.meter.copy(values.last().ok_or(Error::Malformed)?)?);
                         } else if phase != Measure::Inactive {
                             after.push(if current.phase == Measure::Inactive {
-                                zero()
+                                self.meter.integer(0)?
                             } else {
-                                values.last().ok_or(Error::Malformed)?.clone()
+                                self.meter.copy(values.last().ok_or(Error::Malformed)?)?
                             });
                         }
                         self.region(&after, &self.caps_for(phase, source))?
@@ -989,7 +1048,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     let probability = if self.query.is_none() {
                         self.source_rational_copy(&draw.probability)?
                     } else {
-                        draw.probability.clone()
+                        self.meter.copy(&draw.probability)?
                     };
                     outcomes.push((
                         probability,
@@ -1005,13 +1064,13 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             pending: Vec::new(),
                         },
                     ));
-                    mass = mass.add(&draw.probability);
+                    mass = self.meter.add(&mass, &draw.probability)?;
                     self.scalar(&mass)?;
                 }
                 if !enabled {
                     continue;
                 }
-                if mass != one() {
+                if mass != self.meter.integer(1)? {
                     return Err(Error::Unsupported);
                 }
                 let name = ProductAction::Identity(
@@ -1031,7 +1090,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 };
                 for (probability, post) in outcomes {
                     let target = self.admit(&mut graph, &mut indices, post, source)?;
-                    merge(&mut edges, target, probability);
+                    merge(&mut edges, target, probability, self.meter)?;
                 }
                 let choice = Action {
                     name,
@@ -1047,24 +1106,25 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 }
             }
             if workload && !weighted.is_empty() {
-                let identities = weighted
-                    .iter()
-                    .map(|(identity, _)| {
-                        Ok((
-                            identity.clone(),
-                            workload_weight(self.system, self.claim, &identity.operation)?,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, Error>>()?;
-                let shares = operation_shares(&identities)?;
-                let schedule = crate::Schedule::of(self.system, &identities[0].0)
-                    .map_err(|_| Error::Unsupported)?;
+                let (shares, schedule) = {
+                    let identities = weigh(
+                        self.system,
+                        self.claim,
+                        weighted.iter().map(|(identity, _)| identity),
+                        self.meter,
+                    )?;
+                    let shares = operation_shares(&identities, self.meter)?;
+                    let first = identities.first().ok_or(Error::Malformed)?.0;
+                    let schedule =
+                        crate::Schedule::of(self.system, first).map_err(|_| Error::Unsupported)?;
+                    (shares, schedule)
+                };
                 let mut edges = Vec::new();
                 for ((_, action), share) in weighted.into_iter().zip(shares) {
                     for (target, probability) in action.edges {
-                        let probability = share.mul(&probability);
+                        let probability = self.meter.mul(&share, &probability)?;
                         self.scalar(&probability)?;
-                        merge(&mut edges, target, probability);
+                        merge(&mut edges, target, probability, self.meter)?;
                     }
                 }
                 self.push(
@@ -1089,14 +1149,18 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     })
                 && self
                     .timed
-                    .delay(&concrete, &rational_units(1, self.scale)?)
-                    .map_err(|_| Error::Unsupported)?
+                    .delay(
+                        &concrete,
+                        &rational_units(1, self.scale, self.meter)?,
+                        &mut self.meter.ctx_mut(),
+                    )
+                    .map_err(|stop| timed_stop_error(self.meter, stop))?
                     .is_some();
             if !source
                 && (self
                     .timed
-                    .is_quiescent(&current.state)
-                    .map_err(|_| Error::Unsupported)?
+                    .is_quiescent(&current.state, &mut self.meter.ctx_mut())
+                    .map_err(|stop| timed_stop_error(self.meter, stop))?
                     || unbounded_wait
                     || locks.contains(&self.model_projection(&current)?))
             {
@@ -1114,7 +1178,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     at,
                     Action {
                         name: ProductAction::EnterIdleTail,
-                        edges: vec![(target, one())],
+                        edges: vec![(target, self.meter.integer(1)?)],
                         tick: false,
                         aliases: Vec::new(),
                         positive_targets: BTreeSet::new(),
@@ -1151,31 +1215,34 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             let values =
                 self.representative(&current.region, &self.caps_for(current.phase, false))?;
             let elapsed = values.last().ok_or(Error::Malformed)?;
-            let remaining = self.query()?.within.sub(elapsed);
-            let crossing = Rational::new(
-                Integer::from(1_u64),
-                Integer::from_big(
-                    BigInt::from(self.scale)
-                        * BigInt::from(if self.route == TimedProbabilityRoute::Region {
-                            2_u8
-                        } else {
-                            1_u8
-                        }),
-                ),
-            )
-            .map_err(|_| Error::Unsupported)?;
-            let delay = remaining.add(&crossing);
+            let remaining = self.meter.sub(self.query()?.within, elapsed)?;
+            let halves: u64 = if self.route == TimedProbabilityRoute::Region {
+                2
+            } else {
+                1
+            };
+            let crossing = rational_units(
+                1,
+                self.scale.checked_mul(halves).ok_or(Error::Unsupported)?,
+                self.meter,
+            )?;
+            let delay = self.meter.add(&remaining, &crossing)?;
             let concrete = TimedState::new(
                 current.state.clone(),
-                ClockValuation::new(values[..self.caps.len()].to_vec()),
+                ClockValuation::new(
+                    copies(self.meter, &values[..self.caps.len()])?,
+                    self.meter.bounds(),
+                    self.meter.storage(),
+                )
+                .map_err(|stop| self.meter.stop_error(stop))?,
             );
             let delayed = self
                 .timed
-                .delay(&concrete, &delay)
-                .map_err(|_| Error::Unsupported)?
+                .delay(&concrete, &delay, &mut self.meter.ctx_mut())
+                .map_err(|stop| timed_stop_error(self.meter, stop))?
                 .ok_or(Error::Unsupported)?;
-            let mut after = delayed.clocks().values().to_vec();
-            after.push(elapsed.add(&delay));
+            let mut after = copies(self.meter, delayed.clocks().values())?;
+            after.push(self.meter.add(elapsed, &delay)?);
             return Ok(Position {
                 state: current.state.clone(),
                 region: self.region(&after, &self.caps_for(phase, false))?,
@@ -1184,9 +1251,9 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 pending: Vec::new(),
             });
         }
-        let mut values = state.timed.clocks().values().to_vec();
+        let mut values = copies(self.meter, state.timed.clocks().values())?;
         if !source && phase != Measure::Inactive {
-            values.push(rational_units(state.elapsed, self.scale)?);
+            values.push(rational_units(state.elapsed, self.scale, self.meter)?);
         }
         Ok(Position {
             state: state.timed.discrete().clone(),
@@ -1196,7 +1263,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             pending: if !source && matches!(phase, Measure::Complete | Measure::Censored) {
                 Vec::new()
             } else {
-                state.tied.clone()
+                copy_identities(state.tied.iter(), self.meter)?
             },
         })
     }
@@ -1213,7 +1280,10 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         source: bool,
         locks: &BTreeSet<Vec<u8>>,
     ) -> Result<Network, Error> {
-        let initials = self.timed.initial()?;
+        let initials = self
+            .timed
+            .initial(&self.meter.ctx())
+            .map_err(|stop| expansion_stop(self.meter, stop))?;
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::NoInitialState.into());
         }
@@ -1233,9 +1303,9 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             } else {
                 self.observe(initial.discrete(), Measure::Inactive)?
             };
-            let mut values = initial.clocks().values().to_vec();
+            let mut values = copies(self.meter, initial.clocks().values())?;
             if !source && phase != Measure::Inactive {
-                values.push(zero());
+                values.push(self.meter.integer(0)?);
             }
             let region = self.region(&values, &self.caps_for(phase, source))?;
             let root = self.admit(
@@ -1257,8 +1327,8 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         }
         let mut at = 0;
         while at < graph.positions.len() {
-            self.poll()?;
-            let current = graph.positions[at].clone();
+            self.work(1)?;
+            let current = self.position_copy(&graph.positions[at])?;
             self.fixed(&current.state)?;
             if !source && graph.rewards[at].is_some() {
                 at += 1;
@@ -1271,7 +1341,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     Action {
                         name: ProductAction::UnitDelay,
                         aliases: Vec::new(),
-                        edges: vec![(at, one())],
+                        edges: vec![(at, self.meter.integer(1)?)],
                         tick: true,
                         positive_targets: BTreeSet::from([at]),
                     },
@@ -1283,7 +1353,12 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 self.representative(&current.region, &self.caps_for(current.phase, source))?;
             let concrete = TimedState::new(
                 current.state.clone(),
-                ClockValuation::new(values[..self.caps.len()].to_vec()),
+                ClockValuation::new(
+                    copies(self.meter, &values[..self.caps.len()])?,
+                    self.meter.bounds(),
+                    self.meter.storage(),
+                )
+                .map_err(|stop| self.meter.stop_error(stop))?,
             );
             let elapsed = if source || current.phase == Measure::Inactive {
                 0
@@ -1306,7 +1381,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 elapsed,
                 phase,
                 tail: DigitalTail::Running,
-                tied: current.pending.clone(),
+                tied: copy_identities(current.pending.iter(), self.meter)?,
             };
             let watch = if source {
                 Watch::Source
@@ -1314,7 +1389,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 Watch::Elapsed(ElapsedWatch {
                     from: self.query()?.from,
                     until: self.query()?.until,
-                    q: self.query()?.q.clone(),
+                    q: self.meter.copy(self.query()?.q)?,
                     threshold: self.threshold,
                     strict: matches!(self.query()?.bound, Bound::AtLeast(_)),
                     event_at_least: None,
@@ -1330,7 +1405,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     self.timed,
                     &concrete,
                     self.claim,
-                    self.exec,
+                    self.meter,
                 )?;
                 let names = current
                     .pending
@@ -1353,11 +1428,12 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     scale: self.scale,
                     deadline: self.window,
                     limits: self.limits,
-                    exec: self.exec,
+                    cancel: self.cancel,
+                    meter: self.meter,
                     storage: self.storage,
                     reached: &mut captured,
                     pending: &mut queue,
-                    key_of: &|state, work: &mut window::Arithmetic<'_>| {
+                    key_of: &|state, work: &mut window::Arithmetic<'_, '_>| {
                         digital_key(
                             self.system,
                             self.timed,
@@ -1367,6 +1443,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                             self.scale,
                             self.window,
                             Some(&mut *work),
+                            self.meter,
                         )
                     },
                 })?;
@@ -1382,18 +1459,18 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
             } else {
                 let actions = self
                     .system
-                    .actions_with_cancel(&current.state, self.exec.bounds().cancel())
-                    .map_err(|_| Error::Unsupported)?
+                    .actions(&current.state, &mut self.meter.ctx_mut())
+                    .map_err(|stop| expansion_stop(self.meter, stop))?
                     .map_err(|_| Error::Unsupported)?;
                 admit_workload(self.system, self.claim, &actions)?;
                 let source_here = RegionState {
                     phase: Phase::Unmeasured,
                     elapsed: 0,
-                    ..here.clone()
+                    ..here.copy(self.meter)?
                 };
                 let mut racers = Vec::new();
-                for action in actions {
-                    self.poll()?;
+                for action in &actions {
+                    self.work(1)?;
                     let support = discrete_delay(self.system, &action.identity.operation)
                         .ok_or(Error::Unsupported)?;
                     // Conditioning always reads the complete source delay,
@@ -1405,12 +1482,13 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         &Watch::Source,
                         self.binding.as_ref(),
                         &source_here,
-                        &action,
+                        action,
                         support,
                         &self.caps,
                         self.scale,
                         self.window,
-                        self.exec,
+                        self.cancel,
+                        self.meter,
                     )?;
                     let mut carried = Vec::new();
                     for (ticks, probability, mut delayed) in draws {
@@ -1431,7 +1509,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         carried.push((ticks, probability, delayed));
                     }
                     if !carried.is_empty() {
-                        racers.push((action.identity, carried));
+                        racers.push((&action.identity, carried));
                     }
                 }
                 if !racers.is_empty() {
@@ -1455,11 +1533,12 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                         scale: self.scale,
                         deadline: self.window,
                         limits: self.limits,
-                        exec: self.exec,
+                        cancel: self.cancel,
+                        meter: self.meter,
                         storage: self.storage,
                         reached: &mut captured,
                         pending: &mut queue,
-                        key_of: &|state, work: &mut window::Arithmetic<'_>| {
+                        key_of: &|state, work: &mut window::Arithmetic<'_, '_>| {
                             digital_key(
                                 self.system,
                                 self.timed,
@@ -1469,6 +1548,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                                 self.scale,
                                 self.window,
                                 Some(&mut *work),
+                                self.meter,
                             )
                         },
                     })?;
@@ -1493,9 +1573,13 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     if positive.contains(&edge.target) {
                         positive_targets.insert(target);
                     }
-                    merge(&mut edges, target, edge.probability);
+                    merge(&mut edges, target, edge.probability, self.meter)?;
                 }
-                if edges.iter().fold(zero(), |p, (_, q)| p.add(q)) != one() {
+                let mut mass = self.meter.integer(0)?;
+                for (_, probability) in &edges {
+                    mass = self.meter.add(&mass, probability)?;
+                }
+                if mass != self.meter.integer(1)? {
                     return Err(Error::Malformed);
                 }
                 self.push(
@@ -1514,8 +1598,8 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 && current.pending.is_empty()
                 && self
                     .timed
-                    .admissible_delays(&concrete)
-                    .map_err(|_| Error::Unsupported)?
+                    .admissible_delays(&concrete, &mut self.meter.ctx_mut())
+                    .map_err(|stop| timed_stop_error(self.meter, stop))?
                     .upper()
                     .is_none();
             if (source && idle)
@@ -1536,7 +1620,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                     Action {
                         name: ProductAction::EnterIdleTail,
                         aliases: Vec::new(),
-                        edges: vec![(target, one())],
+                        edges: vec![(target, self.meter.integer(1)?)],
                         tick: false,
                         positive_targets: BTreeSet::new(),
                     },
@@ -1548,24 +1632,31 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
     }
 }
 
-fn merge(edges: &mut Distribution, target: usize, probability: Rational) {
+fn merge(
+    edges: &mut Distribution,
+    target: usize,
+    probability: Rational,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<(), Error> {
     if let Some(edge) = edges.iter_mut().find(|edge| edge.0 == target) {
-        edge.1 = edge.1.add(&probability);
+        edge.1 = meter.add(&edge.1, &probability)?;
     } else {
+        meter.kernel(crate::certificate::exact_ops::growth(edges, 1, meter))?;
         edges.push((target, probability));
     }
+    Ok(())
 }
 
-/// Iterative Kosaraju decomposition, polling at every traversed edge.
+/// Iterative Kosaraju decomposition, with every traversed edge metered.
 fn scc(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     allowed: &BTreeSet<usize>,
     adjacency: &[Vec<usize>],
 ) -> Result<Vec<BTreeSet<usize>>, Error> {
     let mut reverse = vec![Vec::new(); adjacency.len()];
     for from in allowed {
         for to in &adjacency[*from] {
-            ctx.poll()?;
+            ctx.work(1)?;
             if allowed.contains(to) {
                 reverse[*to].push(*from);
             }
@@ -1575,7 +1666,7 @@ fn scc(
         .map(|state| allowed.contains(&state))
         .collect();
     let mut account = |event| match event {
-        ComponentVisit::OrderStep | ComponentVisit::AssignmentEdge => ctx.poll(),
+        ComponentVisit::OrderStep | ComponentVisit::AssignmentEdge => ctx.work(1),
         ComponentVisit::OrderRoot
         | ComponentVisit::OrderNode
         | ComponentVisit::AssignmentRoot
@@ -1605,7 +1696,7 @@ fn internal(action: &Action, members: &BTreeSet<usize>) -> bool {
 
 #[implements("FR-877-AC-14", "FR-877-AC-15", "FR-877-AC-16", "FR-877-AC-18")]
 fn mecs(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     graph: &Network,
     initial: BTreeSet<usize>,
 ) -> Result<Vec<BTreeSet<usize>>, Error> {
@@ -1613,7 +1704,7 @@ fn mecs(
     let mut answer = Vec::new();
     while let Some(mut members) = pending.pop() {
         loop {
-            ctx.poll()?;
+            ctx.work(members.len())?;
             let retained = members
                 .iter()
                 .copied()
@@ -1657,11 +1748,11 @@ fn mecs(
 
 #[implements("FR-877-AC-12", "FR-877-AC-17")]
 fn source_locks(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     source: &Network,
 ) -> Result<BTreeSet<Vec<u8>>, Error> {
     let evaluated = mixed::evaluation(ctx, source)?;
-    let source = evaluated.as_ref();
+    let source = evaluated.as_ref().unwrap_or(source);
     let public = mixed::public_states(source);
     let all = (0..source.positions.len()).collect::<BTreeSet<_>>();
     let adjacency = source
@@ -1694,7 +1785,7 @@ fn source_locks(
     loop {
         let before = divergent.len();
         for (at, edges) in adjacency.iter().enumerate() {
-            ctx.poll()?;
+            ctx.work(1)?;
             if edges.iter().any(|to| divergent.contains(to)) {
                 divergent.insert(at);
             }
@@ -1721,7 +1812,7 @@ fn source_locks(
 
 #[implements("FR-877-AC-16", "FR-877-AC-18")]
 fn inactive_stay(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     graph: &Network,
     members: &BTreeSet<usize>,
     source: &Network,
@@ -1749,7 +1840,7 @@ fn inactive_stay(
         .collect::<Result<BTreeSet<_>, _>>()?;
     let mut allowed = BTreeSet::new();
     for (at, position) in source.positions.iter().enumerate() {
-        ctx.poll()?;
+        ctx.work(1)?;
         if projections.contains(&ctx.model_projection(position)?) {
             allowed.insert(at);
         }
@@ -1776,7 +1867,7 @@ fn inactive_stay(
         loop {
             let before = reached.len();
             for at in &winning {
-                ctx.poll()?;
+                ctx.work(1)?;
                 if source.actions[*at].iter().any(|a| {
                     internal(a, &winning)
                         && a.edges
@@ -1812,7 +1903,7 @@ fn inactive_stay(
     loop {
         let before = rank.len();
         for at in &winning {
-            ctx.poll()?;
+            ctx.work(1)?;
             if rank.contains_key(at) {
                 continue;
             }
@@ -1861,7 +1952,7 @@ fn inactive_stay(
             return Err(Error::Unsupported);
         }
         for action in selected {
-            ctx.poll()?;
+            ctx.work(action.edges.len())?;
             for (to, p) in &action.edges {
                 if !p.is_zero() {
                     controller[*at].push(*to);
@@ -1910,37 +2001,38 @@ fn normalized_exit(
     edges: &[(usize, Rational)],
     of: &[usize],
     component: Option<usize>,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Option<Distribution>, Error> {
-    let mut outside = zero();
+    let mut outside = meter.integer(0)?;
     let mut result = Vec::new();
     for (to, probability) in edges {
         let target = *of.get(*to).ok_or(Error::Malformed)?;
         if Some(target) == component {
             continue;
         }
-        outside = outside.add(probability);
-        merge(&mut result, target, probability.clone());
+        outside = meter.add(&outside, probability)?;
+        merge(&mut result, target, meter.copy(probability)?, meter)?;
     }
     if outside.is_zero() {
         return Ok(None);
     }
     for (_, probability) in &mut result {
-        *probability = probability.div(&outside).ok_or(Error::Unsupported)?;
+        *probability = meter.div(probability, &outside)?;
     }
     Ok(Some(result))
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-15", "FR-877-AC-16", "FR-877-AC-18")]
 fn quotient(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     graph: &Network,
     source: &Network,
 ) -> Result<Quotient, Error> {
     let public_len = graph.positions.len();
     let evaluated_graph = mixed::evaluation(ctx, graph)?;
     let evaluated_source = mixed::evaluation(ctx, source)?;
-    let graph = evaluated_graph.as_ref();
-    let source = evaluated_source.as_ref();
+    let graph = evaluated_graph.as_ref().unwrap_or(graph);
+    let source = evaluated_source.as_ref().unwrap_or(source);
     let components = mecs(
         ctx,
         graph,
@@ -1970,7 +2062,10 @@ fn quotient(
             *quotient = nodes.len();
             nodes.push(QuotientNode {
                 members: vec![at],
-                reward: graph.rewards[at].as_ref().map(|r| r.0.clone()),
+                reward: graph.rewards[at]
+                    .as_ref()
+                    .map(|r| ctx.meter.copy(&r.0))
+                    .transpose()?,
                 choices: Vec::new(),
                 activated: false,
             });
@@ -1980,7 +2075,7 @@ fn quotient(
     let zero_node = nodes.len();
     nodes.push(QuotientNode {
         members: Vec::new(),
-        reward: Some(zero()),
+        reward: Some(ctx.meter.integer(0)?),
         choices: Vec::new(),
         activated: false,
     });
@@ -1996,9 +2091,9 @@ fn quotient(
         let members = nodes[index].members.clone();
         for owner in members {
             for (action_index, action) in graph.actions[owner].iter().enumerate() {
-                ctx.poll()?;
+                ctx.work(action.edges.len())?;
                 let Some(edges) =
-                    normalized_exit(&action.edges, &of, is_component.then_some(index))?
+                    normalized_exit(&action.edges, &of, is_component.then_some(index), ctx.meter)?
                 else {
                     continue;
                 };
@@ -2013,7 +2108,7 @@ fn quotient(
         }
         if component_flags[index] == Some(true) {
             nodes[index].choices.push(QuotientChoice {
-                edges: vec![(zero_node, one())],
+                edges: vec![(zero_node, ctx.meter.integer(1)?)],
                 recipe: None,
             });
         }
@@ -2029,7 +2124,7 @@ fn quotient(
     loop {
         let before = attracted.len();
         for (i, node) in nodes.iter().enumerate() {
-            ctx.poll()?;
+            ctx.work(node.choices.len())?;
             if !node.choices.is_empty()
                 && node.choices.iter().all(|a| {
                     a.edges
@@ -2061,19 +2156,21 @@ fn quotient(
 
 #[cfg(test)]
 fn expectation(edges: &[(usize, Rational)], values: &[Rational]) -> Rational {
-    edges.iter().fold(zero(), |value, (to, probability)| {
-        value.add(&probability.mul(&values[*to]))
-    })
+    edges
+        .iter()
+        .fold(meter.integer(0)?, |value, (to, probability)| {
+            value.add(&probability.mul(&values[*to]))
+        })
 }
 
 /// Exact elimination of the selected absorbing chain, including signed rewards.
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn solve(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     q: &Quotient,
     policy: &[usize],
     reached: &BTreeSet<usize>,
-    terminal: impl Fn(usize, &QuotientNode) -> Rational,
+    terminal: impl Fn(usize, &QuotientNode) -> Result<Rational, Error>,
 ) -> Result<Vec<Rational>, Error> {
     let unknowns = reached
         .iter()
@@ -2094,19 +2191,19 @@ fn solve(
     )?;
     let mut rows = Vec::new();
     for at in &unknowns {
-        ctx.poll()?;
-        let mut row = vec![zero(); width];
-        row[indices[at]] = one();
+        ctx.work(width)?;
+        let mut row = zeros(ctx.meter, width)?;
+        row[indices[at]] = ctx.meter.integer(1)?;
         let choice = q.nodes[*at]
             .choices
             .get(policy[*at])
             .ok_or(Error::Malformed)?;
         for (to, probability) in &choice.edges {
             if let Some(col) = indices.get(to) {
-                row[*col] = row[*col].sub(probability);
+                row[*col] = ctx.meter.sub(&row[*col], probability)?;
             } else {
-                row[width - 1] =
-                    row[width - 1].add(&probability.mul(&terminal(*to, &q.nodes[*to])));
+                let weighted = ctx.meter.mul(probability, &terminal(*to, &q.nodes[*to])?)?;
+                row[width - 1] = ctx.meter.add(&row[width - 1], &weighted)?;
             }
             for cell in &row {
                 ctx.scalar(cell)?;
@@ -2114,19 +2211,20 @@ fn solve(
         }
         rows.push(row);
     }
-    eliminate(&mut rows, |row| {
-        ctx.poll()?;
+    let meter = ctx.meter;
+    eliminate(&mut rows, meter, |row| {
+        ctx.work(width)?;
         for cell in row {
             ctx.scalar(cell)?;
         }
         Ok(())
     })?;
-    let mut values = vec![zero(); q.nodes.len()];
+    let mut values = zeros(ctx.meter, q.nodes.len())?;
     for at in reached {
         values[*at] = if let Some(col) = indices.get(at) {
-            rows[*col][width - 1].clone()
+            ctx.meter.copy(&rows[*col][width - 1])?
         } else {
-            terminal(*at, &q.nodes[*at])
+            terminal(*at, &q.nodes[*at])?
         };
         ctx.scalar(&values[*at])?;
     }
@@ -2136,7 +2234,8 @@ fn solve(
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn eliminate(
     rows: &mut [Vec<Rational>],
-    mut admit: impl FnMut(&[Rational]) -> Result<(), Error>,
+    meter: &ProbabilityCheck<'_>,
+    mut charge: impl FnMut(&[Rational]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let width = rows.len().checked_add(1).ok_or(Error::Unsupported)?;
     if rows.iter().any(|row| row.len() != width) {
@@ -2147,22 +2246,28 @@ fn eliminate(
             .find(|at| !rows[*at][col].is_zero())
             .ok_or(Error::Unsupported)?;
         rows.swap(pivot, col);
-        let divisor = rows[col][col].clone();
-        let normalized = rows[col]
-            .iter()
-            .map(|v| v.div(&divisor).ok_or(Error::Unsupported))
-            .collect::<Result<Vec<_>, _>>()?;
+        let divisor = meter.copy(&rows[col][col])?;
+        let mut normalized = Vec::new();
+        meter.kernel(crate::certificate::exact_ops::growth(
+            &mut normalized,
+            rows[col].len(),
+            meter,
+        ))?;
+        for value in &rows[col] {
+            normalized.push(meter.div(value, &divisor)?);
+        }
         for (at, row) in rows.iter_mut().enumerate() {
             if at == col || row[col].is_zero() {
                 continue;
             }
-            let factor = row[col].clone();
+            let factor = meter.copy(&row[col])?;
             for (cell, p) in row.iter_mut().zip(&normalized) {
-                *cell = cell.sub(&factor.mul(p));
+                let scaled = meter.mul(&factor, p)?;
+                *cell = meter.sub(cell, &scaled)?;
             }
-            admit(row)?;
+            charge(row)?;
         }
-        admit(&normalized)?;
+        charge(&normalized)?;
         rows[col] = normalized;
     }
     Ok(())
@@ -2171,18 +2276,19 @@ fn eliminate(
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-12", "FR-877-AC-17")]
 #[allow(
     clippy::too_many_arguments,
-    reason = "bind checked inputs and the caller's execution context"
+    reason = "bind checked inputs and the caller's independent accounting scope"
 )]
-fn build<'a, 'm, 's>(
+fn build<'a, 'm, 's, 'c>(
     system: &'a ModelSystem<'m>,
     timed: &'a TimedSystem<'s, 'm>,
     claim: &'a CheckedProbabilisticClaim,
     scale: u64,
     route: TimedProbabilityRoute,
     limits: ProbabilityDocumentLimits,
-    exec: &'a Exec<'a>,
+    cancel: &'a Cancel,
+    meter: &'a ProbabilityCheck<'c>,
     storage: &'a mut u64,
-) -> Result<(Context<'a, 'm, 's>, Network, Quotient), Error> {
+) -> Result<(Context<'a, 'm, 's, 'c>, Network, Quotient), Error> {
     if !eligible(system, timed, claim) {
         return Err(Error::Unsupported);
     }
@@ -2191,19 +2297,20 @@ fn build<'a, 'm, 's>(
         return Err(Error::Unsupported);
     }
     let caps = place_caps(timed, scale)?;
-    let window = time_units(&query.within, scale).ok_or(Error::Unsupported)?;
+    let window = time_units(query.within, scale).ok_or(Error::Unsupported)?;
     window.checked_add(1).ok_or(Error::Unsupported)?;
-    check_scalar(&query.q, limits)?;
-    let compared = super::threshold(&query.bound);
+    check_scalar(query.q, limits)?;
+    let compared = super::threshold(query.bound);
     let threshold_negative = compared.numerator().is_negative();
     let threshold = if threshold_negative {
         0
-    } else if *compared > query.within {
+    } else if meter.gt(compared, query.within)? {
         window.checked_add(1).ok_or(Error::Unsupported)?
     } else {
         time_units(compared, scale).ok_or(Error::Unsupported)?
     };
-    let binding = claim_binding(system, claim)?.map(|b| b.reference);
+    let binding =
+        claim_binding(system, claim, meter.bounds(), meter.storage())?.map(|b| b.reference);
     let delays = super::super::admission::delays_of(system, claim)?;
     let mut ctx = Context {
         system,
@@ -2219,7 +2326,8 @@ fn build<'a, 'm, 's>(
         threshold,
         threshold_negative,
         limits,
-        exec,
+        cancel,
+        meter,
         storage,
         edges: 0,
         source_clock_identities: Vec::new(),
@@ -2257,11 +2365,12 @@ pub(super) fn check(
     scale: u64,
     route: TimedProbabilityRoute,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, Error> {
     let (mut ctx, graph, q) = build(
-        system, timed, claim, scale, route, limits, exec, storage,
+        system, timed, claim, scale, route, limits, cancel, meter, storage,
     )?;
     let maximum = matches!(ctx.query()?.bound, Bound::AtLeast(_));
     if document.optimization != objective(claim, maximum, &graph) {
@@ -2314,21 +2423,20 @@ pub(super) fn check(
     if document.targets.iter().cloned().collect::<BTreeSet<_>>() != expected_targets {
         return Err(Error::ObjectiveMismatch);
     }
-    let values = document
-        .values
-        .iter()
-        .map(|row| (row.state.clone(), row.value.clone()))
-        .collect::<BTreeMap<_, _>>();
+    let mut values = BTreeMap::new();
+    for row in &document.values {
+        values.insert(row.state.clone(), meter.copy(&row.value)?);
+    }
     if values.len() != graph.keys.len() || graph.keys.iter().any(|k| !values.contains_key(k)) {
         return Ok(rejected(
             ProbabilityCertificateRule::Malformed,
             graph.keys[0].clone(),
         ));
     }
-    let mut reduced = vec![zero(); q.nodes.len()];
+    let mut reduced = zeros(meter, q.nodes.len())?;
     for (at, node) in q.nodes.iter().enumerate() {
         if let Some(first) = node.members.first() {
-            reduced[at] = values[&graph.keys[*first]].clone();
+            reduced[at] = meter.copy(&values[&graph.keys[*first]])?;
         }
         if node
             .members
@@ -2344,20 +2452,23 @@ pub(super) fn check(
     }
     mixed::private_values(&mut ctx, &q, &mut reduced, maximum)?;
     for (at, node) in q.nodes.iter().enumerate() {
-        ctx.poll()?;
+        ctx.work(node.choices.len())?;
         let expected = if let Some(reward) = &node.reward {
-            reward.clone()
+            meter.copy(reward)?
         } else {
-            let each = node
-                .choices
-                .iter()
-                .map(|a| ctx.expected(&a.edges, &reduced))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter();
-            if maximum { each.max() } else { each.min() }.ok_or(Error::Unsupported)?
+            let mut best: Option<Rational> = None;
+            for choice in &node.choices {
+                let value = ctx.expected(&choice.edges, &reduced)?;
+                best = Some(match best {
+                    None => value,
+                    Some(held) if maximum => meter.max(&held, &value)?,
+                    Some(held) => meter.min(&held, &value)?,
+                });
+            }
+            best.ok_or(Error::Unsupported)?
         };
         let sound = if maximum && upper_kind {
-            reduced[at] >= expected
+            meter.ge(&reduced[at], &expected)?
         } else {
             reduced[at] == expected
         };
@@ -2369,20 +2480,20 @@ pub(super) fn check(
             ));
         }
     }
-    let initial_quotient = q
-        .initials
-        .iter()
-        .copied()
-        .reduce(|left, right| {
-            if (maximum && reduced[left] >= reduced[right])
-                || (!maximum && reduced[left] <= reduced[right])
+    let mut initial_quotient = None;
+    for right in q.initials.iter().copied() {
+        initial_quotient = Some(match initial_quotient {
+            None => right,
+            Some(left)
+                if (maximum && meter.ge(&reduced[left], &reduced[right])?)
+                    || (!maximum && meter.le(&reduced[left], &reduced[right])?) =>
             {
                 left
-            } else {
-                right
             }
-        })
-        .ok_or(Error::Unsupported)?;
+            Some(_) => right,
+        });
+    }
+    let initial_quotient = initial_quotient.ok_or(Error::Unsupported)?;
     let initial_root = graph
         .initials
         .iter()
@@ -2391,21 +2502,21 @@ pub(super) fn check(
         .ok_or(Error::Malformed)?;
     let initial = &reduced[initial_quotient];
     let mut accepted = if maximum {
-        *initial < zero()
+        is_negative(initial)
     } else {
-        *initial >= zero()
+        !is_negative(initial)
     };
     if maximum && initial.is_zero() {
         let full_values = graph
             .keys
             .iter()
-            .map(|key| values[key].clone())
-            .collect::<Vec<_>>();
+            .map(|key| meter.copy(&values[key]))
+            .collect::<Result<Vec<_>, Error>>()?;
         let mut reached = graph.initials.iter().copied().collect::<BTreeSet<_>>();
         let mut layer = reached.clone();
         accepted = true;
         while !layer.is_empty() {
-            ctx.poll()?;
+            ctx.work(layer.len())?;
             if let Some(locus) = layer
                 .iter()
                 .copied()
@@ -2448,7 +2559,7 @@ pub(super) fn check(
             bound: None,
             policy: Vec::new(),
             document: Some(bytes.into()),
-            value: initial.clone(),
+            value: meter.copy(initial)?,
             certificate: ExactProbabilityCertificate {
                 values: document.values,
             },
@@ -2470,7 +2581,8 @@ pub(in super::super) fn replay_subsystem(
     claim: &CheckedProbabilisticClaim,
     witness: &crate::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
     use crate::{
         ProbabilisticSchedulerChoice, ProbabilityWitnessError as WitnessError,
@@ -2480,231 +2592,240 @@ pub(in super::super) fn replay_subsystem(
         return Err(WitnessError::Refused);
     }
     let subsystem = witness.subsystem.as_ref().ok_or(WitnessError::Refused)?;
-    let timed =
-        TimedSystem::for_subject(system, claim.subject()).map_err(|_| Error::Unsupported)?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits);
-    let mut storage = 0;
-    let document = super::super::super::read_document_profile(
-        subsystem.as_bytes(),
-        document_limits,
-        exec,
-        false,
-        None,
-        &mut storage,
-        None,
-    )?;
-    reserve_storage(&mut storage, subsystem.as_bytes().len(), document_limits)?;
-    let exact_kind = {
-        let wire: super::super::super::WireDocument =
-            serde_json::from_slice(subsystem.as_bytes()).map_err(|_| Error::Malformed)?;
-        wire.kind == "exact"
-    };
-    if !exact_kind
-        || document.cyclic_dtmc
-        || document.event.is_some()
-        || !document.failures.is_empty()
-        || document.reward.is_some()
-    {
-        return Err(WitnessError::Refused);
-    }
-    let route =
-        super::super::admission::certificate_route(system, &timed, claim, document_limits, exec)?;
-    let scale = certificate_scale(system, &timed, claim, route)?;
-    let maximum = matches!(
-        super::query(claim).ok_or(WitnessError::Refused)?.bound,
-        Bound::AtLeast(_)
-    );
-    let objective = document.timed.as_ref().ok_or(WitnessError::Refused)?;
-    if objective.route != route
-        || objective.form != TimedProbabilityForm::ElapsedQuantile
-        || objective.unit != *timed.source().unit_node()
-        || objective.scale != scale
-        || objective.chain.is_some()
-        || document.identity != witness.item
-        || !document.ranking.is_empty()
-        || document.policy.is_some()
-    {
-        return Err(WitnessError::Refused);
-    }
-    let (mut ctx, graph, q) = build(
-        system,
-        &timed,
-        claim,
-        scale,
-        route,
-        document_limits,
-        exec,
-        &mut storage,
-    )?;
-    if document.optimization != self::objective(claim, maximum, &graph) {
-        return Err(WitnessError::Refused);
-    }
-    let root = graph
-        .initials
-        .iter()
-        .copied()
-        .find(|root| graph.keys[*root] == witness.initial_key)
-        .ok_or(WitnessError::Refused)?;
-    if witness.binding != ctx.binding
-        || ctx.discrete(&witness.initial)? != ctx.discrete(&graph.positions[root].state)?
-        || witness.initial.anchor() != graph.positions[root].state.anchor()
-        || witness.initial.reached_by() != graph.positions[root].state.reached_by()
-    {
-        return Err(WitnessError::Refused);
-    }
-    if ctx.delays == DelayClass::Mixed {
-        return mixed::replay_policy(&mut ctx, &graph, &q, root, witness, &document, maximum);
-    }
-    let key_indices = graph
-        .keys
-        .iter()
-        .enumerate()
-        .map(|(at, key)| (key, at))
-        .collect::<BTreeMap<_, _>>();
-    let mut rows = BTreeMap::new();
-    let mut previous = None;
-    for (key, offered) in &witness.scheduler {
-        ctx.poll()?;
-        if previous.is_some_and(|old| old >= key) {
-            return Err(WitnessError::Refused);
-        }
-        previous = Some(key);
-        let ProbabilisticSchedulerChoice::Deterministic(action) = offered else {
-            return Err(WitnessError::Refused);
+    let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut storage = 0;
+        let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx())
+            .map_err(|refusal| timed_refusal(meter, refusal))?;
+        let document = super::super::super::read_document_profile(
+            subsystem.as_bytes(),
+            document_limits,
+            cancel,
+            meter,
+            false,
+            None,
+            &mut storage,
+            None,
+        )?;
+        reserve_storage(&mut storage, subsystem.as_bytes().len(), document_limits)?;
+        let exact_kind = {
+            let wire: super::super::super::WireDocument =
+                serde_json::from_slice(subsystem.as_bytes()).map_err(|_| Error::Malformed)?;
+            wire.kind == "exact"
         };
-        let owner = *key_indices.get(key).ok_or(WitnessError::Refused)?;
-        if graph.rewards[owner].is_some() {
-            return Err(WitnessError::Refused);
-        }
-        let group = q.of[owner];
-        let matches = q.nodes[group]
-            .choices
-            .iter()
-            .enumerate()
-            .filter_map(|(at, choice)| {
-                choice
-                    .recipe
-                    .filter(|(member, index)| {
-                        *member == owner
-                            && (graph.actions[*member][*index].name == *action
-                                || graph.actions[*member][*index].aliases.contains(action))
-                    })
-                    .map(|_| at)
-            })
-            .collect::<Vec<_>>();
-        let Some(first) = matches.first().copied() else {
-            return Err(WitnessError::Refused);
-        };
-        let (first_owner, first_action) = q.nodes[group].choices[first]
-            .recipe
-            .ok_or(WitnessError::Refused)?;
-        // Normalization can erase different retry probabilities. An offered
-        // name must identify one full original kernel before that operation.
-        if matches.iter().any(|at| {
-            let choice = &q.nodes[group].choices[*at];
-            choice.recipe.is_none_or(|(member, action)| {
-                graph.actions[member][action].edges
-                    != graph.actions[first_owner][first_action].edges
-            }) || choice.edges != q.nodes[group].choices[first].edges
-        }) || rows.insert(group, first).is_some()
+        if !exact_kind
+            || document.cyclic_dtmc
+            || document.event.is_some()
+            || !document.failures.is_empty()
+            || document.reward.is_some()
         {
             return Err(WitnessError::Refused);
         }
-    }
-    let mut policy = vec![0; q.nodes.len()];
-    let initial_quotient = q.of[root];
-    let mut reached = BTreeSet::from([initial_quotient]);
-    let mut pending = vec![initial_quotient];
-    let mut used = BTreeSet::new();
-    while let Some(at) = pending.pop() {
-        ctx.poll()?;
-        if q.nodes[at].reward.is_some() {
-            continue;
+        let route = super::super::admission::certificate_route(
+            system,
+            &timed,
+            claim,
+            document_limits,
+            cancel,
+        )?;
+        let scale = certificate_scale(system, &timed, claim, route)?;
+        let maximum = matches!(
+            super::query(claim).ok_or(WitnessError::Refused)?.bound,
+            Bound::AtLeast(_)
+        );
+        let objective = document.timed.as_ref().ok_or(WitnessError::Refused)?;
+        if objective.route != route
+            || objective.form != TimedProbabilityForm::ElapsedQuantile
+            || objective.unit != *timed.source().unit_node()
+            || objective.scale != scale
+            || objective.chain.is_some()
+            || document.identity != witness.item
+            || !document.ranking.is_empty()
+            || document.policy.is_some()
+        {
+            return Err(WitnessError::Refused);
         }
-        policy[at] = if let Some(choice) = rows.get(&at) {
-            used.insert(at);
-            *choice
-        } else {
-            q.nodes[at]
+        let (mut ctx, graph, q) = build(
+            system,
+            &timed,
+            claim,
+            scale,
+            route,
+            document_limits,
+            cancel,
+            meter,
+            &mut storage,
+        )?;
+        if document.optimization != self::objective(claim, maximum, &graph) {
+            return Err(WitnessError::Refused);
+        }
+        let root = graph
+            .initials
+            .iter()
+            .copied()
+            .find(|root| graph.keys[*root] == witness.initial_key)
+            .ok_or(WitnessError::Refused)?;
+        if witness.binding != ctx.binding
+            || ctx.discrete(&witness.initial)? != ctx.discrete(&graph.positions[root].state)?
+            || witness.initial.anchor() != graph.positions[root].state.anchor()
+            || witness.initial.reached_by() != graph.positions[root].state.reached_by()
+        {
+            return Err(WitnessError::Refused);
+        }
+        if ctx.delays == DelayClass::Mixed {
+            return mixed::replay_policy(&mut ctx, &graph, &q, root, witness, &document, maximum);
+        }
+        let key_indices = graph
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(at, key)| (key, at))
+            .collect::<BTreeMap<_, _>>();
+        let mut rows = BTreeMap::new();
+        let mut previous = None;
+        for (key, offered) in &witness.scheduler {
+            ctx.work(1)?;
+            if previous.is_some_and(|old| old >= key) {
+                return Err(WitnessError::Refused);
+            }
+            previous = Some(key);
+            let ProbabilisticSchedulerChoice::Deterministic(action) = offered else {
+                return Err(WitnessError::Refused);
+            };
+            let owner = *key_indices.get(key).ok_or(WitnessError::Refused)?;
+            if graph.rewards[owner].is_some() {
+                return Err(WitnessError::Refused);
+            }
+            let group = q.of[owner];
+            let matches = q.nodes[group]
                 .choices
                 .iter()
-                .position(|a| a.recipe.is_none())
-                .ok_or(WitnessError::Refused)?
-        };
-        for (to, p) in &q.nodes[at].choices[policy[at]].edges {
-            if !p.is_zero() && reached.insert(*to) {
-                pending.push(*to);
+                .enumerate()
+                .filter_map(|(at, choice)| {
+                    choice
+                        .recipe
+                        .filter(|(member, index)| {
+                            *member == owner
+                                && (graph.actions[*member][*index].name == *action
+                                    || graph.actions[*member][*index].aliases.contains(action))
+                        })
+                        .map(|_| at)
+                })
+                .collect::<Vec<_>>();
+            let Some(first) = matches.first().copied() else {
+                return Err(WitnessError::Refused);
+            };
+            let (first_owner, first_action) = q.nodes[group].choices[first]
+                .recipe
+                .ok_or(WitnessError::Refused)?;
+            // Normalization can erase different retry probabilities. An offered
+            // name must identify one full original kernel before that operation.
+            if matches.iter().any(|at| {
+                let choice = &q.nodes[group].choices[*at];
+                choice.recipe.is_none_or(|(member, action)| {
+                    graph.actions[member][action].edges
+                        != graph.actions[first_owner][first_action].edges
+                }) || choice.edges != q.nodes[group].choices[first].edges
+            }) || rows.insert(group, first).is_some()
+            {
+                return Err(WitnessError::Refused);
             }
         }
-    }
-    if used.len() != rows.len() {
-        return Err(WitnessError::Refused);
-    }
-    let values = solve(&mut ctx, &q, &policy, &reached, |_, node| {
-        node.reward.clone().unwrap_or_else(zero)
-    })?;
-    let expected = reached
-        .iter()
-        .flat_map(|at| {
-            q.nodes[*at]
-                .members
+        let mut policy = vec![0; q.nodes.len()];
+        let initial_quotient = q.of[root];
+        let mut reached = BTreeSet::from([initial_quotient]);
+        let mut pending = vec![initial_quotient];
+        let mut used = BTreeSet::new();
+        while let Some(at) = pending.pop() {
+            ctx.work(1)?;
+            if q.nodes[at].reward.is_some() {
+                continue;
+            }
+            policy[at] = if let Some(choice) = rows.get(&at) {
+                used.insert(at);
+                *choice
+            } else {
+                q.nodes[at]
+                    .choices
+                    .iter()
+                    .position(|a| a.recipe.is_none())
+                    .ok_or(WitnessError::Refused)?
+            };
+            for (to, p) in &q.nodes[at].choices[policy[at]].edges {
+                if !p.is_zero() && reached.insert(*to) {
+                    pending.push(*to);
+                }
+            }
+        }
+        if used.len() != rows.len() {
+            return Err(WitnessError::Refused);
+        }
+        let values = solve(&mut ctx, &q, &policy, &reached, |_, node| {
+            match &node.reward {
+                Some(reward) => meter.copy(reward),
+                None => meter.integer(0),
+            }
+        })?;
+        let mut expected = BTreeMap::new();
+        for at in &reached {
+            for member in &q.nodes[*at].members {
+                expected.insert(graph.keys[*member].clone(), meter.copy(&values[*at])?);
+            }
+        }
+        if document.values.len() != expected.len()
+            || document
+                .values
                 .iter()
-                .map(|member| (graph.keys[*member].clone(), values[*at].clone()))
-        })
-        .collect::<BTreeMap<_, _>>();
-    if document.values.len() != expected.len()
-        || document
-            .values
+                .any(|row| expected.get(&row.state) != Some(&row.value))
+        {
+            return Ok(Replay::Parity);
+        }
+        let targets = reached
             .iter()
-            .any(|row| expected.get(&row.state) != Some(&row.value))
-    {
-        return Ok(Replay::Parity);
-    }
-    let targets = reached
-        .iter()
-        .flat_map(|at| &q.nodes[*at].members)
-        .filter(|member| graph.rewards[**member].as_ref().is_some_and(|r| r.1))
-        .map(|member| graph.keys[*member].clone())
-        .collect::<BTreeSet<_>>();
-    if document.targets.iter().cloned().collect::<BTreeSet<_>>() != targets {
-        return Ok(Replay::Parity);
-    }
-    let activation = solve(&mut ctx, &q, &policy, &reached, |_, node| {
-        if node.activated {
-            one()
-        } else {
-            zero()
+            .flat_map(|at| &q.nodes[*at].members)
+            .filter(|member| graph.rewards[**member].as_ref().is_some_and(|r| r.1))
+            .map(|member| graph.keys[*member].clone())
+            .collect::<BTreeSet<_>>();
+        if document.targets.iter().cloned().collect::<BTreeSet<_>>() != targets {
+            return Ok(Replay::Parity);
         }
-    })?;
-    if if maximum {
-        values[initial_quotient] < zero() || activation[initial_quotient].is_zero()
-    } else {
-        values[initial_quotient] >= zero()
-    } {
-        return Ok(Replay::Parity);
-    }
-    let violating = solve(&mut ctx, &q, &policy, &reached, |_, node| {
-        if node.members.first().is_some_and(|member| {
-            graph.positions[*member].phase != Measure::Inactive
-                && graph.rewards[*member]
-                    .as_ref()
-                    .is_some_and(|r| r.1 == maximum)
-        }) {
-            one()
+        let activation = solve(&mut ctx, &q, &policy, &reached, |_, node| {
+            if node.activated {
+                meter.integer(1)
+            } else {
+                meter.integer(0)
+            }
+        })?;
+        if if maximum {
+            is_negative(&values[initial_quotient]) || activation[initial_quotient].is_zero()
         } else {
-            zero()
+            !is_negative(&values[initial_quotient])
+        } {
+            return Ok(Replay::Parity);
         }
-    })?;
-    poll(exec)?;
-    Ok(Replay::Reproduced(Box::new(
-        crate::ReproducedProbabilityWitness::reproduced(
-            witness.clone(),
-            violating[initial_quotient].clone(),
-        ),
-    )))
+        let violating = solve(&mut ctx, &q, &policy, &reached, |_, node| {
+            if node.members.first().is_some_and(|member| {
+                graph.positions[*member].phase != Measure::Inactive
+                    && graph.rewards[*member]
+                        .as_ref()
+                        .is_some_and(|r| r.1 == maximum)
+            }) {
+                meter.integer(1)
+            } else {
+                meter.integer(0)
+            }
+        })?;
+        poll(cancel)?;
+        Ok(Replay::Reproduced(Box::new(
+            crate::ReproducedProbabilityWitness::reproduced(
+                crate::probability_certificate::witness::copy_evidence(witness, system, meter)?,
+                meter.copy(&violating[initial_quotient])?,
+            ),
+        )))
+    })
 }
 
-#[derive(Clone)]
 struct Thread {
     timed: TimedState,
     elapsed: Option<Rational>,
@@ -2712,12 +2833,12 @@ struct Thread {
     node: usize,
 }
 
-impl Context<'_, '_, '_> {
+impl Context<'_, '_, '_, '_> {
     #[implements("FR-877-AC-9", "FR-877-AC-13")]
     fn thread_position(&self, thread: &Thread, tail: bool) -> Result<Position, Error> {
-        let mut values = thread.timed.clocks().values().to_vec();
+        let mut values = copies(self.meter, thread.timed.clocks().values())?;
         if let Some(elapsed) = &thread.elapsed {
-            values.push(elapsed.clone());
+            values.push(self.meter.copy(elapsed)?);
         }
         Ok(Position {
             state: thread.timed.discrete().clone(),
@@ -2745,7 +2866,7 @@ impl Context<'_, '_, '_> {
 /// Bind finite evidence to its offered deterministic full-product policy.
 #[implements("FR-877-AC-9", "FR-202-AC-2", "FR-202-AC-10", "FR-202-AC-15")]
 fn finite_scheduler<'a>(
-    ctx: &mut Context<'_, '_, '_>,
+    ctx: &mut Context<'_, '_, '_, '_>,
     graph: &Network,
     keys: &BTreeMap<&ProbabilityProductKey, usize>,
     rows: &'a [(ProbabilityProductKey, crate::ProbabilisticSchedulerChoice)],
@@ -2756,7 +2877,7 @@ fn finite_scheduler<'a>(
     let mut previous = None;
     let mut scheduler = BTreeMap::new();
     for (key, offered) in rows {
-        ctx.poll()?;
+        ctx.work(1)?;
         if previous.is_some_and(|old| old >= key) {
             return Err(WError::Refused);
         }
@@ -2796,11 +2917,11 @@ fn finite_scheduler<'a>(
         }
         let mut kernel: Option<&Action> = None;
         for candidate in &graph.actions[owner] {
-            ctx.poll()?;
+            ctx.work(1)?;
             if candidate.name != *action && !candidate.aliases.contains(action) {
                 continue;
             }
-            ctx.poll()?;
+            ctx.work(candidate.edges.len())?;
             if kernel.is_some_and(|first| first.edges != candidate.edges) {
                 return Err(WError::Refused);
             }
@@ -2829,7 +2950,8 @@ pub(super) fn replay_paths(
     claim: &CheckedProbabilisticClaim,
     witness: &crate::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
     use crate::{ProbabilityWitnessError as WError, ProbabilityWitnessReplay as Replay};
     use fsl_eval::simulation::model::same_values;
@@ -2843,335 +2965,381 @@ pub(super) fn replay_paths(
         });
     }
     let doc_limits = ProbabilityDocumentLimits::for_exact(limits);
-    let mut storage = 0;
-    let route =
-        super::super::admission::certificate_route(system, timed, claim, doc_limits, exec)?;
-    let scale = certificate_scale(system, timed, claim, route)?;
-    let (mut ctx, graph, _) = build(
-        system,
-        timed,
-        claim,
-        scale,
-        route,
-        doc_limits,
-        exec,
-        &mut storage,
-    )?;
-    if ctx.delays == DelayClass::Given {
-        return Ok(Replay::Parity);
-    }
-    let keys = graph
-        .keys
-        .iter()
-        .enumerate()
-        .map(|(at, key)| (key, at))
-        .collect::<BTreeMap<_, _>>();
-    let scheduler = finite_scheduler(&mut ctx, &graph, &keys, &witness.scheduler)?;
-    let mut used = BTreeSet::new();
-    let steps = witness.paths.iter().try_fold(0_usize, |n, p| {
-        n.checked_add(p.steps.len()).ok_or(WError::Refused)
-    })?;
-    if steps > limits.model.limits.max_transitions {
-        return Err(WError::Limit {
-            limit: crate::ModelCheckLimit::ExactProbMaxTransitions,
-            value: u64::try_from(limits.model.limits.max_transitions).unwrap_or(u64::MAX),
-        });
-    }
-    ctx.retain(steps.saturating_mul(32))?;
-    let root = graph
-        .initials
-        .iter()
-        .copied()
-        .find(|root| graph.keys[*root] == witness.initial_key)
-        .ok_or(WError::Refused)?;
-    let root_offset = graph
-        .initials
-        .iter()
-        .position(|initial| *initial == root)
-        .ok_or(WError::Refused)?;
-    let initial = graph
-        .initial_states
-        .get(root_offset)
-        .cloned()
-        .ok_or(WError::Refused)?;
-    if witness.binding != ctx.binding
-        || ctx.discrete(&witness.initial)? != ctx.discrete(initial.discrete())?
-        || witness.initial.anchor() != initial.discrete().anchor()
-        || witness.initial.reached_by() != initial.discrete().reached_by()
-    {
-        return Ok(Replay::Parity);
-    }
-    if ctx.delays == DelayClass::Mixed {
-        return mixed::replay_paths(&mut ctx, &graph, root, witness, &scheduler);
-    }
-    let first = Thread {
-        timed: initial,
-        elapsed: (graph.positions[root].phase != Measure::Inactive).then(zero),
-        phase: graph.positions[root].phase,
-        node: root,
-    };
-    let mut pending = vec![(
-        first,
-        (0..witness.paths.len())
-            .map(|path| (path, 0_usize))
-            .collect::<Vec<_>>(),
-        one(),
-    )];
-    let maximum = matches!(ctx.query()?.bound, Bound::AtLeast(_));
-    let mut value = zero();
-    let mut activation = zero();
-    let mut violating = zero();
-    while let Some((current, paths, mass)) = pending.pop() {
-        ctx.poll()?;
-        if let Some((reward, within)) = &graph.rewards[current.node] {
-            if paths.len() != 1
-                || paths
-                    .iter()
-                    .any(|(path, offset)| *offset != witness.paths[*path].steps.len())
-            {
-                return Ok(Replay::Parity);
-            }
-            value = value.add(&mass.mul(reward));
-            if current.phase != Measure::Inactive {
-                activation = activation.add(&mass);
-                if *within == maximum {
-                    violating = violating.add(&mass);
-                }
-            }
-            ctx.scalar(&value)?;
-            ctx.scalar(&activation)?;
-            ctx.scalar(&violating)?;
-            continue;
+    let own_bounds = ProbabilityBounds::new(&doc_limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut storage = 0;
+        let route =
+            super::super::admission::certificate_route(system, timed, claim, doc_limits, cancel)?;
+        let scale = certificate_scale(system, timed, claim, route)?;
+        let (mut ctx, graph, _) = build(
+            system,
+            timed,
+            claim,
+            scale,
+            route,
+            doc_limits,
+            cancel,
+            meter,
+            &mut storage,
+        )?;
+        if ctx.delays == DelayClass::Given {
+            return Ok(Replay::Parity);
         }
-        let Some((first_path, offset)) = paths.first() else {
+        let keys = graph
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(at, key)| (key, at))
+            .collect::<BTreeMap<_, _>>();
+        let scheduler = finite_scheduler(&mut ctx, &graph, &keys, &witness.scheduler)?;
+        let mut used = BTreeSet::new();
+        let steps = witness.paths.iter().try_fold(0_usize, |n, p| {
+            n.checked_add(p.steps.len()).ok_or(WError::Refused)
+        })?;
+        if steps > limits.model.limits.max_transitions {
+            return Err(WError::Limit {
+                limit: crate::ModelCheckLimit::ExactProbMaxTransitions,
+                value: u64::try_from(limits.model.limits.max_transitions).unwrap_or(u64::MAX),
+            });
+        }
+        ctx.retain(steps.saturating_mul(32))?;
+        let root = graph
+            .initials
+            .iter()
+            .copied()
+            .find(|root| graph.keys[*root] == witness.initial_key)
+            .ok_or(WError::Refused)?;
+        let root_offset = graph
+            .initials
+            .iter()
+            .position(|initial| *initial == root)
+            .ok_or(WError::Refused)?;
+        let initial = graph
+            .initial_states
+            .get(root_offset)
+            .cloned()
+            .ok_or(WError::Refused)?;
+        if witness.binding != ctx.binding
+            || ctx.discrete(&witness.initial)? != ctx.discrete(initial.discrete())?
+            || witness.initial.anchor() != initial.discrete().anchor()
+            || witness.initial.reached_by() != initial.discrete().reached_by()
+        {
             return Ok(Replay::Parity);
+        }
+        if ctx.delays == DelayClass::Mixed {
+            return mixed::replay_paths(&mut ctx, &graph, root, witness, &scheduler);
+        }
+        let first = Thread {
+            timed: initial,
+            elapsed: if graph.positions[root].phase == Measure::Inactive {
+                None
+            } else {
+                Some(meter.integer(0)?)
+            },
+            phase: graph.positions[root].phase,
+            node: root,
         };
-        let Some(step) = witness.paths[*first_path].steps.get(*offset) else {
-            return Ok(Replay::Parity);
-        };
-        let mut next_steps = Vec::new();
-        for (path, offset) in &paths {
-            let Some(other) = witness.paths[*path].steps.get(*offset) else {
+        let mut pending = vec![(
+            first,
+            (0..witness.paths.len())
+                .map(|path| (path, 0_usize))
+                .collect::<Vec<_>>(),
+            meter.integer(1)?,
+        )];
+        let maximum = matches!(ctx.query()?.bound, Bound::AtLeast(_));
+        let mut value = meter.integer(0)?;
+        let mut activation = meter.integer(0)?;
+        let mut violating = meter.integer(0)?;
+        while let Some((current, paths, mass)) = pending.pop() {
+            ctx.work(paths.len())?;
+            if let Some((reward, within)) = &graph.rewards[current.node] {
+                if paths.len() != 1
+                    || paths
+                        .iter()
+                        .any(|(path, offset)| *offset != witness.paths[*path].steps.len())
+                {
+                    return Ok(Replay::Parity);
+                }
+                value = meter.add(&value, &meter.mul(&mass, reward)?)?;
+                if current.phase != Measure::Inactive {
+                    activation = meter.add(&activation, &mass)?;
+                    if *within == maximum {
+                        violating = meter.add(&violating, &mass)?;
+                    }
+                }
+                ctx.scalar(&value)?;
+                ctx.scalar(&activation)?;
+                ctx.scalar(&violating)?;
+                continue;
+            }
+            let Some((first_path, offset)) = paths.first() else {
                 return Ok(Replay::Parity);
             };
-            if other.choice != step.choice
-                || other.elapsed != step.elapsed
-                || (matches!(step.choice, ProductAction::Identity(_))
-                    && other.action != step.action)
-            {
+            let Some(step) = witness.paths[*first_path].steps.get(*offset) else {
+                return Ok(Replay::Parity);
+            };
+            let mut next_steps = Vec::new();
+            for (path, offset) in &paths {
+                let Some(other) = witness.paths[*path].steps.get(*offset) else {
+                    return Ok(Replay::Parity);
+                };
+                if other.choice != step.choice
+                    || other.elapsed != step.elapsed
+                    || (matches!(step.choice, ProductAction::Identity(_))
+                        && other.action != step.action)
+                {
+                    return Ok(Replay::Parity);
+                }
+                next_steps.push((*path, *offset, other));
+            }
+            let legal = graph.actions[current.node]
+                .iter()
+                .filter(|a| a.name == step.choice || a.aliases.contains(&step.choice))
+                .collect::<Vec<_>>();
+            let Some(selected) = legal.first() else {
+                return Ok(Replay::Parity);
+            };
+            if legal.iter().any(|a| a.edges != selected.edges) {
                 return Ok(Replay::Parity);
             }
-            next_steps.push((*path, *offset, other));
-        }
-        let legal = graph.actions[current.node]
-            .iter()
-            .filter(|a| a.name == step.choice || a.aliases.contains(&step.choice))
-            .collect::<Vec<_>>();
-        let Some(selected) = legal.first() else {
-            return Ok(Replay::Parity);
-        };
-        if legal.iter().any(|a| a.edges != selected.edges) {
-            return Ok(Replay::Parity);
-        }
-        let offered = scheduler.get(&current.node).ok_or(WError::Refused)?;
-        // Reconvergent histories keep their separate draw mass, but every
-        // visit to this full key obeys the same supplied policy row.
-        if **offered != step.choice {
-            return Ok(Replay::Parity);
-        }
-        used.insert(current.node);
-        match &step.choice {
-            ProductAction::UnitDelay | ProductAction::EnterIdleTail => {
-                let tail = step.choice == ProductAction::EnterIdleTail;
-                if (tail && !step.elapsed.is_zero())
-                    || (!tail && step.elapsed <= zero())
-                    || next_steps.iter().any(|(_, _, s)| {
-                        s.action.is_some() || s.transition.is_some() || s.draw.is_some()
-                    })
-                {
-                    return Ok(Replay::Parity);
+            let offered = scheduler.get(&current.node).ok_or(WError::Refused)?;
+            // Reconvergent histories keep their separate draw mass, but every
+            // visit to this full key obeys the same supplied policy row.
+            if **offered != step.choice {
+                return Ok(Replay::Parity);
+            }
+            used.insert(current.node);
+            match &step.choice {
+                ProductAction::UnitDelay | ProductAction::EnterIdleTail => {
+                    let tail = step.choice == ProductAction::EnterIdleTail;
+                    if (tail && !step.elapsed.is_zero())
+                        || (!tail && !is_positive(&step.elapsed))
+                        || next_steps.iter().any(|(_, _, s)| {
+                            s.action.is_some() || s.transition.is_some() || s.draw.is_some()
+                        })
+                    {
+                        return Ok(Replay::Parity);
+                    }
+                    let Some(delayed) = timed
+                        .delay(&current.timed, &step.elapsed, &mut meter.ctx_mut())
+                        .map_err(|stop| timed_stop_error(meter, stop))?
+                    else {
+                        return Ok(Replay::Parity);
+                    };
+                    let elapsed = current
+                        .elapsed
+                        .as_ref()
+                        .map(|e| meter.add(e, &step.elapsed))
+                        .transpose()?;
+                    let within = &ctx.query()?.within;
+                    let past = match &elapsed {
+                        Some(e) => meter.gt(e, within)?,
+                        None => false,
+                    };
+                    let phase = if !tail && current.phase == Measure::Active && past {
+                        Measure::Censored
+                    } else {
+                        current.phase
+                    };
+                    let mut after = Thread {
+                        timed: delayed,
+                        elapsed,
+                        phase,
+                        node: 0,
+                    };
+                    let key = ctx.key(&ctx.thread_position(&after, tail)?, false)?;
+                    let Some(target) = keys.get(&key).copied() else {
+                        return Ok(Replay::Parity);
+                    };
+                    if selected.edges.len() != 1 || selected.edges[0] != (target, meter.integer(1)?)
+                    {
+                        return Ok(Replay::Parity);
+                    }
+                    after.node = target;
+                    for (_, _, offered) in &next_steps {
+                        if !ctx.recorded(&after, offered, &key)? {
+                            return Ok(Replay::Parity);
+                        }
+                    }
+                    pending.push((
+                        after,
+                        paths.into_iter().map(|(p, o)| (p, o + 1)).collect(),
+                        mass,
+                    ));
                 }
-                let Some(delayed) = timed
-                    .delay(&current.timed, &step.elapsed)
-                    .map_err(|_| WError::Refused)?
-                else {
-                    return Ok(Replay::Parity);
-                };
-                let elapsed = current.elapsed.as_ref().map(|e| e.add(&step.elapsed));
-                let within = &ctx.query()?.within;
-                let phase = if !tail
-                    && current.phase == Measure::Active
-                    && elapsed.as_ref().is_some_and(|e| e > within)
-                {
-                    Measure::Censored
-                } else {
-                    current.phase
-                };
-                let mut after = Thread {
-                    timed: delayed,
-                    elapsed,
-                    phase,
-                    node: 0,
-                };
-                let key = ctx.key(&ctx.thread_position(&after, tail)?, false)?;
-                let Some(target) = keys.get(&key).copied() else {
-                    return Ok(Replay::Parity);
-                };
-                if selected.edges.len() != 1 || selected.edges[0] != (target, one()) {
-                    return Ok(Replay::Parity);
-                }
-                after.node = target;
-                for (_, _, offered) in &next_steps {
-                    if !ctx.recorded(&after, offered, &key)? {
+                ProductAction::Identity(schedule)
+                | ProductAction::WorkloadResolve { schedule, .. } => {
+                    let workload = matches!(step.choice, ProductAction::WorkloadResolve { .. });
+                    if !step.elapsed.is_zero() {
+                        return Ok(Replay::Parity);
+                    }
+                    let actions = system
+                        .actions(current.timed.discrete(), &mut meter.ctx_mut())
+                        .map_err(WError::from)?
+                        .map_err(|_| WError::Refused)?;
+                    let clocked = timed
+                        .steps(&current.timed, &mut meter.ctx_mut())
+                        .map_err(|stop| timed_stop_error(meter, stop))?;
+                    let mut candidates = Vec::new();
+                    for action in &actions {
+                        if !workload && step.action.as_ref() != Some(&action.identity) {
+                            continue;
+                        }
+                        let mut enabled = true;
+                        for draw in action
+                            .draws
+                            .iter()
+                            .filter(|draw| is_positive(&draw.probability))
+                        {
+                            let [(transition, post)] = draw.successors.as_slice() else {
+                                enabled = false;
+                                break;
+                            };
+                            let wanted = ctx.discrete(post)?;
+                            let mut found = false;
+                            for (s, p) in &clocked {
+                                if s.transition() == transition
+                                    && ctx.discrete(p.discrete())? == wanted
+                                {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if !found {
+                                enabled = false;
+                                break;
+                            }
+                        }
+                        if enabled {
+                            candidates.push(action);
+                        }
+                    }
+                    if candidates.is_empty()
+                        || (!workload
+                            && (candidates.len() != 1
+                                || crate::Schedule::of(system, &candidates[0].identity)
+                                    .map_err(|_| WError::Refused)?
+                                    != *schedule))
+                    {
+                        return Ok(Replay::Parity);
+                    }
+                    let shares = if workload {
+                        let weighted = weigh(
+                            system,
+                            claim,
+                            candidates.iter().map(|action| &action.identity),
+                            meter,
+                        )?;
+                        operation_shares(&weighted, meter)?
+                    } else {
+                        vec![meter.integer(1)?]
+                    };
+                    let mut covered = BTreeSet::new();
+                    for (action, share) in candidates.into_iter().zip(shares) {
+                        for draw in action
+                            .draws
+                            .iter()
+                            .filter(|draw| is_positive(&draw.probability))
+                        {
+                            ctx.work(next_steps.len())?;
+                            let [(transition, discrete_post)] = draw.successors.as_slice() else {
+                                return Ok(Replay::Parity);
+                            };
+                            let mut matching = Vec::new();
+                            for (path, offset, offered) in &next_steps {
+                                if offered.action.as_ref() == Some(&action.identity)
+                                    && offered.transition.as_ref() == Some(transition)
+                                    && offered
+                                        .draw
+                                        .as_ref()
+                                        .is_some_and(|d| same_values(d, &draw.random))
+                                {
+                                    matching.push((*path, *offset + 1));
+                                    covered.insert(*path);
+                                }
+                            }
+                            if matching.is_empty() {
+                                return Ok(Replay::Parity);
+                            }
+                            let wanted = ctx.discrete(discrete_post)?;
+                            let mut found = None;
+                            for (s, p) in &clocked {
+                                if s.transition() == transition
+                                    && ctx.discrete(p.discrete())? == wanted
+                                {
+                                    found = Some(p);
+                                    break;
+                                }
+                            }
+                            let Some(post) = found else {
+                                return Ok(Replay::Parity);
+                            };
+                            let phase = ctx.observe(post.discrete(), current.phase)?;
+                            let elapsed = if current.phase == Measure::Inactive
+                                && phase != Measure::Inactive
+                            {
+                                Some(meter.integer(0)?)
+                            } else {
+                                current
+                                    .elapsed
+                                    .as_ref()
+                                    .map(|e| meter.copy(e))
+                                    .transpose()?
+                            };
+                            let mut after = Thread {
+                                timed: post.clone(),
+                                elapsed,
+                                phase,
+                                node: 0,
+                            };
+                            let key = ctx.key(&ctx.thread_position(&after, false)?, false)?;
+                            let Some(target) = keys.get(&key).copied() else {
+                                return Ok(Replay::Parity);
+                            };
+                            if !selected.edges.iter().any(|(to, _)| *to == target) {
+                                return Ok(Replay::Parity);
+                            }
+                            after.node = target;
+                            for (path, offset) in &matching {
+                                if !ctx.recorded(
+                                    &after,
+                                    &witness.paths[*path].steps[*offset - 1],
+                                    &key,
+                                )? {
+                                    return Ok(Replay::Parity);
+                                }
+                            }
+                            let shared = meter.mul(&mass, &share)?;
+                            let branch_mass = meter.mul(&shared, &draw.probability)?;
+                            ctx.scalar(&branch_mass)?;
+                            pending.push((after, matching, branch_mass));
+                        }
+                    }
+                    if covered.len() != paths.len() {
                         return Ok(Replay::Parity);
                     }
                 }
-                pending.push((
-                    after,
-                    paths.into_iter().map(|(p, o)| (p, o + 1)).collect(),
-                    mass,
-                ));
+                _ => return Ok(Replay::Parity),
             }
-            ProductAction::Identity(schedule) | ProductAction::WorkloadResolve { schedule, .. } => {
-                let workload = matches!(step.choice, ProductAction::WorkloadResolve { .. });
-                if !step.elapsed.is_zero() {
-                    return Ok(Replay::Parity);
-                }
-                let actions = system
-                    .actions_with_cancel(current.timed.discrete(), exec.bounds().cancel())
-                    .map_err(|_| WError::Refused)?
-                    .map_err(|_| WError::Refused)?;
-                let clocked = timed.steps(&current.timed).map_err(|_| WError::Refused)?;
-                let mut candidates = Vec::new();
-                for action in &actions {
-                    if !workload && step.action.as_ref() != Some(&action.identity) {
-                        continue;
-                    }
-                    let enabled = action
-                        .draws
-                        .iter()
-                        .filter(|draw| draw.probability > zero())
-                        .all(|draw| match draw.successors.as_slice() {
-                            [(transition, post)] => clocked.iter().any(|(s, p)| {
-                                s.transition() == transition
-                                    && ctx.discrete(p.discrete()).ok() == ctx.discrete(post).ok()
-                            }),
-                            _ => false,
-                        });
-                    if enabled {
-                        candidates.push(action);
-                    }
-                }
-                if candidates.is_empty()
-                    || (!workload
-                        && (candidates.len() != 1
-                            || crate::Schedule::of(system, &candidates[0].identity)
-                                .map_err(|_| WError::Refused)?
-                                != *schedule))
-                {
-                    return Ok(Replay::Parity);
-                }
-                let shares = if workload {
-                    operation_shares(
-                        &candidates
-                            .iter()
-                            .map(|action| {
-                                Ok((
-                                    action.identity.clone(),
-                                    workload_weight(system, claim, &action.identity.operation)?,
-                                ))
-                            })
-                            .collect::<Result<Vec<_>, Error>>()?,
-                    )?
-                } else {
-                    vec![one()]
-                };
-                let mut covered = BTreeSet::new();
-                for (action, share) in candidates.into_iter().zip(shares) {
-                    for draw in action.draws.iter().filter(|draw| draw.probability > zero()) {
-                        ctx.poll()?;
-                        let [(transition, discrete_post)] = draw.successors.as_slice() else {
-                            return Ok(Replay::Parity);
-                        };
-                        let mut matching = Vec::new();
-                        for (path, offset, offered) in &next_steps {
-                            if offered.action.as_ref() == Some(&action.identity)
-                                && offered.transition.as_ref() == Some(transition)
-                                && offered
-                                    .draw
-                                    .as_ref()
-                                    .is_some_and(|d| same_values(d, &draw.random))
-                            {
-                                matching.push((*path, *offset + 1));
-                                covered.insert(*path);
-                            }
-                        }
-                        if matching.is_empty() {
-                            return Ok(Replay::Parity);
-                        }
-                        let wanted = ctx.discrete(discrete_post)?;
-                        let Some((_, post)) = clocked.iter().find(|(s, p)| {
-                            s.transition() == transition
-                                && ctx.discrete(p.discrete()).is_ok_and(|d| d == wanted)
-                        }) else {
-                            return Ok(Replay::Parity);
-                        };
-                        let phase = ctx.observe(post.discrete(), current.phase)?;
-                        let elapsed =
-                            if current.phase == Measure::Inactive && phase != Measure::Inactive {
-                                Some(zero())
-                            } else {
-                                current.elapsed.clone()
-                            };
-                        let mut after = Thread {
-                            timed: post.clone(),
-                            elapsed,
-                            phase,
-                            node: 0,
-                        };
-                        let key = ctx.key(&ctx.thread_position(&after, false)?, false)?;
-                        let Some(target) = keys.get(&key).copied() else {
-                            return Ok(Replay::Parity);
-                        };
-                        if !selected.edges.iter().any(|(to, _)| *to == target) {
-                            return Ok(Replay::Parity);
-                        }
-                        after.node = target;
-                        for (path, offset) in &matching {
-                            if !ctx.recorded(
-                                &after,
-                                &witness.paths[*path].steps[*offset - 1],
-                                &key,
-                            )? {
-                                return Ok(Replay::Parity);
-                            }
-                        }
-                        let branch_mass = mass.mul(&share).mul(&draw.probability);
-                        ctx.scalar(&branch_mass)?;
-                        pending.push((after, matching, branch_mass));
-                    }
-                }
-                if covered.len() != paths.len() {
-                    return Ok(Replay::Parity);
-                }
-            }
-            _ => return Ok(Replay::Parity),
         }
-    }
-    if used.len() != scheduler.len() {
-        return Err(WError::Refused);
-    }
-    if if maximum {
-        value < zero() || activation.is_zero()
-    } else {
-        value >= zero()
-    } {
-        return Ok(Replay::Parity);
-    }
-    poll(exec)?;
-    Ok(Replay::Reproduced(Box::new(
-        crate::ReproducedProbabilityWitness::reproduced(witness.clone(), violating),
-    )))
+        if used.len() != scheduler.len() {
+            return Err(WError::Refused);
+        }
+        if if maximum {
+            is_negative(&value) || activation.is_zero()
+        } else {
+            !is_negative(&value)
+        } {
+            return Ok(Replay::Parity);
+        }
+        poll(cancel)?;
+        Ok(Replay::Reproduced(Box::new(
+            crate::ReproducedProbabilityWitness::reproduced(
+                crate::probability_certificate::witness::copy_evidence(witness, system, meter)?,
+                violating,
+            ),
+        )))
+    })
 }
 
 #[cfg(test)]
@@ -3186,15 +3354,16 @@ mod tests {
     /// Select an extremal policy on this hand model's acyclic quotient, then
     /// price that policy with the real independent signed-chain solver.
     fn skew_policy_value(
-        ctx: &mut Context<'_, '_, '_>,
+        ctx: &mut Context<'_, '_, '_, '_>,
         quotient: &Quotient,
         maximum: bool,
     ) -> Rational {
         let mut remaining = (0..quotient.nodes.len()).collect::<BTreeSet<_>>();
         let mut policy = vec![0; quotient.nodes.len()];
-        let mut values = vec![zero(); quotient.nodes.len()];
+        let mut values = zeros(ctx.meter, quotient.nodes.len())?;
         while !remaining.is_empty() {
-            ctx.poll().expect("the fixture context never stops");
+            ctx.work(remaining.len())
+                .expect("the hand graph fits work limits");
             let ready = remaining
                 .iter()
                 .copied()
@@ -3260,16 +3429,16 @@ mod tests {
         }
         let activation = solve(ctx, quotient, &policy, &reached, |_, node| {
             if node.activated {
-                one()
+                ctx.meter.integer(1)?
             } else {
-                zero()
+                ctx.meter.integer(0)?
             }
         })
         .expect("real checker activation-mass solve");
         assert!(quotient
             .initials
             .iter()
-            .all(|root| activation[*root] == one()));
+            .all(|root| activation[*root] == ctx.meter.integer(1)?));
         let root_value = quotient
             .initials
             .iter()
@@ -3304,12 +3473,11 @@ mod tests {
         .concat();
         let world = skew(&claims);
         let system = world.system();
-        let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
+        let cancel = Cancel::new();
         for (name, bounds) in [
-            ("ClosedOne", [zero(), ratio(1, 2)]),
-            ("ClosedHalf", [ratio(1, 2), one()]),
-            ("StrictHalf", [zero(), ratio(1, 2)]),
+            ("ClosedOne", [meter.integer(0)?, ratio(1, 2)]),
+            ("ClosedHalf", [ratio(1, 2), meter.integer(1)?]),
+            ("StrictHalf", [meter.integer(0)?, ratio(1, 2)]),
         ] {
             let claim = world
                 .package
@@ -3323,12 +3491,15 @@ mod tests {
                 .expect("the real timed subject admits");
             let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
             let route = super::super::super::admission::certificate_route(
-                &system, &timed, claim, limits, &exec,
+                &system, &timed, claim, limits, &cancel,
             )
             .expect("independent route admission");
             assert_eq!(route, TimedProbabilityRoute::Region);
             let scale =
                 certificate_scale(&system, &timed, claim, route).expect("independent exact LCD");
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let (mut ctx, _, quotient) = build(
                 &system,
@@ -3337,7 +3508,8 @@ mod tests {
                 scale,
                 route,
                 limits,
-                &exec,
+                &cancel,
+                meter,
                 &mut storage,
             )
             .expect("real independent source/objective graphs and quotient");
@@ -3379,8 +3551,8 @@ mod tests {
             .expect("positive exit mass");
         assert_eq!(normalized, vec![(1, ratio(1, 2)), (2, ratio(1, 2))]);
         assert_eq!(
-            expectation(&normalized, &[zero(), ratio(1, 2), ratio(-1, 2)]),
-            zero()
+            expectation(&normalized, &[meter.integer(0)?, ratio(1, 2), ratio(-1, 2)]),
+            meter.integer(0)?
         );
     }
 
@@ -3414,15 +3586,15 @@ mod tests {
     fn signed_absorbing_cycle_is_solved_exactly() {
         // A=.5B+.5(.5); B=.5A+.5(-.5).
         let mut rows = vec![
-            vec![one(), ratio(-1, 2), ratio(1, 4)],
-            vec![ratio(-1, 2), one(), ratio(-1, 4)],
+            vec![meter.integer(1)?, ratio(-1, 2), ratio(1, 4)],
+            vec![ratio(-1, 2), meter.integer(1)?, ratio(-1, 4)],
         ];
         eliminate(&mut rows, |_| Ok(())).expect("absorbing signed chain");
         assert_eq!(
             rows,
             vec![
-                vec![one(), zero(), ratio(1, 6)],
-                vec![zero(), one(), ratio(-1, 6)]
+                vec![meter.integer(1)?, meter.integer(0)?, ratio(1, 6)],
+                vec![meter.integer(0)?, meter.integer(1)?, ratio(-1, 6)]
             ]
         );
     }
@@ -3430,7 +3602,7 @@ mod tests {
     #[trace("FR-877-AC-18")]
     #[test]
     fn an_undetermined_closed_retry_value_is_not_a_solution() {
-        let mut rows = vec![vec![zero(), zero()]];
+        let mut rows = vec![vec![meter.integer(0)?, meter.integer(0)?]];
         assert!(matches!(
             eliminate(&mut rows, |_| Ok(())),
             Err(Error::Unsupported)

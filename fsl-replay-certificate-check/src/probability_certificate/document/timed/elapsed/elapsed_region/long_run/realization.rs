@@ -36,19 +36,19 @@ pub(super) fn controller(
     minimum: bool,
     accuracy: Accuracy<'_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<GeometricController>, Error> {
     let Accuracy { delta, epsilon } = accuracy;
-    let zero = Rational::from_integer(Integer::from(0_u64));
-    let one = Rational::from_integer(Integer::from(1_u64));
-    if epsilon <= &zero || epsilon >= &one || scale == 0 {
+    let zero = budget.meter.integer(0)?;
+    let one = budget.meter.integer(1)?;
+    if budget.meter.le(epsilon, &zero)? || budget.meter.ge(epsilon, &one)? || scale == 0 {
         return Err(unavailable());
     }
     let Some(finite) = approximation::construct(graph, component, core, minimum, delta, budget)?
     else {
         return Ok(None);
     };
-    if finite.rate <= zero {
+    if budget.meter.le(&finite.rate, &zero)? {
         return Err(unavailable());
     }
     // FIRST c_delta, THEN eta. Both numerator and denominator may move by
@@ -58,7 +58,7 @@ pub(super) fn controller(
     let scaled_rate = arithmetic(
         filament_exact::RationalArithmetic::Multiply(
             &finite.rate,
-            &Rational::from_integer(Integer::from(scale)),
+            &budget.meter.from_integer(&Integer::from(scale))?,
         ),
         budget,
     )?;
@@ -67,17 +67,11 @@ pub(super) fn controller(
         budget,
     )?;
     let total = arithmetic(
-        filament_exact::RationalArithmetic::Divide(
-            &product,
-            &Rational::from_integer(Integer::from(32_u64)),
-        ),
+        filament_exact::RationalArithmetic::Divide(&product, &budget.meter.integer(32)?),
         budget,
     )?;
     let _next_increment = arithmetic(
-        filament_exact::RationalArithmetic::Divide(
-            &total,
-            &Rational::from_integer(Integer::from(2_u64)),
-        ),
+        filament_exact::RationalArithmetic::Divide(&total, &budget.meter.integer(2)?),
         budget,
     )?;
     Ok(Some(GeometricController {
@@ -104,7 +98,7 @@ impl GeometricController {
         cell: &law_cell::LawCell,
         endpoint: &[Rational],
         known: &[Rational],
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Option<Vec<Rational>>, Error> {
         let result = cell.realize_assignment(endpoint, known, &self.error, &self.next, budget)?;
         if result.is_some() {
@@ -126,11 +120,12 @@ impl GeometricController {
 
 fn arithmetic(
     operation: filament_exact::RationalArithmetic<'_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,
-        budget.exec,
+        budget.meter,
+        budget.cancel,
     )?;
     crate::probability_certificate::document::check_scalar(&value, budget.limits)?;
     Ok(value)

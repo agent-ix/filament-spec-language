@@ -10,11 +10,13 @@
 //! intervals. The reading is exact: each end point is a rational and keeps
 //! whether it is included.
 
-use crate::simulation::model::{ModelKeyBudget, ModelKeyError};
+use crate::context::EvalContext;
+use crate::simulation::model::ModelKeyError;
+use crate::temporal::Numbers;
+use filament_exact::{Rational, Stop, StorageBox, StorageLease};
+use fsl_eval_kernel::try_sort_by;
 use fsl_foundation::diagnostic::EncodingRefusal;
-use filament_exact::Cancel;
-use filament_exact::{Integer, NonZeroInteger, Rational};
-use std::convert::Infallible;
+use std::cmp::Ordering;
 
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::task::ClockOp;
@@ -24,15 +26,16 @@ use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::implements;
 
-use super::{zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem};
+use super::{GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem};
 use crate::simulation::model::TerminalClass;
 
 /// An interval of delays, `lower` to `upper`, each end with whether it is
-/// included; no `upper` is unbounded above.
+/// included; no `upper` is unbounded above. Its ends are held in storage
+/// boxes, so a copy of the interval shares them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DelayInterval {
-    lower: (Rational, bool),
-    upper: Option<(Rational, bool)>,
+    lower: (StorageBox<Rational>, bool),
+    upper: Option<(StorageBox<Rational>, bool)>,
 }
 
 /// One enabled transition and the finite union of delays at which its clock
@@ -41,52 +44,78 @@ pub struct DelayInterval {
 pub struct ScheduledWindow {
     /// The concrete transition, including its selected arguments.
     pub transition: GuardedStep,
-    /// The delay law declared for this operation; `None` means its delay is
-    /// free and must be chosen by a scheduler.
-    pub distribution: Option<DelayDistribution>,
+    /// The position of the delay law declared for this operation among the
+    /// model's declared delays ([`TimedSystem::delay_law`]); `None` means
+    /// its delay is free and must be chosen by a scheduler.
+    pub delay_law: Option<usize>,
     /// The operation's window, in ascending interval order.
     pub intervals: Vec<DelayInterval>,
 }
 
+/// `value` held under the bounds of `ctx`.
+fn held(value: Rational, ctx: &EvalContext<'_>) -> Result<StorageBox<Rational>, Stop> {
+    StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+}
+
+/// The delay 0 held under the bounds of `ctx`.
+fn held_zero(ctx: &EvalContext<'_>) -> Result<StorageBox<Rational>, Stop> {
+    held(Numbers::of(ctx).zero()?, ctx)
+}
+
 impl DelayInterval {
     /// Every delay `>= 0`.
-    fn all() -> Self {
-        Self {
-            lower: (zero(), true),
+    fn all(ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: (held_zero(ctx)?, true),
             upper: None,
-        }
+        })
     }
 
-    /// `[lower, upper]`.
-    pub(crate) fn closed(lower: Rational, upper: Rational) -> Self {
-        Self {
-            lower: (lower, true),
-            upper: Some((upper, true)),
-        }
+    /// `[lower, upper]`, its ends copied under the bounds of `ctx`.
+    pub(crate) fn closed(
+        lower: &Rational,
+        upper: &Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
+        let numbers = Numbers::of(ctx);
+        Ok(Self {
+            lower: (held(numbers.copy(lower)?, ctx)?, true),
+            upper: Some((held(numbers.copy(upper)?, ctx)?, true)),
+        })
     }
 
     /// An interval with each end and whether it is included.
     #[cfg(test)]
-    pub(crate) fn between(lower: (Rational, bool), upper: Option<(Rational, bool)>) -> Self {
+    pub(crate) fn between(
+        lower: (StorageBox<Rational>, bool),
+        upper: Option<(StorageBox<Rational>, bool)>,
+    ) -> Self {
         Self { lower, upper }
     }
 
     /// Whether the interval has positive length.
-    pub(crate) fn has_length(&self) -> bool {
-        self.upper
-            .as_ref()
-            .is_none_or(|(upper, _)| *upper > self.lower.0)
+    pub(crate) fn has_length(&self, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+        match &self.upper {
+            None => Ok(true),
+            Some((upper, _)) => {
+                Ok(Numbers::of(ctx).order(upper, &self.lower.0)? == Ordering::Greater)
+            }
+        }
     }
 
     /// The union of the non-empty `intervals`, in time order, as intervals
     /// that share no delay. Two that meet at an end join only when one of
     /// them includes it, so an excluded delay stays excluded.
     #[implements("FSpec-FR-420-AC-2")]
-    pub(crate) fn union(mut intervals: Vec<Self>) -> Vec<Self> {
-        intervals.sort_by(|left, right| {
-            let by_value = left.lower.0.cmp(&right.lower.0);
-            by_value.then(right.lower.1.cmp(&left.lower.1))
-        });
+    pub(crate) fn union(
+        mut intervals: Vec<Self>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<Self>, Stop> {
+        let numbers = Numbers::of(ctx);
+        try_sort_by(&mut intervals, |left, right| {
+            let by_value = numbers.order(&left.lower.0, &right.lower.0)?;
+            Ok(by_value.then(right.lower.1.cmp(&left.lower.1)))
+        })?;
         let mut joined: Vec<Self> = Vec::with_capacity(intervals.len());
         for next in intervals {
             let Some(last) = joined.last_mut() else {
@@ -96,21 +125,28 @@ impl DelayInterval {
             let Some((end, end_closed)) = &last.upper else {
                 continue;
             };
-            let meets =
-                next.lower.0 < *end || (next.lower.0 == *end && (*end_closed || next.lower.1));
+            let meets = match numbers.order(&next.lower.0, end)? {
+                Ordering::Less => true,
+                Ordering::Equal => *end_closed || next.lower.1,
+                Ordering::Greater => false,
+            };
             if !meets {
                 joined.push(next);
                 continue;
             }
             let further = match &next.upper {
                 None => true,
-                Some((upper, closed)) => upper > end || (upper == end && *closed),
+                Some((upper, closed)) => match numbers.order(upper, end)? {
+                    Ordering::Greater => true,
+                    Ordering::Equal => *closed,
+                    Ordering::Less => false,
+                },
             };
             if further {
                 last.upper = next.upper;
             }
         }
-        joined
+        Ok(joined)
     }
 
     /// The least delay, and whether it is included.
@@ -121,71 +157,103 @@ impl DelayInterval {
     /// The greatest delay and whether it is included; `None` when the
     /// interval is unbounded above.
     pub fn upper(&self) -> Option<(&Rational, bool)> {
-        self.upper.as_ref().map(|(value, closed)| (value, *closed))
+        self.upper.as_ref().map(|(value, closed)| (&**value, *closed))
     }
 
     /// Whether the interval holds no delay.
-    pub fn is_empty(&self) -> bool {
-        match &self.upper {
+    ///
+    /// # Errors
+    ///
+    /// The stop of the bounded comparison of its ends under `ctx`.
+    pub fn is_empty(&self, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+        Ok(match &self.upper {
             None => false,
-            Some((upper, closed)) => {
-                upper < &self.lower.0 || (upper == &self.lower.0 && !(*closed && self.lower.1))
-            }
-        }
+            Some((upper, closed)) => match Numbers::of(ctx).order(upper, &self.lower.0)? {
+                Ordering::Less => true,
+                Ordering::Equal => !(*closed && self.lower.1),
+                Ordering::Greater => false,
+            },
+        })
     }
 
     /// Whether `delay` is in the interval.
-    pub fn contains(&self, delay: &Rational) -> bool {
-        let above = delay > &self.lower.0 || (delay == &self.lower.0 && self.lower.1);
-        let below = self
-            .upper
-            .as_ref()
-            .is_none_or(|(upper, closed)| delay < upper || (delay == upper && *closed));
-        above && below
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
+    pub fn contains(&self, delay: &Rational, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+        let numbers = Numbers::of(ctx);
+        let above = match numbers.order(delay, &self.lower.0)? {
+            Ordering::Greater => true,
+            Ordering::Equal => self.lower.1,
+            Ordering::Less => false,
+        };
+        let below = match &self.upper {
+            None => true,
+            Some((upper, closed)) => match numbers.order(delay, upper)? {
+                Ordering::Less => true,
+                Ordering::Equal => *closed,
+                Ordering::Greater => false,
+            },
+        };
+        Ok(above && below)
     }
 
     /// The intersection with `other`.
-    #[must_use]
-    pub fn meet(&self, other: &Self) -> Self {
-        let lower = match self.lower.0.cmp(&other.lower.0) {
-            std::cmp::Ordering::Greater => self.lower.clone(),
-            std::cmp::Ordering::Less => other.lower.clone(),
-            std::cmp::Ordering::Equal => (self.lower.0.clone(), self.lower.1 && other.lower.1),
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
+    pub fn meet(&self, other: &Self, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        let numbers = Numbers::of(ctx);
+        let lower = match numbers.order(&self.lower.0, &other.lower.0)? {
+            Ordering::Greater => self.lower.clone(),
+            Ordering::Less => other.lower.clone(),
+            Ordering::Equal => (self.lower.0.clone(), self.lower.1 && other.lower.1),
         };
         let upper = match (&self.upper, &other.upper) {
             (None, upper) | (upper, None) => upper.clone(),
-            (Some(left), Some(right)) => Some(match left.0.cmp(&right.0) {
-                std::cmp::Ordering::Less => left.clone(),
-                std::cmp::Ordering::Greater => right.clone(),
-                std::cmp::Ordering::Equal => (left.0.clone(), left.1 && right.1),
+            (Some(left), Some(right)) => Some(match numbers.order(&left.0, &right.0)? {
+                Ordering::Less => left.clone(),
+                Ordering::Greater => right.clone(),
+                Ordering::Equal => (left.0.clone(), left.1 && right.1),
             }),
         };
-        Self { lower, upper }
+        Ok(Self { lower, upper })
     }
 
     /// The delays `t` at which `value + t op bound` holds.
-    fn of(value: &Rational, op: ClockOp, bound: &Rational) -> Self {
-        let edge = bound.sub(value);
-        match op {
-            ClockOp::Less => Self::below(edge, false),
-            ClockOp::LessOrEqual => Self::below(edge, true),
+    fn of(
+        value: &Rational,
+        op: ClockOp,
+        bound: &Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
+        let edge = held(Numbers::of(ctx).sub(bound, value)?, ctx)?;
+        Ok(match op {
+            ClockOp::Less => Self::below(edge, false, ctx)?,
+            ClockOp::LessOrEqual => Self::below(edge, true, ctx)?,
             ClockOp::Equal => Self {
                 lower: (edge.clone(), true),
                 upper: Some((edge, true)),
             },
             ClockOp::GreaterOrEqual => Self::above(edge, true),
             ClockOp::Greater => Self::above(edge, false),
-        }
+        })
     }
 
-    fn below(edge: Rational, closed: bool) -> Self {
-        Self {
-            lower: (zero(), true),
+    fn below(
+        edge: StorageBox<Rational>,
+        closed: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: (held_zero(ctx)?, true),
             upper: Some((edge, closed)),
-        }
+        })
     }
 
-    fn above(edge: Rational, closed: bool) -> Self {
+    fn above(edge: StorageBox<Rational>, closed: bool) -> Self {
         Self {
             lower: (edge, closed),
             upper: None,
@@ -193,32 +261,51 @@ impl DelayInterval {
     }
 
     /// The empty interval.
-    fn none() -> Self {
-        Self {
-            lower: (zero(), false),
-            upper: Some((zero(), false)),
-        }
+    fn none(ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        let zero = held_zero(ctx)?;
+        Ok(Self {
+            lower: (zero.clone(), false),
+            upper: Some((zero, false)),
+        })
     }
 }
 
 /// Whether the union of `intervals` holds every delay in `[0, delay]`.
-fn covers(intervals: &[DelayInterval], delay: &Rational) -> bool {
+fn covers(
+    intervals: &[DelayInterval],
+    delay: &Rational,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, Stop> {
+    let numbers = Numbers::of(ctx);
     // `[0, reach]` is covered when `included`, `[0, reach)` otherwise.
-    let mut reach = zero();
+    let mut reach = held_zero(ctx)?;
     let mut included = false;
     loop {
+        ctx.bounds().poll()?;
         let mut grew = false;
-        for interval in intervals.iter().filter(|interval| !interval.is_empty()) {
+        for interval in intervals {
+            if interval.is_empty(ctx)? {
+                continue;
+            }
             let (lower, lower_closed) = &interval.lower;
-            let joins = lower < &reach || (lower == &reach && (*lower_closed || included));
+            let joins = match numbers.order(lower, &reach)? {
+                Ordering::Less => true,
+                Ordering::Equal => *lower_closed || included,
+                Ordering::Greater => false,
+            };
             if !joins {
                 continue;
             }
             match &interval.upper {
-                None => return true,
+                None => return Ok(true),
                 Some((upper, closed)) => {
-                    if upper > &reach || (upper == &reach && *closed && !included) {
-                        reach.clone_from(upper);
+                    let grows = match numbers.order(upper, &reach)? {
+                        Ordering::Greater => true,
+                        Ordering::Equal => *closed && !included,
+                        Ordering::Less => false,
+                    };
+                    if grows {
+                        reach = upper.clone();
                         included = *closed;
                         grew = true;
                     }
@@ -226,7 +313,11 @@ fn covers(intervals: &[DelayInterval], delay: &Rational) -> bool {
             }
         }
         if !grew {
-            return &reach > delay || (&reach == delay && included);
+            return Ok(match numbers.order(&reach, delay)? {
+                Ordering::Greater => true,
+                Ordering::Equal => included,
+                Ordering::Less => false,
+            });
         }
     }
 }
@@ -269,39 +360,50 @@ impl TimedSystem<'_, '_> {
     /// Every enabled concrete transition with its exact delay window at
     /// `state` (FR-253, SD-2). Each guard part remains a separate interval,
     /// so a disjunctive guard is not widened to its convex hull.
-    pub fn scheduled_windows(&self, state: &TimedState) -> Result<Vec<ScheduledWindow>, TimedStop> {
-        let admissible = self.admissible_delays(state)?;
+    pub fn scheduled_windows(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<ScheduledWindow>, TimedStop> {
+        let admissible = self.admissible_delays(state, ctx)?;
         let mut windows = Vec::new();
-        for transition in self.guarded_steps(&state.discrete)? {
-            let intervals: Vec<_> = self
-                .enabled_delays(state, &transition)?
-                .into_iter()
-                .map(|window| window.meet(&admissible))
-                .filter(|window| !window.is_empty())
-                .collect();
+        for transition in self.guarded_steps(&state.discrete, ctx)? {
+            let mut intervals = Vec::new();
+            for window in self.enabled_delays(state, &transition, ctx)? {
+                let window = window.meet(&admissible, ctx)?;
+                if !window.is_empty(ctx)? {
+                    intervals.push(window);
+                }
+            }
             if intervals.is_empty() {
                 continue;
             }
-            let distribution = self
+            let delay_law = self
                 .system
                 .input()
                 .probabilistic
                 .delays()
                 .iter()
-                .find(|delay| {
+                .position(|delay| {
                     let operation = delay.operation();
                     self.system
                         .operation_text(operation.declaring().clone(), operation.name())
                         == Some(transition.operation())
-                })
-                .map(|delay| delay.distribution().clone());
+                });
             windows.push(ScheduledWindow {
                 transition,
-                distribution,
+                delay_law,
                 intervals,
             });
         }
         Ok(windows)
+    }
+
+    /// The delay law of `window`'s operation, `None` for a free delay.
+    #[must_use]
+    pub fn delay_law(&self, window: &ScheduledWindow) -> Option<&DelayDistribution> {
+        let delays = self.system.input().probabilistic.delays();
+        Some(delays.get(window.delay_law?)?.distribution())
     }
 
     /// The delays admissible at `state` (FR-231 "Delay"): `[0, 0]` under a
@@ -311,14 +413,20 @@ impl TimedSystem<'_, '_> {
     /// # Errors
     ///
     /// As [`Self::invariants`] and [`Self::is_urgent`].
-    pub fn admissible_delays(&self, state: &TimedState) -> Result<DelayInterval, TimedStop> {
-        if self.tick.is_some() || self.is_urgent(&state.discrete)? {
+    pub fn admissible_delays(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<DelayInterval, TimedStop> {
+        if self.tick.is_some() || self.is_urgent(&state.discrete, ctx)? {
+            let zero = held_zero(ctx)?;
             return Ok(DelayInterval {
-                lower: (zero(), true),
-                upper: Some((zero(), true)),
+                lower: (zero.clone(), true),
+                upper: Some((zero, true)),
             });
         }
-        Ok(self.within(&state.clocks, &self.invariants(&state.discrete)?, &[]))
+        let invariants = self.invariants(&state.discrete, ctx)?;
+        Ok(self.within(&state.clocks, &invariants, &[], ctx)?)
     }
 
     /// The delays at which every constraint of `constraints` holds of
@@ -328,8 +436,9 @@ impl TimedSystem<'_, '_> {
         clocks: &super::ClockValuation,
         constraints: &[PlaceConstraint],
         reset: &[(usize, Rational)],
-    ) -> DelayInterval {
-        let mut interval = DelayInterval::all();
+        ctx: &EvalContext<'_>,
+    ) -> Result<DelayInterval, Stop> {
+        let mut interval = DelayInterval::all(ctx)?;
         for constraint in constraints {
             let fixed = reset
                 .iter()
@@ -337,18 +446,22 @@ impl TimedSystem<'_, '_> {
                 .find(|(place, _)| *place == constraint.place())
                 .map(|(_, value)| value);
             let Some(value) = clocks.get(constraint.place()) else {
-                return DelayInterval::none();
+                return DelayInterval::none(ctx);
             };
             let holding = match fixed {
-                Some(value) if constraint.op().holds(value, constraint.bound()) => {
-                    DelayInterval::all()
+                Some(value) => {
+                    let bound = constraint.bound();
+                    if constraint.op().holds(value, bound, ctx.bounds(), ctx.builder())? {
+                        DelayInterval::all(ctx)?
+                    } else {
+                        DelayInterval::none(ctx)?
+                    }
                 }
-                Some(_) => DelayInterval::none(),
-                None => DelayInterval::of(value, constraint.op(), constraint.bound()),
+                None => DelayInterval::of(value, constraint.op(), constraint.bound(), ctx)?,
             };
-            interval = interval.meet(&holding);
+            interval = interval.meet(&holding, ctx)?;
         }
-        interval
+        Ok(interval)
     }
 
     /// The delays after which `step` is enabled from `state` (FR-232
@@ -362,14 +475,18 @@ impl TimedSystem<'_, '_> {
         &self,
         state: &TimedState,
         step: &GuardedStep,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<DelayInterval>, TimedStop> {
-        let target = self.within(&state.clocks, &self.invariants(&step.post)?, &step.resets);
-        Ok(step
-            .parts
-            .iter()
-            .map(|part| self.within(&state.clocks, part, &[]).meet(&target))
-            .filter(|interval| !interval.is_empty())
-            .collect())
+        let invariants = self.invariants(&step.post, ctx)?;
+        let target = self.within(&state.clocks, &invariants, &step.resets, ctx)?;
+        let mut delays = Vec::new();
+        for part in step.parts.iter() {
+            let interval = self.within(&state.clocks, part, &[], ctx)?.meet(&target, ctx)?;
+            if !interval.is_empty(ctx)? {
+                delays.push(interval);
+            }
+        }
+        Ok(delays)
     }
 
     /// The class of `state` over time (FR-232 "Deadlocks over time").
@@ -378,23 +495,27 @@ impl TimedSystem<'_, '_> {
     ///
     /// As [`Self::guarded_steps`], [`Self::admissible_delays`] and
     /// [`ModelSystem::terminal_class`](crate::simulation::model::ModelSystem::terminal_class).
-    pub fn terminal_class(&self, state: &TimedState) -> Result<TimedTerminalClass, TimedStop> {
-        let admissible = self.admissible_delays(state)?;
-        for step in self.guarded_steps(&state.discrete)? {
-            if self
-                .enabled_delays(state, &step)?
-                .iter()
-                .any(|interval| !interval.meet(&admissible).is_empty())
-            {
-                return Ok(TimedTerminalClass::NotTerminal);
+    pub fn terminal_class(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<TimedTerminalClass, TimedStop> {
+        let admissible = self.admissible_delays(state, ctx)?;
+        for step in self.guarded_steps(&state.discrete, ctx)? {
+            for interval in self.enabled_delays(state, &step, ctx)? {
+                if !interval.meet(&admissible, ctx)?.is_empty(ctx)? {
+                    return Ok(TimedTerminalClass::NotTerminal);
+                }
             }
         }
         if admissible.upper.is_some() && self.tick.is_none() {
             return Ok(TimedTerminalClass::TimeLock);
         }
-        Ok(TimedTerminalClass::Quiescent(
-            self.system.terminal_class(&state.discrete, false)?,
-        ))
+        Ok(TimedTerminalClass::Quiescent(self.system.terminal_class(
+            &state.discrete,
+            false,
+            ctx,
+        )?))
     }
 
     /// Whether `state` is a time-lock, and if so whether its delay bound is
@@ -410,31 +531,41 @@ impl TimedSystem<'_, '_> {
     ///
     /// As [`Self::terminal_class`].
     #[implements("FR-204-AC-44")]
-    pub fn time_lock_attained(&self, state: &TimedState) -> Result<Option<bool>, TimedStop> {
-        if !matches!(self.terminal_class(state)?, TimedTerminalClass::TimeLock) {
+    pub fn time_lock_attained(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<bool>, TimedStop> {
+        if !matches!(
+            self.terminal_class(state, ctx)?,
+            TimedTerminalClass::TimeLock
+        ) {
             return Ok(None);
         }
-        Ok(Some(upper_included(&self.admissible_delays(state)?)))
+        Ok(Some(upper_included(&self.admissible_delays(state, ctx)?)))
     }
 
     /// Whether the tightest upper bound that `constraints` set on clock
     /// `place` is attained (a closed bound); `false` for a strict bound or no
     /// upper bound. The rule of [`Self::time_lock_attained`] for a clock whose
     /// value is not fixed.
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
     #[implements("FR-204-AC-44")]
-    #[must_use]
-    pub fn upper_bound_attained(constraints: &[PlaceConstraint], place: usize) -> bool {
-        let tightest = constraints
-            .iter()
-            .filter(|constraint| constraint.place() == place)
-            .fold(DelayInterval::all(), |interval, constraint| {
-                interval.meet(&DelayInterval::of(
-                    &zero(),
-                    constraint.op(),
-                    constraint.bound(),
-                ))
-            });
-        upper_included(&tightest)
+    pub fn upper_bound_attained(
+        constraints: &[PlaceConstraint],
+        place: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        let zero = Numbers::of(ctx).zero()?;
+        let mut tightest = DelayInterval::all(ctx)?;
+        for constraint in constraints.iter().filter(|constraint| constraint.place() == place) {
+            let bound = DelayInterval::of(&zero, constraint.op(), constraint.bound(), ctx)?;
+            tightest = tightest.meet(&bound, ctx)?;
+        }
+        Ok(upper_included(&tightest))
     }
 
     /// Whether every clock that `constraints` bound from above has its
@@ -442,18 +573,25 @@ impl TimedSystem<'_, '_> {
     /// all closed above can reach an attained end of time; one strict bound
     /// on any clock only approaches it, so no lock is attained (FR-204-AC-44).
     /// A clock with no upper bound is not constrained here.
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
     #[implements("FR-204-AC-44")]
-    #[must_use]
-    pub fn upper_bounds_attained(constraints: &[PlaceConstraint]) -> bool {
-        constraints
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.op(),
-                    ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
-                )
-            })
-            .all(|constraint| Self::upper_bound_attained(constraints, constraint.place()))
+    pub fn upper_bounds_attained(
+        constraints: &[PlaceConstraint],
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        for constraint in constraints {
+            let above = matches!(
+                constraint.op(),
+                ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
+            );
+            if above && !Self::upper_bound_attained(constraints, constraint.place(), ctx)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// FR-124's `deadlocked` over time: `state` is terminal after every
@@ -463,17 +601,25 @@ impl TimedSystem<'_, '_> {
     /// # Errors
     ///
     /// As [`Self::terminal_class`].
-    pub fn deadlocked(&self, state: &TimedState) -> Result<bool, TimedStop> {
+    pub fn deadlocked(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, TimedStop> {
         Ok(matches!(
-            self.terminal_class(state)?,
+            self.terminal_class(state, ctx)?,
             TimedTerminalClass::Quiescent(TerminalClass::Deadlocked)
         ))
     }
 
     /// Whether `state` admits a positive delay.
-    fn delays(&self, state: &TimedState) -> Result<bool, TimedStop> {
-        let admissible = self.admissible_delays(state)?;
-        Ok(admissible.upper.is_none_or(|(upper, _)| upper > zero()))
+    fn delays(&self, state: &TimedState, ctx: &mut EvalContext<'_>) -> Result<bool, TimedStop> {
+        let admissible = self.admissible_delays(state, ctx)?;
+        let Some((upper, _)) = admissible.upper else {
+            return Ok(true);
+        };
+        let numbers = Numbers::of(ctx);
+        Ok(numbers.order(&upper, &numbers.zero()?)? == Ordering::Greater)
     }
 
     /// Whether `state` is a time-lock that time cannot leave: `Local` when no
@@ -491,42 +637,44 @@ impl TimedSystem<'_, '_> {
         &self,
         state: &TimedState,
         budget: usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<TimeLock>, TimedStop> {
-        if self.delays(state)? {
+        if self.delays(state, ctx)? {
             return Ok(None);
         }
-        let first = self.steps(state)?;
+        let first = self.steps(state, ctx)?;
         if first.is_empty() {
             return Ok(Some(TimeLock::Local));
         }
         // `Rational` caches, so the visited timed states are a list, which
         // `budget` keeps short.
-        let mut seen = vec![self.key(state)?];
+        let mut seen = vec![self.key(state, ctx)?];
         let mut frontier: Vec<TimedState> = first.into_iter().map(|(_, next)| next).collect();
         while let Some(next) = frontier.pop() {
-            let key = self.key(&next)?;
+            let key = self.key(&next, ctx)?;
             if seen.contains(&key) {
                 continue;
             }
             seen.push(key);
-            if seen.len() > budget || self.delays(&next)? {
+            if seen.len() > budget || self.delays(&next, ctx)? {
                 return Ok(None);
             }
-            frontier.extend(self.steps(&next)?.into_iter().map(|(_, after)| after));
+            frontier.extend(self.steps(&next, ctx)?.into_iter().map(|(_, after)| after));
         }
         Ok(Some(TimeLock::NonLocal))
     }
 
-    /// A timed state's identity: its state key and clock valuation.
-    fn key(&self, state: &TimedState) -> Result<(Vec<u8>, super::ClockValuation), TimedStop> {
-        let (bytes, _) = self
-            .system
-            .state_key(
-                &state.discrete,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| crate::simulation::model::walk::stop(crate::simulation::model::BROKEN))?;
-        Ok((bytes, state.clocks.clone()))
+    /// A timed state's identity: its canonical key over the discrete state
+    /// and the clock valuation.
+    fn key(
+        &self,
+        state: &TimedState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, TimedStop> {
+        self.state_key(state, ctx).map_err(|error| match error {
+            ModelKeyError::Stopped(stop) => TimedStop::from(stop),
+            _ => crate::simulation::model::walk::stop(crate::simulation::model::BROKEN).into(),
+        })
     }
 
     /// Whether some step that `constrained` names is enabled at every
@@ -536,40 +684,32 @@ impl TimedSystem<'_, '_> {
         state: &TimedState,
         delay: &Rational,
         constrained: &impl Fn(&GuardedStep) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
         let mut intervals = Vec::new();
-        for step in self.guarded_steps(&state.discrete)? {
+        for step in self.guarded_steps(&state.discrete, ctx)? {
             if constrained(&step) {
-                intervals.extend(self.enabled_delays(state, &step)?);
+                intervals.extend(self.enabled_delays(state, &step, ctx)?);
             }
         }
-        Ok(covers(&intervals, delay))
+        Ok(covers(&intervals, delay, ctx)?)
     }
 
     /// Every atomic clock constraint of the model: each guard part's, those
     /// of each quantifier family below it (FR-230 "Family parts"), and each
-    /// time invariant's bounds. Empty for a model with no clocks.
-    #[implements("FR-236-AC-3")]
-    pub(in crate::simulation::model) fn compared_constraints(
-        &self,
-    ) -> Vec<&CheckedClockConstraint> {
-        infallible(self.compared_constraints_in(&mut LegacyFunding))
-    }
-
-    /// Every original guard/family/invariant clock constraint, in the same
-    /// order as the legacy walk, funded by the caller before traversal/storage.
-    /// No constraints are deduplicated or selected from certificate rows.
+    /// time invariant's bounds, admitted under the context's bounds and
+    /// builder storage before traversal and growth. No constraints are
+    /// deduplicated or selected from certificate rows.
     ///
     /// # Errors
-    /// Original cancellation and caller work/storage denial, size overflow or
+    /// Original cancellation and kernel storage stops, size overflow or
     /// allocation failure. No partial constraint vector is returned.
     #[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
     pub fn compared_constraints_with_budget(
         &self,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<&CheckedClockConstraint>, ModelKeyError> {
-        self.compared_constraints_in(&mut CallerFunding { budget, cancel })
+        self.compared_constraints_in(&mut CallerFunding::new(ctx))
     }
 
     #[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
@@ -595,38 +735,56 @@ impl TimedSystem<'_, '_> {
     /// clock fields are, to the entry of every field a collection write carries its value into
     /// (FR-230 "Collection-valued writes"), directly or through further
     /// writes: the value is compared with that field's constants after the
-    /// write. Every engine's per-field bound or cap is read through this.
+    /// write. Every engine's per-field bound or cap is read through this:
+    /// `above(after, before)` says whether `after` exceeds `before`, and a
+    /// raised entry is a clone of the larger one, so a held value is shared.
+    ///
+    /// # Errors
+    ///
+    /// The stop of a comparison, and the original cancellation and kernel
+    /// storage stops, size overflow or allocation failure. A later stop may
+    /// leave completed monotone raises; callers discard the profile on error.
     #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
-    pub fn raise_by_carries<T: Clone + Ord>(&self, largest: &mut [T]) {
-        infallible(self.raise_by_carries_in(largest, &mut LegacyFunding));
+    pub fn raise_by_carries_with_budget<T: Clone>(
+        &self,
+        largest: &mut [T],
+        above: impl FnMut(&T, &T) -> Result<bool, Stop>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), ModelKeyError> {
+        self.raise_by_carries_in(largest, above, &mut CallerFunding::new(ctx))
     }
 
     /// Raise u64 per-field clock bounds through the original conservative carry
     /// relation. This delegates the same closure as `raise_by_carries`; it does
     /// not establish canonical clock membership or a smaller dependency mask.
     /// Every source visit, capacity, name/path comparison and closure scan uses
-    /// the original caller. u64 raises copy no heap-owned generic value.
+    /// the original caller's context. u64 raises copy no heap-owned generic
+    /// value.
     ///
     /// # Errors
-    /// Original cancellation and caller work/storage denial, size overflow or
+    /// Original cancellation and kernel storage stops, size overflow or
     /// allocation failure. A later stop may leave completed monotone raises;
     /// callers must discard the unfinished profile on error.
     #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
     pub fn raise_clock_caps_with_budget(
         &self,
         largest: &mut [u64],
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), ModelKeyError> {
-        self.raise_by_carries_in(largest, &mut CallerFunding { budget, cancel })
+        self.raise_by_carries_in(
+            largest,
+            |after, before| Ok(after > before),
+            &mut CallerFunding::new(ctx),
+        )
     }
 
     #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
-    fn raise_by_carries_in<T: Clone + Ord, A: SourceFunding>(
+    fn raise_by_carries_in<T: Clone>(
         &self,
         largest: &mut [T],
-        funding: &mut A,
-    ) -> Result<(), A::Error> {
+        above: impl FnMut(&T, &T) -> Result<bool, Stop>,
+        funding: &mut CallerFunding<'_, '_>,
+    ) -> Result<(), ModelKeyError> {
         funding.work(1)?;
         let Some(model) = self.timed_model() else {
             return Ok(());
@@ -645,28 +803,39 @@ impl TimedSystem<'_, '_> {
             }),
             funding,
         )?;
-        raise_caps(largest, &moves, funding)
+        raise_caps(largest, &moves, above, funding)
     }
 
     /// The largest constant any guard, time invariant or reset of the model
     /// compares a clock with (FR-236 "Timed lasso").
+    ///
+    /// # Errors
+    ///
+    /// The stop of reading the constraints or of a bounded comparison or
+    /// copy under `ctx`.
     #[implements("FR-236-AC-3")]
-    pub fn max_constant(&self) -> Rational {
+    pub fn max_constant(&self, ctx: &EvalContext<'_>) -> Result<Rational, TimedStop> {
+        let numbers = Numbers::of(ctx);
+        let mut max = numbers.zero()?;
         let Some(model) = self.timed_model() else {
-            return zero();
+            return Ok(max);
         };
         let compared = self
-            .compared_constraints()
+            .compared_constraints_with_budget(ctx)
+            .map_err(key_stop)?
             .into_iter()
-            .map(|constraint| constraint.bound().clone());
+            .map(CheckedClockConstraint::bound);
         let resets = model
             .resets()
             .iter()
             .flat_map(|resets| resets.resets())
-            .map(|reset| reset.value().clone());
-        compared
-            .chain(resets)
-            .fold(zero(), |max, value| if value > max { value } else { max })
+            .map(|reset| reset.value());
+        for value in compared.chain(resets) {
+            if numbers.order(value, &max)? == Ordering::Greater {
+                max = numbers.copy(value)?;
+            }
+        }
+        Ok(max)
     }
 
     /// FR-232 "Fairness over time": whether the loop of `behaviour` from
@@ -694,8 +863,9 @@ impl TimedSystem<'_, '_> {
         entry: usize,
         stutter_delay: &Rational,
         constrained: impl Fn(&GuardedStep) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
-        let Some(repetition) = self.repetition(behaviour, entry, stutter_delay) else {
+        let Some(repetition) = self.repetition(behaviour, entry, stutter_delay, ctx)? else {
             return Ok(true);
         };
         if repetition.takes(&constrained) {
@@ -703,10 +873,11 @@ impl TimedSystem<'_, '_> {
         }
         let mut state = repetition.start.clone();
         for (delay, step) in &repetition.windows {
-            if !self.enabled_throughout(&state, &self.instants(delay), &constrained)? {
+            let instants = self.instants(delay, ctx)?;
+            if !self.enabled_throughout(&state, &instants, &constrained, ctx)? {
                 return Ok(true);
             }
-            state = Self::after(state, delay, *step);
+            state = Self::after(state, delay, *step, ctx)?;
         }
         Ok(false)
     }
@@ -729,15 +900,16 @@ impl TimedSystem<'_, '_> {
         entry: usize,
         stutter_delay: &Rational,
         constrained: impl Fn(&GuardedStep) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
-        let Some(repetition) = self.repetition(behaviour, entry, stutter_delay) else {
+        let Some(repetition) = self.repetition(behaviour, entry, stutter_delay, ctx)? else {
             return Ok(true);
         };
         if repetition.takes(&constrained) {
             return Ok(true);
         }
         Ok(!self
-            .enabled_by_window(&repetition)?
+            .enabled_by_window(&repetition, ctx)?
             .iter()
             .flatten()
             .any(constrained))
@@ -756,9 +928,10 @@ impl TimedSystem<'_, '_> {
         behaviour: &super::TimedBehaviour,
         entry: usize,
         stutter_delay: &Rational,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Vec<GuardedStep>>, TimedStop> {
-        match self.repetition(behaviour, entry, stutter_delay) {
-            Some(repetition) => self.enabled_by_window(&repetition),
+        match self.repetition(behaviour, entry, stutter_delay, ctx)? {
+            Some(repetition) => self.enabled_by_window(&repetition, ctx),
             None => Ok(Vec::new()),
         }
     }
@@ -766,54 +939,64 @@ impl TimedSystem<'_, '_> {
     fn enabled_by_window(
         &self,
         repetition: &Repetition<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Vec<GuardedStep>>, TimedStop> {
         let mut state = repetition.start.clone();
         let mut enabled = Vec::with_capacity(repetition.windows.len());
         for (delay, step) in &repetition.windows {
             let window = DelayInterval {
-                lower: (zero(), true),
-                upper: Some((self.instants(delay), true)),
+                lower: (held_zero(ctx)?, true),
+                upper: Some((held(self.instants(delay, ctx)?, ctx)?, true)),
             };
             let mut here = Vec::new();
-            for candidate in self.guarded_steps(&state.discrete)? {
-                if self
-                    .enabled_delays(&state, &candidate)?
-                    .iter()
-                    .any(|interval| !interval.meet(&window).is_empty())
-                {
+            for candidate in self.guarded_steps(&state.discrete, ctx)? {
+                let mut open = false;
+                for interval in self.enabled_delays(&state, &candidate, ctx)? {
+                    if !interval.meet(&window, ctx)?.is_empty(ctx)? {
+                        open = true;
+                        break;
+                    }
+                }
+                if open {
                     here.push(candidate);
                 }
             }
             enabled.push(here);
-            state = Self::after(state, delay, *step);
+            state = Self::after(state, delay, *step, ctx)?;
         }
         Ok(enabled)
     }
 
     /// The delays of a window of `delay` at which the loop is observed:
     /// all of `[0, delay]`, or only 0 under a tick source.
-    fn instants(&self, delay: &Rational) -> Rational {
+    fn instants(&self, delay: &Rational, ctx: &EvalContext<'_>) -> Result<Rational, Stop> {
+        let numbers = Numbers::of(ctx);
         if self.tick.is_some() {
-            zero()
+            numbers.zero()
         } else {
-            delay.clone()
+            numbers.copy(delay)
         }
     }
 
     /// The timed state after a window: `delay`, then `step` (the idle
     /// tail's stutter when `None`).
-    fn after(state: TimedState, delay: &Rational, step: Option<&GuardedStep>) -> TimedState {
-        let delayed = state.clocks.delayed(delay);
-        match step {
+    fn after(
+        state: TimedState,
+        delay: &Rational,
+        step: Option<&GuardedStep>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<TimedState, Stop> {
+        let delayed = state.clocks.delayed(delay, ctx.bounds(), ctx.builder())?;
+        Ok(match step {
             Some(step) => TimedState {
                 discrete: step.post.clone(),
-                clocks: step.reset(&delayed),
+                clocks: step.reset(&delayed, ctx.bounds(), ctx.builder())?,
             },
             None => TimedState {
                 discrete: state.discrete,
                 clocks: delayed,
             },
-        }
+        })
     }
 
     /// The repetition of the loop of `behaviour` from `entry` that every
@@ -823,9 +1006,13 @@ impl TimedSystem<'_, '_> {
         behaviour: &'b super::TimedBehaviour,
         entry: usize,
         stutter_delay: &Rational,
-    ) -> Option<Repetition<'b>> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Repetition<'b>>, TimedStop> {
+        let numbers = Numbers::of(ctx);
         let positions = behaviour.positions();
-        let looped = positions.get(entry..).filter(|looped| !looped.is_empty())?;
+        let Some(looped) = positions.get(entry..).filter(|looped| !looped.is_empty()) else {
+            return Ok(None);
+        };
         let steps: Vec<&GuardedStep> = looped
             .iter()
             .skip(1)
@@ -833,52 +1020,54 @@ impl TimedSystem<'_, '_> {
             .collect();
         // Each window of one repetition: the delay before it and the step
         // that ends it, the idle tail's being the stutter step.
-        let windows: Vec<(Rational, Option<&GuardedStep>)> = if looped.len() == 1 {
-            vec![(stutter_delay.clone(), None)]
+        let mut windows: Vec<(Rational, Option<&GuardedStep>)> = Vec::new();
+        if looped.len() == 1 {
+            windows.push((numbers.copy(stutter_delay)?, None));
         } else {
-            looped
-                .windows(2)
-                .map(|pair| {
-                    let tick = pair[1]
-                        .step
-                        .as_ref()
-                        .map_or_else(zero, |step| self.tick_of(&step.operation));
-                    (
-                        pair[1].stamp.sub(&pair[0].stamp).sub(&tick),
-                        pair[1].step.as_ref(),
-                    )
-                })
-                .collect()
-        };
-        let total = windows
-            .iter()
-            .fold(zero(), |sum, (delay, _)| sum.add(delay));
+            for pair in looped.windows(2) {
+                ctx.bounds().poll()?;
+                let mut delay = numbers.sub(&pair[1].stamp, &pair[0].stamp)?;
+                let step = pair[1].step.as_ref();
+                if let Some(tick) = step.and_then(|step| self.tick_of(&step.operation)) {
+                    delay = numbers.sub(&delay, tick)?;
+                }
+                windows.push((delay, step));
+            }
+        }
+        let zero = numbers.zero()?;
+        let mut total = numbers.zero()?;
+        for (delay, _) in &windows {
+            total = numbers.add(&total, delay)?;
+        }
         // Shift each clock the loop never resets past every constant.
         let mut clocks = looped[0].state.clocks.clone();
-        if total > zero() {
-            let ceiling = self.max_constant();
+        if numbers.order(&total, &zero)? == Ordering::Greater {
+            let ceiling = self.max_constant(ctx)?;
             let reset = |place: usize| {
                 steps
                     .iter()
                     .any(|step| step.resets.iter().any(|(reset, _)| *reset == place))
             };
-            let mut shifted = clocks.0.clone();
-            for (place, value) in shifted.iter_mut().enumerate() {
-                if reset(place) {
-                    continue;
-                }
-                *value = past(value, &ceiling, &total);
-            }
-            clocks = super::ClockValuation(shifted);
+            let start = looped[0].state.clocks.values();
+            clocks = super::ClockValuation::from_fn(
+                start.len(),
+                ctx.bounds(),
+                ctx.builder(),
+                |place| match start.get(place) {
+                    Some(value) if reset(place) => numbers.copy(value),
+                    Some(value) => past(value, &ceiling, &total, numbers),
+                    None => numbers.zero(),
+                },
+            )?;
         }
-        Some(Repetition {
+        Ok(Some(Repetition {
             start: TimedState {
                 discrete: looped[0].state.discrete.clone(),
                 clocks,
             },
             windows,
             steps,
-        })
+        }))
     }
 }
 
@@ -901,73 +1090,81 @@ impl Repetition<'_> {
 /// at least 1 when `value <= ceiling` and 0 otherwise; `total` is positive.
 /// Computed at once, so a constant of any size costs no more than a small
 /// one.
-fn past(value: &Rational, ceiling: &Rational, total: &Rational) -> Rational {
-    if value > ceiling {
-        return value.clone();
+fn past(
+    value: &Rational,
+    ceiling: &Rational,
+    total: &Rational,
+    numbers: Numbers<'_>,
+) -> Result<Rational, Stop> {
+    if numbers.order(value, ceiling)? == Ordering::Greater {
+        return numbers.copy(value);
     }
-    // `gap >= 0`, and its denominator is positive, so nonzero.
-    let Some(gap) = ceiling.sub(value).div(total) else {
-        return value.clone();
+    // `gap >= 0`; `total` is positive, so the division is defined.
+    let Some(gap) = numbers.div(&numbers.sub(ceiling, value)?, total)? else {
+        return numbers.copy(value);
     };
-    let Ok(denominator) = NonZeroInteger::try_from(gap.denominator()) else {
-        return value.clone();
-    };
-    let (whole, _) = gap.numerator().div_mod_floor(denominator);
-    let count = Rational::from_integer(whole.add(&Integer::one()));
-    value.add(&total.mul(&count))
+    let whole = numbers.rational(&numbers.floor(&gap)?)?;
+    let count = numbers.add(&whole, &numbers.one()?)?;
+    numbers.add(value, &numbers.mul(total, &count)?)
 }
 
-/// Funding hooks for this one original source walk and carry closure. The
-/// admitted implementation borrows the caller; the legacy wrapper is infallible.
+/// The timed stop of a refused constraint walk: a kernel stop travels as
+/// itself, a buffer that cannot be sized or allocated as an allocation stop.
+fn key_stop(error: ModelKeyError) -> TimedStop {
+    match error {
+        ModelKeyError::Stopped(stop) => TimedStop::from(stop),
+        ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => {
+            TimedStop::Expansion(crate::simulation::ExpansionStop::allocation(requested))
+        }
+        _ => TimedStop::Expansion(crate::simulation::ExpansionStop::allocation(usize::MAX)),
+    }
+}
+
+/// Funding hooks for this one original source walk and carry closure,
+/// borrowing the caller's context.
 trait SourceFunding {
     type Error;
     fn work(&mut self, units: usize) -> Result<(), Self::Error>;
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error>;
 }
 
-struct LegacyFunding;
-impl SourceFunding for LegacyFunding {
-    type Error = Infallible;
-    fn work(&mut self, _: usize) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
-        values.push(value);
-        Ok(())
-    }
+/// The caller's context as the funding of a source walk. Visits poll its
+/// cancellation; vector growth reserves builder storage held until the
+/// funding drops.
+struct CallerFunding<'a, 'b> {
+    ctx: &'a EvalContext<'b>,
+    lease: Option<StorageLease>,
 }
-
-struct CallerFunding<'a> {
-    budget: &'a mut dyn ModelKeyBudget,
-    cancel: &'a Cancel,
-}
-impl CallerFunding<'_> {
+impl<'a, 'b> CallerFunding<'a, 'b> {
+    const fn new(ctx: &'a EvalContext<'b>) -> Self {
+        Self { ctx, lease: None }
+    }
+    const fn stopped(stop: Stop) -> ModelKeyError {
+        ModelKeyError::Stopped(stop)
+    }
     fn poll(&self) -> Result<(), ModelKeyError> {
-        self.cancel.poll();
-        match self.cancel.tripped() {
-            Some(cause) => Err(ModelKeyError::Cancelled(cause)),
-            None => Ok(()),
-        }
+        self.ctx.bounds().poll().map_err(Self::stopped)
     }
     fn reserve(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
         self.poll()?;
-        let result = self.budget.reserve(bytes);
-        self.poll()?;
-        result.map_err(|_| ModelKeyError::Denied)
+        let bytes = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
+        let lease = self.ctx.builder().reserve(bytes).map_err(Self::stopped)?;
+        match &mut self.lease {
+            Some(held) => held.merge(lease).map_err(|_| ModelKeyError::SizeOverflow),
+            held @ None => {
+                *held = Some(lease);
+                Ok(())
+            }
+        }
     }
 }
-impl SourceFunding for CallerFunding<'_> {
+impl SourceFunding for CallerFunding<'_, '_> {
     type Error = ModelKeyError;
-    fn work(&mut self, units: usize) -> Result<(), Self::Error> {
-        self.poll()?;
-        let result = self
-            .budget
-            .work(u64::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?);
-        self.poll()?;
-        result.map_err(|_| ModelKeyError::Denied)
+    fn work(&mut self, _: usize) -> Result<(), Self::Error> {
+        self.poll()
     }
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
-        self.work(1)?;
+        self.poll()?;
         let needed = values
             .len()
             .checked_add(1)
@@ -989,13 +1186,6 @@ impl SourceFunding for CallerFunding<'_> {
         }
         values.push(value);
         Ok(())
-    }
-}
-
-fn infallible<T>(result: Result<T, Infallible>) -> T {
-    match result {
-        Ok(value) => value,
-        Err(never) => match never {},
     }
 }
 
@@ -1082,14 +1272,14 @@ fn carry_moves<
 }
 
 /// Entries only rise to another entry, so this original least fixed point ends.
-/// Admitted callers instantiate T as u64; generic legacy clones retain their
-/// existing allocation policy without estimating arbitrary Clone storage.
+/// A raised entry is a clone of the larger one: a `u64` or a shared held value.
 #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
-fn raise_caps<T: Clone + Ord, A: SourceFunding>(
+fn raise_caps<T: Clone>(
     largest: &mut [T],
     moves: &[(usize, usize)],
-    funding: &mut A,
-) -> Result<(), A::Error> {
+    mut above: impl FnMut(&T, &T) -> Result<bool, Stop>,
+    funding: &mut CallerFunding<'_, '_>,
+) -> Result<(), ModelKeyError> {
     let mut raised = true;
     while raised {
         funding.work(1)?;
@@ -1099,7 +1289,7 @@ fn raise_caps<T: Clone + Ord, A: SourceFunding>(
             let (Some(after), Some(before)) = (largest.get(into), largest.get(from)) else {
                 continue;
             };
-            if after > before {
+            if above(after, before).map_err(ModelKeyError::Stopped)? {
                 funding.work(1)?;
                 let after = after.clone();
                 if let Some(entry) = largest.get_mut(from) {
@@ -1110,13 +1300,6 @@ fn raise_caps<T: Clone + Ord, A: SourceFunding>(
         }
     }
     Ok(())
-}
-
-/// The receiver's collection fields `written` carries elements from, in
-/// pre-order. Both callers use the same explicit heap stack at any depth.
-#[cfg(test)]
-fn fields_read<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {
-    infallible(fields_read_in(written, read, &mut LegacyFunding));
 }
 
 /// The receiver's collection fields `written` carries elements from. An
@@ -1217,10 +1400,13 @@ fn same_place<A: SourceFunding>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::StorageSettings;
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, CancelCause, Integer, PhysicalStop, ValueLimits};
     use ix_trace_rs::trace;
 
-    fn bound(place: usize, op: ClockOp, value: u64) -> PlaceConstraint {
-        PlaceConstraint::new(place, op, Rational::from_integer(Integer::from(value)))
+    fn bound(place: usize, op: ClockOp, value: i64, ctx: &EvalContext<'_>) -> PlaceConstraint {
+        PlaceConstraint::new(place, op, exact(value, ctx))
     }
 
     /// FR-204 "Time-locks": the tightest upper bound decides whether time
@@ -1228,140 +1414,92 @@ mod tests {
     #[trace("FR-204-AC-44")]
     #[test]
     fn the_tightest_upper_bound_decides_whether_it_is_attained() {
-        let strict = bound(0, ClockOp::Less, 3);
-        let closed = bound(0, ClockOp::LessOrEqual, 3);
-        let loose = bound(0, ClockOp::LessOrEqual, 5);
-        let other = bound(1, ClockOp::LessOrEqual, 1);
-        assert!(!TimedSystem::upper_bound_attained(
-            std::slice::from_ref(&strict),
-            0
-        ));
-        assert!(!TimedSystem::upper_bound_attained(
-            &[strict.clone(), loose.clone()],
-            0
-        ));
-        assert!(!TimedSystem::upper_bound_attained(
-            &[loose.clone(), strict.clone()],
-            0
-        ));
-        assert!(TimedSystem::upper_bound_attained(
-            std::slice::from_ref(&closed),
-            0
-        ));
-        assert!(TimedSystem::upper_bound_attained(
-            std::slice::from_ref(&loose),
-            0
-        ));
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
+        let ctx = &ctx;
+        let b = |place, op, value| bound(place, op, value, ctx);
+        let attained = |constraints: &[PlaceConstraint], place| {
+            TimedSystem::upper_bound_attained(constraints, place, ctx).expect("ample bounds")
+        };
+        let all_attained = |constraints: &[PlaceConstraint]| {
+            TimedSystem::upper_bounds_attained(constraints, ctx).expect("ample bounds")
+        };
+        let strict = || b(0, ClockOp::Less, 3);
+        let closed = || b(0, ClockOp::LessOrEqual, 3);
+        let loose = || b(0, ClockOp::LessOrEqual, 5);
+        assert!(!attained(&[strict()], 0));
+        assert!(!attained(&[strict(), loose()], 0));
+        assert!(!attained(&[loose(), strict()], 0));
+        assert!(attained(&[closed()], 0));
+        assert!(attained(&[loose()], 0));
         // The same instant bounded both ways stops time at the strict one.
-        assert!(!TimedSystem::upper_bound_attained(&[closed, strict], 0));
-        assert!(TimedSystem::upper_bound_attained(
-            &[bound(0, ClockOp::Equal, 3), loose],
-            0
-        ));
+        assert!(!attained(&[closed(), strict()], 0));
+        assert!(attained(&[b(0, ClockOp::Equal, 3), loose()], 0));
         // Every clock must be closed above: one strict clock is only approached.
-        let strict_other = bound(1, ClockOp::Less, 1);
-        let closed_five = bound(0, ClockOp::LessOrEqual, 5);
-        assert!(!TimedSystem::upper_bounds_attained(&[
-            closed_five.clone(),
-            strict_other.clone()
+        let closed_five = || b(0, ClockOp::LessOrEqual, 5);
+        assert!(!all_attained(&[closed_five(), b(1, ClockOp::Less, 1)]));
+        assert!(all_attained(&[
+            closed_five(),
+            b(1, ClockOp::LessOrEqual, 1)
         ]));
-        assert!(TimedSystem::upper_bounds_attained(&[
-            closed_five.clone(),
-            bound(1, ClockOp::LessOrEqual, 1)
+        assert!(!all_attained(&[
+            b(0, ClockOp::Less, 3),
+            b(0, ClockOp::LessOrEqual, 5)
         ]));
-        assert!(!TimedSystem::upper_bounds_attained(&[
-            bound(0, ClockOp::Less, 3),
-            bound(0, ClockOp::LessOrEqual, 5)
-        ]));
-        assert!(TimedSystem::upper_bounds_attained(&[
-            closed_five,
-            bound(1, ClockOp::GreaterOrEqual, 1)
+        assert!(all_attained(&[
+            closed_five(),
+            b(1, ClockOp::GreaterOrEqual, 1)
         ]));
         // Another place's bound, or no upper bound, attains nothing.
-        assert!(!TimedSystem::upper_bound_attained(&[other], 0));
-        assert!(!TimedSystem::upper_bound_attained(&[], 0));
-        assert!(!TimedSystem::upper_bound_attained(
-            &[bound(0, ClockOp::GreaterOrEqual, 1)],
-            0
-        ));
+        assert!(!attained(&[b(1, ClockOp::LessOrEqual, 1)], 0));
+        assert!(!attained(&[], 0));
+        assert!(!attained(&[b(0, ClockOp::GreaterOrEqual, 1)], 0));
     }
 
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    enum Denial {
-        Work,
-        Storage,
+    const SETTINGS: StorageSettings = StorageSettings {
+        builder: "storage.builder_bytes",
+        pending: "storage.pending_bytes",
+    };
+
+    fn bounds(cancel: Cancel) -> Bounds {
+        Bounds::new(
+            ValueLimits {
+                integer_bits: 64,
+                decimal_digits: 64,
+                scale_expansion: 64,
+                text_input_bytes: 64,
+                text_scalars: 64,
+                normalized_scalars: 64,
+                unit_edges: 8,
+                value_occurrences: 64,
+            },
+            cancel,
+        )
     }
 
-    struct Admission {
-        work: u64,
-        storage: usize,
-        work_limit: u64,
-        storage_limit: usize,
-        denial: Option<Denial>,
-        cancel_after_storage: Option<Cancel>,
-        integers: usize,
+    /// Whether `after` exceeds `before`, for raising `u64` caps.
+    #[allow(clippy::unnecessary_wraps)]
+    fn above(after: &u64, before: &u64) -> Result<bool, Stop> {
+        Ok(after > before)
     }
-    impl Default for Admission {
-        fn default() -> Self {
-            Self {
-                work: 0,
-                storage: 0,
-                work_limit: u64::MAX,
-                storage_limit: usize::MAX,
-                denial: None,
-                cancel_after_storage: None,
-                integers: 0,
-            }
-        }
-    }
-    impl filament_exact::Reservation for Admission {
-        fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-            let next = self
-                .storage
-                .checked_add(bytes)
-                .ok_or(filament_exact::ReservationDenied)?;
-            if next > self.storage_limit {
-                self.denial = Some(Denial::Storage);
-                return Err(filament_exact::ReservationDenied);
-            }
-            self.storage = next;
-            Ok(())
-        }
-    }
-    impl filament_exact::IntegerDecimalBudget for Admission {
-        fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-            if self.storage > 0 {
-                if let Some(cancel) = self.cancel_after_storage.as_ref() {
-                    cancel.cancel(filament_exact::CancelCause::Requested);
-                }
-            }
-            let next = self
-                .work
-                .checked_add(units)
-                .ok_or(filament_exact::ReservationDenied)?;
-            if next > self.work_limit {
-                self.denial = Some(Denial::Work);
-                return Err(filament_exact::ReservationDenied);
-            }
-            self.work = next;
-            Ok(())
-        }
-    }
-    impl ModelKeyBudget for Admission {
-        fn integer(&mut self, _: &Integer) -> Result<(), filament_exact::ReservationDenied> {
-            self.integers += 1;
-            Ok(())
+
+    fn storage(builder_bytes: u64) -> StorageLimits {
+        StorageLimits {
+            pending_bytes: 1024,
+            builder_bytes,
         }
     }
 
     fn constraint(clock: usize, bound: i64) -> CheckedClockConstraint {
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
         filament_checked::construct::checked_clock_constraint(
             filament_checked::model::timed::ClockId::from_index(clock),
             Vec::new(),
             Vec::new(),
             None,
             filament_checked::model::task::ClockOp::GreaterOrEqual,
-            exact(bound),
+            exact(bound, &ctx),
             None,
         )
     }
@@ -1381,7 +1519,7 @@ mod tests {
 
     #[trace("FR-236-AC-3", "FSpec-FR-725-AC-16")]
     #[test]
-    fn admitted_compared_constraints_preserve_original_order_and_cumulative_funding() {
+    fn admitted_compared_constraints_preserve_original_order_and_hold_storage_until_dropped() {
         let guards = [
             vec![
                 part(vec![constraint(2, 3), constraint(0, 1)]),
@@ -1390,20 +1528,13 @@ mod tests {
             vec![part(vec![constraint(3, 4)])],
         ];
         let invariant = [constraint(4, 5)];
-        let legacy = infallible(collect_constraints(
-            guards.iter().map(Vec::as_slice),
-            std::iter::once(invariant.as_slice()),
-            &mut LegacyFunding,
-        ));
-        let cancel = Cancel::new();
-        let mut budget = Admission::default();
+        let bounds = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&bounds, storage(1024), SETTINGS);
+        let mut funding = CallerFunding::new(&ctx);
         let actual = collect_constraints(
             guards.iter().map(Vec::as_slice),
             std::iter::once(invariant.as_slice()),
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
+            &mut funding,
         )
         .unwrap();
         assert_eq!(
@@ -1413,46 +1544,30 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![2, 0, 1, 3, 4]
         );
-        assert_eq!(actual, legacy);
         assert!(
             std::ptr::eq(actual[0], &guards[0][0].clocks()[0]),
             "constraints borrow the original source atom"
         );
-        let first_storage = budget.storage;
-        let first_work = budget.work;
-        assert!(first_storage > 0 && first_work > 0);
-        collect_constraints(
-            guards.iter().map(Vec::as_slice),
-            std::iter::once(invariant.as_slice()),
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
-        )
-        .unwrap();
-        assert_eq!(budget.storage, first_storage * 2);
-        assert_eq!(budget.work, first_work * 2);
+        assert!(ctx.builder().live() > 0, "growth is reserved while funded");
+        drop(funding);
         assert_eq!(
-            budget.integers, 0,
-            "enumeration borrows bounds without rendering or cloning their scalar values"
+            ctx.builder().live(),
+            0,
+            "the reservation ends with the funding"
         );
-        let mut denied = Admission {
-            storage_limit: 0,
-            ..Admission::default()
-        };
-        assert_eq!(
+
+        let none = EvalContext::route_root(&bounds, storage(0), SETTINGS);
+        assert!(matches!(
             collect_constraints(
                 guards.iter().map(Vec::as_slice),
                 std::iter::once(invariant.as_slice()),
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
+                &mut CallerFunding::new(&none)
             ),
-            Err(ModelKeyError::Denied)
-        );
-        assert_eq!(denied.denial, Some(Denial::Storage));
-        assert_eq!(denied.storage, 0);
+            Err(ModelKeyError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
+        assert_eq!(none.builder().live(), 0);
     }
 
     fn shape(ordered: bool) -> filament_checked::model::timed::ClockCollectionShape {
@@ -1507,63 +1622,28 @@ mod tests {
                 .enumerate()
                 .map(|(index, path)| (index, path.as_slice()))
         };
-        let legacy = infallible(carry_moves(
-            clock_rows,
-            std::iter::once(writes.iter().map(|(field, written)| (*field, written))),
-            &mut LegacyFunding,
-        ));
-        let cancel = Cancel::new();
-        let mut budget = Admission::default();
+        let bounds = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&bounds, storage(1024), SETTINGS);
+        let mut funding = CallerFunding::new(&ctx);
         let moves = carry_moves(
             clock_rows,
             std::iter::once(writes.iter().map(|(field, written)| (*field, written))),
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
+            &mut funding,
         )
         .unwrap();
         assert_eq!(moves, vec![(1, 0), (2, 0), (2, 1), (2, 0)]);
-        assert_eq!(moves,legacy,"duplicate reads and differing collection shapes retain the original conservative edges");
         let mut caps = [0_u64, 1, 9, 2];
-        let mut legacy_caps = caps;
-        infallible(raise_caps(&mut legacy_caps, &legacy, &mut LegacyFunding));
-        raise_caps(
-            &mut caps,
-            &moves,
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
-        )
-        .unwrap();
+        raise_caps(&mut caps, &moves, above, &mut funding).unwrap();
         assert_eq!(caps, [9, 9, 9, 2]);
-        assert_eq!(caps, legacy_caps);
-        let before = budget.storage;
-        raise_caps(
-            &mut caps,
-            &moves,
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
-        )
-        .unwrap();
+        let before = ctx.builder().live();
+        raise_caps(&mut caps, &moves, above, &mut funding).unwrap();
         assert_eq!(
-            budget.storage, before,
+            ctx.builder().live(),
+            before,
             "u64 closure copies require no guessed generic Clone allocation"
         );
-        assert_eq!(budget.integers, 0);
         let mut read = Vec::new();
-        fields_read_in(
-            &writes[1].1,
-            &mut read,
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
-        )
-        .unwrap();
+        fields_read_in(&writes[1].1, &mut read, &mut funding).unwrap();
         assert_eq!(
             read,
             vec!["a", "b", "a"],
@@ -1573,8 +1653,7 @@ mod tests {
 
     #[trace("FR-196-AC-20", "FR-236-AC-3", "FSpec-FR-725-AC-16")]
     #[test]
-    fn native_source_walk_and_cap_closure_stop_before_unpaid_work_with_original_cancellation() {
-        let cancel = Cancel::new();
+    fn native_source_walk_and_cap_closure_stop_with_the_observed_cancellation_or_storage_stop() {
         let paths = [clock_path("a", true), clock_path("b", true)];
         let write = carried("a");
         let clocks = || {
@@ -1583,187 +1662,160 @@ mod tests {
                 .enumerate()
                 .map(|(index, path)| (index, path.as_slice()))
         };
-        let mut denied = Admission {
-            work_limit: 0,
-            ..Admission::default()
-        };
-        assert_eq!(
+        let live = bounds(Cancel::new());
+
+        let none = EvalContext::route_root(&live, storage(0), SETTINGS);
+        assert!(matches!(
             carry_moves(
                 clocks,
                 std::iter::once(std::iter::once(("b", &write))),
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
+                &mut CallerFunding::new(&none)
             ),
-            Err(ModelKeyError::Denied)
-        );
-        assert_eq!(denied.denial, Some(Denial::Work));
-        assert_eq!(denied.storage, 0);
+            Err(ModelKeyError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
+        assert_eq!(none.builder().live(), 0);
+
         let mut caps = [0_u64, 7];
-        let mut denied = Admission {
-            work_limit: 2,
-            ..Admission::default()
-        };
+        let cancelled = Cancel::new();
+        cancelled.cancel(CancelCause::Deadline);
+        let stopped = bounds(cancelled);
+        let ctx = EvalContext::route_root(&stopped, storage(1024), SETTINGS);
         assert_eq!(
-            raise_caps(
-                &mut caps,
-                &[(1, 0)],
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
-            ),
-            Err(ModelKeyError::Denied)
+            raise_caps(&mut caps, &[(1, 0)], above, &mut CallerFunding::new(&ctx)),
+            Err(ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            })),
+            "the observed cause is kept, never a bound"
         );
         assert_eq!(
             caps,
             [0, 7],
-            "the copy is refused before mutating an unpaid source cap"
+            "the cap is not raised once cancellation is observed"
         );
-        let cancelled = Cancel::new();
-        cancelled.cancel(filament_exact::CancelCause::Deadline);
-        assert_eq!(
-            raise_caps(
-                &mut caps,
-                &[(1, 0)],
-                &mut CallerFunding {
-                    budget: &mut Admission::default(),
-                    cancel: &cancelled
-                }
-            ),
-            Err(ModelKeyError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
-        );
-        let cancelled = Cancel::new();
-        let mut budget = Admission {
-            cancel_after_storage: Some(cancelled.clone()),
-            ..Admission::default()
-        };
+
+        let requested = Cancel::new();
+        requested.cancel(CancelCause::Requested);
+        let requested = bounds(requested);
+        let ctx = EvalContext::route_root(&requested, storage(1024), SETTINGS);
         assert_eq!(
             carry_moves(
                 clocks,
                 std::iter::once(std::iter::once(("b", &write))),
-                &mut CallerFunding {
-                    budget: &mut budget,
-                    cancel: &cancelled
-                }
+                &mut CallerFunding::new(&ctx)
             ),
-            Err(ModelKeyError::Cancelled(
-                filament_exact::CancelCause::Requested
-            ))
+            Err(ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
         );
         let guards = [vec![part(vec![constraint(0, 1)])]];
-        let mut denied = Admission {
-            work_limit: 0,
-            ..Admission::default()
-        };
         assert_eq!(
             collect_constraints(
                 guards.iter().map(Vec::as_slice),
                 std::iter::empty(),
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
+                &mut CallerFunding::new(&ctx)
             ),
-            Err(ModelKeyError::Denied)
+            Err(ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
         );
-        assert_eq!(denied.storage, 0);
     }
 
     #[trace("FR-196-AC-20", "FSpec-FR-725-AC-16")]
     #[test]
-    fn native_carry_path_names_are_funded_before_utf8_comparison() {
-        let cancel = Cancel::new();
-        let mut denied = Admission {
-            work_limit: 4,
-            ..Admission::default()
-        };
+    fn native_carry_path_names_are_compared_by_original_field_and_union_names() {
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1024), SETTINGS);
+        let mut funding = CallerFunding::new(&ctx);
         let path = [ClockPlaceStep::Field("λ".into())];
-        assert_eq!(
-            same_place(
-                &path,
-                &path,
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
-            ),
-            Err(ModelKeyError::Denied)
-        );
-        assert_eq!(
-            denied.work, 2,
-            "length and pair visits precede the denied three-byte comparison bound"
-        );
-        assert_eq!(denied.denial, Some(Denial::Work));
-        assert_eq!(denied.storage, 0);
-        let mut admitted = Admission::default();
+        assert!(same_place(&path, &path, &mut funding).unwrap());
         assert!(same_place(
             &[ClockPlaceStep::Slot(shape(true))],
             &[ClockPlaceStep::Slot(shape(false))],
-            &mut CallerFunding {
-                budget: &mut admitted,
-                cancel: &cancel
-            }
+            &mut funding
         )
         .unwrap());
         assert!(!same_place(
             &[ClockPlaceStep::Field("x".into())],
             &[ClockPlaceStep::Union("x".into())],
-            &mut CallerFunding {
-                budget: &mut admitted,
-                cancel: &cancel
-            }
+            &mut funding
         )
         .unwrap());
     }
 
-    fn exact(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+    fn exact(value: i64, ctx: &EvalContext<'_>) -> Rational {
+        crate::temporal::Numbers::of(ctx)
+            .rational(&Integer::from(value))
+            .expect("a small exact value fits the test bounds")
     }
 
     #[test]
     fn half_open_intervals_cover_only_with_their_shared_end() {
-        let closed = DelayInterval::of(&exact(0), ClockOp::LessOrEqual, &exact(1));
-        let open_above = DelayInterval::of(&exact(0), ClockOp::Greater, &exact(1));
-        let closed_above = DelayInterval::of(&exact(0), ClockOp::GreaterOrEqual, &exact(1));
-        let open = DelayInterval::of(&exact(0), ClockOp::Less, &exact(1));
-        assert!(covers(&[closed.clone(), open_above], &exact(5)));
-        assert!(covers(&[open.clone(), closed_above], &exact(5)));
-        assert!(!covers(
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
+        let ctx = &ctx;
+        let x = |value| exact(value, ctx);
+        let interval =
+            |op, bound| DelayInterval::of(&x(0), op, &x(bound), ctx).expect("ample bounds");
+        let covered = |intervals: &[DelayInterval], delay| {
+            covers(intervals, &x(delay), ctx).expect("ample bounds")
+        };
+        assert!(covered(
             &[
-                open,
-                DelayInterval::of(&exact(0), ClockOp::Greater, &exact(1))
+                interval(ClockOp::LessOrEqual, 1),
+                interval(ClockOp::Greater, 1)
             ],
-            &exact(5)
+            5
         ));
-        assert!(covers(std::slice::from_ref(&closed), &exact(1)));
-        assert!(!covers(&[closed], &exact(2)));
-        assert!(!covers(
-            &[DelayInterval::of(&exact(0), ClockOp::Greater, &exact(0))],
-            &exact(1)
+        assert!(covered(
+            &[
+                interval(ClockOp::Less, 1),
+                interval(ClockOp::GreaterOrEqual, 1)
+            ],
+            5
         ));
+        assert!(!covered(
+            &[interval(ClockOp::Less, 1), interval(ClockOp::Greater, 1)],
+            5
+        ));
+        assert!(covered(&[interval(ClockOp::LessOrEqual, 1)], 1));
+        assert!(!covered(&[interval(ClockOp::LessOrEqual, 1)], 2));
+        assert!(!covered(&[interval(ClockOp::Greater, 0)], 1));
     }
 
     #[test]
     fn an_equality_holds_at_one_delay() {
-        let point = DelayInterval::of(&exact(1), ClockOp::Equal, &exact(3));
-        assert!(point.contains(&exact(2)));
-        assert!(!point.contains(&exact(1)));
-        assert!(!point.is_empty());
-        assert!(DelayInterval::of(&exact(4), ClockOp::Equal, &exact(3))
-            .meet(&DelayInterval::all())
-            .is_empty());
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
+        let ctx = &ctx;
+        let x = |value| exact(value, ctx);
+        let point = DelayInterval::of(&x(1), ClockOp::Equal, &x(3), ctx).unwrap();
+        assert!(point.contains(&x(2), ctx).unwrap());
+        assert!(!point.contains(&x(1), ctx).unwrap());
+        assert!(!point.is_empty(ctx).unwrap());
+        assert!(DelayInterval::of(&x(4), ClockOp::Equal, &x(3), ctx)
+            .unwrap()
+            .meet(&DelayInterval::all(ctx).unwrap(), ctx)
+            .unwrap()
+            .is_empty(ctx)
+            .unwrap());
     }
 }
 
 #[cfg(test)]
 mod fields_read_tests {
-    use super::{fields_read, CheckedClockWritten};
+    use super::{fields_read_in, CallerFunding, CheckedClockWritten};
     use filament_exact::CollectionKind;
     use ix_trace_rs::trace;
+
+    /// The receiver's collection fields `written` carries elements from,
+    /// read under the test route's context.
+    fn fields_read<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {
+        crate::simulation::test_route::with_ctx(|ctx| {
+            fields_read_in(written, read, &mut CallerFunding::new(ctx)).expect("funded read");
+        });
+    }
 
     /// The recursive body [`fields_read`] replaced.
     fn recursive<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {

@@ -11,6 +11,7 @@ use crate::certificate::plan::timed_regions::PlanZones;
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause};
 use filament_exact::{Integer, Value};
 use fsl_eval::automaton::{Atom, PolicyStateError};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     plan_zone::JointClockZone, ClauseLetters, ModelSimState, PreparedClauseLetters,
@@ -37,6 +38,7 @@ pub(in crate::certificate) fn bad_schedules(
     states: &[&ModelSimState],
     schedules: &Zone<Integer>,
     prefix: bool,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<Zone<Integer>>, RuleStop> {
     if states.is_empty() || states.len() > schedules.dim() || (!prefix && states.len() != schedules.dim()) {
         return Err(PolicyStateError::Invalid.into());
@@ -60,27 +62,32 @@ pub(in crate::certificate) fn bad_schedules(
         }
         owner.visit()?;
         let reader = prepared.reader();
-        native(&reader, reader.begin_position(state))?;
+        native(&reader, reader.begin_position(state, exec))?;
         if matches!(
             prepared.clause().activation(),
             Activation::Each { guarded: true }
         ) && !boolean(
             index,
-            native(&reader, reader.activation(instance, state, owner.exec))?,
+            native(&reader, reader.activation(instance, state, exec))?,
         )? {
             continue;
         }
         let values = if prepared.clause().captures().is_empty() {
             Vec::new()
         } else {
-            let (reading, values) =
-                native(&reader, reader.capture_values(instance, state, owner.exec))?;
+            let (reading, values) = native(&reader, reader.capture_values(instance, state, exec))?;
             if let CaptureReading::Undefined { cause, .. } = reading {
                 return Err(RuleStop::TemporalOutcome(undefined(index as i128, cause)?));
             }
             values
         };
-        let letters = word(owner, &program, &reader, instance, states, index, &values)?;
+        let lane = Lane {
+            instance,
+            states,
+            activation: index,
+            captures: &values,
+        };
+        let letters = word(owner, &program, &reader, &lane, exec)?;
         let initial = program.initial(owner)?;
         let bad =
             product::violating_word(owner, &mut program, initial, &letters, schedules, bound.as_ref())?;
@@ -90,17 +97,30 @@ pub(in crate::certificate) fn bad_schedules(
     Ok(result)
 }
 
+/// The instance, positions, activation and captures one lane reads its word
+/// over.
+struct Lane<'l> {
+    instance: &'l ModelInstance,
+    states: &'l [&'l ModelSimState],
+    activation: usize,
+    captures: &'l [Value],
+}
+
 /// One lane tests one original activation. If it starts at the cut, its gate
 /// stays present on idle positions with the same last state and captures.
 fn word(
     owner: &mut PlanZones<'_, '_, '_>,
     program: &layout::Program,
     reader: &ClauseLetters<'_, '_>,
-    instance: &ModelInstance,
-    states: &[&ModelSimState],
-    activation: usize,
-    captures: &[Value],
+    lane: &Lane<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<Letter>, RuleStop> {
+    let Lane {
+        instance,
+        states,
+        activation,
+        captures,
+    } = *lane;
     let mut letters = Vec::new();
     owner.reserve(&mut letters, states.len())?;
     let gate = program
@@ -108,13 +128,13 @@ fn word(
         .then(|| Atom::new(program.atoms.len()))
         .transpose()?;
     for (index, &state) in states.iter().enumerate() {
-        native(reader, reader.begin_position(state))?;
+        native(reader, reader.begin_position(state, exec))?;
         let mut letter = Letter::default();
         for (bit, &atom) in program.atoms.iter().enumerate() {
-            owner.exec.poll().map_err(RuleStop::from)?;
+            owner.visit()?;
             let truth = native(
                 reader,
-                reader.atom_under(atom, instance, state, captures, owner.exec),
+                reader.atom_under(atom, instance, state, captures, exec),
             )?;
             if boolean(index, truth)? {
                 letter = letter.with(Atom::new(bit)?);

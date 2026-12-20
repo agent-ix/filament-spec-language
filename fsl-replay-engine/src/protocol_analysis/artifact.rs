@@ -27,32 +27,40 @@ use fsl_replay_base::shared_wire::node_id_text::node_text;
 
 /// Copy caller-selected recording root components through the original native
 /// resource owner. This supplies representation ownership, never native facts.
+/// The returned lease holds the copied text's bytes; the caller keeps it for
+/// as long as the copy lives.
 ///
 /// # Errors
 ///
-/// Returns the original resource refusal or a failure to allocate the copy.
+/// Returns the original resource refusal, the route's stop, or a failure to
+/// allocate the copy.
 #[implements("FR-896-AC-12", "FR-895-AC-58")]
 pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     draft: &AssessedRootDraft,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
+    bounds: &filament_exact::Bounds,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<
-    AssessedRootDraft,
+    (AssessedRootDraft, Option<filament_exact::StorageLease>),
     fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
 > {
-    use filament_contract_model::NativeJoinChargeKind as K;
     use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
-    let charge = |kind, amount| {
-        crate::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
+    crate::protocol_analysis::admit_native_protocol_work(system, original, bounds, locus)?;
+    let text_bytes = draft.observation.as_ref().map_or(0, |observation| {
+        observation
+            .authority
+            .len()
+            .saturating_add(observation.identity.len())
+    });
+    let lease = if text_bytes == 0 {
+        None
+    } else {
+        Some(crate::protocol_analysis::reserve_native_protocol_storage(
+            system, original, bounds, text_bytes, locus,
+        )?)
     };
-    charge(K::Work, 1)?;
     let text = |value: &str| {
-        charge(K::Work, value.len() as u128)?;
-        charge(K::Storage, value.len() as u128)?;
         let mut copy = String::new();
         copy.try_reserve_exact(value.len()).map_err(|_| {
             P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
@@ -74,122 +82,114 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
             })
         })
         .transpose()?;
-    let object = draft
-        .object
-        .as_ref()
-        .map(|object| {
-            object
-                .try_clone_with_funding(&mut |request| {
-                    match request {
-                        filament_exact::ValueFundingRequest::Work { units } => {
-                            charge(K::Work, u128::from(units))
-                        }
-                        filament_exact::ValueFundingRequest::Reserve { bytes } => {
-                            charge(K::Storage, bytes as u128)
-                        }
-                        filament_exact::ValueFundingRequest::InitializePayload {
-                            retention,
-                            initialized_bytes,
-                        } => match retention {
-                            filament_exact::ValueRetention::Temporary => {
-                                charge(K::Work, initialized_bytes as u128)
-                            }
-                            filament_exact::ValueRetention::Kept => {
-                                charge(K::Storage, initialized_bytes as u128)
-                            }
-                        },
-                        // ObjectReference copies identifiers and structural-key handles;
-                        // its original Exact owner never copies a numeric value buffer.
-                        filament_exact::ValueFundingRequest::InitializeInteger { .. } => Err(
-                            P::Fault("object root identity copy requested numeric value storage"),
-                        ),
-                    }
-                })
-                .map_err(|error| match error {
-                    filament_exact::ValueFundingError::Policy(error) => error,
-                    filament_exact::ValueFundingError::Allocation { requested } => {
-                        P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                        ))
-                    }
-                    filament_exact::ValueFundingError::Capacity { .. } => {
-                        P::Key(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)
-                    }
-                })
-        })
-        .transpose()?;
-    Ok(AssessedRootDraft {
-        observation,
-        object,
-    })
+    // The kernel's reference copy shares its identity handles; it allocates
+    // nothing new.
+    crate::protocol_analysis::admit_native_protocol_work(system, original, bounds, locus)?;
+    let object = draft.object.clone();
+    Ok((
+        AssessedRootDraft {
+            observation,
+            object,
+        },
+        lease,
+    ))
 }
 
-/// Read FR-351's object-root wire shape from a native-analyze request.
+/// Read FR-351's object-root wire shape from a native-analyze request, under
+/// the caller's route bounds and storage.
 ///
 /// # Errors
 ///
-/// Returns the malformed member when the observation or structural object
-/// identity is malformed.
+/// The route's stop. The inner error is the malformed member when the
+/// observation or structural object identity is malformed.
 #[implements("FR-896-AC-12")]
 pub fn read_assessed_root(
     value: &serde_json::Value,
-) -> Result<AssessedRootDraft, AssessedRootMember> {
-    let root = value.as_object().ok_or(AssessedRootMember::Root)?;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Result<AssessedRootDraft, AssessedRootMember>, filament_exact::Stop> {
+    let wire = fsl_foundation::identity_text::WireLimits::new(bounds, storage);
+    let Some(root) = value.as_object() else {
+        return Ok(Err(AssessedRootMember::Root));
+    };
     if root.len() != 2 {
-        return Err(AssessedRootMember::Root);
+        return Ok(Err(AssessedRootMember::Root));
     }
-    let observation = root
+    let Some(observation) = root
         .get("observation")
         .and_then(serde_json::Value::as_object)
-        .ok_or(AssessedRootMember::Observation)?;
+    else {
+        return Ok(Err(AssessedRootMember::Observation));
+    };
     if observation.len() != 2 {
-        return Err(AssessedRootMember::Observation);
+        return Ok(Err(AssessedRootMember::Observation));
     }
-    let authority = observation
+    let Some(authority) = observation
         .get("authority")
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty())
-        .ok_or(AssessedRootMember::ObservationAuthority)?;
-    let identity = observation
+    else {
+        return Ok(Err(AssessedRootMember::ObservationAuthority));
+    };
+    let Some(identity) = observation
         .get("identity")
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty())
-        .ok_or(AssessedRootMember::ObservationIdentity)?;
-    let subject = root
-        .get("subject")
-        .and_then(serde_json::Value::as_object)
-        .ok_or(AssessedRootMember::Subject)?;
+    else {
+        return Ok(Err(AssessedRootMember::ObservationIdentity));
+    };
+    let Some(subject) = root.get("subject").and_then(serde_json::Value::as_object) else {
+        return Ok(Err(AssessedRootMember::Subject));
+    };
     if subject.len() != 4
         || subject.get("tag").and_then(serde_json::Value::as_str) != Some("object")
     {
-        return Err(AssessedRootMember::Subject);
+        return Ok(Err(AssessedRootMember::Subject));
     }
-    let universe = subject
-        .get("universe")
-        .and_then(serde_json::Value::as_str)
-        .and_then(fsl_replay_base::id_text::universe_from_text)
-        .ok_or(AssessedRootMember::SubjectUniverse)?;
-    let object_type = subject
-        .get("type")
-        .and_then(serde_json::Value::as_str)
-        .and_then(fsl_replay_base::id_text::effective_from_text)
-        .ok_or(AssessedRootMember::SubjectType)?;
-    let object_identity = subject
+    let universe = match subject.get("universe").and_then(serde_json::Value::as_str) {
+        Some(text) => fsl_replay_base::id_text::universe_from_text(text, &wire)?,
+        None => None,
+    };
+    let Some(universe) = universe else {
+        return Ok(Err(AssessedRootMember::SubjectUniverse));
+    };
+    let object_type = match subject.get("type").and_then(serde_json::Value::as_str) {
+        Some(text) => fsl_replay_base::id_text::effective_from_text(text, &wire)?,
+        None => None,
+    };
+    let Some(object_type) = object_type else {
+        return Ok(Err(AssessedRootMember::SubjectType));
+    };
+    let Some(object_identity) = subject
         .get("object_identity")
         .and_then(serde_json::Value::as_str)
-        .and_then(|value| filament_exact::ObjectId::new(value.to_owned()).ok())
-        .ok_or(AssessedRootMember::SubjectObjectIdentity)?;
-    Ok(AssessedRootDraft {
+    else {
+        return Ok(Err(AssessedRootMember::SubjectObjectIdentity));
+    };
+    let object_identity =
+        match filament_exact::ObjectId::construct(object_identity.to_owned(), bounds, storage) {
+            Ok(identity) => identity,
+            Err(filament_exact::Stop::Semantic(
+                filament_exact::SemanticStop::EmptyObjectIdentity,
+            )) => {
+                return Ok(Err(AssessedRootMember::SubjectObjectIdentity));
+            }
+            Err(stop) => return Err(stop),
+        };
+    let object = filament_exact::ObjectReference::construct(
+        universe,
+        object_type,
+        object_identity,
+        bounds,
+        storage,
+    )?;
+    Ok(Ok(AssessedRootDraft {
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: authority.to_owned(),
             identity: identity.to_owned(),
         }),
-        object: Some(filament_exact::ObjectReference::new(
-            universe,
-            object_type,
-            object_identity,
-        )),
-    })
+        object: Some(object),
+    }))
 }
 
 /// An assessed-subject root with every component present.
@@ -203,77 +203,67 @@ impl AssessedRoot {
     /// Move the already-funded caller root into its recording witness. The
     /// actual checked deciding key is encoded by the original native owner.
     /// The caller must establish whether an absent position is applicable.
+    /// The position's text bytes are reserved through `funds` before they are
+    /// allocated.
     ///
     /// # Errors
     ///
-    /// Returns the original resource refusal, encoding failure or size overflow.
+    /// Returns the original resource refusal, the route's stop, an encoding
+    /// failure or size overflow.
     #[implements("FR-896-AC-12", "FR-895-AC-60", "FR-895-AC-61")]
-    pub fn recording_record_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+    pub(crate) fn recording_record_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
         self,
         deciding: &filament_exact::NodeKey,
         position: Option<usize>,
-        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-        original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
-        locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<
-        SeparatingWitnessRecord,
-        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
-    > {
-        use filament_contract_model::NativeJoinChargeKind as K;
+        native: super::recording::NativeSubject<'_, '_, M>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+        funds: &mut dyn super::recording::RecordingFunds,
+    ) -> Result<SeparatingWitnessRecord, Box<super::recording::RecordingRefusal>> {
         use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
         use std::fmt::Write;
-        let text =
-            fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_node_text(system, original, cancel, deciding, locus)?;
+        let failure = super::recording::RecordingRefusal::native_prefix_failure;
+        let text = fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_node_text(
+            native.system,
+            native.original,
+            ctx,
+            deciding,
+            native.locus,
+        )
+        .map_err(failure)?;
         let trace_position = position
             .map(|position| {
                 let position = u64::try_from(position).map_err(|_| {
-                    P::Key(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)
+                    failure(P::Key(
+                        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                    ))
                 })?;
                 let mut remaining = position;
                 let mut digits = 0;
                 loop {
-                    crate::protocol_analysis::admit_native_protocol_charge(
-                        system,
-                        original,
-                        cancel,
-                        K::Work,
-                        1,
-                        locus,
-                    )?;
+                    funds.poll()?;
                     digits += 1;
                     if remaining < 10 {
                         break;
                     }
                     remaining /= 10;
                 }
-                crate::protocol_analysis::admit_native_protocol_charge(
-                    system,
-                    original,
-                    cancel,
-                    K::Work,
-                    digits as u128,
-                    locus,
-                )?;
-                crate::protocol_analysis::admit_native_protocol_charge(
-                    system,
-                    original,
-                    cancel,
-                    K::Storage,
-                    digits as u128,
-                    locus,
-                )?;
+                funds.reserve(digits as u128)?;
                 let mut text = String::new();
                 text.try_reserve_exact(digits).map_err(|_| {
-                    P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                            requested: digits,
-                        },
+                    failure(P::Key(
+                        fsl_eval::simulation::model::ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                requested: digits,
+                            },
+                        ),
                     ))
                 })?;
-                write!(&mut text, "{position}")
-                    .map_err(|_| P::Fault("a reserved recording position could not be written"))?;
-                Ok::<_, P>(TracePosition::new(text))
+                write!(&mut text, "{position}").map_err(|_| {
+                    failure(P::Fault(
+                        "a reserved recording position could not be written",
+                    ))
+                })?;
+                Ok::<_, Box<super::recording::RecordingRefusal>>(TracePosition::new(text))
             })
             .transpose()?;
         Ok(SeparatingWitnessRecord {

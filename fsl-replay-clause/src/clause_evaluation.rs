@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, Identifier, ValueLimits};
+use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -83,11 +83,8 @@ pub struct ClauseEvaluationRequest {
     pub limits: SpineLimits,
     /// FR-106's observation limits, including `observation.input_bytes`.
     pub observation_limits: ObservationLimits,
-    /// The value limits every value of the evaluation fits.
-    pub accounting: ValueLimits,
-    /// The handle the evaluation polls. The caller arms its deadline before
-    /// the request runs.
-    pub cancel: Cancel,
+    /// The evaluation meter's accounting limits.
+    pub accounting: ScalarLimits,
 }
 
 /// Why no value was computed (the `Refused` result).
@@ -133,10 +130,10 @@ pub enum ClauseRefusal {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ClauseIncomplete {
-    /// A family reported semantic incomplete details rather than a bound stop.
+    /// A family reported semantic incomplete details rather than a meter denial.
     Family(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// A value, storage, search or live-frame bound, the deadline or a cancel
-    /// stopped the evaluation; the record names the setting that raises it.
+    /// An accounting limit was exhausted during evaluation; the value names
+    /// the counter that raises it.
     Accounting(CallIncomplete),
     /// The evaluation's inputs stopped at a resource bound or a cancel
     /// before a value was computed.
@@ -189,7 +186,6 @@ pub fn evaluate_clause(request: ClauseEvaluationRequest) -> ClauseEvaluation {
         limits,
         observation_limits,
         accounting,
-        cancel,
     } = request;
     if bytes.is_empty() {
         return ClauseEvaluation::Refused(ClauseRefusal::EmptySource);
@@ -268,7 +264,6 @@ pub fn evaluate_clause(request: ClauseEvaluationRequest) -> ClauseEvaluation {
         limits,
         observation_limits,
         accounting,
-        cancel,
     };
     match run_clause(run) {
         Ok(report) => settle(report.disposition),
@@ -526,8 +521,7 @@ mod tests {
                 }),
                 limits: SpineLimits::default(),
                 observation_limits: ObservationLimits::default(),
-                accounting: fsl_replay_spine::route::test_limits(),
-                cancel: Cancel::new(),
+                accounting: fsl_replay_spine::spine::default_accounting(1_000_000),
             };
             let modes = BTreeMap::from([("quotient".to_owned(), CheckMode::Kernel)]);
             let report = crate::spine::clause::run_clause_with_function_modes(request, &[], &modes)

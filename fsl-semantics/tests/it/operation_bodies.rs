@@ -141,7 +141,7 @@ fn integer_literal(expression: &fsl_forms::Expression) -> Integer {
     let ExprNode::Integer(value) = expression.root_node() else {
         panic!("an integer literal, not {:?}", expression.root_node());
     };
-    value.clone()
+    crate::kernel::built(value.to_integer(&crate::kernel::bounds(), &crate::kernel::storage()))
 }
 
 fn is_true(expression: &fsl_forms::Expression) -> bool {

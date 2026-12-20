@@ -15,7 +15,7 @@ mod graph_parts;
 pub(super) mod lowering;
 pub(super) mod protocols;
 pub(super) mod records;
-use fsl_foundation::exec::Exec;
+use super::stage_exec::StageExec;
 
 /// What the pass does once a protocol declaration's own checks refuse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,24 +44,24 @@ pub(super) enum StateClauseRefusals {
 pub(super) struct CheckRun<'a> {
     pub(super) mode: CheckMode,
     pub(super) limits: CheckingLimits,
-    /// The route the check runs under: its value bounds, storage owner and
-    /// cancellation handle.
-    pub(super) exec: &'a Exec<'a>,
+    pub(super) cancel: Cancel,
     pub(super) reward_evaluator: &'a dyn RewardEvaluator,
     pub(super) policy: ProtocolRefusals,
 }
 
 impl CheckRun<'_> {
-    /// The route's cancellation handle, which a stage reads to tell a
-    /// cancelled or expired check from a refused one.
-    pub(super) fn cancel(&self) -> &Cancel {
-        self.exec.bounds().cancel()
+    /// The context of the checking stage: its value limits, cancellation and
+    /// discrete work count.
+    pub(super) fn stage_exec(&self) -> StageExec {
+        StageExec::checking(&self.limits, self.cancel.clone())
     }
 }
 
-/// The node and diagnostic accounting the typing stages draw on. The
-/// Functions stage opens it; later stages share the same one.
+/// The work, node and diagnostic accounting the typing stages draw on. The
+/// Functions stage opens it; later stages charge the same one.
 pub(super) struct Budget {
+    /// The checking stage's context.
+    pub(super) contract_exec: StageExec,
     pub(super) contract_limits: crate::family::FamilyContractStageLimits,
     pub(super) contract_diagnostics: crate::family::DiagnosticSink,
     pub(super) contract_scopes: crate::family::ScopeStack,

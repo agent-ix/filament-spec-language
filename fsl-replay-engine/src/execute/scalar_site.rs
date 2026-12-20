@@ -4,7 +4,8 @@
 //! applies and the nodes a function's body reaches; it encodes nothing and
 //! computes no digest.
 
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, Integer, NodeKey, Stop, StorageBudget};
+use fsl_eval::context::EvalContext;
 use fsl_semantics::check::{ApplicationTerm, LeafTerm, LiteralValue, MemberTerm, SemanticNode};
 
 use filament_semantic_value::catalog::InternalFault;
@@ -24,6 +25,7 @@ pub(super) fn check_node_operands(
     node: &SemanticNode,
     application: &NodeKey,
     operation: &ScalarOperation,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let term = node.body().application_term().ok_or_else(|| {
         ReplayRefusal::Fault(InternalFault::new(
@@ -31,7 +33,8 @@ pub(super) fn check_node_operands(
             "a-checked-application-node-has-an-application-body",
         ))
     })?;
-    check_operands(term, application, operation)
+    check_operands(term, application, operation, ctx.bounds(), ctx.builder())
+        .map_err(|stop| super::stop_refusal(ctx, stop))?
         .map_err(|mismatch| ReplayRefusal::ScalarIdentity(Box::new(mismatch)))
 }
 
@@ -52,12 +55,12 @@ fn referenced(leaf: &LeafTerm) -> Option<NodeKey> {
 }
 
 /// The integer an inline integer literal leaf holds.
-fn integer_literal(leaf: &LeafTerm) -> Option<String> {
+fn integer_literal(leaf: &LeafTerm) -> Option<&Integer> {
     match leaf {
         LeafTerm::Literal {
             value: LiteralValue::Integer(value),
             ..
-        } => Some(value.to_string()),
+        } => Some(value),
         _ => None,
     }
 }
@@ -67,20 +70,24 @@ fn integer_literal(leaf: &LeafTerm) -> Option<String> {
 /// arguments; for a `GraphChild` the argument is a reference to that node;
 /// for an `InlineLiteral` the argument is an inline integer literal, whose
 /// value is the operand's value and whose singleton range is the operand's.
+/// The outer error is a stop of the caller's bounds while a mismatched
+/// literal was rendered.
 pub(crate) fn check_operands(
     term: &ApplicationTerm,
     application: &NodeKey,
     operation: &ScalarOperation,
-) -> Result<(), ScalarIdentityMismatch> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<(), ScalarIdentityMismatch>, Stop> {
     let (first, second) = operation.operands();
     let claimed: Vec<&ScalarOperand> = std::iter::once(first).chain(second).collect();
     let arguments = &term.arguments;
     if arguments.len() != claimed.len() {
-        return Err(ScalarIdentityMismatch::OperandCount {
+        return Ok(Err(ScalarIdentityMismatch::OperandCount {
             node: application.clone(),
             claimed: claimed.len(),
             found: arguments.len(),
-        });
+        }));
     }
     for (position, (operand, argument)) in claimed.into_iter().zip(arguments).enumerate() {
         let leaf = leaf_of(argument);
@@ -88,34 +95,38 @@ pub(crate) fn check_operands(
             OperandIdentity::GraphChild(node) => {
                 let found = leaf.and_then(referenced);
                 if found.as_ref() != Some(node) {
-                    return Err(ScalarIdentityMismatch::OperandChild {
+                    return Ok(Err(ScalarIdentityMismatch::OperandChild {
                         node: application.clone(),
                         position,
                         claimed: Box::new(node.clone()),
                         found: found.map(Box::new),
-                    });
+                    }));
                 }
             }
             OperandIdentity::InlineLiteral => {
                 let Some(found) = leaf.and_then(integer_literal) else {
-                    return Err(ScalarIdentityMismatch::NotInlineLiteral {
+                    return Ok(Err(ScalarIdentityMismatch::NotInlineLiteral {
                         node: application.clone(),
                         position,
-                    });
+                    }));
                 };
-                if found != operand.value.to_string()
-                    || operand.range != ScalarOperand::literal(operand.value).range
+                // A literal ranges over exactly its value.
+                let point = Integer::from(operand.value);
+                if found != &point
+                    || operand.range.lower() != &point
+                    || operand.range.upper() != &point
                 {
-                    return Err(ScalarIdentityMismatch::LiteralValue {
+                    let found = found.to_decimal_text(bounds, storage)?;
+                    return Ok(Err(ScalarIdentityMismatch::LiteralValue {
                         node: application.clone(),
                         position,
-                        found,
-                    });
+                        found: found.as_str().to_owned(),
+                    }));
                 }
             }
         }
     }
-    Ok(())
+    Ok(Ok(()))
 }
 
 /// The equality operator `node` applies, when its body's operation is a

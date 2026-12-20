@@ -87,7 +87,7 @@ impl<'a> Typing<'a, '_> {
             checking_limits: self.run.limits,
             location,
             nodes_used: self.budget.nodes_used,
-            exec: self.run.exec,
+            cancel: Some(&self.run.cancel),
             staged: None,
             preconditions: &[],
         }
@@ -101,7 +101,7 @@ impl<'a> Typing<'a, '_> {
         crate::family::CheckContext::new(
             declarations,
             self.budget.contract_limits,
-            self.run.exec,
+            &mut self.budget.contract_exec,
             &mut self.budget.contract_diagnostics,
             &mut self.budget.contract_scopes,
         )
@@ -182,7 +182,7 @@ impl<'f> Refinements<'f> {
         typing.budget.nodes_used = used;
         // A limit or a cancellation stops the unit at a refusal, as every
         // other declaration's does.
-        let cancel = typing.run.cancel();
+        let cancel = &typing.run.cancel;
         let (found, stop) = match checked {
             refinement::RefinementCheck::Checked(checked) => {
                 self.slots[index] = Some(*checked);
@@ -267,7 +267,6 @@ struct ClauseContext<'u> {
     /// The header's temporal profiles with their aliases, in source order:
     /// an `await` reads its clock role under one of them.
     temporal_aliases: Vec<(&'u str, TemporalProfile)>,
-    regions: &'u DeclarationRegions,
 }
 
 /// The names of the protocol declarations seen so far.
@@ -320,17 +319,18 @@ impl<'f> ProtocolNames<'f> {
 /// The refusals of a unit that ends here, with those of the refinements
 /// still waiting for a protocol clause.
 #[implements("FR-503-AC-8")]
+#[allow(clippy::too_many_arguments)]
 pub(in crate::check) fn check(
     (clauses, refusals): (Clauses, Vec<SemanticCheckRefusal>),
     remaining: &Remaining,
     environment: &mut Environment,
+    pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'_>>>,
     functions: &Functions,
     budget: &mut Budget,
     run: &CheckRun<'_>,
     protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
 ) -> Result<CheckedStage, Vec<SemanticCheckRefusal>> {
     let model_inputs = environment.model_inputs.take();
-    let pending_types = environment.pending_types.take();
     let mut typing = Typing {
         unit: &remaining.declarations,
         environment,
@@ -352,18 +352,19 @@ pub(in crate::check) fn check(
         let (clauses, kept) = gate(&mut typing, &mut refinements, clauses)?;
         unit_refusals = kept;
         let access_views = access_views(typing.unit, model_inputs.as_ref());
+        let exec = &typing.budget.contract_exec;
         admit_model_types(
             model_inputs,
             pending_types,
             &typing.environment.models,
             &clauses.0,
+            crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
         )?;
         let protocols = check_protocols(
             &mut typing,
             &mut refinements,
             &clauses.0,
             &functions.function_kinds,
-            &remaining.regions,
             protocol_check_refusals,
         )?;
         Ok((protocols, clauses, access_views))
@@ -499,9 +500,10 @@ type ModelInputs = (
 /// Run the model conformance stage, then complete the staged type admission.
 fn admit_model_types(
     model_inputs: Option<ModelInputs>,
-    mut pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'static>>>,
+    mut pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'_>>>,
     models: &[AdmittedModel],
     clauses: &Clauses,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let refusal = |cause| SemanticCheckRefusal {
         location: root(Origin::Expression),
@@ -515,6 +517,7 @@ fn admit_model_types(
             &clauses.state_clause_forms,
             &clauses.typed_clauses,
             pending_types.as_mut().map(std::cell::RefCell::get_mut),
+            exact,
         )
         .map_err(|denial| match denial {
             model_conformance::StageDenial::Pending(failure) => {
@@ -527,6 +530,9 @@ fn admit_model_types(
             }
             model_conformance::StageDenial::Incomplete(incomplete) => {
                 vec![refusal(CheckCause::ModelIncomplete(incomplete))]
+            }
+            model_conformance::StageDenial::Stopped(stop) => {
+                vec![refusal(CheckCause::Stopped(stop))]
             }
             model_conformance::StageDenial::Refused(failures) => failures
                 .into_iter()
@@ -622,7 +628,6 @@ fn check_protocols<'a>(
     refinements: &mut Refinements<'a>,
     clauses: &Clauses,
     function_kinds: &[(String, fsl_forms::DeclarationKind)],
-    regions: &DeclarationRegions,
     protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
 ) -> Result<CheckedClauses<'a>, Vec<SemanticCheckRefusal>> {
     let unit = typing.unit;
@@ -644,7 +649,6 @@ fn check_protocols<'a>(
                 ))
             })
             .collect(),
-        regions,
     };
     let mut found = CheckedClauses::default();
     let mut names = ProtocolNames::default();
@@ -658,7 +662,7 @@ fn check_protocols<'a>(
             &mut found,
             protocol_check_refusals,
         );
-        if typing.run.cancel().tripped().is_some() {
+        if typing.run.cancel.tripped().is_some() {
             let mut cancelled = std::mem::take(&mut typing.refusals);
             cancelled.extend(
                 std::mem::take(protocol_check_refusals)
@@ -719,6 +723,10 @@ fn check_protocol<'a>(
             temporal: &context.temporal_aliases,
             profiles: &unit.profile_selections,
         },
+        crate::check::exact_ops::Exact::new(
+            typing.budget.contract_exec.bounds(),
+            typing.budget.contract_exec.storage(),
+        ),
     );
     // FR-381: the protocol's activation, captures and compensation
     // templates, through the clause checker over the names each
@@ -761,7 +769,13 @@ fn check_protocol<'a>(
                 &declarations,
                 content_refused,
             );
-            check_controls(typing, protocol, &mut checked, &declarations, context.profile);
+            check_controls(
+                typing,
+                protocol,
+                &mut checked,
+                &declarations,
+                context.profile,
+            );
             if typing.refusals.len() > refusals_before {
                 found.refused.insert(protocol.name.name.as_str());
                 protocol_check_refusals.push(refused(typing.refusals.split_off(refusals_before)));
@@ -798,12 +812,15 @@ fn check_declared_parts(
 ) -> bool {
     let unit = typing.unit;
     let environment = typing.environment;
+    let exec = &typing.budget.contract_exec;
+    let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
     let refusals = &mut typing.refusals;
     let content = protocol_clause::content(
         protocol,
         &unit.alias_names,
         &environment.scope,
         &environment.models,
+        exact,
     );
     let content_refused = !content.is_empty();
     refusals.extend(content);
@@ -822,7 +839,9 @@ fn check_declared_parts(
             refusals.extend(memory_refusals.into_iter().map(|(_, refusal)| refusal))
         }
     }
-    match protocol_relationship::check(protocol, &environment.models, &environment.scope) {
+    let relationships =
+        protocol_relationship::check(protocol, &environment.models, &environment.scope, exact);
+    match relationships {
         Ok(found) => (checked.relationships, checked.relationship_spans) = found,
         Err(relationship_refusals) => refusals.extend(
             relationship_refusals
@@ -893,7 +912,6 @@ fn check_slots<'d>(
             bound,
             &slot_declarations,
             &mut slot_cx,
-            context.regions,
             context.profile,
             &unit.profile_selections,
         )
@@ -1066,13 +1084,23 @@ fn finish_refinements<'a>(
         let Some(checked) = checked.as_mut().filter(|_| selected.is_none()) else {
             continue;
         };
-        if let Err(fault) = checked.catalog_concrete_protocols(&declarations, &views) {
-            typing.refusals.push(SemanticCheckRefusal {
-                location: location.clone(),
-                cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                    fault,
-                )))),
-            });
+        let exec = &typing.budget.contract_exec;
+        let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
+        match checked.catalog_concrete_protocols(&declarations, &views, exact) {
+            Ok(()) => {}
+            Err(refinement::CatalogFailure::Fault(fault)) => {
+                typing.refusals.push(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        fault,
+                    )))),
+                });
+            }
+            Err(refinement::CatalogFailure::Stopped(stop)) => {
+                typing
+                    .refusals
+                    .push(crate::check::stage_exec::stop_refusal(&location, &stop));
+            }
         }
     }
     slots

@@ -60,7 +60,7 @@ impl Functions {
 }
 
 /// Type every function of `inputs` against `environment`, sealing the unions
-/// of its scope first, and open the [`Budget`].
+/// of its scope first, and open the [`Budget`] on the admission context.
 ///
 /// # Errors
 ///
@@ -78,14 +78,17 @@ pub(in crate::check) fn check(
         functions,
         function_modes,
         function_selections,
+        exec,
     } = inputs;
     let unit = &remaining.declarations;
     let mut refusals = Vec::new();
     // ADR-012 §13.5, ADR-011 E7: every admitted declaration's claims, keyed
     // by occurrence once lowering has recorded every occurrence.
     let mut claims: Vec<claims::ValueClaim> = Vec::new();
-    let type_nodes = enum_type_nodes(&environment.scope);
+    let type_nodes = enum_type_nodes(&environment.scope, exec.bounds(), exec.storage())
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     // NFR-011: `node_count` is the ceiling claim classification walks under.
+    // The work budget has no field here; the budget's context holds it.
     let contract_limits = crate::family::FamilyContractStageLimits {
         input_bytes: run.limits.input_bytes(),
         node_count: run.limits.nodes(),
@@ -95,6 +98,7 @@ pub(in crate::check) fn check(
     // `nodes` bound. The synthesis claim bodies are checked first and count
     // against it too (FR-255-AC-54).
     let mut budget = Budget {
+        contract_exec: exec,
         contract_limits,
         contract_diagnostics: crate::family::DiagnosticSink::default(),
         contract_scopes: crate::family::ScopeStack::default(),
@@ -207,12 +211,12 @@ pub(in crate::check) fn check(
             nodes_used: budget.nodes_used,
             source_owner: unit.function_sources.get(&index).cloned().flatten(),
             regions: Some(&remaining.regions),
-            exec: run.exec,
+            cancel: Some(&run.cancel),
         };
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            run.exec,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );
@@ -220,11 +224,16 @@ pub(in crate::check) fn check(
             Ok(staged) => {
                 let checked = staged.into_value();
                 budget.nodes_used = checked.body.nodes_used;
+                let exact = crate::check::exact_ops::Exact::new(
+                    contract_cx.exec.bounds(),
+                    contract_cx.exec.storage(),
+                );
                 if let Some(refusal) = layer::typed_equalities(
                     &checked.body.body,
                     function_selections.get(&index),
                     scope.types(),
                     function.spans().map(|spans| &spans.body),
+                    exact,
                 )
                 .or_else(|| {
                     layer::typed_equalities(
@@ -232,6 +241,7 @@ pub(in crate::check) fn check(
                         function_selections.get(&index),
                         scope.types(),
                         function.spans().and_then(|spans| spans.measure.as_ref()),
+                        exact,
                     )
                 }) {
                     refusals.push(refusal);
@@ -244,7 +254,16 @@ pub(in crate::check) fn check(
                         .into_iter()
                         .map(|claim| claim.owned_by(&function.name)),
                 );
-                drafts.push((signatures.as_slice()[index].clone(), checked.body, kind));
+                let signature = match signatures.as_slice()[index]
+                    .checked_copy(budget.contract_exec.bounds(), budget.contract_exec.storage())
+                {
+                    Ok(signature) => signature,
+                    Err(stop) => {
+                        refusals.push(crate::check::stage_exec::stop_refusal(&location, &stop));
+                        return Err(refusals);
+                    }
+                };
+                drafts.push((signature, checked.body, kind));
             }
             // NFR-011: a reached stage limit stops checking.
             Err(StageFailure::Limit(limit)) => {
@@ -305,7 +324,11 @@ pub(in crate::check) fn check(
 /// ADR-013 O-14/C-26: the `Sum` type node of every admitted enum
 /// declaration, identified by the declaration's key. They are unordered;
 /// assembly ranks them, so no insertion compares node keys.
-fn enum_type_nodes(scope: &Scope) -> Vec<(NodeKey, CheckedTypeNode)> {
+fn enum_type_nodes(
+    scope: &Scope,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<(NodeKey, CheckedTypeNode)>, filament_exact::Stop> {
     let mut type_nodes = Vec::new();
     for enum_binding in scope.enums() {
         let node = enum_binding.declaration.key();
@@ -316,22 +339,15 @@ fn enum_type_nodes(scope: &Scope) -> Vec<(NodeKey, CheckedTypeNode)> {
         // `EnumDeclarationPreimage::from_json`/`AdmittedEnumDeclaration::
         // admit_member`) -- an `EnumBinding` reaching `check` at all
         // already carries that guarantee, so re-deriving an
-        // `Identifier`/`SumVariants` here cannot fail in production.
-        // `expect` rather than a skip: a violation of that invariant must
-        // not leave a checked type node quietly missing.
+        // `Identifier` here stops only on the bounds, never on the name.
         let variants: Vec<filament_checked::model::type_node::SumVariant> = enum_binding
             .members
             .iter()
             .map(|member| {
-                Identifier::new(member.case().to_owned())
+                Identifier::construct(member.case().to_owned(), bounds, storage)
                     .map(identity::sum_variant)
-                    .expect(
-                        "an EnumBinding's own AdmittedEnumDeclaration/EnumMemberPreimage \
-                             admission already validated every case name as an \
-                             identifier before this declaration ever reached `check`",
-                    )
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let variants = identity::admit_sum_variants(
             variants,
             enum_binding.declaration.declaration().is_ordered(),
@@ -347,7 +363,7 @@ fn enum_type_nodes(scope: &Scope) -> Vec<(NodeKey, CheckedTypeNode)> {
             filament_checked::construct::checked_type_node_sum(node, variants),
         ));
     }
-    type_nodes
+    Ok(type_nodes)
 }
 
 /// FR-319: a body's equality over a union is typed against the sealed
@@ -359,6 +375,13 @@ fn seal_unions(
     environment: &mut Environment,
     run: &CheckRun<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
+    let mut sealing_exec = run.stage_exec();
+    let units = environment
+        .scope
+        .types()
+        .units()
+        .checked_copy(sealing_exec.bounds(), sealing_exec.storage())
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     let mut sealing_occurrences = family::DeclarationOccurrences::default();
     let mut sealing = lowering::Lowering::new_with_source_owners(
         &environment.scope,
@@ -366,11 +389,11 @@ fn seal_unions(
         &environment.source_owners,
         &environment.models,
         &environment.dispatch_tables,
-        environment.scope.types().units().clone(),
+        units,
         environment.protocol_profile.as_ref(),
         0,
         &mut sealing_occurrences,
-        run.exec,
+        &mut sealing_exec,
         &environment.package_name,
     );
     let mut sealed_refusals = Vec::new();
@@ -391,7 +414,7 @@ fn seal_unions(
     if !sealed_refusals.is_empty() {
         return Err(sealed_refusals);
     }
-    if let Err(refusal) = environment.scope.seal_unions(&nodes) {
+    if let Err(refusal) = environment.scope.seal_unions(&nodes, &sealing_exec) {
         return Err(vec![refusal]);
     }
     if let Some(query) = &environment.scope.authoring {
@@ -441,14 +464,14 @@ fn refinement_refusals(
             checking_limits: run.limits,
             location: &location,
             nodes_used: budget.nodes_used,
-            exec: run.exec,
+            cancel: Some(&run.cancel),
             staged: None,
             preconditions: &[],
         };
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            run.exec,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -473,7 +496,7 @@ fn refinement_refusals(
             refinement::RefinementCheck::Protocol(pending) => pending.into_refusals(),
             refinement::RefinementCheck::Refused(found) => found,
         };
-        let stop = run.cancel().tripped().is_some()
+        let stop = run.cancel.tripped().is_some()
             || found.iter().any(|refusal| {
                 matches!(refusal.cause.unwrapped(), CheckCause::ResourceExhausted(_))
             });

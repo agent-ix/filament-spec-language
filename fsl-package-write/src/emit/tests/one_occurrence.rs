@@ -86,10 +86,7 @@ fn one_occurrence_packages_are_admitted_by_the_v2_reader() {
                 "g1",
                 &[("s", sequence("9"))],
                 sequence("9"),
-                Expression::remove_one(
-                    name("s"),
-                    Expression::integer(filament_exact::Integer::from(3_i64)),
-                ),
+                Expression::remove_one(name("s"), Expression::integer(3_i64)),
             ),
             "filament.op.collection.remove_one",
         ),
@@ -205,6 +202,7 @@ fn an_equality_or_inequality_bodied_boolean_clause_emits_and_keeps_all_three_occ
 }
 
 fn equality_bodied_clause_keeps_all_three_occurrences(operator: BinaryOperator) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let same = function(
         "same",
         &["a", "b"],
@@ -245,7 +243,10 @@ fn equality_bodied_clause_keeps_all_three_occurrences(operator: BinaryOperator) 
         Expression::binary(operator, name("a"), name("b")),
     )]);
     let mut sites: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-    for (node, origin, location) in checked.occurrences() {
+    for (node, origin, location) in checked
+        .occurrences(&bounds, &storage)
+        .expect("an uncancelled occurrence walk")
+    {
         if matches!(
             origin.role().as_str(),
             "claim" | "declaration" | "expression"

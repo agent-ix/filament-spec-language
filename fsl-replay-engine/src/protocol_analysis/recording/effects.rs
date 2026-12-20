@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-895 duplicate effects on one exact occurrence.
 
+use super::inputs::RecordingFunds;
 use super::{
     causal_prefix::{causal_extension, causal_graph, causal_storage},
     observation_subject, CheckedProtocol, ObservationKind, Occurrence, PublicationKey,
     RecordingCause, RecordingDocument, RecordingEffectOccurrence, RecordingFact,
     RecordingObligation, RecordingObligationId, RecordingRefusal, RecordingVerdict, Subject,
 };
-use filament_contract_model::NativeJoinChargeKind::{self as Charge, Work};
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-
-type Meter<'a> = dyn FnMut(Charge, u128) -> Result<(), RecordingRefusal> + 'a;
 
 // Compare runtime identities as opaque bytes. Decimal JSON spellings would
 // put byte 10 before byte 2. Scalar recording keys use their exact text.
@@ -58,44 +56,43 @@ pub(super) fn read_key(
 fn effect_extension(
     document: &RecordingDocument,
     members: &BTreeMap<usize, &EffectKey>,
-    charge: &mut Meter<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<Vec<usize>, RecordingRefusal> {
     let (outgoing, _, mut seen) = causal_graph(
         document.observations.len(),
         |visit| {
             for order in document.local_order.values() {
                 for pair in order.windows(2) {
-                    visit(pair[0], pair[1])?;
+                    visit(Some((pair[0], pair[1])))?;
                 }
             }
             for pair in &document.correlations {
-                visit(pair.send, pair.receive)?;
+                visit(Some((pair.send, pair.receive)))?;
             }
             Ok(())
         },
-        &mut |kind, amount| charge(kind, amount),
+        funds,
     )?;
-    let mut positions = causal_storage::<usize>(members.len(), &mut |kind, n| charge(kind, n))?;
+    let mut positions = causal_storage::<usize>(members.len(), funds)?;
     positions.extend(members.keys().copied());
-    let mut stack = causal_storage::<usize>(outgoing.len(), &mut |kind, n| charge(kind, n))?;
-    let meter = std::cell::RefCell::new(charge);
+    let mut stack = causal_storage::<usize>(outgoing.len(), funds)?;
     let (mut extension, _) = causal_extension(
         positions.len(),
         |visit| {
             for (source, &start) in positions.iter().enumerate() {
-                meter.borrow_mut()(Work, seen.len() as u128)?;
+                visit(None)?;
                 seen.fill(false);
                 stack.push(start);
                 while let Some(current) = stack.pop() {
                     for &target in &outgoing[current] {
-                        meter.borrow_mut()(Work, 1)?;
+                        visit(None)?;
                         if std::mem::replace(&mut seen[target], true) {
                             continue;
                         }
                         // The projected graph supplies the remainder of a path
                         // from the next representative onwards.
                         if let Ok(next) = positions.binary_search(&target) {
-                            visit(source, next)?;
+                            visit(Some((source, next)))?;
                         } else {
                             stack.push(target);
                         }
@@ -105,7 +102,7 @@ fn effect_extension(
             Ok(())
         },
         |left, right| members[&positions[left]] < members[&positions[right]],
-        &mut |kind, amount| meter.borrow_mut()(kind, amount),
+        funds,
     )?;
     for index in &mut extension {
         *index = positions[*index];
@@ -120,7 +117,7 @@ pub(super) fn assess(
     document: &RecordingDocument,
     keys: &BTreeMap<usize, EffectKey>,
     facts: &mut Vec<RecordingFact>,
-    charge: &mut Meter<'_>,
+    funds: &mut dyn RecordingFunds,
 ) -> Result<Vec<RecordingObligation>, RecordingRefusal> {
     let mut groups = BTreeMap::new();
     for (position, observation) in document.observations.iter().enumerate() {
@@ -134,7 +131,7 @@ pub(super) fn assess(
                 "missing admitted occurrence",
             ));
         };
-        charge(Work, 1)?;
+        funds.poll()?;
         let key = (
             instance,
             &observation.node,
@@ -182,7 +179,7 @@ pub(super) fn assess(
         if members.len() < 2 {
             continue;
         }
-        let extension = effect_extension(document, &members, charge)?;
+        let extension = effect_extension(document, &members, funds)?;
         let Some((&first, later)) = extension.split_first() else {
             continue;
         };
@@ -242,7 +239,7 @@ mod tests {
     #[trace("FR-895-AC-61", "FR-895-AC-71", "FR-990-AC-21")]
     fn duplicate_effect_decisive_owner_remaps_every_reference_or_refuses() {
         let instance = WorkflowInstanceKey::try_new("test".into(), vec![1]).unwrap();
-        let anchor = crate::protocol_analysis::fixture_node_key("Paid");
+        let anchor = NodeKey::new("fixture", vec![PathSegment::Text("Paid".into())], 0).unwrap();
         let row = RecordingObligation {
             publication_key: PublicationKey::new(
                 Subject::DuplicateEffect(NodeSubject {

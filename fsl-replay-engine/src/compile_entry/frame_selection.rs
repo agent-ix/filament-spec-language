@@ -5,7 +5,6 @@ use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::Cancel;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::stop_record::StopRecord;
-use fsl_replay_spine::route::{route_bounds, route_exec};
 use fsl_package::UseEmissionBudget;
 use fsl_package_base::ObligationIdentity;
 use fsl_replay_base::{limits::CallerLimits, target::FrameOperation};
@@ -55,8 +54,9 @@ pub enum FrameReplayPreparationRefusal {
         /// The selected declaring operation, when available.
         selected_operation: Option<Box<FrameOperation>>,
     },
-    /// The original supplied token's cause.
-    #[error("frame preparation stopped")]
+    /// The route stopped: the supplied token's cancellation, a deadline or
+    /// a value limit of the request, as the route's stop record.
+    #[error("frame preparation stopped: {0:?}")]
     Stopped(Box<StopRecord>),
 }
 impl From<ReplayRefusal> for FrameReplayPreparationRefusal {
@@ -140,8 +140,8 @@ pub fn prepare_frame_replay_selection<'request>(
     caller: &CallerLimits,
     cancel: &Cancel,
 ) -> Result<PreparedFrameReplaySelection<'request>, FrameReplayPreparationRefusal> {
-    let bounds = route_bounds(request.accounting_limits, cancel);
-    let exec = route_exec(&bounds);
+    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits, cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let (prepared, proved) = prepare_frame_source::<UseEmissionBudget>(request, caller, &exec)?;
     let operation = request
         .replay_target
@@ -173,6 +173,7 @@ pub fn prepare_frame_replay_selection<'request>(
             object: object.clone(),
             operation: operation.operation.clone(),
         },
+        &exec,
     )
     .map_err(FrameReplayPreparationRefusal::Selection)?;
     if &request.obligation_identity != site.obligation_identity() {

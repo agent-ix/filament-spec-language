@@ -7,6 +7,7 @@ use std::any::{Any, TypeId};
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
+use crate::certificate::exact_ops::Route as _;
 use crate::certificate::subject::CheckedSubject;
 use crate::outcome::counterexample::Spelling;
 use crate::TaskProductTransition;
@@ -96,6 +97,9 @@ impl TaskProductTraceReplayRefusal {
                 fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
                     Code::RuntimeInvariant
                 }
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                    fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                }
             },
             Self::StateKey(fsl_eval::simulation::model::TaskProductStateKeyRefusal::Source(
                 error,
@@ -134,8 +138,10 @@ impl TaskProductTraceReplayRefusal {
                     | fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(_) => {
                         Code::InvalidRuntimeInput
                     }
-                    fsl_eval::simulation::model::TimedStop::PredicateAccounting(_)
-                    | fsl_eval::simulation::model::TimedStop::PredicateAllocation { .. } => {
+                    fsl_eval::simulation::model::TimedStop::PredicateStopped(stop) => {
+                        fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                    }
+                    fsl_eval::simulation::model::TimedStop::PredicateAllocation { .. } => {
                         Code::ResourceExhausted
                     }
                 }
@@ -196,7 +202,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     claim: &OccurrenceKey,
     max_clocks: std::num::NonZeroU64,
     counterexample: &TemporalCounterexample<T>,
-    resources: &crate::certificate::zone_certificate::TaskReplayResources<'_>,
+    resources: &mut crate::certificate::zone_certificate::TaskReplayResources<'_, '_>,
 ) -> Result<(), TaskProductTraceReplayRefusal> {
     use crate::certificate::resources::Scope;
     use TaskProductTraceReplayRefusal as Refused;
@@ -282,12 +288,21 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         package,
         &scope,
     )?;
-    let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone())?
-        .with_proof_bounds(&subject.proof_bounds)
+    let system = scope
+        .exec()
+        .eval(|ctx| fsl_eval::simulation::model::ModelSystem::new(simulation.clone(), ctx))?
+        .with_proof_bounds(
+            &subject.proof_bounds,
+            scope.exec().bounds(),
+            scope.exec().storage(),
+        )
+        .map_err(|stop| Refused::Resources(scope.kernel_stop(stop)))?
         .with_identity_limits(scope.identity());
-    let timed = fsl_eval::simulation::model::TimedSystem::in_package_with_max_clocks(
-        &system, model, package, max_clocks,
-    )?;
+    let timed = scope.exec().read(|ctx| {
+        fsl_eval::simulation::model::TimedSystem::in_package_with_max_clocks(
+            &system, model, package, max_clocks, ctx,
+        )
+    })?;
     let trace = (counterexample as &dyn Any)
         .downcast_ref::<TemporalCounterexample<TaskProductTransition>>()
         .ok_or_else(|| Refused::TraceAlphabet {

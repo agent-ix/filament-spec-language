@@ -85,6 +85,7 @@ fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
                 RunLimits::default(),
                 &CommandLimits::analyze(),
                 super::super::request_shape::Family::Analyze,
+                &filament_exact::Cancel::new(),
             ) else {
                 panic!("a malformed diagnostic cap cannot reach acquisition");
             };

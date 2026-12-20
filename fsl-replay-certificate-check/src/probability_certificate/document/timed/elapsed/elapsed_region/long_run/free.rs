@@ -28,6 +28,7 @@ fn finish(
     action: &SourceAction,
     target: &ProbabilityProductKey,
     timed: &TimedSystem<'_, '_>,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, Error> {
     let target_node = graph.nodes.get(target).ok_or_else(unavailable)?;
     let original = ready(source).ok_or_else(unavailable)?;
@@ -72,8 +73,8 @@ fn finish(
                 && source.binding == target_node.binding =>
         {
             if !timed
-                .is_quiescent(&source.frame.state)
-                .map_err(reset_long_run::timed_stop)?
+                .is_quiescent(&source.frame.state, &mut meter.ctx_mut())
+                .map_err(|stop| timed_stop_error(meter, stop))?
             {
                 return Err(unavailable());
             }
@@ -99,7 +100,7 @@ pub(super) fn qualify_every(
     claim: &CheckedProbabilisticClaim,
     scale: u64,
     caps: &[u64],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let race = (!matches!(claim.scheduler(), ProbScheduler::Workload(_))).then_some(caps);
     qualify_with(graph, timed, scale, race, budget)
@@ -111,7 +112,7 @@ pub(super) fn qualify(
     graph: &mut SourceGraph,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     qualify_with(graph, timed, scale, None, budget)
 }
@@ -128,13 +129,13 @@ fn qualify_with(
     timed: &TimedSystem<'_, '_>,
     scale: u64,
     race: Option<&[u64]>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
-    let one = Rational::from_integer(Integer::from(1_u64));
-    let zero = Rational::from_integer(Integer::from(0_u64));
+    let one = budget.meter.integer(1)?;
+    let zero = budget.meter.integer(0)?;
     let mut targets = BTreeSet::new();
     for (key, node) in &graph.nodes {
-        budget.work()?;
+        budget.work(1)?;
         let Some(original) = ready(node) else {
             continue;
         };
@@ -148,7 +149,7 @@ fn qualify_with(
         }
         let mut complete = graph.proven_physical_lock(node, timed, scale, budget)?;
         for action in &node.actions {
-            budget.work()?;
+            budget.work(1)?;
             // Free primitives are deterministic accounting or finish choices.
             // Refuse an unexpected stochastic row rather than pruning support.
             let [(target, probability)] = action.successors.as_slice() else {
@@ -157,7 +158,7 @@ fn qualify_with(
             if probability != &one {
                 return Err(unavailable());
             }
-            complete |= finish(graph, node, action, target, timed)?;
+            complete |= finish(graph, node, action, target, timed, budget.meter)?;
         }
         if complete {
             budget.retain(key.as_bytes().len().saturating_add(128))?;
@@ -178,7 +179,7 @@ fn qualify_with(
     )?;
     let mut excluded = BTreeSet::new();
     for (key, node) in &graph.nodes {
-        budget.work()?;
+        budget.work(1)?;
         if ready(node).is_some() && !lawful.contains(key) {
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             excluded.insert(key.clone());
@@ -187,7 +188,7 @@ fn qualify_with(
     if let Some(caps) = race {
         let source = SourceContext::new(timed, caps, scale);
         for key in &excluded {
-            budget.work()?;
+            budget.work(1)?;
             let node = graph.nodes.get(key).ok_or_else(unavailable)?;
             let Some(original) = ready(node) else {
                 continue;
@@ -206,8 +207,8 @@ fn qualify_with(
             if raced && node.actions.is_empty() {
                 let point = node.frame.physical(timed, scale, budget)?;
                 let lock = timed
-                    .time_lock_attained(&point)
-                    .map_err(reset_long_run::timed_stop)?;
+                    .time_lock_attained(&point, &mut budget.meter.ctx_mut())
+                    .map_err(|stop| timed_stop_error(budget.meter, stop))?;
                 if lock == Some(false) {
                     return Err(unavailable());
                 }
@@ -226,15 +227,15 @@ fn qualify_with(
         }
         for action in &node.actions {
             for (target, probability) in &action.successors {
-                budget.work()?;
-                if probability > &zero && excluded.contains(target) {
+                budget.work(1)?;
+                if budget.meter.gt(probability, &zero)? && excluded.contains(target) {
                     return Err(unavailable());
                 }
             }
         }
     }
     for node in graph.nodes.values_mut() {
-        budget.work()?;
+        budget.work(node.actions.len())?;
         if ready(node).is_some() {
             node.actions.retain(|action| {
                 !action
@@ -252,7 +253,7 @@ fn qualify_with(
         pending.push_back(key.clone());
     }
     while let Some(key) = pending.pop_front() {
-        budget.work()?;
+        budget.work(1)?;
         if reached.contains(&key) {
             continue;
         }
@@ -261,8 +262,8 @@ fn qualify_with(
         reached.insert(key);
         for action in &node.actions {
             for (target, probability) in &action.successors {
-                budget.work()?;
-                if probability > &zero && !reached.contains(target) {
+                budget.work(1)?;
+                if budget.meter.gt(probability, &zero)? && !reached.contains(target) {
                     budget.retain(target.as_bytes().len().saturating_add(128))?;
                     pending.push_back(target.clone());
                 }
@@ -270,7 +271,7 @@ fn qualify_with(
         }
     }
     for (key, node) in &graph.nodes {
-        budget.work()?;
+        budget.work(1)?;
         if ready(node).is_none() && !reached.contains(key) {
             return Err(unavailable());
         }
@@ -281,7 +282,7 @@ fn qualify_with(
     let mut edges = 0_usize;
     for node in graph.nodes.values() {
         for action in &node.actions {
-            budget.work()?;
+            budget.work(action.successors.len())?;
             edges = edges
                 .checked_add(action.successors.len())
                 .ok_or(Error::KeySizeOverflow)?;
@@ -293,7 +294,6 @@ fn qualify_with(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -331,17 +331,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .find(|claim| claim.name() == "Upper")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-            let root = crate::exec_fixture::Root::new();
-            let exec = root.exec();
+            let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                exec: &exec,
+                cancel: &cancel,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -468,17 +470,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .find(|claim| claim.name() == "Zero")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-            let root = crate::exec_fixture::Root::new();
-            let exec = root.exec();
+            let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                exec: &exec,
+                cancel: &cancel,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -539,17 +543,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .find(|claim| claim.name() == "Zero")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-            let root = crate::exec_fixture::Root::new();
-            let exec = root.exec();
+            let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                exec: &exec,
+                cancel: &cancel,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

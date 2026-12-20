@@ -3,9 +3,9 @@
 
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::exec::Exec;
 use fsl_package_base::{
     AnalysisEmission, EmissionGraph, EmissionIdentityKind, EmitRefusal, PackageProvision,
     TemporalClockSelection,
@@ -30,10 +30,9 @@ pub(crate) fn over_for_run(
     clause: &OwnClause<'_>,
     claim: &OccurrenceKey,
     selections: &[TemporalClockSelection],
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     provision: Option<&PackageProvision>,
 ) -> Result<(Option<NodeKey>, Vec<Option<NodeKey>>), ClauseRootRefusal> {
-    let cancel = exec.bounds().cancel();
     let package = match package {
         SubjectPackage::Source { package, .. } => package,
         SubjectPackage::Package(owner) => {
@@ -42,10 +41,9 @@ pub(crate) fn over_for_run(
                 clause.clause(),
                 claim,
                 selections,
+                exec,
             )?;
-            return resolve_clause_root(owner.package().package(), claim)
-                .map(|root| (root.over().cloned(), root.captures().to_vec()))
-                .map_err(Into::into);
+            return root_reading(owner.package().package(), claim, exec);
         }
     };
     let OwnClause::Source(node) = clause else {
@@ -60,8 +58,13 @@ pub(crate) fn over_for_run(
             name: clause.clause().name().to_owned(),
         })?;
     fsl_package_read::source_read::validate_temporal_clock_selection(
-        package, node, claim, selections,
-    )?;
+        package,
+        node,
+        claim,
+        selections,
+        exec.bounds(),
+        exec.builder(),
+    )??;
     if has_reference_literal(package.checker_record(), node) {
         return Ok((
             Some(node.over().clone()),
@@ -81,17 +84,11 @@ pub(crate) fn over_for_run(
             simulation.limits.emit,
         )
     }) {
-        if let Some(cause) = cancel.poll().then(|| cancel.cause()).flatten() {
-            return Err(ClauseRootRefusal::Cancelled(cause));
-        }
-        return resolve_clause_root(held, claim)
-            .map(|root| (root.over().cloned(), root.captures().to_vec()))
-            .map_err(Into::into);
+        exec.bounds().poll()?;
+        return root_reading(held, claim, exec);
     }
     let provision = provision.ok_or(ClauseRootRefusal::MissingProvision)?;
-    if let Some(cause) = cancel.poll().then(|| cancel.cause()).flatten() {
-        return Err(ClauseRootRefusal::Cancelled(cause));
-    }
+    exec.bounds().poll()?;
     let emission = match &provision.emission {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
@@ -102,8 +99,14 @@ pub(crate) fn over_for_run(
                 })?;
             return Ok((
                 Some(fsl_package_read::source_read::retained_temporal_over(
-                    package, node, claim, identity, selections,
-                )?),
+                    package,
+                    node,
+                    claim,
+                    identity,
+                    selections,
+                    exec.bounds(),
+                    exec.builder(),
+                )??),
                 facts
                     .capture_parameters()
                     .iter()
@@ -113,7 +116,9 @@ pub(crate) fn over_for_run(
             ));
         }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
-            return Err(ClauseRootRefusal::Cancelled(*cause));
+            return Err(ClauseRootRefusal::Stopped(
+                filament_exact::Stop::Cancelled { cause: *cause },
+            ));
         }
         AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()));
@@ -146,9 +151,17 @@ pub(crate) fn over_for_run(
     let admitted = admitted
         .package(&library)
         .ok_or_else(|| ClauseRootRefusal::Package("the read recorded no package".to_owned()))?;
-    resolve_clause_root(admitted, claim)
-        .map(|root| (root.over().cloned(), root.captures().to_vec()))
-        .map_err(Into::into)
+    root_reading(admitted, claim, exec)
+}
+
+/// The resolved root's `over` member and capture parameters.
+fn root_reading(
+    package: &filament_contract_model::CheckedPackageV2,
+    claim: &OccurrenceKey,
+    exec: &EvalContext<'_>,
+) -> Result<(Option<NodeKey>, Vec<Option<NodeKey>>), ClauseRootRefusal> {
+    let root = resolve_clause_root(package, claim, exec.bounds(), exec.builder())??;
+    Ok((root.over().cloned(), root.captures().to_vec()))
 }
 
 fn node_has_reference_literal(

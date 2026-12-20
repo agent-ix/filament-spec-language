@@ -80,7 +80,7 @@ fn a_deadline_stops_the_liveness_work_as_stopped_and_never_as_a_verdict() {
     let work = work_of(u64::MAX);
     assert!(work.count::<()>(3, &exec).is_ok());
     cancel.cancel(CancelCause::Deadline);
-    let Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(record)))) =
+    let Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop: record }))) =
         run(&work, &exec)
     else {
         panic!("a deadline is a stop, not a rejection or a finished check");

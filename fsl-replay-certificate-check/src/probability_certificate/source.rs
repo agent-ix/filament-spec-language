@@ -5,8 +5,8 @@ use super::document::{ProbabilityDocumentError, ProbabilityDocumentLimits};
 use super::{CertificateRole, ObligationIdentity};
 use crate::spine::{FrontEndFailure, SourceComponent, SpineLimits};
 use crate::{ByteProvision, DefinitionSourceRef};
+use filament_exact::{Cancel, ValueLimits};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
-use fsl_foundation::exec::Exec;
 use fsl_foundation::source::{SourceReadCause, SourceReadError};
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
@@ -46,6 +46,8 @@ pub struct ProbabilitySourceLimits {
     pub observation: ObservationLimits,
     /// Per-state expansion ceiling.
     pub expansion: ExpansionLimits,
+    /// Per-evaluation scalar ceilings.
+    pub scalar: ValueLimits,
     /// Document and independent graph ceilings.
     pub document: ProbabilityDocumentLimits,
 }
@@ -145,9 +147,10 @@ pub fn refuse_foreign_claim(
     certificate: &[u8],
     item: &ObligationIdentity,
     limits: ProbabilitySourceLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<(), ProbabilitySourceError> {
-    let identity = match super::document::certificate_identity(certificate, limits.document, exec) {
+    let identity = match super::document::certificate_identity(certificate, limits.document, cancel)
+    {
         Ok(identity) => identity,
         Err(error) => {
             return super::document::document_admission_error(error)

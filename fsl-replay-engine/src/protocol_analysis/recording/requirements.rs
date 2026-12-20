@@ -9,23 +9,17 @@ mod dispatch;
 mod package;
 pub use dispatch::monitor_requirement;
 
+/// The route's cancellation, carried as its stop.
 pub(super) fn cancelled(cause: filament_exact::CancelCause) -> RecordingRefusal {
-    RecordingRefusal::native_prefix_failure(super::NativeProtocolPrefixRefusal::Cancelled(cause))
+    stopped(filament_exact::Stop::Cancelled { cause })
 }
 
-/// The refusal of a stop record: a deadline or cancel is the cancellation
-/// refusal of the route, any other stop its own limit refusal. A stop is never
-/// a verdict of the requirement.
-pub(super) fn stopped(record: &fsl_foundation::stop_record::StopRecord) -> RecordingRefusal {
-    use fsl_foundation::stop_record::StopCause;
-    match record.cause {
-        StopCause::Deadline => cancelled(filament_exact::CancelCause::Deadline),
-        StopCause::Cancelled => cancelled(filament_exact::CancelCause::Requested),
-        _ => RecordingRefusal::limit(
-            "requirement-stopped",
-            format!("the requirement evaluation stopped at {:?}", record.setting),
-        ),
-    }
+/// The route's `stop`, carried.
+pub(super) fn stopped(stop: filament_exact::Stop) -> RecordingRefusal {
+    RecordingRefusal::native_prefix_failure(super::NativeProtocolPrefixRefusal::Stopped {
+        stop,
+        locus: None,
+    })
 }
 
 fn source_failure(name: &str) -> RecordingRefusal {
@@ -61,17 +55,14 @@ fn source_requirement(
     subject: filament_exact::ValueType,
     samples: &[filament_exact::Value],
     closed: bool,
-    cancel: &filament_exact::Cancel,
-    accounting: filament_exact::ValueLimits,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
     use crate::source_finite_subject::{
         run_source_subject, SourceSubjectRefusal, SubjectInput, SubjectSamples,
     };
     use fsl_replay_spine::spine::call::{convert_outcome, RunRefusal};
 
-    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
-    if let Some(cause) = cancel.cause() {
+    if let Some(cause) = ctx.bounds().cancel().cause() {
         return Err(cancelled(cause));
     }
     let node = package
@@ -90,10 +81,11 @@ fn source_requirement(
         &subject,
         SubjectInput::Finite(SubjectSamples::Values(samples)),
         fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-        &exec,
+        ctx,
     );
     let candidate = match native {
-        Err(SourceSubjectRefusal::Stopped(record)) => Err(stopped(&record)),
+        Err(SourceSubjectRefusal::Cancelled(cause)) => Err(cancelled(cause)),
+        Err(SourceSubjectRefusal::Stopped(stop)) => Err(stopped(stop)),
         Err(SourceSubjectRefusal::MissingName) => Err(source_failure(name)),
         Err(SourceSubjectRefusal::InvalidValue) => Err(source_input_refusal(name)),
         Ok(native) => {
@@ -102,22 +94,23 @@ fn source_requirement(
                 inactive,
                 undefined_atom,
                 refused,
-                usage: _usage,
                 ..
             } = native;
             match (refused, result) {
                 (
                     Some(evaluation),
                     Err(fsl_eval::temporal::TemporalRefusal::ConditionRefused { .. }),
-                ) => match convert_outcome(evaluation, package.checker_record(), &[]) {
-                    Ok(outcome) => Err(non_temporal(name, format!("Evaluate({outcome:?})"))),
-                    Err(refusal) => match *refusal {
-                        RunRefusal::Fault(_) | RunRefusal::SourceNotSupplied { .. } => {
-                            Err(source_failure(name))
-                        }
-                        other => Err(non_temporal(name, format!("ArgumentRefusal({other:?})"))),
-                    },
-                },
+                ) => {
+                    match convert_outcome(evaluation, package.checker_record(), &[], ctx.route()) {
+                        Ok(outcome) => Err(non_temporal(name, format!("Evaluate({outcome:?})"))),
+                        Err(refusal) => match *refusal {
+                            RunRefusal::Fault(_) | RunRefusal::SourceNotSupplied { .. } => {
+                                Err(source_failure(name))
+                            }
+                            other => Err(non_temporal(name, format!("ArgumentRefusal({other:?})"))),
+                        },
+                    }
+                }
                 (_, Ok(_)) if inactive => Ok(TemporalVerdict::Inactive),
                 (_, Ok(outcome)) => Ok(crate::source_finite_subject::map_outcome(
                     outcome,
@@ -128,7 +121,7 @@ fn source_requirement(
         }
     };
     // The source monitor observes cancellation after evaluation and before record diagnostics.
-    if let Some(cause) = cancel.cause() {
+    if let Some(cause) = ctx.bounds().cancel().cause() {
         return Err(cancelled(cause));
     }
     let verdict = candidate?;
@@ -141,7 +134,7 @@ fn source_requirement(
         crate::source_atom::render_clause_atom(package, &[], name, *atom)
             .map_err(|_| source_failure(name))?;
     }
-    temporal_verdict(name, &verdict, closed, cancel)
+    temporal_verdict(name, &verdict, closed, ctx.bounds().cancel())
 }
 
 /// Interpret the native verdict after the route's original report diagnostics.

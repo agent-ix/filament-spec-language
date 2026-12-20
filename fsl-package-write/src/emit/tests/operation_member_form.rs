@@ -15,13 +15,18 @@ use super::golden::float_add_of;
 use super::*;
 
 fn id(name: &str) -> Identifier {
-    Identifier::new(name).expect("identifier")
+    {
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Identifier::construct(String::from(name), &b, &s)
+    }
+    .expect("identifier")
 }
 
 /// The operation the emitter writes for `member` alone, read back strictly,
 /// and the wire member it wrote.
 fn written(ids: &StructuralIds, member: &Member) -> Value {
-    let (typed, point) = member_value(ids, member).expect("typed member");
+    let (bounds, storage) = crate::emit::tests::execution();
+    let (typed, point) = member_value(ids, member, &bounds, &storage).expect("typed member");
     let operation = CheckedApplicationOperation::from_form(
         &filament_contract_model::CheckedApplicationOperationForm {
             identity: "filament.op.test.member".into(),

@@ -6,7 +6,6 @@
 
 use super::cyclic::{analyze, charge, enumerate_graph_capturing, visit, CapturedStates};
 use super::*;
-use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
 use ix_trace_rs::implements;
 
 /// Which closed profile the checked document selects.
@@ -82,8 +81,9 @@ pub(super) fn certificate_graph(
     binding: Option<&ObjectReference>,
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     stage: &mut dyn FnMut(Stage) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<Subject, ProbabilityDocumentError> {
@@ -95,12 +95,10 @@ pub(super) fn certificate_graph(
     if !claim.fairness().is_empty()
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
-        || !matches!(
-            TimedSystem::for_subject(system, claim.subject()),
-            Err(TimedSubjectRefusal::NoTimedModel { .. })
-        )
-        || *threshold <= rational(0)
-        || *threshold >= rational(1)
+        || crate::probability_certificate::subject_clock(system, claim, meter)?
+            != crate::probability_certificate::SubjectClock::Untimed
+        || !positive(threshold)
+        || meter.ge(threshold, &meter.integer(1)?)?
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -117,8 +115,9 @@ pub(super) fn certificate_graph(
             binding,
             workload,
             limits,
-            exec,
+            cancel,
             identity,
+            meter,
             storage,
             false,
             true,
@@ -133,20 +132,21 @@ pub(super) fn certificate_graph(
         .any(|state| state.choices.len() > 1);
     for state in original.states.values() {
         for choice in &state.choices {
-            let mut mass = rational(0);
+            let mut mass = meter.integer(0)?;
             for edge in choice {
-                visit(exec)?;
-                if edge.probability <= rational(0) {
+                visit(cancel, meter)?;
+                if !positive(&edge.probability) {
                     return Err(ProbabilityDocumentError::Malformed);
                 }
                 super::document::check_scalar(&edge.probability, limits)?;
                 mass = super::document::arithmetic(
                     filament_exact::RationalArithmetic::Add(&mass, &edge.probability),
-                    exec,
+                    meter,
+                    cancel,
                 )?;
                 super::document::check_scalar(&mass, limits)?;
             }
-            if mass != rational(1) {
+            if mass != meter.integer(1)? {
                 return Err(ProbabilityDocumentError::Malformed);
             }
         }
@@ -156,7 +156,7 @@ pub(super) fn certificate_graph(
     let mut classified: BTreeMap<ProbabilityProductKey, CheckerState> = BTreeMap::new();
     let mut pending = VecDeque::from(original.initial_states.clone());
     while let Some(key) = pending.pop_front() {
-        visit(exec)?;
+        visit(cancel, meter)?;
         if classified.contains_key(&key) {
             continue;
         }
@@ -174,7 +174,8 @@ pub(super) fn certificate_graph(
             binding,
             &model,
             state.choices.is_empty(),
-            exec,
+            cancel,
+            meter,
             #[cfg(feature = "test-support")]
             &mut |_| {},
         )?;
@@ -183,7 +184,7 @@ pub(super) fn certificate_graph(
             state.choices.clear();
         } else {
             for edge in state.choices.iter().flatten() {
-                visit(exec)?;
+                visit(cancel, meter)?;
                 pending.push_back(edge.target.clone());
             }
         }
@@ -197,7 +198,7 @@ pub(super) fn certificate_graph(
 
     stage(Stage::Components)?;
     let keys: Vec<&ProbabilityProductKey> = classified.keys().collect();
-    let components = end_components(&classified, limits, storage, exec)?;
+    let components = end_components(&classified, limits, storage, cancel, meter)?;
     // The verdict a decided state or a component must have to violate the
     // claim: a `>= θ` claim is violated by a rejection, a `<= θ` claim by an
     // acceptance. A component holding no decided state accepts for always
@@ -206,7 +207,7 @@ pub(super) fn certificate_graph(
     let undecided_accepts = matches!(target, ReachTarget::Always(_));
     let mut union: BTreeSet<ProbabilityProductKey> = BTreeSet::new();
     for (key, state) in &classified {
-        visit(exec)?;
+        visit(cancel, meter)?;
         if state.terminal == Some(violating) {
             charge(
                 storage,
@@ -219,7 +220,7 @@ pub(super) fn certificate_graph(
     if undecided_accepts == violating {
         for component in &components {
             for index in component {
-                visit(exec)?;
+                visit(cancel, meter)?;
                 let key = keys
                     .get(*index)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -241,7 +242,7 @@ pub(super) fn certificate_graph(
     let mut states = BTreeMap::new();
     let mut pending = VecDeque::from(initial_states.clone());
     while let Some(key) = pending.pop_front() {
-        visit(exec)?;
+        visit(cancel, meter)?;
         if states.contains_key(&key) {
             continue;
         }
@@ -255,7 +256,7 @@ pub(super) fn certificate_graph(
             state.terminal = Some(false);
         } else {
             for edge in state.choices.iter().flatten() {
-                visit(exec)?;
+                visit(cancel, meter)?;
                 pending.push_back(edge.target.clone());
             }
         }
@@ -277,7 +278,7 @@ pub(super) fn certificate_graph(
         actions_by_state: None,
     };
     let ranks = match profile {
-        Profile::Dtmc => Some(analyze(&mut graph, limits, exec)?),
+        Profile::Dtmc => Some(analyze(&mut graph, limits, cancel, meter)?),
         Profile::Mdp => None,
     };
     Ok(Subject {
@@ -285,7 +286,7 @@ pub(super) fn certificate_graph(
         ranks,
         event,
         objective: objective_of(claim.scheduler()),
-        bound: bound.clone(),
+        bound: copy_bound(bound, meter)?,
     })
 }
 
@@ -324,7 +325,8 @@ fn end_components(
     states: &BTreeMap<ProbabilityProductKey, CheckerState>,
     limits: ProbabilityDocumentLimits,
     storage: &mut u64,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let index: BTreeMap<&ProbabilityProductKey, usize> = states
         .keys()
@@ -347,13 +349,13 @@ fn end_components(
     )?;
     let mut actions: Vec<Vec<Vec<usize>>> = Vec::with_capacity(count);
     for state in states.values() {
-        visit(exec)?;
+        visit(cancel, meter)?;
         let mut per_state = Vec::with_capacity(state.choices.len());
         for choice in &state.choices {
             let mut successors = Vec::with_capacity(choice.len());
             for edge in choice {
-                visit(exec)?;
-                if edge.probability > rational(0) {
+                visit(cancel, meter)?;
+                if positive(&edge.probability) {
                     successors.push(
                         *index
                             .get(&edge.target)
@@ -368,7 +370,7 @@ fn end_components(
     let mut result = Vec::new();
     let mut work = vec![(0..count).collect::<Vec<usize>>()];
     // Every vector below is sized to the work item's set, so a split into many
-    // components costs time proportional to the sets, which `visit` polls.
+    // components costs time proportional to the sets, which `visit` meters.
     while let Some(mut set) = work.pop() {
         let mut member = sized(set.len(), true);
         let local = |set: &[usize], state: usize| set.binary_search(&state).ok();
@@ -376,7 +378,7 @@ fn end_components(
             let mut removed = false;
             let mut kept = Vec::with_capacity(set.len());
             for (at, state) in set.iter().enumerate() {
-                visit(exec)?;
+                visit(cancel, meter)?;
                 let stays = member[at]
                     && actions[*state].iter().any(|action| {
                         !action.is_empty()
@@ -403,7 +405,7 @@ fn end_components(
         let mut adjacent: Vec<Vec<usize>> = sized(set.len(), Vec::new());
         for (at, state) in set.iter().enumerate() {
             for action in &actions[*state] {
-                visit(exec)?;
+                visit(cancel, meter)?;
                 if action.is_empty() {
                     continue;
                 }
@@ -415,7 +417,7 @@ fn end_components(
             }
         }
         let roots: Vec<usize> = (0..set.len()).collect();
-        let parts = strongly_connected(&roots, &adjacent, set.len(), exec)?;
+        let parts = strongly_connected(&roots, &adjacent, set.len(), cancel, meter)?;
         if parts.len() == 1 {
             result.push(set);
         } else {
@@ -435,9 +437,10 @@ fn strongly_connected(
     set: &[usize],
     adjacent: &[Vec<usize>],
     count: usize,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
-    let mut account = |_| visit(exec);
+    let mut account = |_| visit(cancel, meter);
     crate::certificate::scc::tarjan_components(set, adjacent, count, &mut account, || {
         ProbabilityDocumentError::Malformed
     })
@@ -448,23 +451,26 @@ fn strongly_connected(
 pub(super) fn violated_bound(
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Bound, ProbabilityDocumentError> {
     Ok(Bound::AtMost(match bound {
-        Bound::AtLeast(threshold) => complement(threshold, limits, exec)?,
-        Bound::AtMost(threshold) => threshold.clone(),
+        Bound::AtLeast(threshold) => complement(threshold, limits, cancel, meter)?,
+        Bound::AtMost(threshold) => meter.copy(threshold)?,
     }))
 }
 
 fn complement(
     value: &Rational,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    let one = rational(1);
+    let one = meter.integer(1)?;
     let result = super::document::arithmetic(
         filament_exact::RationalArithmetic::Subtract(&one, value),
-        exec,
+        meter,
+        cancel,
     )?;
     super::document::check_scalar(&result, limits)?;
     Ok(result)
@@ -475,11 +481,12 @@ fn claim_value(
     bound: &Bound,
     violated: &Rational,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     match bound {
-        Bound::AtLeast(_) => complement(violated, limits, exec),
-        Bound::AtMost(_) => Ok(violated.clone()),
+        Bound::AtLeast(_) => complement(violated, limits, cancel, meter),
+        Bound::AtMost(_) => meter.copy(violated),
     }
 }
 
@@ -489,15 +496,16 @@ pub(super) fn claim_acceptance(
     check: ExactProbabilityCertificateCheck,
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let ExactProbabilityCertificateCheck::Accepted(mut accepted) = check else {
         return Ok(check);
     };
-    accepted.value = claim_value(bound, &accepted.value, limits, exec)?;
+    accepted.value = claim_value(bound, &accepted.value, limits, cancel, meter)?;
     for row in &mut accepted.certificate.values {
-        visit(exec)?;
-        row.value = claim_value(bound, &row.value, limits, exec)?;
+        visit(cancel, meter)?;
+        row.value = claim_value(bound, &row.value, limits, cancel, meter)?;
     }
     accepted.side = match bound {
         Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
@@ -548,6 +556,7 @@ mod tests {
             states: 1024,
             edges: 4096,
             scalar_bits: 128,
+            state_edge_visits: 10_000_000,
         }
     }
 
@@ -555,11 +564,24 @@ mod tests {
         states: &BTreeMap<ProbabilityProductKey, CheckerState>,
         storage_bytes: u64,
     ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
-        let bound = limits_with(storage_bytes);
-        let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
+        run_with_work(states, storage_bytes, None)
+    }
+
+    fn run_with_work(
+        states: &BTreeMap<ProbabilityProductKey, CheckerState>,
+        storage_bytes: u64,
+        visits: Option<u64>,
+    ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
+        let mut bound = limits_with(storage_bytes);
+        if let Some(visits) = visits {
+            bound.state_edge_visits = visits;
+        }
+        let cancel = Cancel::new();
+        let own_bounds = ProbabilityBounds::new(&bound, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
-        end_components(states, bound, &mut storage, &exec)
+        end_components(states, bound, &mut storage, &cancel, meter)
     }
 
     /// FR-201-AC-63: storage is charged at its peak once, so a subject with
@@ -581,6 +603,24 @@ mod tests {
                 bound,
                 ..
             }) if bound == exact - 1
+        ));
+    }
+
+    /// FR-203: the state and edge visit bound stops the decomposition before
+    /// its first visit, naming the setting; an ample bound decomposes it.
+    #[test]
+    fn end_component_visits_stop_at_the_state_edge_visit_bound() {
+        let count = 512;
+        let states = line(count);
+        let storage = end_component_peak(count, 2 * count - 1) as u64;
+        assert_eq!(
+            run_with_work(&states, storage, None).unwrap(),
+            vec![vec![count - 1]]
+        );
+        assert!(matches!(
+            run_with_work(&states, storage, Some(0)),
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.setting == Some(super::super::MAX_STATE_EDGE_VISITS)
         ));
     }
 

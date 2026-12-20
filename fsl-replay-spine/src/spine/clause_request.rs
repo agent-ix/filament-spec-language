@@ -41,7 +41,7 @@ pub struct ClauseArgument {
 /// FR-109's selection: a state clause (FR-106's [`ClauseSelection`]), a
 /// Boolean function run as a claim, (FR-115) an operation frame, or (FR-330)
 /// a temporal clause over a supplied trace.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ClauseRunSelection {
     /// A state clause, admitted per FR-106.
     Clause(ClauseSelection),

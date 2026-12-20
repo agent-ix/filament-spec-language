@@ -76,9 +76,9 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
@@ -89,9 +89,9 @@ use crate::model_check::hyper_counterexample::{
     HyperUndefined, MatchWitness, StepMark,
 };
 use crate::model_check::replay::{
-    disagreement, expand, fault, no_value_cause, refused, state_key_of, unfair_constraint,
-    LoopState, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
-    Position,
+    disagreement, expand, fault, no_value_cause, refused, state_key_of, stop_refusal,
+    unfair_constraint, LoopState, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement,
+    ModelTraceValue, Position,
 };
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
@@ -124,10 +124,11 @@ pub fn check_smt_product_binding(
     request: &HyperReplayRequest<'_, '_>,
     candidate: &fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity,
     owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<fsl_replay_base::model_check::hyper_smt_outcome::ProductMember>, ReplayRefusal> {
     use fsl_replay_base::model_check::hyper_smt_outcome::ProductMember;
-    subject::with_subjects(&request.subject, |clause, systems| {
-        smt_product::admit_instance(request, clause, systems)?;
+    subject::with_subjects(&request.subject, ctx, |clause, systems, ctx| {
+        smt_product::admit_instance(request, clause, systems, ctx)?;
         if clause.occurrence() != Some(candidate.clause()) {
             return Ok(Some(ProductMember::Clause));
         }
@@ -136,9 +137,9 @@ pub fn check_smt_product_binding(
         }
         for (candidate, selected) in candidate.subjects().iter().zip(&request.subject.subjects) {
             let supplied = candidate
-                .to_settlement_scope(owner)
-                .map_err(ReplayRefusal::ValueMaterialization)?;
-            if supplied != smt_product::checked_scope(selected, owner)? {
+                .to_settlement_scope(owner, ctx.bounds(), ctx.builder())
+                .map_err(|error| smt_product::scope_refusal(ctx, error))?;
+            if supplied != smt_product::checked_scope(selected, owner, ctx)? {
                 return Ok(Some(ProductMember::Subjects));
             }
         }
@@ -157,7 +158,7 @@ pub(crate) struct HyperReplay<'a, 's> {
     /// The recompiled clause.
     pub clause: &'a CheckedHyperClause,
     /// Span-free evaluator projection of the checked clause.
-    pub evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
+    pub evaluator_clause: &'a CheckedHyperClause,
     /// The `ModelSystem` of each trace variable's subject, in quantifier
     /// order.
     pub systems: Vec<&'a ModelSystem<'s>>,
@@ -178,8 +179,6 @@ pub(crate) struct HyperReplay<'a, 's> {
     /// `max_states`) when a `Closed` counterexample of an HP-3 clause
     /// recomputes the existential variables' executions.
     pub max_states: u64,
-    /// The route's execution context: value bounds, cancellation and storage.
-    pub exec: &'a Exec<'a>,
 }
 
 /// Source-free inputs for replaying the same HP-1 execution tuple.
@@ -190,8 +189,6 @@ pub(crate) struct ModelRelationReplayInput<'a, 's> {
     pub evaluator: &'a dyn ModelEvaluator,
     /// One original model system per execution in binding order.
     pub systems: Vec<&'a ModelSystem<'s>>,
-    /// The route's execution context: value bounds, cancellation and storage.
-    pub exec: &'a Exec<'a>,
 }
 
 /// Replay an FR-179 `step-tuple` counterexample against the checked relation.
@@ -202,9 +199,10 @@ pub(crate) struct ModelRelationReplayInput<'a, 's> {
 pub fn replay_model_relation_tuple(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    subject::with_relation(request, |replay| {
-        replay_model_relation_on(replay, counterexample)
+    subject::with_relation(request, ctx, |replay, ctx| {
+        replay_model_relation_on(replay, counterexample, ctx)
     })
     .map(ModelTraceSettlement::new)
 }
@@ -218,6 +216,7 @@ pub fn replay_model_relation_tuple(
 fn replay_model_relation_on(
     replay: &ModelRelationReplayInput<'_, '_>,
     counterexample: &HyperCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     let executions = replay.relation.executions();
     let aliases = replay.relation.execution_aliases();
@@ -266,7 +265,7 @@ fn replay_model_relation_on(
         {
             return Err(shape_error("does not name the checked execution tuple"));
         }
-        let positions = match reexecute(system, trace, TraceEdges::Relation(replay.exec))? {
+        let positions = match reexecute(system, trace, TraceEdges::Relation, ctx)? {
             Some(positions) => positions,
             None => return Ok(no_value()),
         };
@@ -287,12 +286,12 @@ fn replay_model_relation_on(
             .ok_or_else(|| fault("relation-trace-has-a-post-state"))?;
         pre_observations.push(
             system
-                .observe(pre.state.state())
+                .observe(pre.state.state(), ctx)
                 .map_err(|_| fault("relation-pre-state-observes"))?,
         );
         post_observations.push(
             system
-                .observe(post.state.state())
+                .observe(post.state.state(), ctx)
                 .map_err(|_| fault("relation-post-state-observes"))?,
         );
         post_state_keys.push(post.state_key.clone());
@@ -324,7 +323,7 @@ fn replay_model_relation_on(
                 pre: &pre,
                 post: &post,
             },
-            replay.exec,
+            ctx,
         )
         .map_err(|_| fault("checked-relation-body-evaluates"))?;
     Ok(match (undefined_claim, evaluation) {
@@ -389,9 +388,10 @@ fn replay_model_relation_on(
 pub fn replay_hyper_trace_tuple(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    subject::with_replay(request, |replay| {
-        replay_hyper_trace_on(replay, counterexample)
+    subject::with_replay(request, ctx, |replay, ctx| {
+        replay_hyper_trace_on(replay, counterexample, ctx)
     })
     .map(ModelTraceSettlement::new)
 }
@@ -400,6 +400,7 @@ pub fn replay_hyper_trace_tuple(
 fn replay_hyper_trace_on(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     if counterexample.kind == HyperCounterexampleKind::StepTuple {
         return Err(shape_error(
@@ -418,7 +419,7 @@ fn replay_hyper_trace_on(
         // executions of any lengths, `align skip` or not, with the producer's
         // own reading (ADR-023 HV-8); a lasso clause marks no step.
         if closed_profile {
-            return closed_undefined(replay, counterexample, claimed);
+            return closed_undefined(replay, counterexample, claimed, ctx);
         }
         if counterexample
             .traces
@@ -431,10 +432,10 @@ fn replay_hyper_trace_on(
         }
     }
     if counterexample.kind == HyperCounterexampleKind::Projected {
-        return projected(replay, counterexample);
+        return projected(replay, counterexample, ctx);
     }
     if counterexample.kind == HyperCounterexampleKind::Closed {
-        return closed(replay, counterexample);
+        return closed(replay, counterexample, ctx);
     }
     // A clause with `align skip` is read over projected prefixes, so even an
     // `Undefined` counterexample of one has paths of unequal length and
@@ -446,20 +447,27 @@ fn replay_hyper_trace_on(
             _ => shape_error(WRONG_KIND_FOR_ALIGN_SKIP),
         });
     }
-    shape(replay, counterexample)?;
-    let Some(executed) = execute(replay, counterexample)? else {
+    shape(replay, counterexample, ctx)?;
+    let Some(executed) = execute(replay, counterexample, ctx)? else {
         return Ok(no_value());
     };
     match &counterexample.kind {
         HyperCounterexampleKind::Lockstep { loop_entry } => {
-            lockstep(replay, counterexample, &executed, *loop_entry)
+            lockstep(replay, counterexample, &executed, *loop_entry, ctx)
         }
         HyperCounterexampleKind::WitnessExhausted {
             loop_entry,
             position,
-        } => witness_exhausted(replay, counterexample, &executed, *loop_entry, *position),
+        } => witness_exhausted(
+            replay,
+            counterexample,
+            &executed,
+            *loop_entry,
+            *position,
+            ctx,
+        ),
         HyperCounterexampleKind::Undefined(claimed) => {
-            undefined(replay, counterexample, &executed, claimed)
+            undefined(replay, counterexample, &executed, claimed, ctx)
         }
         HyperCounterexampleKind::Projected => {
             Err(fault("an-unreplayed-counterexample-is-refused-first"))
@@ -476,14 +484,15 @@ pub fn check_match_witness(
     request: &HyperReplayRequest<'_, '_>,
     witness: &MatchWitness,
     replay_limits: ReplayLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> MatchWitnessCheck {
     if let Err(bound) = BoundExceeded::check(witness.measured_bytes(), replay_limits) {
         return MatchWitnessCheck::Refused(ReplayRefusal::Request(
             crate::request::ReplayRequestRefusal::BoundExceeded(bound),
         ));
     }
-    subject::with_replay(request, |replay| {
-        Ok(check_match_witness_on(replay, witness, replay_limits))
+    subject::with_replay(request, ctx, |replay, ctx| {
+        Ok(check_match_witness_on(replay, witness, replay_limits, ctx))
     })
     .unwrap_or_else(MatchWitnessCheck::Refused)
 }
@@ -493,18 +502,29 @@ fn check_match_witness_on(
     replay: &HyperReplay<'_, '_>,
     witness: &MatchWitness,
     replay_limits: ReplayLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> MatchWitnessCheck {
     if let Err(bound) = BoundExceeded::check(witness.measured_bytes(), replay_limits) {
         return MatchWitnessCheck::Refused(ReplayRefusal::Request(
             crate::request::ReplayRequestRefusal::BoundExceeded(bound),
         ));
     }
+    let mut traces = Vec::new();
+    if traces.try_reserve_exact(witness.traces.len()).is_err() {
+        return MatchWitnessCheck::Refused(fault("match-witness-traces-reserve"));
+    }
+    for trace in &witness.traces {
+        match trace.copy_within(ctx.bounds(), ctx.builder()) {
+            Ok(trace) => traces.push(trace),
+            Err(stop) => return MatchWitnessCheck::Refused(stop_refusal(ctx, stop)),
+        }
+    }
     let counterexample = HyperCounterexample {
         kind: HyperCounterexampleKind::Lockstep {
             loop_entry: witness.loop_entry,
         },
         instance: witness.instance.clone(),
-        traces: witness.traces.clone(),
+        traces,
         trace_position: 0,
     };
     if !counterexample.marks_match_kind() {
@@ -512,12 +532,12 @@ fn check_match_witness_on(
             "marks its steps other than as its kind does: every step of a projected one and none of any other",
         ));
     }
-    if let Err(refusal) =
-        shape(replay, &counterexample).and_then(|()| instance_of_clause(replay, &witness.instance))
+    if let Err(refusal) = shape(replay, &counterexample, ctx)
+        .and_then(|()| instance_of_clause(replay, &witness.instance, ctx))
     {
         return MatchWitnessCheck::Refused(refusal);
     }
-    let executed = match execute(replay, &counterexample) {
+    let executed = match execute(replay, &counterexample, ctx) {
         Ok(Some(executed)) => executed,
         Ok(None) => {
             return MatchWitnessCheck::Refused(shape_error(
@@ -526,7 +546,7 @@ fn check_match_witness_on(
         }
         Err(refusal) => return MatchWitnessCheck::Refused(refusal),
     };
-    match universal_lasso(replay, &counterexample, &executed, witness.loop_entry) {
+    match universal_lasso(replay, &counterexample, &executed, witness.loop_entry, ctx) {
         Ok(Some(())) => MatchWitnessCheck::Accepted,
         Ok(None) => MatchWitnessCheck::Refused(shape_error(
             "could not be checked within the subject's evaluation limits",
@@ -541,6 +561,7 @@ fn check_match_witness_on(
 fn instance_of_clause(
     replay: &HyperReplay<'_, '_>,
     instance: &[(String, String)],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let parameters = replay.clause.parameters();
     if instance.len() != parameters.len()
@@ -564,9 +585,11 @@ fn instance_of_clause(
             })
             .ok_or_else(|| fault("a-parameter-alias-has-a-trace"))?;
         let listed = system
-            .claim_instances(&filament_exact::ValueType::Reference(
-                parameter.object().clone(),
-            ))
+            .claim_instances(
+                &filament_exact::ValueType::Reference(parameter.object().clone()),
+                ctx.bounds(),
+                ctx.builder(),
+            )
             .map_err(|refusal| match refusal {
                 fsl_eval::simulation::model::NoClaimInstances::NotSimulated(refusal) => {
                     refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
@@ -615,6 +638,7 @@ fn shape_error(reason: &'static str) -> ReplayRefusal {
 fn shape(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let traced = match counterexample.kind {
         HyperCounterexampleKind::WitnessExhausted { .. } => {
@@ -622,7 +646,7 @@ fn shape(
         }
         _ => replay.clause.quantifiers().len(),
     };
-    about_clause(replay, counterexample, traced)?;
+    about_clause(replay, counterexample, traced, ctx)?;
     let steps = counterexample.steps();
     if counterexample
         .traces
@@ -688,6 +712,7 @@ fn about_clause(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
     traced: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let quantifiers = replay.clause.quantifiers();
     if counterexample.traces.len() != traced || replay.systems.len() != quantifiers.len() {
@@ -708,7 +733,7 @@ fn about_clause(
     if counterexample.instance != bound {
         return Err(shape_error("names an instance other than the request's"));
     }
-    instance_of_clause(replay, &counterexample.instance)
+    instance_of_clause(replay, &counterexample.instance, ctx)
 }
 
 /// Every trace re-executed: one position per state, for each trace variable.
@@ -716,10 +741,11 @@ fn about_clause(
 fn execute(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Vec<Vec<Position>>>, ReplayRefusal> {
     let mut executed = Vec::with_capacity(counterexample.traces.len());
     for (trace, system) in counterexample.traces.iter().zip(&replay.systems) {
-        match reexecute(system, trace, TraceEdges::Ordinary)? {
+        match reexecute(system, trace, TraceEdges::Ordinary, ctx)? {
             Some(positions) => executed.push(positions),
             None => return Ok(None),
         }
@@ -729,22 +755,23 @@ fn execute(
 
 /// The edge semantics of the checked claim whose trace is replayed.
 #[derive(Clone, Copy)]
-enum TraceEdges<'a> {
+enum TraceEdges {
     Ordinary,
-    Relation(&'a Exec<'a>),
+    Relation,
 }
 
 /// Re-execute `trace` from its initial state (FR-128's rules).
 fn reexecute(
     system: &ModelSystem<'_>,
     trace: &HyperTrace,
-    edges: TraceEdges<'_>,
+    edges: TraceEdges,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Vec<Position>>, ReplayRefusal> {
     if !trace.results.is_empty() && trace.results.len() != trace.steps.len() {
         return Err(shape_error("has one result slot per transition"));
     }
     let initial = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(crate::model_check::replay::native_construction)?;
     let count = initial.len();
     let index = usize::try_from(trace.initial).unwrap_or(usize::MAX);
@@ -752,15 +779,15 @@ fn reexecute(
         .into_iter()
         .nth(index)
         .ok_or_else(|| refused(ModelTraceRefusal::InitialState { index, count }))?;
-    let state_key = state_key_of(system, &state)?;
+    let state_key = state_key_of(system, &state, ctx)?;
     let mut positions = vec![Position { state, state_key }];
     for (index, step) in trace.steps.iter().enumerate() {
         let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
         let expanded = match edges {
-            TraceEdges::Ordinary => expand(system, &current.state)?,
-            TraceEdges::Relation(exec) => {
-                exec.poll().map_err(ReplayRefusal::Stopped)?;
-                match system.relation_successors(&current.state, exec.bounds().cancel()) {
+            TraceEdges::Ordinary => expand(system, &current.state, ctx)?,
+            TraceEdges::Relation => {
+                ctx.poll().map_err(ReplayRefusal::Stopped)?;
+                match system.relation_successors(&current.state, ctx) {
                     Ok(expansion) => Ok(fsl_eval::simulation::Expansion {
                         successors: expansion
                             .successors
@@ -770,7 +797,7 @@ fn reexecute(
                         findings: expansion.findings,
                     }),
                     Err(stop) => {
-                        exec.poll().map_err(ReplayRefusal::Stopped)?;
+                        ctx.poll().map_err(ReplayRefusal::Stopped)?;
                         if stop.is_internal_failure() {
                             return Err(fault("model-expansion"));
                         }
@@ -815,7 +842,7 @@ fn reexecute(
                         continue;
                     }
                     enabled = true;
-                    let state_key = state_key_of(system, &next)?;
+                    let state_key = state_key_of(system, &next, ctx)?;
                     state_keys.push(state_key.clone());
                     if state_key == step.post_state {
                         reached = Some(Position {
@@ -863,6 +890,7 @@ fn matched(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
     joint: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<MatchReading>, ReplayRefusal> {
     if !fsl_semantics::source::has_universal_match(replay.clause) {
         return Ok(Some(MatchReading::Holds));
@@ -870,7 +898,7 @@ fn matched(
     let labels: Vec<StepLabel<'_>> = (0..fsl_semantics::source::hyper_universals(replay.clause))
         .map(|component| label(counterexample, component, joint))
         .collect();
-    universal_reading(replay, &labels)
+    universal_reading(replay, &labels, ctx)
 }
 
 /// `μ_U` over the universal components' step `labels`; a stop of the route's
@@ -878,13 +906,11 @@ fn matched(
 fn universal_reading(
     replay: &HyperReplay<'_, '_>,
     labels: &[StepLabel<'_>],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<MatchReading>, ReplayRefusal> {
-    match replay
-        .matcher
-        .universal(replay.instance, labels, replay.exec)
-    {
+    match replay.matcher.universal(replay.instance, labels, ctx) {
         Ok(reading) => Ok(Some(reading)),
-        Err(stop) => Err(ReplayRefusal::Stopped(stop.record)),
+        Err(stop) => Err(stop_refusal(ctx, stop.stop)),
     }
 }
 
@@ -893,6 +919,7 @@ fn matched_existentially(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
     joint: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<MatchReading>, ReplayRefusal> {
     if !fsl_semantics::source::has_existential_match(replay.clause) {
         return Ok(Some(MatchReading::Holds));
@@ -900,12 +927,9 @@ fn matched_existentially(
     let labels: Vec<StepLabel<'_>> = (0..counterexample.traces.len())
         .map(|component| label(counterexample, component, joint))
         .collect();
-    match replay
-        .matcher
-        .existential(replay.instance, &labels, replay.exec)
-    {
+    match replay.matcher.existential(replay.instance, &labels, ctx) {
         Ok(reading) => Ok(Some(reading)),
-        Err(stop) => Err(ReplayRefusal::Stopped(stop.record)),
+        Err(stop) => Err(stop_refusal(ctx, stop.stop)),
     }
 }
 
@@ -936,7 +960,7 @@ impl TupleLetters for Reexecuted<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let mut states: Vec<&ModelSimState> = Vec::with_capacity(components.len());
         for (component, read) in components.iter().enumerate() {
@@ -950,7 +974,7 @@ impl TupleLetters for Reexecuted<'_> {
             states.push(&position.state);
         }
         self.letters
-            .atom(atom, self.instance, &states, exec)
+            .atom(atom, self.instance, &states, ctx)
             .map_err(LetterStop::from)
     }
 }
@@ -968,6 +992,7 @@ fn universal_lasso(
     counterexample: &HyperCounterexample,
     executed: &[Vec<Position>],
     loop_entry: u64,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<()>, ReplayRefusal> {
     let steps = counterexample.steps();
     let entry = usize::try_from(loop_entry).map_err(|_| fault("a-loop-entry-fits-usize"))?;
@@ -980,7 +1005,7 @@ fn universal_lasso(
         }
     }
     for joint in 1..=steps {
-        match matched(replay, counterexample, joint)? {
+        match matched(replay, counterexample, joint, ctx)? {
             Some(MatchReading::Holds) => {}
             Some(MatchReading::Refused {
                 outcome: fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
@@ -1000,7 +1025,8 @@ fn universal_lasso(
         }
     }
     for (component, trace) in counterexample.traces.iter().enumerate() {
-        let Some(unfair) = unfair_trace(replay, component, trace, &executed[component], entry)?
+        let Some(unfair) =
+            unfair_trace(replay, component, trace, &executed[component], entry, ctx)?
         else {
             return Ok(None);
         };
@@ -1021,8 +1047,9 @@ fn lockstep(
     counterexample: &HyperCounterexample,
     executed: &[Vec<Position>],
     loop_entry: u64,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
-    if universal_lasso(replay, counterexample, executed, loop_entry)?.is_none() {
+    if universal_lasso(replay, counterexample, executed, loop_entry, ctx)?.is_none() {
         return Ok(no_value());
     }
     let steps = counterexample.steps();
@@ -1037,24 +1064,20 @@ fn lockstep(
         instance: replay.instance,
         executed,
     };
-    let outcome = evaluate_tuple(
-        &replay.evaluator_clause,
-        &components,
-        &mut letters,
-        replay.exec,
-    )
-    .map_err(|refusal| match refusal {
-        refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) => {
-            ReplayRefusal::ObservedTemporalRefusal(refusal)
-        }
-        _ => fault("the-evaluator-reads-the-lasso"),
-    })?;
+    let outcome = evaluate_tuple(replay.evaluator_clause, &components, &mut letters, ctx).map_err(
+        |refusal| match refusal {
+            refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) => {
+                ReplayRefusal::ObservedTemporalRefusal(refusal)
+            }
+            _ => fault("the-evaluator-reads-the-lasso"),
+        },
+    )?;
     Ok(match outcome {
         TemporalOutcome::Violated { at } => ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: Some(at.index()),
         },
-        TemporalOutcome::Stopped(record) => return Err(ReplayRefusal::Stopped(record)),
+        TemporalOutcome::Incomplete(record) => return Err(ReplayRefusal::Stopped(record)),
         TemporalOutcome::WindowLimitReached(_) => no_value(),
         other => ModelTraceObservation::Inconclusive(disagreement(other.category())),
     })
@@ -1072,11 +1095,15 @@ fn witness_exhausted(
     executed: &[Vec<Position>],
     loop_entry: u64,
     position: u64,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
-    if universal_lasso(replay, counterexample, executed, loop_entry)?.is_none() {
+    if universal_lasso(replay, counterexample, executed, loop_entry, ctx)?.is_none() {
         return Ok(no_value());
     }
-    let evaluator_clause = &replay.evaluator_clause;
+    // The product holds the route's context for its own evaluations; the
+    // replay's state keys and the product's trait calls use the probe.
+    let mut probe = crate::model_check::replay::product_probe(ctx);
+    let evaluator_clause = replay.evaluator_clause;
     let mut product = match WitnessProduct::new(WitnessInputs {
         systems: replay.systems.clone(),
         universal: evaluator_clause
@@ -1094,17 +1121,17 @@ fn witness_exhausted(
         existential_match: has_existential_match(evaluator_clause).then_some(replay.matcher),
         max_automaton_states: u64::MAX,
         max_witness_set: replay.max_witness_set,
-        exec: replay.exec,
+        ctx,
     }) {
         Ok(product) => product,
         Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
-            replay.exec.poll().map_err(ReplayRefusal::Stopped)?;
+            probe.poll().map_err(ReplayRefusal::Stopped)?;
             return Ok(no_value());
         }
         Err(_) => return Err(fault("the-recompiled-body-translates")),
     };
     if product.start().is_err() {
-        return halted(replay, &product);
+        return halted(replay, &product, &probe);
     }
     // The product's state at joint position 0 is the one whose components are
     // the traces' initial states.
@@ -1115,9 +1142,12 @@ fn witness_exhausted(
         loop_len: steps - entry,
         steps,
     };
-    let at = |state: &HyperState, joint: usize| -> Result<bool, ReplayRefusal> {
+    let at = |state: &HyperState,
+              joint: usize,
+              probe: &EvalContext<'_>|
+     -> Result<bool, ReplayRefusal> {
         for (component, model) in state.components.iter().enumerate() {
-            let state_key = state_key_of(replay.systems[component], model)?;
+            let state_key = state_key_of(replay.systems[component], model, probe)?;
             if executed[component][lasso.state(joint)].state_key != state_key {
                 return Ok(false);
             }
@@ -1125,8 +1155,8 @@ fn witness_exhausted(
         Ok(true)
     };
     let mut current = None;
-    for state in product.initial() {
-        if at(&state, 0)? {
+    for state in product.initial(&mut probe) {
+        if at(&state, 0, &probe)? {
             current = Some(state);
             break;
         }
@@ -1145,8 +1175,8 @@ fn witness_exhausted(
                     })
                     .collect(),
             );
-            let Ok(expansion) = product.successors(&current) else {
-                return halted(replay, &product);
+            let Ok(expansion) = product.successors(&current, &mut probe) else {
+                return halted(replay, &product, &probe);
             };
             // A finding says the expansion dropped a member, or could not tell
             // whether it did: the set that follows is not the one the engine
@@ -1158,7 +1188,7 @@ fn witness_exhausted(
             for (taken, state) in expansion.successors {
                 if taken == step
                     && matches!(state.property, Property::Witnesses(_))
-                    && at(&state, joint)?
+                    && at(&state, joint, &probe)?
                 {
                     next = Some(state);
                     break;
@@ -1242,17 +1272,34 @@ fn drops_a_member(finding: &HyperFinding) -> bool {
 #[implements("FR-255-AC-1")]
 fn halted(
     replay: &HyperReplay<'_, '_>,
-    product: &WitnessProduct<'_, '_>,
+    product: &WitnessProduct<'_, '_, '_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
-    witness_halt_result(product.take_halt(), replay.max_witness_set)
+    witness_halt_result(product.take_halt(), replay.max_witness_set, ctx)
 }
 
 #[implements("FR-255-AC-1")]
 fn witness_halt_result(
     halt: Option<HyperProductHalt>,
     max_witness_set: u64,
+    ctx: &EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     match halt {
+        Some(HyperProductHalt::Stopped(stop)) => Err(stop_refusal(ctx, stop)),
+        Some(HyperProductHalt::Cancelled(cause)) => {
+            Err(stop_refusal(ctx, filament_exact::Stop::Cancelled { cause }))
+        }
+        Some(HyperProductHalt::Expansion { stop, .. })
+            if stop
+                .kernel
+                .as_deref()
+                .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_))) =>
+        {
+            match stop.kernel {
+                Some(kernel) => Err(stop_refusal(ctx, *kernel)),
+                None => Err(fault("a-kernel-halt-keeps-its-stop")),
+            }
+        }
         Some(HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause)))
         | Some(HyperProductHalt::ConstraintFamilyIncomplete(cause)) => {
             Ok(ModelTraceObservation::FamilyIncomplete(*cause))
@@ -1281,6 +1328,7 @@ fn unfair_trace(
     trace: &HyperTrace,
     positions: &[Position],
     entry: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<bool>, ReplayRefusal> {
     let system = replay.systems[component];
     let fairness = &replay.clause.quantifiers()[component].fairness();
@@ -1290,7 +1338,7 @@ fn unfair_trace(
         match step {
             HyperStep::TerminalStutter => stutters += 1,
             HyperStep::Model(ModelStep { transition, .. }) => {
-                let Ok(expansion) = expand(system, &positions[index].state)? else {
+                let Ok(expansion) = expand(system, &positions[index].state, ctx)? else {
                     return Ok(None);
                 };
                 states.push(LoopState {
@@ -1319,7 +1367,7 @@ fn unfair_trace(
         terminal_stutter_delay: None,
     };
     Ok(Some(
-        unfair_constraint(system, &states, lasso, fairness)?.is_some(),
+        unfair_constraint(system, &states, &lasso, fairness)?.is_some(),
     ))
 }
 
@@ -1339,6 +1387,7 @@ fn undefined(
     counterexample: &HyperCounterexample,
     executed: &[Vec<Position>],
     claimed: &HyperUndefined,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     let steps = counterexample.steps();
     let automaton = translate_negation(
@@ -1350,7 +1399,7 @@ fn undefined(
     let mut found = None;
     'positions: for joint in 0..=steps {
         if joint >= 1 {
-            match matched(replay, counterexample, joint)? {
+            match matched(replay, counterexample, joint, ctx)? {
                 Some(MatchReading::Holds) => {}
                 Some(MatchReading::Undefined { conjunct, cause }) => {
                     found = Some(Found {
@@ -1379,7 +1428,7 @@ fn undefined(
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
             }
-            match matched_existentially(replay, counterexample, joint)? {
+            match matched_existentially(replay, counterexample, joint, ctx)? {
                 Some(MatchReading::Holds) => {}
                 Some(MatchReading::Undefined { conjunct, cause }) => {
                     found = Some(Found {
@@ -1413,7 +1462,7 @@ fn undefined(
         }
         let at = states(executed, joint)?;
         for atom in automaton.atoms() {
-            match replay.letters.atom(*atom, replay.instance, &at, replay.exec) {
+            match replay.letters.atom(*atom, replay.instance, &at, ctx) {
                 Ok(AtomReading::Undefined(cause)) => {
                     found = Some(Found {
                         position: joint,
@@ -1433,7 +1482,7 @@ fn undefined(
             }
         }
         for (component, system) in replay.systems.iter().enumerate() {
-            let Ok(expansion) = expand(*system, &executed[component][joint].state)? else {
+            let Ok(expansion) = expand(*system, &executed[component][joint].state, ctx)? else {
                 return Ok(no_value());
             };
             if let Some(undefined) = expansion
@@ -1478,9 +1527,10 @@ fn closed_undefined(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
     claimed: &HyperUndefined,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     let clause = replay.clause;
-    about_clause(replay, counterexample, clause.quantifiers().len())?;
+    about_clause(replay, counterexample, clause.quantifiers().len(), ctx)?;
     let aligned = !clause.align_skip().is_empty();
     if counterexample
         .traces
@@ -1496,7 +1546,7 @@ fn closed_undefined(
     } else {
         Vec::new()
     };
-    let Some(executed) = execute(replay, counterexample)? else {
+    let Some(executed) = execute(replay, counterexample, ctx)? else {
         return Ok(no_value());
     };
     let mut executions = Vec::with_capacity(executed.len());
@@ -1529,14 +1579,13 @@ fn closed_undefined(
         });
     }
     let inputs = ClosedInputs {
-        clause: &replay.evaluator_clause,
+        clause: replay.evaluator_clause,
         instance: replay.instance,
         letters: replay.letters,
         matcher: replay.matcher,
-        exec: replay.exec,
     };
     let tuple: Vec<&ClosedExecution> = executions.iter().collect();
-    let Some(found) = first_closed_undefined(&inputs, &replay.systems, &tuple)? else {
+    let Some(found) = first_closed_undefined(&inputs, &replay.systems, &tuple, ctx)? else {
         return Ok(ModelTraceObservation::Inconclusive(disagreement(
             Category::Success,
         )));
@@ -1570,7 +1619,7 @@ fn closed_undefined(
         ) else {
             return Err(fault("an-undefined-component-is-traced"));
         };
-        let Some(key) = closed_found_key(system, replay.identity, aligned, execution, &found)?
+        let Some(key) = closed_found_key(system, replay.identity, aligned, execution, &found, ctx)?
         else {
             return Err(fault("an-undefined-position-is-a-state"));
         };
@@ -1646,8 +1695,9 @@ fn first_closed_undefined(
     inputs: &ClosedInputs<'_>,
     systems: &[&ModelSystem<'_>],
     executions: &[&ClosedExecution],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ClosedFirst>, ReplayRefusal> {
-    let judged = match judge_closed_tuple(inputs, executions) {
+    let judged = match judge_closed_tuple(inputs, executions, ctx) {
         ClosedVerdict::NativeConstruction(original) => {
             return Err(ReplayRefusal::ObservedTemporalRefusal(
                 fsl_eval::temporal::TemporalRefusal::NativeConstruction(original),
@@ -1674,7 +1724,8 @@ fn first_closed_undefined(
         ClosedVerdict::MatchUndetermined { .. } => {
             return Ok(Some(ClosedFirst::NoValue));
         }
-        ClosedVerdict::Stopped(record) => {
+        ClosedVerdict::Stopped { stop, .. } => return Err(stop_refusal(ctx, stop)),
+        ClosedVerdict::Incomplete(record) => {
             return Ok(Some(ClosedFirst::Stopped(record)));
         }
         ClosedVerdict::FamilyIncomplete(cause) => {
@@ -1717,7 +1768,7 @@ fn first_closed_undefined(
                 let Some(system) = systems.get(component) else {
                     return Err(fault("the-closed-tuple-evaluates"));
                 };
-                let Ok(expansion) = expand(*system, state)? else {
+                let Ok(expansion) = expand(*system, state, ctx)? else {
                     return Ok(Some(ClosedFirst::NoValue));
                 };
                 if let Some(contract) = expansion
@@ -1765,6 +1816,7 @@ fn closed_found_key(
     aligned: bool,
     execution: &ClosedExecution,
     found: &ClosedFound,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<fsl_eval::simulation::StateKey>, ReplayRefusal> {
     let index = match found.state {
         Some(index) => Some(index),
@@ -1791,10 +1843,13 @@ fn closed_found_key(
     let Some(state) = index.and_then(|index| execution.states.get(index)) else {
         return Ok(None);
     };
-    system
-        .state_key(state, identity)
-        .map(|(_, key)| Some(key))
-        .map_err(|error| refused(ModelTraceRefusal::Identity(error)))
+    match system.state_key(state, identity, ctx) {
+        Ok((_, key)) => Ok(Some(key)),
+        Err(fsl_eval::simulation::StateKeyError::Encoding(error)) => {
+            Err(refused(ModelTraceRefusal::Identity(error)))
+        }
+        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(stop_refusal(ctx, stop)),
+    }
 }
 
 /// `found` as the payload spells it: the joint position, the state keys of the
@@ -1832,6 +1887,7 @@ fn evaluated(
 fn projected(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     if replay.clause.form() != Some(HyperForm::ProjectionAligned) {
         return Err(shape_error(
@@ -1845,7 +1901,12 @@ fn projected(
             "is a projected counterexample, which stutter-extends a terminal state, of an event-position clause, whose counterexamples are closed",
         ));
     }
-    about_clause(replay, counterexample, replay.clause.quantifiers().len())?;
+    about_clause(
+        replay,
+        counterexample,
+        replay.clause.quantifiers().len(),
+        ctx,
+    )?;
     let visible = visible_steps(replay, counterexample)?;
     let projected = visible.first().map_or(0, Vec::len);
     if visible.iter().any(|steps| steps.len() != projected) {
@@ -1854,7 +1915,7 @@ fn projected(
     if counterexample.trace_position != u64::try_from(projected).unwrap_or(u64::MAX) {
         return Err(shape_error(POSITION_NOT_VISIBLE));
     }
-    let Some(executed) = execute(replay, counterexample)? else {
+    let Some(executed) = execute(replay, counterexample, ctx)? else {
         return Ok(no_value());
     };
     for joint in 1..=projected {
@@ -1870,7 +1931,7 @@ fn projected(
         let reading = if !fsl_semantics::source::has_universal_match(replay.clause) {
             Some(MatchReading::Holds)
         } else {
-            universal_reading(replay, &labels)?
+            universal_reading(replay, &labels, ctx)?
         };
         match reading {
             Some(MatchReading::Holds) => {}
@@ -1901,7 +1962,7 @@ fn projected(
                 .collect()
         })
         .collect();
-    let evaluate = |len: usize| -> Result<TemporalOutcome, ReplayRefusal> {
+    let mut evaluate = |len: usize| -> Result<TemporalOutcome, ReplayRefusal> {
         let mut letters = ProjectedLetters {
             letters: replay.letters,
             instance: replay.instance,
@@ -1909,10 +1970,10 @@ fn projected(
             entered: &entered,
         };
         evaluate_projected_prefix(
-            &replay.evaluator_clause,
+            replay.evaluator_clause,
             u64::try_from(len).unwrap_or(u64::MAX),
             &mut letters,
-            replay.exec,
+            ctx,
         )
         .map_err(|refusal| match refusal {
             refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) => {
@@ -1926,7 +1987,7 @@ fn projected(
     // replay (`Verdicts` or `ReplayParity`); this follows FR-183 (QSL-1044).
     match evaluate(longest)? {
         TemporalOutcome::Violated { .. } => {}
-        TemporalOutcome::Stopped(record) => return Err(ReplayRefusal::Stopped(record)),
+        TemporalOutcome::Incomplete(record) => return Err(ReplayRefusal::Stopped(record)),
         TemporalOutcome::WindowLimitReached(_) => {
             return Ok(no_value());
         }
@@ -1945,7 +2006,7 @@ fn projected(
         let middle = low + (high - low) / 2;
         match evaluate(middle)? {
             TemporalOutcome::Violated { .. } => high = middle,
-            TemporalOutcome::Stopped(record) => return Err(ReplayRefusal::Stopped(record)),
+            TemporalOutcome::Incomplete(record) => return Err(ReplayRefusal::Stopped(record)),
             TemporalOutcome::WindowLimitReached(_) => {
                 return Ok(no_value());
             }
@@ -2015,7 +2076,7 @@ impl TupleLetters for ProjectedLetters<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let mut states: Vec<&ModelSimState> = Vec::with_capacity(components.len());
         for (component, read) in components.iter().enumerate() {
@@ -2030,7 +2091,7 @@ impl TupleLetters for ProjectedLetters<'_> {
             states.push(&position.state);
         }
         self.letters
-            .atom(atom, self.instance, &states, exec)
+            .atom(atom, self.instance, &states, ctx)
             .map_err(LetterStop::from)
     }
 }
@@ -2045,6 +2106,7 @@ impl TupleLetters for ProjectedLetters<'_> {
 fn closed(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     let clause = replay.clause;
     let exists = match clause.form() {
@@ -2068,7 +2130,7 @@ fn closed(
     } else {
         clause.quantifiers().len()
     };
-    about_clause(replay, counterexample, traced)?;
+    about_clause(replay, counterexample, traced, ctx)?;
     let Some(horizon) = closed_horizon(replay.evaluator_clause.formula()) else {
         return Err(fault("a-body-has-a-horizon"));
     };
@@ -2087,7 +2149,7 @@ fn closed(
     } else {
         Vec::new()
     };
-    let Some(executed) = execute(replay, counterexample)? else {
+    let Some(executed) = execute(replay, counterexample, ctx)? else {
         return Ok(no_value());
     };
     let mut executions = Vec::with_capacity(executed.len());
@@ -2128,7 +2190,7 @@ fn closed(
             ));
         }
         if !covers {
-            let Ok(expansion) = expand(*system, &last.state)? else {
+            let Ok(expansion) = expand(*system, &last.state, ctx)? else {
                 return Ok(no_value());
             };
             if !expansion.successors.is_empty() {
@@ -2147,11 +2209,10 @@ fn closed(
         });
     }
     let inputs = ClosedInputs {
-        clause: &replay.evaluator_clause,
+        clause: replay.evaluator_clause,
         instance: replay.instance,
         letters: replay.letters,
         matcher: replay.matcher,
-        exec: replay.exec,
     };
     let reproduced = |position: u64| {
         if position == counterexample.trace_position {
@@ -2165,7 +2226,7 @@ fn closed(
     };
     if !exists {
         let tuple: Vec<&ClosedExecution> = executions.iter().collect();
-        return Ok(match judge_closed_tuple(&inputs, &tuple) {
+        return Ok(match judge_closed_tuple(&inputs, &tuple, ctx) {
             ClosedVerdict::NativeConstruction(original) => {
                 return Err(ReplayRefusal::ObservedTemporalRefusal(
                     fsl_eval::temporal::TemporalRefusal::NativeConstruction(original),
@@ -2182,9 +2243,8 @@ fn closed(
             }
             ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
             ClosedVerdict::MatchUndetermined { .. } | ClosedVerdict::Undefined(_) => no_value(),
-            ClosedVerdict::Stopped(record) => {
-                return Err(ReplayRefusal::Stopped(record));
-            }
+            ClosedVerdict::Stopped { stop, .. } => return Err(stop_refusal(ctx, stop)),
+            ClosedVerdict::Incomplete(record) => return Err(ReplayRefusal::Stopped(record)),
             ClosedVerdict::FamilyIncomplete(cause) => {
                 ModelTraceObservation::FamilyIncomplete(*cause)
             }
@@ -2196,13 +2256,7 @@ fn closed(
     let mut lists = Vec::new();
     for (component, system) in replay.systems.iter().enumerate().skip(traced) {
         let limit = usize::try_from(replay.max_states).unwrap_or(usize::MAX);
-        match closed_executions(
-            system,
-            horizon,
-            limit,
-            &BTreeSet::new(),
-            replay.exec.bounds().cancel(),
-        ) {
+        match closed_executions(system, horizon, limit, &BTreeSet::new(), ctx) {
             Ok(list) => lists.push(list),
             Err(ClosedStop::Executions { .. }) => {
                 return Ok(ModelTraceObservation::Stopped {
@@ -2223,7 +2277,13 @@ fn closed(
     let universal: Vec<&ClosedExecution> = executions.iter().collect();
     let existentials: Vec<&[ClosedExecution]> = lists.iter().map(Vec::as_slice).collect();
     Ok(
-        match search_partner(&inputs, &universal, &existentials, replay.max_witness_set) {
+        match search_partner(
+            &inputs,
+            &universal,
+            &existentials,
+            replay.max_witness_set,
+            ctx,
+        ) {
             PartnerSearch::Exhausted { position } => reproduced(position),
             PartnerSearch::Witnessed => {
                 ModelTraceObservation::Inconclusive(disagreement(Category::Success))
@@ -2243,13 +2303,18 @@ fn closed(
             PartnerSearch::Stopped(ClosedVerdict::Fault(_)) => {
                 return Err(fault("the-closed-tuple-evaluates"));
             }
-            PartnerSearch::Stopped(ClosedVerdict::Stopped(record)) => {
+            PartnerSearch::Stopped(ClosedVerdict::Stopped { stop, .. }) => {
+                return Err(stop_refusal(ctx, stop));
+            }
+            PartnerSearch::Stopped(ClosedVerdict::Incomplete(record)) => {
                 return Err(ReplayRefusal::Stopped(record));
             }
             PartnerSearch::Stopped(_) | PartnerSearch::Undefined { .. } => no_value(),
-            PartnerSearch::Cancelled => {
-                replay.exec.poll().map_err(ReplayRefusal::Stopped)?;
-                no_value()
+            PartnerSearch::Cancelled(stop) => {
+                return Err(match ctx.portable_stop(stop, None) {
+                    Ok(record) => ReplayRefusal::Stopped(record),
+                    Err(_) => fault("a-cancel-is-a-stop"),
+                })
             }
         },
     )

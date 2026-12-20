@@ -13,14 +13,14 @@ use num_integer::Integer as _;
 /// becomes M+event_time. This keeps the existing nonnegative Zone owner and
 /// makes simultaneous old-origin carries and integral resets nonexpansive.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-fn anchored(cell: &LawCell, budget: &mut Budget<'_>) -> Result<Zone, Error> {
+fn anchored(cell: &LawCell, budget: &mut Budget<'_, '_>) -> Result<Zone, Error> {
     let old = cell.relation.dim();
     let dim = old.checked_add(1).ok_or(Error::KeySizeOverflow)?;
     let mut relation = budget.universe(dim)?;
     budget.constrain(&mut relation, 0, 1, &Integer::from(cell.shift).neg(), false)?;
     for left in 0..old {
         for right in 0..old {
-            budget.work()?;
+            budget.work(1)?;
             if let Some((mut value, strict)) = budget.bound(&cell.relation, left, right)? {
                 if left == 0 && right != 0 {
                     value = value.add(&Integer::from(cell.shift));
@@ -52,7 +52,7 @@ pub(super) fn assignment(
     known: &[Rational],
     old_error: &Rational,
     eta: &Rational,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<Vec<Rational>>, Error> {
     let zero = Rational::from_integer(Integer::from(0_u64));
     if old_error < &zero || eta <= &zero {
@@ -76,7 +76,7 @@ pub(super) fn assignment(
     // inequality. Strictness is relaxed here only for this endpoint check.
     for left in 0..dim {
         for right in 0..dim {
-            budget.work()?;
+            budget.work(1)?;
             if let Some((bound, _)) = budget.bound(&original, left, right)? {
                 let value = arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&endpoint[left], &endpoint[right]),
@@ -121,7 +121,7 @@ pub(super) fn assignment(
     }
     let mut lcd = num_bigint::BigInt::from(1_u64);
     for (_, _, value, _) in &constraints {
-        budget.work()?;
+        budget.work(1)?;
         lcd = lcd.lcm(value.denominator().as_big());
         budget.integer(&Integer::from_big(lcd.clone()))?;
     }
@@ -130,7 +130,7 @@ pub(super) fn assignment(
     let mut fiber = budget.universe(dim)?;
     for left in 0..dim {
         for right in 0..dim {
-            budget.work()?;
+            budget.work(1)?;
             if let Some((bound, strict)) = budget.bound(&original, left, right)? {
                 let value = bound.mul(&lcd);
                 budget.integer(&value)?;
@@ -160,9 +160,10 @@ pub(super) fn assignment(
     )?;
     budget.retain(dim.saturating_mul(std::mem::size_of::<Rational>()))?;
     let limits = budget.limits;
-    let exec = budget.exec;
+    let cancel = budget.cancel;
+    let meter = &mut *budget.meter;
     let witness = fiber.strict_witness(
-        |_| crate::probability_certificate::document::poll(exec),
+        |work| crate::probability_certificate::document::timed::charge_work(meter, cancel, work),
         |value| {
             if value.magnitude_bits() > limits.scalar_bits {
                 Err(crate::probability_certificate::document::exceeded(
@@ -185,7 +186,7 @@ pub(super) fn assignment(
     // no synthesized proposal can change the original minimum tie or law.
     for left in 0..dim {
         for right in 0..dim {
-            budget.work()?;
+            budget.work(1)?;
             if let Some((bound, strict)) = budget.bound(&original, left, right)? {
                 let value = arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&result[left], &result[right]),
@@ -217,11 +218,12 @@ pub(super) fn assignment(
 
 fn arithmetic(
     operation: filament_exact::RationalArithmetic<'_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,
-        budget.exec,
+        budget.meter,
+        budget.cancel,
     )?;
     crate::probability_certificate::document::check_scalar(&value, budget.limits)?;
     Ok(value)

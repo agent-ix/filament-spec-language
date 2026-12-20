@@ -20,7 +20,7 @@ fn admitted_with_package(
     Value,
     std::sync::Arc<filament_contract_model::CheckedPackageV2>,
 ) {
-    let packages = fsl_model_intake::package_input([domain_document()]).unwrap();
+    let packages = crate::emit::tests::model_input([domain_document()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -106,6 +106,7 @@ fn argument_names(node: &Value) -> Vec<&str> {
 )]
 #[test]
 fn the_package_records_the_observe_boundary() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (marked, checked_marked) = admitted_with_package(&flow("observe "));
     let role_id: filament_contract_model::CheckedNodeId =
         serde_json::from_value(node(&marked, &["Flow", "role", "Auditor"])["node_id"].clone())
@@ -162,12 +163,12 @@ fn the_package_records_the_observe_boundary() {
     // FR-322: a node id holds graph indexes, so the two packages compare
     // their nodes by structural key.
     use crate::wire_id::WireGraph;
-    let marked_graph = WireGraph::of_package_value(&marked).expect("the marked graph");
-    let plain_graph = WireGraph::of_package_value(&plain).expect("the plain graph");
-    let key_set = |graph: &WireGraph, wire: &Value| -> std::collections::BTreeSet<String> {
+    let marked_graph = WireGraph::of_package_value(&marked, &bounds, &storage).expect("the marked graph");
+    let plain_graph = WireGraph::of_package_value(&plain, &bounds, &storage).expect("the plain graph");
+    let key_set = |graph: &WireGraph, wire: &Value| -> std::collections::BTreeSet<filament_exact::NodeKey> {
         nodes(wire)
             .iter()
-            .map(|node| graph.key_of_value(&node["node_id"]).unwrap().to_string())
+            .map(|node| graph.key_of_value(&node["node_id"], &bounds, &storage).unwrap())
             .collect()
     };
     assert_eq!(nodes(&marked).len(), nodes(&plain).len());
@@ -178,34 +179,44 @@ fn the_package_records_the_observe_boundary() {
 
     let changed_ids = [
         marked_graph
-            .key_of_value(&node(&marked, &["Flow", "role", "Auditor"])["node_id"])
-            .unwrap()
-            .to_string(),
+            .key_of_value(&node(&marked, &["Flow", "role", "Auditor"])["node_id"], &bounds, &storage)
+            .unwrap(),
         marked_graph
-            .key_of_value(&node(&marked, &["Flow", "run", "Review"])["node_id"])
-            .unwrap()
-            .to_string(),
+            .key_of_value(&node(&marked, &["Flow", "run", "Review"])["node_id"], &bounds, &storage)
+            .unwrap(),
     ];
+    let body_of = |graph: &WireGraph, wire: &Value, node: &Value| {
+        let holder = nodes(wire)
+            .iter()
+            .position(|candidate| candidate == node)
+            .expect("the node is in the graph");
+        graph
+            .structural_value_in_row(
+                holder,
+                &node["body"],
+                &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                Default::default(),
+                &filament_exact::Cancel::new(),
+            )
+            .expect("a structural node body")
+    };
     for marked_node in nodes(&marked) {
         let plain_node = nodes(&plain)
             .iter()
             .find(|candidate| {
                 plain_graph
-                    .key_of_value(&candidate["node_id"])
+                    .key_of_value(&candidate["node_id"], &bounds, &storage)
                     .unwrap()
-                    .to_string()
                     == marked_graph
-                        .key_of_value(&marked_node["node_id"])
+                        .key_of_value(&marked_node["node_id"], &bounds, &storage)
                         .unwrap()
-                        .to_string()
             })
             .expect("the unmarked package has the node");
         let id = marked_graph
-            .key_of_value(&marked_node["node_id"])
-            .unwrap()
-            .to_string();
+            .key_of_value(&marked_node["node_id"], &bounds, &storage)
+            .unwrap();
         if changed_ids.contains(&id) {
-            let mut body = marked_graph.structural_value(marked_node).unwrap()["body"].clone();
+            let mut body = body_of(&marked_graph, &marked, marked_node);
             let arguments = body["arguments"]
                 .as_array_mut()
                 .expect("the marked body has arguments");
@@ -214,14 +225,14 @@ fn the_package_records_the_observe_boundary() {
             assert_eq!(boundary["value"]["value"], "observe-only");
             assert_eq!(
                 body,
-                plain_graph.structural_value(plain_node).unwrap()["body"],
-                "only the boundary differs at {id}"
+                body_of(&plain_graph, &plain, plain_node),
+                "only the boundary differs at {id:?}"
             );
         } else {
             assert_eq!(
-                marked_graph.structural_value(marked_node).unwrap()["body"],
-                plain_graph.structural_value(plain_node).unwrap()["body"],
-                "unmarked node body is unchanged for {id}"
+                body_of(&marked_graph, &marked, marked_node),
+                body_of(&plain_graph, &plain, plain_node),
+                "unmarked node body is unchanged for {id:?}"
             );
         }
     }

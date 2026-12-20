@@ -50,7 +50,10 @@ fn validate_ranges_walks_a_deep_ratio_chain_on_a_small_stack() {
                 )));
                 document = outer;
             }
-            let result = validate_ranges(&document, &crate::exec_fixture::Root::new().exec());
+            let limits = crate::probability_certificate::document::tests::limits();
+            let bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+            let meter = ProbabilityCheck::start(&bounds);
+            let result = validate_ranges(&document, &Cancel::new(), &meter);
             assert_eq!((result).unwrap(), ());
         })
         .expect("the thread starts")

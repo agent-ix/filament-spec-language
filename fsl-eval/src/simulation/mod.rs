@@ -38,6 +38,8 @@ mod sampled;
 #[cfg(test)]
 pub(crate) use sampled::world as test_world;
 mod subject;
+#[cfg(test)]
+pub(crate) mod test_route;
 mod trace;
 
 pub use choice::{weighted_choice, ChoicePoint, TotalAboveDrawRange, Weights, WeightsRefusal};
@@ -47,12 +49,12 @@ pub use discovery::{
 };
 pub use expansion::{Expansion, ExpansionLimit, ExpansionStop, StateFindings};
 pub use explore::{
-    explore_request, Exploration, ExplorationLimits, Outcome, PackedPayload, Stats,
-    TransitionSystem, CANCELLED_STOP,
+    explore_request, Exploration, ExplorationLimits, InitialStream, Outcome, PackedPayload, Plain,
+    Stats, TransitionSystem, CANCELLED_STOP,
 };
 pub use footprint::{any_affects, independent, Footprint, Location};
 pub use frontier::{Frontier, Limit};
-pub use key::StateKey;
+pub use key::{StateKey, StateKeyError};
 pub use not_simulated::{
     ClockReferenceDomain, ConflictingIdentity, NotSimulated, RequiresBound, Root, BOUND_POSITIONS,
 };

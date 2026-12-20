@@ -2,17 +2,17 @@
 //! FR-248's verdict map: what a closed-form outcome settles as once the
 //! checker has answered.
 
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 
 use crate::certificate::closed_form::recompute::{recompute, ClosedFormCheck};
 use crate::certificate::closed_form::task_set::{analysis, ScheduleSubject};
 use crate::result::{DisagreementCause, ReplayResultVerdict};
+use filament_exact::Stop;
 use fsl_replay_base::proof_result::closed_form_outcome::ClosedFormOutcome;
 use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis, TerminalValue};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 /// What the checker settled one closed-form outcome as: the verdict, the
 /// outcome it recomputed, the check's answer and the claim occurrence of the
@@ -22,6 +22,13 @@ use fsl_replay_base::result::terminal_data::IncompleteCause;
 /// claim (FR-248-AC-6).
 #[derive(Debug)]
 pub struct ClosedFormSettlement {
+    settled: Box<Settled>,
+}
+
+/// The members of a [`ClosedFormSettlement`], held behind one box so a
+/// denied retention hands the settlement back without moving them.
+#[derive(Debug)]
+struct Settled {
     value: TerminalValue,
     outcome: Option<ClosedFormOutcome>,
     check: Option<ClosedFormCheck>,
@@ -29,26 +36,38 @@ pub struct ClosedFormSettlement {
 }
 
 impl ClosedFormSettlement {
+    fn new(settled: Settled) -> Self {
+        Self {
+            settled: Box::new(settled),
+        }
+    }
+
     /// The settled value.
     pub fn value(&self) -> &TerminalValue {
-        &self.value
+        &self.settled.value
     }
 
     /// The checker's answer on the outcome; `None` for a stop, which holds no
     /// evidence to check.
     pub fn check(&self) -> Option<&ClosedFormCheck> {
-        self.check.as_ref()
+        self.settled.check.as_ref()
     }
 
     /// The claim occurrence the checker admitted the subject for.
     pub fn claim(&self) -> &OccurrenceKey {
-        &self.claim
+        &self.settled.claim
     }
 
     /// The value, the outcome it settled (`None` for a stop, whose cause moved
     /// into the value) and the admitted claim.
     pub fn into_parts(self) -> (TerminalValue, Option<ClosedFormOutcome>, OccurrenceKey) {
-        (self.value, self.outcome, self.claim)
+        let Settled {
+            value,
+            outcome,
+            claim,
+            ..
+        } = *self.settled;
+        (value, outcome, claim)
     }
 
     /// Consume the checked value while retaining a stopped outcome under the
@@ -61,7 +80,12 @@ impl ClosedFormSettlement {
         (TerminalValue, ClosedFormOutcome, OccurrenceKey),
         (Self, fsl_foundation::budget::OutputAdmissionFailure),
     > {
-        let Self { value, outcome, check, claim } = self;
+        let Settled {
+            value,
+            outcome,
+            check,
+            claim,
+        } = *self.settled;
         if let Some(outcome) = outcome {
             return Ok((value, outcome, claim));
         }
@@ -74,7 +98,15 @@ impl ClosedFormSettlement {
                 };
                 Ok((value, outcome, claim))
             }
-            Err((value, failure)) => Err((Self { value, outcome: None, check, claim }, failure)),
+            Err((value, failure)) => Err((
+                Self::new(Settled {
+                    value,
+                    outcome: None,
+                    check,
+                    claim,
+                }),
+                failure,
+            )),
         }
     }
 }
@@ -85,42 +117,43 @@ impl ClosedFormSettlement {
 /// agrees with, `Refuted` for a miss it agrees with, `Inconclusive(
 /// SufficientTestFailed)` for a failed sufficient test it agrees with,
 /// `Inconclusive(ReplayParity)` for any outcome it disagrees with, and
-/// `Incomplete` for a stop of EN-7's or of the check.
+/// `Incomplete` for a stop of EN-7's or of the check. A semantic or physical
+/// kernel stop of the check, which has no record, is returned unchanged.
 #[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3")]
 pub(super) fn settle(
     subject: &ScheduleSubject,
     claim: OccurrenceKey,
     outcome: ClosedFormOutcome,
-    exec: &Exec<'_>,
-) -> ClosedFormSettlement {
+    exec: &EvalContext<'_>,
+) -> Result<ClosedFormSettlement, Stop> {
     let kind = match outcome {
         ClosedFormOutcome::Stopped(cause) => {
-            return stopped(TerminalValue::Incomplete(cause), claim);
+            return Ok(stopped(TerminalValue::Incomplete(cause), claim));
         }
         ClosedFormOutcome::StoppedShared(cause) => {
-            return stopped(TerminalValue::IncompleteShared(cause), claim);
+            return Ok(stopped(TerminalValue::IncompleteShared(cause), claim));
         }
         ClosedFormOutcome::Schedulable(_) => Claim::Schedulable,
         ClosedFormOutcome::Miss(_) => Claim::Miss,
         ClosedFormOutcome::SufficientTestFailed(_) => Claim::SufficientTestFailed,
     };
-    let (value, check) = check_claim(subject, &outcome, kind, exec);
-    ClosedFormSettlement {
+    let (value, check) = check_claim(subject, &outcome, kind, exec)?;
+    Ok(ClosedFormSettlement::new(Settled {
         value,
         outcome: Some(outcome),
         check: Some(check),
         claim,
-    }
+    }))
 }
 
 /// The settlement of a stop: it holds no evidence, so nothing is checked.
 fn stopped(value: TerminalValue, claim: OccurrenceKey) -> ClosedFormSettlement {
-    ClosedFormSettlement {
+    ClosedFormSettlement::new(Settled {
         value,
         outcome: None,
         check: None,
         claim,
-    }
+    })
 }
 
 enum Claim {
@@ -135,8 +168,8 @@ fn check_claim(
     subject: &ScheduleSubject,
     outcome: &ClosedFormOutcome,
     claim: Claim,
-    exec: &Exec<'_>,
-) -> (TerminalValue, ClosedFormCheck) {
+    exec: &EvalContext<'_>,
+) -> Result<(TerminalValue, ClosedFormCheck), Stop> {
     let (claimed, agreed) = match claim {
         Claim::Schedulable => (
             Category::Success,
@@ -157,8 +190,10 @@ fn check_claim(
     let value = match &check {
         ClosedFormCheck::Agrees => agreed,
         ClosedFormCheck::Stopped(record) => {
-            TerminalValue::Incomplete(IncompleteCause::Stopped(record.clone()))
+            TerminalValue::Incomplete(crate::certificate::exact_ops::stopped_cause(record.clone()))
         }
+        // A stop with no record settles nothing: it is the caller's.
+        ClosedFormCheck::Kernel(stop) => return Err(stop.clone()),
         // The checker reproduced no value for the evidence, so the replayed
         // verdict is the inconclusive one.
         ClosedFormCheck::Disagrees(_) => TerminalValue::Inconclusive(
@@ -168,5 +203,5 @@ fn check_claim(
             }),
         ),
     };
-    (value, check)
+    Ok((value, check))
 }

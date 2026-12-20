@@ -33,6 +33,7 @@ fn renamed(id: &CheckedNodeId) -> CheckedNodeId {
 /// the kinds those fixtures do not produce.
 /// Also returns the ids of every node of the graphs merged into it.
 fn composite() -> (Emission, Vec<CheckedNodeId>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let base = emitted_quantities(
         "dimension Time; unit s : Time = rational(1, 1); unit ms : Time = rational(1, 1000) * s;\n\
          function same using v(a: Quantity<ms>, b: Quantity<ms>): Boolean pure { a = b and convert<Quantity<ms>>(a) = b }",
@@ -48,11 +49,12 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
          function area using v(a: Quantity<sqm>, b: Quantity<sqm>): Boolean pure { a = b }\n\
          function compound using v(a: Quantity<m>, b: Quantity<m>): Boolean pure { a * b = a * b }",
     );
-    base.equality_producer_identity_rows
-        .extend(compound.equality_producer_identity_rows().iter().cloned());
-    base.equality_fact_witness_rows
-        .extend(compound.equality_fact_witness_rows().iter().cloned());
     node_ids.extend(typed_node_ids(&compound));
+    let compound = fsl_package_base::internal::into_emission_parts(compound);
+    base.equality_producer_identity_rows
+        .extend(compound.equality_producer_identity_rows);
+    base.equality_fact_witness_rows
+        .extend(compound.equality_fact_witness_rows);
     let enums = emitted_enums(UNIT);
     base.selected_model_enum_declaration_rows =
         enums.selected_model_enum_declaration_rows().to_vec();
@@ -67,11 +69,12 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
     base.selected_source_record_rows = source_records.selected_source_record_rows().to_vec();
     node_ids.extend(typed_node_ids(&source_records));
     node_ids.extend(typed_node_ids(&source_unions));
-    base.equality_producer_identity_rows
-        .extend(enums.equality_producer_identity_rows().iter().cloned());
-    base.equality_fact_witness_rows
-        .extend(enums.equality_fact_witness_rows().iter().cloned());
     node_ids.extend(typed_node_ids(&enums));
+    let enums = fsl_package_base::internal::into_emission_parts(enums);
+    base.equality_producer_identity_rows
+        .extend(enums.equality_producer_identity_rows);
+    base.equality_fact_witness_rows
+        .extend(enums.equality_fact_witness_rows);
     let id = |name: &str| CheckedNodeId {
         package: "p".into(),
         path: vec![filament_contract_model::CheckedNodePathSegment::Name(
@@ -106,13 +109,15 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
         "doc",
         "R",
         "f",
-        filament_exact::MemberId::new(
+        filament_exact::MemberId::construct(
             filament_exact::MemberOwner::Node(
                 base.equality_producer_identity_rows[0]
                     .application()
                     .clone(),
             ),
-            "f",
+            "f".to_owned(),
+            &bounds,
+            &storage,
         )
         .expect("a member id"),
     )];
@@ -121,7 +126,7 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
         "authority",
         "identity",
         vec!["ms".into()],
-        filament_exact::UnitId::declared(
+        filament_exact::UnitId::Declared(
             base.equality_producer_identity_rows[0]
                 .application()
                 .clone(),
@@ -266,9 +271,10 @@ fn fact_ids(fact: &EqualityFactWitness) -> Vec<&CheckedNodeId> {
 #[trace("TC-1081", "FR-251-AC-42")]
 #[test]
 fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (emission, node_ids) = composite();
     let changes = renames_of(&emission, &node_ids);
-    let rows = carry_rows(&emission, &changes);
+    let rows = carry_rows(&emission, &changes, &bounds, &storage).expect("the rows carry");
 
     assert!(!emission.selected_operation_member_rows().is_empty());
     assert_eq!(
@@ -502,8 +508,9 @@ fn emission_id(cause: &OmissionCause) -> CheckedNodeId {
 #[trace("TC-1081", "FR-251-AC-42")]
 #[test]
 fn a_row_naming_a_node_no_rename_touches_is_carried_unchanged() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (emission, _) = composite();
-    let rows = carry_rows(&emission, &[]);
+    let rows = carry_rows(&emission, &[], &bounds, &storage).expect("the rows carry");
     assert_eq!(rows.omitted, emission.omitted());
     assert_eq!(
         rows.selected_operation_member_rows,
@@ -527,7 +534,13 @@ fn a_row_naming_a_node_no_rename_touches_is_carried_unchanged() {
     );
     assert_eq!(&rows.temporal_rows, emission.temporal_rows());
     let one = emission.omitted()[0].node.clone();
-    let rows = carry_rows(&emission, &[(one.clone(), renamed(&one))]);
+    let rows = carry_rows(
+        &emission,
+        &[(one.clone(), renamed(&one))],
+        &bounds,
+        &storage,
+    )
+    .expect("the rows carry");
     assert_eq!(rows.omitted[0].node, renamed(&one));
     assert_eq!(rows.omitted[1].node, emission.omitted()[1].node);
     assert_eq!(
@@ -545,6 +558,7 @@ fn a_row_naming_a_node_no_rename_touches_is_carried_unchanged() {
 #[trace("TC-1081", "FR-251-AC-42", "FR-576-AC-1")]
 #[test]
 fn the_writers_renames_reach_the_rows_it_carries() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use super::admission_corpus::config_version_unit;
     use crate::emit::{emit_monitor_plan_over, MonitorPlanWire};
 
@@ -563,7 +577,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
         function e3 using v(s: State, g: Integer): State pure { s }\n\
         body updateBody using v on Config::ConfigVersion::attemptUpdate() { true }\n";
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = super::clock_places::clocked_unit(body).replace(
         "profile t = \"filament.temporal.complete/v1\";\n",
         "profile t = \"filament.temporal.complete/v1\";\nprofile tt = \"filament.temporal.timed/v1\";\n",
@@ -574,8 +588,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
 
     let wire_before = wire(&emission);
@@ -633,13 +646,16 @@ fn the_writers_renames_reach_the_rows_it_carries() {
     let clause_key = package.checked().temporal_clauses()[0].identity();
     let formula = package.checked().temporal_clauses()[0]
         .clause()
-        .formula()
-        .clone();
-    let rate = filament_exact::Rational::new(1_i64.into(), 500_i64.into()).unwrap();
-    let zero = filament_exact::Rational::new(0_i64.into(), 1_i64.into()).unwrap();
+        .formula();
+    let rate =
+        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
+            .unwrap();
+    let zero =
+        filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &bounds, &storage)
+            .unwrap();
     let wire_plan = MonitorPlanWire {
         clause: clause_key,
-        formula: &formula,
+        formula,
         counter: "counter",
         counter_width_bits: 12,
         max_reading_gap: 3600,

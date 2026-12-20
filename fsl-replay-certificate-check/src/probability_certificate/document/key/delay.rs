@@ -2,49 +2,41 @@
 //! The native syntax-only finite Delay accumulator encoder.
 
 use filament_canonical::{Encode, Error, Sink, Writer};
-use filament_exact::{Integer, NodeKey, PhysicalStop, Rational, Stop};
+use filament_exact::{Integer, NodeKey, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
-use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::NotAStop;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::{ModelKeyScope, WINDOW_DELAY_WEIGHT};
 use crate::{DigitalProductKeyInput, ProbabilityProductKey};
 
-/// The decimal text of one amount, admitted against the caller's identity
-/// ceiling and the route's value and storage bounds.
+/// The canonical decimal text of `integer` under the scope's integer bound,
+/// route bounds and storage, refused past the identity byte bound.
 #[implements("FR-920-AC-15")]
 fn decimal_text(scope: &ModelKeyScope<'_>, integer: &Integer) -> Result<String, ModelKeyError> {
-    scope.poll()?;
-    let admitted = scope.budget.borrow_mut().integer(integer);
-    scope.poll()?;
-    admitted.map_err(|_| ModelKeyError::Denied)?;
-    let limit =
-        usize::try_from(scope.identity.input_bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
-    let exec = scope.exec();
-    let text = integer
-        .to_decimal_text(exec.bounds(), exec.storage().budget())
-        .map_err(|stop| match exec.stop_record(stop) {
-            Ok(record) => ModelKeyError::Stopped(record),
-            Err(NotAStop(Stop::Physical(PhysicalStop::Capacity { .. }))) => {
-                ModelKeyError::SizeOverflow
-            }
-            Err(NotAStop(_)) => ModelKeyError::Denied,
-        })?;
-    scope.poll()?;
-    if text.len() > limit {
+    scope.integer(integer)?;
+    let text = integer.to_decimal_text(scope.bounds(), scope.storage())?;
+    let required = u128::try_from(text.as_str().len()).unwrap_or(u128::MAX);
+    if required > u128::from(scope.identity.input_bytes) {
         return Err(ModelKeyError::Encoding(EncodingRefusal::Limit(
             fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::IdentityInputBytes,
-                u64::try_from(limit).unwrap_or(u64::MAX),
-                text.len() as u128,
+                scope.identity.input_bytes,
+                required,
             ),
         )));
     }
-    Ok(text.as_str().to_owned())
+    scope.reserve(text.as_str().len())?;
+    let mut owned = String::new();
+    owned.try_reserve_exact(text.as_str().len()).map_err(|_| {
+        ModelKeyError::Encoding(EncodingRefusal::Allocation {
+            requested: text.as_str().len(),
+        })
+    })?;
+    owned.push_str(text.as_str());
+    Ok(owned)
 }
 
 struct WithDelay<'a> {
@@ -101,10 +93,9 @@ pub fn digital_probability_product_key_with_delay(
     true_sum: &Rational,
     total_sum: &Rational,
     identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
-    exec: &Exec<'_>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, ModelKeyError> {
-    let scope = ModelKeyScope::new(identity, budget, exec);
+    let scope = ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
     scope.poll()?;
     if input.window.is_none() || input.accumulator.is_some() {
         return Err(ModelKeyError::Unsupported(
@@ -149,7 +140,7 @@ mod tests {
         digital_probability_product_key, DigitalClockKey, DigitalTail, ProbabilityDocumentError,
         ProbabilityDocumentLimit, ProbabilityKeyAdmission,
     };
-    use filament_exact::{Cancel, CancelCause};
+    use filament_exact::CancelCause;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -194,14 +185,29 @@ mod tests {
         }
     }
 
+    fn limits(visits: u64, scalar_bits: u64) -> crate::ProbabilityDocumentLimits {
+        crate::ProbabilityDocumentLimits {
+            bytes: u64::MAX,
+            storage_bytes: u64::MAX,
+            states: 1024,
+            edges: 1024,
+            scalar_bits,
+            state_edge_visits: visits,
+        }
+    }
+
     fn funded<T>(
         bound: u64,
-        exec: &Exec<'_>,
+        work: u64,
+        cancel: &Cancel,
         operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
     ) -> (Result<T, ProbabilityDocumentError>, u64) {
+        let bounds_limits = limits(work, 1 << 20);
+        let bounds = ProbabilityBounds::new(&bounds_limits, cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let mut storage = 0;
         let result = {
-            let mut budget = ProbabilityKeyAdmission::new(exec, &mut storage, bound);
+            let mut budget = ProbabilityKeyAdmission::new(&meter, &mut storage, bound, cancel);
             operation(&mut budget).map_err(|error| budget.refusal(error))
         };
         (result, storage)
@@ -210,9 +216,10 @@ mod tests {
     fn encode(
         scale: u64,
         bound: u64,
-        exec: &Exec<'_>,
+        work: u64,
+        cancel: &Cancel,
     ) -> (Result<ProbabilityProductKey, ProbabilityDocumentError>, u64) {
-        funded(bound, exec, |budget| {
+        funded(bound, work, cancel, |budget| {
             digital_probability_product_key_with_delay(
                 input(scale),
                 &crate::fixture_node(2),
@@ -220,7 +227,7 @@ mod tests {
                 &Rational::new(Integer::from(5_u64), Integer::from(scale)).unwrap(),
                 IdentityLimits::default(),
                 budget,
-                exec,
+                cancel,
             )
         })
     }
@@ -228,10 +235,9 @@ mod tests {
     #[trace("FR-920-AC-15")]
     #[test]
     fn native_delay_bytes_match_existing_recipe_with_physical_sums() {
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
+        let cancel = Cancel::new();
         for scale in [1, 2] {
-            let (key, _) = encode(scale, u64::MAX, &exec);
+            let (key, _) = encode(scale, u64::MAX, u64::MAX, &cancel);
             let key = key.unwrap();
             let mut legacy = input(scale);
             legacy.accumulator = Some(json!([
@@ -245,8 +251,8 @@ mod tests {
             let value: Value = serde_json::from_slice(key.as_bytes()).unwrap();
             assert_eq!(value[6][3], json!(["3", scale.to_string()]));
             // The one existing native grammar owns tuple admission.
-            let (admitted, _) = funded(u64::MAX, &exec, |budget| {
-                let scope = ModelKeyScope::new(IdentityLimits::default(), budget, &exec);
+            let (admitted, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
+                let scope = ModelKeyScope::new(IdentityLimits::default(), budget, &cancel);
                 let document = scope.read(key.as_bytes())?;
                 let filament_canonical::Node::Array(parts) = document.root().node() else {
                     panic!("product array")
@@ -262,15 +268,14 @@ mod tests {
     #[trace("FR-920-AC-15")]
     #[test]
     fn native_delay_uses_the_original_cumulative_storage_bound() {
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
-        let (complete, required) = encode(2, u64::MAX, &exec);
+        let cancel = Cancel::new();
+        let (complete, required) = encode(2, u64::MAX, u64::MAX, &cancel);
         let complete = complete.unwrap();
         assert!(required > u64::try_from(complete.as_bytes().len()).unwrap());
-        let (exact, used) = encode(2, required, &exec);
+        let (exact, used) = encode(2, required, u64::MAX, &cancel);
         assert_eq!(exact.unwrap(), complete);
         assert_eq!(used, required);
-        let (refused, _) = encode(2, required - 1, &exec);
+        let (refused, _) = encode(2, required - 1, u64::MAX, &cancel);
         assert!(matches!(refused, Err(ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
         }) if bound == required - 1 && actual > bound));
@@ -278,21 +283,25 @@ mod tests {
 
     #[trace("FR-920-AC-15")]
     #[test]
-    fn native_delay_preserves_the_cancellation_cause() {
+    fn native_delay_preserves_work_and_cancellation_causes() {
         let cancel = Cancel::new();
+        assert!(matches!(
+            encode(1, u64::MAX, 0, &cancel).0,
+            Err(ProbabilityDocumentError::Stopped(_))
+        ));
         cancel.cancel(CancelCause::Deadline);
-        let cancel_root = crate::exec_fixture::Root::with_cancel(&cancel);
-        let exec = cancel_root.exec();
-        let (result, used) = encode(1, u64::MAX, &exec);
-        assert!(matches!(result, Err(ProbabilityDocumentError::Stopped(_))));
+        let (result, used) = encode(1, u64::MAX, u64::MAX, &cancel);
+        assert!(matches!(
+            result,
+            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+        ));
         assert_eq!(used, 0);
     }
 
     #[trace("FR-920-AC-15")]
     #[test]
     fn native_delay_rejects_nonwindow_and_populated_accumulator() {
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
+        let cancel = Cancel::new();
         for populated in [false, true] {
             let mut value = input(1);
             if populated {
@@ -300,7 +309,7 @@ mod tests {
             } else {
                 value.window = None;
             }
-            let (result, used) = funded(u64::MAX, &exec, |budget| {
+            let (result, used) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
                 digital_probability_product_key_with_delay(
                     value,
                     &crate::fixture_node(2),
@@ -308,7 +317,7 @@ mod tests {
                     &Rational::new(Integer::from(5_u64), Integer::from(1_u64)).unwrap(),
                     IdentityLimits::default(),
                     budget,
-                    &exec,
+                    &cancel,
                 )
             });
             assert!(matches!(result, Err(ProbabilityDocumentError::Unsupported)));
@@ -319,12 +328,11 @@ mod tests {
     #[trace("FR-920-AC-15")]
     #[test]
     fn native_delay_long_decimals_obey_original_scalar_and_identity_limits() {
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
+        let cancel = Cancel::new();
         let digits = "9".repeat(800);
         let numerator: Integer = digits.parse().unwrap();
         let amount = Rational::new(numerator.clone(), Integer::from(1_u64)).unwrap();
-        let (key, _) = funded(u64::MAX, &exec, |budget| {
+        let (key, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
             digital_probability_product_key_with_delay(
                 input(1),
                 &crate::fixture_node(2),
@@ -332,21 +340,16 @@ mod tests {
                 &amount,
                 IdentityLimits::default(),
                 budget,
-                &exec,
+                &cancel,
             )
         });
         let value: Value = serde_json::from_slice(key.unwrap().as_bytes()).unwrap();
         assert_eq!(value[6][3][0], digits);
-        let narrow = crate::exec_fixture::Root::with_limits(
-            filament_exact::ValueLimits {
-                integer_bits: 64,
-                ..crate::exec_fixture::LIMITS
-            },
-            &Cancel::new(),
-        );
-        let narrow_exec = narrow.exec();
+        let narrow = limits(u64::MAX, 64);
+        let narrow_bounds = ProbabilityBounds::new(&narrow, &cancel);
+        let meter = ProbabilityCheck::start(&narrow_bounds);
         let mut used = 0;
-        let mut budget = ProbabilityKeyAdmission::new(&narrow_exec, &mut used, u64::MAX);
+        let mut budget = ProbabilityKeyAdmission::new(&meter, &mut used, u64::MAX, &cancel);
         let result = digital_probability_product_key_with_delay(
             input(1),
             &crate::fixture_node(2),
@@ -354,12 +357,12 @@ mod tests {
             &amount,
             IdentityLimits::default(),
             &mut budget,
-            &narrow_exec,
+            &cancel,
         );
         let error = budget.refusal(result.unwrap_err());
         assert!(matches!(error, ProbabilityDocumentError::Stopped(_)));
         assert_eq!(used, 0, "scalar denial precedes decimal buffer retention");
-        let (result, _) = funded(u64::MAX, &exec, |budget| {
+        let (result, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
             digital_probability_product_key_with_delay(
                 input(1),
                 &crate::fixture_node(2),
@@ -367,7 +370,7 @@ mod tests {
                 &amount,
                 IdentityLimits { input_bytes: 32 },
                 budget,
-                &exec,
+                &cancel,
             )
         });
         assert!(matches!(

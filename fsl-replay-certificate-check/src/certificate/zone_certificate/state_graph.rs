@@ -34,6 +34,7 @@ use super::{
     CertificateRejection, CertificateRule, Checker, CheckerFault, Halt, Step, ValueType,
     ZoneCertificateRefusal,
 };
+use crate::certificate::exact_ops::{self, Route as _};
 use crate::certificate::zone::Zone;
 
 /// A model state the checker's exploration reached.
@@ -64,7 +65,7 @@ struct Space {
     leaving: Vec<Option<Vec<usize>>>,
 }
 
-impl<O> Checker<'_, '_, O> {
+impl<O> Checker<'_, '_, '_, '_, O> {
     /// FSpec FR-712's form of the state-graph claim, decided on the timed
     /// states: `None` when it holds, and the rejection that reports the
     /// violation when it does not. A certificate the form cannot be read from
@@ -85,17 +86,28 @@ impl<O> Checker<'_, '_, O> {
         match (claim.over(), state_graph.over) {
             (None, None) => {}
             (Some(parameter), Some(reference)) => {
+                let (bounds, storage) = (self.exec.bounds(), self.exec.storage());
                 let instances = self
                     .timed
                     .system()
-                    .instances(&ValueType::Reference(parameter.object().clone()))
-                    .map_err(|_| Halt::Refusal(ZoneCertificateRefusal::Undecided))?;
-                let bound = instances.iter().any(|instance| {
-                    self.timed
+                    .instances(
+                        &ValueType::Reference(parameter.object().clone()),
+                        bounds,
+                        storage,
+                    )
+                    .map_err(super::not_simulated)?;
+                let mut bound = false;
+                for instance in &instances {
+                    if self
+                        .timed
                         .system()
-                        .written_reference(parameter.object().clone(), instance)
+                        .written_reference(parameter.object().clone(), instance, bounds, storage)?
                         .is_ok_and(|candidate| candidate == *reference)
-                });
+                    {
+                        bound = true;
+                        break;
+                    }
+                }
                 if !bound {
                     return Err(Halt::Refusal(ZoneCertificateRefusal::Undecided));
                 }
@@ -116,26 +128,24 @@ impl<O> Checker<'_, '_, O> {
         let mut space = Space::default();
         let mut points = Vec::new();
         let mut seeds = Vec::new();
-        self.timed
-            .visit_initials(
-                self.exec,
-                |start| -> Step<(), O> {
-                    self.poll()?;
-                    let location = self.locate(&mut space, start.discrete())?;
-                    let mut point = Zone::zero(self.dim());
-                    self.constrain(&mut point, &space.locations[location].invariants)?;
-                    if point.is_empty() {
-                        return Ok(());
-                    }
-                    self.free_inactive_banks(start.discrete(), &mut point)?;
-                    let mut zone = point.clone();
-                    self.settle(&space.locations[location].state, &mut zone)?;
-                    points.push((location, point));
-                    seeds.push((location, zone));
-                    Ok(())
-                },
-            )
-            .map_err(|stop| super::timed_halt(stop, self.exec))??;
+        // The initial states are collected before any is located: the
+        // visitor holds the route, which each location's reads reenter.
+        for start in self.initial_starts()? {
+            self.poll()?;
+            let location = self.locate(&mut space, start.discrete())?;
+            let mut point = Zone::zero(self.dim(), self.exec)?;
+            self.constrain(&mut point, &space.locations[location].invariants)?;
+            if point.is_empty() {
+                continue;
+            }
+            self.free_inactive_banks(start.discrete(), &mut point)?;
+            let mut zone = point.copy(self.exec)?;
+            self.settle(&space.locations[location].state, &mut zone)?;
+            exact_ops::growth(&mut points, 1, self.exec)?;
+            points.push((location, point));
+            exact_ops::growth(&mut seeds, 1, self.exec)?;
+            seeds.push((location, zone));
+        }
         let reached = self.explore(&mut space, seeds)?;
 
         // The certificate node that names each location. A step whose clock
@@ -254,9 +264,10 @@ impl<O> Checker<'_, '_, O> {
         if let Some(arcs) = &space.leaving[location] {
             return Ok(arcs.clone());
         }
+        let state = &space.locations[location].state;
         let steps = self
-            .timed
-            .guarded_steps(&space.locations[location].state)
+            .exec
+            .eval(|ctx| self.timed.guarded_steps(state, ctx))
             .map_err(|stop| super::timed_halt(stop, self.exec))?;
         let mut arcs = Vec::new();
         for step in steps {
@@ -281,7 +292,7 @@ impl<O> Checker<'_, '_, O> {
         self.read_edges(1)?;
         let arc = &space.arcs[arc];
         let target = &space.locations[arc.to];
-        let mut next = zone.clone();
+        let mut next = zone.copy(self.exec)?;
         self.constrain(&mut next, &arc.step.parts()[arc.part])?;
         if !next.is_empty() {
             self.apply_clock_updates(&mut next, &arc.step)?;
@@ -298,13 +309,13 @@ impl<O> Checker<'_, '_, O> {
         self.read_edges(1)?;
         let arc = &space.arcs[arc];
         let source = &space.locations[arc.from];
-        let mut landing = landing.clone();
+        let mut landing = landing.copy(self.exec)?;
         self.constrain(&mut landing, &space.locations[arc.to].invariants)?;
         let mut zone = self.preimage_clock_updates(&landing, &arc.step)?;
         self.constrain(&mut zone, &arc.step.parts()[arc.part])?;
         self.constrain(&mut zone, &source.invariants)?;
         if source.elapses && !zone.is_empty() {
-            zone.down();
+            zone.down(self.exec)?;
             self.constrain(&mut zone, &source.invariants)?;
         }
         Ok(zone)
@@ -329,19 +340,21 @@ impl<O> Checker<'_, '_, O> {
                 let at = held.entry(location).or_default();
                 let mut covered = false;
                 for &other in at.iter() {
-                    if zone.alu_covered_by(&reached[other].1, &cover)? {
+                    if zone.alu_covered_by(&reached[other].1, &cover, self.exec)? {
                         covered = true;
                         break;
                     }
                 }
                 if !covered {
                     at.push(reached.len());
+                    exact_ops::growth(&mut reached, 1, self.exec)?;
                     reached.push((location, zone));
                 }
             }
-            let Some((location, zone)) = reached.get(next).cloned() else {
+            let Some((location, zone)) = reached.get(next) else {
                 return Ok(reached);
             };
+            let (location, zone) = (*location, zone.copy(self.exec)?);
             next += 1;
             for arc in self.departures(space, location)? {
                 let image = self.image(space, arc, &zone)?;
@@ -354,9 +367,11 @@ impl<O> Checker<'_, '_, O> {
     /// each zone until no arc has a zone left to read. It ends because an
     /// origin of a union of regions is one.
     fn eventually(&self, space: &Space, target: &[bool]) -> Step<Vec<Vec<Zone>>, O> {
-        let mut found: Vec<Vec<Zone>> = vec![Vec::new(); space.locations.len()];
+        let mut found: Vec<Vec<Zone>> = Vec::new();
+        exact_ops::growth(&mut found, space.locations.len(), self.exec)?;
+        found.resize_with(space.locations.len(), Vec::new);
         for (location, _) in target.iter().enumerate().filter(|(_, holds)| **holds) {
-            let mut zone = Zone::universe(self.dim());
+            let mut zone = Zone::universe(self.dim(), self.exec)?;
             self.constrain(&mut zone, &space.locations[location].invariants)?;
             if !zone.is_empty() {
                 found[location].push(zone);
@@ -367,9 +382,9 @@ impl<O> Checker<'_, '_, O> {
             let mut grew = false;
             for (arc, read) in read.iter_mut().enumerate() {
                 let (from, to) = (space.arcs[arc].from, space.arcs[arc].to);
-                while let Some(landing) = found[to].get(*read).cloned() {
+                while let Some(landing) = found[to].get(*read) {
                     *read += 1;
-                    let origin = self.origin(space, arc, &landing)?;
+                    let origin = self.origin(space, arc, landing)?;
                     if origin.is_empty() {
                         continue;
                     }
@@ -399,10 +414,10 @@ impl<O> Checker<'_, '_, O> {
         sources: &[Region],
         target: &[bool],
     ) -> Step<Option<usize>, O> {
-        let onward = self.explore(space, sources.to_vec())?;
+        let onward = self.explore(space, self.copy_regions(sources)?)?;
         let mut first = Vec::new();
         for (location, _) in target.iter().enumerate().filter(|(_, holds)| **holds) {
-            let mut zone = Zone::universe(self.dim());
+            let mut zone = Zone::universe(self.dim(), self.exec)?;
             self.constrain(&mut zone, &space.locations[location].invariants)?;
             first.push((location, zone));
         }
@@ -425,11 +440,13 @@ impl<O> Checker<'_, '_, O> {
                         continue;
                     }
                     let regions = longer.entry(edge.step.transition()).or_default();
-                    let held: Vec<Zone> = regions
-                        .iter()
-                        .filter(|(location, _)| *location == edge.from)
-                        .map(|(_, zone)| zone.clone())
-                        .collect();
+                    let mut held: Vec<Zone> = Vec::new();
+                    for (location, zone) in regions.iter() {
+                        if *location == edge.from {
+                            exact_ops::growth(&mut held, 1, self.exec)?;
+                            held.push(zone.copy(self.exec)?);
+                        }
+                    }
                     for piece in self.outside(&origin, &held)? {
                         self.read_edges(1)?;
                         regions.push((edge.from, piece));
@@ -445,10 +462,20 @@ impl<O> Checker<'_, '_, O> {
         Ok(None)
     }
 
+    /// A copy of each of `regions`, each zone admitted against the route.
+    fn copy_regions(&self, regions: &[Region]) -> Step<Vec<Region>, O> {
+        let mut copied = Vec::new();
+        exact_ops::growth(&mut copied, regions.len(), self.exec)?;
+        for (location, zone) in regions {
+            copied.push((*location, zone.copy(self.exec)?));
+        }
+        Ok(copied)
+    }
+
     /// [`outside`], counted against `max_certificate_edges`.
     #[implements("FR-852-AC-33")]
     fn outside(&self, zone: &Zone, held: &[Zone]) -> Step<Vec<Zone>, O> {
-        outside(zone, held, &|count| self.read_edges(count))
+        outside(zone, held, &|count| self.read_edges(count), self.exec)
     }
 
     /// The nonempty intersections of `left` with `right`, location by
@@ -459,8 +486,8 @@ impl<O> Checker<'_, '_, O> {
         for (location, zone) in left {
             for (_, other) in right.iter().filter(|(other, _)| other == location) {
                 self.read_edges(1)?;
-                let mut zone = zone.clone();
-                intersect(&mut zone, other)?;
+                let mut zone = zone.copy(self.exec)?;
+                intersect(&mut zone, other, self.exec)?;
                 if !zone.is_empty() {
                     both.push((*location, zone));
                 }
@@ -485,10 +512,11 @@ fn outside<O>(
     zone: &Zone,
     held: &[Zone],
     count: &impl Fn(u64) -> Step<(), O>,
+    exec: &(impl exact_ops::Route + ?Sized),
 ) -> Step<Vec<Zone>, O> {
     let mut rest = Vec::new();
     if !zone.is_empty() {
-        rest.push(zone.clone());
+        rest.push(zone.copy(exec)?);
     }
     for other in held {
         if rest.is_empty() {
@@ -497,14 +525,16 @@ fn outside<O>(
         let mut next = Vec::new();
         for piece in rest {
             count(1)?;
-            let mut meet = piece.clone();
-            intersect(&mut meet, other)?;
+            let mut meet = piece.copy(exec)?;
+            intersect(&mut meet, other, exec)?;
             if meet.is_empty() {
+                exact_ops::growth(&mut next, 1, exec)?;
                 next.push(piece);
                 continue;
             }
-            let made = piece.minus(other)?;
+            let made = piece.minus(other, exec)?;
             count(u64::try_from(made.len()).unwrap_or(u64::MAX))?;
+            exact_ops::growth(&mut next, made.len(), exec)?;
             next.extend(made);
         }
         rest = next;

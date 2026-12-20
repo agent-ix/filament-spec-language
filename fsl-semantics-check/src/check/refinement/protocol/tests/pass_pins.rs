@@ -5,7 +5,7 @@
 
 use super::*;
 
-use fsl_foundation::exec::Exec;
+use filament_exact::Cancel;
 
 /// The unit `text`, assembled over the concrete and abstract models.
 fn assembled(text: &str) -> PackageDeclarations {
@@ -24,7 +24,8 @@ fn assembled(text: &str) -> PackageDeclarations {
         build_unit(&parsed).expect("S2 builds the unit"),
         vec![concrete_model(), abstract_model()],
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .with_unwritten_refinements()
@@ -42,17 +43,17 @@ enum Entry {
 fn checked_through(
     package: PackageDeclarations,
     entry: Entry,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let (mode, limits) = (CheckMode::Linked, CheckingLimits::default());
     let evaluator = &crate::check::test_support::ZeroRewardEvaluator;
     match entry {
-        Entry::Strict => package.check(mode, limits, evaluator, exec),
+        Entry::Strict => package.check_with_cancel(mode, limits, evaluator, cancel),
         Entry::ProtocolResults => {
-            package.check_with_protocol_results(mode, limits, evaluator, exec)
+            package.check_with_protocol_results_and_cancel(mode, limits, evaluator, cancel)
         }
         Entry::Continuation => {
-            package.check_with_protocol_continuation(mode, limits, evaluator, exec)
+            package.check_with_protocol_continuation_and_cancel(mode, limits, evaluator, cancel)
         }
     }
 }
@@ -77,7 +78,7 @@ fn reported(text: &str, entry: Entry) -> Vec<String> {
             &text[start..end],
         )
     };
-    match checked_through(package, entry, &crate::check::TestRoute::new().exec()) {
+    match checked_through(package, entry, &Cancel::new()) {
         Err(refusals) => refusals
             .iter()
             .map(|refusal| line("error", refusal))
@@ -198,7 +199,7 @@ fn graph_checks_keep_the_refused_state_clause() {
         + SOLO
         + "abstraction Bindings using v { type M::Absent to \"missing::Type\"; }\n";
     let text = text.replace("filament.value.complete/v1", "filament.model.complete/v1");
-    let after = checked_through(assembled(&text), Entry::Continuation, &crate::check::TestRoute::new().exec())
+    let after = checked_through(assembled(&text), Entry::Continuation, &Cancel::new())
         .expect_err("the assembled graph cannot resolve the abstraction binding");
     assert_eq!(after.len(), 2, "{after:?}");
     assert_eq!(after[0].cause.cause(), Some("non-boolean-root"));
@@ -217,7 +218,7 @@ fn the_continuation_past_a_refused_state_clause_carries_no_state_clause() {
     let rest = INVARIANT.to_owned() + PRECONDITION + SOLO + TEMPORAL;
     let held = |declarations: &str| {
         let text = header(true) + declarations;
-        let graph = checked_through(assembled(&text), Entry::Continuation, &crate::check::TestRoute::new().exec())
+        let graph = checked_through(assembled(&text), Entry::Continuation, &Cancel::new())
             .unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
         (
             graph.unit_refusals().len(),

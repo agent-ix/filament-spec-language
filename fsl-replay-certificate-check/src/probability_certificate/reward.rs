@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Named-reward admission, first-target graphs and independently evaluated costs.
 
-use super::key_admission::admit_integer_bits;
 use super::*;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_exact::{Identifier, Value as ExactValue, ValueType};
@@ -40,25 +39,25 @@ enum RewardProbabilityPhase {
 });
 
 pub(super) struct RewardControl<'a> {
-    exec: &'a Exec<'a>,
+    cancel: &'a Cancel,
     #[cfg(feature = "test-support")]
     observe: std::cell::RefCell<Option<&'a mut dyn FnMut(RewardProbabilityPhase)>>,
 }
 impl<'a> RewardControl<'a> {
-    pub(super) fn new(exec: &'a Exec<'a>) -> Self {
+    pub(super) fn new(cancel: &'a Cancel) -> Self {
         Self {
-            exec,
+            cancel,
             #[cfg(feature = "test-support")]
             observe: std::cell::RefCell::new(None),
         }
     }
     #[cfg(feature = "test-support")]
     pub(super) fn observing(
-        exec: &'a Exec<'a>,
+        cancel: &'a Cancel,
         observe: &'a mut dyn FnMut(RewardProbabilityPhase),
     ) -> Self {
         Self {
-            exec,
+            cancel,
             observe: std::cell::RefCell::new(Some(observe)),
         }
     }
@@ -72,7 +71,7 @@ impl<'a> RewardControl<'a> {
         }
         #[cfg(not(feature = "test-support"))]
         let _ = phase;
-        poll_cancel(self.exec)?;
+        poll_cancel(self.cancel)?;
         Ok(())
     }
 }
@@ -89,8 +88,9 @@ pub(super) fn objective(
     claim: &CheckedProbabilisticClaim,
     name: &Identifier,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     storage: &mut u64,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ProbabilityRewardObjective, ProbabilityDocumentError> {
     let value_type = system
         .reward_value_type(claim.subject(), name.as_str())
@@ -101,7 +101,7 @@ pub(super) fn objective(
         ValueType::Quantity(unit) => {
             if let Some(terms) = unit.compound_terms() {
                 for (_, exponent) in terms {
-                    poll_cancel(exec)?;
+                    poll_cancel(cancel)?;
                     let bits = exponent.magnitude_bits();
                     if bits > limits.scalar_bits {
                         return Err(ProbabilityDocumentError::Limit {
@@ -137,15 +137,21 @@ pub(super) fn objective(
             .package();
         let occurrence =
             super::claim_occurrence(system, claim).ok_or(ProbabilityDocumentError::Unsupported)?;
-        let read = package
-            .package()
-            .probabilistic_claims()
-            .iter()
-            .find(|read| package.node_key(&read.node).as_ref() == Some(occurrence.node()))
-            .ok_or(ProbabilityDocumentError::Unsupported)?;
-        package
-            .node_key(&read.subject)
-            .ok_or(ProbabilityDocumentError::Unsupported)?
+        let node_key = |node| {
+            package
+                .node_key(node, meter.bounds(), meter.storage())
+                .map_err(|stop| meter.stop_error(stop))
+        };
+        let mut found = None;
+        for read in package.package().probabilistic_claims() {
+            poll_cancel(cancel)?;
+            if node_key(&read.node)?.as_ref() == Some(occurrence.node()) {
+                found = Some(read);
+                break;
+            }
+        }
+        let read = found.ok_or(ProbabilityDocumentError::Unsupported)?;
+        node_key(&read.subject)?.ok_or(ProbabilityDocumentError::Unsupported)?
     };
     Ok(ProbabilityRewardObjective {
         model,
@@ -165,10 +171,11 @@ pub(super) fn enumerate(
     bindings: &[Option<&ObjectReference>],
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     profile: RewardProfile,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
+    meter: &ProbabilityCheck<'_>,
     used: &mut u64,
     control: &RewardControl<'_>,
 ) -> Result<
@@ -179,10 +186,18 @@ pub(super) fn enumerate(
     ),
     ProbabilityDocumentError,
 > {
-    poll_cancel(exec)?;
+    poll_cancel(cancel)?;
     let storage = std::cell::RefCell::new(used);
     control.phase(RewardProbabilityPhase::Unit)?;
-    let objective = objective(system, claim, name, limits, exec, &mut storage.borrow_mut())?;
+    let objective = objective(
+        system,
+        claim,
+        name,
+        limits,
+        cancel,
+        &mut storage.borrow_mut(),
+        meter,
+    )?;
     let costs = std::cell::RefCell::new(BTreeMap::new());
     let failure = std::cell::RefCell::new(None);
     let issue = std::cell::RefCell::new(None);
@@ -195,15 +210,12 @@ pub(super) fn enumerate(
                 ExactProbabilityGraphError::ExpansionRefused
             })?;
         let mut storage = storage.borrow_mut();
-        let mut admission = ProbabilityKeyAdmission::new(exec, &mut storage, limits.storage_bytes);
+        let mut admission =
+            ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, cancel);
         let encoded = (|| {
-            let bytes = system.state_key_bytes_with_budget(
-                state,
-                identity,
-                &mut admission,
-                exec.bounds().cancel(),
-            )?;
-            model_product_key_with_budget(binding, &bytes, identity, &mut admission, exec)
+            let bytes =
+                system.state_key_bytes_with_budget(state, identity, &admission.meter().ctx())?;
+            model_product_key_with_budget(binding, &bytes, identity, &admission.meter().ctx())
         })();
         encoded
             .map_err(|error| admission.refusal(error))
@@ -220,7 +232,8 @@ pub(super) fn enumerate(
             bindings,
             limits.states,
             limits.edges,
-            exec,
+            cancel,
+            meter,
             stop_at_target,
             expand,
             &key_of,
@@ -238,14 +251,14 @@ pub(super) fn enumerate(
             &mut |state, _| {
                 let mut storage = storage.borrow_mut();
                 let mut admission =
-                    ProbabilityKeyAdmission::new(&mut storage, limits.storage_bytes, exec);
+                    ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, cancel);
                 model_distributions_with_budget(
                     system,
                     state,
                     workload,
                     identity,
                     &mut admission,
-                    exec,
+                    cancel,
                 )
                 .map_err(|error| {
                     *failure.borrow_mut() = Some(error);
@@ -285,9 +298,10 @@ pub(super) fn enumerate(
                         &objective,
                         workload,
                         limits,
-                        exec,
+                        cancel,
                         identity,
                         &mut storage,
+                        meter,
                         &mut remaining_edges,
                         control,
                     )
@@ -315,7 +329,7 @@ pub(super) fn enumerate(
         control.phase(RewardProbabilityPhase::Original)?;
         let original = finish_graph(explore(None, false), &failure, &issue)?;
         for state in original.states.values() {
-            poll_cancel(exec)?;
+            poll_cancel(cancel)?;
             if profile == RewardProfile::CyclicDtmc
                 && !state.choices.is_empty()
                 && state.choices.len() != 1
@@ -338,7 +352,14 @@ pub(super) fn enumerate(
         return Ok((graph, BTreeMap::new(), RewardGraph { objective, costs }));
     }
     if profile == RewardProfile::CyclicDtmc {
-        let ranks = progress_ranks(&graph, limits, exec, &mut storage.borrow_mut(), control)?;
+        let ranks = progress_ranks(
+            &graph,
+            limits,
+            cancel,
+            &mut storage.borrow_mut(),
+            meter,
+            control,
+        )?;
         return Ok((graph, ranks, RewardGraph { objective, costs }));
     }
     // The original graph must terminate even beyond an early target.
@@ -346,9 +367,9 @@ pub(super) fn enumerate(
         &graph,
         &mut storage.borrow_mut(),
         limits.storage_bytes,
-        exec,
+        cancel,
     )?;
-    topological_order(&graph, exec)?;
+    topological_order(&graph, cancel)?;
     // A state a partial product leaves unexpanded has no choices to read, so
     // only an expanded one can be a non-target terminal.
     if graph.states.iter().any(|(key, state)| {
@@ -359,7 +380,7 @@ pub(super) fn enumerate(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     for key in graph.states.keys() {
-        poll_cancel(exec)?;
+        poll_cancel(cancel)?;
         let bytes = (key.as_bytes().len() as u64)
             .saturating_mul(2)
             .saturating_add(std::mem::size_of::<ProbabilityProductKey>() as u64)
@@ -374,7 +395,7 @@ pub(super) fn enumerate(
         .collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(key) = pending.pop_front() {
-        poll_cancel(exec)?;
+        poll_cancel(cancel)?;
         if stopped.contains_key(&key) {
             continue;
         }
@@ -400,10 +421,10 @@ pub(super) fn enumerate(
         &graph,
         &mut storage.borrow_mut(),
         limits.storage_bytes,
-        exec,
+        cancel,
     )?;
     for key in graph.states.keys() {
-        poll_cancel(exec)?;
+        poll_cancel(cancel)?;
         charge(
             &mut storage.borrow_mut(),
             limits.storage_bytes,
@@ -412,8 +433,8 @@ pub(super) fn enumerate(
         )?;
     }
     let mut ranks = BTreeMap::new();
-    for key in topological_order(&graph, exec)?.into_iter().rev() {
-        poll_cancel(exec)?;
+    for key in topological_order(&graph, cancel)?.into_iter().rev() {
+        poll_cancel(cancel)?;
         let state = graph
             .states
             .get(&key)
@@ -450,10 +471,11 @@ pub(super) fn enumerate_bindings(
     bindings: &[ObjectReference],
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     profile: RewardProfile,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
+    meter: &ProbabilityCheck<'_>,
     used: &mut u64,
     control: &RewardControl<'_>,
 ) -> Result<
@@ -470,8 +492,8 @@ pub(super) fn enumerate_bindings(
         bindings.iter().map(Some).collect()
     };
     enumerate(
-        system, claim, name, until, &bindings, workload, limits, exec, identity, profile, expand,
-        used, control,
+        system, claim, name, until, &bindings, workload, limits, cancel, identity, profile, expand,
+        meter, used, control,
     )
 }
 
@@ -494,8 +516,9 @@ fn finish_graph(
 fn progress_ranks(
     graph: &CheckerGraph,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     storage: &mut u64,
+    meter: &ProbabilityCheck<'_>,
     control: &RewardControl<'_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, u64>, ProbabilityDocumentError> {
     let mut reverse = BTreeMap::<&ProbabilityProductKey, Vec<&ProbabilityProductKey>>::new();
@@ -503,7 +526,7 @@ fn progress_ranks(
     let mut pending = VecDeque::new();
     for (key, state) in &graph.states {
         control.phase(RewardProbabilityPhase::Ranks)?;
-        visit(exec)?;
+        visit(cancel, meter)?;
         charge(
             storage,
             limits.storage_bytes,
@@ -523,8 +546,8 @@ fn progress_ranks(
             pending.push_back(key);
         }
         for edge in state.choices.iter().flatten() {
-            visit(exec)?;
-            if edge.probability > rational(0) {
+            visit(cancel, meter)?;
+            if positive(&edge.probability) {
                 charge(
                     storage,
                     limits.storage_bytes,
@@ -541,7 +564,7 @@ fn progress_ranks(
     }
     let mut seen = BTreeSet::new();
     while let Some(key) = pending.pop_front() {
-        visit(exec)?;
+        visit(cancel, meter)?;
         let next = ranks
             .get(key)
             .copied()
@@ -554,7 +577,7 @@ fn progress_ranks(
                 actual: u64::MAX,
             })?;
         for previous in reverse.get(key).into_iter().flatten() {
-            visit(exec)?;
+            visit(cancel, meter)?;
             if graph
                 .states
                 .get(*previous)
@@ -580,19 +603,22 @@ fn progress_ranks(
     Ok(ranks)
 }
 
-pub(super) fn visit(exec: &Exec<'_>) -> Result<(), ProbabilityDocumentError> {
-    poll_cancel(exec)?;
-    Ok(())
+pub(super) fn visit(
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    poll_cancel(cancel)?;
+    meter.visit()
 }
 
 fn reserve_order(
     graph: &CheckerGraph,
     storage: &mut u64,
     bound: u64,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
     for key in graph.states.keys() {
-        poll_cancel(exec)?;
+        poll_cancel(cancel)?;
         // Topological traversal retains one indegree, ready-set and output key.
         let bytes = (key.as_bytes().len() as u64)
             .saturating_mul(3)
@@ -623,11 +649,12 @@ pub(super) fn magnitude(
     rewards: &[(Identifier, ExactValue)],
     objective: &ProbabilityRewardObjective,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     storage: &mut u64,
     remaining: &mut usize,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    poll_cancel(exec)?;
+    poll_cancel(cancel)?;
     if *remaining == 0 {
         return Err(ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::Edges,
@@ -642,11 +669,8 @@ pub(super) fn magnitude(
         std::mem::size_of::<Rational>() as u64,
     )?;
     let Some((_, value)) = rewards.iter().find(|(name, _)| name == &objective.name) else {
-        return Ok(rational(0));
+        return meter.integer(0);
     };
-    if let ExactValue::Integer(integer) = value {
-        admit_integer_bits(exec, integer.magnitude_bits())?;
-    }
     let (numerator, denominator) = match value {
         ExactValue::Integer(integer) => (integer.magnitude_bits(), 1),
         ExactValue::Quantity(quantity) => (
@@ -670,13 +694,13 @@ pub(super) fn magnitude(
             .saturating_add(denominator.div_ceil(8)),
     )?;
     let value = match (value, &objective.unit) {
-        (ExactValue::Integer(integer), None) => Rational::from_integer(integer.clone()),
+        (ExactValue::Integer(integer), None) => meter.from_integer(integer)?,
         (ExactValue::Quantity(quantity), Some(unit)) if quantity.unit() == unit => {
-            quantity.magnitude().clone()
+            meter.copy(quantity.magnitude())?
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    if value < rational(0) {
+    if negative(&value) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     super::document::check_scalar(&value, limits)?;
@@ -690,9 +714,10 @@ fn step_costs(
     objective: &ProbabilityRewardObjective,
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     storage: &mut u64,
+    meter: &ProbabilityCheck<'_>,
     remaining_edges: &mut usize,
     control: &RewardControl<'_>,
 ) -> Result<Vec<Vec<Rational>>, ProbabilityDocumentError> {
@@ -702,18 +727,13 @@ fn step_costs(
             Unsteppable::NotMarkov(cause) => crate::ExactProbBuildIssue::NotMarkov(cause),
             Unsteppable::UndecidedSuccessor(_) => crate::ExactProbBuildIssue::UndecidedSuccessor,
         }))
-        .retain_reference_output(system, exec.bounds().cancel())
+        .retain_reference_output(system, meter.bounds(), meter.storage())
     };
     if let Some(workload) = workload {
-        let mut admission = ProbabilityKeyAdmission::new(exec, storage, limits.storage_bytes);
+        let mut admission =
+            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
         let steps = system
-            .weighted_steps_with_budget(
-                state,
-                workload,
-                identity,
-                &mut admission,
-                exec.bounds().cancel(),
-            )
+            .weighted_steps_with_budget(state, workload, identity, &mut admission.meter().ctx_mut())
             .map_err(|error| admission.expansion_refusal(error))?
             .map_err(unsteppable)?;
         control.phase(RewardProbabilityPhase::Draw)?;
@@ -734,16 +754,17 @@ fn step_costs(
             std::mem::size_of::<Vec<Rational>>() as u64,
         )?;
         for step in steps {
-            poll_cancel(exec)?;
-            if step.probability != rational(0) {
+            poll_cancel(cancel)?;
+            if !step.probability.is_zero() {
                 control.phase(RewardProbabilityPhase::Reward)?;
                 let value = magnitude(
                     &step.rewards,
                     objective,
                     limits,
-                    exec,
+                    cancel,
                     storage,
                     remaining_edges,
+                    meter,
                 )?;
                 costs
                     .try_reserve_exact(1)
@@ -753,9 +774,9 @@ fn step_costs(
         }
         return Ok(vec![costs]);
     }
-    let mut admission = ProbabilityKeyAdmission::new(exec, storage, limits.storage_bytes);
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     let actions = system
-        .actions_with_budget(state, identity, &mut admission, exec.bounds().cancel())
+        .actions_with_budget(state, identity, &mut admission.meter().ctx_mut())
         .map_err(|error| admission.expansion_refusal(error))?
         .map_err(|_| {
             ProbabilityDocumentError::Build(Box::new(
@@ -765,7 +786,7 @@ fn step_costs(
     control.phase(RewardProbabilityPhase::Draw)?;
     let mut rows = Vec::new();
     for action in actions {
-        poll_cancel(exec)?;
+        poll_cancel(cancel)?;
         let mut costs = Vec::new();
         charge(
             storage,
@@ -773,8 +794,8 @@ fn step_costs(
             std::mem::size_of::<Vec<Rational>>() as u64,
         )?;
         for draw in action.draws {
-            poll_cancel(exec)?;
-            if draw.probability == rational(0) {
+            poll_cancel(cancel)?;
+            if draw.probability.is_zero() {
                 continue;
             }
             if draw.successors.len() != 1 {
@@ -785,9 +806,10 @@ fn step_costs(
                 &draw.rewards,
                 objective,
                 limits,
-                exec,
+                cancel,
                 storage,
                 remaining_edges,
+                meter,
             )?;
             costs
                 .try_reserve_exact(1)

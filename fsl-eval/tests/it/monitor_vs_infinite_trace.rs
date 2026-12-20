@@ -9,19 +9,18 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNode;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::temporal::{
     evaluate_at, TemporalOutcome, TemporalPosition, TickBound, TickMonitorReference,
     TickMonitorSpec, TickOutcome, TickStep,
 };
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{counter, counters, finite, Fixture, Letters, INFINITE};
 
 fn int(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    crate::support::kernel::whole(Integer::from(value))
 }
 
 /// The level an atom `holds(c.level = k)` reads.
@@ -29,7 +28,10 @@ fn atom_level(fixture: &Fixture, index: usize, node: &FormulaNode) -> i64 {
     let FormulaNode::Holds = node else {
         panic!("a holds atom");
     };
-    let span = fixture.facts.atom_span(index).expect("a holds atom has its source span");
+    let span = fixture
+        .facts
+        .atom_span(index)
+        .expect("a holds atom has its source span");
     let text = &fixture.text[span.start..span.end];
     let digits: String = text.chars().filter(char::is_ascii_digit).collect();
     digits.parse().expect("a level")
@@ -39,7 +41,7 @@ fn atom_level(fixture: &Fixture, index: usize, node: &FormulaNode) -> i64 {
 fn agree(body: &str, levels: &[i64]) {
     let fixture = counter(INFINITE, body);
     let source_formula = fixture.source_clause.formula();
-    let evaluator_clause = fixture.clause.clone();
+    let evaluator_clause = crate::clause_copy(&fixture.clause);
     let formula = evaluator_clause.formula();
     let mut bounds = BTreeMap::new();
     for operator in fixture.facts.operators() {
@@ -48,7 +50,9 @@ fn agree(body: &str, levels: &[i64]) {
                 bounds.insert(
                     operator.node.index(),
                     TickBound {
-                        lower: int(i64::try_from(interval.lower()).expect("a small bound")),
+                        lower: crate::boxed(int(
+                            i64::try_from(interval.lower()).expect("a small bound")
+                        )),
                         lower_closed: true,
                         upper: None,
                         upper_closed: false,
@@ -60,18 +64,23 @@ fn agree(body: &str, levels: &[i64]) {
     let root = formula.root().index();
     let mut capacities = BTreeMap::new();
     capacities.insert(root, 64);
-    let mut monitor = TickMonitorReference::new(TickMonitorSpec {
-        formula,
-        activation: evaluator_clause.activation(),
-        bounds,
-        uncertainty: int(0),
-        width_bits: 20,
-        max_reading_gap: 1,
-        capacities,
-        activation_capacity: 8,
-        unprojectable: Default::default(),
-        exact: true,
-    });
+    let mut monitor = TickMonitorReference::new(
+        TickMonitorSpec {
+            formula,
+            activation: evaluator_clause.activation(),
+            bounds,
+            uncertainty: crate::boxed(int(0)),
+            width_bits: 20,
+            max_reading_gap: 1,
+            capacities,
+            activation_capacity: 8,
+            unprojectable: Default::default(),
+            exact: true,
+        },
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("admitted");
     let atoms: Vec<(usize, i64)> = source_formula
         .nodes()
         .iter()
@@ -104,7 +113,7 @@ fn agree(body: &str, levels: &[i64]) {
     // `Holds` and `Pending` both read as true here and `Violated` as false.
     for (at, holds) in definite {
         let mut letters = Letters::new(&fixture, counters(levels));
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let batch = evaluate_at(
             &fixture.clause,
             finite(u64::try_from(levels.len()).expect("a length")),
@@ -176,30 +185,38 @@ fn monitor_and_batch(
 ) -> (Option<TickOutcome>, TemporalOutcome) {
     let fixture = counter(INFINITE, body);
     let source_formula = fixture.source_clause.formula();
-    let evaluator_clause = fixture.clause.clone();
+    let evaluator_clause = crate::clause_copy(&fixture.clause);
     let formula = evaluator_clause.formula();
     let root = formula.root().index();
     let mut capacities = BTreeMap::new();
     capacities.insert(root, 64);
-    let mut monitor = TickMonitorReference::new(TickMonitorSpec {
-        formula,
-        activation: evaluator_clause.activation(),
-        bounds: BTreeMap::new(),
-        uncertainty: int(0),
-        width_bits: 20,
-        max_reading_gap: 1,
-        capacities,
-        activation_capacity: 8,
-        unprojectable: Default::default(),
-        exact: true,
-    });
+    let mut monitor = TickMonitorReference::new(
+        TickMonitorSpec {
+            formula,
+            activation: evaluator_clause.activation(),
+            bounds: BTreeMap::new(),
+            uncertainty: crate::boxed(int(0)),
+            width_bits: 20,
+            max_reading_gap: 1,
+            capacities,
+            activation_capacity: 8,
+            unprojectable: Default::default(),
+            exact: true,
+        },
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("admitted");
     let atoms: Vec<(usize, &str)> = source_formula
         .nodes()
         .iter()
         .enumerate()
         .filter_map(|(index, node)| match node {
             FormulaNode::Holds => {
-                let span = fixture.facts.atom_span(index).expect("a holds atom has its source span");
+                let span = fixture
+                    .facts
+                    .atom_span(index)
+                    .expect("a holds atom has its source span");
                 Some((index, &fixture.text[span.start..span.end]))
             }
             _ => None,
@@ -217,7 +234,7 @@ fn monitor_and_batch(
         monitor.step(&step).expect("the reading applies");
     }
     let mut letters = Letters::new(&fixture, counters(levels));
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let batch = fsl_eval::temporal::evaluate(
         &fixture.clause,
         finite(u64::try_from(levels.len()).expect("a length")),

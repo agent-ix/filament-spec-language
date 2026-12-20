@@ -14,7 +14,8 @@ use ix_trace_rs::implements;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 
 use filament_exact::{
-    Decimal, Identifier, Integer, Rational, RoundingMode, TextProfile, Timestamp, Uuid,
+    Decimal, Identifier, Integer, Rational, RoundingMode, StorageBox, TextProfile, Timestamp,
+    Uuid,
 };
 use filament_semantic_value::absence::AbsenceMode;
 
@@ -1580,25 +1581,32 @@ fn map_member(
 /// A quantity literal's `n/d` spelling, the denominator written even when it
 /// is 1: the form a [`LiteralValue::ClockBound`] and a claim's quantity
 /// literals take.
-#[must_use]
-pub fn quantity_spelling(value: &Rational) -> String {
-    format!("{}/{}", value.numerator(), value.denominator())
+///
+/// # Errors
+/// The kernel stop when a part's text exceeds `bounds` or `storage`.
+pub fn quantity_spelling(
+    value: &Rational,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<String, filament_exact::Stop> {
+    crate::check::exact_ops::Exact::new(bounds, storage).rational_text(value)
 }
 
 /// A literal's `value_kind` and `value`, typed together so the two cannot
-/// disagree. FR-092 fixes each spelling.
+/// disagree. FR-092 fixes each spelling. An exact number is retained under
+/// the storage lease it was admitted under and shared by the literal's clones.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum LiteralValue {
     /// `boolean`: a JSON boolean.
     Boolean(bool),
     /// `integer`: the canonical decimal string.
-    Integer(Integer),
+    Integer(StorageBox<Integer>),
     /// `integer`: a JSON number, as FSpec FR-322 "Timed-model nodes" spells
     /// a `clock_place`'s path positions, collection bounds and row
     /// positions.
     Count(u64),
     /// `rational`: `"n/d"`, reduced, positive denominator.
-    Rational(Rational),
+    Rational(StorageBox<Rational>),
     /// `decimal`: the coefficient and scale as written, spelled with exactly
     /// `scale` fractional digits (`"1.00"` for coefficient 100, scale 2).
     Decimal(String),
@@ -1609,11 +1617,11 @@ pub enum LiteralValue {
     /// `quantity`: the exact magnitude, spelled as the decimal integer when
     /// the denominator is 1 and otherwise `"n/d"` in lowest terms (FSpec
     /// FR-322 "Scalar literal values").
-    Quantity(Rational),
+    Quantity(StorageBox<Rational>),
     /// `quantity`: the bound of a `clock_constraint`, spelled `"n/d"` also
     /// for a whole value, as the timed-model writer spells the bound of a
     /// guard's constraint, so that equal constraints are one node.
-    ClockBound(Rational),
+    ClockBound(StorageBox<Rational>),
     /// `text`: the text as a JSON string.
     Text(String),
     /// `string`: the exact scalar sequence as a JSON string, with no
@@ -1642,16 +1650,24 @@ impl LiteralValue {
     /// point placed `scale` digits from the right, so the retained scale
     /// is the count of fractional digits (`"1.25"`, `"0.05"`, `"10"`,
     /// `"-0.5"`).
-    #[must_use]
-    pub fn decimal(value: &Decimal) -> Self {
+    ///
+    /// # Errors
+    /// The kernel stop when the coefficient's text exceeds `bounds` or
+    /// `storage`.
+    pub fn decimal(
+        value: &Decimal,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         let representation = value.representation();
-        let coefficient = representation.coefficient().to_string();
+        let coefficient = crate::check::exact_ops::Exact::new(bounds, storage)
+            .text(representation.coefficient())?;
         let (sign, digits) = coefficient
             .strip_prefix('-')
             .map_or(("", coefficient.as_str()), |digits| ("-", digits));
         let scale = usize::try_from(representation.scale()).unwrap_or(usize::MAX);
         if scale == 0 {
-            return Self::Decimal(format!("{sign}{digits}"));
+            return Ok(Self::Decimal(format!("{sign}{digits}")));
         }
         let mut text = String::from(sign);
         if digits.len() > scale {
@@ -1664,7 +1680,7 @@ impl LiteralValue {
             text.push_str(&"0".repeat(scale - digits.len()));
             text.push_str(digits);
         }
-        Self::Decimal(text)
+        Ok(Self::Decimal(text))
     }
 }
 
@@ -1932,9 +1948,6 @@ pub enum NodeKeyRefusal {
     /// placeholder names no member: an internal fault of the caller.
     #[error("a recursion group is empty, names a member twice, or names no member")]
     InvalidGroup,
-    /// The route was cancelled or its deadline passed while keying.
-    #[error("keying was interrupted by its route")]
-    Cancelled,
     /// A literal's `type`, an application's `result_type` or an operation
     /// member's `declaration` names a member of the node's own recursion
     /// group. FR-092: those positions name type and model nodes, which are
@@ -1988,7 +2001,7 @@ mod stack_safe_tests {
     use ix_trace_rs::trace;
 
     fn key(index: usize) -> NodeKey {
-        NodeKey::new(
+        crate::check::test_exact::node_key_of(
             "fixture".to_owned(),
             vec![PathSegment::Text(format!("n{index}"))],
             0,

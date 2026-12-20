@@ -12,12 +12,11 @@ use super::super::{
 };
 use super::GeneralLongRunControl;
 use super::NativeGeneralLongRunControl;
-use crate::ProductAction;
+use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
+use crate::{Cancel, ProductAction};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use filament_exact::NodeKey;
-use fsl_foundation::exec::Exec;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -44,7 +43,7 @@ pub enum ProbabilityLimitReading {
 ///
 /// The family fixes `region-corner-envelope/v1` and `corner-limit/v1`.
 /// Values refer to the independently rebuilt abstract graph.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct GeneralLongRunDocument {
     /// Shared identity, objective, predicate, values and component rows.
     pub certificate: LongRunProbabilityDocument,
@@ -187,17 +186,19 @@ impl<O, V, R, P, C> Envelope<O, V, R, P, C> {
 pub(in super::super) fn identity_with_budget(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
     let mut cx = Context {
         limits,
-        exec,
+        cancel,
+        meter,
         storage,
         reset_roots: None,
         reset_fair: false,
     };
-    cx.poll()?;
+    cx.work(bytes.len())?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
         return Err(exceeded(
             ProbabilityDocumentLimit::Bytes,
@@ -224,33 +225,38 @@ pub(in super::super) fn identity_with_budget(
     ))
 }
 
-struct Context<'a> {
+struct Context<'a, 'c> {
     limits: ProbabilityDocumentLimits,
-    exec: &'a Exec<'a>,
+    cancel: &'a Cancel,
+    meter: &'a ProbabilityCheck<'c>,
     storage: &'a mut u64,
     reset_roots: Option<usize>,
     reset_fair: bool,
 }
 
-impl Context<'_> {
+impl Context<'_, '_> {
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
     fn node(&mut self, text: &str) -> Result<NodeKey, ProbabilityDocumentError> {
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.exec,
+        let admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
             self.storage,
             self.limits.storage_bytes,
+            self.cancel,
         );
-        fsl_foundation::node_wire::node_key_from_text_with_budget(text, &mut admission).map_err(
-            |error| match error {
-                fsl_foundation::node_wire::NodeWireError::Denied => {
-                    admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
-                }
-                _ => ProbabilityDocumentError::Malformed,
-            },
-        )
+        let (bounds, storage) = admission.bounds();
+        fsl_foundation::node_wire::node_key_from_text(text, bounds, storage).map_err(|stop| {
+            match stop {
+                filament_exact::Stop::Semantic(_) => ProbabilityDocumentError::Malformed,
+                other => admission.stop_error(other),
+            }
+        })
     }
-    fn poll(&mut self) -> Result<(), ProbabilityDocumentError> {
-        super::super::poll(self.exec)
+    fn work(&mut self, count: usize) -> Result<(), ProbabilityDocumentError> {
+        super::super::timed::charge_work(
+            self.meter,
+            self.cancel,
+            u64::try_from(count).unwrap_or(u64::MAX),
+        )
     }
 
     fn rows(&mut self, count: usize) -> Result<(), ProbabilityDocumentError> {
@@ -261,24 +267,25 @@ impl Context<'_> {
                 u64::try_from(count).unwrap_or(u64::MAX),
             ));
         }
-        self.poll()
+        self.work(count)
     }
 
     #[implements("FR-921-AC-33", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     fn key(&mut self, text: &str) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-        self.poll()?;
+        self.work(text.len())?;
         let identity = filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: self.limits.bytes,
         };
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.exec,
+            self.meter,
             self.storage,
             self.limits.storage_bytes,
+            self.cancel,
         );
         let result = if let Some(root_count) = self.reset_roots {
             let staged = {
-                let scope =
-                    super::super::key::ModelKeyScope::new(identity, &mut admission, self.exec);
+                let (bounds, storage) = admission.bounds();
+                let scope = super::super::key::ModelKeyScope::new(identity, bounds, storage);
                 (|| {
                     scope.reserve(text.len())?;
                     let bytes = URL_SAFE_NO_PAD.decode(text).map_err(|_| {
@@ -313,12 +320,11 @@ impl Context<'_> {
             GeneralLongRunControl::read_key_with_budget(
                 &URL_SAFE_NO_PAD.encode(source.as_bytes()),
                 identity,
-                &mut admission,
-                self.exec,
+                &admission.meter().ctx(),
             )
             .map(|_| key)
         } else {
-            GeneralLongRunControl::read_key_with_budget(text, identity, &mut admission, self.exec)
+            GeneralLongRunControl::read_key_with_budget(text, identity, &admission.meter().ctx())
         };
         result.map_err(|error| wire_key_error(&mut admission, error))
     }
@@ -335,7 +341,8 @@ impl Context<'_> {
         ratio_checked(
             value,
             self.limits.scalar_bits,
-            self.exec,
+            self.meter,
+            self.cancel,
             probability,
         )
     }
@@ -380,8 +387,8 @@ impl Context<'_> {
                 let choice = read_scheduler_choice(
                     row.choice.get().as_bytes(),
                     self.limits,
-                    self.exec,
-                    self.storage,
+                    self.cancel,
+                    (self.meter, self.storage),
                 )?;
                 match choice {
                     crate::ProbabilisticSchedulerChoice::Deterministic(action) => {
@@ -402,7 +409,7 @@ impl Context<'_> {
 #[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn admit_action(
     action: &ProductAction,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
     match action {
         ProductAction::Identity(_)
@@ -417,11 +424,12 @@ fn admit_action(
                 input_bytes: cx.limits.bytes,
             };
             let mut admission = crate::ProbabilityKeyAdmission::new(
-                cx.exec,
+                cx.meter,
                 cx.storage,
                 cx.limits.storage_bytes,
+                cx.cancel,
             );
-            GeneralLongRunControl::from_key_with_budget(key, identity, &mut admission, cx.exec)
+            GeneralLongRunControl::from_key_with_budget(key, identity, &admission.meter().ctx())
                 .map_err(|error| wire_key_error(&mut admission, error))?;
             Ok(())
         }
@@ -432,7 +440,7 @@ fn admit_action(
 }
 
 fn wire_key_error(
-    admission: &mut crate::ProbabilityKeyAdmission<'_>,
+    admission: &mut crate::ProbabilityKeyAdmission<'_, '_>,
     error: fsl_eval::simulation::model::ModelKeyError,
 ) -> ProbabilityDocumentError {
     match error {
@@ -523,10 +531,13 @@ fn check_metadata(
 pub fn read_general_long_run_probability_certificate(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
-    read_with_budget(bytes, limits, exec, &mut storage)
+    read_with_budget(bytes, limits, cancel, meter, &mut storage)
 }
 
 /// Decode using the original check's work and storage budget.
@@ -534,13 +545,15 @@ pub fn read_general_long_run_probability_certificate(
 pub(in super::super) fn read_with_budget(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
     read_with_metadata(
         bytes,
         limits,
-        exec,
+        cancel,
+        meter,
         storage,
         |_, _, _, _, _| Ok(()),
     )
@@ -551,7 +564,8 @@ pub(in super::super) fn read_with_budget(
 pub(in super::super) fn read_with_metadata(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     compare: impl FnOnce(
         &ObligationIdentity,
@@ -561,14 +575,15 @@ pub(in super::super) fn read_with_metadata(
         ProbabilityLimitReading,
     ) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
-    read_role(bytes, limits, exec, storage, None, compare)
+    read_role(bytes, limits, cancel, meter, storage, None, compare)
 }
 
 #[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn read_role(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     reset_roots: Option<usize>,
     compare: impl FnOnce(
@@ -581,12 +596,13 @@ fn read_role(
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
     let mut cx = Context {
         limits,
-        exec,
+        cancel,
+        meter,
         storage,
         reset_roots,
         reset_fair: false,
     };
-    cx.poll()?;
+    cx.work(bytes.len())?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
         return Err(exceeded(
             ProbabilityDocumentLimit::Bytes,
@@ -617,14 +633,8 @@ fn read_role(
     );
     let unit = {
         let mut admission =
-            crate::ProbabilityKeyAdmission::new(exec, cx.storage, limits.storage_bytes);
-        super::super::read_timed_unit_with_budget(wire.objective.timed.unit.get(), &mut admission)
-            .map_err(|error| match error {
-            fsl_foundation::node_wire::NodeWireError::Denied => {
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
-            }
-            _ => ProbabilityDocumentError::MalformedMember("objective"),
-        })?
+            crate::ProbabilityKeyAdmission::new(cx.meter, cx.storage, limits.storage_bytes, cancel);
+        super::super::read_timed_unit_with_budget(wire.objective.timed.unit.get(), &mut admission)?
     };
     compare(
         &identity,
@@ -636,7 +646,8 @@ fn read_role(
     let fairness = fairness::read(
         &wire.objective.fairness,
         limits,
-        exec,
+        cancel,
+        cx.meter,
         cx.storage,
     )?;
     cx.reset_fair = !fairness.is_empty();
@@ -757,8 +768,8 @@ fn map_parts<A, B>(
 }
 
 #[implements("FR-920-AC-12", "FSpec-FR-725-AC-15")]
-fn canonical_part(bytes: &[u8], cx: &mut Context<'_>) -> Result<(), ProbabilityDocumentError> {
-    cx.poll()?;
+fn canonical_part(bytes: &[u8], cx: &mut Context<'_, '_>) -> Result<(), ProbabilityDocumentError> {
+    cx.work(bytes.len())?;
     cx.reserve(bytes.len())?;
     let parsed = filament_canonical::read_bounded(bytes, cx.limits.bytes, cx.limits.storage_bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("conditional"))?;
@@ -774,26 +785,39 @@ fn canonical_part(bytes: &[u8], cx: &mut Context<'_>) -> Result<(), ProbabilityD
     Ok(())
 }
 
-fn wire_ratio(value: &filament_exact::Rational) -> WireRational {
-    WireRational {
-        numerator: value.numerator().to_string(),
-        denominator: value.denominator().to_string(),
-    }
+fn wire_ratio(
+    value: &filament_exact::Rational,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<WireRational, ProbabilityDocumentError> {
+    Ok(WireRational {
+        numerator: meter.integer_text(value.numerator())?.as_str().to_owned(),
+        denominator: meter.integer_text(value.denominator())?.as_str().to_owned(),
+    })
 }
 
-fn wire_values(rows: &[ExactProbabilityValue]) -> Vec<WireValue> {
-    rows.iter()
-        .map(|row| WireValue {
+fn wire_values(
+    rows: &[ExactProbabilityValue],
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Vec<WireValue>, ProbabilityDocumentError> {
+    let mut result = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut result,
+        rows.len(),
+        meter,
+    ))?;
+    for row in rows {
+        result.push(WireValue {
             state: URL_SAFE_NO_PAD.encode(row.state.as_bytes()),
-            value: wire_ratio(&row.value),
-        })
-        .collect()
+            value: wire_ratio(&row.value, meter)?,
+        });
+    }
+    Ok(result)
 }
 
 #[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn wire_policy(
     rows: &[LongRunPolicyRow],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<long_run::WirePolicy>, ProbabilityDocumentError> {
     cx.rows(rows.len())?;
     let mut result = Vec::with_capacity(rows.len());
@@ -807,10 +831,13 @@ fn wire_policy(
                 for (action, _) in distribution {
                     admit_action(action, cx)?;
                 }
-                crate::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
+                crate::ProbabilisticSchedulerChoice::Randomized(long_run::copy_distribution(
+                    distribution,
+                    cx.meter,
+                )?)
             }
         };
-        let bytes = write_scheduler_choice(&choice, cx.limits, cx.exec)?;
+        let bytes = write_scheduler_choice(&choice, cx.limits, cx.cancel)?;
         cx.reserve(bytes.len())?;
         let text = String::from_utf8(bytes)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -828,22 +855,26 @@ fn wire_policy(
 pub fn write_general_long_run_probability_certificate(
     document: &GeneralLongRunDocument,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    write_role(document, limits, exec, None)
+    write_role(document, limits, cancel, None)
 }
 
 #[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn write_role(
     document: &GeneralLongRunDocument,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     reset_roots: Option<usize>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut cx = Context {
         limits,
-        exec,
+        cancel,
+        meter,
         storage: &mut storage,
         reset_roots,
         reset_fair: !document.certificate.fairness.is_empty(),
@@ -912,7 +943,7 @@ fn write_role(
     cx.reserve(size.saturating_mul(4))?;
     let mut fairness_rows = Vec::with_capacity(certificate.fairness.len());
     for record in &certificate.fairness {
-        cx.poll()?;
+        cx.work(1)?;
         let bytes =
             filament_canonical::to_vec(record, filament_canonical::Limits::new(limits.bytes))
                 .map_err(|_| ProbabilityDocumentError::MalformedMember("fairness"))?;
@@ -935,9 +966,9 @@ fn write_role(
         check_scalar(&component.gain, limits)?;
         components.push(long_run::Component {
             zero_weight: None,
-            value: wire_ratio(&component.value),
-            gain: wire_ratio(&component.gain),
-            bias: wire_values(&component.bias),
+            value: wire_ratio(&component.value, meter)?,
+            gain: wire_ratio(&component.gain, meter)?,
+            bias: wire_values(&component.bias, meter)?,
             policy: component
                 .policy
                 .as_deref()
@@ -968,8 +999,14 @@ fn write_role(
     let wire = Envelope {
         identity: WireIdentity {
             node_id: RawValue::from_string(
-                fsl_foundation::node_wire::node_key_to_text(certificate.identity.node())
-                    .map_err(|_| ProbabilityDocumentError::Malformed)?,
+                meter
+                    .kernel(fsl_foundation::node_wire::node_key_to_text(
+                        certificate.identity.node(),
+                        meter.bounds(),
+                        meter.storage(),
+                    ))?
+                    .as_str()
+                    .to_owned(),
             )
             .map_err(|_| ProbabilityDocumentError::Malformed)?,
             model: certificate
@@ -1006,7 +1043,7 @@ fn write_role(
             "conditional"
         }
         .into(),
-        values: wire_values(&certificate.values),
+        values: wire_values(&certificate.values, meter)?,
         ranking: (flat || reset_roots.is_some()).then(|| {
             document
                 .ranking
@@ -1032,7 +1069,8 @@ fn write_role(
     read_role(
         &bytes,
         limits,
-        exec,
+        cancel,
+        cx.meter,
         cx.storage,
         reset_roots,
         |_, _, _, _, _| Ok(()),

@@ -120,7 +120,6 @@ pub(crate) fn refused_on(
             "field {name} of `{cause}`"
         );
     }
-    assert!(meter.admitted_charges().is_empty(), "`{cause}` charged");
 }
 
 /// The text of an identity in a refusal's field.

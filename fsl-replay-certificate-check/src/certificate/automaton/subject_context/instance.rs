@@ -11,9 +11,10 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     ContextBinding, ContextBindingValue, NotTranslated, SubjectKind, TranslationRefusal,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
-use fsl_foundation::exec::Exec;
+use fsl_eval::simulation::NotSimulated;
 use ix_trace_rs::implements;
 
 use super::super::shape::{closure_shape, invariant_atom};
@@ -23,7 +24,6 @@ use super::buchi::BuchiKeys;
 use super::context;
 use super::safety::{is_safety_translated, Safety, SafetyKeys};
 use crate::certificate::subject::own_invariant;
-use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{CheckItem, ItemRefusal};
 
 /// Checker execution strategies; their contents are built here from checked syntax.
@@ -82,7 +82,7 @@ pub(crate) fn instances_for(
     input: &ModelCheckInput<'_>,
     system: &ModelSystem<'_>,
     options: TranslationOptions,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<(Option<ModelInstance>, Translation)>, ItemRefusal> {
     let TranslationOptions {
         subject_kind,
@@ -124,21 +124,15 @@ pub(crate) fn instances_for(
                     "a-clause-item-has-its-clause",
                 ))
             })?;
-            let cancel = exec.bounds().cancel();
-            if cancel.poll() {
-                let cause = cancel.cause().ok_or_else(|| {
-                    ItemRefusal::Fault(InternalFault::new(
-                        "model-check-item",
-                        "a-cancelled-handle-has-a-cause",
-                    ))
-                })?;
-                return Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause)));
-            }
+            exec.bounds().poll()?;
             let over = &clause.over().1;
             let evaluator_clause = clause;
             let bindings = system
-                .claim_bindings(over)
-                .map_err(ItemRefusal::Unbounded)?
+                .claim_bindings(over, exec.bounds(), exec.builder())
+                .map_err(|refusal| match refusal {
+                    NotSimulated::Stopped(stop) => ItemRefusal::Stopped(stop),
+                    refusal => ItemRefusal::Unbounded(refusal),
+                })?
                 .into_instances();
             let maximum = u64::BITS as usize;
             if bindings.len() > maximum {
@@ -153,7 +147,12 @@ pub(crate) fn instances_for(
                     let binding = match (over_parameter, over) {
                         (Some(parameter), ValueType::Reference(object_type)) => {
                             system
-                                .bound_reference(object_type.clone(), &instance)
+                                .bound_reference(
+                                    object_type.clone(),
+                                    &instance,
+                                    exec.bounds(),
+                                    exec.builder(),
+                                )?
                                 .map_err(ItemRefusal::Fault)?;
                             vec![ContextBinding {
                                 parameter: parameter.clone(),

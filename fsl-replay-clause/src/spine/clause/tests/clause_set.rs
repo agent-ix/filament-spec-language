@@ -128,21 +128,12 @@ fn over(
 fn evaluate(
     unit: &Unit,
     set: &[(QualifiedName, AdmittedObservations)],
+    work_units: u64,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
-    evaluate_under(unit, set, &filament_exact::Cancel::new())
-}
-
-fn evaluate_under(
-    unit: &Unit,
-    set: &[(QualifiedName, AdmittedObservations)],
-    cancel: &filament_exact::Cancel,
-) -> Result<ClauseSetEvaluation, CallFailure> {
-    let bounds = fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), cancel);
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let borrowed: Vec<_> = set.iter().map(|(name, o)| (name.clone(), o)).collect();
     unit.compiled
         .package
-        .evaluate_clause_set(&borrowed, &exec)
+        .evaluate_clause_set(&borrowed, default_accounting(work_units))
 }
 
 /// The entries as (name, completed Boolean or none).
@@ -167,6 +158,8 @@ fn expected(entries: &[(&str, Option<bool>)]) -> Vec<(String, Option<bool>)> {
         .collect()
 }
 
+const UNLIMITED: u64 = 1_000_000;
+
 /// TC-1039 step 1.
 #[trace("TC-1039", "FR-107-AC-13")]
 #[test]
@@ -176,14 +169,14 @@ fn a_set_reports_both_results_when_the_precondition_holds_and_one_when_it_does_n
     let (up12, up34) = (docs.invocation("up12", 1, 2), docs.invocation("up34", 3, 4));
     let names = ["UpdateAllowed", "UpdateRaises"];
 
-    let held = evaluate(&unit, &over(&unit, &docs, &up12, &names)).unwrap();
+    let held = evaluate(&unit, &over(&unit, &docs, &up12, &names), UNLIMITED).unwrap();
     assert_eq!(
         entries(&held),
         expected(&[("UpdateAllowed", Some(true)), ("UpdateRaises", Some(true))])
     );
     assert_eq!(held.outcome, ClauseSetOutcome::True);
 
-    let refused = evaluate(&unit, &over(&unit, &docs, &up34, &names)).unwrap();
+    let refused = evaluate(&unit, &over(&unit, &docs, &up34, &names), UNLIMITED).unwrap();
     assert_eq!(
         entries(&refused),
         expected(&[("UpdateAllowed", Some(false))])
@@ -193,7 +186,7 @@ fn a_set_reports_both_results_when_the_precondition_holds_and_one_when_it_does_n
     // The slice order does not change a result.
     let reversed = over(&unit, &docs, &up12, &["UpdateRaises", "UpdateAllowed"]);
     assert_eq!(
-        entries(&evaluate(&unit, &reversed).unwrap()),
+        entries(&evaluate(&unit, &reversed, UNLIMITED).unwrap()),
         entries(&held)
     );
 }
@@ -207,7 +200,7 @@ fn a_set_orders_its_entries_by_kind_then_name_and_stops_at_the_first_false_preco
     let (up12, up34) = (docs.invocation("up12", 1, 2), docs.invocation("up34", 3, 4));
     let names = ["UpdateRaises", "UpdateNotMax", "UpdateAllowed"];
 
-    let held = evaluate(&unit, &over(&unit, &docs, &up12, &names)).unwrap();
+    let held = evaluate(&unit, &over(&unit, &docs, &up12, &names), UNLIMITED).unwrap();
     assert_eq!(
         entries(&held),
         expected(&[
@@ -218,7 +211,7 @@ fn a_set_orders_its_entries_by_kind_then_name_and_stops_at_the_first_false_preco
     );
     assert_eq!(held.outcome, ClauseSetOutcome::True);
 
-    let refused = evaluate(&unit, &over(&unit, &docs, &up34, &names)).unwrap();
+    let refused = evaluate(&unit, &over(&unit, &docs, &up34, &names), UNLIMITED).unwrap();
     assert_eq!(
         entries(&refused),
         expected(&[("UpdateAllowed", Some(false))])
@@ -237,7 +230,7 @@ fn a_set_orders_its_entries_by_kind_then_name_and_stops_at_the_first_false_preco
             config_version_current_selection("NoCycle", current, "child"),
         ),
     ));
-    let with_invariant = evaluate(&unit, &set).unwrap();
+    let with_invariant = evaluate(&unit, &set, UNLIMITED).unwrap();
     assert_eq!(
         entries(&with_invariant),
         expected(&[("NoCycle", Some(true)), ("UpdateAllowed", Some(false))])
@@ -255,27 +248,29 @@ fn a_set_stops_at_an_incomplete_clause_and_an_empty_set_is_true() {
     let names = ["UpdateAllowed", "UpdateRaises"];
     let set = over(&unit, &docs, &up12, &names);
 
-    let cancel = filament_exact::Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Requested);
-    let exhausted = evaluate_under(&unit, &set, &cancel).unwrap();
+    let exhausted = evaluate(&unit, &set, 0).unwrap();
     assert_eq!(exhausted.results.len(), 1);
     assert_eq!(
         exhausted.results[0].name.render_double_colon(),
         "UpdateAllowed"
     );
-    // A cancelled handle stops the first clause: no verdict, an incomplete set.
-    assert!(matches!(
-        &exhausted.results[0].evaluation.evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Stopped(_))
-    ));
+    // The denied charge is `resource_exhausted`/`insufficient-next-charge`:
+    // the first work-units charge against a zero budget.
+    let FamilyOutcome::Evaluated(Outcome::Incomplete(denied)) =
+        &exhausted.results[0].evaluation.evaluation.outcome
+    else {
+        panic!("a zero work budget leaves the clause incomplete");
+    };
+    assert_eq!(denied.limit_kind, filament_exact::LimitKind::WorkUnits);
+    assert_eq!(denied.limit, 0);
     assert_eq!(exhausted.outcome, ClauseSetOutcome::Incomplete);
 
-    let empty = evaluate(&unit, &[]).unwrap();
+    let empty = evaluate(&unit, &[], UNLIMITED).unwrap();
     assert!(empty.results.is_empty());
     assert_eq!(empty.outcome, ClauseSetOutcome::True);
 
-    let first = evaluate(&unit, &set).unwrap();
-    let second = evaluate(&unit, &set).unwrap();
+    let first = evaluate(&unit, &set, UNLIMITED).unwrap();
+    let second = evaluate(&unit, &set, UNLIMITED).unwrap();
     assert_eq!(entries(&first), entries(&second));
     assert_eq!(first.outcome, second.outcome);
     for (left, right) in first.results.iter().zip(&second.results) {
@@ -305,13 +300,13 @@ fn a_set_naming_an_unknown_clause_or_mismatched_observations_is_refused_whole() 
         ),
     ];
     assert!(matches!(
-        evaluate(&unit, &unknown),
+        evaluate(&unit, &unknown, UNLIMITED),
         Err(CallFailure::Input(InputRefusal::UnknownClause(name))) if name == "sameIdentity"
     ));
 
     let mismatched = vec![(allowed[0].0.clone(), raises[0].1.clone())];
     assert!(matches!(
-        evaluate(&unit, &mismatched),
+        evaluate(&unit, &mismatched, UNLIMITED),
         Err(CallFailure::Input(InputRefusal::ObservationsMismatch))
     ));
 }
@@ -327,7 +322,7 @@ fn a_set_naming_a_clause_twice_is_refused_naming_it() {
     let allowed = over(&unit, &docs, &up12, &["UpdateAllowed"]);
     let twice = vec![allowed[0].clone(), allowed[0].clone()];
     assert!(matches!(
-        evaluate(&unit, &twice),
+        evaluate(&unit, &twice, UNLIMITED),
         Err(CallFailure::Input(InputRefusal::DuplicateClause(name))) if name == "UpdateAllowed"
     ));
 }

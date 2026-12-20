@@ -9,12 +9,11 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Meter, Undefined};
+use filament_exact::Undefined;
 use fsl_eval::temporal::{
     evaluate, AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome,
     TemporalPosition, UndefinedCause,
 };
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_laws::assert_temporal_outcome;
@@ -43,7 +42,7 @@ impl TemporalLetters for PerActivation {
         &mut self,
         _atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let active = self.active.ok_or_else(|| {
             LetterStop::Fault(filament_semantic_value::catalog::InternalFault::new(
@@ -61,7 +60,7 @@ impl TemporalLetters for PerActivation {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(AtomReading::True)
     }
@@ -69,7 +68,7 @@ impl TemporalLetters for PerActivation {
     fn captures(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
         self.fixed.push(position.index());
         self.active = Some(position.index());
@@ -103,7 +102,7 @@ fn run(letters: &mut PerActivation) -> TemporalOutcome {
         "on each (q: Counter)",
         "capture s: Int[0, 9] = q.level; always[0,2] holds(c.level >= s)",
     );
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     evaluate(&fixture.clause, finite(4), letters, &mut meter).expect("the trace is readable")
 }
 

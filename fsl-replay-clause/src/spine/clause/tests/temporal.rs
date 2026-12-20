@@ -499,7 +499,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     );
     wrong_target.replay_target.members.state_clause = None;
     wrong_target.replay_target.members.function = Some(
-        fsl_foundation::QualifiedName::new(vec![crate::kernel_fixture::identifier("Reaches")]).unwrap(),
+        fsl_foundation::QualifiedName::new(vec![Identifier::new("Reaches").unwrap()]).unwrap(),
     );
     wrong_target.invocation = Some(fsl_replay_base::test_support::test_invocation_ref());
     wrong_target.observation = Some(filament_semantic_value::value_path::ObservationIdentity {
@@ -763,23 +763,21 @@ fn a_selection_that_cannot_run_reports_its_stage_and_cause() {
     assert_trace_refused(&empty_loop, ClauseRunStage::Evaluate, "empty-lasso-loop");
 }
 
-/// `Reaches` over the loop 0, 1, 2 under a cancelled handle reports no truth
-/// value; every request of AC-1 to AC-3 reports the same twice.
+/// `Reaches` over the loop 0, 1, 2 with no work budget is incomplete, exit
+/// 22; every request of AC-1 to AC-3 reports the same twice.
 #[trace("TC-840", "FR-330-AC-4")]
 #[test]
-fn a_cancelled_handle_reports_no_verdict_and_a_repeated_run_reports_equal() {
+fn a_zero_work_budget_is_incomplete_and_a_repeated_run_reports_equal() {
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.cancel.cancel(filament_exact::CancelCause::Requested);
+    starved.accounting = default_accounting(0);
     let starved = report(starved);
-    assert_eq!(starved.disposition.truth(), None);
     assert!(
-        !matches!(
-            starved.disposition.category(),
-            Category::Success | Category::Violation
-        ),
+        matches!(outcome(&starved), TemporalVerdict::Incomplete(_)),
         "{:?}",
         starved.disposition
     );
+    assert_eq!(starved.disposition.category(), Category::Incomplete);
+    assert_eq!(exit_code(&starved), 22);
 
     let requests: [fn() -> ClauseRunRequest; 8] = [
         || finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
@@ -1458,13 +1456,44 @@ fn timestamped_cover_and_execution_come_from_the_trace_input() {
 }
 
 /// FR-501-AC-12 (TC-1295): a closed `[0,5]` existential on stamps 0,2,5
-/// makes one root visit, three atom reads and three scan positions.
+/// charges one root visit, three atom reads and three scan positions.
 #[trace("TC-1295", "FR-501-AC-12")]
 #[test]
-fn timestamped_window_makes_its_exact_visits() {
+fn timestamped_window_charges_exact_visits_and_stops_on_the_denied_visit() {
     let full = report(timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5)));
     assert!(matches!(outcome(&full), TemporalVerdict::Holds));
     assert_eq!(full.usage.temporal_visits, 7);
+    let work = full
+        .usage
+        .evaluation_consumed
+        .iter()
+        .find(|(kind, _)| *kind == filament_exact::LimitKind::WorkUnits)
+        .map(|(_, consumed)| *consumed)
+        .unwrap();
+
+    // Every ceiling below the run's work denies a charge and returns no truth
+    // value; a ceiling of zero denies the first, a `temporal.visit`.
+    for ceiling in 0..work {
+        let mut starved = timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5));
+        starved.accounting.work_units = ceiling;
+        let starved = report(starved);
+        let TemporalVerdict::Incomplete(incomplete) = outcome(&starved) else {
+            panic!("ceiling {ceiling}: {:?}", starved.disposition);
+        };
+        assert_eq!(starved.disposition.truth(), None);
+        if ceiling == 0 {
+            assert_eq!(
+                incomplete.charge_point,
+                filament_exact::ChargePoint::TemporalVisit
+            );
+        }
+    }
+
+    let mut seven = timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5));
+    seven.accounting.work_units = work;
+    let seven = report(seven);
+    assert!(matches!(outcome(&seven), TemporalVerdict::Holds));
+    assert_eq!(seven.usage.temporal_visits, 7);
 
     let full_siblings = report(timestamped_with(
         Unit::TimestampedEach,
@@ -1479,6 +1508,29 @@ fn timestamped_window_makes_its_exact_visits() {
         }
         actual => panic!("expected Violated, got {actual:?}"),
     };
+    let total_work = full_siblings
+        .usage
+        .evaluation_consumed
+        .iter()
+        .find(|(kind, _)| *kind == filament_exact::LimitKind::WorkUnits)
+        .map(|(_, consumed)| *consumed)
+        .unwrap();
+    let mut preserved_first = false;
+    for ceiling in 0..total_work {
+        let mut request = timestamped_with(Unit::TimestampedEach, &[0, 10], &[0, 0], 12, Some(12));
+        request.accounting.work_units = ceiling;
+        let partial = report(request);
+        if matches!(outcome(&partial), TemporalVerdict::Violated { at: 0 })
+            && partial.usage.temporal_visits < full_siblings.usage.temporal_visits
+        {
+            preserved_first = true;
+            break;
+        }
+    }
+    assert!(
+        preserved_first,
+        "a settled first activation survives a later denied charge"
+    );
 }
 
 /// FR-501-AC-7/18 (TC-1295): order-sensitive operators require comparable
@@ -1944,6 +1996,14 @@ fn timestamped_report_keeps_four_independent_dimensions() {
         window_report(&closed).premises.assessment,
         Assessment::Completed
     );
+    let mut starved = base();
+    starved.accounting.work_units = 1;
+    let failed = report(starved);
+    assert!(matches!(outcome(&failed), TemporalVerdict::Incomplete(_)));
+    assert_eq!(
+        window_report(&failed).premises.assessment,
+        Assessment::Failed
+    );
 
     let incomplete = report(timestamped_changed(
         timestamped_with(Unit::TimestampedAlwaysFive, &[0, 2, 5], &[1, 1, 1], 5, None),
@@ -2094,6 +2154,9 @@ fn timestamped_result_identity_follows_every_input() {
         "lower boundary",
         timestamped_changed(base(), |trace| trace.window.authoritative_origin = false),
     );
+    let mut ceiling = base();
+    ceiling.accounting.work_units = 1_000;
+    record("ceiling", ceiling);
     assert_eq!(original, identity(base()));
 }
 
@@ -2713,19 +2776,8 @@ fn timestamped_possibility_lift_settles_independent_of_an_absent_valuation() {
 #[trace("TC-1295", "FR-501-AC-11")]
 #[test]
 fn timestamped_category_label_and_exit_come_from_one_mapping() {
-    let mut starved = report(timestamped(&[0, 2], &[0, 0], 5, Some(5)));
-    starved.disposition = ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(
-        fsl_foundation::stop_record::StopRecord {
-            cause: fsl_foundation::stop_record::StopCause::SearchLimit,
-            setting: Some("temporal.visits"),
-            bound: Some(0),
-            needed: None,
-            location: None,
-            call_stack: Vec::new(),
-            position: None,
-            steps: None,
-        },
-    )));
+    let mut starved = timestamped(&[0, 2], &[0, 0], 5, Some(5));
+    starved.accounting.work_units = 0;
     let runs = [
         (
             report(timestamped(&[0, 5], &[0, 1], 5, Some(5))),
@@ -2739,7 +2791,7 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
             "indeterminate",
             11,
         ),
-        (starved, "incomplete", 22),
+        (report(starved), "incomplete", 22),
     ];
     for (run, label, exit) in &runs {
         assert_eq!(run.category_label(), *label);
@@ -3254,9 +3306,11 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
     assert_eq!(limited.disposition.category(), Category::Incomplete);
     assert_eq!(limited.ledger, Some(empty));
 
-    let unledgered = finite(Unit::Bounded, "Bounded", &[0, 1, 2]);
-    let unledgered = report(unledgered);
-    assert_eq!(unledgered.ledger, None);
+    let mut unledgered = finite(Unit::Bounded, "Bounded", &[0, 1, 2]);
+    unledgered.accounting = default_accounting(0);
+    let stopped = report(unledgered);
+    assert_eq!(stopped.disposition.category(), Category::Incomplete);
+    assert_eq!(stopped.ledger, None);
 }
 
 /// FR-522-AC-14: the `Finite` and `Lasso` traces carry no `TraceBinding`, and
@@ -3747,6 +3801,30 @@ fn a_false_extension_position_is_no_decisive_atom() {
     assert_undecided(&between, "counter-2", 2);
 }
 
+/// FR-330-AC-12: a decisive search that cannot finish within the run's work
+/// budget is the run's own `incomplete`, never a violation without its
+/// decisive record.
+#[trace("TC-840", "FR-330-AC-12")]
+#[test]
+fn a_decisive_search_the_budget_stops_is_incomplete() {
+    let mut stopped = 0;
+    for ceiling in 0..60 {
+        let mut request = finite(Unit::Safety, "Safety", &[0, 1, 2]);
+        request.accounting.work_units = ceiling;
+        let run = report(request);
+        match outcome(&run) {
+            TemporalVerdict::Violated { at: 0 } => {
+                assert_undecided(&run, "counter-2", 2);
+            }
+            _ => {
+                assert_eq!(run.disposition.category(), Category::Incomplete);
+                assert!(run.decisive.is_none());
+                stopped += 1;
+            }
+        }
+    }
+    assert!(stopped > 0);
+}
 
 /// A lasso position past its prefix reads the observation it wraps to in
 /// the loop; an empty loop has none.
@@ -4132,7 +4210,7 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
         _atom: filament_checked::model::temporal::FormulaNodeId,
         _instance: &fsl_eval::model_subject::ModelInstance,
         _state: &fsl_eval::simulation::model::ModelSimState,
-        _exec: &fsl_foundation::exec::Exec<'_>,
+        _meter: &mut filament_exact::Meter,
     ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
         unreachable!("the identity of the clause is resolved before any letter is read")
     }
@@ -4141,7 +4219,7 @@ impl fsl_eval::model_subject::ModelLetters for NoLetters {
         &self,
         _instance: &fsl_eval::model_subject::ModelInstance,
         _state: &fsl_eval::simulation::model::ModelSimState,
-        _exec: &fsl_foundation::exec::Exec<'_>,
+        _meter: &mut filament_exact::Meter,
     ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
         unreachable!("the identity of the clause is resolved before any letter is read")
     }
@@ -4187,7 +4265,19 @@ fn reemit_subject<'a>(
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: 1_000,
                 },
-                meter: fsl_replay_spine::route::test_limits(),
+                meter: filament_exact::ScalarLimits {
+                    integer_bits: 1 << 20,
+                    decimal_digits: 1 << 20,
+                    scale_expansion: 1 << 20,
+                    text_input_bytes: 1 << 20,
+                    text_scalars: 1 << 20,
+                    normalized_scalars: 1 << 20,
+                    unit_edges: 1 << 20,
+                    value_occurrences: 1 << 20,
+                    work_units: 1 << 30,
+                    result_units: 1 << 30,
+                    projection_bytes: 1 << 30,
+                },
                 emit: fsl_package_base::EmitLimits::fixture(),
             },
         },
@@ -4333,8 +4423,7 @@ fn event_path_forwards_clock_in(library: &str) {
         },
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: fsl_replay_spine::route::test_limits(),
-        cancel: filament_exact::Cancel::new(),
+        accounting: default_accounting(1_000_000),
         clocks: Default::default(),
     };
     let with = crate::spine::clause::run_clause(crate::spine::clause::ClauseRun {

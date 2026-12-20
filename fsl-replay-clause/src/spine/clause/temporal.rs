@@ -5,25 +5,23 @@
 //! the clause once through the TemporalTrace evaluator (FR-327, FR-328,
 //! FR-329).
 
-use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_eval::temporal::{LedgerEntry, ProgressLedger};
-use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
-use fsl_replay_spine::replay_model_input::PackageEvaluatorExt as _;
-use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
 use fsl_replay_base::result::TemporalDecisiveExt as _;
+use fsl_replay_spine::replay_model_input::PackageEvaluatorExt as _;
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
+use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Value, ValueLimits, ValueType};
-use fsl_foundation::exec::Exec;
+use filament_exact::{Meter, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::{
     evaluate_observed_decisive, DecisiveAtom, DecisiveSearch, DecisiveStop, FirstUndefined,
     HoldsStop, ObservedPositions, ProgressedRefusal, TemporalOutcome, TemporalOutcomeView,
-    TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause,
-    UndefinedEvaluation,
+    TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause, UndefinedEvaluation,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::Source;
@@ -52,15 +50,14 @@ use fsl_replay_spine::spine::temporal_verdict::{
 };
 use fsl_replay_spine::spine::trace_input::{
     observation_identity, ordered_timestamped_positions, sample_index, OverObject, Timestamped,
-    TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-    TraceInput,
+    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TraceInput,
 };
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 
 mod package_selection;
 mod package_window;
-use fsl_replay_engine::source_atom as source_render;
 use fsl_replay_engine::package_finite_subject::PackageSubjectContext;
+use fsl_replay_engine::source_atom as source_render;
 pub use package_selection::{
     run_package_snapshots, PackageSelectionNotRead, PackageSnapshotRequest,
 };
@@ -277,6 +274,8 @@ pub(super) struct TemporalRun<'a> {
     /// run that holds no emission, which accepts only a `Finite` or `Lasso`
     /// trace.
     pub(super) authentication: Option<TemporalAuthentication<'a>>,
+    /// The caller's handle: every charge of the run's meter polls it.
+    pub(super) cancel: Option<&'a filament_exact::Cancel>,
     /// Whether the run reports its valuation (FR-757) in place of a verdict.
     pub(super) valuation: bool,
     /// FR-820: the letter tape a carried clause state reads in place of the
@@ -313,15 +312,16 @@ pub(crate) struct TapeInput<'a> {
 /// The decisive descent of a snapshot tape: the violated activation, the
 /// trace's length and its first silent sample.
 pub(crate) type SnapshotDescend<'a> =
-    &'a dyn Fn(u64, u64, Option<u64>, &Exec<'_>) -> Option<fsl_eval::temporal::ObservedRun>;
+    &'a dyn Fn(u64, u64, Option<u64>, &mut Meter) -> Option<fsl_eval::temporal::ObservedRun>;
 
 /// The decisive record of an atom of a snapshot tape.
 pub(crate) type SnapshotRecord<'a> =
     &'a dyn Fn(
         &CompiledRun<'_>,
         DecisiveAtom,
-        &Exec<'_>,
-    ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>>;
+        &mut Meter,
+    )
+        -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>>;
 
 /// FR-820: what a carried snapshot state read of its trace once, in place of
 /// admitting every snapshot again.
@@ -918,8 +918,8 @@ pub struct PackageTemporalRequest<'a> {
     pub snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
     /// FR-106's observation limits.
     pub observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    /// The value limits every value of the run fits.
-    pub accounting: ValueLimits,
+    /// The evaluation meter's accounting limits.
+    pub accounting: filament_exact::ScalarLimits,
     /// The temporal clause's declared name.
     pub name: &'a str,
     /// The supplied trace.
@@ -941,8 +941,7 @@ pub struct PackageTemporalRequest<'a> {
     pub authentication: Option<TemporalAuthentication<'a>>,
     /// The ledger and window bounds.
     pub bounds: TemporalBounds,
-    /// The caller's handle, polled by the run's context; it carries the
-    /// caller's deadline.
+    /// The caller's handle, polled at every charge of the run's meter.
     pub cancel: &'a filament_exact::Cancel,
 }
 
@@ -953,9 +952,8 @@ pub struct PackageTemporalRequest<'a> {
 /// authenticated selection.
 #[implements("FR-194-AC-3")]
 pub fn run_package_temporal(request: &PackageTemporalRequest<'_>) -> ClauseRunReport {
-    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
-    run_package_temporal_over(request, None, &exec)
+    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
+    run_package_temporal_over(request, None, &mut meter)
 }
 
 /// [`run_package_temporal`] reading `tape` in place of the record samples the
@@ -964,19 +962,20 @@ pub fn run_package_temporal(request: &PackageTemporalRequest<'_>) -> ClauseRunRe
 pub(crate) fn run_package_temporal_over(
     request: &PackageTemporalRequest<'_>,
     tape: Option<TapeInput<'_>>,
-    exec: &Exec<'_>,
+    meter: &mut Meter,
 ) -> ClauseRunReport {
     let provisions = Provisions {
         snapshots: request.snapshots,
         invocations: &DocumentProvision::default(),
     };
     let run = CompiledRun {
+        cancel: Some(request.cancel),
         consequent_limits: None,
         packages: request.packages,
         model_limits: request.model_limits,
         provisions,
         observation_limits: request.observation_limits,
-        exec,
+        accounting: request.accounting,
         package: request.package,
         package_name: fsl_package::emitted_package_name(request.package).unwrap_or_default(),
         sources: request.sources,
@@ -985,7 +984,7 @@ pub(crate) fn run_package_temporal_over(
         progress_capacity: request.bounds.covered_positions,
         emit: fsl_replay_spine::spine::PackageEmissionLimits::default().emit(),
     };
-    run_temporal(
+    run_temporal_meter(
         &run,
         &TemporalRun {
             max_window_values: request.bounds.max_window_values,
@@ -994,9 +993,11 @@ pub(crate) fn run_package_temporal_over(
             over: request.over,
             ledger: request.ledger,
             authentication: request.authentication,
+            cancel: Some(request.cancel),
             valuation: false,
             tape,
         },
+        meter,
     )
 }
 
@@ -1079,8 +1080,15 @@ fn package_samples_from<'a>(
         )));
     };
     let samples = fsl_replay_engine::package_finite_subject::admit_package_samples(
-        request.types, record, sampled_from,
-    ).map_err(|record| early(ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record)))))?;
+        request.types,
+        record,
+        sampled_from,
+    )
+    .map_err(|record| {
+        early(ClauseDisposition::Admit(AdmissionFailure::Refused(
+            Box::new(record),
+        )))
+    })?;
     Ok((clause, key, samples, shape))
 }
 
@@ -1098,16 +1106,14 @@ pub fn run_package_valuation(
 ) -> Result<fsl_replay_spine::spine::ObservedValuation, Box<ClauseRunReport>> {
     let (clause, key, samples, shape) = package_samples(request)?;
     let evaluator_clause = clause;
-    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
-    let exec = &exec;
+    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
     fsl_eval::temporal::package_observed_valuation(
         request.evaluator.as_inner(),
         evaluator_clause,
         key,
         &samples,
         shape,
-        exec,
+        &mut meter,
     )
     .map(Into::into)
     .map_err(|failure| {
@@ -1136,7 +1142,10 @@ pub fn run_package_valuation(
                 ),
             ),
         };
-        disposition_report(disposition, ClauseRunUsage::default())
+        disposition_report(
+            disposition,
+            ClauseRunUsage::from_meter(&meter, AdmissionUsage::default()),
+        )
     })
 }
 
@@ -1151,7 +1160,7 @@ fn package_call_disposition(failure: filament_eval::CallFailure) -> ClauseDispos
 
 fn package_refused_disposition(
     evaluation: filament_eval::Evaluation,
-    _meter: &Exec<'_>,
+    _meter: &mut Meter,
 ) -> ClauseDisposition {
     match fsl_replay_spine::spine::call::convert_outcome_resolving(evaluation, |_| None, &[]) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
@@ -1163,16 +1172,17 @@ fn package_disposition(
     stopped: Option<HoldsStop>,
     result: Result<TemporalOutcome, TemporalRefusal>,
     inactive: bool,
-    exec: &Exec<'_>,
+    meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
         (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
-            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
+            Some(at.index()),
         ),
         // A refused condition is the caller's: the source route's code and
         // cause, located at the package node, which has no source span.
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
-            package_refused_disposition(evaluation, exec),
+            package_refused_disposition(evaluation, meter),
             Some(at.index()),
         ),
         (Some(HoldsStop::Failed(failure)), _) => (package_call_disposition(failure), None),
@@ -1184,7 +1194,7 @@ fn package_disposition(
             }),
             _,
         ) => {
-            let original = package_refused_disposition(evaluation, exec);
+            let original = package_refused_disposition(evaluation, meter);
             (
                 ClauseDisposition::ConsumingSlot {
                     original: Box::new(original),
@@ -1235,9 +1245,7 @@ pub fn run_package_sampled(
     let authenticated = request
         .authenticated
         .unwrap_or_else(|| request.package.package());
-    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
-    run_sampled(request, Some(authenticated), &exec)
+    run_sampled(request, Some(authenticated))
 }
 
 /// FR-267 "Run identity wire": bind `report` to the admitted `package` the
@@ -1250,7 +1258,9 @@ fn bind_admitted(
     name: &str,
     driven: Option<&filament_exact::NodeKey>,
 ) -> Result<(), PackageSelectionNotRead> {
-    report.binding = Some(fsl_replay_engine::package_finite_subject::admitted_binding(package, name, driven)?);
+    report.binding = Some(fsl_replay_engine::package_finite_subject::admitted_binding(
+        package, name, driven,
+    )?);
     Ok(())
 }
 
@@ -1258,9 +1268,8 @@ fn bind_admitted(
 fn run_sampled(
     request: &PackageSampledRequest<'_>,
     package: Option<&filament_contract_model::CheckedPackageV2>,
-    exec: &Exec<'_>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
-    let mut report = evaluate_sampled(request, package, exec)?;
+    let mut report = evaluate_sampled(request, package)?;
     bind_admitted(
         &mut report,
         request.package.package(),
@@ -1274,10 +1283,9 @@ fn run_sampled(
 fn evaluate_sampled(
     request: &PackageSampledRequest<'_>,
     package: Option<&filament_contract_model::CheckedPackageV2>,
-    exec: &Exec<'_>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
     if matches!(request.trace, TraceInput::Finite(_)) {
-        return evaluate_finite_sampled(request, exec);
+        return evaluate_finite_sampled(request);
     }
     let native_join_budget = request.native_join_budget.clone();
     let early = |disposition| Ok(disposition_report(disposition, ClauseRunUsage::default()));
@@ -1317,7 +1325,8 @@ fn evaluate_sampled(
     if let Some(refusal) = empty_trace_refusal(&site, trace) {
         return early(ClauseDisposition::TraceRefused(Box::new(refusal)));
     }
-    let progressed = match package_window::progressed(clause, trace, exec) {
+    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
+    let progressed = match package_window::progressed(clause, trace, &mut meter) {
         Ok(trace) => trace,
         Err(disposition) => return early(*disposition),
     };
@@ -1373,8 +1382,7 @@ fn evaluate_sampled(
             request.ledger,
             request.progress_capacity,
             AdmissionUsage::default(),
-            fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-            exec,
+            &mut meter,
         )?;
         finished.authenticated_temporal_selection = authenticated;
         return Ok(Box::new(finished));
@@ -1408,7 +1416,7 @@ fn evaluate_sampled(
                     }),
                     through.clone(),
                 ),
-                exec,
+                &mut meter,
                 &context.claim,
                 shared,
             )
@@ -1420,7 +1428,7 @@ fn evaluate_sampled(
                     key,
                     positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
                     trace: shape,
-                    exec,
+                    meter: &mut meter,
                 },
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
@@ -1456,7 +1464,7 @@ fn evaluate_sampled(
                     }),
                     through.clone(),
                 ),
-                exec,
+                &mut meter,
             )
         } else {
             fsl_eval::temporal::evaluate_package_positions(
@@ -1465,30 +1473,32 @@ fn evaluate_sampled(
                 key,
                 &samples,
                 shape,
-                exec,
+                &mut meter,
             )
         }
     };
-    finish_sampled(&context, trace, observed, exec, authenticated)
+    finish_sampled(&context, trace, observed, meter, authenticated)
 }
-
 
 /// Present the one native finite package evaluation through the existing report map.
 #[implements("FR-895-AC-67", "FR-895-AC-72", "FR-895-AC-73")]
 fn evaluate_finite_sampled(
     request: &PackageSampledRequest<'_>,
-    exec: &Exec<'_>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
     use fsl_replay_engine::package_finite_subject::{
         run_package_finite_subject, PackageFiniteSubjectRefusal as Refusal, PackageFiniteSubjectRun,
     };
-    let native = match run_package_finite_subject(request, exec) {
+    let native = match run_package_finite_subject(request) {
         Ok(native) => native,
         Err(error) => {
             let disposition = match error {
-                Refusal::MissingName => ClauseDisposition::MissingName { name: request.name.to_owned() },
+                Refusal::MissingName => ClauseDisposition::MissingName {
+                    name: request.name.to_owned(),
+                },
                 Refusal::Trace(refusal) => ClauseDisposition::TraceRefused(Box::new(refusal)),
-                Refusal::Admission(record) => ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record))),
+                Refusal::Admission(record) => {
+                    ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record)))
+                }
                 Refusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
                 Refusal::Selection(error) => return Err(error),
             };
@@ -1498,9 +1508,10 @@ fn evaluate_finite_sampled(
     let PackageFiniteSubjectRun {
         context,
         observed,
+        meter,
         samples: _samples,
     } = native;
-    finish_sampled(&context, request.trace, observed, exec, None)
+    finish_sampled(&context, request.trace, observed, meter, None)
 }
 
 /// Keep the original condition/refusal, counterexample and post-diagnostic usage order.
@@ -1509,32 +1520,38 @@ fn finish_sampled(
     context: &PackageSubjectContext<'_, '_>,
     trace: &TraceInput,
     observed: fsl_eval::temporal::ObservedRun,
-    exec: &Exec<'_>,
+    mut meter: Meter,
     authenticated: Option<super::AuthenticatedTemporalSelection>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
     let clause = context.clause;
     let inactive = observed.inactive;
     let (disposition, refused_at) = match observed.stopped {
-        Some(HoldsStop::Refused { at, evaluation }) => {
-            (context.refused(evaluation, exec).map(ClauseDisposition::Evaluate)?, Some(at.index()))
-        }
+        Some(HoldsStop::Refused { at, evaluation }) => (
+            context
+                .refused(evaluation, &mut meter)
+                .map(ClauseDisposition::Evaluate)?,
+            Some(at.index()),
+        ),
         Some(HoldsStop::RefusedUse {
             at,
             evaluation,
             slot,
         }) => (
-            context.refused_at_slot(evaluation, &slot, exec).map(ClauseDisposition::Evaluate)?,
+            context
+                .refused_at_slot(evaluation, &slot, &mut meter)
+                .map(ClauseDisposition::Evaluate)?,
             Some(at.index()),
         ),
         Some(HoldsStop::UseAt { failure, slot }) => {
             return Err(context.use_failure_at_slot(failure, &slot))
         }
         Some(HoldsStop::Use(failure)) => return Err(context.use_failure(failure)),
-        stopped => package_disposition(stopped, observed.result, inactive, exec),
+        stopped => package_disposition(stopped, observed.result, inactive, &mut meter),
     };
     let (disposition, counterexample) =
         with_counterexample(clause, trace, disposition, observed.undefined);
-    let mut finished = disposition_report(disposition, ClauseRunUsage::default());
+    let usage = ClauseRunUsage::from_meter(&meter, AdmissionUsage::default());
+    let mut finished = disposition_report(disposition, usage);
     finished.counterexample = counterexample.map(Into::into);
     finished.refused_at = refused_at;
     finished.authenticated_temporal_selection = authenticated;
@@ -1551,7 +1568,7 @@ pub(crate) fn streamed_sample_report(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     observed: fsl_eval::temporal::ObservedRun<TemporalOutcomeView>,
     usage: ClauseRunUsage,
-    exec: &Exec<'_>,
+    meter: &mut Meter,
     trace: impl FnOnce() -> TraceInput,
 ) -> ClauseRunReport {
     let stopped = match (observed.stopped, &observed.result) {
@@ -1564,7 +1581,7 @@ pub(crate) fn streamed_sample_report(
         observed.result,
         package.checker_record(),
         sources,
-        exec,
+        meter,
     );
     let disposition = if inactive {
         ClauseDisposition::Temporal(TemporalVerdict::Inactive)
@@ -1584,6 +1601,12 @@ pub(crate) fn streamed_sample_report(
     };
     let (disposition, counterexample) =
         with_counterexample(node.clause(), &positions, disposition, observed.undefined);
+    let mut usage = usage;
+    usage.evaluation_admissions = meter.admission_count();
+    usage.evaluation_consumed = filament_exact::LimitKind::ALL
+        .iter()
+        .map(|kind| (*kind, meter.consumed(*kind)))
+        .collect();
     ClauseRunReport {
         binding: None,
         basis: match &disposition {
@@ -1632,7 +1655,10 @@ pub(crate) fn with_subject_counterexample(
             _ => None,
         };
         match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
-            node.clause(), trace, verdict, first_undefined,
+            node.clause(),
+            trace,
+            verdict,
+            first_undefined,
         ) {
             Ok(Some(built)) => report.counterexample = Some(built.into()),
             Ok(None) => {
@@ -1679,6 +1705,13 @@ fn empty_trace_refusal(
 
 /// FR-330: run the temporal clause `name` over `trace`.
 #[implements("FR-330-AC-18", "FR-194-AC-2", "FR-194-AC-3")]
+pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> ClauseRunReport {
+    let mut meter = Meter::new(run.accounting);
+    if let Some(cancel) = request.cancel {
+        meter = meter.with_cancel(cancel.clone());
+    }
+    run_temporal_meter(run, request, &mut meter)
+}
 
 /// The temporal clause of `package` declared as `name`.
 fn temporal_clause_named<'p>(
@@ -1692,8 +1725,7 @@ fn temporal_clause_named<'p>(
         .find(|node| node.clause().name() == name)
 }
 
-/// FR-330: run the temporal clause under the context the run carries, shared
-/// with carried-state work.
+/// Evaluate with the caller's meter, shared with carried-state work.
 #[implements(
     "FR-330-AC-18",
     "FR-194-AC-2",
@@ -1702,8 +1734,11 @@ fn temporal_clause_named<'p>(
     "FR-643-AC-12",
     "FR-350-AC-35"
 )]
-pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> ClauseRunReport {
-    let exec = run.exec;
+fn run_temporal_meter(
+    run: &CompiledRun<'_>,
+    request: &TemporalRun<'_>,
+    meter: &mut Meter,
+) -> ClauseRunReport {
     let TemporalRun {
         max_window_values,
         name,
@@ -1711,6 +1746,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
         over,
         ledger,
         authentication,
+        cancel,
         valuation,
         tape,
     } = *request;
@@ -1922,13 +1958,13 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
                         .iter()
                         .map(observation_identity)
                         .collect();
-                    held.extend_progressed(&facts, identities, assertion, exec)
+                    held.extend_progressed(&facts, identities, assertion, meter)
                         .map(|extended| extended.map(|()| None))
                 }
                 None => {
                     trace_positions = documents.len();
                     let identities = documents.iter().map(observation_identity).collect();
-                    TimestampedTrace::admit_progressed(&facts, identities, assertion, exec)
+                    TimestampedTrace::admit_progressed(&facts, identities, assertion, meter)
                         .map(|admitted| admitted.map(Some))
                 }
             };
@@ -2187,10 +2223,10 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
             stamps,
             loop_start,
             through.clone(),
-            exec,
+            meter,
         );
         let (disposition, refused_at) =
-            observed_disposition(timed.stopped, timed.result, graph, run.sources, exec);
+            observed_disposition(timed.stopped, timed.result, graph, run.sources, meter);
         let disposition = if timed.inactive {
             ClauseDisposition::Temporal(TemporalVerdict::Inactive)
         } else {
@@ -2198,7 +2234,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
         };
         let (disposition, counterexample) =
             with_counterexample(node.clause(), trace, disposition, timed.undefined);
-        let usage = ClauseRunUsage { admission_consumed: admitted, ..ClauseRunUsage::default() };
+        let usage = ClauseRunUsage::from_meter(meter, admitted);
         let mut finished = report(disposition, usage, authenticated_temporal_selection.clone());
         finished.counterexample = counterexample.map(Into::into);
         finished.refused_at = refused_at;
@@ -2219,7 +2255,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
             node,
             observing,
             shape,
-            exec,
+            meter,
         ) {
             Ok(positions) => late(ClauseDisposition::TemporalValuation(Box::new(
                 super::TemporalValuation::from_node(node, graph, Some(positions.into()), None),
@@ -2246,7 +2282,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
             )) => {
                 let mut report = report(
                     ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
-                    ClauseRunUsage { admission_consumed: admitted, ..ClauseRunUsage::default() },
+                    ClauseRunUsage::from_meter(meter, admitted),
                     authenticated_temporal_selection.clone(),
                 );
                 report.refused_at = Some(at.index());
@@ -2286,6 +2322,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
                 None => super::trace_subject::SubjectSamples::Values(&samples),
             }),
             max_window_values,
+            cancel,
             &mut first_undefined,
         );
         // A violation, and an `Undefined` that is a violation, carries its
@@ -2380,7 +2417,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
             (&[], silent_from, max_window_values),
             observing,
             tape.and_then(|tape| tape.window),
-            exec,
+            meter,
         );
         drop(held);
         // A violation carries its counterexample (FR-330 Outputs) over record
@@ -2405,7 +2442,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
                         shape,
                         reference,
                         silent_from,
-                        exec,
+                        meter,
                     );
                     captures = std::mem::take(&mut observed.captures);
                     progressed_search(observed)
@@ -2423,7 +2460,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
                     seeking,
                     disposition,
                     counterexample,
-                    exec,
+                    meter,
                 )
             }
             None => match (snapshot, &disposition) {
@@ -2435,13 +2472,13 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
                         }
                     };
                     let seeking =
-                        (snapshot.descend)(*at, len, silent_from, exec).map(progressed_search);
+                        (snapshot.descend)(*at, len, silent_from, meter).map(progressed_search);
                     with_decisive_by(
                         seeking,
                         disposition,
                         counterexample,
-                        |atom, exec| (snapshot.record)(run, atom, exec),
-                        exec,
+                        |atom, meter| (snapshot.record)(run, atom, meter),
+                        meter,
                     )
                 }
                 _ => (disposition, counterexample, None),
@@ -2452,7 +2489,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
             filament_semantic_value::catalog::Category::Refusal
                 | filament_semantic_value::catalog::Category::InternalFailure
         );
-        let mut usage = ClauseRunUsage { admission_consumed: admitted, ..ClauseRunUsage::default() };
+        let mut usage = ClauseRunUsage::from_meter(meter, admitted);
         usage.temporal_visits = window.visits;
         usage.trace_positions = u64::try_from(trace_positions).unwrap_or(u64::MAX);
         usage.ledger_positions = u64::try_from(ledger_positions).unwrap_or(u64::MAX);
@@ -2488,7 +2525,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
                 max_window_values,
             ),
             &mut trace_positions,
-            exec,
+            meter,
         );
         // A violation carries its counterexample (FR-330 Outputs) over record
         // samples as over snapshots: the samples are its steps.
@@ -2499,7 +2536,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
             filament_semantic_value::catalog::Category::Refusal
                 | filament_semantic_value::catalog::Category::InternalFailure
         );
-        let mut usage = ClauseRunUsage { admission_consumed: admitted, ..ClauseRunUsage::default() };
+        let mut usage = ClauseRunUsage::from_meter(meter, admitted);
         usage.temporal_visits = window.visits;
         usage.trace_positions = u64::try_from(trace_positions).unwrap_or(u64::MAX);
         usage.ledger_positions = u64::try_from(ledger_positions).unwrap_or(u64::MAX);
@@ -2516,12 +2553,12 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
     }
     let observed = match observing {
         ObservedPositions::Objects { environments, over } => {
-            evaluate_observed_decisive(run.package, node, environments, shape, over, None, exec)
+            evaluate_observed_decisive(run.package, node, environments, shape, over, None, meter)
         }
         positions @ (ObservedPositions::Samples(_)
         | ObservedPositions::Tape(_)
         | ObservedPositions::ObjectTape { .. }) => {
-            fsl_eval::temporal::evaluate_positions(run.package, node, positions, shape, None, exec)
+            fsl_eval::temporal::evaluate_positions(run.package, node, positions, shape, None, meter)
         }
     };
     let inactive = observed.inactive;
@@ -2530,7 +2567,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
         observed.result,
         run.package.checker_record(),
         run.sources,
-        exec,
+        meter,
     );
     let disposition = if inactive {
         ClauseDisposition::Temporal(TemporalVerdict::Inactive)
@@ -2554,7 +2591,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
                 observed.decisive,
                 disposition,
                 counterexample,
-                exec,
+                meter,
             )
         }
         None => {
@@ -2568,7 +2605,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
         filament_semantic_value::catalog::Category::Refusal
             | filament_semantic_value::catalog::Category::InternalFailure
     );
-    let mut usage = ClauseRunUsage { admission_consumed: admitted, ..ClauseRunUsage::default() };
+    let mut usage = ClauseRunUsage::from_meter(meter, admitted);
     usage.ledger_positions = u64::try_from(ledger_positions).unwrap_or(u64::MAX);
     let mut report = report(disposition, usage, authenticated_temporal_selection);
     report.counterexample = counterexample.map(Into::into);
@@ -2589,9 +2626,9 @@ pub(super) fn observed_disposition(
     result: Result<fsl_eval::temporal::TemporalOutcome, TemporalRefusal>,
     graph: &SourceCheckedGraph,
     sources: &[Source],
-    exec: &Exec<'_>,
+    meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
-    observed_result_disposition(stopped, result, graph, sources, exec, verdict)
+    observed_result_disposition(stopped, result, graph, sources, meter, verdict)
 }
 
 #[implements("FR-100-AC-8")]
@@ -2600,9 +2637,9 @@ fn observed_view_disposition(
     result: Result<TemporalOutcomeView, TemporalRefusal>,
     graph: &SourceCheckedGraph,
     sources: &[Source],
-    exec: &Exec<'_>,
+    meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
-    observed_result_disposition(stopped, result, graph, sources, exec, verdict_view)
+    observed_result_disposition(stopped, result, graph, sources, meter, verdict_view)
 }
 
 #[implements("FR-100-AC-8")]
@@ -2611,15 +2648,16 @@ fn observed_result_disposition<O>(
     result: Result<O, TemporalRefusal>,
     graph: &SourceCheckedGraph,
     sources: &[Source],
-    exec: &Exec<'_>,
+    meter: &mut Meter,
     outcome: impl FnOnce(O) -> TemporalVerdict,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
         (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
-            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
+            Some(at.index()),
         ),
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
-            refused_disposition(evaluation, graph, sources, exec),
+            refused_disposition(evaluation, graph, sources, meter),
             Some(at.index()),
         ),
         (Some(HoldsStop::Failed(failure)), _) => {
@@ -2634,7 +2672,7 @@ fn observed_result_disposition<O>(
             _,
         ) => (
             ClauseDisposition::ConsumingSlot {
-                original: Box::new(refused_disposition(evaluation, graph, sources, exec)),
+                original: Box::new(refused_disposition(evaluation, graph, sources, meter)),
                 slot,
             },
             Some(at.index()),
@@ -2679,7 +2717,7 @@ pub(super) fn refused_disposition(
     evaluation: filament_eval::Evaluation,
     graph: &SourceCheckedGraph,
     sources: &[Source],
-    _meter: &Exec<'_>,
+    _meter: &mut Meter,
 ) -> ClauseDisposition {
     match convert_outcome(evaluation, graph, sources) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
@@ -2702,7 +2740,7 @@ fn run_finite_window(
         u64,
     ),
     trace_positions: &mut usize,
-    exec: &Exec<'_>,
+    meter: &mut Meter,
 ) -> WindowRun {
     let classes = atom_classes(run, node);
     let result: Result<WindowRun, std::convert::Infallible> = run_finite_window_core(
@@ -2711,8 +2749,8 @@ fn run_finite_window(
         &classes,
         admission,
         trace_positions,
-        exec,
-        |trace, absent, exec| {
+        meter,
+        |trace, absent, meter| {
             Ok(run_window(
                 run,
                 node,
@@ -2720,7 +2758,7 @@ fn run_finite_window(
                 (absent, None, max_window_values),
                 observing,
                 carried,
-                exec,
+                meter,
             ))
         },
     );
@@ -2740,8 +2778,8 @@ fn run_finite_window_core<E>(
     classes: &[usize],
     admission: Option<&std::cell::RefCell<CarriedAdmission>>,
     trace_positions: &mut usize,
-    exec: &Exec<'_>,
-    evaluate: impl FnOnce(&TimestampedTrace, &[(u64, u64)], &Exec<'_>) -> Result<WindowRun, E>,
+    meter: &mut Meter,
+    evaluate: impl FnOnce(&TimestampedTrace, &[(u64, u64)], &mut Meter) -> Result<WindowRun, E>,
 ) -> Result<WindowRun, E> {
     use fsl_eval::temporal::{
         LowerBoundary, TimestampedObservation as WindowObservation, Watermark, WindowClock,
@@ -2861,7 +2899,7 @@ fn run_finite_window_core<E>(
                 .map(|missing| (missing.position, missing.atom))
                 .collect(),
         );
-        return evaluate(trace, &absent, exec);
+        return evaluate(trace, &absent, meter);
     }
     *trace_positions = input.observations.len();
     let ordered = ordered_timestamped_positions(input);
@@ -2904,7 +2942,7 @@ fn run_finite_window_core<E>(
             .collect()
     };
     let absent = same_atom(canonical(&input.window.missing_valuations));
-    let mut window = evaluate(&trace, &absent, exec)?;
+    let mut window = evaluate(&trace, &absent, meter)?;
     if let (Some(screened), Some(report)) = (screened, window.report.as_mut()) {
         let reach = match fsl_eval::temporal::window_reach(
             &fsl_eval::temporal::evidence::ClauseFacts::of_checked(clause),
@@ -2951,7 +2989,7 @@ fn run_window(
     (absent, silent_from, max_window_values): (&[(u64, u64)], Option<u64>, u64),
     observing: ObservedPositions<'_>,
     carried: Option<&std::cell::RefCell<fsl_eval::temporal::CarriedWindow>>,
-    exec: &Exec<'_>,
+    meter: &mut Meter,
 ) -> WindowRun {
     let classes = atom_classes(run, node);
     let valuations = fsl_eval::temporal::WindowValuations {
@@ -2969,7 +3007,7 @@ fn run_window(
                 trace,
                 over,
                 valuations,
-                exec,
+                meter,
             )
         }
         positions @ (ObservedPositions::Samples(_)
@@ -2981,7 +3019,7 @@ fn run_window(
                 positions,
                 trace,
                 valuations,
-                exec,
+                meter,
             ),
             None => fsl_eval::temporal::evaluate_positions_finite_window(
                 run.package,
@@ -2989,7 +3027,7 @@ fn run_window(
                 positions,
                 trace,
                 valuations,
-                exec,
+                meter,
             ),
         },
     };
@@ -3005,7 +3043,7 @@ fn run_window(
                 evaluation,
                 run.package.checker_record(),
                 run.sources,
-                exec,
+                meter,
             ))
         },
         (Some(HoldsStop::Failed(failure)), _) => {
@@ -3025,7 +3063,7 @@ fn run_window(
                     evaluation,
                     run.package.checker_record(),
                     run.sources,
-                    exec,
+                    meter,
                 )),
                 slot,
             })
@@ -3249,10 +3287,10 @@ struct DecisiveRun<'a> {
 /// FR-330 Outputs, FR-283 `decisive`: the report of a temporal violation with
 /// its decisive information. `search` is the evaluator's descent to the
 /// decisive atom (FR-330 "The decisive atom"), found on the run's own
-/// evaluator and exec; `None` for a run that did not seek one.
+/// evaluator and meter; `None` for a run that did not seek one.
 ///
 /// FR-107's evaluator, its witness channel kept, evaluates the atom over the
-/// observation at `decisive.position` on the run's exec and gives the
+/// observation at `decisive.position` on the run's meter and gives the
 /// quantifier that decided it, its element, index and value path, or, when no
 /// quantifier decides it, the atom's value `false` at the empty path at the
 /// observation's root. No decisive record when the clause has no decisive
@@ -3262,8 +3300,10 @@ fn with_decisive(
     source: &DecisiveRun<'_>,
     search: Option<DecisiveSearch>,
     disposition: ClauseDisposition,
-    counterexample: Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
-    exec: &Exec<'_>,
+    counterexample: Option<
+        fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample,
+    >,
+    meter: &mut Meter,
 ) -> (
     ClauseDisposition,
     Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
@@ -3273,8 +3313,8 @@ fn with_decisive(
         search,
         disposition,
         counterexample,
-        |atom, exec| decisive_record(source, atom, exec),
-        exec,
+        |atom, meter| decisive_record(source, atom, meter),
+        meter,
     )
 }
 
@@ -3288,9 +3328,12 @@ pub(crate) fn with_decisive_by<C>(
     counterexample: Option<C>,
     record: impl FnOnce(
         DecisiveAtom,
-        &Exec<'_>,
-    ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>>,
-    exec: &Exec<'_>,
+        &mut Meter,
+    ) -> Result<
+        Option<fsl_replay_base::result::TemporalDecisive>,
+        Box<ClauseDisposition>,
+    >,
+    meter: &mut Meter,
 ) -> (
     ClauseDisposition,
     Option<C>,
@@ -3326,7 +3369,7 @@ pub(crate) fn with_decisive_by<C>(
             return stopped(ClauseDisposition::EvaluateFault(fault));
         }
     };
-    match record(atom, exec) {
+    match record(atom, meter) {
         Ok(decisive) => (disposition, counterexample, decisive),
         Err(failure) => stopped(*failure),
     }
@@ -3336,7 +3379,7 @@ pub(crate) fn with_decisive_by<C>(
 fn decisive_record(
     source: &DecisiveRun<'_>,
     atom: DecisiveAtom,
-    exec: &Exec<'_>,
+    meter: &mut Meter,
 ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>> {
     let DecisiveRun {
         run,
@@ -3384,7 +3427,7 @@ fn decisive_record(
             authority: document.authority.clone(),
             identity: document.identity.clone(),
         },
-        exec,
+        meter,
     )
 }
 
@@ -3400,7 +3443,7 @@ pub(super) fn decisive_over(
     captures: &[filament_exact::Value],
     objects: &ObjectEnvironment,
     observation: filament_semantic_value::value_path::ObservationIdentity,
-    exec: &Exec<'_>,
+    meter: &mut Meter,
 ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>> {
     use filament_eval::FamilyOutcome;
     use filament_exact::{Outcome, Value};
@@ -3423,7 +3466,7 @@ pub(super) fn decisive_over(
         fsl_eval::value::HoldsBinders { over, captures },
         objects,
         observation,
-        exec,
+        meter,
         &claim,
     )
     .map_err(|failure| {
@@ -3436,8 +3479,10 @@ pub(super) fn decisive_over(
     })?;
     match &evaluation.evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {}
-        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
-            return Err(Box::new(super::stop_disposition(exec, stop.clone())));
+        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
+            return Err(Box::new(ClauseDisposition::Temporal(
+                TemporalVerdict::Incomplete(incomplete.clone()),
+            )));
         }
         FamilyOutcome::Evaluated(_) | FamilyOutcome::FamilyEvaluated(_) => {
             return Err(fault("decisive-atom-reads-false-again"));
@@ -3504,7 +3549,6 @@ fn with_counterexample(
         Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),
     }
 }
-
 
 /// Each formula node's atom class: the index of the first `holds` node whose
 /// condition reads the same in the unit, or the node's own index.
@@ -4116,7 +4160,12 @@ mod package_admission_tests {
     #[ix_trace_rs::trace("TC-3019", "FR-1039")]
     #[test]
     fn package_call_admission_retains_typed_locus_without_wire_locus() {
-        let node = crate::kernel_fixture::node_key("fixture", vec![filament_exact::PathSegment::Text("Low".into())], 1);
+        let node = filament_exact::NodeKey::new(
+            "fixture",
+            vec![filament_exact::PathSegment::Text("Low".into())],
+            1,
+        )
+        .expect("a clause node key");
         for locus in [
             CallAdmissionLocus::Package,
             CallAdmissionLocus::Node(node),

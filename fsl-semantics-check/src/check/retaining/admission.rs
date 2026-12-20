@@ -2,6 +2,7 @@
 //! The Admission stage of the checking pass: the refusals that end a check
 //! before anything is typed, and what the later stages start from.
 
+use super::super::stage_exec::StageExec;
 use super::super::*;
 use super::CheckRun;
 use crate::check::assemble::{task_set_owner, ClockTypePosition};
@@ -9,7 +10,6 @@ use crate::check::timed_model::TimedDrafts;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::Rational;
-use fsl_foundation::exec::Exec;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -18,6 +18,8 @@ pub(in crate::check) struct Admitted {
     /// The declarations, with each admitted `time` source recorded and the
     /// timed reader's rewrite of the state clauses applied.
     pub(in crate::check) declarations: PackageDeclarations,
+    /// The checking stage's stage context, already charged by the timed reader.
+    pub(in crate::check) exec: StageExec,
     /// The clocks of each timed model.
     pub(in crate::check) timed_drafts: TimedDrafts,
     /// Where each declaration's source lies (FR-096).
@@ -40,15 +42,25 @@ pub(in crate::check) fn admit(
     run: &CheckRun<'_>,
 ) -> Result<Admitted, Vec<SemanticCheckRefusal>> {
     verification_plans(&declarations)?;
-    synthesis_domains(&declarations)?;
-    let time_sources = admit_timed_declarations(&declarations, &run.limits)?;
+    // The checking stage's context, created before the synthesis domains,
+    // the time sources and the timed reader so their lookups, keys,
+    // unfoldings and every later charge draw on the one budget.
+    let mut exec = run.stage_exec();
+    let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
+    synthesis_domains(&declarations, exact)?;
+    let time_sources = admit_timed_declarations(&declarations, &run.limits, exact)?;
     declarations.time_sources.extend(time_sources);
-    let timed_drafts = timed_drafts(&mut declarations, &run.limits, run.exec)?;
+    let timed_drafts = timed_drafts(&mut declarations, &run.limits, &mut exec)?;
     // FR-096: a family limit's locus resolves through the unit's spans.
     let regions = declarations.regions();
     let mut refusals = Vec::new();
     let (checked_task_sets, task_sets_admitted) =
-        task_sets(&declarations, &run.limits, &mut refusals);
+        task_sets(
+            &declarations,
+            &run.limits,
+            &mut refusals,
+            crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+        );
     name_refusals(&declarations, &mut refusals);
     if !refusals.is_empty() {
         return Err(refusals);
@@ -56,6 +68,7 @@ pub(in crate::check) fn admit(
     execution_point_keys(&declarations)?;
     Ok(Admitted {
         declarations,
+        exec,
         timed_drafts,
         regions,
         checked_task_sets,
@@ -85,16 +98,21 @@ fn verification_plans(declarations: &PackageDeclarations) -> Result<(), Vec<Sema
 /// The first synthesis whose domain has an unbounded component, refused at
 /// its domain name under the synthesis's own site (FR-754-AC-2).
 #[implements("FR-754-AC-2")]
-fn synthesis_domains(declarations: &PackageDeclarations) -> Result<(), Vec<SemanticCheckRefusal>> {
+fn synthesis_domains(
+    declarations: &PackageDeclarations,
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<(), Vec<SemanticCheckRefusal>> {
     for (index, synthesis) in declarations.synthesis_forms.iter().enumerate() {
         let Some(domain_type) = declarations.synthesis_domain_type(&synthesis.domain.name) else {
             continue;
         };
+        let location = lowering::synthesis_location(index, &synthesis.name.name);
         if let Some(component) =
-            synthesis::first_unbounded_component(&declarations.types, &domain_type)
+            synthesis::first_unbounded_component(&declarations.types, domain_type.value_type(), exact)
+                .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?
         {
             return Err(vec![SemanticCheckRefusal {
-                location: lowering::synthesis_location(index, &synthesis.name.name),
+                location,
                 cause: Box::new(CheckCause::SynthesisUnboundedDomain {
                     component,
                     span: synthesis.domain.span,
@@ -111,6 +129,7 @@ fn synthesis_domains(declarations: &PackageDeclarations) -> Result<(), Vec<Seman
 fn admit_timed_declarations(
     declarations: &PackageDeclarations,
     limits: &CheckingLimits,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<Vec<ModelTimeSource>, Vec<SemanticCheckRefusal>> {
     // FR-230: S2 retains every timed declaration independent of header
     // selection. S3 owns the facet gate and keeps incomplete timed
@@ -128,7 +147,9 @@ fn admit_timed_declarations(
         &declarations.dimension_equivalences,
         &declarations.source,
         &declarations.package_name,
+        exact,
     )
+    .map_err(|stop| vec![units_stopped(&stop)])?
     .owned_by(&declarations.source_owners, &declarations.package_name);
     // The model a `time invariant` or `urgent` declaration belongs
     // to (FR-230 "Timed facet gate"): the one model the unit's
@@ -170,6 +191,7 @@ fn admit_timed_declarations(
                         owner,
                         &mut seen_time_sources,
                         limits,
+                        exact,
                     ) {
                         Ok(time_source) => {
                             time_sources.push(time_source);
@@ -214,22 +236,30 @@ fn admit_time_source<'a>(
     owner: &str,
     seen_time_sources: &mut BTreeMap<(Option<&'a String>, &'a str), Span>,
     limits: &CheckingLimits,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<ModelTimeSource, SemanticCheckRefusal> {
     // FR-480 "Selections and imports": the model the
     // time source's own unit binds its alias to.
     let alias = source.model.name.as_str();
     let unit = declarations.source_owners.get(owner);
-    let timed = declarations
+    let stopped = |stop: filament_exact::Stop| {
+        crate::check::stage_exec::stop_refusal(&owned_location(owner), &stop)
+    };
+    let mut timed = declarations
         .model_spellings
-        .model(&declarations.models, unit, alias)
-        .or_else(|| {
-            if source.owner.is_some() {
-                return None;
+        .model(&declarations.models, unit, alias);
+    if timed.is_none() && source.owner.is_none() {
+        for model in declarations.models.iter().filter(|model| model.visible_in(unit)) {
+            if model
+                .source_object_time_node(alias, exact)
+                .map_err(stopped)?
+                .is_some()
+            {
+                timed = Some(model);
+                break;
             }
-            declarations.models.iter().find(|model| {
-                model.visible_in(unit) && model.source_object_time_node(alias).is_some()
-            })
-        });
+        }
+    }
     // FR-230: at most one `time` member per state model, so
     // two aliases of one package are one key; an alias
     // that did not resolve keys by its spelling.
@@ -264,12 +294,17 @@ fn admit_time_source<'a>(
             return Err(missing(member));
         };
         model
-            .qualified_time_node(member, binding.object.as_ref())
+            .qualified_time_node(member, binding.object.as_ref(), exact)
+            .map_err(stopped)?
             .map_err(refuse)?
-    } else if let Some(node) = model.source_object_time_node(alias) {
+    } else if let Some(node) = model.source_object_time_node(alias, exact).map_err(stopped)? {
         node
     } else {
-        match model.object_type_model_node_keys().as_slice() {
+        match model
+            .object_type_model_node_keys(exact)
+            .map_err(stopped)?
+            .as_slice()
+        {
             [] => return Err(missing(&source.model)),
             [node] => node.clone(),
             _ => {
@@ -280,8 +315,9 @@ fn admit_time_source<'a>(
             }
         }
     };
-    let target = match units.target(&source.unit.name) {
+    let target = match units.target(&source.unit.name, exact) {
         Ok(Some(target)) => target,
+        Err(TimeUnitCause::Stopped(stop)) => return Err(stopped(stop)),
         Ok(None) => {
             return Err(SemanticCheckRefusal {
                 location: owned_location(owner),
@@ -321,15 +357,18 @@ fn admit_time_source<'a>(
                 period,
                 &target,
                 limits,
+                exact,
             )?;
-            if source.owner.is_some()
-                && model
-                    .operation_anchor_declaration(resolved)
-                    .and_then(|(id, _)| model.type_key(id))
-                    .and_then(|key| model.model_node_key(key))
-                    .as_ref()
-                    != Some(&model_node)
+            let declaring_node = match model
+                .operation_anchor_declaration(resolved)
+                .and_then(|(id, _)| model.type_key(id))
             {
+                Some(key) if source.owner.is_some() => {
+                    model.model_node_key(key, exact).map_err(stopped)?
+                }
+                _ => None,
+            };
+            if source.owner.is_some() && declaring_node.as_ref() != Some(&model_node) {
                 return Err(refuse(TemporalCause::MissingTickOperation {
                     name: operation.name.clone(),
                     span: operation.span,
@@ -360,6 +399,7 @@ fn admit_time_source<'a>(
 }
 
 /// The counted operation of a `tick` source and its period in `target`'s unit.
+#[allow(clippy::too_many_arguments)]
 fn tick_period<'a>(
     owner: Owner<'_>,
     units: &time_units::TimeUnits,
@@ -368,6 +408,7 @@ fn tick_period<'a>(
     period: &fsl_forms::QuantityForm,
     target: &time_units::TimeScale,
     limits: &CheckingLimits,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(&'a DeclarationKey, Rational), SemanticCheckRefusal> {
     let operations = model.tick_operation_keys(operation);
     let [resolved] = operations.as_slice() else {
@@ -387,8 +428,12 @@ fn tick_period<'a>(
             cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
         });
     };
-    let magnitude = match probabilistic::exact_value(&period.magnitude, limits.rational_bits()) {
+    let magnitude = match probabilistic::exact_value(&period.magnitude, limits.rational_bits(), exact)
+    {
         Ok(value) => value,
+        Err(probabilistic::ExactFault::Stopped(stop)) => {
+            return Err(crate::check::stage_exec::stop_refusal(&owner.location(), &stop));
+        }
         Err(probabilistic::ExactFault::ZeroDenominator) => {
             return Err(SemanticCheckRefusal {
                 location: owner.location(),
@@ -412,8 +457,11 @@ fn tick_period<'a>(
             });
         }
     };
-    let converted = match units.convert(&magnitude, &period.unit.name, target) {
+    let converted = match units.convert(&magnitude, &period.unit.name, target, exact) {
         Ok(value) => value,
+        Err(TimeUnitCause::Stopped(stop)) => {
+            return Err(crate::check::stage_exec::stop_refusal(&owner.location(), &stop));
+        }
         Err(cause) => {
             // A period of another time
             // dimension refuses at the
@@ -474,7 +522,7 @@ fn clock_position_refusal(position: &ClockTypePosition) -> Option<SemanticCheckR
 fn timed_drafts(
     declarations: &mut PackageDeclarations,
     limits: &CheckingLimits,
-    exec: &Exec<'_>,
+    exec: &mut StageExec,
 ) -> Result<TimedDrafts, Vec<SemanticCheckRefusal>> {
     // FR-230: the clocks of each timed model, read out of the state
     // clauses before they are typed.
@@ -485,7 +533,9 @@ fn timed_drafts(
         &declarations.dimension_equivalences,
         &declarations.source,
         &declarations.package_name,
+        crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
     )
+    .map_err(|stop| vec![units_stopped(&stop)])?
     .owned_by(&declarations.source_owners, &declarations.package_name);
     timed_model::prepare(
         &timed_model::Inputs {
@@ -508,9 +558,9 @@ fn timed_drafts(
                     span,
                 )
             },
+            exact: crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
         },
         &mut declarations.state_clauses,
-        exec,
     )
     .map_err(|refusal| vec![refusal])
 }
@@ -521,6 +571,7 @@ fn task_sets(
     declarations: &PackageDeclarations,
     limits: &CheckingLimits,
     refusals: &mut Vec<SemanticCheckRefusal>,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> (task_set::TaskSetsDraft, bool) {
     // FSL FR-246: the task sets and the claims over them. They are timed
     // forms, so FR-230's facet gate admits them; every defect is reported.
@@ -532,20 +583,31 @@ fn task_sets(
         let admitted = crate::value::layer::HeaderLayer::closure(&selected).contains(&required);
         task_sets_admitted = admitted;
         if admitted {
-            let units = time_units::TimeUnits::new(
+            let checked = time_units::TimeUnits::new(
                 &declarations.units,
                 &declarations.nominal_spans,
                 &declarations.models,
                 &declarations.dimension_equivalences,
                 &declarations.source,
                 &declarations.package_name,
-            );
-            let checked = task_set::check(
-                &declarations.task_set_forms,
-                &units,
-                limits.rational_bits(),
-                &declarations.package_name,
-            );
+                exact,
+            )
+            .and_then(|units| {
+                task_set::check(
+                    &declarations.task_set_forms,
+                    &units,
+                    limits.rational_bits(),
+                    &declarations.package_name,
+                    exact,
+                )
+            });
+            let checked = match checked {
+                Ok(checked) => checked,
+                Err(stop) => {
+                    refusals.push(units_stopped(&stop));
+                    return (checked_task_sets, task_sets_admitted);
+                }
+            };
             for (index, finding) in checked.findings {
                 let owner = task_set_owner(index);
                 refusals.push(SemanticCheckRefusal {
@@ -715,6 +777,12 @@ impl Owner<'_> {
 /// The root of the declaration whose source-owner key is `key`, which
 /// `DeclarationRegions::refusal_region` resolves in the unit that declares
 /// it.
+/// The refusal of a stop that ended reading the unit graph's time units,
+/// which belong to no one declaration.
+fn units_stopped(stop: &filament_exact::Stop) -> SemanticCheckRefusal {
+    crate::check::stage_exec::stop_refusal(&root(Origin::Expression), stop)
+}
+
 fn owned_location(key: &str) -> Location {
     root(Origin::TypeDeclaration {
         name: key.to_owned(),

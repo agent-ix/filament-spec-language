@@ -32,17 +32,8 @@ fn replay_state_clause(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    replay_state_clause_under(wire, envelope, limits, &filament_exact::Cancel::new())
-}
-
-fn replay_state_clause_under(
-    wire: ReplayRequestWire,
-    envelope: &WitnessEnvelope<StateClauseCounterexample>,
-    limits: fsl_replay_base::bounds::ReplayLimits,
-    cancel: &filament_exact::Cancel,
-) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_state_clause(wire, &packages, envelope, limits, cancel)
+    crate::replay_state_clause(wire, &packages, envelope, limits)
 }
 
 fn derive_state_clause_witness(
@@ -51,17 +42,11 @@ fn derive_state_clause_witness(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<Option<fsl_replay_base::result::SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::derive_state_clause_witness(
-        wire,
-        &packages,
-        envelope,
-        limits,
-        &filament_exact::Cancel::new(),
-    )
+    crate::derive_state_clause_witness(wire, &packages, envelope, limits)
 }
 
 fn name(text: &str) -> Identifier {
-    crate::kernel_fixture::identifier(text)
+    Identifier::new(text).expect("an identifier")
 }
 
 /// The `state_clause` replay target naming `clause`.
@@ -89,7 +74,7 @@ fn next_ordinal(occurrence: &OccurrenceKey) -> OccurrenceKey {
     let origin = occurrence.origin();
     OccurrenceKey::new(
         occurrence.node().clone(),
-        crate::kernel_fixture::next_origin(&origin),
+        filament_exact::Origin::new(origin.role().clone(), origin.ordinal() + 1),
     )
 }
 
@@ -589,6 +574,40 @@ fn a_holding_invariant_is_inconclusive_by_verdicts() {
     let result = replay(case(config_version_unit(), "ParentOrder", healthy_parent()))
         .expect("the replay settles");
     assert_inconclusive_by_verdicts(&result);
+}
+
+/// TC-517 step 2 (FR-122-AC-2): `ParentOrder` over violating-parent with the
+/// request's evaluation budget at zero completes no value: `inconclusive`,
+/// `NoValue`.
+#[trace("TC-517", "FR-122-AC-2")]
+#[test]
+fn an_exhausted_evaluation_budget_is_inconclusive_with_no_value() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    let result = replay(case_with(
+        config_version_unit(),
+        "ParentOrder",
+        violating_parent(),
+        witness_source(),
+        |wire, _| wire.accounting_limits = default_accounting(0),
+    ))
+    .expect("the replay settles");
+    let arm = witness_arm(&result);
+    assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
+    assert!(super::witness::disagreements_equal(
+        arm.disagreement(),
+        Some(&DisagreementCause::NoValue {
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Incomplete),
+        }),
+        &mut comparison_owner
+    ));
+    assert_eq!(arm.value(), None);
+    assert!(arm.record().is_none());
 }
 
 /// The refusal a stale identity gives, over changed-version with `adjust`
@@ -1315,3 +1334,51 @@ fn an_in_range_post_state_reports_no_range_violation() {
     assert_inconclusive_by_verdicts(&holding);
 }
 
+/// TC-517 step 7 (FR-122-AC-7): the range violation is the witness, so it
+/// settles a violation even when the clause's own evaluation completes no
+/// value: the wrapping debit replayed with the evaluation budget at zero
+/// reproduces, holds no evaluated value, and names the range violation.
+#[trace("TC-517", "FR-122-AC-7")]
+#[test]
+fn a_range_violation_settles_even_when_the_clause_completes_no_value() {
+    for source in [witness_source(), ReplaySource::Input(Vec::new())] {
+        let wrapping_debit = invocation(
+            &[object("root", 1, None), object("child", 0, Some("root"))],
+            &[object("root", 1, None), object("child", -1, Some("root"))],
+        );
+        let result = replay(case_with(
+            config_version_unit(),
+            "VersionUnchanged",
+            wrapping_debit,
+            source,
+            |wire, _| wire.accounting_limits = default_accounting(0),
+        ))
+        .expect("the replay settles");
+        let (category, value, reproduced) = match result.result() {
+            ReplayResult::Witness(arm) => (
+                arm.category(),
+                arm.value(),
+                arm.settlement() == WitnessSettlement::ReproducedWithEvaluatedWitness,
+            ),
+            ReplayResult::Input(arm) => (
+                arm.category(),
+                arm.value(),
+                arm.settlement() == InputSettlement::ReproducedWithoutWitness,
+            ),
+            ReplayResult::ObservedTemporal(_) => panic!("state-clause replay returned temporal"),
+            ReplayResult::ModelGraph(_) => {
+                panic!("state-clause replay returned a state-graph result")
+            }
+            ReplayResult::ProtocolAnalysis(_) => {
+                panic!("state-clause replay returned a protocol analysis result")
+            }
+            ReplayResult::Hybrid(_) => {
+                panic!("state-clause replay returned a hybrid result")
+            }
+        };
+        assert!(reproduced);
+        assert_eq!(category, Category::Violation);
+        assert_eq!(value, None);
+        assert_eq!(range_violations(&result).len(), 1);
+    }
+}

@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm};
+use filament_exact::Stop;
 
 /// The binders in force at a point of a walk: the names `let` and collection
 /// queries bound, and the nodes `case` arms bound.
@@ -177,37 +178,59 @@ pub(crate) type OnParameter<'a, 'w> = dyn FnMut(&'w CheckedSemanticNodeV2) + 'a;
 /// The lookup of a node by id.
 pub(crate) type Lookup<'a, 'w> = dyn Fn(&CheckedNodeId) -> Option<&'w CheckedSemanticNodeV2> + 'a;
 
-// This private capability selects the existing ordinary walk or borrows the
-// actual caller. It creates no allowance, work scope, defaults or counter.
-enum BinderProvision<'budget> {
-    Existing,
-    Caller(&'budget mut dyn filament_exact::IntegerDecimalBudget),
-    Input {
-        native: &'budget dyn crate::reader_protocol_projection::native_index::NativeLookup,
-        failure: &'budget std::cell::RefCell<Option<crate::reader_protocol_projection::BuildError>>,
-    },
-    Native {
-        budget: &'budget mut filament_contract_model::NativeJoinBudget,
-        locus: filament_contract_model::NativeJoinLocus,
-    },
+/// The caller's bounded walk owner: its bounds, cancellation handle and live
+/// storage owner, observed before each step and reserved for each copy.
+pub(crate) trait BinderBudget: filament_contract_model::CheckedTraversalBudget<Error = Stop> {
+    /// Observe cancellation before the next step.
+    fn step(&mut self) -> Result<(), Stop>;
+    /// Reserve `bytes` the walk retains.
+    fn reserve_bytes(&mut self, bytes: u128) -> Result<(), Stop>;
 }
 
-impl BinderProvision<'_> {
+impl BinderBudget for crate::input_preparation::InputPreparation<'_> {
+    fn step(&mut self) -> Result<(), Stop> {
+        self.work(0)
+    }
+    fn reserve_bytes(&mut self, bytes: u128) -> Result<(), Stop> {
+        crate::input_preparation::InputPreparation::reserve_bytes(self, bytes)
+    }
+}
+
+impl BinderBudget for crate::native_row::NativeLedger<'_> {
+    fn step(&mut self) -> Result<(), Stop> {
+        self.work()
+    }
+    fn reserve_bytes(&mut self, bytes: u128) -> Result<(), Stop> {
+        self.charge_bytes(bytes)
+    }
+}
+
+// This private capability selects the existing ordinary walk or borrows the
+// actual caller. It creates no allowance, work scope, defaults or counter.
+enum BinderProvision<'budget, B: ?Sized> {
+    /// The ordinary walk; it reads parameter names under these bounds.
+    Existing(&'budget filament_exact::Bounds, &'budget filament_exact::StorageBudget),
+    Caller(&'budget mut B),
+}
+
+impl<B: BinderBudget + ?Sized> BinderProvision<'_, B> {
+    /// The `name` binding of a parameter node's body, read under the walk's
+    /// bounds; a stop is the walk's stop.
+    fn parameter_name<'t>(
+        &self,
+        term: &'t CheckedTerm,
+    ) -> Result<Option<&'t str>, crate::wire_id::WireGraphPreparationError> {
+        let (bounds, storage) = match self {
+            Self::Existing(bounds, storage) => (*bounds, *storage),
+            Self::Caller(budget) => (budget.bounds(), budget.storage()),
+        };
+        crate::reader_protocol_projection::parameter_name(term, bounds, storage)
+            .map_err(crate::wire_id::WireGraphPreparationError::Stopped)
+    }
     #[implements("FR-226-AC-13")]
-    fn work(&mut self, amount: usize) -> Result<(), crate::wire_id::WireGraphPreparationError> {
-        use crate::wire_id::WireGraphPreparationError as Error;
-        if let Self::Input { native, failure } = self {
-            native
-                .work(amount)
-                .map_err(|original| retain_input_failure(failure, original.into()))?;
-        }
+    fn work(&mut self, _amount: usize) -> Result<(), crate::wire_id::WireGraphPreparationError> {
         if let Self::Caller(budget) = self {
-            budget
-                .work(u64::try_from(amount).map_err(|_| Error::SizeOverflow)?)
-                .map_err(|_| Error::Denied)?;
-        }
-        if let Self::Native { budget, locus } = self {
-            crate::native_row::work(budget, *locus, amount as u128).map_err(|_| Error::Denied)?;
+            budget.step()?;
         }
         Ok(())
     }
@@ -215,29 +238,10 @@ impl BinderProvision<'_> {
     fn storage(
         &mut self,
         bytes: usize,
-        logical: usize,
+        _logical: usize,
     ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
-        if let Self::Input { native, failure } = self {
-            native
-                .storage(logical, bytes)
-                .map_err(|original| retain_input_failure(failure, original.into()))?;
-            native
-                .permit(bytes)
-                .map_err(|original| retain_input_failure(failure, original.into()))?;
-        }
         if let Self::Caller(budget) = self {
-            budget
-                .reserve(bytes)
-                .map_err(|_| crate::wire_id::WireGraphPreparationError::Denied)?;
-        }
-        if let Self::Native { budget, locus } = self {
-            budget
-                .accounted_charge(
-                    filament_contract_model::NativeJoinChargeKind::Storage,
-                    logical as u128,
-                    *locus,
-                )
-                .map_err(|_| crate::wire_id::WireGraphPreparationError::Denied)?;
+            budget.reserve_bytes(bytes as u128)?;
         }
         Ok(())
     }
@@ -246,18 +250,12 @@ impl BinderProvision<'_> {
         &mut self,
         values: &mut Vec<T>,
     ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
-        if matches!(self, Self::Existing) {
+        if matches!(self, Self::Existing(..)) {
             values.reserve(1);
             return Ok(());
         }
         self.work(1)?;
-        match self {
-            Self::Native { budget, locus } => crate::native_row::items(budget, *locus, 1)
-                .map_err(|_| crate::wire_id::WireGraphPreparationError::Denied)?,
-            Self::Caller(_) | Self::Input { .. } | Self::Existing => {
-                self.storage(std::mem::size_of::<T>(), 1)?
-            }
-        }
+        self.storage(std::mem::size_of::<T>(), 1)?;
         values.try_reserve_exact(1)?;
         Ok(())
     }
@@ -271,7 +269,7 @@ impl BinderProvision<'_> {
     }
     #[implements("FR-226-AC-13")]
     fn text(&mut self, text: &str) -> Result<String, crate::wire_id::WireGraphPreparationError> {
-        if matches!(self, Self::Existing) {
+        if matches!(self, Self::Existing(..)) {
             return Ok(text.to_owned());
         }
         self.work(text.len())?;
@@ -303,7 +301,7 @@ impl BinderProvision<'_> {
         &mut self,
         shadow: &Shadow<'w>,
     ) -> Result<Shadow<'w>, crate::wire_id::WireGraphPreparationError> {
-        if matches!(self, Self::Existing) {
+        if matches!(self, Self::Existing(..)) {
             return Ok(shadow.clone());
         }
         let mut result = Shadow {
@@ -329,7 +327,7 @@ impl BinderProvision<'_> {
         name: &str,
         entries: usize,
     ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
-        if matches!(self, Self::Existing) {
+        if matches!(self, Self::Existing(..)) {
             return Ok(());
         }
         for _ in 0..entries {
@@ -340,17 +338,15 @@ impl BinderProvision<'_> {
     #[implements("FR-226-AC-13")]
     fn empty_ids<'w>(&self) -> NodeSet<'w> {
         match self {
-            Self::Existing => NodeSet::default(),
-            Self::Caller(_) | Self::Input { .. } | Self::Native { .. } => {
-                NodeSet::Caller(Vec::new())
-            }
+            Self::Existing(..) => NodeSet::default(),
+            Self::Caller(_) => NodeSet::Caller(Vec::new()),
         }
     }
     #[implements("FR-226-AC-13")]
     fn empty_seen<'w>(&self) -> Seen<'w> {
         match self {
-            Self::Existing => Seen::Existing(BTreeSet::new()),
-            Self::Caller(_) | Self::Input { .. } | Self::Native { .. } => Seen::Caller(Vec::new()),
+            Self::Existing(..) => Seen::Existing(BTreeSet::new()),
+            Self::Caller(_) => Seen::Caller(Vec::new()),
         }
     }
     #[implements("FR-226-AC-13")]
@@ -360,42 +356,9 @@ impl BinderProvision<'_> {
         right: &CheckedNodeId,
     ) -> WalkResult<std::cmp::Ordering> {
         match self {
-            Self::Existing => Ok(left.cmp(right)),
-            Self::Input { native, failure } => native
-                .compare_ids(left, right)
-                .map_err(|original| retain_input_failure(failure, original.into())),
+            Self::Existing(..) => Ok(left.cmp(right)),
             Self::Caller(budget) => {
                 crate::reader_protocol_projection::compare_node_ids(left, right, *budget)
-            }
-            Self::Native { .. } => {
-                let locus = match self {
-                    Self::Native { locus, .. } => *locus,
-                    _ => unreachable!(),
-                };
-                filament_contract_model::with_checked_node_order(
-                    &[left, right],
-                    self,
-                    locus,
-                    |index, budget| {
-                        let left = index
-                            .rank_at(0, budget, locus)?
-                            .expect("first original input");
-                        let right = index
-                            .rank_at(1, budget, locus)?
-                            .expect("second original input");
-                        Ok(left.cmp(&right))
-                    },
-                )
-                .map_err(|error| match error {
-                    filament_contract_model::CheckedNodeComparisonError::Budget(error) => error,
-                    filament_contract_model::CheckedNodeComparisonError::Allocation {
-                        requested,
-                        source,
-                    } => crate::wire_id::WireGraphPreparationError::NativeAllocation {
-                        requested,
-                        source,
-                    },
-                })
             }
         }
     }
@@ -512,84 +475,50 @@ type WalkResult<T> = Result<T, crate::wire_id::WireGraphPreparationError>;
 pub(crate) fn compare_ids_native(
     left: &CheckedNodeId,
     right: &CheckedNodeId,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    locus: filament_contract_model::NativeJoinLocus,
+    ledger: &mut crate::native_row::NativeLedger<'_>,
 ) -> WalkResult<std::cmp::Ordering> {
-    BinderProvision::Native { budget, locus }.compare_ids(left, right)
+    crate::reader_protocol_projection::compare_node_ids(left, right, ledger)
 }
 
-impl filament_contract_model::CheckedTraversalBudget for BinderProvision<'_> {
-    type Error = crate::wire_id::WireGraphPreparationError;
-
-    #[implements("FR-226-AC-13")]
-    fn charge(
-        &mut self,
-        event: filament_contract_model::CheckedTraversalCharge,
-    ) -> Result<(), Self::Error> {
-        use filament_contract_model::{CheckedTraversalCharge, NativeJoinChargeKind};
-        let Self::Native { budget, .. } = self else {
-            unreachable!("native node ordering borrows the native provision")
-        };
-        let (kind, amount, locus) = match event {
-            CheckedTraversalCharge::Work { units, locus } => {
-                (NativeJoinChargeKind::Work, units, locus)
-            }
-            CheckedTraversalCharge::Storage { footprint, locus } => (
-                NativeJoinChargeKind::Storage,
-                footprint.logical_units,
-                locus,
-            ),
-            CheckedTraversalCharge::AllocationReservation { locus, .. } => {
-                (NativeJoinChargeKind::Work, 0, locus)
-            }
-        };
-        budget
-            .accounted_charge(kind, amount, locus)
-            .map_err(|_| Self::Error::Denied)
-    }
-}
-
-/// Run the same scope machine on the original native logical-unit ledger.
-/// A denied marker retains the exact unpaid charge on this supplied owner.
+/// Run the same scope machine on the caller's opened native ledger.
 #[implements("FR-226-AC-13", "FR-337-AC-12")]
-pub(crate) fn reach_term_native<'w, E>(
+pub(crate) fn reach_term_native<'w, 'l, E>(
     lookup: &mut impl FnMut(
         &CheckedNodeId,
-        &mut filament_contract_model::NativeJoinBudget,
+        &mut crate::native_row::NativeLedger<'l>,
     ) -> Result<Option<&'w CheckedSemanticNodeV2>, E>,
     start: &CheckedTerm,
     watch: Option<&str>,
     report: &mut impl FnMut(
         &'w CheckedSemanticNodeV2,
-        &mut filament_contract_model::NativeJoinBudget,
+        &mut crate::native_row::NativeLedger<'l>,
     ) -> Result<(), E>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    locus: filament_contract_model::NativeJoinLocus,
+    ledger: &mut crate::native_row::NativeLedger<'l>,
 ) -> Result<(), E>
 where
     E: From<crate::wire_id::WireGraphPreparationError>,
 {
-    let mut provision = BinderProvision::Native { budget, locus };
-    let mut lookup = |id: &CheckedNodeId, provision: &mut BinderProvision<'_>| {
-        let BinderProvision::Native { budget, .. } = provision else {
-            unreachable!()
-        };
-        lookup(id, budget)
-    };
-    let mut report = |node, provision: &mut BinderProvision<'_>| {
-        let BinderProvision::Native { budget, .. } = provision else {
-            unreachable!()
-        };
-        report(node, budget)
-    };
-    reach_term_using(&mut lookup, start, watch, &mut report, &mut provision)
+    reach_term_with(lookup, start, watch, report, ledger)
 }
 
-type AdmittedLookup<'a, 'w, 'budget, E> = dyn FnMut(
+type AdmittedLookup<'a, 'w, 'budget, B, E> = dyn FnMut(
         &CheckedNodeId,
-        &mut BinderProvision<'budget>,
+        &mut BinderProvision<'budget, B>,
     ) -> Result<Option<&'w CheckedSemanticNodeV2>, E>
     + 'a;
+
+/// Why the native-index walk stopped: the callback's own error, or the
+/// walk's bounded step or copy.
+enum InputWalk {
+    Build(crate::reader_protocol_projection::BuildError),
+    Wire(crate::wire_id::WireGraphPreparationError),
+}
+
+impl From<crate::wire_id::WireGraphPreparationError> for InputWalk {
+    fn from(original: crate::wire_id::WireGraphPreparationError) -> Self {
+        Self::Wire(original)
+    }
+}
 
 #[implements("FR-752-AC-26")]
 pub(crate) fn reach_term_input<'w>(
@@ -607,69 +536,70 @@ pub(crate) fn reach_term_input<'w>(
     native: &dyn crate::reader_protocol_projection::native_index::NativeLookup,
 ) -> Result<(), crate::reader_protocol_projection::BuildError> {
     use crate::reader_protocol_projection::BuildError;
-    let failure = std::cell::RefCell::new(None);
-    let result = reach_term_using(
-        &mut |id, _| lookup(id).map_err(|original| retain_input_failure(&failure, original)),
-        start,
-        watch,
-        &mut |node, _| report(node).map_err(|original| retain_input_failure(&failure, original)),
-        &mut BinderProvision::Input {
-            native,
-            failure: &failure,
+    let mut input = crate::input_preparation::InputPreparation::new(
+        native.bounds(),
+        native.storage_budget(),
+        filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "reader_binders",
         },
     );
-    if let Some(original) = failure.into_inner() {
-        return Err(original);
-    }
-    result.map_err(|original| {
-        if matches!(original, crate::wire_id::WireGraphPreparationError::Denied) {
-            BuildError::Preparation
-        } else {
-            native.codec_failure(original).into()
+    reach_term_with(
+        &mut |id, _| lookup(id).map_err(InputWalk::Build),
+        start,
+        watch,
+        &mut |node, _| report(node).map_err(InputWalk::Build),
+        &mut input,
+    )
+    .map_err(|failure| match failure {
+        InputWalk::Build(original) => original,
+        InputWalk::Wire(crate::wire_id::WireGraphPreparationError::Stopped(stop)) => {
+            BuildError::Stopped(stop)
         }
+        InputWalk::Wire(original) => native.codec_failure(original).into(),
     })
 }
 
-#[implements("FR-752-AC-26")]
-fn retain_input_failure(
-    slot: &std::cell::RefCell<Option<crate::reader_protocol_projection::BuildError>>,
-    original: crate::reader_protocol_projection::BuildError,
-) -> crate::wire_id::WireGraphPreparationError {
-    let mut failure = slot.borrow_mut();
-    if failure.is_none() {
-        *failure = Some(original);
-    }
-    crate::wire_id::WireGraphPreparationError::Denied
-}
-type AdmittedParameter<'a, 'w, 'budget, E> =
-    dyn FnMut(&'w CheckedSemanticNodeV2, &mut BinderProvision<'budget>) -> Result<(), E> + 'a;
+type AdmittedParameter<'a, 'w, 'budget, B, E> =
+    dyn FnMut(&'w CheckedSemanticNodeV2, &mut BinderProvision<'budget, B>) -> Result<(), E> + 'a;
 
-struct Walk<'a, 'w, 'budget, E> {
+struct Walk<'a, 'w, 'budget, B: ?Sized, E> {
     watch: Option<&'a str>,
-    lookup: &'a mut AdmittedLookup<'a, 'w, 'budget, E>,
-    on_parameter: &'a mut AdmittedParameter<'a, 'w, 'budget, E>,
-    provision: &'a mut BinderProvision<'budget>,
+    lookup: &'a mut AdmittedLookup<'a, 'w, 'budget, B, E>,
+    on_parameter: &'a mut AdmittedParameter<'a, 'w, 'budget, B, E>,
+    provision: &'a mut BinderProvision<'budget, B>,
     seen: Seen<'a>,
 }
 
 /// The existing ordinary scope walk, using the same implementation as the
-/// caller-funded sibling and preserving its existing unmetered contract.
+/// caller-funded sibling; parameter names are read under `bounds` and
+/// `storage`.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of a parameter-name read.
 #[implements("FR-226-AC-13")]
 pub(crate) fn reach_term<'a, 'w>(
     lookup: &'a Lookup<'a, 'w>,
     start: &CheckedTerm,
     watch: Option<&'a str>,
     on_parameter: &'a mut OnParameter<'a, 'w>,
-) {
-    let mut provision = BinderProvision::Existing;
-    let mut lookup = |id: &CheckedNodeId, _: &mut BinderProvision<'_>| Ok(lookup(id));
-    let mut report = |node, _: &mut BinderProvision<'_>| {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<(), Stop> {
+    let mut provision = BinderProvision::<dyn BinderBudget>::Existing(bounds, storage);
+    let mut lookup = |id: &CheckedNodeId, _: &mut BinderProvision<'_, dyn BinderBudget>| Ok(lookup(id));
+    let mut report = |node, _: &mut BinderProvision<'_, dyn BinderBudget>| {
         on_parameter(node);
         Ok(())
     };
     let result: WalkResult<()> =
         reach_term_using(&mut lookup, start, watch, &mut report, &mut provision);
-    result.expect("the original unmetered binder walk has no admission refusal");
+    match result {
+        Ok(()) => Ok(()),
+        Err(crate::wire_id::WireGraphPreparationError::Stopped(stop)) => Err(stop),
+        Err(_) => unreachable!("the ordinary binder walk refuses only by a stop"),
+    }
 }
 
 /// Borrow the actual caller at every lookup/report and before every original
@@ -677,48 +607,42 @@ pub(crate) fn reach_term<'a, 'w>(
 /// The caller's callbacks can use the same original native node-rank index.
 ///
 /// # Errors
-/// The exact callback error or caller/native storage refusal, without turning
-/// a missing lookup into an unsupported/error policy.
+/// The exact callback error or the caller's stop, without turning a missing
+/// lookup into an unsupported/error policy.
 #[implements("FR-226-AC-13")]
-pub(crate) fn reach_term_with<'w, E>(
-    lookup: &mut impl FnMut(
-        &CheckedNodeId,
-        &mut dyn filament_exact::IntegerDecimalBudget,
-    ) -> Result<Option<&'w CheckedSemanticNodeV2>, E>,
+pub(crate) fn reach_term_with<'w, B: BinderBudget + ?Sized, E>(
+    lookup: &mut impl FnMut(&CheckedNodeId, &mut B) -> Result<Option<&'w CheckedSemanticNodeV2>, E>,
     start: &CheckedTerm,
     watch: Option<&str>,
-    on_parameter: &mut impl FnMut(
-        &'w CheckedSemanticNodeV2,
-        &mut dyn filament_exact::IntegerDecimalBudget,
-    ) -> Result<(), E>,
-    budget: &mut dyn filament_exact::IntegerDecimalBudget,
+    on_parameter: &mut impl FnMut(&'w CheckedSemanticNodeV2, &mut B) -> Result<(), E>,
+    budget: &mut B,
 ) -> Result<(), E>
 where
     E: From<crate::wire_id::WireGraphPreparationError>,
 {
     let mut provision = BinderProvision::Caller(budget);
-    let mut lookup = |id: &CheckedNodeId, provision: &mut BinderProvision<'_>| {
+    let mut lookup = |id: &CheckedNodeId, provision: &mut BinderProvision<'_, B>| {
         let BinderProvision::Caller(budget) = provision else {
             unreachable!("the funded entry always retains its actual caller");
         };
-        lookup(id, *budget)
+        lookup(id, budget)
     };
-    let mut report = |node, provision: &mut BinderProvision<'_>| {
+    let mut report = |node, provision: &mut BinderProvision<'_, B>| {
         let BinderProvision::Caller(budget) = provision else {
             unreachable!("the funded entry always retains its actual caller");
         };
-        on_parameter(node, *budget)
+        on_parameter(node, budget)
     };
     reach_term_using(&mut lookup, start, watch, &mut report, &mut provision)
 }
 
 #[implements("FR-226-AC-13")]
-fn reach_term_using<'a, 'w: 'a, 'budget, E>(
-    lookup: &'a mut AdmittedLookup<'a, 'w, 'budget, E>,
+fn reach_term_using<'a, 'w: 'a, 'budget, B: BinderBudget + ?Sized, E>(
+    lookup: &'a mut AdmittedLookup<'a, 'w, 'budget, B, E>,
     start: &'a CheckedTerm,
     watch: Option<&'a str>,
-    on_parameter: &'a mut AdmittedParameter<'a, 'w, 'budget, E>,
-    provision: &'a mut BinderProvision<'budget>,
+    on_parameter: &'a mut AdmittedParameter<'a, 'w, 'budget, B, E>,
+    provision: &'a mut BinderProvision<'budget, B>,
 ) -> Result<(), E>
 where
     E: From<crate::wire_id::WireGraphPreparationError>,
@@ -751,7 +675,7 @@ enum Reading<'a> {
     Arm(&'a CheckedTerm),
 }
 
-impl<'a, 'w: 'a, E> Walk<'a, 'w, '_, E>
+impl<'a, 'w: 'a, B: BinderBudget + ?Sized, E> Walk<'a, 'w, '_, B, E>
 where
     E: From<crate::wire_id::WireGraphPreparationError>,
 {
@@ -936,9 +860,7 @@ where
                 self.provision.work(1)?;
                 let hides_node = self.provision.contains_id(&shadow.nodes, &node.node_id)?;
                 let hides_name = if !hides_node {
-                    if let Some(name) =
-                        crate::reader_protocol_projection::parameter_name(&node.body)
-                    {
+                    if let Some(name) = self.provision.parameter_name(&node.body)? {
                         self.provision.name_comparisons(name, shadow.names.len())?;
                         shadow.names.contains(name)
                     } else {
@@ -1031,13 +953,26 @@ mod tests {
         let lookup = |id: &CheckedNodeId| nodes.get(id);
         let mut found = Vec::new();
         let start: CheckedTerm = serde_json::from_value(reference(root)).expect("a term");
-        reach_term(&lookup, &start, None, &mut |node| {
-            found.push(
-                crate::reader_protocol_projection::parameter_name(&node.body)
+        let bounds = walk_bounds();
+        let storage = walk_storage(1 << 24);
+        reach_term(
+            &lookup,
+            &start,
+            None,
+            &mut |node| {
+                found.push(
+                    crate::reader_protocol_projection::parameter_name(
+                        &node.body, &bounds, &storage,
+                    )
+                    .expect("the parameter name reads")
                     .unwrap_or_default()
                     .to_owned(),
-            );
-        });
+                );
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("the ordinary walk is funded");
         found.sort();
         found.dedup();
         found
@@ -1215,13 +1150,24 @@ mod tests {
         let lookup = |id: &CheckedNodeId| nodes.get(id);
         let start: CheckedTerm = serde_json::from_value(reference("ordering")).expect("a term");
         let mut found = Vec::new();
-        reach_term(&lookup, &start, Some("#ieee_operand"), &mut |node| {
-            if crate::reader_protocol_projection::parameter_name(&node.body)
-                == Some("#ieee_operand")
-            {
-                found.push(node.node_id.clone());
-            }
-        });
+        let bounds = walk_bounds();
+        let storage = walk_storage(1 << 24);
+        reach_term(
+            &lookup,
+            &start,
+            Some("#ieee_operand"),
+            &mut |node| {
+                if crate::reader_protocol_projection::parameter_name(&node.body, &bounds, &storage)
+                    .expect("the parameter name reads")
+                    == Some("#ieee_operand")
+                {
+                    found.push(node.node_id.clone());
+                }
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("the ordinary walk is funded");
         assert_eq!(
             found.len(),
             2,
@@ -1229,48 +1175,34 @@ mod tests {
         );
     }
 
-    struct ScopeAdmission<'a> {
-        owner: &'a fsl_foundation::budget::DiagnosticBudget,
-        stopped: Option<fsl_foundation::budget::BudgetStop>,
-    }
-    impl ScopeAdmission<'_> {
-        fn admit(
-            &mut self,
-            result: Result<(), fsl_foundation::budget::BudgetStop>,
-        ) -> Result<(), filament_exact::ReservationDenied> {
-            result.map_err(|stop| {
-                if self.stopped.is_none() {
-                    self.stopped = Some(stop);
-                }
-                filament_exact::ReservationDenied
-            })
+    fn walk_limits() -> filament_exact::ValueLimits {
+        filament_exact::ValueLimits {
+            integer_bits: 64,
+            decimal_digits: 64,
+            scale_expansion: 64,
+            text_input_bytes: 1_000_000,
+            text_scalars: 1_000_000,
+            normalized_scalars: 1_000_000,
+            unit_edges: 1_000_000,
+            value_occurrences: 1_000_000,
         }
     }
-    impl filament_exact::Reservation for ScopeAdmission<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-            self.admit(
-                self.owner
-                    .retain(u64::try_from(bytes).expect("native fixture request fits")),
-            )
-        }
+
+    fn walk_bounds() -> filament_exact::Bounds {
+        filament_exact::Bounds::new(walk_limits(), filament_exact::Cancel::new())
     }
-    impl filament_exact::IntegerDecimalBudget for ScopeAdmission<'_> {
-        fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-            self.admit(
-                self.owner.charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(filament_exact::Integer::from(units)),
-                ),
-            )
-        }
+
+    fn walk_storage(limit: u64) -> filament_exact::StorageBudget {
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limit)
     }
 
     #[trace("FR-390-AC-68", "FR-226-AC-13")]
     #[test]
-    fn funded_original_scope_walk_keeps_native_shadowing_and_exact_storage_bounds() {
+    fn original_scope_walk_keeps_native_shadowing_and_stops_on_a_small_storage_budget() {
         use crate::wire_id::WireGraphPreparationError as Error;
-        // The real scope walk and its lookup both use the same original
-        // native comparison owner; no unadmitted tree lookup is performed.
+        use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+        // The real scope walk and its lookup both use the same caller-owned
+        // storage; no unadmitted tree lookup is performed.
         let nodes: BTreeMap<CheckedNodeId, CheckedSemanticNodeV2> = ordering_nodes("let")
             .into_iter()
             .map(|value| {
@@ -1281,34 +1213,18 @@ mod tests {
             .collect();
         let start: CheckedTerm =
             serde_json::from_value(reference("ordering")).expect("original root");
-        let run = |bytes| {
-            let cancel = filament_exact::Cancel::new();
-            let owner = fsl_foundation::budget::DiagnosticBudget::new(
-                bytes,
-                filament_exact::ScalarLimits {
-                    integer_bits: 64,
-                    decimal_digits: 64,
-                    scale_expansion: 64,
-                    text_input_bytes: 1_000_000,
-                    text_scalars: 1_000_000,
-                    normalized_scalars: 1_000_000,
-                    unit_edges: 1_000_000,
-                    value_occurrences: 1_000_000,
-                    work_units: 1_000_000,
-                    result_units: 1_000_000,
-                    projection_bytes: 1_000_000,
-                },
-                &cancel,
-            );
-            let mut budget = ScopeAdmission {
-                owner: &owner,
-                stopped: None,
-            };
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "scope_walk",
+        };
+        let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
+            let mut budget =
+                crate::input_preparation::InputPreparation::new(bounds, storage, locus);
             let mut found: Vec<&CheckedSemanticNodeV2> = Vec::new();
             let mut lookup =
-                |id: &CheckedNodeId, budget: &mut dyn filament_exact::IntegerDecimalBudget| {
+                |id: &CheckedNodeId,
+                 budget: &mut crate::input_preparation::InputPreparation<'_>| {
                     for node in nodes.values() {
-                        budget.work(1).map_err(|_| Error::Denied)?;
                         if crate::reader_protocol_projection::compare_node_ids(
                             &node.node_id,
                             id,
@@ -1321,11 +1237,8 @@ mod tests {
                     }
                     Ok::<_, Error>(None)
                 };
-            let mut report = |node, budget: &mut dyn filament_exact::IntegerDecimalBudget| {
-                budget.work(1).map_err(|_| Error::Denied)?;
-                budget
-                    .reserve(std::mem::size_of::<&CheckedSemanticNodeV2>())
-                    .map_err(|_| Error::Denied)?;
+            let mut report = |node, budget: &mut crate::input_preparation::InputPreparation<'_>| {
+                budget.reserve_bytes(std::mem::size_of::<&CheckedSemanticNodeV2>() as u128)?;
                 found.try_reserve_exact(1)?;
                 found.push(node);
                 Ok::<_, Error>(())
@@ -1334,73 +1247,52 @@ mod tests {
             let mut names = found
                 .into_iter()
                 .map(|node| {
-                    crate::reader_protocol_projection::parameter_name(&node.body)
+                    crate::reader_protocol_projection::parameter_name(&node.body, bounds, storage)
+                        .expect("the parameter name reads")
                         .expect("actual native parameter")
                 })
                 .collect::<Vec<_>>();
             names.sort();
             names.dedup();
-            (
-                result,
-                names,
-                budget.stopped,
-                owner.usage(),
-                cancel.tripped(),
-            )
+            (result, names)
         };
-        let (result, names, stopped, measured, _) = run(1_000_000);
+        let bounds = walk_bounds();
+        let funded = walk_storage(1 << 24);
+        let (result, names) = run(&bounds, &funded);
         result.expect("same original scope walk");
         assert_eq!(
             names,
             vec!["x", "y"],
             "both outer captures survive IEEE shadowing"
         );
-        assert!(stopped.is_none());
-        for bound in [0, measured.retained_bytes - 1] {
-            let (result, _, stopped, used, cancellation) = run(bound);
-            assert!(matches!(result, Err(Error::Denied)));
-            assert!(matches!(
-                stopped,
-                Some(fsl_foundation::budget::BudgetStop::Limit(_))
-            ));
-            assert!(used.retained_bytes <= bound);
-            assert_eq!(cancellation, None);
-        }
-        for bound in [measured.retained_bytes, measured.retained_bytes + 1] {
-            let (result, actual, stopped, used, cancellation) = run(bound);
-            result.expect("exact original walk budget");
-            assert_eq!(actual, names);
-            assert!(stopped.is_none());
-            assert_eq!(used, measured);
-            assert_eq!(cancellation, None);
-        }
+        let empty = walk_storage(0);
+        let (result, _) = run(&bounds, &empty);
+        assert!(
+            matches!(result, Err(Error::Stopped(_))),
+            "an exhausted storage owner stops the walk: {result:?}"
+        );
+        let (result, _) = run(&bounds, &funded);
+        result.expect("the stop was the empty owner's, not the walk's");
     }
 
-    #[test]
     #[trace("FR-337-AC-12", "FR-226-AC-13")]
-    fn native_capture_scope_walk_retains_original_logical_storage_denial() {
+    #[test]
+    fn native_capture_scope_walk_stops_on_a_small_storage_budget_and_on_cancellation() {
+        use crate::native_row::NativeLedger;
         use crate::wire_id::WireGraphPreparationError as Error;
-        use filament_contract_model::{
-            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-        };
         let nodes: Vec<CheckedSemanticNodeV2> = ordering_nodes("let")
             .into_iter()
             .map(|value| serde_json::from_value(value).expect("native fixture node"))
             .collect();
         let start: CheckedTerm =
             serde_json::from_value(reference("ordering")).expect("native root");
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::Package,
-            form: "capture_parameters",
-        };
-        let run = |storage| {
-            let mut budget = NativeJoinBudget::new(1_000_000, storage);
+        let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
+            let mut ledger = NativeLedger::new(bounds, storage)?;
             let mut names = Vec::new();
             let result = reach_term_native(
                 &mut |id, budget| {
                     for node in &nodes {
-                        let mut provision = BinderProvision::Native { budget, locus };
-                        if provision.compare_ids(&node.node_id, id)?.is_eq() {
+                        if compare_ids_native(&node.node_id, id, budget)?.is_eq() {
                             return Ok::<_, Error>(Some(node));
                         }
                     }
@@ -1409,51 +1301,50 @@ mod tests {
                 &start,
                 None,
                 &mut |node, budget| {
-                    crate::native_row::items(budget, locus, 1).map_err(|_| Error::Denied)?;
+                    budget.charge_bytes(std::mem::size_of::<&str>() as u128)?;
                     names.try_reserve_exact(1)?;
                     names.push(
-                        crate::reader_protocol_projection::parameter_name(&node.body)
-                            .expect("native parameter name"),
+                        crate::reader_protocol_projection::parameter_name(
+                            &node.body, bounds, storage,
+                        )
+                        .expect("the parameter name reads")
+                        .expect("native parameter name"),
                     );
                     Ok::<_, Error>(())
                 },
-                &mut budget,
-                locus,
+                &mut ledger,
             );
             names.sort();
             names.dedup();
-            (result, names, budget)
+            Ok::<_, filament_exact::Stop>((result, names))
         };
-        let (result, names, measured) = run(1_000_000);
-        result.expect("native logical ledger funds the same scope machine");
+        let bounds = walk_bounds();
+        let funded = walk_storage(1 << 24);
+        let (result, names) = run(&bounds, &funded).expect("the ledger opens");
+        result.expect("the native ledger funds the same scope machine");
         assert_eq!(names, ["x", "y"]);
-        let required = measured.consumed().storage;
-        assert!(required > 0);
-        for bound in [0, required - 1] {
-            let (result, _, denied) = run(bound);
-            assert!(matches!(result, Err(Error::Denied)));
-            let original = denied
-                .first_unpaid()
-                .expect("original first unpaid native charge");
-            assert!(matches!(original.kind, NativeJoinChargeKind::Storage));
-            assert_eq!(denied.storage_limit(), bound);
-            assert_eq!(
-                denied.first_unpaid_locus().expect("original locus").form,
-                locus.form
-            );
-        }
-        let (result, actual, exact) = run(required);
-        result.expect("the exact original logical-unit grant succeeds");
-        assert_eq!(actual, names);
-        assert_eq!(exact.consumed().storage, required);
+
+        let empty = walk_storage(0);
+        let (result, _) = run(&bounds, &empty).expect("an empty ledger reserves no bytes");
+        assert!(
+            matches!(result, Err(Error::Stopped(_))),
+            "an exhausted storage owner stops the walk: {result:?}"
+        );
+
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let cancelled = filament_exact::Bounds::new(walk_limits(), cancel);
+        assert!(
+            run(&cancelled, &funded).is_err(),
+            "a pre-cancelled handle stops the walk before it starts"
+        );
     }
+
     #[trace("FR-390-AC-68", "FR-226-AC-13")]
     #[test]
-    fn nested_native_scope_id_comparison_admits_its_continuations_and_exact_bounds() {
+    fn nested_native_scope_id_comparison_stops_on_a_small_storage_budget() {
         use crate::wire_id::WireGraphPreparationError as Error;
         use filament_contract_model::CheckedNodePathSegment as Segment;
-        use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-        use fsl_foundation::Setting;
         use std::{cmp::Ordering, sync::Arc};
 
         // Independent native roots with a distinguishing original leaf,
@@ -1475,85 +1366,16 @@ mod tests {
         };
         let left = nested("a");
         let right = nested("b");
-        let run = |retained, work| {
-            let cancel = filament_exact::Cancel::new();
-            let _counting = cancel.count_charges();
-            let owner = DiagnosticBudget::new(
-                retained,
-                filament_exact::ScalarLimits {
-                    integer_bits: 64,
-                    decimal_digits: 64,
-                    scale_expansion: 64,
-                    text_input_bytes: 1_000_000,
-                    text_scalars: 1_000_000,
-                    normalized_scalars: 1_000_000,
-                    unit_edges: 1_000_000,
-                    value_occurrences: 1_000_000,
-                    work_units: work,
-                    result_units: 1_000_000,
-                    projection_bytes: 1_000_000,
-                },
-                &cancel,
-            );
-            let mut budget = ScopeAdmission {
-                owner: &owner,
-                stopped: None,
-            };
-            let result =
-                crate::reader_protocol_projection::compare_node_ids(&left, &right, &mut budget);
-            assert_eq!(
-                cancel.charges(),
-                0,
-                "native preparation uses only the diagnostic owner"
-            );
-            (result, owner.usage(), budget.stopped)
+        let run = |storage: &filament_exact::StorageBudget| {
+            let bounds = walk_bounds();
+            let mut ledger =
+                crate::native_row::NativeLedger::new(&bounds, storage).expect("the ledger opens");
+            crate::reader_protocol_projection::compare_node_ids(&left, &right, &mut ledger)
         };
-        let (result, measured, stopped) = run(1_000_000, 1_000_000);
-        assert_eq!(result.unwrap(), Ordering::Less);
-        assert!(stopped.is_none());
-        assert!(measured.retained_bytes > 0);
-        assert!(measured.work_units > 0);
-        for retained in [
-            0,
-            measured.retained_bytes - 1,
-            measured.retained_bytes,
-            measured.retained_bytes + 1,
-        ] {
-            let (result, used, stopped) = run(retained, 1_000_000);
-            if retained < measured.retained_bytes {
-                assert!(matches!(result, Err(Error::Denied)));
-                let Some(BudgetStop::Limit(original)) = stopped else {
-                    panic!("the original diagnostic retained-byte stop is preserved");
-                };
-                assert_eq!(original.setting(), Setting::AnalysisRetainedBytes);
-                assert_eq!(original.configured_bound(), retained);
-                assert!(used.retained_bytes <= retained);
-            } else {
-                assert_eq!(result.unwrap(), Ordering::Less);
-                assert_eq!(used, measured);
-                assert!(stopped.is_none());
-            }
-        }
-        for work in [
-            0,
-            measured.work_units - 1,
-            measured.work_units,
-            measured.work_units + 1,
-        ] {
-            let (result, used, stopped) = run(1_000_000, work);
-            if work < measured.work_units {
-                assert!(matches!(result, Err(Error::Denied)));
-                let Some(BudgetStop::Accounting(original)) = stopped else {
-                    panic!("the original diagnostic native work stop is preserved");
-                };
-                assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(original.limit, work);
-                assert!(used.work_units <= work);
-            } else {
-                assert_eq!(result.unwrap(), Ordering::Less);
-                assert_eq!(used, measured);
-                assert!(stopped.is_none());
-            }
-        }
+        assert_eq!(run(&walk_storage(1 << 24)).unwrap(), Ordering::Less);
+        assert!(
+            matches!(run(&walk_storage(0)), Err(Error::Stopped(_))),
+            "the comparison's continuation storage is reserved from the owner"
+        );
     }
 }

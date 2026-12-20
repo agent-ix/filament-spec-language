@@ -19,6 +19,9 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 pub mod refusal_text;
 
 #[cfg(feature = "std")]
+pub(crate) mod exact;
+
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub(crate) mod checked {
     pub(crate) use fsl_package_base::CheckedPackage;
@@ -136,8 +139,8 @@ pub mod verification_plan;
 #[cfg(feature = "std")]
 pub use bare::{
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
-    IdentityMember, IdentityWitnessRefusal, PreparedProtocolModel, ReadIdentityRows,
-    IDENTITIES_FORMAT,
+    IdentityMember, IdentityWitnessRefusal, ModelDocuments, PreparedProtocolModel,
+    ReadIdentityRows, SnapshotProvision, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
 pub use bare_slot::{
@@ -184,6 +187,8 @@ mod package_admission;
 mod plan_candidate;
 #[cfg(feature = "std")]
 mod read;
+#[cfg(feature = "std")]
+mod row_ledger;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod source_enum_catalog;
@@ -271,9 +276,8 @@ pub mod internal {
         };
         pub use crate::package_admission::{
             admit_checked_package_with_catalog, admit_checked_package_with_evidence,
-            budget_exhausted_refusal, budget_incomplete_refusal, checked_package_evidence,
-            incomplete_limit, read_checked_package_with_extensions, PackageAdmissionReaderFailure,
-            PackageAdmissionRefusal,
+            checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
+            stopped_refusal, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
         };
     }
     pub mod plan_candidate {
@@ -329,8 +333,10 @@ pub mod internal {
 
         pub fn project_clock_place(
             node: &filament_contract_model::CheckedSemanticNodeV2,
-        ) -> Result<crate::CheckedClockPlace, crate::TimedModelError> {
-            crate::read::project_clock_place(node)
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+        ) -> Result<crate::CheckedClockPlace, crate::TimedModelReadFailure> {
+            crate::read::project_clock_place(node, bounds, storage)
         }
 
         pub fn direct_union_presence_path(
@@ -341,14 +347,16 @@ pub mod internal {
 
         pub fn wire_graph(
             package: &filament_contract_model::CheckedPackageV2,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
         ) -> Result<fsl_package_base::wire_id::WireGraph, fsl_package_base::wire_id::WireIdError>
         {
-            crate::read::wire_graph(package)
+            crate::read::wire_graph(package, bounds, storage)
         }
 
         pub fn wire_graph_with(
             package: &filament_contract_model::CheckedPackageV2,
-            budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+            budget: &mut (impl filament_contract_model::CheckedTraversalBudget + ?Sized),
         ) -> Result<
             fsl_package_base::wire_id::WireGraph,
             fsl_package_base::wire_id::WireGraphPreparationError,
@@ -378,20 +386,29 @@ pub mod internal {
             graph: &fsl_package_base::wire_id::WireGraph,
             holder: usize,
             node: &filament_contract_model::CheckedSemanticNodeV2,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
         ) -> Result<
-            Option<fsl_package_base::EmissionIdentity>,
-            filament_semantic_value::catalog::InternalFault,
+            Result<
+                Option<fsl_package_base::EmissionIdentity>,
+                filament_semantic_value::catalog::InternalFault,
+            >,
+            filament_exact::Stop,
         > {
-            crate::read::emitted_state_graph_identity(graph, holder, node)
+            crate::read::emitted_state_graph_identity(graph, holder, node, bounds, storage)
         }
 
         pub fn emitted_hyper_wrapper(
             graph: &fsl_package_base::wire_id::WireGraph,
             holder: usize,
             node: &filament_contract_model::CheckedSemanticNodeV2,
-        ) -> Result<Option<filament_exact::NodeKey>, filament_semantic_value::catalog::InternalFault>
-        {
-            crate::read::emitted_hyper_wrapper(graph, holder, node)
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+        ) -> Result<
+            Result<Option<filament_exact::NodeKey>, filament_semantic_value::catalog::InternalFault>,
+            filament_exact::Stop,
+        > {
+            crate::read::emitted_hyper_wrapper(graph, holder, node, bounds, storage)
         }
 
         pub fn emitted_hyper_identity(

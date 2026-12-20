@@ -11,26 +11,15 @@
 
 use filament_exact::Rational;
 
-use super::poly::Poly;
+use super::poly::{one, Poly};
 use super::trace::zero;
-use super::HybridReplayRefusal;
+use super::{HybridCheck, HybridReplayRefusal};
 
-fn one() -> Rational {
-    Rational::from_integer(1_i64.into())
-}
-
-/// The bit length of the largest part of a coefficient of `p`.
-pub(crate) fn poly_bits(p: &Poly) -> u64 {
-    p.coefficients()
-        .iter()
-        .map(Rational::max_part_bits)
-        .max()
-        .unwrap_or(1)
-}
+type Result<T> = std::result::Result<T, HybridReplayRefusal>;
 
 /// A polynomial in `x` with coefficients in `t`, lowest degree first, with
 /// no trailing zero coefficient.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Poly2(Vec<Poly>);
 
 impl Poly2 {
@@ -64,196 +53,245 @@ impl Poly2 {
         self.0.len().checked_sub(1)
     }
 
-    /// The bit length of the largest coefficient part.
-    pub(crate) fn bits(&self) -> u64 {
-        self.0.iter().map(poly_bits).max().unwrap_or(1)
-    }
-
     pub(crate) fn coefficients(&self) -> &[Poly] {
         &self.0
     }
 
-    fn coefficient(&self, degree: usize) -> Poly {
-        self.0.get(degree).cloned().unwrap_or_else(Poly::zero)
-    }
-
-    pub(crate) fn add(&self, other: &Self) -> Self {
-        let len = self.0.len().max(other.0.len());
-        Self::new(
-            (0..len)
-                .map(|i| self.coefficient(i).add(&other.coefficient(i)))
-                .collect(),
-        )
-    }
-
-    pub(crate) fn neg(&self) -> Self {
-        Self(self.0.iter().map(Poly::neg).collect())
-    }
-
-    pub(crate) fn sub(&self, other: &Self) -> Self {
-        self.add(&other.neg())
-    }
-
-    pub(crate) fn mul(&self, other: &Self) -> Self {
-        if self.is_zero() || other.is_zero() {
-            return Self::zero();
+    /// A copy under the check's bounds and storage.
+    pub(crate) fn copy(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut copied = Vec::with_capacity(self.0.len());
+        for c in &self.0 {
+            copied.push(c.copy(meter)?);
         }
-        let mut product = vec![Poly::zero(); self.0.len() + other.0.len() - 1];
+        Ok(Self(copied))
+    }
+
+    pub(crate) fn add(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let len = self.0.len().max(other.0.len());
+        let mut sum = Vec::with_capacity(len);
+        for i in 0..len {
+            sum.push(match (self.0.get(i), other.0.get(i)) {
+                (Some(a), Some(b)) => a.add(b, meter)?,
+                (Some(c), None) | (None, Some(c)) => c.copy(meter)?,
+                (None, None) => Poly::zero(),
+            });
+        }
+        Ok(Self::new(sum))
+    }
+
+    pub(crate) fn neg(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut negated = Vec::with_capacity(self.0.len());
+        for c in &self.0 {
+            negated.push(c.neg(meter)?);
+        }
+        Ok(Self(negated))
+    }
+
+    pub(crate) fn sub(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        self.add(&other.neg(meter)?, meter)
+    }
+
+    pub(crate) fn mul(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        if self.is_zero() || other.is_zero() {
+            return Ok(Self::zero());
+        }
+        let mut product: Vec<Poly> = (0..self.0.len() + other.0.len() - 1)
+            .map(|_| Poly::zero())
+            .collect();
         for (i, a) in self.0.iter().enumerate() {
             for (j, b) in other.0.iter().enumerate() {
-                product[i + j] = product[i + j].add(&a.mul(b));
+                let term = a.mul(b, meter)?;
+                product[i + j] = product[i + j].add(&term, meter)?;
             }
         }
-        Self::new(product)
+        Ok(Self::new(product))
     }
 
     /// Every coefficient multiplied by the `t`-polynomial `factor`.
-    pub(crate) fn scale(&self, factor: &Poly) -> Self {
-        Self::new(self.0.iter().map(|c| c.mul(factor)).collect())
+    pub(crate) fn scale(&self, factor: &Poly, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut scaled = Vec::with_capacity(self.0.len());
+        for c in &self.0 {
+            scaled.push(c.mul(factor, meter)?);
+        }
+        Ok(Self::new(scaled))
     }
 
     /// `self` at `x`, a polynomial in `t`.
-    pub(crate) fn at_x(&self, x: &Rational) -> Poly {
-        self.0
-            .iter()
-            .rev()
-            .fold(Poly::zero(), |value, coefficient| {
-                value.scale(x).add(coefficient)
-            })
+    pub(crate) fn at_x(&self, x: &Rational, meter: &HybridCheck<'_>) -> Result<Poly> {
+        let mut value = Poly::zero();
+        for coefficient in self.0.iter().rev() {
+            value = value.scale(x, meter)?.add(coefficient, meter)?;
+        }
+        Ok(value)
     }
 
     /// `self` at `t`, a polynomial in `x`.
-    pub(crate) fn at_t(&self, t: &Rational) -> Poly {
-        Poly::new(self.0.iter().map(|c| c.eval(t)).collect())
+    pub(crate) fn at_t(&self, t: &Rational, meter: &HybridCheck<'_>) -> Result<Poly> {
+        let mut values = Vec::with_capacity(self.0.len());
+        for c in &self.0 {
+            values.push(c.eval(t, meter)?);
+        }
+        Ok(Poly::new(values))
     }
 
     /// `self` with `x + shift` for `x`: the polynomial whose roots in `x`
     /// are `self`'s roots moved down by `shift`.
-    pub(crate) fn shifted(&self, shift: &Rational) -> Self {
-        let step = Self::new(vec![Poly::constant(shift.clone()), Poly::constant(one())]);
-        self.0.iter().rev().fold(Self::zero(), |acc, coefficient| {
-            acc.mul(&step).add(&Self::constant(coefficient.clone()))
-        })
+    pub(crate) fn shifted(&self, shift: &Rational, meter: &HybridCheck<'_>) -> Result<Self> {
+        let step = Self::new(vec![
+            Poly::constant(meter.copy(shift)?),
+            Poly::constant(one()),
+        ]);
+        let mut acc = Self::zero();
+        for coefficient in self.0.iter().rev() {
+            acc = acc
+                .mul(&step, meter)?
+                .add(&Self::constant(coefficient.copy(meter)?), meter)?;
+        }
+        Ok(acc)
     }
 
     /// The derivative in `x`.
-    pub(crate) fn derivative(&self) -> Self {
-        Self::new(
-            self.0
-                .iter()
-                .enumerate()
-                .skip(1)
-                .map(|(degree, c)| c.scale(&Rational::from_integer(degree.into())))
-                .collect(),
-        )
+    pub(crate) fn derivative(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut derived = Vec::with_capacity(self.0.len().saturating_sub(1));
+        for (degree, c) in self.0.iter().enumerate().skip(1) {
+            derived.push(c.scale(&meter.rational_usize(degree)?, meter)?);
+        }
+        Ok(Self::new(derived))
     }
 
     /// The derivative in `t`.
-    pub(crate) fn derivative_t(&self) -> Self {
-        Self::new(self.0.iter().map(Poly::derivative).collect())
+    pub(crate) fn derivative_t(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut derived = Vec::with_capacity(self.0.len());
+        for c in &self.0 {
+            derived.push(c.derivative(meter)?);
+        }
+        Ok(Self::new(derived))
     }
 
     /// `self` with the factor in `t` every coefficient shares removed.
-    pub(crate) fn primitive_t(&self) -> Self {
-        let content = self.0.iter().fold(Poly::zero(), |common, c| common.gcd(c));
-        if content.degree().is_none_or(|degree| degree == 0) {
-            return self.clone();
+    pub(crate) fn primitive_t(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut content = Poly::zero();
+        for c in &self.0 {
+            content = content.gcd(c, meter)?;
         }
-        Self::new(self.0.iter().map(|c| c.exact_div(&content)).collect())
+        if content.degree().is_none_or(|degree| degree == 0) {
+            return self.copy(meter);
+        }
+        let mut divided = Vec::with_capacity(self.0.len());
+        for c in &self.0 {
+            divided.push(c.exact_div(&content, meter)?);
+        }
+        Ok(Self::new(divided))
     }
 
     /// `self` with `x` and `t` exchanged.
-    fn transposed(&self) -> Self {
+    fn transposed(&self, meter: &HybridCheck<'_>) -> Result<Self> {
         let width = self.parameter_degree() + 1;
-        Self::new(
-            (0..width)
-                .map(|power| {
-                    Poly::new(
-                        self.0
-                            .iter()
-                            .map(|c| c.coefficients().get(power).cloned().unwrap_or_else(zero))
-                            .collect(),
-                    )
-                })
-                .collect(),
-        )
+        let mut rows = Vec::with_capacity(width);
+        for power in 0..width {
+            let mut row = Vec::with_capacity(self.0.len());
+            for c in &self.0 {
+                row.push(match c.coefficients().get(power) {
+                    Some(value) => meter.copy(value)?,
+                    None => zero(),
+                });
+            }
+            rows.push(Poly::new(row));
+        }
+        Ok(Self::new(rows))
     }
 
     /// `self` with the factor in `x` alone that every power of `t` shares
     /// removed: the curves `x = c` that do not move with `t`.
-    pub(crate) fn without_vertical_factors(&self) -> Self {
-        let across = self.transposed();
-        let common = across
-            .0
-            .iter()
-            .fold(Poly::zero(), |common, c| common.gcd(c));
-        if common.degree().is_none_or(|degree| degree == 0) {
-            return self.clone();
+    pub(crate) fn without_vertical_factors(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let across = self.transposed(meter)?;
+        let mut common = Poly::zero();
+        for c in &across.0 {
+            common = common.gcd(c, meter)?;
         }
-        Self::new(across.0.iter().map(|c| c.exact_div(&common)).collect()).transposed()
+        if common.degree().is_none_or(|degree| degree == 0) {
+            return self.copy(meter);
+        }
+        let mut divided = Vec::with_capacity(across.0.len());
+        for c in &across.0 {
+            divided.push(c.exact_div(&common, meter)?);
+        }
+        Self::new(divided).transposed(meter)
     }
 
     /// The pseudo-remainder of `self` by a nonzero `divisor` in `x`, with the
     /// factor in `t` its steps share removed.
-    fn pseudo_remainder(&self, divisor: &Self) -> Self {
+    fn pseudo_remainder(&self, divisor: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
         let (Some(degree), Some(lead)) = (divisor.degree(), divisor.0.last()) else {
-            return self.clone();
+            return self.copy(meter);
         };
-        let mut remainder = self.clone();
+        let mut remainder = self.copy(meter)?;
         while let Some(top) = remainder.degree().filter(|top| *top >= degree) {
-            let factor = remainder.0[top].clone();
-            let mut shifted = vec![Poly::zero(); top - degree];
-            shifted.extend(divisor.0.iter().cloned());
-            let subtrahend = Self::new(shifted).scale(&factor);
-            remainder = remainder.scale(lead).sub(&subtrahend).primitive_t();
+            let subtrahend = divisor
+                .raised(top - degree, meter)?
+                .scale(&remainder.0[top], meter)?;
+            remainder = remainder
+                .scale(lead, meter)?
+                .sub(&subtrahend, meter)?
+                .primitive_t(meter)?;
         }
-        remainder
+        Ok(remainder)
     }
 
     /// The greatest common divisor in `x` over the rational functions in `t`,
     /// primitive.
-    fn gcd_x(&self, other: &Self) -> Self {
-        let (mut a, mut b) = (self.primitive_t(), other.primitive_t());
+    fn gcd_x(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let (mut a, mut b) = (self.primitive_t(meter)?, other.primitive_t(meter)?);
         while !b.is_zero() {
-            let remainder = a.pseudo_remainder(&b);
+            let remainder = a.pseudo_remainder(&b, meter)?;
             a = b;
             b = remainder;
         }
-        a.primitive_t()
+        a.primitive_t(meter)
     }
 
     /// The quotient by a `divisor` that divides `self` exactly in `x` (so, by
     /// Gauss's lemma, with coefficients that are polynomials in `t`).
-    fn exact_div_x(&self, divisor: &Self) -> Self {
+    fn exact_div_x(&self, divisor: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
         let (Some(degree), Some(lead)) = (divisor.degree(), divisor.0.last()) else {
-            return self.clone();
+            return self.copy(meter);
         };
-        let mut remainder = self.clone();
-        let mut quotient = vec![Poly::zero(); self.0.len().saturating_sub(degree)];
+        let mut remainder = self.copy(meter)?;
+        let mut quotient: Vec<Poly> = (0..self.0.len().saturating_sub(degree))
+            .map(|_| Poly::zero())
+            .collect();
         while let Some(top) = remainder.degree().filter(|top| *top >= degree) {
-            let factor = remainder.0[top].exact_div(lead);
-            quotient[top - degree] = factor.clone();
-            let mut shifted = vec![Poly::zero(); top - degree];
-            shifted.extend(divisor.0.iter().cloned());
+            let factor = remainder.0[top].exact_div(lead, meter)?;
             let before = remainder.degree();
-            remainder = remainder.sub(&Self::new(shifted).scale(&factor));
+            remainder = remainder.sub(&divisor.raised(top - degree, meter)?.scale(&factor, meter)?, meter)?;
+            quotient[top - degree] = factor;
             if remainder.degree() >= before {
                 // Not an exact quotient: the leading term did not cancel.
                 break;
             }
         }
-        Self::new(quotient)
+        Ok(Self::new(quotient))
     }
 
     /// `self` with every repeated factor in `x` taken once: the polynomial
     /// whose real roots in `x` are `self`'s, each simple.
-    pub(crate) fn squarefree_x(&self) -> Self {
-        let primitive = self.primitive_t();
-        let shared = primitive.gcd_x(&primitive.derivative());
+    pub(crate) fn squarefree_x(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let primitive = self.primitive_t(meter)?;
+        let shared = primitive.gcd_x(&primitive.derivative(meter)?, meter)?;
         if shared.degree().is_none_or(|degree| degree == 0) {
-            return primitive;
+            return Ok(primitive);
         }
-        primitive.exact_div_x(&shared).primitive_t()
+        primitive.exact_div_x(&shared, meter)?.primitive_t(meter)
+    }
+
+    /// `self` times `x^power`.
+    fn raised(&self, power: usize, meter: &HybridCheck<'_>) -> Result<Self> {
+        let mut shifted = Vec::with_capacity(power + self.0.len());
+        shifted.extend((0..power).map(|_| Poly::zero()));
+        for c in &self.0 {
+            shifted.push(c.copy(meter)?);
+        }
+        Ok(Self::new(shifted))
     }
 
     /// The largest degree in `t` of a coefficient.
@@ -266,7 +304,7 @@ impl Poly2 {
 /// unreduced: a value read at a point where an earlier division was by zero
 /// is never reached, so the denominator is nonzero wherever the value is
 /// read, and its sign is the sign of `numerator * denominator` there.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct RatFunc2 {
     pub(crate) numerator: Poly2,
     pub(crate) denominator: Poly2,
@@ -284,107 +322,120 @@ impl RatFunc2 {
         Self::of(Poly2::constant(Poly::constant(value)))
     }
 
-    pub(crate) fn add(&self, other: &Self) -> Self {
-        Self {
-            numerator: self
-                .numerator
-                .mul(&other.denominator)
-                .add(&other.numerator.mul(&self.denominator)),
-            denominator: self.denominator.mul(&other.denominator),
-        }
+    pub(crate) fn add(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        let left = self.numerator.mul(&other.denominator, meter)?;
+        let right = other.numerator.mul(&self.denominator, meter)?;
+        Ok(Self {
+            numerator: left.add(&right, meter)?,
+            denominator: self.denominator.mul(&other.denominator, meter)?,
+        })
     }
 
-    pub(crate) fn neg(&self) -> Self {
-        Self {
-            numerator: self.numerator.neg(),
-            denominator: self.denominator.clone(),
-        }
+    pub(crate) fn neg(&self, meter: &HybridCheck<'_>) -> Result<Self> {
+        Ok(Self {
+            numerator: self.numerator.neg(meter)?,
+            denominator: self.denominator.copy(meter)?,
+        })
     }
 
-    pub(crate) fn sub(&self, other: &Self) -> Self {
-        self.add(&other.neg())
+    pub(crate) fn sub(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        self.add(&other.neg(meter)?, meter)
     }
 
-    pub(crate) fn mul(&self, other: &Self) -> Self {
-        Self {
-            numerator: self.numerator.mul(&other.numerator),
-            denominator: self.denominator.mul(&other.denominator),
-        }
+    pub(crate) fn mul(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        Ok(Self {
+            numerator: self.numerator.mul(&other.numerator, meter)?,
+            denominator: self.denominator.mul(&other.denominator, meter)?,
+        })
     }
 
-    pub(crate) fn div(&self, other: &Self) -> Self {
-        Self {
-            numerator: self.numerator.mul(&other.denominator),
-            denominator: self.denominator.mul(&other.numerator),
-        }
+    pub(crate) fn div(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
+        Ok(Self {
+            numerator: self.numerator.mul(&other.denominator, meter)?,
+            denominator: self.denominator.mul(&other.numerator, meter)?,
+        })
     }
 
-    pub(crate) fn sign_poly(&self) -> Poly2 {
-        self.numerator.mul(&self.denominator)
+    pub(crate) fn sign_poly(&self, meter: &HybridCheck<'_>) -> Result<Poly2> {
+        self.numerator.mul(&self.denominator, meter)
     }
-}
-
-/// The bit length the entries of the determinant of a `size` square matrix
-/// reach when its entries have parts of `bits` bits: they grow to
-/// `size * bits` bits.
-fn determinant_bits(size: usize, bits: u64) -> u64 {
-    u64::try_from(size).unwrap_or(u64::MAX).saturating_mul(bits)
 }
 
 /// The determinant of a square rational matrix, by Gaussian elimination.
-fn determinant(mut rows: Vec<Vec<Rational>>) -> Rational {
+fn determinant(mut rows: Vec<Vec<Rational>>, meter: &HybridCheck<'_>) -> Result<Rational> {
     let size = rows.len();
     let mut value = one();
     for column in 0..size {
+        meter.poll()?;
         let Some(pivot) = (column..size).find(|&r| !rows[r][column].is_zero()) else {
-            return zero();
+            return Ok(zero());
         };
         if pivot != column {
             rows.swap(pivot, column);
-            value = value.neg();
+            value = meter.neg(&value)?;
         }
-        let lead = rows[column][column].clone();
-        value = value.mul(&lead);
-        for r in column + 1..size {
-            let Some(factor) = rows[r][column].div(&lead) else {
-                unreachable!("a pivot is nonzero")
-            };
+        let (above_rows, below_rows) = rows.split_at_mut(column + 1);
+        let pivot_row = &above_rows[column];
+        let lead = &pivot_row[column];
+        value = meter.mul(&value, lead)?;
+        for row in below_rows.iter_mut() {
+            let factor = meter.div(&row[column], lead)?;
             if factor.is_zero() {
                 continue;
             }
-            let pivot_row = rows[column].clone();
-            for (cell, above) in rows[r].iter_mut().zip(&pivot_row).skip(column) {
-                *cell = cell.sub(&factor.mul(above));
+            for (cell, above) in row.iter_mut().zip(pivot_row).skip(column) {
+                let product = meter.mul(&factor, above)?;
+                *cell = meter.sub(cell, &product)?;
             }
         }
     }
-    value
+    Ok(value)
 }
 
 /// The polynomial of degree below `values.len()` taking `values[i]` at the
 /// integer `i`.
-fn interpolate(values: &[Rational]) -> Poly {
+fn interpolate(values: &[Rational], meter: &HybridCheck<'_>) -> Result<Poly> {
     let mut total = Poly::zero();
     for (i, value) in values.iter().enumerate() {
         if value.is_zero() {
             continue;
         }
-        let mut term = Poly::constant(value.clone());
+        let mut term = Poly::constant(meter.copy(value)?);
         for j in 0..values.len() {
             if i == j {
                 continue;
             }
-            let at = |k: usize| Rational::from_integer(k.into());
-            let Some(inverse) = one().div(&at(i).sub(&at(j))) else {
-                unreachable!("the points are distinct")
-            };
+            let (at_i, at_j) = (meter.rational_usize(i)?, meter.rational_usize(j)?);
+            let inverse = meter.div(&one(), &meter.sub(&at_i, &at_j)?)?;
             term = term
-                .mul(&Poly::new(vec![at(j).neg(), one()]))
-                .scale(&inverse);
+                .mul(&Poly::new(vec![meter.neg(&at_j)?, one()]), meter)?
+                .scale(&inverse, meter)?;
         }
-        total = total.add(&term);
+        total = total.add(&term, meter)?;
     }
-    total
+    Ok(total)
+}
+
+/// One row of a Sylvester matrix: column `c` holds the coefficient of the
+/// power `top - c` of `polynomial` moved up by `shift`.
+fn sylvester_row(
+    polynomial: &Poly,
+    size: usize,
+    top: usize,
+    shift: usize,
+    meter: &HybridCheck<'_>,
+) -> Result<Vec<Rational>> {
+    let mut row = Vec::with_capacity(size);
+    for column in 0..size {
+        let coefficient = (top - column)
+            .checked_sub(shift)
+            .and_then(|degree| polynomial.coefficients().get(degree));
+        row.push(match coefficient {
+            Some(value) => meter.copy(value)?,
+            None => zero(),
+        });
+    }
+    Ok(row)
 }
 
 /// The principal subresultant coefficient of order `order` of `a` and `b`
@@ -394,40 +445,28 @@ fn principal_subresultant(
     a: &Poly2,
     b: &Poly2,
     order: usize,
-    grow: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
-) -> Result<Poly, HybridReplayRefusal> {
+    meter: &HybridCheck<'_>,
+) -> Result<Poly> {
     let (Some(m), Some(n)) = (a.degree(), b.degree()) else {
         return Ok(Poly::zero());
     };
     let size = m + n - 2 * order;
     let bound = (n - order) * a.parameter_degree() + (m - order) * b.parameter_degree();
     let mut values: Vec<Rational> = Vec::with_capacity(bound + 1);
-    let bits = a.bits().max(b.bits());
     for point in 0..=bound {
-        grow(determinant_bits(size, bits))?;
-        let t = Rational::from_integer(point.into());
-        let (at_a, at_b) = (a.at_t(&t), b.at_t(&t));
+        meter.poll()?;
+        let t = meter.rational_usize(point)?;
+        let (at_a, at_b) = (a.at_t(&t, meter)?, b.at_t(&t, meter)?);
         let mut rows = Vec::with_capacity(size);
         for (shifts, polynomial) in [(n - order, &at_a), (m - order, &at_b)] {
             for shift in (0..shifts).rev() {
-                rows.push(
-                    (0..size)
-                        .map(|column| {
-                            // Column `c` is the power `m + n - order - 1 - c`.
-                            let power = m + n - order - 1 - column;
-                            power
-                                .checked_sub(shift)
-                                .and_then(|degree| polynomial.coefficients().get(degree))
-                                .cloned()
-                                .unwrap_or_else(zero)
-                        })
-                        .collect(),
-                );
+                // Column `c` is the power `m + n - order - 1 - c`.
+                rows.push(sylvester_row(polynomial, size, m + n - order - 1, shift, meter)?);
             }
         }
-        values.push(determinant(rows));
+        values.push(determinant(rows, meter)?);
     }
-    Ok(interpolate(&values))
+    interpolate(&values, meter)
 }
 
 /// The resultant in `t` of the polynomial `f` in `t` and `p`, as a
@@ -435,47 +474,31 @@ fn principal_subresultant(
 /// have a common root `t`, so its roots hold the roots in `x` of `p(u, .)`
 /// for every root `u` of `f`. The degree in `t` of `p` is taken formally,
 /// so the result may differ from the resultant by a nonzero constant.
-pub(crate) fn eliminate(
-    f: &Poly,
-    p: &Poly2,
-    grow: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
-) -> Result<Poly, HybridReplayRefusal> {
+pub(crate) fn eliminate(f: &Poly, p: &Poly2, meter: &HybridCheck<'_>) -> Result<Poly> {
     let (Some(n), Some(dx)) = (f.degree(), p.degree()) else {
         return Ok(Poly::zero());
     };
     let m = p.parameter_degree();
     if m == 0 {
-        return Ok(p.at_t(&zero()));
+        return p.at_t(&zero(), meter);
     }
     if n == 0 {
         return Ok(Poly::zero());
     }
     let size = m + n;
     let mut values: Vec<Rational> = Vec::with_capacity(n * dx + 1);
-    let bits = f.bits().max(p.bits());
     for point in 0..=n * dx {
-        grow(determinant_bits(size, bits))?;
-        let at = p.at_x(&Rational::from_integer(point.into()));
+        meter.poll()?;
+        let at = p.at_x(&meter.rational_usize(point)?, meter)?;
         let mut rows = Vec::with_capacity(size);
         for (shifts, polynomial) in [(m, f), (n, &at)] {
             for shift in (0..shifts).rev() {
-                rows.push(
-                    (0..size)
-                        .map(|column| {
-                            let power = size - 1 - column;
-                            power
-                                .checked_sub(shift)
-                                .and_then(|degree| polynomial.coefficients().get(degree))
-                                .cloned()
-                                .unwrap_or_else(zero)
-                        })
-                        .collect(),
-                );
+                rows.push(sylvester_row(polynomial, size, size - 1, shift, meter)?);
             }
         }
-        values.push(determinant(rows));
+        values.push(determinant(rows, meter)?);
     }
-    Ok(interpolate(&values))
+    interpolate(&values, meter)
 }
 
 /// The values of `t` at which a root curve of `p` has a horizontal tangent
@@ -483,18 +506,15 @@ pub(crate) fn eliminate(
 /// in `t` (zero when they share a factor). Between two of its roots every
 /// simple root of `p` is a monotone function of `t`. `p` is squarefree in
 /// `x` and free of vertical factors.
-pub(crate) fn stationary(
-    p: &Poly2,
-    grow: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
-) -> Result<Poly, HybridReplayRefusal> {
-    let along = p.derivative_t();
+pub(crate) fn stationary(p: &Poly2, meter: &HybridCheck<'_>) -> Result<Poly> {
+    let along = p.derivative_t(meter)?;
     match (p.degree(), along.degree()) {
-        (Some(m), Some(n)) if m > 0 && n > 0 => principal_subresultant(p, &along, 0, grow),
+        (Some(m), Some(n)) if m > 0 && n > 0 => principal_subresultant(p, &along, 0, meter),
         (Some(m), Some(0)) => {
-            let value = along.0[0].clone();
+            let value = &along.0[0];
             let mut power = Poly::constant(one());
             for _ in 0..m {
-                power = power.mul(&value);
+                power = power.mul(value, meter)?;
             }
             Ok(power)
         }
@@ -505,10 +525,7 @@ pub(crate) fn stationary(
 /// The nonconstant polynomials in `t` whose roots bound every cell over
 /// which the real roots in `x` of every polynomial of `set`, their number
 /// and their order, are constant.
-pub(crate) fn projection(
-    set: &[Poly2],
-    grow: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
-) -> Result<Vec<Poly>, HybridReplayRefusal> {
+pub(crate) fn projection(set: &[Poly2], meter: &HybridCheck<'_>) -> Result<Vec<Poly>> {
     let mut projected: Vec<Poly> = Vec::new();
     let mut keep = |poly: Poly| {
         if poly.degree().unwrap_or(0) > 0 && !projected.contains(&poly) {
@@ -517,12 +534,12 @@ pub(crate) fn projection(
     };
     for f in set {
         for coefficient in f.coefficients() {
-            keep(coefficient.clone());
+            keep(coefficient.copy(meter)?);
         }
-        let derivative = f.derivative();
+        let derivative = f.derivative(meter)?;
         if let (Some(m), Some(_)) = (f.degree(), derivative.degree()) {
             for order in 0..m.saturating_sub(1) {
-                keep(principal_subresultant(f, &derivative, order, grow)?);
+                keep(principal_subresultant(f, &derivative, order, meter)?);
             }
         }
     }
@@ -530,7 +547,7 @@ pub(crate) fn projection(
         for g in &set[i + 1..] {
             if let (Some(m), Some(n)) = (f.degree(), g.degree()) {
                 for order in 0..m.min(n) {
-                    keep(principal_subresultant(f, g, order, grow)?);
+                    keep(principal_subresultant(f, g, order, meter)?);
                 }
             }
         }

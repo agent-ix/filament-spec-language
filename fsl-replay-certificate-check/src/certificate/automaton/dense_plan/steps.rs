@@ -128,9 +128,11 @@ impl IdleNegation for Program {
                         left,
                         right,
                     } => {
-                        let held = left.is_none_or(|i| branch.values[i]);
-                        let witness = branch.values[*right];
-                        past(owner, branch, id, layout, origin, held, witness, &mut next)?;
+                        let operands = Operands {
+                            held: left.is_none_or(|i| branch.values[i]),
+                            witness: branch.values[*right],
+                        };
+                        past(owner, branch, id, layout, origin, operands, &mut next)?;
                     }
                     _ => {
                         branch.values[id] = match *expression {
@@ -384,16 +386,24 @@ fn retire(branch: &mut Branch, id: Occurrence, slot: usize) {
     branch.control.live[id].retain(|index| *index != slot);
 }
 
+/// The truth of a past operator's operands at the current position: whether
+/// its left operand still holds and whether its right operand witnesses.
+#[derive(Clone, Copy)]
+struct Operands {
+    held: bool,
+    witness: bool,
+}
+
 fn past(
     owner: &mut PlanZones<'_, '_, '_>,
     mut branch: Branch,
     id: Occurrence,
     layout: &TimedWindow,
     origin: bool,
-    held: bool,
-    witness: bool,
+    operands: Operands,
     output: &mut Vec<Branch>,
 ) -> Result<(), Stop> {
+    let Operands { held, witness } = operands;
     if layout.origin_only && !origin {
         return append(owner, output, branch);
     }
@@ -431,7 +441,7 @@ fn past(
                 }
                 append(owner, output, branch)?;
             }
-            Some(bounds) if bounds.from_zero() => {
+            Some(bounds) if bounds.starts_at_zero() => {
                 branch.values[id] = true;
                 branch.control.live[id].clear();
                 let _ = open(owner, &mut branch, id, layout)?;

@@ -7,8 +7,7 @@ use super::*;
 use filament_eval::{
     ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
-use filament_exact::{Cancel, CancelCause};
-use fsl_foundation::exec::Exec;
+use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     execute, CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection,
@@ -73,6 +72,10 @@ fn compiled() -> ComposedUnit {
     .expect("the ConfigVersion unit compiles")
 }
 
+fn accounting() -> ScalarLimits {
+    default_accounting(1_000_000)
+}
+
 fn limits() -> ExecuteLimits {
     ExecuteLimits {
         prepare: PrepareLimits::default(),
@@ -97,11 +100,10 @@ fn reference(
     clause: &str,
     input: &AdmittedObservations,
 ) -> Result<filament_eval::Evaluation, CallFailure> {
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let mut meter = Meter::new(accounting());
     compiled
         .package
-        .evaluate_clause(&name(clause), input, &exec)
+        .evaluate_clause(&name(clause), input, &mut meter)
         .map(|clause| clause.evaluation)
 }
 
@@ -115,8 +117,6 @@ fn reference(
 #[test]
 fn execute_a_clause_returns_what_evaluate_clause_returns() {
     let cancel = Cancel::new();
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let compiled = compiled();
     for (root, healthy) in [(1, true), (3, false)] {
         let input = admitted(&compiled, "ParentOrder", root, 2);
@@ -125,7 +125,7 @@ fn execute_a_clause_returns_what_evaluate_clause_returns() {
             &clause_request("ParentOrder", input.clone()),
             &SuppliedBackends::default(),
             &limits(),
-            &exec,
+            &mut filament_exact::Meter::new(accounting()),
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("existing supplied limits initialize"),
             &cancel,
@@ -164,17 +164,15 @@ fn the_interpreter_evaluates_a_prepared_clause() {
     assert!(prepared.unsupported().is_empty());
     for root in [1, 3] {
         let input = admitted(&compiled, "ParentOrder", root, 2);
-        let bounds = fsl_replay_spine::route::test_bounds();
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
-        let evaluated = prepared.evaluate(&name("ParentOrder"), &input, &exec, &Cancel::new());
+        let mut meter = Meter::new(accounting());
+        let evaluated = prepared.evaluate(&name("ParentOrder"), &input, &mut meter, &Cancel::new());
         let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{evaluated:?}"), format!("{expected:?}"));
     }
     let other = admitted(&compiled, "NoCycle", 1, 2);
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let mut meter = Meter::new(accounting());
     let mismatch = prepared
-        .evaluate(&name("ParentOrder"), &other, &exec, &Cancel::new())
+        .evaluate(&name("ParentOrder"), &other, &mut meter, &Cancel::new())
         .expect_err("observations admitted for another clause");
     assert!(
         matches!(
@@ -210,11 +208,10 @@ fn a_cancelled_handle_stops_evaluate() {
         .expect("prepares");
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let mut meter = Meter::new(accounting());
     assert_eq!(
         prepared
-            .evaluate(&name("ParentOrder"), &input, &exec, &cancel)
+            .evaluate(&name("ParentOrder"), &input, &mut meter, &cancel)
             .expect_err("cancelled"),
         CallFailure::Cancelled(CancelCause::Requested)
     );
@@ -288,7 +285,7 @@ impl PreparedEntries for RefusesPrepared {
         &self,
         clause: &QualifiedName,
         _input: &AdmittedObservations,
-        _exec: &Exec<'_>,
+        _meter: &mut Meter,
         _cancel: &Cancel,
     ) -> Result<filament_eval::Evaluation, CallFailure> {
         let entry = self
@@ -305,7 +302,7 @@ impl PreparedEntries for RefusesPrepared {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
-        _exec: &Exec<'_>,
+        _meter: &mut Meter,
         _cancel: &Cancel,
     ) -> Result<filament_eval::Evaluation, CallFailure> {
         unreachable!("only clauses are selected")
@@ -318,8 +315,6 @@ impl PreparedEntries for RefusesPrepared {
 #[test]
 fn a_clause_the_backend_lists_unsupported_is_returned() {
     let cancel = Cancel::new();
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let compiled = compiled();
     let input = admitted(&compiled, "ParentOrder", 1, 2);
     let jit = Refuses;
@@ -333,7 +328,7 @@ fn a_clause_the_backend_lists_unsupported_is_returned() {
             jit: Some(&jit),
         },
         &limits(),
-        &exec,
+        &mut filament_exact::Meter::new(accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("existing supplied limits initialize"),
         &cancel,

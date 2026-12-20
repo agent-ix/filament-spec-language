@@ -21,7 +21,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{EffectiveId, IllTypedCause, ValueType};
+use filament_exact::{EffectiveId, IllTypedCause, Stop, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -34,8 +34,8 @@ use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use super::checked_dispatch::{
-    body_clause, body_function, checked_dispatch_core, rename_names, DispatchBridgeRefusal,
-    DispatchRoot, OperationClauses,
+    body_clause, body_function, checked_dispatch_core, copy_parameters, rename_names,
+    DispatchBridgeRefusal, DispatchRoot, OperationClauses,
 };
 use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
@@ -156,10 +156,21 @@ impl PackageDeclarations {
     /// differs from its operation's refuses `ill_typed`/`type-mismatch`
     /// located at the body, when linking first reads it, and a failure to
     /// build or merge what the bridge needs refuses as a broken invariant.
+    /// A kernel stop under `bounds` and `storage` refuses at once as the stop
+    /// it is.
     pub fn link_dispatch(
         &mut self,
         limits: ModelNormalizationLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PendingLinks, Vec<SemanticCheckRefusal>> {
+        let exact = super::exact_ops::Exact::new(bounds, storage);
+        let stopped = |stop: Stop| {
+            vec![super::stage_exec::stop_refusal(
+                &Location::root(Origin::Expression),
+                &stop,
+            )]
+        };
         let called = self.called_members();
         let mut meter = NormalizationMeter::new(limits);
         let mut pending = PendingLinks::default();
@@ -169,9 +180,12 @@ impl PackageDeclarations {
             let Some(view) = self.selected_views.get(&family.alias) else {
                 continue;
             };
-            let clauses = clauses
-                .entry(family.alias.clone())
-                .or_insert_with(|| self.view_clauses(view));
+            let clauses = match clauses.entry(family.alias.clone()) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(self.view_clauses(view, exact).map_err(stopped)?)
+                }
+            };
             let cause = match clauses {
                 None => Err(vec![invariant(family.root.clone())]),
                 Some(clauses) => {
@@ -179,7 +193,7 @@ impl PackageDeclarations {
                         key: family.root.clone(),
                         closure: GeneralizationClosure::Closed,
                     };
-                    checked_dispatch_core(
+                    match checked_dispatch_core(
                         view,
                         &root,
                         clauses,
@@ -187,9 +201,17 @@ impl PackageDeclarations {
                         self.package_name.clone(),
                         &mut meter,
                         self.identity,
-                    )
-                    .map(|declarations| (declarations, CallSite::of(&family.root, clauses)))
-                    .map_err(|refusal| link_causes(family.root.clone(), &refusal))
+                        exact,
+                    ) {
+                        Ok(declarations) => Ok((
+                            declarations,
+                            CallSite::of(&family.root, clauses, exact).map_err(stopped)?,
+                        )),
+                        // A stop ends the link at once: it is no family's
+                        // finding to defer until a call needs the family.
+                        Err(DispatchBridgeRefusal::Stopped(stop)) => return Err(stopped(stop)),
+                        Err(refusal) => Err(link_causes(family.root.clone(), &refusal)),
+                    }
                 }
             };
             match cause {
@@ -197,11 +219,13 @@ impl PackageDeclarations {
                     linked.push((family.alias, family.root, declarations, call))
                 }
                 Err(cause) => {
-                    let receivers = clauses
+                    let receivers = match clauses
                         .as_ref()
-                        .and_then(|clauses| CallSite::of(&family.root, clauses))
-                        .map(|call| self.receiver_types(view, call.owner))
-                        .unwrap_or_default();
+                        .and_then(|clauses| CallSite::owner_of(&family.root, clauses))
+                    {
+                        Some(owner) => self.receiver_types(view, owner, exact).map_err(stopped)?,
+                        None => Vec::new(),
+                    };
                     pending.0.push(PendingFamily {
                         member: family.member,
                         receivers: receivers.into_iter().collect(),
@@ -214,11 +238,13 @@ impl PackageDeclarations {
         let first_new = self.functions.len();
         let mut refusals = Vec::new();
         for (alias, root, declarations, call) in linked {
-            if let Err(cause) = self.merge_linked(&alias, &root, declarations, call) {
-                refusals.push(dispatch_link(*cause));
+            match self.merge_linked(&alias, &root, declarations, call, exact) {
+                Ok(()) => {}
+                Err(MergeFault::Cause(cause)) => refusals.push(dispatch_link(*cause)),
+                Err(MergeFault::Stopped(stop)) => return Err(stopped(stop)),
             }
         }
-        refusals.extend(self.build_uncalled_bodies());
+        refusals.extend(self.build_uncalled_bodies(exact).map_err(stopped)?);
         refusals.extend(self.body_arity_refusals(first_new));
         if refusals.is_empty() {
             Ok(pending)
@@ -271,7 +297,12 @@ impl PackageDeclarations {
                     if !self.admit_dispatch_scratch(view, state) {
                         return;
                     }
-                    clauses.insert(alias.clone(), self.view_clauses(view));
+                    let built = state.observe_native(|_, exact| self.view_clauses(view, exact));
+                    // The query stops observing; its own cancellation or limit reports.
+                    let Ok(built) = built else {
+                        return;
+                    };
+                    clauses.insert(alias.clone(), built);
                 }
                 let Some(Some(clauses)) = clauses.get(alias) else {
                     state.incomplete_dispatch = true;
@@ -333,7 +364,7 @@ impl PackageDeclarations {
             key: key.clone(),
             closure: GeneralizationClosure::Closed,
         };
-        let (linked, model_work) = state.observe_native(|cancel| {
+        let (linked, model_work) = state.observe_native(|cancel, exact| {
             let mut meter =
                 NormalizationMeter::new(limits.with_work_units(remaining.min(limits.work_units)))
                     .with_cancel(cancel.clone());
@@ -345,6 +376,7 @@ impl PackageDeclarations {
                 self.package_name.clone(),
                 &mut meter,
                 self.identity,
+                exact,
             );
             (linked, meter.consumed(NormalizationLimitKind::WorkUnits))
         });
@@ -366,17 +398,23 @@ impl PackageDeclarations {
                 }
                 return true;
             }
+            // The query stops observing; its own cancellation or limit reports.
+            Err(DispatchBridgeRefusal::Stopped(_)) => return false,
             Err(_) => return true,
         };
-        let Some(call) = CallSite::of(key, clauses) else {
+        let Some(owner) = CallSite::owner_of(key, clauses) else {
             return true;
         };
         let mut rows = linked.dispatch_operations;
-        let Some(original) = rows.first().cloned() else {
+        if rows.is_empty() {
             return true;
-        };
+        }
         let originals = rows.len();
-        for receiver_type in self.receiver_types(view, call.owner) {
+        let receivers = state.observe_native(|_, exact| self.receiver_types(view, owner, exact));
+        let Ok(receivers) = receivers else {
+            return false;
+        };
+        for receiver_type in receivers {
             if !state.charge(1, std::mem::size_of::<DispatchOperation>()) {
                 return false;
             }
@@ -389,10 +427,14 @@ impl PackageDeclarations {
             {
                 continue;
             }
-            rows.push(DispatchOperation {
-                receiver_type,
-                ..original.clone()
+            let copied = state.observe_native(|_, exact| {
+                rows[0].checked_copy(exact.bounds(), exact.storage())
             });
+            let Ok(mut row) = copied else {
+                return false;
+            };
+            row.receiver_type = receiver_type;
+            rows.push(row);
         }
         state.supplemental_dispatch.extend(rows);
         true
@@ -410,7 +452,10 @@ impl PackageDeclarations {
     /// select its document. A body that cannot be built refuses as a broken
     /// invariant (FR-302), never silently.
     #[implements("FR-096-AC-1", "FR-569-AC-6", "FR-302-AC-8")]
-    fn build_uncalled_bodies(&mut self) -> Vec<SemanticCheckRefusal> {
+    fn build_uncalled_bodies(
+        &mut self,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Vec<SemanticCheckRefusal>, Stop> {
         let mut built: BTreeSet<DeclarationKey> = self
             .model_clauses
             .values()
@@ -436,7 +481,7 @@ impl PackageDeclarations {
             if keys.is_empty() {
                 continue;
             }
-            let Some(clauses) = self.view_clauses(view) else {
+            let Some(clauses) = self.view_clauses(view, exact)? else {
                 refusals.extend(
                     keys.into_iter()
                         .map(|(key, _)| dispatch_link(invariant(key))),
@@ -464,11 +509,14 @@ impl PackageDeclarations {
                     }
                     continue;
                 }
-                match body_function(&key, &clauses)
-                    .ok()
-                    .and_then(|(function, signature)| {
-                        Some((function.with_spans(spans).ok()?, signature))
-                    }) {
+                let built = match body_function(&key, &clauses, exact) {
+                    Ok(built) => Some(built),
+                    Err(DispatchBridgeRefusal::Stopped(stop)) => return Err(stop),
+                    Err(_) => None,
+                };
+                match built.and_then(|(function, signature)| {
+                    Some((function.with_spans(spans).ok()?, signature))
+                }) {
                     Some((function, signature)) => {
                         functions.push((key, function, Some(signature)));
                     }
@@ -517,7 +565,7 @@ impl PackageDeclarations {
             self.function_sources.insert(index, source);
             self.functions.push(function);
         }
-        refusals
+        Ok(refusals)
     }
 
     /// The member names of the dispatched calls in the unit's state clauses
@@ -570,7 +618,11 @@ impl PackageDeclarations {
     /// `DeclarationKey`. The bridge reads only the entries of the family it
     /// walks, under `family_steps`. `None` when a retained expression cannot
     /// be rewritten.
-    fn view_clauses(&self, view: &EffectiveView) -> Option<OperationClauses> {
+    fn view_clauses(
+        &self,
+        view: &EffectiveView,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Option<OperationClauses>, Stop> {
         let mut clauses = OperationClauses::default();
         let source_model = self.models.iter().any(|model| {
             model.alias() == Some("")
@@ -610,15 +662,19 @@ impl PackageDeclarations {
                 continue;
             };
             clauses.member.insert(key.clone(), name.to_owned());
-            let signature: Vec<(String, ValueType)> =
-                std::iter::once(("self".to_owned(), ValueType::Reference(owner)))
-                    .chain(declaration.parameters().iter().cloned())
-                    .collect();
+            let mut signature: Vec<(String, ValueType)> =
+                vec![("self".to_owned(), ValueType::Reference(owner))];
+            signature.extend(
+                copy_parameters(declaration.parameters(), exact)?,
+            );
             clauses
                 .required_arity
                 .insert(key.clone(), declaration.required_arity());
             if let Some(result) = declaration.result() {
-                clauses.result.insert(key.clone(), result.clone());
+                clauses.result.insert(
+                    key.clone(),
+                    result.checked_copy(exact.bounds(), exact.storage())?,
+                );
             }
             if let Some(body) = self.operation_body(key) {
                 // The body names its parameters as it wrote them, in the
@@ -631,10 +687,12 @@ impl PackageDeclarations {
                     .filter(|(written, (declared, _))| &written.name != declared)
                     .map(|(written, (declared, _))| (written.name.clone(), declared.clone()))
                     .collect();
-                clauses.own_body.insert(
-                    key.clone(),
-                    rename_names(&receiver_as_parameter(&body.body)?, &rename),
-                );
+                let Some(body) = receiver_as_parameter(&body.body) else {
+                    return Ok(None);
+                };
+                clauses
+                    .own_body
+                    .insert(key.clone(), rename_names(&body, &rename));
                 if let Some((type_name, operation_name)) = &source_path {
                     clauses.source_body_declarations.insert(
                         key.clone(),
@@ -674,7 +732,9 @@ impl PackageDeclarations {
             }
             let mut precondition: Option<Expression> = None;
             for clause in own {
-                let term = receiver_as_parameter(&clause.body)?;
+                let Some(term) = receiver_as_parameter(&clause.body) else {
+                    return Ok(None);
+                };
                 precondition = Some(match precondition {
                     None => term,
                     Some(before) => Expression::binary(BinaryOperator::And, before, term),
@@ -685,7 +745,7 @@ impl PackageDeclarations {
             }
             clauses.parameters.insert(key.clone(), signature);
         }
-        Some(clauses)
+        Ok(Some(clauses))
     }
 
     /// Appends what the bridge built for one family of the model `alias`: its
@@ -704,21 +764,22 @@ impl PackageDeclarations {
         root: &DeclarationKey,
         linked: PackageDeclarations,
         call: Option<CallSite>,
-    ) -> Result<(), Box<DispatchLinkCause>> {
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<(), MergeFault> {
         let function_base = self.functions.len();
         let table_base = self.dispatch_tables.len();
         let PackageDeclarations {
             functions,
             dispatch_operations,
             dispatch_tables,
-            resolved_signatures,
+            mut resolved_signatures,
             model_clauses,
             ..
         } = linked;
         for (offset, function) in functions.into_iter().enumerate() {
             let index = function_base + offset;
-            if let Some(signature) = resolved_signatures.get(offset) {
-                self.resolved_signatures.insert(index, signature.clone());
+            if let Some(signature) = resolved_signatures.remove(offset) {
+                self.resolved_signatures.insert(index, signature);
             }
             let clause = model_clauses.get(&offset);
             let body = clause
@@ -791,18 +852,29 @@ impl PackageDeclarations {
                 )
             })
         else {
-            return Err(Box::new(invariant(root.clone())));
+            return Err(Box::new(invariant(root.clone())).into());
         };
         if let (Some(call), Some(view)) = (&call, self.selected_views.get(alias)) {
-            let receivers = self.receiver_types(view, call.owner.clone());
+            let copy = |value_type: &ValueType| {
+                value_type
+                    .checked_copy(exact.bounds(), exact.storage())
+                    .map_err(MergeFault::Stopped)
+            };
+            let receivers = self
+                .receiver_types(view, &call.owner, exact)
+                .map_err(MergeFault::Stopped)?;
             for receiver_type in receivers {
                 if exposed.insert(receiver_type.clone()) {
                     self.dispatch_operations.push(DispatchOperation {
                         receiver_type,
                         member: call.member.clone(),
-                        parameters: call.parameters.clone(),
+                        parameters: call
+                            .parameters
+                            .iter()
+                            .map(copy)
+                            .collect::<Result<_, _>>()?,
                         required_arity: call.required_arity,
-                        result: call.result.clone(),
+                        result: copy(&call.result)?,
                         selected_operation_owner: selected_operation_owner.clone(),
                         selected_operation: selected_operation.clone(),
                         table: table_base,
@@ -841,15 +913,23 @@ impl PackageDeclarations {
     /// Every object type of `view` that conforms to `owner`, the declaring
     /// type of a family's root, abstract or not: the static types of the
     /// receivers whose calls name the family.
-    fn receiver_types(&self, view: &EffectiveView, owner: EffectiveId) -> Vec<EffectiveId> {
-        view.type_identities()
-            .values()
-            .filter(|&candidate| {
-                self.types.object_type(candidate.clone()).is_some()
-                    && self.types.conforms(candidate.clone(), owner.clone())
-            })
-            .cloned()
-            .collect()
+    fn receiver_types(
+        &self,
+        view: &EffectiveView,
+        owner: &EffectiveId,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Vec<EffectiveId>, Stop> {
+        let mut receivers = Vec::new();
+        for candidate in view.type_identities().values() {
+            if self.types.object_type_ref(candidate).is_some()
+                && self
+                    .types
+                    .conforms(candidate, owner, exact.bounds(), exact.storage())?
+            {
+                receivers.push(candidate.clone());
+            }
+        }
+        Ok(receivers)
     }
 
     /// Original authoring source of this exact resolved body, independent
@@ -980,6 +1060,20 @@ fn family_root(record: &DomainPackageRecord) -> Option<(&DeclarationKey, &str)> 
     Some((&operation.key, name))
 }
 
+/// Why merging one linked family stopped short.
+enum MergeFault {
+    /// A broken invariant of the family, refused as its finding.
+    Cause(Box<DispatchLinkCause>),
+    /// The stage bounds stopped the merge.
+    Stopped(Stop),
+}
+
+impl From<Box<DispatchLinkCause>> for MergeFault {
+    fn from(cause: Box<DispatchLinkCause>) -> Self {
+        Self::Cause(cause)
+    }
+}
+
 /// The signature a call to a family's root names: what every call site
 /// through the family's table is checked against.
 struct CallSite {
@@ -996,26 +1090,43 @@ struct CallSite {
 impl CallSite {
     /// The call site of `root` from the data the bridge was given, or `None`
     /// when the bridge would have refused for lack of it.
-    fn of(root: &DeclarationKey, clauses: &OperationClauses) -> Option<Self> {
-        let signature = clauses.parameters.get(root)?;
-        let (_, ValueType::Reference(owner)) = signature.first()? else {
-            return None;
+    fn of(
+        root: &DeclarationKey,
+        clauses: &OperationClauses,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<Option<Self>, Stop> {
+        let (Some(owner), Some(signature), Some(member), Some(result)) = (
+            Self::owner_of(root, clauses),
+            clauses.parameters.get(root),
+            clauses.member.get(root),
+            clauses.result.get(root),
+        ) else {
+            return Ok(None);
         };
-        Some(Self {
+        let copy = |value_type: &ValueType| value_type.checked_copy(exact.bounds(), exact.storage());
+        Ok(Some(Self {
             owner: owner.clone(),
-            member: clauses.member.get(root)?.clone(),
+            member: member.clone(),
             parameters: signature
                 .iter()
                 .skip(1)
-                .map(|(_, value_type)| value_type.clone())
-                .collect(),
+                .map(|(_, value_type)| copy(value_type))
+                .collect::<Result<_, _>>()?,
             required_arity: clauses
                 .required_arity
                 .get(root)
                 .copied()
                 .unwrap_or_else(|| signature.len().saturating_sub(1)),
-            result: clauses.result.get(root)?.clone(),
-        })
+            result: copy(result)?,
+        }))
+    }
+
+    /// The declaring type of `root`, the receiver its signature names first.
+    fn owner_of<'c>(root: &DeclarationKey, clauses: &'c OperationClauses) -> Option<&'c EffectiveId> {
+        let (_, ValueType::Reference(owner)) = clauses.parameters.get(root)?.first()? else {
+            return None;
+        };
+        Some(owner)
     }
 }
 
@@ -1094,6 +1205,9 @@ fn link_causes(
         DispatchBridgeRefusal::MissingClauseData { .. }
         | DispatchBridgeRefusal::MissingObjectKey { .. }
         | DispatchBridgeRefusal::DuplicateObjectKey { .. } => vec![invariant(operation)],
+        // Every caller propagates a stop itself before it asks for the
+        // family's link causes.
+        DispatchBridgeRefusal::Stopped(_) => vec![invariant(operation)],
     }
 }
 
@@ -1164,10 +1278,14 @@ mod tests {
             crate::model::intake::SelectedModels::default(),
             Vec::new(),
             super::super::AssemblyLimits::default(),
-            &crate::check::TestRoute::new().exec(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .unwrap();
-        declarations.link_dispatch(Default::default()).unwrap();
+        let exec = crate::check::stage_exec::StageExec::roomy();
+        declarations
+            .link_dispatch(Default::default(), exec.bounds(), exec.storage())
+            .unwrap();
         let clause = declarations
             .model_clauses
             .values()

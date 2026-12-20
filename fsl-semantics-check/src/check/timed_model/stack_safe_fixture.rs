@@ -20,6 +20,7 @@ use super::super::lowering::AdmittedModel;
 use super::super::model_spelling::ModelSpellings;
 use super::super::time_units::TimeUnits;
 use super::reading::Declarations;
+use crate::check::test_exact::{bounds, exact, storage};
 use super::{ClockFieldDraft, Clocks, Located};
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
@@ -54,11 +55,17 @@ impl Fixture {
             })],
         );
         let NormalizeOutcome::Completed(view) =
-            normalize(&package, ModelNormalizationLimits::UNLIMITED)
+            normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            bounds(),
+            storage(),
+        )
         else {
             panic!("the package normalizes");
         };
-        let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+        let model = AdmittedModel::new(&package, &view, bounds(), storage())
+            .expect("the view is the package's own");
         let context = view.type_identities()[&key("Call")].clone();
         Self { model, context }
     }
@@ -111,6 +118,7 @@ impl Fixture {
             target: None,
             rational_bits: 64,
             declarations: &declarations,
+            exact: exact(),
         };
         body(&clocks)
     }
@@ -224,12 +232,10 @@ pub(super) fn with_checking<R>(
     use fsl_forms::DeclarationSpans;
     use fsl_foundation::selection::AuthoredProfileSelection;
 
-    use super::super::family::fixtures::{empty_scope, root_location, TestRoute};
+    use super::super::family::fixtures::{empty_scope, root_location};
     use super::{Checking, ClauseDeclarations, StateClauseDeclaration};
-    use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
+    use crate::family::{CheckContext, DiagnosticSink, FamilyContractStageLimits, ScopeStack};
 
-    let route = TestRoute::new();
-    let exec = route.exec();
     let scope = empty_scope();
     let signatures = Default::default();
     let location = root_location();
@@ -242,7 +248,7 @@ pub(super) fn with_checking<R>(
         checking_limits: Default::default(),
         location: &location,
         nodes_used: 0,
-        exec: &exec,
+        cancel: None,
         staged: None,
         unit: None,
         preconditions: &[],
@@ -295,6 +301,7 @@ pub(super) fn with_checking<R>(
             filament_checked::model::domain_package::OperationEffect::default(),
         ),
     );
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut cx = CheckContext::new(
@@ -303,7 +310,7 @@ pub(super) fn with_checking<R>(
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         },
-        &exec,
+        &mut exec,
         &mut diagnostics,
         &mut scopes,
     );

@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{admit_text, TextPayload, TextProfile, TextType};
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, EffectiveId, FieldValue, Integer, Meter,
-    ObjectId, ObjectReference, OptionValue, Outcome, Presence, ScalarLimits, Value, ValueType,
+    CardinalityBound, CollectionKind, CollectionType, EffectiveId, FieldValue, Integer,
+    ObjectReference, OptionValue, Outcome, Presence, Value, ValueType,
 };
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::checking::CheckingLimits;
@@ -27,9 +27,7 @@ use filament_semantic_value::value_path::{
 use fsl_eval::value::{CheckedPackageEvaluation, ClauseSetOutcome};
 use fsl_forms::{BinaryOperator, ClauseKind, Expression, FunctionDeclaration, TypeForm};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_foundation::runtime_value_path::{
-    runtime_value_path_cmp_with_funding, runtime_value_path_equal_with_funding,
-};
+use fsl_foundation::runtime_value_path::{runtime_value_path_cmp, runtime_value_path_equal};
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::IntakeLimits;
 use fsl_foundation::QualifiedName;
@@ -37,8 +35,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationChargePoint};
 use fsl_semantics::model::domain_package::DomainPackage;
-use fsl_semantics::model::intake::{admit_unit, read_domain_package};
-use fsl_semantics::model::normalize::{normalize_with_meter, EffectiveView, NormalizeOutcome};
+use fsl_semantics::model::normalize::{EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_observations, AdmissionFailure, AdmittedObservations, ClauseFacts, ClauseSelection,
@@ -48,19 +45,7 @@ use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
 use fsl_semantics::value::DefinitionRole;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::{kernel, route};
 
 fn key(label: &str) -> filament_exact::NodeKey {
     crate::support::ids::node_key(label.as_bytes())
@@ -153,7 +138,9 @@ pub(crate) fn read_k2(
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
     let bytes = serde_json::to_vec(document).expect("lifecycle fixture serializes");
-    let offered = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let offered =
+        fsl_model_intake::package_input([bytes.as_slice()], &kernel::bounds(), &kernel::storage())
+            .unwrap();
     let selection = DomainPackageRef {
         identity: crate::tc235_k2::PACKAGE.to_owned(),
     };
@@ -164,7 +151,7 @@ pub(crate) fn read_k2(
     )
     .expect("S1 admits lifecycle fixture");
     (
-        read_domain_package(selection, &admitted).expect("lifecycle fixture reads"),
+        kernel::read_domain_package(selection, &admitted).expect("lifecycle fixture reads"),
         offered,
     )
 }
@@ -208,7 +195,8 @@ fn model_package_with(
     charges: Option<usize>,
 ) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let (domain, packages) = read_k2(document);
-    let (outcome, meter) = normalize_with_meter(&domain, ModelNormalizationLimits::default());
+    let (outcome, meter) =
+        kernel::normalize_with_meter(&domain, ModelNormalizationLimits::default());
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("M15 K2 normalization must admit: {outcome:?}");
     };
@@ -241,7 +229,7 @@ fn model_package_with(
         parsed.diagnostics()
     );
     let built = fsl_forms::build_unit(&parsed).expect("M15 source builds");
-    let models = admit_unit(
+    let models = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -256,7 +244,7 @@ fn model_package_with(
         )
     })
     .expect("M15 kept operation clauses parse");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         built,
@@ -415,9 +403,19 @@ pub(crate) fn lifecycle_selection_with(
         context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: kernel::built(
+                operation
+                    .declaration()
+                    .checked_copy(&kernel::bounds(), &kernel::storage()),
+            ),
         }),
-        operations: package.checked().scope().operations().clone(),
+        operations: kernel::built(
+            package
+                .checked()
+                .scope()
+                .operations()
+                .checked_copy(&kernel::bounds(), &kernel::storage()),
+        ),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
@@ -435,6 +433,8 @@ pub(crate) fn lifecycle_selection_with(
             input,
         },
         limits,
+        &kernel::bounds(),
+        &kernel::storage(),
     )
 }
 
@@ -481,7 +481,13 @@ fn money_type() -> CompositeDeclaration {
 }
 
 fn money(amount: i64, currency: &str) -> Value {
-    TypeEnvironment::new([money_type()], [])
+    let payload = kernel::built(TextPayload::construct(
+        currency,
+        None,
+        &kernel::bounds(),
+        &kernel::storage(),
+    ));
+    kernel::type_environment([money_type()], [])
         .unwrap()
         .record(
             key("Money"),
@@ -494,15 +500,18 @@ fn money(amount: i64, currency: &str) -> Value {
                     "currency",
                     FieldValue::Present(Value::Text(
                         admit_text(
-                            &TextPayload::from_utf8(currency.as_bytes()).unwrap(),
+                            &payload,
                             &TextType::new(0, 16, TextProfile::BinaryUtf8).unwrap(),
-                            &mut Meter::new(UNLIMITED),
+                            &kernel::bounds(),
+                            &kernel::storage(),
                         )
                         .completed()
                         .unwrap(),
                     )),
                 ),
             ],
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .unwrap()
 }
@@ -520,17 +529,22 @@ fn record_value(
     fields: Vec<(&str, FieldValue)>,
     types: &[CompositeDeclaration],
 ) -> Value {
-    TypeEnvironment::new(types.iter().cloned(), [])
+    let copies: Vec<_> = types
+        .iter()
+        .map(|declaration| {
+            kernel::built(declaration.checked_copy(&kernel::bounds(), &kernel::storage()))
+        })
+        .collect();
+    kernel::type_environment(copies, [])
         .unwrap()
-        .record(record_key, fields)
+        .record(record_key, fields, &kernel::bounds(), &kernel::storage())
         .unwrap()
 }
 
 fn sequence(element_type: &CollectionType, values: Vec<Value>) -> Value {
-    filament_exact::form_collection(element_type, values, &mut Meter::new(UNLIMITED))
-        .expect("reachable sequence values admit")
+    filament_exact::form_collection(element_type, values, &kernel::bounds(), &kernel::storage())
         .completed()
-        .unwrap()
+        .expect("reachable sequence values admit")
 }
 
 fn type_form(value_type: &ValueType, name: &str) -> TypeForm {
@@ -583,7 +597,10 @@ fn package_with_types(
 }
 
 fn value_package(functions: Vec<FunctionDeclaration>) -> CheckedPackage {
-    package_with_types(TypeEnvironment::new([money_type()], []).unwrap(), functions)
+    package_with_types(
+        kernel::type_environment([money_type()], []).unwrap(),
+        functions,
+    )
 }
 
 fn name(value: &str) -> Expression {
@@ -591,7 +608,7 @@ fn name(value: &str) -> Expression {
 }
 
 fn integer(value: i64) -> Expression {
-    Expression::integer(Integer::from(value))
+    Expression::integer(value)
 }
 
 /// TC-235 M02: the K2 package with `Order` given `quoted` typed `Money` and the
@@ -642,23 +659,32 @@ fn tc235_m02_record_values_compare_every_field_at_runtime() {
             .map(|declared| {
                 let value = match declared.value_type() {
                     ValueType::Integer => Value::Integer(Integer::from(amount)),
-                    ValueType::String => Value::String(currency.to_owned()),
+                    ValueType::String => kernel::built(Value::string(
+                        currency,
+                        &kernel::bounds(),
+                        &kernel::storage(),
+                    )),
                     other => panic!("unexpected Money field type {other:?}"),
                 };
                 (declared.name(), FieldValue::Present(value))
             })
             .collect();
         types
-            .record(money_declaration.key(), fields)
+            .record(
+                money_declaration.key(),
+                fields,
+                &kernel::bounds(),
+                &kernel::storage(),
+            )
             .expect("Money value constructs")
     };
     let order_type = view.type_identities()[&declaration("Order")].clone();
     let universe = view
         .object_universe_of(&declaration("Order"))
         .expect("Order has an object universe")
-        .identity()
+        .identity(&kernel::bounds(), &kernel::storage())
         .expect("the universe has an identity");
-    let o1 = ObjectReference::new(universe, order_type, ObjectId::new("o1").unwrap());
+    let o1 = kernel::object_reference(universe, order_type, kernel::object_id("o1").unwrap());
 
     let truth_for = |quoted: Value| {
         let closure = ObjectClosure::new(
@@ -680,6 +706,8 @@ fn tc235_m02_record_values_compare_every_field_at_runtime() {
                 ],
             )],
             &[],
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .expect("the Order closes over its type");
         let s1 = fsl_semantics::model::observation::Observation {
@@ -746,11 +774,13 @@ fn money_non_negative_scalar_components() {
     assert_eq!(fixture["types"][0]["fields"][2]["multiplicity"]["upper"], 3);
     assert_eq!(fixture["types"][0]["fields"][3]["presence"], "optional");
     assert_eq!(fixture["types"][2]["clauses"][0]["clauseId"], "NonNegative");
-    let history_type = CollectionType::new(
-        CollectionKind::Sequence,
-        ValueType::Composite(key("Money")),
-        Some(CardinalityBound::new(0, 3).unwrap()),
-    );
+    let history_type = || {
+        CollectionType::new(
+            CollectionKind::Sequence,
+            ValueType::Composite(key("Money")),
+            Some(CardinalityBound::new(0, 3).unwrap()),
+        )
+    };
     let observed_order = order_value(
         vec![
             ("total", FieldValue::Present(money(5, "EUR"))),
@@ -758,15 +788,21 @@ fn money_non_negative_scalar_components() {
             (
                 "history",
                 FieldValue::Present(sequence(
-                    &history_type,
+                    &history_type(),
                     vec![money(1, "EUR"), money(-2, "EUR")],
                 )),
             ),
             (
                 "discount",
                 FieldValue::Present(
-                    OptionValue::present(ValueType::Composite(key("Money")), money(-1, "EUR"))
-                        .unwrap(),
+                    OptionValue::construct(
+                        ValueType::Composite(key("Money")),
+                        Some(money(-1, "EUR")),
+                        &kernel::bounds(),
+                        &kernel::storage(),
+                    )
+                    .completed()
+                    .unwrap(),
                 ),
             ),
         ],
@@ -775,10 +811,17 @@ fn money_non_negative_scalar_components() {
             order_type(vec![
                 field("total", ValueType::Composite(key("Money"))),
                 field("quoted", ValueType::Composite(key("Money"))),
-                field("history", ValueType::collection(history_type.clone())),
+                field(
+                    "history",
+                    kernel::built(ValueType::collection(
+                        history_type(),
+                        &kernel::bounds(),
+                        &kernel::storage(),
+                    )),
+                ),
                 field(
                     "discount",
-                    ValueType::option(ValueType::Composite(key("Money"))),
+                    kernel::option_type(ValueType::Composite(key("Money"))),
                 ),
             ]),
         ],
@@ -806,14 +849,19 @@ fn money_non_negative_scalar_components() {
         money(-7, "EUR"),
     ];
     let results: Vec<_> = values
-        .iter()
+        .into_iter()
         .map(|value| {
             package
                 .call(
-                    &QualifiedName::unqualified("non_negative").unwrap(),
-                    vec![value.clone()],
+                    &QualifiedName::unqualified(
+                        "non_negative",
+                        &kernel::bounds(),
+                        &kernel::storage(),
+                    )
+                    .unwrap(),
+                    vec![value],
                     &ObjectEnvironment::default(),
-                    &mut Meter::new(UNLIMITED),
+                    &mut route::root(&route::bounds()),
                 )
                 .unwrap()
                 .outcome
@@ -840,7 +888,7 @@ fn money_non_negative_scalar_components() {
 #[test]
 fn unresolved_object_reference_refuses_at_input_admission() {
     let event = object_type("OrderPlaced");
-    let types = TypeEnvironment::new(
+    let types = kernel::type_environment(
         [crate::support::ids::declared_type()],
         [ObjectTypeDeclaration::new(
             event.clone(),
@@ -866,10 +914,10 @@ fn unresolved_object_reference_refuses_at_input_admission() {
         )
         .unwrap(),
     );
-    let reference = ObjectReference::new(
+    let reference = kernel::object_reference(
         crate::support::ids::universe_id([4]),
         event.clone(),
-        ObjectId::new("event-absent").unwrap(),
+        kernel::object_id("event-absent").unwrap(),
     );
     let checked = package
         .checker_record()
@@ -891,7 +939,7 @@ fn unresolved_object_reference_refuses_at_input_admission() {
             &checked,
             vec![Value::Reference(reference)],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect_err("an unresolved object reference is refused at admission");
     assert!(matches!(evaluation, filament_eval::CallFailure::Input(_)));
@@ -912,9 +960,9 @@ fn tc235_m15_lifecycle_invariant_keeps_receiver_context() {
     let evaluate = |clause: &str, observations: &AdmittedObservations| {
         package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause).unwrap(),
+                &QualifiedName::unqualified(clause, &kernel::bounds(), &kernel::storage()).unwrap(),
                 observations,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("admitted lifecycle observations evaluate")
     };
@@ -972,9 +1020,10 @@ fn tc235_m15_lifecycle_invariant_keeps_receiver_context() {
     assert!(package.checked().state_clause("NotYetPlaced").is_none());
     let not_yet_placed = |observations: &AdmittedObservations| {
         package.evaluate_clause(
-            &QualifiedName::unqualified("NotYetPlaced").unwrap(),
+            &QualifiedName::unqualified("NotYetPlaced", &kernel::bounds(), &kernel::storage())
+                .unwrap(),
             observations,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
     };
     assert!(not_yet_placed(&pre_one).is_err());
@@ -1286,7 +1335,7 @@ fn lifecycle_receiver_and_parameter_boolean_components() {
         "Flags",
         CompositeShape::Record(vec![field("placed", ValueType::Boolean)]),
     );
-    let types = TypeEnvironment::new(
+    let types = kernel::type_environment(
         [flags],
         [ObjectTypeDeclaration::new(
             lifecycle.clone(),
@@ -1315,10 +1364,10 @@ fn lifecycle_receiver_and_parameter_boolean_components() {
         )
         .unwrap(),
     );
-    let receiver = ObjectReference::new(
+    let receiver = kernel::object_reference(
         crate::support::ids::universe_id([2]),
         lifecycle.clone(),
-        ObjectId::new("i1").unwrap(),
+        kernel::object_id("i1").unwrap(),
     );
     let objects = ObjectEnvironment::new(
         ObjectClosure::new(
@@ -1331,6 +1380,8 @@ fn lifecycle_receiver_and_parameter_boolean_components() {
                 ],
             )],
             &[],
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .unwrap(),
     );
@@ -1380,7 +1431,7 @@ fn lifecycle_receiver_and_parameter_boolean_components() {
                 &checked,
                 vec![Value::Reference(receiver.clone()), flags],
                 &objects,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .unwrap()
             .outcome
@@ -1454,15 +1505,15 @@ fn process_observation(
             node: crate::tc235_k2::id("Fulfilment"),
         })
         .expect("Fulfilment has an object universe")
-        .identity()
+        .identity(&kernel::bounds(), &kernel::storage())
         .expect("the universe has an identity");
     let references: Vec<_> = runs
         .iter()
         .map(|(object, _)| {
-            ObjectReference::new(
+            kernel::object_reference(
                 universe.clone(),
                 fulfilment.clone(),
-                ObjectId::new(*object).unwrap(),
+                kernel::object_id(*object).unwrap(),
             )
         })
         .collect();
@@ -1489,8 +1540,14 @@ fn process_observation(
                 ],
             )
         });
-    let closure = ObjectClosure::new(package.checked().scope().types(), objects, &[])
-        .expect("the runs close over the type");
+    let closure = ObjectClosure::new(
+        package.checked().scope().types(),
+        objects,
+        &[],
+        &kernel::bounds(),
+        &kernel::storage(),
+    )
+    .expect("the runs close over the type");
     (
         fsl_semantics::model::observation::Observation {
             identity: DocumentRef {
@@ -1549,9 +1606,9 @@ pub(crate) fn truth(
 ) -> bool {
     let evaluated = package
         .evaluate_clause(
-            &QualifiedName::unqualified(clause).unwrap(),
+            &QualifiedName::unqualified(clause, &kernel::bounds(), &kernel::storage()).unwrap(),
             observations,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("admitted observations evaluate");
     match evaluated.evaluation.outcome {
@@ -1616,7 +1673,12 @@ fn tc235_m16_process_invariant_and_operation_clauses_evaluate_per_run() {
     // does not use (FR-207-AC-8).
     let violation = package
         .evaluate_clause(
-            &QualifiedName::unqualified("NonNegativeAttempts").unwrap(),
+            &QualifiedName::unqualified(
+                "NonNegativeAttempts",
+                &kernel::bounds(),
+                &kernel::storage(),
+            )
+            .unwrap(),
             &process_observations(
                 &package,
                 "NonNegativeAttempts",
@@ -1625,7 +1687,7 @@ fn tc235_m16_process_invariant_and_operation_clauses_evaluate_per_run() {
                 None,
                 runs[1].clone(),
             ),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("admitted observations evaluate");
     let expected_receiver = RuntimeValuePath {
@@ -1713,16 +1775,22 @@ fn tc235_m16_run3_a_clause_set_reports_one_result_for_a_false_precondition() {
         // Listed postcondition first: the set orders its own entries.
         let clauses = [
             (
-                QualifiedName::unqualified("RestartEnsures").unwrap(),
+                QualifiedName::unqualified("RestartEnsures", &kernel::bounds(), &kernel::storage())
+                    .unwrap(),
                 &ensured,
             ),
             (
-                QualifiedName::unqualified("RestartRequires").unwrap(),
+                QualifiedName::unqualified(
+                    "RestartRequires",
+                    &kernel::bounds(),
+                    &kernel::storage(),
+                )
+                .unwrap(),
                 &required,
             ),
         ];
         let evaluation = package
-            .evaluate_clause_set(&clauses, UNLIMITED)
+            .evaluate_clause_set(&clauses, &mut route::root(&route::bounds()))
             .expect("admitted observations evaluate");
         let entries: Vec<_> = evaluation
             .results
@@ -1778,11 +1846,16 @@ fn ieee_negation_of_quiet_nan_completes_true_in_a_state_clause_set() {
         runs[0].clone(),
     );
     let clauses = [(
-        QualifiedName::unqualified("NegatedQuietNaNsDiffer").expect("clause name"),
+        QualifiedName::unqualified(
+            "NegatedQuietNaNsDiffer",
+            &kernel::bounds(),
+            &kernel::storage(),
+        )
+        .expect("clause name"),
         &admitted,
     )];
     let evaluation = package
-        .evaluate_clause_set(&clauses, UNLIMITED)
+        .evaluate_clause_set(&clauses, &mut route::root(&route::bounds()))
         .expect("admitted state-clause observations evaluate");
 
     assert_eq!(evaluation.outcome, ClauseSetOutcome::True);
@@ -1885,8 +1958,28 @@ fn reads_of(evaluation: &fsl_eval::value::ClauseEvaluation) -> Vec<Option<Runtim
     evaluation
         .reads()
         .iter()
-        .map(|read| read.path.clone())
+        .map(|read| read.path.as_ref().map(copy_path))
         .collect()
+}
+
+/// A copy of `path`. The fixtures here carry no map key.
+fn copy_path(path: &RuntimeValuePath) -> RuntimeValuePath {
+    RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps: path
+            .steps
+            .iter()
+            .map(|step| match step {
+                ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
+                ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
+                ValuePathStep::OptionValue => ValuePathStep::OptionValue,
+                ValuePathStep::Index(index) => ValuePathStep::Index(*index),
+                ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
+                ValuePathStep::MapKey(_) => panic!("fixture paths carry no map key"),
+            })
+            .collect(),
+    }
 }
 
 fn path_equal(left: &RuntimeValuePath, right: &RuntimeValuePath) -> bool {
@@ -1894,8 +1987,14 @@ fn path_equal(left: &RuntimeValuePath, right: &RuntimeValuePath) -> bool {
         work_units: 1_000_000,
         output_bytes: 1_000_000,
     });
-    runtime_value_path_equal_with_funding(left, right, &mut owner)
-        .expect("finite comparison admission")
+    runtime_value_path_equal(
+        left,
+        right,
+        &kernel::bounds(),
+        &kernel::storage(),
+        &mut owner,
+    )
+    .expect("finite comparison admission")
 }
 
 fn assert_paths_equal(actual: &[Option<RuntimeValuePath>], expected: &[Option<RuntimeValuePath>]) {
@@ -1936,9 +2035,9 @@ fn tc235_m22_receiver_and_parameter_reads_are_located_at_their_bindings() {
     let evaluate = |clause: &str, observations: &AdmittedObservations| {
         package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause).unwrap(),
+                &QualifiedName::unqualified(clause, &kernel::bounds(), &kernel::storage()).unwrap(),
                 observations,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("admitted observations evaluate")
     };
@@ -1971,7 +2070,7 @@ fn tc235_m22_receiver_and_parameter_reads_are_located_at_their_bindings() {
     assert_paths_equal(
         &reads_of(&consistent),
         &[
-            Some(placed.clone()),
+            Some(copy_path(&placed)),
             Some(invocation_path(
                 "q1",
                 receiver.clone(),
@@ -1983,15 +2082,21 @@ fn tc235_m22_receiver_and_parameter_reads_are_located_at_their_bindings() {
     // Step 7: `FlagsPlaced` reads the parameter `flags`.
     let flags_placed = evaluate("FlagsPlaced", &post);
     let parameter = invocation_path("q1", flags, vec![field_step("placed")]);
-    assert_paths_equal(&reads_of(&flags_placed), &[Some(parameter.clone())]);
+    assert_paths_equal(&reads_of(&flags_placed), &[Some(copy_path(&parameter))]);
     assert!(!path_equal(&parameter, &placed));
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 1_000_000,
         output_bytes: 1_000_000,
     });
     assert_eq!(
-        runtime_value_path_cmp_with_funding(&parameter, &placed, &mut owner)
-            .expect("finite comparison admission"),
+        runtime_value_path_cmp(
+            &parameter,
+            &placed,
+            &kernel::bounds(),
+            &kernel::storage(),
+            &mut owner
+        )
+        .expect("finite comparison admission"),
         std::cmp::Ordering::Less,
         "the parameter path orders first"
     );
@@ -2024,7 +2129,7 @@ fn tc235_m22_receiver_and_parameter_reads_are_located_at_their_bindings() {
             snapshot: pre_ref,
             self_object: None,
             parameters: BTreeMap::from([(
-                filament_exact::Identifier::new("flags").unwrap(),
+                kernel::identifier("flags").unwrap(),
                 SnapshotValue::record(
                     crate::tc235_k2::id("Flags"),
                     vec![("placed".to_owned(), SnapshotValue::boolean(true))],
@@ -2052,7 +2157,11 @@ fn lifecycle_pre_call(
         context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: kernel::built(
+                operation
+                    .declaration()
+                    .checked_copy(&kernel::bounds(), &kernel::storage()),
+            ),
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
@@ -2072,6 +2181,8 @@ fn lifecycle_pre_call(
             input,
         },
         ObservationLimits::default(),
+        &kernel::bounds(),
+        &kernel::storage(),
     )
     .expect("the pre-call observation admits")
 }
@@ -2161,9 +2272,10 @@ fn a_context_collection_read_under_pre_call_has_no_path() {
     let evaluate = |observations: &AdmittedObservations| {
         package
             .evaluate_clause(
-                &QualifiedName::unqualified("ItemsPlaced").unwrap(),
+                &QualifiedName::unqualified("ItemsPlaced", &kernel::bounds(), &kernel::storage())
+                    .unwrap(),
                 observations,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("admitted observations evaluate")
     };
@@ -2182,28 +2294,30 @@ fn a_context_collection_read_under_pre_call_has_no_path() {
         located.receiver_path().expect("receiver path"),
         &invocation_path("p1", InvocationBinding::Receiver, vec![]),
     ));
-    let items_path = vec![ValuePathStep::Field("items".to_owned())];
-    let placed_path = vec![
-        ValuePathStep::Field("items".to_owned()),
-        ValuePathStep::Field("placed".to_owned()),
-    ];
+    let items_path = || vec![ValuePathStep::Field("items".to_owned())];
+    let placed_path = || {
+        vec![
+            ValuePathStep::Field("items".to_owned()),
+            ValuePathStep::Field("placed".to_owned()),
+        ]
+    };
     assert_paths_equal(
         &reads_of(&located),
         &[
             Some(invocation_path(
                 "p1",
                 InvocationBinding::Receiver,
-                items_path.clone(),
+                items_path(),
             )),
             Some(invocation_path(
                 "p1",
                 InvocationBinding::Receiver,
-                placed_path.clone(),
+                placed_path(),
             )),
             Some(invocation_path(
                 "p1",
                 InvocationBinding::Receiver,
-                placed_path,
+                placed_path(),
             )),
         ],
     );
@@ -2224,7 +2338,7 @@ fn a_context_collection_read_under_pre_call_has_no_path() {
             snapshot: pre_ref,
             self_object: None,
             parameters: BTreeMap::from([(
-                filament_exact::Identifier::new("flags").unwrap(),
+                kernel::identifier("flags").unwrap(),
                 SnapshotValue::record(
                     crate::tc235_k2::id("Flags"),
                     vec![("placed".to_owned(), SnapshotValue::boolean(true))],

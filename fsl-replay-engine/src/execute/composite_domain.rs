@@ -26,16 +26,17 @@ use ix_trace_rs::implements;
 use super::argument::{declaration_of, enum_declarations};
 use super::refusal::fault;
 use super::ReplayRefusal;
+use fsl_eval::context::EvalContext;
 use fsl_replay_base::identity::DeclaredDomain;
 
 fn refuse(refusal: ParityBoundRefusal) -> ReplayRefusal {
     ReplayRefusal::ParityBound(Box::new(refusal))
 }
 
-/// A position's authored bound.
-enum Authored {
+/// A position's authored bound, borrowing the declared type it was read from.
+enum Authored<'t> {
     /// An `Int[lower, upper]` leaf.
-    Range(IntegerInterval),
+    Range(&'t IntegerInterval),
     /// An `Integer` leaf: unbounded.
     AnyInteger,
     /// A `K<T>[minimum, maximum]` collection: this maximum.
@@ -51,7 +52,7 @@ enum Authored {
     Whole,
 }
 
-impl Authored {
+impl Authored<'_> {
     /// The bound kind a position takes, when one describes it.
     fn kind(&self) -> Option<FiniteBoundKind> {
         match self {
@@ -75,8 +76,8 @@ impl Authored {
 
 /// A position's declared bound: its authored one, or the request's
 /// substitution for an unbounded one.
-enum Declared {
-    Range(IntegerInterval),
+enum Declared<'t> {
+    Range(&'t IntegerInterval),
     Cardinality(u64),
     Depth(NonZeroU64),
     Variants(Vec<String>),
@@ -86,7 +87,7 @@ enum Declared {
     Whole,
 }
 
-impl Declared {
+impl Declared<'_> {
     /// Whether `harness` reaches this declared bound.
     fn reached_by(&self, harness: &FiniteBound) -> bool {
         match (self, harness) {
@@ -106,14 +107,14 @@ impl Declared {
 }
 
 /// One derived position.
-struct Position {
-    authored: Authored,
-    declared: Declared,
+struct Position<'t> {
+    authored: Authored<'t>,
+    declared: Declared<'t>,
 }
 
 /// The derived positions of a claim's parameter operands, in
 /// [`DomainKey`] order.
-pub(crate) struct Positions(BTreeMap<DomainKey, Position>);
+pub(crate) struct Positions<'t>(BTreeMap<DomainKey, Position<'t>>);
 
 /// One pending type position of the walk.
 struct Pending<'t> {
@@ -184,15 +185,17 @@ fn indexes(path: &Path) -> Vec<u32> {
 
 /// Derive the positions of `parameters`, each a node id and its declared
 /// type (FR-358 step 3), visiting at most `limit` type positions.
-pub(crate) fn derive(
-    parameters: &[(NodeKey, &ValueType)],
-    package: &CheckedPackage,
+pub(crate) fn derive<'t>(
+    parameters: &[(NodeKey, &'t ValueType)],
+    package: &'t CheckedPackage,
     limit: u64,
-) -> Result<Positions, ReplayRefusal> {
+    ctx: &EvalContext<'_>,
+) -> Result<Positions<'t>, ReplayRefusal> {
+    let stopped = |stop| super::stop_refusal(ctx, stop);
     let types = package.checked().scope().types();
     let enums = enum_declarations(package);
-    let mut found: BTreeMap<DomainKey, Authored> = BTreeMap::new();
-    let mut pending: Vec<Pending<'_>> = parameters
+    let mut found: BTreeMap<DomainKey, Authored<'t>> = BTreeMap::new();
+    let mut pending: Vec<Pending<'t>> = parameters
         .iter()
         .rev()
         .map(|(root, value_type)| Pending {
@@ -215,13 +218,14 @@ pub(crate) fn derive(
         match position.value_type {
             ValueType::Boolean => {}
             ValueType::Int(interval) => {
-                found.insert(key(), Authored::Range(interval.clone()));
+                found.insert(key(), Authored::Range(interval));
             }
             ValueType::Integer => {
                 found.insert(key(), Authored::AnyInteger);
             }
             ValueType::Enum(shape) => {
-                let declaration = declaration_of(&enums, shape)
+                let declaration = declaration_of(&enums, shape, ctx.bounds(), ctx.builder())
+                    .map_err(stopped)?
                     .ok_or_else(|| fault("enum-position-has-a-declaration"))?;
                 let mut members = declaration.members().to_vec();
                 members.sort_unstable();
@@ -265,7 +269,8 @@ pub(crate) fn derive(
                     continue;
                 }
                 let composite = types
-                    .composite(declaration.clone())
+                    .composite(declaration, ctx.bounds(), ctx.builder())
+                    .map_err(stopped)?
                     .ok_or_else(|| fault("composite-type-in-environment"))?;
                 let members: Vec<&ValueType> = match composite.shape() {
                     CompositeShape::Record(fields) => {
@@ -305,7 +310,7 @@ pub(crate) fn derive(
             .into_iter()
             .map(|(key, authored)| {
                 let declared = match &authored {
-                    Authored::Range(interval) => Declared::Range(interval.clone()),
+                    Authored::Range(interval) => Declared::Range(interval),
                     Authored::Cardinality(maximum) => Declared::Cardinality(*maximum),
                     Authored::Variants(members) => Declared::Variants(members.clone()),
                     Authored::Whole => Declared::Whole,
@@ -347,10 +352,10 @@ fn child<'t>(
     })
 }
 
-impl Positions {
+impl<'t> Positions<'t> {
     /// FR-358 step 4: each position's declared bound, the request's
     /// `DeclaredDomain` for its key where the request carries one.
-    pub(crate) fn declare(&mut self, requested: &[DeclaredDomain]) -> Result<(), ReplayRefusal> {
+    pub(crate) fn declare(&mut self, requested: &'t [DeclaredDomain]) -> Result<(), ReplayRefusal> {
         let mut seen = BTreeSet::new();
         for declared in requested {
             let key = declared.domain().clone();
@@ -366,7 +371,7 @@ impl Positions {
             let bound = declared.bound();
             position.declared = match (&position.authored, bound) {
                 (Authored::AnyInteger, FiniteBound::IntegerRange(interval)) => {
-                    Declared::Range(interval.clone())
+                    Declared::Range(interval)
                 }
                 (Authored::AnyCollection, FiniteBound::Cardinality { maximum }) => {
                     Declared::Cardinality(*maximum)
@@ -461,14 +466,10 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let bounds = fsl_replay_spine::route::test_bounds();
-                let exec = fsl_replay_spine::route::route_exec(&bounds);
-                let declaration = NodeKey::construct(
-                    "fixture".to_owned(),
+                let declaration = NodeKey::new(
+                    "fixture",
                     vec![filament_exact::PathSegment::Text("a".to_owned())],
                     0,
-                    exec.bounds(),
-                    exec.storage().budget(),
                 )
                 .expect("a node");
                 let mut path = None;

@@ -2,9 +2,12 @@
 //! FR-898 finite-trace counterexample replay.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, FieldValue, Integer, Outcome, Value, ValueType};
-use fsl_foundation::exec::Exec;
-use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_exact::{
+    Bounds, FieldValue, Integer, Needed, OptionValue, Outcome, PhysicalStop, Stop, StorageBudget,
+    Value, ValueType,
+};
+use filament_semantic_value::declaration::{CompositeShape, ConstructionError, TypeEnvironment};
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::FiniteFalseTuple;
 use fsl_semantics::check::{CheckedFiniteHyperClause, QuantifierKind};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -12,7 +15,7 @@ use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
 use crate::execute::refusal::ReplayRefusal;
-use crate::model_check::replay::{fault, ModelTraceRefusal};
+use crate::model_check::replay::{fault, stop_refusal, ModelTraceRefusal};
 
 pub(crate) mod checked_body;
 mod data;
@@ -59,8 +62,9 @@ impl ReproducedFiniteHyperRefutation {
 pub fn replay_finite_hyper_refutation(
     request: &FiniteHyperReplayRequest<'_, '_>,
     counterexample: &[FiniteFalseTuple],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<bool, FiniteHyperReplayFailure> {
-    poll(request)?;
+    poll(ctx)?;
     let mut matching = request
         .source
         .checker_record()
@@ -102,7 +106,8 @@ pub fn replay_finite_hyper_refutation(
     let expression = request
         .source
         .checker_record()
-        .finite_hyper_expression(clause.name())
+        .finite_hyper_expression(clause.name(), ctx.bounds(), ctx.builder())
+        .map_err(|stop| stop_refusal(ctx, stop))?
         .ok_or_else(|| invalid("finite claim expression is absent"))?;
     let parameters = expression.term().parameters();
     let depth = clause.quantifiers().len();
@@ -115,7 +120,7 @@ pub fn replay_finite_hyper_refutation(
     let mut unique: Vec<usize> = Vec::new();
     let mut projected: Vec<Vec<Vec<Value>>> = Vec::new();
     for (index, trace) in population.traces.iter().enumerate() {
-        poll(request)?;
+        poll(ctx)?;
         if trace.identity.is_empty() || trace.states.is_empty() {
             return Err(invalid("finite trace identity or states are empty").into());
         }
@@ -131,7 +136,7 @@ pub fn replay_finite_hyper_refutation(
         }
         let mut records = Vec::new();
         for state in &trace.states {
-            poll(request)?;
+            poll(ctx)?;
             let fields = state
                 .get("fields")
                 .and_then(Json::as_array)
@@ -140,9 +145,11 @@ pub fn replay_finite_hyper_refutation(
                 state,
                 &ValueType::Composite(clause.record().clone()),
                 types,
-                request.exec.bounds().cancel(),
-            );
-            poll(request)?;
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|stop| stop_refusal(ctx, stop))?;
+            poll(ctx)?;
             record.ok_or_else(|| invalid("finite state does not conform to its checked record"))?;
             let mut values = Vec::new();
             for (qualified, value_type) in parameters.iter().take(width) {
@@ -154,21 +161,35 @@ pub fn replay_finite_hyper_refutation(
                     .find(|entry| entry.get("name").and_then(Json::as_str) == Some(field))
                     .and_then(|entry| entry.get("value"))
                     .ok_or_else(|| invalid("finite record field is absent"))?;
-                let projected = project_value(value, value_type, types, request.exec.bounds().cancel());
-                poll(request)?;
+                let projected =
+                    project_value(value, value_type, types, ctx.bounds(), ctx.builder())
+                        .map_err(|stop| stop_refusal(ctx, stop))?;
+                poll(ctx)?;
+                values
+                    .try_reserve(1)
+                    .map_err(|_| fault("finite-record-values-reserve"))?;
                 values.push(
                     projected.ok_or_else(|| invalid("finite record field has the wrong type"))?,
                 );
             }
+            records
+                .try_reserve(1)
+                .map_err(|_| fault("finite-trace-records-reserve"))?;
             records.push(values);
         }
+        unique
+            .try_reserve(1)
+            .map_err(|_| fault("finite-unique-traces-reserve"))?;
         unique.push(index);
+        projected
+            .try_reserve(1)
+            .map_err(|_| fault("finite-projected-traces-reserve"))?;
         projected.push(records);
     }
     if u64::try_from(unique.len()).map_or(true, |count| count > clause.bound()) {
         return Ok(false);
     }
-    let truth = quantify(request, clause, unique.len(), |selected| {
+    let truth = quantify(ctx, clause, unique.len(), |ctx, selected| {
         let length = selected
             .iter()
             .filter_map(|index| projected.get(*index))
@@ -176,33 +197,42 @@ pub fn replay_finite_hyper_refutation(
             .max()
             .unwrap_or(0);
         for position in 0..length {
-            poll(request)?;
+            poll(ctx)?;
             let mut arguments = Vec::new();
             for index in selected {
                 let Some(record) = projected.get(*index).and_then(|trace| trace.get(position))
                 else {
                     return Ok(Truth::Incomplete);
                 };
-                arguments.extend(record.iter().cloned());
+                arguments
+                    .try_reserve(record.len())
+                    .map_err(|_| fault("finite-arguments-reserve"))?;
+                for value in record {
+                    let copied = value
+                        .checked_copy(ctx.bounds(), ctx.builder())
+                        .map_err(|stop| stop_refusal(ctx, stop))?;
+                    arguments.push(copied);
+                }
             }
             let evaluation = checked_body::evaluate(
                 request.source,
                 &expression,
                 arguments,
                 &ObjectEnvironment::default(),
-                request.exec,
+                ctx.exec_mut(),
             );
-            poll(request)?;
+            poll(ctx)?;
             let evaluation = match evaluation {
                 Ok(evaluation) => evaluation,
                 Err(filament_eval::CallFailure::Cancelled(cause)) => {
-                    return Err(crate::model_check::replay::cancelled(request.exec, cause).into())
+                    return Err(crate::model_check::replay::cancelled(ctx, cause).into())
                 }
                 Err(filament_eval::CallFailure::Fault(fault)) => {
                     return Err(ReplayRefusal::Fault(fault).into())
                 }
                 Err(_) => return Ok(Truth::Incomplete),
             };
+            let stop_at = evaluation.stop;
             match evaluation.outcome {
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))) => {}
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {
@@ -223,7 +253,7 @@ pub fn replay_finite_hyper_refutation(
                     }]));
                 }
                 FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
-                    return Err(match request.exec.stop_record(stop) {
+                    return Err(match ctx.portable_stop(stop, stop_at.as_deref()) {
                         Ok(record) => ReplayRefusal::Stopped(record),
                         Err(_) => fault("a-finite-hyper-body-stops-or-completes"),
                     }
@@ -234,7 +264,7 @@ pub fn replay_finite_hyper_refutation(
         }
         Ok(Truth::True)
     })?;
-    poll(request)?;
+    poll(ctx)?;
     match truth {
         Truth::False(tuples) => Ok(tuples == counterexample),
         Truth::True | Truth::Incomplete => Ok(false),
@@ -250,9 +280,10 @@ pub fn replay_finite_hyper_refutation(
 pub fn reproduce_finite_hyper_refutation(
     request: &FiniteHyperReplayRequest<'_, '_>,
     counterexample: &[FiniteFalseTuple],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReproducedFiniteHyperRefutation>, FiniteHyperReplayFailure> {
     Ok(
-        replay_finite_hyper_refutation(request, counterexample)?.then(|| {
+        replay_finite_hyper_refutation(request, counterexample, ctx)?.then(|| {
             ReproducedFiniteHyperRefutation {
                 counterexample: counterexample.to_vec(),
             }
@@ -264,8 +295,8 @@ fn invalid(reason: &'static str) -> ReplayRefusal {
     ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::HyperShape { reason }))
 }
 
-fn poll(request: &FiniteHyperReplayRequest<'_, '_>) -> Result<(), ReplayRefusal> {
-    request.exec.poll().map_err(ReplayRefusal::Stopped)
+fn poll(ctx: &EvalContext<'_>) -> Result<(), ReplayRefusal> {
+    ctx.poll().map_err(ReplayRefusal::Stopped)
 }
 
 enum Truth {
@@ -283,16 +314,16 @@ struct Prefix {
 
 #[implements("FR-898-AC-4", "FR-898-AC-5", "FR-898-AC-6")]
 fn quantify(
-    request: &FiniteHyperReplayRequest<'_, '_>,
+    ctx: &mut EvalContext<'_>,
     clause: &CheckedFiniteHyperClause,
     count: usize,
-    mut body: impl FnMut(&[usize]) -> Result<Truth, FiniteHyperReplayFailure>,
+    mut body: impl FnMut(&mut EvalContext<'_>, &[usize]) -> Result<Truth, FiniteHyperReplayFailure>,
 ) -> Result<Truth, FiniteHyperReplayFailure> {
     let mut selected = Vec::new();
     let mut stack: Vec<Prefix> = Vec::new();
     let mut result = None;
     loop {
-        poll(request)?;
+        poll(ctx)?;
         if let Some(truth) = result.take() {
             let level = stack.len().checked_sub(1);
             let Some(frame) = stack.last_mut() else {
@@ -322,7 +353,7 @@ fn quantify(
             }
         }
         if selected.len() == clause.quantifiers().len() {
-            result = Some(body(&selected)?);
+            result = Some(body(ctx, &selected)?);
             continue;
         }
         if stack.len() == selected.len() {
@@ -364,103 +395,217 @@ fn project_value(
     value: &Json,
     value_type: &ValueType,
     types: &TypeEnvironment,
-    cancel: &Cancel,
-) -> Option<Value> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Value>, Stop> {
     enum Read<'a> {
         Value(&'a Json, &'a ValueType),
         Present(&'a ValueType),
         Record(&'a filament_exact::NodeKey, Vec<&'a str>),
     }
-    let mut work = vec![Read::Value(value, value_type)];
+    // A form that does not conform reads as no value; any other stop is
+    // carried.
+    fn conforms<T>(result: Result<T, Stop>) -> Result<Option<T>, Stop> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(Stop::Semantic(_)) => Ok(None),
+            Err(stop) => Err(stop),
+        }
+    }
+    fn grow<T>(list: &mut Vec<T>) -> Result<(), Stop> {
+        list.try_reserve(1).map_err(|_| {
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            })
+        })
+    }
+    let mut work = Vec::new();
+    grow(&mut work)?;
+    work.push(Read::Value(value, value_type));
     let mut values = Vec::new();
     while let Some(read) = work.pop() {
-        if cancel.poll() {
-            return None;
-        }
+        bounds.poll()?;
         match read {
             Read::Value(json, ty) => match (json.get("type").and_then(Json::as_str), ty) {
                 (Some("boolean"), ValueType::Boolean) => {
-                    closed(json, &["type", "value"])?;
-                    values.push(Value::Boolean(json.get("value")?.as_bool()?));
+                    let Some(boolean) = closed(json, &["type", "value"])
+                        .and_then(|()| json.get("value"))
+                        .and_then(Json::as_bool)
+                    else {
+                        return Ok(None);
+                    };
+                    grow(&mut values)?;
+                    values.push(Value::Boolean(boolean));
                 }
                 (Some("integer"), ValueType::Integer | ValueType::Int(_)) => {
-                    closed(json, &["type", "value"])?;
-                    let text = json.get("value")?.as_str()?;
-                    let integer = text.parse::<Integer>().ok()?;
-                    if integer.to_string() != text {
-                        return None;
-                    }
+                    let Some(text) = closed(json, &["type", "value"])
+                        .and_then(|()| json.get("value"))
+                        .and_then(Json::as_str)
+                    else {
+                        return Ok(None);
+                    };
+                    // The canonical spelling is the only one admitted.
+                    let Some(integer) = conforms(Integer::parse_canonical(text, bounds, storage))?
+                    else {
+                        return Ok(None);
+                    };
                     if let ValueType::Int(range) = ty {
-                        if !range.contains(&integer) {
-                            return None;
+                        let contained = range
+                            .try_contains_bounded(
+                                &integer,
+                                bounds.limits().integer_bits,
+                                bounds.cancel(),
+                            )
+                            .map_err(checked_body::membership_stop)?;
+                        if !contained {
+                            return Ok(None);
                         }
                     }
+                    grow(&mut values)?;
                     values.push(Value::Integer(integer));
                 }
                 (Some("string"), ValueType::String) => {
-                    closed(json, &["type", "value"])?;
-                    values.push(Value::String(json.get("value")?.as_str()?.to_owned()));
+                    let Some(text) = closed(json, &["type", "value"])
+                        .and_then(|()| json.get("value"))
+                        .and_then(Json::as_str)
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(string) = conforms(Value::string(text, bounds, storage))? else {
+                        return Ok(None);
+                    };
+                    grow(&mut values)?;
+                    values.push(string);
                 }
                 (Some("option"), ValueType::Option(payload)) => {
-                    closed(json, &["type", "value"])?;
-                    let inner = json.get("value")?;
+                    let Some(inner) =
+                        closed(json, &["type", "value"]).and_then(|()| json.get("value"))
+                    else {
+                        return Ok(None);
+                    };
                     if inner.is_null() {
-                        values.push(filament_exact::OptionValue::none((**payload).clone()));
+                        let payload_type = payload.checked_copy(bounds, storage)?;
+                        let none = match OptionValue::construct(payload_type, None, bounds, storage)
+                        {
+                            Outcome::Completed(none) => none,
+                            Outcome::Stopped(stop) => {
+                                return conforms::<Value>(Err(stop)).map(|_| None)
+                            }
+                        };
+                        grow(&mut values)?;
+                        values.push(none);
                     } else {
+                        work.try_reserve(2).map_err(|_| {
+                            Stop::Physical(PhysicalStop::Capacity {
+                                requested: Needed::Unrepresentable,
+                            })
+                        })?;
                         work.push(Read::Present(payload));
                         work.push(Read::Value(inner, payload));
                     }
                 }
                 (Some("record"), ValueType::Composite(key)) => {
-                    closed(json, &["type", "name", "fields"])?;
-                    let declaration = types.composite(key.clone())?;
-                    let CompositeShape::Record(fields) = declaration.shape() else {
-                        return None;
-                    };
-                    if json.get("name")?.as_str()?
-                        != fsl_eval::simulation::model::run_declaration_name(key)?
-                    {
-                        return None;
+                    if closed(json, &["type", "name", "fields"]).is_none() {
+                        return Ok(None);
                     }
-                    let entries = json.get("fields")?.as_array()?;
+                    let Some(declaration) = types.composite(key, bounds, storage)? else {
+                        return Ok(None);
+                    };
+                    let CompositeShape::Record(fields) = declaration.shape() else {
+                        return Ok(None);
+                    };
+                    let (Some(name), Some(declared)) = (
+                        json.get("name").and_then(Json::as_str),
+                        fsl_eval::simulation::model::run_declaration_name(key),
+                    ) else {
+                        return Ok(None);
+                    };
+                    if name != declared {
+                        return Ok(None);
+                    }
+                    let Some(entries) = json.get("fields").and_then(Json::as_array) else {
+                        return Ok(None);
+                    };
                     if entries.len() != fields.len() {
-                        return None;
+                        return Ok(None);
                     }
                     for (entry, field) in entries.iter().zip(fields) {
-                        closed(entry, &["name", "value"])?;
-                        if entry.get("name")?.as_str()? != field.name() {
-                            return None;
+                        bounds.poll()?;
+                        let named = closed(entry, &["name", "value"])
+                            .and_then(|()| entry.get("name"))
+                            .and_then(Json::as_str);
+                        if named != Some(field.name()) {
+                            return Ok(None);
                         }
                     }
-                    work.push(Read::Record(
-                        key,
-                        fields.iter().map(|field| field.name()).collect(),
-                    ));
+                    let mut names = Vec::new();
+                    names.try_reserve(fields.len()).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Capacity {
+                            requested: Needed::Unrepresentable,
+                        })
+                    })?;
+                    names.extend(fields.iter().map(|field| field.name()));
+                    work.try_reserve(entries.len().saturating_add(1))
+                        .map_err(|_| {
+                            Stop::Physical(PhysicalStop::Capacity {
+                                requested: Needed::Unrepresentable,
+                            })
+                        })?;
+                    work.push(Read::Record(key, names));
                     for (entry, field) in entries.iter().zip(fields).rev() {
-                        work.push(Read::Value(entry.get("value")?, field.value_type()));
+                        let Some(value) = entry.get("value") else {
+                            return Ok(None);
+                        };
+                        work.push(Read::Value(value, field.value_type()));
                     }
                 }
-                _ => return None,
+                _ => return Ok(None),
             },
             Read::Present(payload) => {
-                let value = values.pop()?;
-                values.push(filament_exact::OptionValue::present(payload.clone(), value).ok()?);
+                let Some(value) = values.pop() else {
+                    return Ok(None);
+                };
+                let payload_type = payload.checked_copy(bounds, storage)?;
+                let present =
+                    match OptionValue::construct(payload_type, Some(value), bounds, storage) {
+                        Outcome::Completed(present) => present,
+                        Outcome::Stopped(stop) => {
+                            return conforms::<Value>(Err(stop)).map(|_| None)
+                        }
+                    };
+                values.push(present);
             }
             Read::Record(key, names) => {
-                let start = values.len().checked_sub(names.len())?;
-                let fields = names
-                    .into_iter()
-                    .zip(values.split_off(start))
-                    .map(|(name, value)| (name, FieldValue::Present(value)))
-                    .collect();
-                values.push(types.record(key.clone(), fields).ok()?);
+                let Some(start) = values.len().checked_sub(names.len()) else {
+                    return Ok(None);
+                };
+                let mut fields = Vec::new();
+                fields.try_reserve(names.len()).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Capacity {
+                        requested: Needed::Unrepresentable,
+                    })
+                })?;
+                fields.extend(
+                    names
+                        .into_iter()
+                        .zip(values.drain(start..))
+                        .map(|(name, value)| (name, FieldValue::Present(value))),
+                );
+                let record = match types.record(key.clone(), fields, bounds, storage) {
+                    Ok(record) => record,
+                    Err(ConstructionError::Refused(_)) => return Ok(None),
+                    Err(ConstructionError::Stopped(stop)) => {
+                        return conforms::<Value>(Err(stop)).map(|_| None)
+                    }
+                };
+                values.push(record);
             }
         }
     }
     if values.len() != 1 {
-        return None;
+        return Ok(None);
     }
-    values.pop()
+    Ok(values.pop())
 }
 
 /// A canonical value form carries exactly the named members.

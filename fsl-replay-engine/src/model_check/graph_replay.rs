@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-bound graph replay. Only a private compilation can resume this entry.
 
-use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
-use fsl_foundation::exec::Exec;
+use crate::certificate::source::{Compilation, SourcePhase, SourceRequest, SourceResult};
+use fsl_eval::context::EvalContext;
 use fsl_package_base::PackageProvision;
 use fsl_replay_base::{
     bounds::ReplayLimits, certificate::subject::vocabulary::ModelTraceSubject, result::ReplayResult,
@@ -26,16 +26,29 @@ struct GraphReplayEvidence<'a> {
     expected_over: Option<Option<&'a filament_exact::ObjectReference>>,
 }
 
+/// The admitted graph input and the route's context it is checked under
+/// after compilation.
+pub struct GraphSubject<'a, 'b> {
+    input: GraphInput<'a>,
+    ctx: &'a mut EvalContext<'b>,
+}
+
+impl AsRef<Compilation> for GraphSubject<'_, '_> {
+    fn as_ref(&self) -> &Compilation {
+        self.input.as_ref()
+    }
+}
+
 /// Validate the graph envelope before the producer recompiles the request.
 #[implements("FR-170-AC-4")]
-fn prepare_model_graph<'a>(
+fn prepare_model_graph<'a, 'b>(
     wire: ReplayRequestWire,
     evidence: GraphReplayEvidence<'a>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
-    exec: &'a Exec<'a>,
-) -> Result<SourceRequest<'a, GraphInput<'a>>, ReplayRefusal> {
+    ctx: &'a mut EvalContext<'b>,
+) -> Result<SourceRequest<'a, GraphSubject<'a, 'b>>, ReplayRefusal> {
     let GraphReplayEvidence {
         packages,
         subject,
@@ -44,7 +57,8 @@ fn prepare_model_graph<'a>(
         expected,
         expected_over,
     } = evidence;
-    let subject = graph_replay::preflight_graph(
+    let bounds = ctx.bounds();
+    let input = graph_replay::preflight_graph(
         fsl_replay_certificate_check::model_check::replay::ReplayRequestInput { wire, packages },
         subject,
         provision,
@@ -54,14 +68,14 @@ fn prepare_model_graph<'a>(
             reference_budget,
             identity,
             replay_limits,
-            exec,
+            ctx: &mut *ctx,
         },
     )?;
     Ok(SourceRequest {
         packages,
         selections: temporal_clock_selections,
-        exec,
-        subject,
+        bounds,
+        subject: GraphSubject { input, ctx },
     })
 }
 
@@ -69,13 +83,13 @@ fn prepare_model_graph<'a>(
 #[implements("FR-170-AC-5", "FR-170-AC-7")]
 #[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 #[implements("FR-1051-AC-4")]
-pub fn replay_model_graph<'a>(step: GraphReplay<'a>) -> GraphVerdict<'a> {
+pub fn replay_model_graph<'a, 'b>(step: GraphReplay<'a, 'b>) -> GraphVerdict<'a, 'b> {
     replay_model_graph_with_temporal_selections(step)
 }
 
 /// The original source inputs or the compilation the checker requested.
-/// The default entry supplies an empty selection and a context of its own.
-pub type GraphReplay<'a> = SourcePhase<
+/// Every entry carries the route's context over the caller's cancellation.
+pub type GraphReplay<'a, 'b> = SourcePhase<
     (
         ReplayRequestWire,
         &'a ModelPackageInput,
@@ -87,17 +101,19 @@ pub type GraphReplay<'a> = SourcePhase<
         Option<fsl_eval::simulation::model::ReferenceBudget>,
         filament_semantic_value::identity_limits::IdentityLimits,
         ReplayLimits,
-        &'a Exec<'a>,
+        &'a mut EvalContext<'b>,
     ),
-    SourceResult<GraphInput<'a>>,
+    SourceResult<GraphSubject<'a, 'b>>,
 >;
 
 /// Compilation is a request for work, never a successful graph verdict.
-pub type GraphVerdict<'a> =
-    Result<ControlFlow<ReplayResult, SourceRequest<'a, GraphInput<'a>>>, ReplayRefusal>;
+pub type GraphVerdict<'a, 'b> =
+    Result<ControlFlow<ReplayResult, SourceRequest<'a, GraphSubject<'a, 'b>>>, ReplayRefusal>;
 
 /// Replay a graph with the original temporal selections.
-pub fn replay_model_graph_with_temporal_selections<'a>(step: GraphReplay<'a>) -> GraphVerdict<'a> {
+pub fn replay_model_graph_with_temporal_selections<'a, 'b>(
+    step: GraphReplay<'a, 'b>,
+) -> GraphVerdict<'a, 'b> {
     replay_model_graph_with_cancel_and_temporal_selections(step)
 }
 
@@ -105,9 +121,9 @@ pub fn replay_model_graph_with_temporal_selections<'a>(step: GraphReplay<'a>) ->
 #[implements("FR-170-AC-5", "FR-170-AC-7")]
 #[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 #[implements("FR-1051-AC-4")]
-pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
-    step: GraphReplay<'a>,
-) -> GraphVerdict<'a> {
+pub fn replay_model_graph_with_cancel_and_temporal_selections<'a, 'b>(
+    step: GraphReplay<'a, 'b>,
+) -> GraphVerdict<'a, 'b> {
     match step {
         SourcePhase::Input((
             wire,
@@ -120,7 +136,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
             reference_budget,
             identity,
             limits,
-            exec,
+            ctx,
         )) => prepare_model_graph(
             wire,
             GraphReplayEvidence {
@@ -134,7 +150,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
             reference_budget,
             identity,
             limits,
-            exec,
+            ctx,
         )
         .map(ControlFlow::Continue),
         SourcePhase::Compiled(source) => check_graph(source).map(ControlFlow::Break),
@@ -142,7 +158,8 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
 }
 
 #[implements("FR-170-AC-4", "FR-170-AC-5", "FR-170-AC-7")]
-fn check_graph(source: SourceResult<GraphInput<'_>>) -> Result<ReplayResult, ReplayRefusal> {
+fn check_graph(source: SourceResult<GraphSubject<'_, '_>>) -> Result<ReplayResult, ReplayRefusal> {
     let compiled = source.compiled?;
-    graph_replay::check_graph(source.subject, &compiled)
+    let GraphSubject { input, ctx } = source.subject;
+    graph_replay::check_graph(input, &compiled, ctx)
 }

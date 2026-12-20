@@ -13,7 +13,8 @@ pub(super) fn enumerate(
     binding: Option<&ObjectReference>,
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     acyclic: bool,
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
 ) -> Result<
@@ -36,8 +37,9 @@ pub(super) fn enumerate(
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &meter.ctx(),
             )
-            .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            .map_err(state_key_error)?;
         model_product_key(
             binding,
             &bytes,
@@ -46,7 +48,7 @@ pub(super) fn enumerate(
                 bytes: limits.bytes,
                 storage_bytes: limits.storage_bytes,
             },
-            exec,
+            cancel,
         )
         .map_err(|error| {
             *key_error.borrow_mut() = Some(error);
@@ -60,11 +62,23 @@ pub(super) fn enumerate(
         workload,
         limits.states,
         limits.edges,
-        exec,
+        cancel,
+        meter,
         false,
         &key_of,
         &mut |key, state| {
-            model_states.insert(key.clone(), state.clone());
+            let copy = system
+                .clone_state_within(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    meter.bounds(),
+                    meter.storage(),
+                )
+                .map_err(|error| {
+                    *key_error.borrow_mut() = Some(meter.key_refusal(error));
+                    ExactProbabilityGraphError::ExpansionRefused
+                })?;
+            model_states.insert(key.clone(), copy);
             Ok(())
         },
         failure,
@@ -90,13 +104,13 @@ pub(super) fn enumerate(
     // Proof admission is about the original graph, even beyond an initial
     // boundary; FR-202's counterexample role also admits a cyclic subject.
     if acyclic {
-        topological_order(&graph, exec)?;
+        topological_order(&graph, cancel)?;
     }
     let mut pending = VecDeque::from(graph.initial_states.clone());
     let mut stopped = BTreeMap::new();
     let mut failures = Vec::new();
     while let Some(key) = pending.pop_front() {
-        poll_cancel(exec)?;
+        poll_cancel(cancel)?;
         if stopped.contains_key(&key) {
             continue;
         }
@@ -113,7 +127,8 @@ pub(super) fn enumerate(
             binding,
             &model,
             state.choices.is_empty(),
-            exec,
+            cancel,
+            meter,
             #[cfg(feature = "test-support")]
             &mut |_| {},
         )?;
@@ -144,7 +159,8 @@ pub(super) fn outcome(
     binding: Option<&ObjectReference>,
     model: &ModelSimState,
     terminal: bool,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<(Option<bool>, bool), ProbabilityDocumentError> {
     // The test-only observer makes this closure mutable in that build.
@@ -152,18 +168,18 @@ pub(super) fn outcome(
     let mut read = |predicate| -> Result<bool, ProbabilityDocumentError> {
         #[cfg(feature = "test-support")]
         observe(ProbabilityWitnessSemanticPhase::PredicateEntered);
-        let readings = system.state_predicates_with_cancel(
-            model,
-            &[(predicate, binding)],
-            exec.bounds().cancel(),
-        );
+        let readings =
+            system.state_predicates(model, &[(predicate, binding)], &mut meter.ctx_mut());
         #[cfg(feature = "test-support")]
-        if exec.bounds().cancel().tripped().is_none() {
+        if cancel.tripped().is_none() {
             observe(ProbabilityWitnessSemanticPhase::PredicateReturned);
         }
-        poll_cancel(exec)?;
-        let readings = readings.map_err(|error| {
-            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(error)))
+        poll_cancel(cancel)?;
+        let readings = readings.map_err(|error| match error.kernel {
+            Some(stop) => meter.stop_error(*stop),
+            None => ProbabilityDocumentError::Build(Box::new(
+                crate::ExactProbBuildIssue::Expansion(error),
+            )),
         })?;
         match readings.into_iter().next() {
             Some(PredicateReading::True) => Ok(true),

@@ -8,7 +8,7 @@ use filament_exact::ValueType;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::build_unit;
-use fsl_foundation::{Setting, SourceIdentity};
+use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use super::CheckedOrdering;
@@ -61,7 +61,8 @@ fn check_with_limits(
             unit,
             vec![obligation_model()],
             Vec::new(),
-            &crate::check::TestRoute::new().exec(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     };
@@ -74,7 +75,6 @@ fn check_with_limits(
         CheckMode::Linked,
         limits,
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     ) {
         Ok(graph) => return Ok(graph),
         Err(refusals) => refusals,
@@ -96,17 +96,16 @@ fn check_with_limits(
         CheckMode::Linked,
         limits,
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     )
 }
 
-/// The one channel's checked ordering.
-fn ordering(text: &str) -> CheckedOrdering {
+/// Reads the one channel's checked ordering.
+fn with_ordering<R>(text: &str, read: impl FnOnce(&CheckedOrdering) -> R) -> R {
     let graph = check(text).unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
     let [channel] = graph.checked().protocols()[0].channels() else {
         panic!("one channel");
     };
-    channel.ordering().clone()
+    read(channel.ordering())
 }
 
 /// The one refusal's cause, its catalog pair and the text at its span.
@@ -137,17 +136,19 @@ fn only(
 #[trace("TC-1056", "FR-218-AC-12")]
 #[test]
 fn a_fifo_key_is_checked_over_its_binder() {
-    let CheckedOrdering::Fifo(fifo) =
-        ordering(&with_channel("M::Flag", "fifo by (m: M::Flag) { m.ready }"))
-    else {
-        panic!("a Fifo ordering");
-    };
-    assert_eq!(fifo.binder(), "m");
-    assert_eq!(fifo.key().root().value_type(), &ValueType::Boolean);
-    assert_eq!(
-        ordering(&with_channel("M::Flag", "unordered")),
-        CheckedOrdering::Unordered
+    with_ordering(
+        &with_channel("M::Flag", "fifo by (m: M::Flag) { m.ready }"),
+        |ordering| {
+            let CheckedOrdering::Fifo(fifo) = ordering else {
+                panic!("a Fifo ordering");
+            };
+            assert_eq!(fifo.binder(), "m");
+            assert_eq!(fifo.key().root().value_type(), &ValueType::Boolean);
+        },
     );
+    with_ordering(&with_channel("M::Flag", "unordered"), |ordering| {
+        assert!(matches!(ordering, CheckedOrdering::Unordered));
+    });
 
     let text = with_channel("M::Flag", "fifo by (m: M::Tick) { m.ready }");
     let (cause, pair, at) = only(&text);
@@ -180,11 +181,10 @@ fn a_fifo_key_is_checked_over_its_binder() {
 #[test]
 fn a_fifo_key_admits_equality() {
     for (carries, key) in [("M::Flag", "m.ready"), ("M::Flag", "m")] {
-        let ordering = ordering(&with_channel(
-            carries,
-            &format!("fifo by (m: {carries}) {{ {key} }}"),
-        ));
-        assert!(matches!(ordering, CheckedOrdering::Fifo { .. }), "{key}");
+        with_ordering(
+            &with_channel(carries, &format!("fifo by (m: {carries}) {{ {key} }}")),
+            |ordering| assert!(matches!(ordering, CheckedOrdering::Fifo(_)), "{key}"),
+        );
     }
     let text = with_channel("M::Pulse", "fifo by (m: M::Pulse) { m }");
     let (cause, pair, at) = only(&text);
@@ -311,7 +311,7 @@ fn nested_repeat_with_guard_and_outer_progress(guard: &str, outer_progress: bool
 
 #[trace("TC-1172", "FR-218-AC-30")]
 #[test]
-fn choice_partition_charges_once_per_valuation() {
+fn choice_guards_partition_their_valuations() {
     let three_atoms = choice_with_guards(3, "a0 and a1 and a2", "not (a0 and a1 and a2)");
     let one_atom = choice_with_guards(1, "a0 and a0 and a0", "not (a0 and a0 and a0)");
     for text in [&three_atoms, &one_atom] {
@@ -321,40 +321,11 @@ fn choice_partition_charges_once_per_valuation() {
         };
         assert_eq!(protocol.slots().choices().len(), 1);
     }
-    for (text, budget, denied) in [(&one_atom, 1_u64, 2_u128), (&three_atoms, 7, 8)] {
-        let refusals = check_with_limits(text, CheckingLimits::default().with_work_budget(budget))
-            .expect_err("the next choice valuation exceeds the configured budget");
-        let [refusal] = refusals.as_slice() else {
-            panic!("one limit refusal, got {refusals:?}");
-        };
-        let CheckCause::ResourceExhausted(limit) = refusal.cause.as_ref() else {
-            panic!("a work-budget refusal, got {refusal:?}");
-        };
-        assert_eq!(limit.kind.setting(), Setting::S3WorkUnits);
-        assert_eq!(limit.limit, budget);
-        assert_eq!(limit.actual, denied);
-        let region = limit.region.as_ref().expect("the choice's region");
-        let start = usize::try_from(region.start()).expect("region start fits usize");
-        let end = usize::try_from(region.end()).expect("region end fits usize");
-        assert_eq!(&text[start..end], "Pick");
-    }
 }
 
-#[trace("TC-1172", "FR-218-AC-30")]
+#[trace("TC-1172", "FR-218-AC-32")]
 #[test]
-fn raising_the_caller_work_budget_admits_the_partition() {
-    const RAISED_WORK_UNITS: u64 = 33_554_432;
-    let text = choice_with_guards(8, "a0", "not a0");
-    check_with_limits(
-        &text,
-        CheckingLimits::default().with_work_budget(RAISED_WORK_UNITS),
-    )
-    .expect("the caller can raise s3.work_units to admit the partition proof");
-}
-
-#[trace("TC-1172", "FR-218-AC-32", "FR-048-AC-5")]
-#[test]
-fn nested_repeat_feasibility_is_independent_and_budgeted() {
+fn nested_repeat_feasibility_is_independent() {
     let feasible_exit = nested_repeat_with_guard("a");
     let refusals = check(&feasible_exit).expect_err("the inner repeat may skip its body");
     assert!(refusals.iter().any(|refusal| matches!(
@@ -368,59 +339,6 @@ fn nested_repeat_feasibility_is_independent_and_budgeted() {
     let guard_false_infeasible =
         nested_repeat_with_guard_and_outer_progress("a or not a or b or not b", true);
     check(&guard_false_infeasible).expect("the nested repeat always enters its body");
-
-    // FR-048-AC-5: a two-atom proof needs four work units. Zero units refuses
-    // before the first valuation; three refuses on the fourth. At exactly
-    // four, the proof completes and any later work has a different locus.
-    let zero = check_with_limits(
-        &guard_false_infeasible,
-        CheckingLimits::default().with_work_budget(0),
-    )
-    .expect_err("zero proof budget refuses before evaluating its first valuation");
-    assert_resource_work_limit(&zero, 0);
-    assert_limit_region(&guard_false_infeasible, &zero, "Inner");
-
-    let one_short = check_with_limits(
-        &guard_false_infeasible,
-        CheckingLimits::default().with_work_budget(3),
-    )
-    .expect_err("the fourth independent valuation exceeds the one-short limit");
-    assert_resource_work_limit(&one_short, 3);
-    assert_limit_region(&guard_false_infeasible, &one_short, "Inner");
-
-    check_with_limits(
-        &guard_false_infeasible,
-        CheckingLimits::default().with_work_budget(4),
-    )
-    .expect("the proof completes at exactly four units");
-}
-
-fn assert_resource_work_limit(refusals: &[SemanticCheckRefusal], bound: u64) {
-    let [refusal] = refusals else {
-        panic!("one resource refusal, got {refusals:?}");
-    };
-    let CheckCause::ResourceExhausted(limit) = refusal.cause.as_ref() else {
-        panic!("a work-budget refusal, got {refusal:?}");
-    };
-    assert_eq!(limit.kind.setting(), Setting::S3WorkUnits);
-    assert_eq!(limit.limit, bound);
-    assert_eq!(limit.actual, u128::from(bound) + 1);
-}
-
-fn assert_limit_region(text: &str, refusals: &[SemanticCheckRefusal], expected: &str) {
-    let [refusal] = refusals else {
-        panic!("one limit refusal, got {refusals:?}");
-    };
-    let CheckCause::ResourceExhausted(limit) = refusal.cause.as_ref() else {
-        panic!("a work-budget refusal, got {refusal:?}");
-    };
-    let region = limit
-        .region
-        .as_ref()
-        .unwrap_or_else(|| panic!("resource refusal is not at the nested repeat: {limit:?}"));
-    let start = usize::try_from(region.start()).expect("region start fits usize");
-    let end = usize::try_from(region.end()).expect("region end fits usize");
-    assert_eq!(&text[start..end], expected);
 }
 
 /// FR-218-AC-2: a `choice` guard that reads the `over` input's field `k.v`

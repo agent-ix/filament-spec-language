@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The shared canonical body of a deterministic or randomized scheduler entry.
 
-use super::timed::reserve_storage;
+use super::timed::{charge_work, reserve_storage};
 use super::*;
 use crate::ProbabilisticSchedulerChoice;
 use ix_trace_rs::implements;
@@ -36,27 +36,36 @@ pub(super) struct Alternative {
 pub(crate) fn read_scheduler_choice(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
-    storage: &mut u64,
+    cancel: &Cancel,
+    accounting: (&ProbabilityCheck<'_>, &mut u64),
 ) -> Result<ProbabilisticSchedulerChoice, ProbabilityDocumentError> {
-    read_using(bytes, limits, exec, storage, |bytes, _| {
-        crate::ProductAction::parse(bytes)
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
-    })
+    let meter = accounting.0;
+    read_using(
+        bytes,
+        limits,
+        cancel,
+        accounting,
+        move |bytes, _| match crate::ProductAction::parse(bytes, meter.bounds(), meter.storage()) {
+            Ok(Ok(action)) => Ok(action),
+            Ok(Err(_)) => Err(ProbabilityDocumentError::MalformedMember("policy")),
+            Err(stop) => Err(meter.stop_error(stop)),
+        },
+    )
 }
 
 #[implements("FSpec-FR-412-AC-29")]
 pub(super) fn read_using(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
-    storage: &mut u64,
+    cancel: &Cancel,
+    accounting: (&ProbabilityCheck<'_>, &mut u64),
     action: impl Fn(
         &[u8],
         ProbabilityDocumentLimits,
     ) -> Result<crate::ProductAction, ProbabilityDocumentError>,
 ) -> Result<ProbabilisticSchedulerChoice, ProbabilityDocumentError> {
-    poll(exec)?;
+    let (meter, storage) = accounting;
+    charge_work(meter, cancel, 1)?;
     reserve_storage(storage, bytes.len(), limits)?;
     let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -86,11 +95,11 @@ pub(super) fn read_using(
     )?;
     let mut choices = Vec::with_capacity(wire.choices.len());
     let mut seen = std::collections::BTreeSet::new();
-    let mut total = rational(0);
+    let mut total = meter.integer(0)?;
     for row in wire.choices {
-        poll(exec)?;
+        charge_work(meter, cancel, 1)?;
         let action = action(row.choice.get().as_bytes(), limits)?;
-        let weight = ratio(row.probability, limits.scalar_bits, exec)?;
+        let weight = ratio(row.probability, limits.scalar_bits, meter, cancel)?;
         reserve_storage(
             storage,
             row.choice
@@ -99,20 +108,24 @@ pub(super) fn read_using(
                 .saturating_add(std::mem::size_of::<Vec<u8>>()),
             limits,
         )?;
-        if weight <= rational(0) || !seen.insert(row.choice.get().as_bytes().to_vec()) {
+        if weight.is_zero()
+            || weight.numerator().is_negative()
+            || !seen.insert(row.choice.get().as_bytes().to_vec())
+        {
             return Err(ProbabilityDocumentError::MalformedMember("policy"));
         }
         total = arithmetic(
             filament_exact::RationalArithmetic::Add(&total, &weight),
-            exec,
+            meter,
+            cancel,
         )?;
         check_scalar(&total, limits)?;
         choices.push((action, weight));
     }
-    if total != rational(1) {
+    if total != meter.integer(1)? {
         return Err(ProbabilityDocumentError::MalformedMember("policy"));
     }
-    poll(exec)?;
+    poll(cancel)?;
     Ok(ProbabilisticSchedulerChoice::Randomized(choices))
 }
 
@@ -129,14 +142,17 @@ pub(super) fn read_using(
 pub fn write_scheduler_choice(
     choice: &ProbabilisticSchedulerChoice,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let bytes = write_using(choice, limits, exec, |action, _| {
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    let bytes = write_using(choice, limits, meter, |action, _| {
         action
             .to_bytes()
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
     })?;
-    read_scheduler_choice(&bytes, limits, exec, &mut 0)?;
+    read_scheduler_choice(&bytes, limits, cancel, (meter, &mut 0))?;
     Ok(bytes)
 }
 
@@ -144,19 +160,19 @@ pub fn write_scheduler_choice(
 pub(super) fn write_using(
     choice: &ProbabilisticSchedulerChoice,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    meter: &ProbabilityCheck<'_>,
     action_bytes: impl Fn(
         &crate::ProductAction,
         ProbabilityDocumentLimits,
     ) -> Result<Vec<u8>, ProbabilityDocumentError>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    poll(exec)?;
+    meter.poll()?;
     let bytes = match choice {
         ProbabilisticSchedulerChoice::Deterministic(action) => action_bytes(action, limits)?,
         ProbabilisticSchedulerChoice::Randomized(distribution) => {
             let mut choices = Vec::with_capacity(distribution.len());
             for (action, weight) in distribution {
-                poll(exec)?;
+                meter.poll()?;
                 let action = action_bytes(action, limits)?;
                 let action = String::from_utf8(action)
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -164,8 +180,11 @@ pub(super) fn write_using(
                     choice: serde_json::value::RawValue::from_string(action)
                         .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
                     probability: WireRational {
-                        numerator: weight.numerator().to_string(),
-                        denominator: weight.denominator().to_string(),
+                        numerator: meter.integer_text(weight.numerator())?.as_str().to_owned(),
+                        denominator: meter
+                            .integer_text(weight.denominator())?
+                            .as_str()
+                            .to_owned(),
                     },
                 });
             }
@@ -190,8 +209,7 @@ mod tests {
     #[test]
     fn geometric_scheduler_body_is_closed_bounded_and_canonical() {
         let limits = super::super::tests::limits();
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
+        let cancel = Cancel::new();
         let offered = crate::ProbabilisticSchedulerChoice::Randomized(vec![
             (
                 crate::ProductAction::IdleDelay,
@@ -202,23 +220,25 @@ mod tests {
                 Rational::new(1_i64.into(), 4_i64.into()).unwrap(),
             ),
         ]);
-        let bytes = write_scheduler_choice(&offered, limits, &exec).unwrap();
-        let read = |bytes: &[u8], limits: ProbabilityDocumentLimits, exec: &Exec<'_>| {
-            read_scheduler_choice(bytes, limits, exec, &mut 0)
+        let bytes = write_scheduler_choice(&offered, limits, &cancel).unwrap();
+        let read = |bytes: &[u8], limits: ProbabilityDocumentLimits, cancel: &Cancel| {
+            let bounds = ProbabilityBounds::new(&limits, cancel);
+            let meter = ProbabilityCheck::start(&bounds);
+            read_scheduler_choice(bytes, limits, cancel, (&meter, &mut 0))
         };
-        assert_eq!(read(&bytes, limits, &exec).unwrap(), offered);
+        assert_eq!(read(&bytes, limits, &cancel).unwrap(), offered);
         let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         unknown["untrusted"] = serde_json::json!(true);
         let unknown = canonical(&unknown, limits.bytes).unwrap();
         assert!(matches!(
-            read(&unknown, limits, &exec),
+            read(&unknown, limits, &cancel),
             Err(ProbabilityDocumentError::MalformedMember("policy"))
         ));
         let mut wrong_mass: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         wrong_mass["choices"][1]["probability"]["numerator"] = serde_json::json!("3");
         let wrong_mass = canonical(&wrong_mass, limits.bytes).unwrap();
         assert!(matches!(
-            read(&wrong_mass, limits, &exec),
+            read(&wrong_mass, limits, &cancel),
             Err(ProbabilityDocumentError::MalformedMember("policy"))
         ));
         let tight = ProbabilityDocumentLimits {
@@ -226,19 +246,19 @@ mod tests {
             ..limits
         };
         assert!(matches!(
-            read(&bytes, tight, &exec),
+            read(&bytes, tight, &cancel),
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::StorageBytes,
                 ..
             })
         ));
-        let cancelled = filament_exact::Cancel::new();
+        let cancelled = Cancel::new();
         cancelled.cancel(filament_exact::CancelCause::Requested);
-        let cancelled_root = crate::exec_fixture::Root::with_cancel(&cancelled);
-        let cancelled_exec = cancelled_root.exec();
         assert!(matches!(
-            read(&bytes, limits, &cancelled_exec),
-            Err(ProbabilityDocumentError::Stopped(_))
+            read(&bytes, limits, &cancelled),
+            Err(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
         ));
     }
 }

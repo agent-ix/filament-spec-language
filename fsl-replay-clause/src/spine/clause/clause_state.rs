@@ -38,10 +38,7 @@ use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Value, ValueLimits, ValueType};
-use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::StopRecord;
-use fsl_replay_spine::route::{route_bounds, route_exec};
+use filament_exact::{Cancel, Meter, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::temporal::{
     push_sample, read_sample_letter, read_sample_stop, CarriedWindow, ClauseStream,
@@ -121,8 +118,8 @@ pub struct CarriedClauseLimits {
     pub model: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// FR-106's observation limits.
     pub observation: ObservationLimits,
-    /// The value limits every run of the state fits.
-    pub accounting: ValueLimits,
+    /// The evaluation meter's accounting limits.
+    pub accounting: filament_exact::ScalarLimits,
     /// FR-194's window limit.
     pub max_window_values: u64,
     /// FR-255 `progress.covered_positions`: the most positions the ledger
@@ -202,9 +199,13 @@ enum ClauseDecision {
     Open(Box<ClauseRunReport>),
 }
 
-/// Share the report and its decision with the caller.
+/// Complete the call's usage before either report is shared with the caller.
 #[implements("FR-643-AC-12", "FR-820-AC-3")]
-fn finish_advance(mut report: ClauseRunReport, decision: Option<ClauseDecision>) -> Advance {
+fn finish_advance(
+    mut report: ClauseRunReport,
+    decision: Option<ClauseDecision>,
+    meter: &Meter,
+) -> Advance {
     let decision = match decision {
         Some(ClauseDecision::Open(open)) => {
             if let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) =
@@ -222,17 +223,26 @@ fn finish_advance(mut report: ClauseRunReport, decision: Option<ClauseDecision>)
         }
         decision => decision,
     };
+    let account = |report: &mut ClauseRunReport| {
+        let usage = ClauseRunUsage::from_meter(meter, report.usage.admission_consumed);
+        report.usage.evaluation_admissions = usage.evaluation_admissions;
+        report.usage.evaluation_consumed = usage.evaluation_consumed;
+    };
+    account(&mut report);
     let report = Arc::new(report);
     let decided = decision.map(|decision| match decision {
         ClauseDecision::Current => Arc::clone(&report),
-        ClauseDecision::Open(open) => Arc::from(open),
+        ClauseDecision::Open(mut open) => {
+            account(&mut open);
+            Arc::from(open)
+        }
     });
     Advance { report, decided }
 }
 
 /// A denied call carries no completed verdict or its decision support.
 #[implements("FR-643-AC-12")]
-fn cache_incomplete(report: &mut ClauseRunReport, incomplete: Box<StopRecord>) {
+fn cache_incomplete(report: &mut ClauseRunReport, incomplete: filament_exact::Incomplete) {
     let verdict = TemporalVerdict::Incomplete(incomplete);
     report.basis = verdict.basis();
     report.disposition = ClauseDisposition::Temporal(verdict);
@@ -338,7 +348,7 @@ pub struct ClauseState<'a> {
     /// its stop is read again for each report.
     stop: Option<(u64, Value)>,
     /// The work limit a carried reading reached, which ends its evaluation.
-    exhausted: Option<Box<StopRecord>>,
+    exhausted: Option<filament_exact::Incomplete>,
     /// The atom values a trace-subject stream read at the positions its
     /// decisive aggregate may still read, by node and position.
     atom_values: BTreeMap<(usize, u64), Option<bool>>,
@@ -394,7 +404,7 @@ pub struct ClauseMark {
     evaluated: Option<(usize, Option<ProgressAssertion>)>,
     stream: Option<fsl_replay_spine::spine_eval_api::SpineEvalClauseStream>,
     stop: Option<(u64, Value)>,
-    exhausted: Option<Box<StopRecord>>,
+    exhausted: Option<filament_exact::Incomplete>,
     atom_values: BTreeMap<(usize, u64), Option<bool>>,
     undefined_atom: Option<usize>,
     first_undefined: Option<fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined>,
@@ -476,102 +486,31 @@ fn split_document(
     Some((others, stream))
 }
 
-/// The state form of a deterministic stop record: its cause, the setting that
-/// raises its bound, the bound and what was needed. The location, call stack,
-/// position and step count describe one evaluation and are not carried.
-pub fn incomplete_json(incomplete: &StopRecord) -> Json {
-    let needed = incomplete.needed.map(|needed| {
-        let (kind, amount) = match needed.amount {
-            filament_exact::Needed::Exact(amount) => ("exact", Some(amount)),
-            filament_exact::Needed::AtLeast(amount) => ("at-least", Some(amount)),
-            filament_exact::Needed::Unrepresentable => ("unrepresentable", None),
-        };
-        json!({"kind": kind, "amount": amount, "unit": needed.unit.as_str()})
-    });
+/// The state form of FR-100's incomplete record.
+pub fn incomplete_json(incomplete: &filament_exact::Incomplete) -> Json {
     json!({
-        "cause": incomplete.cause.as_str(),
-        "setting": incomplete.setting,
-        "bound": incomplete.bound,
-        "needed": needed,
+        "limit_kind": incomplete.limit_kind.as_str(),
+        "limit": incomplete.limit,
+        "consumed": incomplete.consumed,
+        "next_charge": incomplete.next_charge.to_string(),
+        "charge_point": incomplete.charge_point.as_str(),
     })
 }
 
-/// The stop record [`incomplete_json`] wrote. An interruption (a deadline or
-/// a cancellation) depends on the caller and is never carried, so it does not
-/// read back.
-pub fn incomplete_of(value: &Json) -> Option<Box<StopRecord>> {
-    use fsl_foundation::stop_record::{StopCause, StopClass, StopNeeded, StopUnit};
-    let cause = StopCause::from_code(value["cause"].as_str()?)?;
-    if cause.class() != StopClass::Deterministic {
-        return None;
-    }
-    let setting = match &value["setting"] {
-        Json::Null => None,
-        name => Some(stop_setting(name.as_str()?)?),
-    };
-    let bound = match &value["bound"] {
-        Json::Null => None,
-        bound => Some(bound.as_u64()?),
-    };
-    let needed = match &value["needed"] {
-        Json::Null => None,
-        needed => {
-            let amount = needed["amount"].as_u64();
-            let amount = match (needed["kind"].as_str()?, amount) {
-                ("exact", Some(amount)) => filament_exact::Needed::Exact(amount),
-                ("at-least", Some(amount)) => filament_exact::Needed::AtLeast(amount),
-                ("unrepresentable", None) => filament_exact::Needed::Unrepresentable,
-                _ => return None,
-            };
-            let unit = needed["unit"].as_str()?;
-            let unit = [
-                StopUnit::Bits,
-                StopUnit::Digits,
-                StopUnit::Places,
-                StopUnit::Bytes,
-                StopUnit::Scalars,
-                StopUnit::Edges,
-                StopUnit::Occurrences,
-                StopUnit::Frames,
-                StopUnit::Count,
-            ]
+/// The incomplete record [`incomplete_json`] wrote.
+pub fn incomplete_of(value: &Json) -> Option<filament_exact::Incomplete> {
+    let text = |member: &str| value[member].as_str();
+    Some(filament_exact::Incomplete {
+        limit_kind: filament_exact::LimitKind::ALL
             .into_iter()
-            .find(|candidate| candidate.as_str() == unit)?;
-            Some(StopNeeded { amount, unit })
-        }
-    };
-    Some(Box::new(StopRecord {
-        cause,
-        setting,
-        bound,
-        needed,
-        location: None,
-        call_stack: Vec::new(),
-        position: None,
-        steps: None,
-    }))
-}
-
-/// The static spelling of the setting `name`, when `name` is one a stop names.
-fn stop_setting(name: &str) -> Option<&'static str> {
-    use fsl_foundation::stop_record::{limit_setting, DEADLINE_SETTING, LIVE_FRAMES_SETTING};
-    fsl_foundation::setting::SettingName::from_name(name)
-        .map(fsl_foundation::setting::SettingName::name)
-        .or_else(|| {
-            filament_exact::LimitKind::ALL
-                .into_iter()
-                .map(limit_setting)
-                .find(|setting| *setting == name)
-        })
-        .or_else(|| {
-            [
-                LIVE_FRAMES_SETTING,
-                DEADLINE_SETTING,
-                fsl_replay_spine::route::BUILDER_BYTES_SETTING,
-            ]
+            .find(|kind| Some(kind.as_str()) == text("limit_kind"))?,
+        limit: value["limit"].as_u64()?,
+        consumed: value["consumed"].as_u64()?,
+        next_charge: text("next_charge")?.parse().ok()?,
+        charge_point: filament_exact::ChargePoint::ALL
             .into_iter()
-            .find(|setting| *setting == name)
-        })
+            .find(|point| Some(point.as_str()) == text("charge_point"))?,
+    })
 }
 
 /// FR-330-AC-18: the identity of the record sample at `index`, its index.
@@ -603,38 +542,9 @@ fn cancelled(cancel: &Cancel) -> Result<(), ClauseRefusal> {
     }
 }
 
-/// The refusal of a kernel stop met while building a value outside an
-/// evaluation: a cancel is the caller's, any other stop carries its record.
-fn stop_refusal(exec: &Exec<'_>, stop: filament_exact::Stop) -> ClauseRefusal {
-    match stop {
-        filament_exact::Stop::Cancelled { cause } => ClauseRefusal::Cancelled(cause),
-        stop => exec.stop_record(stop).map_or_else(
-            |_| refusal::fault("kernel-construction-stops-at-a-bound"),
-            ClauseRefusal::Stopped,
-        ),
-    }
-}
-
-/// The kernel rational of `value`, built under the context's limits.
-fn timed_value(
-    value: ExactRational,
-    exec: &Exec<'_>,
-) -> Result<filament_exact::Rational, ClauseRefusal> {
-    let numerator: filament_exact::Integer = value.numerator().into();
-    let denominator: filament_exact::Integer = value.denominator().into();
-    filament_exact::Rational::from_parts(
-        &numerator,
-        &denominator,
-        exec.bounds(),
-        exec.storage().budget(),
-    )
-    .map_err(|stop| stop_refusal(exec, stop))
-}
-
-/// The order of two exact stamps.
-fn timed_order(left: ExactRational, right: ExactRational) -> std::cmp::Ordering {
-    let cross = |numerator: i64, denominator: i64| i128::from(numerator) * i128::from(denominator);
-    cross(left.numerator(), right.denominator()).cmp(&cross(right.numerator(), left.denominator()))
+fn timed_value(value: ExactRational) -> filament_exact::Rational {
+    filament_exact::Rational::new(value.numerator().into(), value.denominator().into())
+        .expect("an ExactRational has a positive denominator")
 }
 
 /// Whether the finite-window report of `report` has a decisive basis.
@@ -657,10 +567,7 @@ impl<'a> ClauseState<'a> {
         package: &'a fsl_package::CheckedPackage,
         clause: &'a CheckedTemporalClauseNode,
         request: &ClauseOpen<'a>,
-        cancel: &Cancel,
     ) -> Result<Self, ClauseRefusal> {
-        let bounds = route_bounds(request.limits.accounting, cancel);
-        let exec = route_exec(&bounds);
         let declared = package
             .checked()
             .temporal_clauses()
@@ -740,7 +647,8 @@ impl<'a> ClauseState<'a> {
         let mut exhausted = None;
         let stream = match reading {
             Reading::Streamed | Reading::Subject => {
-                match ClauseStream::open(clause.clause(), &exec) {
+                let mut meter = Meter::new(request.limits.accounting);
+                match ClauseStream::open(clause.clause(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
@@ -760,7 +668,8 @@ impl<'a> ClauseState<'a> {
             // profile it does not read is refused by the run before any
             // position is read.
             Reading::Snapshot if request.kind != ClauseTraceKind::Timestamped => {
-                match ClauseStream::open(clause.clause(), &exec) {
+                let mut meter = Meter::new(request.limits.accounting);
+                match ClauseStream::open(clause.clause(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
@@ -959,9 +868,7 @@ impl<'a> ClauseState<'a> {
         let index =
             u64::try_from(self.seen.len()).map_err(|_| refusal::fault("position-in-u64"))?;
         let mark = self.mark();
-        let bounds = route_bounds(self.open.limits.accounting, cancel);
-        let exec = route_exec(&bounds);
-        let exec = &exec;
+        let mut meter = Meter::new(self.open.limits.accounting).with_cancel(cancel.clone());
         self.fresh_snapshot = match &position.value {
             AdmittedValue::Snapshot(_) if self.reading == Reading::Snapshot => None,
             AdmittedValue::Snapshot(bytes) => {
@@ -991,13 +898,13 @@ impl<'a> ClauseState<'a> {
         });
         let read = (|| {
             match position.value {
-                AdmittedValue::Sample(sample) => self.read(index, sample, exec)?,
+                AdmittedValue::Sample(sample) => self.read(index, sample, &mut meter)?,
                 AdmittedValue::Snapshot(bytes) if self.reading == Reading::Snapshot => {
                     self.push_snapshot(index, &document, bytes);
                     // A `Timestamped` trace's positions are read once progress
                     // covers them, in canonical order (`order_covered`).
                     if self.open.kind != ClauseTraceKind::Timestamped {
-                        self.read_pending(index, exec)?;
+                        self.read_pending(index, &mut meter)?;
                     }
                 }
                 AdmittedValue::Snapshot(_) => {}
@@ -1006,7 +913,7 @@ impl<'a> ClauseState<'a> {
         })();
         let evaluated = read
             .and_then(|()| cancelled(cancel))
-            .and_then(|()| self.evaluate(self.progress, false, exec, cancel));
+            .and_then(|()| self.evaluate(self.progress, false, &mut meter, cancel));
         if evaluated.is_err() {
             self.restore(mark);
         } else {
@@ -1059,9 +966,8 @@ impl<'a> ClauseState<'a> {
         cancelled(cancel)?;
         let mark = self.mark();
         self.through = Some(through);
-        let bounds = route_bounds(self.open.limits.accounting, cancel);
-        let exec = route_exec(&bounds);
-        match self.evaluate(None, false, &exec, cancel) {
+        let mut meter = Meter::new(self.open.limits.accounting).with_cancel(cancel.clone());
+        match self.evaluate(None, false, &mut meter, cancel) {
             Ok(advance) => Ok(advance),
             Err(refusal) => {
                 self.restore(mark);
@@ -1140,15 +1046,13 @@ impl<'a> ClauseState<'a> {
         let AdmittedValue::Sample(sample) = position.value else {
             return Err(refusal::fault("streamed-position-is-a-sample"));
         };
-        let bounds = route_bounds(self.open.limits.accounting, cancel);
-        let exec = route_exec(&bounds);
-        let exec = &exec;
+        let mut meter = Meter::new(self.open.limits.accounting).with_cancel(cancel.clone());
         let mut stream = self.stream.clone();
         let mut exhausted = self.exhausted.clone();
         let mut stop = self.stop.clone();
         let mut stop_text = None;
         if let (Some(carried), None) = (stream.as_mut(), exhausted.as_ref()) {
-            match push_sample(self.package, self.node, carried, &sample, exec) {
+            match push_sample(self.package, self.node, carried, &sample, &mut meter) {
                 Ok(read) => {
                     if !read.is_empty() && stop.is_none() {
                         stop = Some((index, sample.clone()));
@@ -1171,7 +1075,8 @@ impl<'a> ClauseState<'a> {
         }
         let mut held_text = None;
         if self.lettered() {
-            let entry = read_sample_letter(self.package, self.node, &sample, exec);
+            let mut letter_meter = Meter::new(self.open.limits.accounting);
+            let entry = read_sample_letter(self.package, self.node, &sample, &mut letter_meter);
             // A sample the letter did not reduce is held, and its text with it.
             if matches!(entry, TapeEntry::Held(_)) {
                 held_text = Some(position.reference.identity.clone());
@@ -1193,8 +1098,8 @@ impl<'a> ClauseState<'a> {
         let report = self.streamed_report(
             stream.as_mut(),
             stop.as_ref(),
-            exhausted.as_deref(),
-            exec,
+            exhausted.as_ref(),
+            &mut meter,
         );
         let open_window = self.open_window.borrow().clone();
         let report = match construction_result(report) {
@@ -1207,7 +1112,7 @@ impl<'a> ClauseState<'a> {
             }
         };
         let decided =
-            cancelled(cancel).and_then(|()| self.decided(&report, None, cancel, exec));
+            cancelled(cancel).and_then(|()| self.decided(&report, None, cancel, &mut meter));
         let decided = match decided {
             Ok(decided) => decided,
             Err(refusal) => {
@@ -1217,7 +1122,7 @@ impl<'a> ClauseState<'a> {
                 return Err(refusal);
             }
         };
-        let Advance { report, decided } = finish_advance(report, decided);
+        let Advance { report, decided } = finish_advance(report, decided, &meter);
         self.stream = stream;
         self.stop = stop;
         if let (Some((at, _)), Some(text)) = (self.stop.as_ref(), stop_text) {
@@ -1237,20 +1142,20 @@ impl<'a> ClauseState<'a> {
         &self,
         mut stream: Option<&mut ClauseStream>,
         stop: Option<&(u64, Value)>,
-        exhausted: Option<&StopRecord>,
-        exec: &Exec<'_>,
+        exhausted: Option<&filament_exact::Incomplete>,
+        meter: &mut Meter,
     ) -> ClauseRunReport {
         let result = match (exhausted, stream.as_deref_mut()) {
             (Some(incomplete), _) => Ok(TemporalOutcomeView::Owned(TemporalOutcome::Incomplete(
                 incomplete.clone(),
             ))),
-            (None, Some(stream)) => stream.outcome(exec),
+            (None, Some(stream)) => stream.outcome(meter),
             (None, None) => Err(fsl_eval::temporal::TemporalRefusal::Fault(
                 InternalFault::new("clause-state", "streamed-state-has-its-stream"),
             )),
         };
         let read = stop
-            .map(|(index, sample)| read_sample_stop(self.package, self.node, sample, *index, exec))
+            .map(|(index, sample)| read_sample_stop(self.package, self.node, sample, *index, meter))
             .unwrap_or_default();
         let inactive = stream.as_deref().is_some_and(ClauseStream::inactive)
             && matches!(
@@ -1265,13 +1170,14 @@ impl<'a> ClauseState<'a> {
             decisive: None,
             captures: Vec::new(),
         };
+        let usage = ClauseRunUsage::from_meter(meter, Default::default());
         streamed_sample_report(
             self.package,
             self.open.sources,
             self.node,
             observed,
-            ClauseRunUsage::default(),
-            exec,
+            usage,
+            meter,
             || {
                 TraceInput::Finite(
                     self.seen
@@ -1285,11 +1191,12 @@ impl<'a> ClauseState<'a> {
 
     /// Read the sample at `index` into its letter, and drop the samples no
     /// window still reads.
-    fn read(&mut self, index: u64, sample: Value, exec: &Exec<'_>) -> Result<(), ClauseRefusal> {
+    fn read(&mut self, index: u64, sample: Value, step: &mut Meter) -> Result<(), ClauseRefusal> {
+        let mut meter = Meter::new(self.open.limits.accounting);
         match self.reading {
             Reading::Values | Reading::Streamed | Reading::Snapshot | Reading::Refused => {}
             Reading::Observed => {
-                let entry = read_sample_letter(self.package, self.node, &sample, exec);
+                let entry = read_sample_letter(self.package, self.node, &sample, &mut meter);
                 // A sample read into its letter is not held, nor its text.
                 if matches!(entry, TapeEntry::Read(_)) {
                     self.texts.remove(&index);
@@ -1299,7 +1206,7 @@ impl<'a> ClauseState<'a> {
             Reading::Subject => {
                 self.values.insert(index, sample);
                 let reach = self.window_reach();
-                self.push_subject(index, reach, exec)?;
+                self.push_subject(index, reach, step)?;
                 let read = read_subject_letter(
                     self.package,
                     self.node,
@@ -1311,7 +1218,7 @@ impl<'a> ClauseState<'a> {
                     },
                     index,
                     self.open.limits.max_window_values,
-                    exec,
+                    &mut meter,
                 );
                 match read {
                     Some((letter, captures)) => {
@@ -1385,14 +1292,14 @@ impl<'a> ClauseState<'a> {
     }
 
     /// FR-820: read the sample at `index`, which `values` holds, into the
-    /// trace-subject stream on `exec`, keep the atom values its decisive
+    /// trace-subject stream on `meter`, keep the atom values its decisive
     /// aggregate may still read, and pin the window of a position at which the
     /// reading stopped, so the stop is read again from the state's bytes.
     fn push_subject(
         &mut self,
         index: u64,
         reach: Option<u64>,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Result<(), ClauseRefusal> {
         let (Some(stream), None) = (self.stream.as_mut(), self.exhausted.as_ref()) else {
             return Ok(());
@@ -1405,7 +1312,7 @@ impl<'a> ClauseState<'a> {
             &self.values,
             &self.captures,
             self.open.limits.max_window_values,
-            exec,
+            meter,
         ) {
             Ok(read) => {
                 self.captures = read.captures;
@@ -1445,12 +1352,12 @@ impl<'a> ClauseState<'a> {
 
     /// FR-330-AC-17's report over the positions seen, from the trace-subject
     /// stream's outcome.
-    fn subject_stream_report(&mut self, exec: &Exec<'_>) -> ClauseRunReport {
+    fn subject_stream_report(&mut self, meter: &mut Meter) -> ClauseRunReport {
         let result = match (&self.exhausted, &mut self.stream) {
             (Some(incomplete), _) => Ok(TemporalOutcomeView::Owned(TemporalOutcome::Incomplete(
                 incomplete.clone(),
             ))),
-            (None, Some(stream)) => stream.outcome(exec),
+            (None, Some(stream)) => stream.outcome(meter),
             (None, None) => Err(fsl_eval::temporal::TemporalRefusal::Fault(
                 InternalFault::new("clause-state", "subject-state-has-its-stream"),
             )),
@@ -1466,8 +1373,7 @@ impl<'a> ClauseState<'a> {
             inactive,
             self.undefined_atom,
             &self.atom_values,
-            ClauseRunUsage::default(),
-            exec,
+            ClauseRunUsage::from_meter(meter, Default::default()),
         );
         if matches!(
             report.disposition,
@@ -1502,10 +1408,9 @@ impl<'a> ClauseState<'a> {
         cancel: &Cancel,
     ) -> Result<Advance, ClauseRefusal> {
         cancelled(cancel)?;
-        let bounds = route_bounds(self.open.limits.accounting, cancel);
-        let exec = route_exec(&bounds);
+        let mut meter = Meter::new(self.open.limits.accounting).with_cancel(cancel.clone());
         let mark = self.mark();
-        let advance = match self.evaluate(Some(*progress), true, &exec, cancel) {
+        let advance = match self.evaluate(Some(*progress), true, &mut meter, cancel) {
             Ok(advance) => advance,
             Err(refusal) => {
                 self.restore(mark);
@@ -1526,7 +1431,6 @@ impl<'a> ClauseState<'a> {
         cell: &'c RefCell<Option<TraceInput>>,
         seen: usize,
         mut shape: TraceInput,
-        exec: &Exec<'_>,
     ) -> Result<std::cell::Ref<'c, TraceInput>, ClauseRefusal> {
         let positions = self.seen.get(..seen).unwrap_or(&self.seen);
         {
@@ -1612,13 +1516,11 @@ impl<'a> ClauseState<'a> {
                     *prefix = positions
                         .iter()
                         .zip(&self.timed_stamps)
-                        .map(|(position, stamp)| {
-                            Ok(TimedObservation {
-                                document: position.reference.clone(),
-                                stamp: timed_value(*stamp, exec)?,
-                            })
+                        .map(|(position, stamp)| TimedObservation {
+                            document: position.reference.clone(),
+                            stamp: timed_value(*stamp),
                         })
-                        .collect::<Result<_, ClauseRefusal>>()?;
+                        .collect();
                 }
                 TraceInput::Lasso { .. } | TraceInput::Model { .. } => {}
             }
@@ -1634,28 +1536,20 @@ impl<'a> ClauseState<'a> {
         &self,
         seen: usize,
         assertion: ProgressAssertion,
-        exec: &Exec<'_>,
     ) -> Result<std::cell::Ref<'_, TraceInput>, ClauseRefusal> {
-        self.carried_trace(&self.trace, seen, self.trace_shape(assertion, exec)?, exec)
+        self.carried_trace(&self.trace, seen, self.trace_shape(assertion))
     }
 
     /// The trace under `assertion`, listing no position.
     #[implements("FR-643-AC-10")]
-    fn trace_shape(
-        &self,
-        assertion: ProgressAssertion,
-        exec: &Exec<'_>,
-    ) -> Result<TraceInput, ClauseRefusal> {
+    fn trace_shape(&self, assertion: ProgressAssertion) -> TraceInput {
         let refs = Vec::new;
-        Ok(match (self.open.kind, self.open.binding.as_ref()) {
+        match (self.open.kind, self.open.binding.as_ref()) {
             (ClauseTraceKind::Timed, binding) => TraceInput::Timed {
                 prefix: Vec::new(),
                 repeat: Vec::new(),
                 period: None,
-                through: self
-                    .through
-                    .map(|through| timed_value(through, exec))
-                    .transpose()?,
+                through: self.through.map(timed_value),
                 binding: binding.cloned(),
             },
             (ClauseTraceKind::Progressed, Some(binding)) => TraceInput::Progressed {
@@ -1679,7 +1573,7 @@ impl<'a> ClauseState<'a> {
                 }),
             },
             _ => TraceInput::Finite(refs()),
-        })
+        }
     }
 
     fn open_assertion() -> ProgressAssertion {
@@ -1714,7 +1608,7 @@ impl<'a> ClauseState<'a> {
         seen: usize,
         open: bool,
         cancel: &Cancel,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> ClauseRunReport {
         let request = PackageTemporalRequest {
             package: self.package,
@@ -1762,7 +1656,7 @@ impl<'a> ClauseState<'a> {
                         snapshot: Some(snapshot),
                         admission: Some(admission),
                     }),
-                    exec,
+                    meter,
                 )
             });
         }
@@ -1792,7 +1686,7 @@ impl<'a> ClauseState<'a> {
                 })
             }
         };
-        run_package_temporal_over(&request, tape, exec)
+        run_package_temporal_over(&request, tape, meter)
     }
 
     /// Read the current prefix without freezing the still-uncovered tail's
@@ -1802,13 +1696,13 @@ impl<'a> ClauseState<'a> {
         &mut self,
         assertion: Option<ProgressAssertion>,
         asserting_progress: bool,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
         cancel: &Cancel,
     ) -> Result<Advance, ClauseRefusal> {
         let mark = self.mark();
         let committed = self.evaluated.map_or(0, |(seen, _)| seen);
         let evaluated = (|| {
-            self.order_covered(exec)?;
+            self.order_covered(meter)?;
             let report = {
                 // Observing an uncovered prefix asserts no progress. In
                 // particular, the default open assertion must not regress a
@@ -1822,9 +1716,8 @@ impl<'a> ClauseState<'a> {
                 let trace = self.trace_of(
                     self.seen.len(),
                     assertion.unwrap_or_else(Self::open_assertion),
-                    exec,
                 )?;
-                let mut report = self.run(&trace, self.seen.len(), false, cancel, exec);
+                let mut report = self.run(&trace, self.seen.len(), false, cancel, meter);
                 if assertion.is_none() && ledger.is_some() {
                     report.ledger = ledger;
                 }
@@ -1836,8 +1729,8 @@ impl<'a> ClauseState<'a> {
             if let Some(refusal) = report.disposition.take_progress_refusal() {
                 return Err(ClauseRefusal::Contradiction(refusal));
             }
-            let decided = self.decided(&report, assertion, cancel, exec)?;
-            Ok(finish_advance(report, decided))
+            let decided = self.decided(&report, assertion, cancel, meter)?;
+            Ok(finish_advance(report, decided, meter))
         })();
         self.restore(mark);
         // A temporary canonical ordering can differ even when its last
@@ -1856,29 +1749,29 @@ impl<'a> ClauseState<'a> {
         &mut self,
         assertion: Option<ProgressAssertion>,
         asserting_progress: bool,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
         cancel: &Cancel,
     ) -> Result<Advance, ClauseRefusal> {
         if !self.evaluable(assertion) {
             if self.open.kind == ClauseTraceKind::Timestamped && !self.seen.is_empty() {
-                return self.provisional_advance(assertion, asserting_progress, exec, cancel);
+                return self.provisional_advance(assertion, asserting_progress, meter, cancel);
             }
             return Ok(Advance {
                 report: Arc::clone(&self.report),
                 decided: None,
             });
         }
-        self.order_covered(exec)?;
+        self.order_covered(meter)?;
         let seen = self.seen.len();
         let report = match self.reading {
-            Reading::Subject => self.subject_stream_report(exec),
+            Reading::Subject => self.subject_stream_report(meter),
             Reading::Snapshot if self.open.kind == ClauseTraceKind::Finite => {
-                self.snapshot_finite_report(exec)
+                self.snapshot_finite_report(meter)
             }
-            Reading::Refused => self.refused_report(cancel, exec)?,
+            Reading::Refused => self.refused_report(cancel, meter)?,
             Reading::Observed | Reading::Streamed | Reading::Values | Reading::Snapshot => {
-                let trace = self.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion), exec)?;
-                self.run(&trace, seen, false, cancel, exec)
+                let trace = self.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion))?;
+                self.run(&trace, seen, false, cancel, meter)
             }
         };
         let report = construction_result(report)?;
@@ -1887,10 +1780,10 @@ impl<'a> ClauseState<'a> {
         if let Some(refusal) = report.disposition.take_progress_refusal() {
             return Err(ClauseRefusal::Contradiction(refusal));
         }
-        let mut decided = self.decided(&report, assertion, cancel, exec)?;
+        let mut decided = self.decided(&report, assertion, cancel, meter)?;
         // Cache reads share this call's evaluation allowance. Stage their
         // replacements until every read and the final cancellation check pass.
-        let cache = match self.drop_unread_window_samples(assertion, seen, &report, exec) {
+        let cache = match self.drop_unread_window_samples(assertion, seen, &report, meter) {
             Ok(replacements) => Ok(replacements),
             Err(StreamStop::Incomplete(incomplete)) => Err(incomplete),
             Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
@@ -1909,7 +1802,7 @@ impl<'a> ClauseState<'a> {
                 Vec::new()
             }
         };
-        let Advance { report, decided } = finish_advance(report, decided);
+        let Advance { report, decided } = finish_advance(report, decided, meter);
         if matches!(
             self.reading,
             Reading::Observed | Reading::Snapshot | Reading::Subject
@@ -1959,10 +1852,9 @@ impl<'a> ClauseState<'a> {
         assertion: Option<ProgressAssertion>,
         evaluated: usize,
         report: &ClauseRunReport,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Result<Vec<(usize, TapeEntry)>, StreamStop> {
         use filament_exact::{Integer, Rational};
-        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
         // A stopped reading already names its first cause. Its values remain
         // held; speculative cache work must not replace that cause.
         if !matches!(report.disposition, ClauseDisposition::Temporal(_))
@@ -1976,7 +1868,7 @@ impl<'a> ClauseState<'a> {
             return Ok(Vec::new());
         }
         if self.position_windows() {
-            return self.summarize_position_windows(exec);
+            return self.summarize_position_windows(meter);
         }
         let Some(assertion) = assertion else {
             return Ok(Vec::new());
@@ -2018,24 +1910,14 @@ impl<'a> ClauseState<'a> {
         // samples below `samples` are read as window members by no later
         // anchor (the newest closed anchor is one tick below `anchors`, and its
         // window reaches `reach` further back).
-        let anchors = i128::from(covered) - i128::from(horizon.saturating_add(widening));
-        // `stamp < anchors - reach - 1` is `reach < anchors - stamp - 1`, an
-        // order between `reach` and a whole number.
-        let below_samples = |stamp: u64| -> Result<bool, StreamStop> {
-            let room = (anchors - i128::from(stamp) - 1).to_string();
-            let built = Integer::parse_canonical(&room, bounds, storage).and_then(|room| {
-                Rational::from_parts(&room, &Integer::from(1_u64), bounds, storage)
-            });
-            match built {
-                Ok(room) => Ok(reach < room),
-                // A bound stop ends the reading; a sample stays held when the
-                // refusal is not one.
-                Err(stop) => exec
-                    .stop_record(stop)
-                    .map_or(Ok(false), |record| Err(StreamStop::Incomplete(record))),
-            }
-        };
+        let anchors = Rational::from_integer(Integer::from(covered)).sub(&Rational::from_integer(
+            Integer::from(horizon.saturating_add(widening)),
+        ));
+        let samples = anchors
+            .sub(&reach)
+            .sub(&Rational::from_integer(Integer::from(1_u64)));
         let evaluated = evaluated.min(self.seen.len());
+        let stamp = |position: &Seen| Rational::from_integer(Integer::from(position.stamp));
         let admission = self.admission.borrow();
         let Some(trace) = admission.trace_ref() else {
             return Ok(Vec::new());
@@ -2058,7 +1940,7 @@ impl<'a> ClauseState<'a> {
             match self.tape.entries().get(index) {
                 // The atoms of an anchor no activation reads again are read
                 // now, while its window's samples are held.
-                Some(TapeEntry::Held(sample)) if i128::from(position.stamp) < anchors => {
+                Some(TapeEntry::Held(sample)) if stamp(position) < anchors => {
                     if let Some(letter) = fsl_eval::temporal::read_anchor_letter(
                         self.package,
                         self.node,
@@ -2071,12 +1953,12 @@ impl<'a> ClauseState<'a> {
                             silent_from: None,
                             max_window_values: self.open.limits.max_window_values,
                         },
-                        exec,
+                        meter,
                     )? {
                         replacements.push((index, TapeEntry::Anchored(sample.clone(), letter)));
                     }
                 }
-                Some(TapeEntry::Anchored(_, letter)) if below_samples(position.stamp)? => {
+                Some(TapeEntry::Anchored(_, letter)) if stamp(position) < samples => {
                     let letter = letter.clone();
                     replacements.push((index, TapeEntry::Read(letter)));
                 }
@@ -2097,7 +1979,7 @@ impl<'a> ClauseState<'a> {
     )]
     fn summarize_position_windows(
         &self,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Result<Vec<(usize, TapeEntry)>, StreamStop> {
         let admission = self.admission.borrow();
         let Some(trace) = admission.trace_ref() else {
@@ -2120,7 +2002,7 @@ impl<'a> ClauseState<'a> {
                     silent_from: None,
                     max_window_values: self.open.limits.max_window_values,
                 },
-                exec,
+                meter,
             )? {
                 let sample = sample.clone();
                 replacements.push((index, TapeEntry::Anchored(sample, letter)));
@@ -2137,10 +2019,10 @@ impl<'a> ClauseState<'a> {
     fn refused_report(
         &self,
         cancel: &Cancel,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Result<ClauseRunReport, ClauseRefusal> {
         let trace = TraceInput::Finite(vec![index_reference(0)]);
-        let report = self.run(&trace, 1, false, cancel, exec);
+        let report = self.run(&trace, 1, false, cancel, meter);
         if report.category() != filament_semantic_value::catalog::Category::Refusal {
             return Err(refusal::fault("finite-sample-reading-is-refused"));
         }
@@ -2153,7 +2035,7 @@ impl<'a> ClauseState<'a> {
     /// reads them at the positions the batch run gives them. Every earlier
     /// position is stamped below them (FR-643 "Order").
     #[ix_trace_rs::string_edge]
-    fn order_covered(&mut self, exec: &Exec<'_>) -> Result<(), ClauseRefusal> {
+    fn order_covered(&mut self, meter: &mut Meter) -> Result<(), ClauseRefusal> {
         if self.open.kind != ClauseTraceKind::Timestamped
             || !matches!(self.reading, Reading::Observed | Reading::Snapshot)
         {
@@ -2251,7 +2133,7 @@ impl<'a> ClauseState<'a> {
             }
         }
         if self.reading == Reading::Snapshot {
-            self.read_pending(first, exec)?;
+            self.read_pending(first, meter)?;
         }
         Ok(())
     }
@@ -2263,7 +2145,7 @@ impl<'a> ClauseState<'a> {
         report: &ClauseRunReport,
         assertion: Option<ProgressAssertion>,
         cancel: &Cancel,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Result<Option<ClauseDecision>, ClauseRefusal> {
         Ok(match self.node.clause().profile() {
             TemporalProfile::InfiniteTrace => matches!(
@@ -2299,7 +2181,7 @@ impl<'a> ClauseState<'a> {
             }
             TemporalProfile::EventPositionFalseExtension
             | TemporalProfile::FixedSampleFalseExtension => self
-                .open_scope(assertion, cancel, exec)?
+                .open_scope(assertion, cancel, meter)?
                 .map(|report| ClauseDecision::Open(Box::new(report))),
             TemporalProfile::Timed => matches!(
                 report.disposition,
@@ -2322,7 +2204,7 @@ impl<'a> ClauseState<'a> {
         &self,
         assertion: Option<ProgressAssertion>,
         cancel: &Cancel,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Result<Option<ClauseRunReport>, ClauseRefusal> {
         let clause = self.node.clause();
         let binding = match self.open.authentication.as_deref() {
@@ -2367,9 +2249,8 @@ impl<'a> ClauseState<'a> {
                 lower_boundary: self.open.lower_boundary,
                 binding,
             },
-            exec,
         )?;
-        let report = self.run(&trace, self.seen.len(), true, cancel, exec);
+        let report = self.run(&trace, self.seen.len(), true, cancel, meter);
         let report = construction_result(report)?;
         cancelled(cancel)?;
         Ok((decisive_window(&report)
@@ -2551,10 +2432,7 @@ impl<'a> ClauseState<'a> {
         cancel: &Cancel,
     ) -> Result<Self, ClauseRefusal> {
         let mismatch = || ClauseRefusal::StateMismatch;
-        let mut state = Self::open(package, clause, request, cancel)?;
-        let bounds = route_bounds(request.limits.accounting, cancel);
-        let exec = route_exec(&bounds);
-        let exec = &exec;
+        let mut state = Self::open(package, clause, request)?;
         let (object, stream_member) = split_document(bytes).ok_or_else(mismatch)?;
         let stream_text = stream_member.get();
         const MEMBERS: [&str; 14] = [
@@ -2592,13 +2470,13 @@ impl<'a> ClauseState<'a> {
                 || !state
                     .timed_stamps
                     .windows(2)
-                    .all(|pair| timed_order(pair[0], pair[1]).is_le())
+                    .all(|pair| timed_value(pair[0]) <= timed_value(pair[1]))
                 || state.through.is_some_and(|through| {
                     through.numerator() < 0
                         || state
                             .timed_stamps
                             .last()
-                            .is_some_and(|stamp| timed_order(through, *stamp).is_lt())
+                            .is_some_and(|stamp| timed_value(through) < timed_value(*stamp))
                 })
             {
                 return Err(mismatch());
@@ -2657,7 +2535,6 @@ impl<'a> ClauseState<'a> {
                     &reference,
                     text("document"),
                     &position["letter"],
-                    exec,
                 )?;
             } else if let Some(document) = text("document") {
                 state
@@ -2756,10 +2633,11 @@ impl<'a> ClauseState<'a> {
                         .ok_or_else(mismatch)?,
                 ),
             };
+            let mut meter = Meter::new(request.limits.accounting).with_cancel(cancel.clone());
             state.stream = match stream_text {
                 "null" => None,
                 carried => Some(
-                    ClauseStream::from_state(clause.clause(), carried.as_bytes(), exec)
+                    ClauseStream::from_state(clause.clause(), carried.as_bytes(), &mut meter)
                         .ok_or_else(mismatch)?,
                 ),
             };
@@ -2772,16 +2650,17 @@ impl<'a> ClauseState<'a> {
                     &state.values,
                     &state.captures,
                     request.limits.max_window_values,
-                    exec,
+                    &mut meter,
                 );
                 state.first_undefined = read.first_undefined;
             }
         }
         if state.reading == Reading::Snapshot {
-            state.restore_snapshot(stream_text, object["stop"].as_u64(), exec)?;
+            let mut meter = Meter::new(request.limits.accounting).with_cancel(cancel.clone());
+            state.restore_snapshot(stream_text, object["stop"].as_u64(), &mut meter)?;
             if request.kind == ClauseTraceKind::Finite {
                 if !state.seen.is_empty() {
-                    let mut report = state.snapshot_finite_report(exec);
+                    let mut report = state.snapshot_finite_report(&mut meter);
                     // A checkpoint whose original advance exhausted its
                     // accounting limit must report that same incomplete
                     // record after readback. Re-evaluating the snapshot can
@@ -2798,21 +2677,22 @@ impl<'a> ClauseState<'a> {
             }
         }
         if state.reading == Reading::Streamed {
+            let mut meter = Meter::new(request.limits.accounting).with_cancel(cancel.clone());
             if state.exhausted.is_some() {
                 // A work limit ended the evaluation: its report is that
                 // limit's, and the stream is not carried.
                 state.report = Arc::new(state.streamed_report(
                     None,
                     None,
-                    state.exhausted.as_deref(),
-                    exec,
+                    state.exhausted.as_ref(),
+                    &mut meter,
                 ));
                 state.stream = None;
                 state.evaluated = Some((state.seen.len(), None));
                 return Ok(state);
             }
             let mut stream =
-                ClauseStream::from_state(clause.clause(), stream_text.as_bytes(), exec)
+                ClauseStream::from_state(clause.clause(), stream_text.as_bytes(), &mut meter)
                     .ok_or_else(mismatch)?;
             if let Some(index) = object["stop"].as_u64() {
                 let position = state
@@ -2820,7 +2700,7 @@ impl<'a> ClauseState<'a> {
                     .get(usize::try_from(index).map_err(|_| mismatch())?)
                     .ok_or_else(mismatch)?;
                 let sample = admit(index, &position.reference)?;
-                let read = read_sample_stop(package, clause, &sample, index, exec);
+                let read = read_sample_stop(package, clause, &sample, index, &mut meter);
                 let refused = match &read.stopped {
                     Some(fsl_eval::temporal::HoldsStop::Refused { at, .. }) => Some(*at),
                     _ => None,
@@ -2840,7 +2720,7 @@ impl<'a> ClauseState<'a> {
                 Some(&mut stream),
                 state.stop.as_ref(),
                 None,
-                exec,
+                &mut meter,
             ));
             state.stream = Some(stream);
             state.evaluated = Some((state.seen.len(), None));
@@ -2857,13 +2737,14 @@ impl<'a> ClauseState<'a> {
                 None | Some(Json::Null) => None,
                 Some(value) => Some(assertion_of(value).ok_or_else(mismatch)?),
             };
+            let mut meter = Meter::new(request.limits.accounting).with_cancel(cancel.clone());
             let mut report = if state.reading == Reading::Subject {
-                state.subject_stream_report(exec)
+                state.subject_stream_report(&mut meter)
             } else if state.reading == Reading::Refused {
-                state.refused_report(cancel, exec)?
+                state.refused_report(cancel, &mut meter)?
             } else {
-                let trace = state.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion), exec)?;
-                state.run(&trace, seen, false, cancel, exec)
+                let trace = state.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion))?;
+                state.run(&trace, seen, false, cancel, &mut meter)
             };
             if matches!(state.reading, Reading::Observed | Reading::Snapshot) {
                 if let Some(incomplete) = &state.exhausted {
@@ -2878,7 +2759,8 @@ impl<'a> ClauseState<'a> {
             && !state.seen.is_empty()
             && !state.evaluable(state.progress)
         {
-            state.provisional_advance(state.progress, false, exec, cancel)?;
+            let mut meter = Meter::new(request.limits.accounting).with_cancel(cancel.clone());
+            state.provisional_advance(state.progress, false, &mut meter, cancel)?;
         }
         Ok(state)
     }

@@ -6,11 +6,11 @@ pub(crate) use super::stack::{on_small_stack, on_stack, DEPTH, TIGHT_STACK};
 
 use super::counterexample::TermLocus;
 use super::expand::Exp;
-use filament_exact::Rational;
+use super::q;
 use fsl_semantics::check::{ArithmeticOp, LogicOp};
 
 pub(crate) fn number(value: i64) -> Exp {
-    Exp::Number(Rational::from_integer(value.into()))
+    Exp::Number(q(value))
 }
 
 /// `-(-(... 1))`, `depth` negations deep.
@@ -60,12 +60,12 @@ pub(super) fn not_chain(depth: usize) -> super::exact::Formula {
 pub(super) fn unary_chain(depth: usize, past: bool) -> super::exact::Formula {
     use super::exact::Formula;
     use super::signal::Window;
-    let one = Rational::from_integer(1_i64.into());
+    let one = q(1);
     let mut formula = Formula::Atom(0);
     for _ in 0..depth {
         formula = Formula::Unary {
             window: Window {
-                lower: Rational::from_integer(0_i64.into()),
+                lower: q(0),
                 lower_open: false,
                 upper: Some(one.clone()),
                 upper_open: false,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Check candidate continuity with the checker's own fair-cycle kernel.
 use super::scc::{has_fair_cycle, ProductGraph};
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Vertex};
 use fsl_replay_base::refinement::vocabulary::{
     CandidateFairState, CandidateFairStep, CandidateLivenessError,
@@ -20,7 +20,7 @@ pub fn candidate_lasso_has_fair_run(
     positions: &[Vec<CandidateFairState>],
     steps: &[Vec<CandidateFairStep>],
     constraints: &[Constraint],
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, CandidateLivenessError> {
     candidate_lasso_has_fair_run_inner(positions, steps, None, constraints, exec)
 }
@@ -32,7 +32,7 @@ pub fn candidate_lasso_has_fair_run_with_recurring_edge(
     steps: &[Vec<CandidateFairStep>],
     recurring: &[Vec<bool>],
     constraints: &[Constraint],
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, CandidateLivenessError> {
     candidate_lasso_has_fair_run_inner(positions, steps, Some(recurring), constraints, exec)
 }
@@ -51,7 +51,7 @@ fn candidate_lasso_has_fair_run_inner(
     steps: &[Vec<CandidateFairStep>],
     recurring: Option<&[Vec<bool>]>,
     constraints: &[Constraint],
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, CandidateLivenessError> {
     if positions.is_empty() || positions.len() != steps.len() {
         return Err(CandidateLivenessError::InvalidGraph);

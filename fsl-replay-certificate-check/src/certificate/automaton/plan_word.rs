@@ -6,11 +6,10 @@ mod counted;
 use filament_checked::model::temporal::{
     Activation, CheckedInterval, CheckedTemporalClause, FormulaNode, TemporalProfile,
 };
-use filament_exact::{NonZeroInteger, Rational};
+use filament_exact::{Rational, RationalArithmetic};
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_eval::automaton::{
-    fund_plan_matrix, grow_policy_storage, policy_number, Atom,
-};
+use fsl_eval::automaton::{grow_policy_storage, Atom};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     ClauseLetters, ModelSimState, PreparedClauseLetters,
@@ -20,10 +19,10 @@ use fsl_eval::temporal::{
     UndefinedCause,
 };
 use fsl_eval::value::TemporalUseFailure;
-use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 use super::formula::{invariant, lower_plan, AutomatonNodeId, FutureKind, Ir, LoweredPlan, Node};
+use crate::certificate::exact_ops;
 use crate::certificate::plan::{undefined_outcome, RuleStop};
 
 #[derive(Clone, Copy)]
@@ -79,21 +78,16 @@ pub(in crate::certificate) fn tick_endpoint(
     value: &Rational,
     period: &Rational,
     ceil: bool,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<i128, RuleStop> {
     exec.poll().map_err(RuleStop::from)?;
-    let ratio = policy_number(exec, |mut budget| {
-        value.div_with_funding(period, &mut budget)
-    })?
-    .ok_or_else(|| invariant("positive-tick-period"))?;
-    let denominator = NonZeroInteger::try_from(ratio.denominator())
-        .map_err(|_| invariant("valid-tick-window-ratio"))?;
-    let (whole, remainder) = fund_plan_matrix(exec, |budget, _| {
-        budget.integer(ratio.numerator())?;
-        budget.integer(ratio.denominator())?;
-        ratio.numerator().div_mod_floor_reserved(denominator, budget)
-    })?
-    .map_err(super::super::plan::timed_regions::dense_number_stop)?;
+    if period.is_zero() {
+        return Err(invariant("positive-tick-period").into());
+    }
+    let ratio = exact_ops::rational(RationalArithmetic::Divide(value, period), exec)
+        .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+    let (whole, remainder) = exact_ops::floor_div_mod(ratio.numerator(), ratio.denominator(), exec)
+        .map_err(|stop| RuleStop::from_stop(exec, stop))?;
     let whole = whole.to_u64().ok_or(TemporalRefusal::TraceTooLong)?;
     Ok(i128::from(whole) + i128::from(ceil && !remainder.is_zero()))
 }
@@ -101,7 +95,7 @@ pub(in crate::certificate) fn tick_endpoint(
 fn window(
     interval: Option<&CheckedInterval>,
     clock: PlanClock<'_>,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<Bounds, RuleStop> {
     match (interval, clock) {
         (None, _) => Ok(Bounds::default()),
@@ -159,7 +153,7 @@ pub(crate) fn admits(clause: &CheckedTemporalClause, timed: bool) -> bool {
 #[implements("FR-1012-AC-21", "FR-1012-AC-23")]
 pub(in crate::certificate) fn validate_ticks(
     clause: &CheckedTemporalClause,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<(), RuleStop> {
     lower_plan(clause.formula(), false, exec)?;
     Ok(())
@@ -217,7 +211,7 @@ struct PlanFormula {
 }
 
 /// Observe cancellation and the deadline at each position the window walk visits.
-fn visit(exec: &Exec<'_>) -> Result<(), RuleStop> {
+fn visit(exec: &EvalContext<'_>) -> Result<(), RuleStop> {
     exec.poll().map_err(RuleStop::from)
 }
 
@@ -226,7 +220,7 @@ impl PlanFormula {
         clause: &CheckedTemporalClause,
         clock: PlanClock<'_>,
         last: i128,
-        exec: &Exec<'_>,
+        exec: &EvalContext<'_>,
     ) -> Result<Self, RuleStop> {
         let nodes = clause.formula().nodes();
         let mut bounds = Vec::new();
@@ -285,7 +279,7 @@ struct Values<'a, 'b> {
     closed: bool,
     letters: &'a [LetterTruth],
     rows: Vec<Vec<Truth>>,
-    exec: &'b Exec<'b>,
+    exec: &'b EvalContext<'b>,
 }
 
 impl Values<'_, '_> {
@@ -442,7 +436,7 @@ pub(crate) fn read(
     states: &[ModelSimState],
     clock: PlanClock<'_>,
     closed: bool,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, RuleStop> {
     let Some(final_state) = states.last() else {
         return Err(TemporalRefusal::EmptyTrace.into());
@@ -476,7 +470,7 @@ pub(crate) fn read(
                 .ok()
                 .and_then(|i| states.get(i))
                 .unwrap_or(final_state);
-            native(&letters, letters.begin_position(state))?;
+            native(&letters, letters.begin_position(state, exec))?;
             if matches!(clause.activation(), Activation::Each { guarded: true }) {
                 match native(&letters, letters.activation(instance, state, exec))? {
                     AtomReading::True => {}
@@ -502,7 +496,7 @@ pub(crate) fn read(
             grow_policy_storage(&mut word, states.len(), exec)?;
             let mut undefined_atom = None;
             for (position, original) in states.iter().enumerate() {
-                native(&letters, letters.begin_position(original))?;
+                native(&letters, letters.begin_position(original, exec))?;
                 let mut truth = LetterTruth::default();
                 for (index, &atom) in formula.lowered.atoms.iter().enumerate() {
                     visit(exec)?;
@@ -529,7 +523,7 @@ pub(crate) fn read(
                 closed,
                 letters: &word,
                 rows: Vec::new(),
-                exec,
+                exec: &*exec,
             }
             .solve(at)?;
             if let Some(original) = undefined_atom {

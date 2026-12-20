@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use crate::source_model_read::{SourceModel, SourceModelFault};
 use crate::BarePackage;
 use filament_contract_model::{
-    CheckedNodeId, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    CheckedNodeId, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
 };
-use filament_exact::{Cancel, NodeKey};
+use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::source::PackageProbabilistic;
 use ix_trace_rs::implements;
@@ -37,9 +37,7 @@ mod key_index;
 mod timed;
 
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
-use filament_contract_model::{
-    CheckedTraversalBudget, CheckedTraversalCharge, CheckedTraversalFootprint,
-};
+use crate::native_row::NativeChargeKind;
 use fsl_package_base::internal::native_row;
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -54,25 +52,15 @@ fn locus(row: usize) -> NativeJoinLocus {
 fn charge(
     preparation: &mut InputPreparation<'_>,
     row: usize,
-    kind: NativeJoinChargeKind,
+    kind: NativeChargeKind,
     amount: u128,
 ) -> Result<(), SourceModelInputReadError> {
-    let event = match kind {
-        NativeJoinChargeKind::Work => CheckedTraversalCharge::Work {
-            units: amount,
-            locus: locus(row),
-        },
-        NativeJoinChargeKind::Storage => CheckedTraversalCharge::Storage {
-            footprint: CheckedTraversalFootprint {
-                logical_units: amount,
-                owned_bytes: 0,
-            },
-            locus: locus(row),
-        },
-    };
-    preparation
-        .charge(event)
-        .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))
+    let _ = row;
+    match kind {
+        NativeChargeKind::Work => preparation.work(amount),
+        NativeChargeKind::Storage => preparation.storage(amount, 0),
+    }
+    .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -81,8 +69,8 @@ fn room<T>(
     row: usize,
     values: &mut Vec<T>,
 ) -> Result<(), SourceModelInputReadError> {
-    charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
-    charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
+    charge(preparation, row, NativeChargeKind::Work, 1)?;
+    charge(preparation, row, NativeChargeKind::Storage, 1)?;
     if values.len() == values.capacity() {
         let additional = values.len().max(1);
         let requested = values
@@ -97,14 +85,11 @@ fn room<T>(
         charge(
             preparation,
             row,
-            NativeJoinChargeKind::Work,
+            NativeChargeKind::Work,
             values.len() as u128,
         )?;
         preparation
-            .charge(CheckedTraversalCharge::AllocationReservation {
-                bytes: requested,
-                locus: locus(row),
-            })
+            .storage(0, requested as u128)
             .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
         values.try_reserve_exact(additional).map_err(|error| {
             SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
@@ -125,10 +110,7 @@ fn copy_text(
         .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
     let mut output = String::new();
     preparation
-        .charge(CheckedTraversalCharge::AllocationReservation {
-            bytes: value.len(),
-            locus: locus(row),
-        })
+        .storage(0, value.len() as u128)
         .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
     output.try_reserve_exact(value.len()).map_err(|error| {
         SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
@@ -147,9 +129,9 @@ fn copy_id(
 ) -> Result<CheckedNodeId, SourceModelInputReadError> {
     native_row::node(preparation, locus(row), value)
         .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
-    charge(preparation, row, NativeJoinChargeKind::Work, 0)?;
+    charge(preparation, row, NativeChargeKind::Work, 0)?;
     let output = value.clone();
-    charge(preparation, row, NativeJoinChargeKind::Work, 0)?;
+    charge(preparation, row, NativeChargeKind::Work, 0)?;
     Ok(output)
 }
 
@@ -159,10 +141,10 @@ fn retain_rows<T>(
     preparation: &mut InputPreparation<'_>,
     mut keep: impl FnMut(&T, &mut InputPreparation<'_>) -> Result<bool, SourceModelInputReadError>,
 ) -> Result<(), SourceModelInputReadError> {
-    charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+    charge(preparation, 0, NativeChargeKind::Work, 1)?;
     let mut retained = Vec::new();
     for row in std::mem::take(rows) {
-        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, 0, NativeChargeKind::Work, 1)?;
         if keep(&row, preparation)? {
             room(preparation, 0, &mut retained)?;
             retained.push(row);
@@ -179,8 +161,7 @@ impl<'p> UnavailableSourceModels<'p> {
         package: &'p BarePackage<'p>,
         source_objects: bool,
         retain_unavailable: bool,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &Cancel,
+        budget: &mut NativeJoinBudget,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<(SourceModel, Self), SourceModelInputReadError> {
         let mut available = SourceModel::default();
@@ -196,16 +177,14 @@ impl<'p> UnavailableSourceModels<'p> {
         if !source_objects {
             return Ok((available, unavailable));
         }
-        let mut budget = budget;
-        let groups =
-            package.source_model_inputs_with_native_budget(budget.as_deref_mut(), cancel, keys)?;
-        let mut preparation = InputPreparation::new(budget, cancel, locus(0));
+        let groups = package.source_model_inputs_with_native_budget(budget, keys)?;
+        let mut preparation = InputPreparation::of(budget, locus(0));
         let mut units = Vec::new();
         for (row, group) in groups.into_iter().enumerate() {
-            charge(&mut preparation, row, NativeJoinChargeKind::Work, 1)?;
+            charge(&mut preparation, row, NativeChargeKind::Work, 1)?;
             let mut declarations = Vec::new();
             for declaration in &group.declarations {
-                charge(&mut preparation, row, NativeJoinChargeKind::Work, 1)?;
+                charge(&mut preparation, row, NativeChargeKind::Work, 1)?;
                 room(&mut preparation, row, &mut declarations)?;
                 declarations.push(copy_id(&mut preparation, row, declaration)?);
             }
@@ -227,7 +206,7 @@ impl<'p> UnavailableSourceModels<'p> {
                             .saturating_add(unread.operation.len()),
                     )
                     .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
-                    charge(&mut preparation, row, NativeJoinChargeKind::Work, 0)?;
+                    charge(&mut preparation, row, NativeChargeKind::Work, 0)?;
                     Err(SourceModelFault::UnreadParameter {
                         operation: format!("{}::{}", unread.object, unread.operation),
                         parameter: copy_text(&mut preparation, row, &unread.parameter)?,
@@ -268,7 +247,7 @@ impl<'p> UnavailableSourceModels<'p> {
         for (row, (identity, declarations)) in units.iter().enumerate() {
             let mut depends = false;
             for declaration in declarations {
-                charge(&mut preparation, row, NativeJoinChargeKind::Work, 1)?;
+                charge(&mut preparation, row, NativeChargeKind::Work, 1)?;
                 for candidate in unavailable.dependents.keys() {
                     let equal = fsl_package_base::wire_id::compare_node_ids_native(
                         candidate,
@@ -293,13 +272,13 @@ impl<'p> UnavailableSourceModels<'p> {
         }
         let mut retained = Vec::new();
         for (row, package) in available.packages.into_iter().enumerate() {
-            charge(&mut preparation, row, NativeJoinChargeKind::Work, 1)?;
+            charge(&mut preparation, row, NativeChargeKind::Work, 1)?;
             let mut denied = false;
             for identity in &unavailable_identities {
                 charge(
                     &mut preparation,
                     row,
-                    NativeJoinChargeKind::Work,
+                    NativeChargeKind::Work,
                     package
                         .model_selection
                         .identity
@@ -348,11 +327,11 @@ impl<'p> UnavailableSourceModels<'p> {
         key: &NodeKey,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Option<&UnavailableModel>, SourceModelInputReadError> {
-        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, 0, NativeChargeKind::Work, 1)?;
         let Ok(at) = key_index::key(&self.keys, key, preparation)? else {
             return Ok(None);
         };
-        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, 0, NativeChargeKind::Work, 1)?;
         Ok(self.models.get(self.keys[at].1))
     }
 
@@ -361,11 +340,10 @@ impl<'p> UnavailableSourceModels<'p> {
     pub fn retain_available(
         &self,
         nodes: &mut PackageProbabilistic,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &Cancel,
+        budget: &NativeJoinBudget,
     ) -> Result<(), SourceModelInputReadError> {
-        let mut preparation = InputPreparation::new(budget, cancel, locus(0));
-        charge(&mut preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        let mut preparation = InputPreparation::of(budget, locus(0));
+        charge(&mut preparation, 0, NativeChargeKind::Work, 1)?;
         if self.models.is_empty() {
             return Ok(());
         }
@@ -385,7 +363,7 @@ impl<'p> UnavailableSourceModels<'p> {
                     return Ok(false);
                 }
                 for weight in &row.weights {
-                    charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+                    charge(preparation, 0, NativeChargeKind::Work, 1)?;
                     if self.contains_funded(&weight.declaring, preparation)? {
                         return Ok(false);
                     }
@@ -412,10 +390,10 @@ impl<'p> UnavailableSourceModels<'p> {
         ordinal: u64,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Option<(&str, &SourceModelFault)>, SourceModelInputReadError> {
-        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, 0, NativeChargeKind::Work, 1)?;
         let mut selected = None;
         for ((candidate, occurrence), index) in &self.task_dependents {
-            charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+            charge(preparation, 0, NativeChargeKind::Work, 1)?;
             if *occurrence != ordinal {
                 continue;
             }
@@ -433,7 +411,7 @@ impl<'p> UnavailableSourceModels<'p> {
         }
         if selected.is_none() {
             for (candidate, index) in &self.dependents {
-                charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+                charge(preparation, 0, NativeChargeKind::Work, 1)?;
                 if fsl_package_base::wire_id::compare_node_ids_native(
                     candidate,
                     declaration,
@@ -450,7 +428,7 @@ impl<'p> UnavailableSourceModels<'p> {
         let Some(index) = selected else {
             return Ok(None);
         };
-        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, 0, NativeChargeKind::Work, 1)?;
         Ok(self
             .models
             .get(index)
@@ -480,11 +458,11 @@ impl<'p> UnavailableSourceModels<'p> {
                 Err(_) => return Ok(None),
             },
         };
-        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, 0, NativeChargeKind::Work, 1)?;
         let Some(model) = self.models.get(index) else {
             return Ok(None);
         };
-        charge(preparation, 0, NativeJoinChargeKind::Storage, 2)?;
+        charge(preparation, 0, NativeChargeKind::Storage, 2)?;
         Ok(Some((&model.identity, &model.fault)))
     }
 }

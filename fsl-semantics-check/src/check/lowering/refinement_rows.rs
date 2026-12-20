@@ -176,7 +176,7 @@ impl Lowering<'_> {
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let key = node(self)?;
         if !self.occurrences.has(key.clone()) {
-            self.record(key.clone(), OccurrenceRole::Generated, location.clone());
+            self.record(key.clone(), OccurrenceRole::Generated, location.clone())?;
         }
         Ok(key)
     }
@@ -211,7 +211,7 @@ impl Lowering<'_> {
         // option an enum member is inline too, its node being an
         // `enum_value`; any other payload is a node the `option_value` names.
         let mut term = if option_types.is_empty() || matches!(current_value, Value::Enum(_)) {
-            let literal = Self::literal_value(location, current_value, None)?;
+            let literal = Self::literal_value(self.exact(), location, current_value, None)?;
             let ty = self
                 .type_ref(current_type, location)?
                 .admitted()
@@ -243,7 +243,7 @@ impl Lowering<'_> {
         for (level, (name, value_type)) in row.parameters.iter().enumerate() {
             let type_key = self.binder_type(value_type, None, &location)?;
             let key = self.parameter(name, level, type_key.clone(), &location)?;
-            self.record(type_key.clone(), OccurrenceRole::Type, location.clone());
+            self.record(type_key.clone(), OccurrenceRole::Type, location.clone())?;
             self.record_binder(
                 BinderSite {
                     binder: location.clone(),
@@ -313,7 +313,7 @@ impl Lowering<'_> {
                 binding.anchor.clone(),
                 OccurrenceRole::Anchor,
                 location.clone(),
-            );
+            )?;
         }
         Ok(binding.anchor)
     }
@@ -362,17 +362,17 @@ fn rows_fault(location: &Location, invariant: &'static str) -> SemanticCheckRefu
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
-    use std::sync::Arc;
-
-    use filament_exact::{Integer, IntegerInterval, OptionValue};
+    use filament_exact::{Integer, OptionValue};
     use serde_json::json;
 
     use super::*;
+    use crate::check::exact_ops::completed;
     use crate::check::family::fixtures::{empty_scope, fixture_source};
     use crate::check::family::DeclarationOccurrences;
     use crate::check::lowering::generated_location;
     use crate::check::lowering::test_support::view::preimage;
     use crate::check::node_key::SourceOwner;
+    use crate::check::test_exact::{bounds, copied, exact, key_text, option_of, storage};
 
     /// A present option holding an absent one, of type
     /// `Option<Option<Int[0, 1]>>`, is an `option_value` node whose member
@@ -384,29 +384,42 @@ mod tests {
         let scope = empty_scope();
         let owner = SourceOwner::from(&fixture_source());
         let mut occurrences = DeclarationOccurrences::default();
-        let route = crate::check::TestRoute::new();
-        let exec = route.exec();
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut lowering = Lowering::new_with_source_owners(
             &scope,
             &owner,
             &std::collections::BTreeMap::new(),
             &[],
             &[],
-            scope.types().units().clone(),
+            scope
+                .types()
+                .units()
+                .checked_copy(exec.bounds(), exec.storage())
+                .expect("within the fixture limits"),
             None,
             0,
             &mut occurrences,
-            &exec,
+            &mut exec,
             "fixture",
         );
         let location = generated_location();
         let int = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(1_i64)).expect("an interval"),
+            exact()
+                .interval(Integer::from(0_i64), Integer::from(1_i64))
+                .expect("an interval"),
         );
-        let inner = ValueType::Option(Arc::new(int.clone()));
-        let declared = ValueType::Option(Arc::new(inner.clone()));
-        let initial = OptionValue::present(inner.clone(), OptionValue::none(int))
-            .expect("a present option of an absent one");
+        let inner = option_of(copied(&int));
+        let declared = option_of(copied(&inner));
+        let initial = completed(OptionValue::construct(
+            copied(&inner),
+            Some(
+                completed(OptionValue::construct(int, None, bounds(), storage()))
+                    .expect("an absent option"),
+            ),
+            bounds(),
+            storage(),
+        ))
+        .expect("a present option of an absent one");
 
         let term = lowering
             .history_initial(&initial, &declared, &location)
@@ -430,7 +443,7 @@ mod tests {
         assert_eq!(outer["semantic_form"], "option_value", "{outer}");
         assert_eq!(
             outer["semantic_type"]["digest"],
-            json!(declared_node.to_string())
+            json!(key_text(&declared_node))
         );
         let member = &outer["body"]["members"][0];
         assert_eq!(member["name"], "value", "{outer}");
@@ -438,14 +451,14 @@ mod tests {
         let payload = graph
             .nodes()
             .find(|candidate| {
-                member["value"]["target"]["digest"] == json!(candidate.key().to_string())
+                member["value"]["target"]["digest"] == json!(key_text(&candidate.key()))
             })
             .map(preimage)
             .expect("the member names a node of this graph");
         assert_eq!(payload["semantic_form"], "literal", "{payload}");
         assert_eq!(
             payload["semantic_type"]["digest"],
-            json!(inner_node.to_string())
+            json!(key_text(&inner_node))
         );
         assert_eq!(payload["body"]["value_kind"], "none", "{payload}");
         assert_eq!(payload["body"]["value"], serde_json::Value::Null);

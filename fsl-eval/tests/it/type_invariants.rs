@@ -10,9 +10,7 @@ use std::num::NonZeroU64;
 
 use filament_checked::key::DeclarationKey;
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    ChargePoint, FieldValue, InjectedDenial, Meter, Outcome, Timestamp, Uuid, Value as QuireValue,
-};
+use filament_exact::{FieldValue, Outcome, Timestamp, Uuid, Value as QuireValue};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::value_path::{
@@ -20,14 +18,13 @@ use filament_semantic_value::value_path::{
     ValuePathSubject,
 };
 use fsl_eval::value::{CheckedPackageEvaluation, ValueInvariantEvaluation, ValueInvariantOutcome};
-use fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding;
+use fsl_foundation::runtime_value_path::runtime_value_path_equal;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{CheckCause, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_unit;
-use fsl_semantics::model::normalize::{normalize_with_meter, EffectiveView, NormalizeOutcome};
+use fsl_semantics::model::normalize::{EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::observation::{
     admit_observations, AdmittedObservations, AnchorKind, ClauseFacts, ClauseSelection,
     ClauseSelectionInput, DocumentRef, ObservationLimits, OperationFacts, Provisions,
@@ -36,6 +33,8 @@ use fsl_semantics::model::observation::{
 use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
 use fsl_semantics::model::type_invariant::ClauseRole;
 use serde_json::{json, Value};
+
+use crate::support::{kernel, route};
 
 use crate::tc235_business_meaning_runtime::{lifecycle_document_ref, lifecycle_identity};
 mod evaluator_closure_cases;
@@ -71,46 +70,68 @@ fn assert_rows_equal(
     {
         assert_eq!(actual_name, expected_name);
         assert_eq!(actual_holds, expected_holds);
-        assert!(
-            runtime_value_path_equal_with_funding(actual_path, expected_path, &mut owner)
-                .expect("finite path-comparison funding")
-        );
+        assert!(runtime_value_path_equal(
+            actual_path,
+            expected_path,
+            &kernel::bounds(),
+            &kernel::storage(),
+            &mut owner,
+        )
+        .expect("finite path-comparison funding"));
+    }
+}
+
+/// Whether two traversal steps name the same step. The fixtures here carry
+/// no map key, so a map-key step matches nothing.
+fn step_equal(left: &ValuePathStep, right: &ValuePathStep) -> bool {
+    match (left, right) {
+        (ValuePathStep::Field(left), ValuePathStep::Field(right))
+        | (ValuePathStep::Member(left), ValuePathStep::Member(right)) => left == right,
+        (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => true,
+        (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
+        (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// A copy of `path`. The fixtures here carry no map key.
+fn copy_path(path: &RuntimeValuePath) -> RuntimeValuePath {
+    RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps: path
+            .steps
+            .iter()
+            .map(|step| match step {
+                ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
+                ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
+                ValuePathStep::OptionValue => ValuePathStep::OptionValue,
+                ValuePathStep::Index(index) => ValuePathStep::Index(*index),
+                ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
+                ValuePathStep::MapKey(_) => panic!("fixture paths carry no map key"),
+            })
+            .collect(),
     }
 }
 
 fn path_has_steps(path: &RuntimeValuePath, steps: &[ValuePathStep]) -> bool {
-    let expected = RuntimeValuePath {
-        observation: path.observation.clone(),
-        subject: path.subject.clone(),
-        steps: steps.to_vec(),
-    };
-    let mut owner = invariant_output_owner();
-    runtime_value_path_equal_with_funding(path, &expected, &mut owner)
-        .expect("finite path-comparison funding")
+    path.steps.len() == steps.len()
+        && path
+            .steps
+            .iter()
+            .zip(steps)
+            .all(|(left, right)| step_equal(left, right))
 }
 
 fn path_first_step_is(path: &RuntimeValuePath, step: &ValuePathStep) -> bool {
-    let Some(first) = path.steps.first() else {
-        return false;
-    };
-    let first_path = RuntimeValuePath {
-        observation: path.observation.clone(),
-        subject: path.subject.clone(),
-        steps: vec![first.clone()],
-    };
-    let expected = RuntimeValuePath {
-        observation: path.observation.clone(),
-        subject: path.subject.clone(),
-        steps: vec![step.clone()],
-    };
-    let mut owner = invariant_output_owner();
-    runtime_value_path_equal_with_funding(&first_path, &expected, &mut owner)
-        .expect("finite path-comparison funding")
+    path.steps
+        .first()
+        .is_some_and(|first| step_equal(first, step))
 }
 
 fn view_of(document: &Value) -> EffectiveView {
     let (domain, _) = crate::tc235_business_meaning_runtime::read_k2(document);
-    let (outcome, _) = normalize_with_meter(&domain, ModelNormalizationLimits::default());
+    let (outcome, _) = kernel::normalize_with_meter(&domain, ModelNormalizationLimits::default());
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("the fixture normalizes: {outcome:?}");
     };
@@ -345,7 +366,7 @@ fn compile_parsed(unit: &str, packages: &Packages) -> Compiled {
     .expect("the unit parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("the unit builds");
-    let models = admit_unit(
+    let models = kernel::admit_unit(
         &built.selections().models,
         packages,
         ModelNormalizationLimits::default(),
@@ -370,7 +391,7 @@ fn compile_parsed(unit: &str, packages: &Packages) -> Compiled {
         Ok(models) => models,
         Err(failure) => return Compiled::Unparsed(failure.clause, failure.member),
     };
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         built,
@@ -535,10 +556,6 @@ fn an_invariant_must_be_boolean_parse_and_name_its_position() {
 // ---------------------------------------------------------------------------
 // TC-1051: evaluation per reachable value
 // ---------------------------------------------------------------------------
-
-fn unlimited() -> Meter {
-    Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-}
 
 fn string_json(text: &str) -> Value {
     json!({"kind": "string", "text": text})
@@ -710,9 +727,19 @@ fn clause_facts(package: &CheckedPackage, name: &str) -> ClauseFacts {
         context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: kernel::built(
+                operation
+                    .declaration()
+                    .checked_copy(&kernel::bounds(), &kernel::storage()),
+            ),
         }),
-        operations: package.checked().scope().operations().clone(),
+        operations: kernel::built(
+            package
+                .checked()
+                .scope()
+                .operations()
+                .checked_copy(&kernel::bounds(), &kernel::storage()),
+        ),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     }
 }
@@ -748,6 +775,8 @@ impl Documents {
                 input,
             },
             ObservationLimits::default(),
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .unwrap_or_else(|failure| panic!("{clause} admits: {failure:?}"))
     }
@@ -903,9 +932,10 @@ fn raw_clause_selections_retain_the_explicit_receiver_population() {
         let evaluated = documents
             .package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause).expect("fixture clause name"),
+                &QualifiedName::unqualified(clause, &kernel::bounds(), &kernel::storage())
+                    .expect("fixture clause name"),
                 &admitted,
-                &mut unlimited(),
+                &mut route::root(&route::bounds()),
             )
             .expect("the actual clause entry binds the admitted receiver");
         assert!(matches!(
@@ -970,7 +1000,7 @@ fn rows(evaluation: &ValueInvariantEvaluation) -> Vec<(String, RuntimeValuePath,
         .map(|result| {
             (
                 result.clause.node.clone(),
-                result.path.clone(),
+                copy_path(&result.path),
                 result.holds(),
             )
         })
@@ -989,7 +1019,7 @@ fn evaluate(
         .package
         .evaluate_value_invariants(
             observations,
-            &mut unlimited(),
+            &mut route::root(&route::bounds()),
             &mut invariant_output_owner(),
         )
         .expect("the evaluation completes")
@@ -1071,32 +1101,23 @@ fn reversed(fields: Value) -> Value {
 fn run(
     documents: &Documents,
     observations: &AdmittedObservations,
-) -> (Vec<(String, RuntimeValuePath, bool)>, Vec<ChargePoint>) {
-    let mut meter = unlimited();
-    let evaluation = documents
-        .package
-        .evaluate_value_invariants(observations, &mut meter, &mut invariant_output_owner())
-        .expect("the evaluation completes");
-    (
-        rows(&evaluation),
-        crate::support::admitted_charge_points(&meter),
-    )
+) -> Vec<(String, RuntimeValuePath, bool)> {
+    rows(&evaluate(documents, observations))
 }
 
 /// TC-1051 steps 2 and 3: the listing order of an object's fields is no part
-/// of a result, two evaluations give equal results and charge logs, and the
+/// of a result, two evaluations give equal results, and the
 /// result for a value does not depend on the rest of the observation.
 #[trace("TC-1051", "FR-366-AC-5")]
 #[test]
 fn a_result_depends_on_its_value_alone() {
     let (documents, observations) = step_one(|fields| fields);
-    let (first, charges) = run(&documents, &observations);
-    let (again, charges_again) = run(&documents, &observations);
+    let first = run(&documents, &observations);
+    let again = run(&documents, &observations);
     assert_rows_equal(&first, &again);
-    assert_eq!(charges, charges_again);
 
     let (listed_documents, listed) = step_one(reversed);
-    assert_rows_equal(&run(&listed_documents, &listed).0, &first);
+    assert_rows_equal(&run(&listed_documents, &listed), &first);
 
     // `history[0]` changes; the other results stand.
     let mut changed = documents_with(&fixture_f(|_| {}), &order_unit("requote"));
@@ -1108,7 +1129,7 @@ fn a_result_depends_on_its_value_alone() {
         "requote",
         json!({"amount": money_json(-7)}),
     );
-    let (after, _) = run(&changed, &observations_changed);
+    let after = run(&changed, &observations_changed);
     let holds_at = |rows: &[(String, RuntimeValuePath, bool)], steps: &[ValuePathStep]| {
         rows.iter()
             .find(|(_, path, _)| path_has_steps(path, steps))
@@ -1280,7 +1301,8 @@ fn an_event_value_is_evaluated_at_the_parameter_binding_it_is_bound_to() {
                 (
                     "occurred_at",
                     FieldValue::Present(QuireValue::Timestamp(
-                        Timestamp::from_canonical_text("0").expect("canonical Timestamp"),
+                        Timestamp::from_canonical_text("0", &kernel::bounds(), &kernel::storage())
+                            .expect("canonical Timestamp"),
                     )),
                 ),
                 (
@@ -1291,6 +1313,8 @@ fn an_event_value_is_evaluated_at_the_parameter_binding_it_is_bound_to() {
                     )),
                 ),
             ],
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .expect("the event value admits");
     observations.parameters = vec![("placed".to_owned(), event)];
@@ -1407,76 +1431,62 @@ fn a_reference_is_not_followed() {
     );
 }
 
-fn denying(point: ChargePoint, occurrence: u64) -> Meter {
-    unlimited().with_injected_denial(InjectedDenial {
-        point,
-        occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence"),
-    })
+/// The evaluation of `observations` under a context that stops before its
+/// dispatch `step`.
+fn evaluate_stopping_at(
+    documents: &Documents,
+    observations: &AdmittedObservations,
+    step: u64,
+) -> ValueInvariantEvaluation {
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds).stopping_at(filament_eval::StopAtStep {
+        step: NonZeroU64::new(step).expect("a nonzero step"),
+        cause: filament_exact::CancelCause::Requested,
+    });
+    documents
+        .package
+        .evaluate_value_invariants(observations, &mut ctx, &mut invariant_output_owner())
+        .expect("a stop inside an invariant body is an outcome")
 }
 
-/// TC-1051 steps 9 and 10: one meter is shared by every value, a denied
-/// charge stops the evaluation with the results before it, and an `ocl`
-/// clause has no result.
+/// TC-1051 steps 9 and 10: one context is shared by every value, a stop ends
+/// the evaluation with the results before it, and an `ocl` clause has no
+/// result.
 #[trace("TC-1051", "FR-366-AC-8")]
 #[test]
-fn one_budget_is_shared_and_a_denied_charge_stops_the_evaluation() {
+fn one_context_is_shared_and_a_stop_ends_the_evaluation() {
     let (documents, observations) = step_one(|fields| fields);
-    // Each value costs three charges, in this order.
-    let (_, charges) = run(&documents, &observations);
-    let per_value = [
-        ChargePoint::OrderingOperands,
-        ChargePoint::OrderingArithmetic,
-        ChargePoint::OrderingResultRetain,
-    ];
-    assert_eq!(charges, per_value.repeat(6));
-    // The fourth is the `ordering.operands` of the second value.
-    let fourth = documents
-        .package
-        .evaluate_value_invariants(
-            &observations,
-            &mut denying(ChargePoint::OrderingOperands, 2),
-            &mut invariant_output_owner(),
-        )
-        .expect("the evaluation returns");
-    assert_rows_equal(
-        &rows(&fourth),
-        &[(
-            non_negative(),
-            object_path(
-                &observations,
-                "s1",
-                "o1",
-                vec![member("discount"), ValuePathStep::OptionValue],
-            ),
-            false,
-        )],
-    );
-    let ValueInvariantOutcome::Incomplete(incomplete) = &fourth.outcome else {
-        panic!("a denied charge is Incomplete, got {:?}", fourth.outcome);
-    };
-    assert_eq!(incomplete.charge_point, ChargePoint::OrderingOperands);
-    assert_eq!(
-        fourth.outcome.catalog_code(),
-        Some(CatalogCode::new(
-            "resource_exhausted",
-            "insufficient-next-charge"
-        ))
-    );
-    assert_eq!(evaluation_true_code(&documents, &observations), None);
+    let complete = evaluate(&documents, &observations);
+    assert_eq!(complete.outcome, ValueInvariantOutcome::False);
+    let all = rows(&complete);
+    assert!(all.len() > 1, "the fixture checks several values");
 
-    let third = documents
-        .package
-        .evaluate_value_invariants(
-            &observations,
-            &mut denying(ChargePoint::OrderingResultRetain, 1),
-            &mut invariant_output_owner(),
-        )
-        .expect("the evaluation returns");
-    assert!(third.results.is_empty());
+    // A stop before the first dispatch has no result.
+    let first = evaluate_stopping_at(&documents, &observations, 1);
+    assert!(first.results.is_empty());
     assert!(matches!(
-        third.outcome,
-        ValueInvariantOutcome::Incomplete(_)
+        first.outcome,
+        ValueInvariantOutcome::Stopped {
+            stop: filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            },
+            ..
+        }
     ));
+
+    // The first stop that leaves results keeps exactly the results before
+    // it, in order: the one context counts dispatches across every value.
+    let partial = (2..)
+        .map(|step| evaluate_stopping_at(&documents, &observations, step))
+        .find(|evaluation| !evaluation.results.is_empty())
+        .expect("a later stop keeps a result");
+    assert!(matches!(
+        partial.outcome,
+        ValueInvariantOutcome::Stopped { .. }
+    ));
+    let kept = rows(&partial);
+    assert!(kept.len() < all.len());
+    assert_rows_equal(&kept, &all[..kept.len()]);
 
     // An `ocl` clause is kept and has no result.
     let with_ocl = fixture_f(|document| {
@@ -1580,9 +1590,10 @@ fn a_process_invariant_has_one_result_for_each_run() {
     assert_eq!(evaluation.outcome, ValueInvariantOutcome::False);
 
     let unknown = documents.package.evaluate_clause(
-        &QualifiedName::unqualified("NonNegativeAttempts").unwrap(),
+        &QualifiedName::unqualified("NonNegativeAttempts", &kernel::bounds(), &kernel::storage())
+            .unwrap(),
         &observations,
-        &mut unlimited(),
+        &mut route::root(&route::bounds()),
     );
     assert!(
         matches!(
@@ -1687,16 +1698,6 @@ fn a_state_machine_invariant_is_evaluated_over_each_side_of_the_invocation() {
             .all(|(clause, _, _)| *clause != id("OrderLifecycle/NotYetPlaced")),
         "a guard has no result"
     );
-}
-
-fn evaluation_true_code(
-    documents: &Documents,
-    observations: &AdmittedObservations,
-) -> Option<CatalogCode> {
-    let completed = evaluate(documents, observations);
-    // The unlimited run of the same observation completes.
-    assert_eq!(completed.outcome, ValueInvariantOutcome::False);
-    completed.outcome.catalog_code()
 }
 
 /// K2 with a record value type `Pair { a: Order; b: Order }` holding two

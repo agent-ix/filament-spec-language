@@ -3,13 +3,13 @@
 
 use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::state_clause::CheckedStateClause;
-use fsl_foundation::exec::Exec;
-use ix_trace_rs::implements;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{ConstraintValue, ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::Code;
 use fsl_package_base::CheckedPackage;
+use ix_trace_rs::implements;
 
 use super::{ModelCheckLimit, ReachedLimit, RefinementTraceSettlement, ReplayRefusal};
 
@@ -21,17 +21,17 @@ pub(super) fn check(
     refinement: &CheckedRefinement,
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-    exec: &Exec<'_>,
+    ctx: &mut EvalContext<'_>,
     output: &mut OutputAdmission,
 ) -> Result<Option<RefinementTraceSettlement>, ReplayRefusal> {
-    for clause in selected(package, refinement, exec, output)? {
-        super::super::replay::poll_cancel(exec)?;
-        match system.constraint_value_at(state, clause.identity()) {
+    for clause in selected(package, refinement, ctx, output)? {
+        super::super::replay::poll_cancel(ctx)?;
+        match system.constraint_value_at(state, clause.identity(), ctx) {
             Ok(ConstraintValue::Holds) => {}
             Ok(ConstraintValue::Boundary | ConstraintValue::Undefined { .. }) => {
                 // SMT asserts defined(H) and H: either reading excludes this
                 // candidate, rather than witnessing a failed mapping query.
-                super::super::replay::poll_cancel(exec)?;
+                super::super::replay::poll_cancel(ctx)?;
                 return Ok(Some(RefinementTraceSettlement::Inconclusive(
                     super::no_value_cause(),
                 )));
@@ -39,7 +39,7 @@ pub(super) fn check(
             Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                 return Err(ReplayRefusal::FamilyIncomplete(cause));
             }
-            Err(stop) => return stopped(system.max_candidates(), stop, exec),
+            Err(stop) => return stopped(system.max_candidates(), stop, ctx),
         }
     }
     Ok(None)
@@ -50,13 +50,13 @@ pub(super) fn check(
 fn selected<'a>(
     package: &'a CheckedPackage,
     refinement: &CheckedRefinement,
-    exec: &Exec<'_>,
+    ctx: &EvalContext<'_>,
     output: &mut OutputAdmission,
 ) -> Result<Vec<&'a CheckedStateClause>, ReplayRefusal> {
     let mut rows: Vec<&CheckedStateClause> = Vec::new();
     let contexts = refinement.concrete_object_types();
     for clause in package.checked().state_clauses() {
-        super::super::replay::poll_cancel(exec)?;
+        super::super::replay::poll_cancel(ctx)?;
         output
             .admit_work(1_u64.saturating_add(u64::try_from(contexts.len()).unwrap_or(u64::MAX)))
             .map_err(ReplayRefusal::OutputAdmission)?;
@@ -76,7 +76,7 @@ fn selected<'a>(
         rows.push(clause);
         let mut at = rows.len() - 1;
         while at > 0 {
-            super::super::replay::poll_cancel(exec)?;
+            super::super::replay::poll_cancel(ctx)?;
             let units = u64::try_from(rows[at - 1].name().len())
                 .unwrap_or(u64::MAX)
                 .saturating_add(u64::try_from(rows[at].name().len()).unwrap_or(u64::MAX))
@@ -99,26 +99,33 @@ fn selected<'a>(
 fn stopped(
     max_candidates: u64,
     stop: ExpansionStop,
-    exec: &Exec<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<RefinementTraceSettlement>, ReplayRefusal> {
     if stop.allocation_requested.is_some() {
         return Err(ReplayRefusal::NativeExpansion(stop));
     }
-    if let Some(record) = stop.stopped {
-        return Err(ReplayRefusal::Stopped(record));
+    if stop
+        .kernel
+        .as_deref()
+        .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_)))
+    {
+        return Err(crate::model_check::graph_replay::expansion_fault(
+            ctx,
+            stop,
+            "a-kernel-stop-is-carried",
+        ));
     }
     if stop.cause.code() == Code::Cancelled.as_str() {
-        super::super::replay::poll_cancel(exec)?;
+        super::super::replay::poll_cancel(ctx)?;
         return Err(ReplayRefusal::NativeExpansion(stop));
     }
     let reached = if stop.cause.code() == Code::ResourceExhausted.as_str() {
         match stop.limit {
-            Some(ExpansionLimit::Stopped(record)) => return Err(ReplayRefusal::Stopped(record)),
             Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
                 limit: ModelCheckLimit::MaxCandidates,
                 value: max_candidates,
             },
-            None => return Err(ReplayRefusal::NativeExpansion(stop)),
+            Some(_) | None => return Err(ReplayRefusal::NativeExpansion(stop)),
         }
     } else {
         return Err(ReplayRefusal::NativeExpansion(stop));
@@ -139,7 +146,8 @@ mod tests {
         use fsl_foundation::budget::OutputAdmissionLimits;
         for reversed in [false, true] {
             let first = "invariant Zzz using v on Impl::Counter at current { true }";
-            let second = "invariant Aaa using v on Impl::Counter at current { self.value = self.value }";
+            let second =
+                "invariant Aaa using v on Impl::Counter at current { self.value = self.value }";
             let clauses = if reversed {
                 format!("{second}\n{first}")
             } else {
@@ -158,7 +166,7 @@ mod tests {
             });
             owner.admit_work(7).unwrap();
             let root = crate::exec_fixture::Root::new();
-            let rows = selected(world.package(), declared, &root.exec(), &mut owner).unwrap();
+            let rows = selected(world.package(), declared, &root.ctx(), &mut owner).unwrap();
             assert_eq!(
                 rows.iter().map(|row| row.name()).collect::<Vec<_>>(),
                 ["Aaa", "Zzz"]
@@ -213,9 +221,9 @@ mod tests {
     fn first_hypothesis_native_failures_are_not_replaced_by_cancel_or_a_limit() {
         let cancel = filament_exact::Cancel::new();
         let root = crate::exec_fixture::Root::with_cancel(&cancel);
-        let exec = root.exec();
+        let ctx = root.ctx();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let physical = stopped(19, ExpansionStop::allocation(123_457), &exec);
+        let physical = stopped(19, ExpansionStop::allocation(123_457), &ctx);
         assert!(
             matches!(physical, Err(ReplayRefusal::NativeExpansion(native))
             if native.allocation_requested == Some(123_457) && native.limit.is_none()
@@ -230,7 +238,7 @@ mod tests {
                 stopped: None,
                 allocation_requested: None,
             },
-            &exec,
+            &ctx,
         );
         assert!(
             matches!(refused, Err(ReplayRefusal::NativeExpansion(native))
@@ -242,7 +250,7 @@ mod tests {
     #[test]
     fn hypothesis_candidate_bound_stop_keeps_its_bound() {
         let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
+        let ctx = root.ctx();
         let reading = stopped(
             19,
             ExpansionStop {
@@ -251,7 +259,7 @@ mod tests {
                 stopped: None,
                 allocation_requested: None,
             },
-            &exec,
+            &ctx,
         )
         .unwrap();
         assert!(matches!(

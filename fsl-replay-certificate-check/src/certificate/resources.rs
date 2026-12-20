@@ -19,7 +19,8 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
+use crate::certificate::exact_ops::{LentRoute, Route as _, Settle as _};
 use fsl_foundation::stop_record::NotAStop;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -28,15 +29,16 @@ use std::fmt::{self, Write};
 use filament_exact::Integer;
 
 /// The route's execution context borrowed for one independent checking stage.
-pub struct CheckerResources<'a> {
-    /// The route's value bounds, cancellation handle and storage owner.
-    pub exec: &'a Exec<'a>,
+pub struct CheckerResources<'a, 'b> {
+    /// The route's value bounds, cancellation handle and storage owner,
+    /// lent for the stage's model evaluations.
+    pub exec: &'a mut EvalContext<'b>,
     /// The caller's identity byte ceiling, unchanged during checking.
     pub identity: IdentityLimits,
 }
 
 pub(crate) struct Scope<'e, 'b> {
-    exec: &'e Exec<'b>,
+    exec: LentRoute<'e, 'b>,
     identity: IdentityLimits,
     retained: RefCell<Option<StorageLease>>,
     denied: RefCell<Option<CheckerResourceRefusal>>,
@@ -52,18 +54,18 @@ impl<'e, 'b> Scope<'e, 'b> {
 
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn borrow(
-        resources: &'e CheckerResources<'b>,
+        resources: &'e mut CheckerResources<'_, 'b>,
     ) -> Result<Self, CheckerResourceRefusal> {
-        Self::new(resources.exec, resources.identity)
+        Self::new(&mut *resources.exec, resources.identity)
     }
 
     /// Open a scope over a route's context.
     pub(crate) fn new(
-        exec: &'e Exec<'b>,
+        exec: &'e mut EvalContext<'b>,
         identity: IdentityLimits,
     ) -> Result<Self, CheckerResourceRefusal> {
         let scope = Self {
-            exec,
+            exec: LentRoute::new(exec),
             identity,
             retained: RefCell::new(None),
             denied: RefCell::new(None),
@@ -84,7 +86,7 @@ impl<'e, 'b> Scope<'e, 'b> {
     /// The first stop of a kernel operation, recorded with the route's
     /// position. A cancel or deadline keeps its own cause.
     pub(crate) fn kernel_stop(&self, stop: Stop) -> CheckerResourceRefusal {
-        let refusal = match self.exec.stop_record(stop) {
+        let refusal = match self.exec.record(stop) {
             Ok(record) => CheckerResourceRefusal::Stopped(record),
             Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { .. }))) => {
                 CheckerResourceRefusal::Allocation
@@ -99,7 +101,7 @@ impl<'e, 'b> Scope<'e, 'b> {
 
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn poll(&self) -> Result<(), CheckerResourceRefusal> {
-        if let Err(record) = self.exec.poll() {
+        if let Err(record) = self.exec.poll_route() {
             return Err(self.stop(CheckerResourceRefusal::Stopped(record)));
         }
         if let Some(error) = self.denied.borrow().as_ref() {
@@ -117,7 +119,6 @@ impl<'e, 'b> Scope<'e, 'b> {
         let lease = self
             .exec
             .storage()
-            .budget()
             .reserve(bytes)
             .map_err(|stop| self.kernel_stop(stop))?;
         self.keep(lease);
@@ -190,7 +191,7 @@ impl<'e, 'b> Scope<'e, 'b> {
     pub(crate) fn integer_text(&self, value: &Integer) -> Result<String, CheckerResourceRefusal> {
         self.admit_size(LimitKind::IntegerBits, value.magnitude_bits())?;
         let text = value
-            .to_decimal_text(self.exec.bounds(), self.exec.storage().budget())
+            .to_decimal_text(self.exec.bounds(), self.exec.storage())
             .map_err(|stop| self.kernel_stop(stop))?;
         self.poll()?;
         let identity_bound = usize::try_from(self.identity.input_bytes).unwrap_or(usize::MAX);
@@ -218,7 +219,7 @@ impl<'e, 'b> Scope<'e, 'b> {
             operation,
             None,
             self.exec.bounds(),
-            self.exec.storage().budget(),
+            self.exec.storage(),
         );
         self.completed(result)
     }
@@ -238,7 +239,7 @@ impl<'e, 'b> Scope<'e, 'b> {
                 operator,
                 OrderedOperands::Rationals(left, right),
                 self.exec.bounds(),
-                self.exec.storage().budget(),
+                self.exec.storage(),
             );
             if self.completed(outcome)? {
                 return Ok(result);
@@ -264,9 +265,10 @@ impl<'e, 'b> Scope<'e, 'b> {
     ) -> Result<Rational, CheckerResourceRefusal> {
         for part in [value.numerator(), value.denominator()] {
             self.admit_size(LimitKind::IntegerBits, part.magnitude_bits())?;
-            self.retain(part.copy_footprint().bytes)?;
         }
-        Ok(value.clone())
+        value
+            .checked_copy(self.exec.bounds(), self.exec.storage())
+            .map_err(|stop| self.kernel_stop(stop))
     }
 
     /// Format an already admitted view whose Debug implementation performs no
@@ -291,8 +293,8 @@ impl<'e, 'b> Scope<'e, 'b> {
 
     /// The route's execution context, lent to native key and restore
     /// primitives and to nested checks.
-    pub(crate) fn exec(&self) -> &'e Exec<'b> {
-        self.exec
+    pub(crate) fn exec(&self) -> &LentRoute<'e, 'b> {
+        &self.exec
     }
 
     /// Encode already computed fields under the original identity and admission.
@@ -442,7 +444,7 @@ mod tests {
         {
             let scope = Scope::new(&exec, IdentityLimits::default()).expect("scope");
             assert_eq!(scope.retain(30), Ok(()));
-            assert_eq!(exec.storage().budget().live(), 30);
+            assert_eq!(exec.builder().live(), 30);
             let denied = scope.retain(11).expect_err("over the byte bound");
             let record = stopped(&denied);
             assert_eq!(record.cause, StopCause::StorageLimit);
@@ -450,7 +452,7 @@ mod tests {
             // The first stop is sticky: nothing later establishes a verdict.
             assert_eq!(scope.retain(1), Err(denied));
         }
-        assert_eq!(exec.storage().budget().live(), 0);
+        assert_eq!(exec.builder().live(), 0);
     }
 
     #[trace("FR-163-AC-14", "FR-183-AC-14")]

@@ -7,15 +7,16 @@ fn only_the_types_the_evaluator_decodes_are_readable_arguments() {
     assert!(decodable_argument(&ValueType::String));
     assert!(decodable_argument(&ValueType::Integer));
     assert!(!decodable_argument(&ValueType::Uuid));
-    assert!(decodable_argument(&ValueType::Option(std::sync::Arc::new(
+    assert!(decodable_argument(&crate::check::test_exact::option_of(
         ValueType::Boolean
-    ))));
-    assert!(!decodable_argument(&ValueType::Option(
-        std::sync::Arc::new(ValueType::Timestamp)
+    )));
+    assert!(!decodable_argument(&crate::check::test_exact::option_of(
+        ValueType::Timestamp
     )));
 }
 
 mod stack_safe_decodable_argument_tests {
+    use crate::check::test_exact::option_of;
     use crate::small_stack::on_small_stack;
     use filament_checked::model::hyper::decodable_argument;
     use filament_exact::ValueType;
@@ -54,7 +55,7 @@ mod stack_safe_decodable_argument_tests {
                     "{value_type:?}"
                 );
                 decodable += usize::from(decodable_argument(&value_type));
-                value_type = ValueType::option(value_type);
+                value_type = option_of(value_type);
             }
         }
         assert_eq!(decodable, 3 * 8);
@@ -67,10 +68,10 @@ mod stack_safe_decodable_argument_tests {
     fn stack_safe_decodable_argument_deep() {
         on_small_stack(|| {
             let decodable =
-                (0..100_000).fold(ValueType::Integer, |inner, _| ValueType::option(inner));
+                (0..100_000).fold(ValueType::Integer, |inner, _| option_of(inner));
             assert!(decodable_argument(&decodable));
             let undecodable =
-                (0..100_000).fold(ValueType::Uuid, |inner, _| ValueType::option(inner));
+                (0..100_000).fold(ValueType::Uuid, |inner, _| option_of(inner));
             assert!(!decodable_argument(&undecodable));
         });
     }

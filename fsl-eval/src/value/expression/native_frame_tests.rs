@@ -3,10 +3,12 @@
 
 use std::collections::BTreeMap;
 
+use crate::context::EvalContext;
 use filament_eval::{FamilyOutcome, SessionLimits};
-use filament_exact::{LimitKind, Meter, NodeKey, Outcome, ScalarLimits, Value};
+use filament_exact::{Bounds, Cancel, LimitKind, NodeKey, Outcome, Stop, Value, ValueLimits};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_foundation::budget::{BudgetStop, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor, V2ReadLimits};
 use fsl_semantics::check::PackageDeclarations;
@@ -18,16 +20,18 @@ use ix_trace_rs::trace;
 
 use super::bare::evaluate_generated_package_protocol_slot_native_frame;
 use super::evaluate::{DiagnosticRun, UnavailableRead};
+use super::native_allocation_tests::test_context;
 use super::{
-    evaluate_protocol_slot_native_frame, BinderCharges, ProtocolSlot, ProtocolSuppliedValue,
-    ProtocolSupply, SuppliedValue,
+    evaluate_protocol_slot_native_frame, ProtocolSlot, ProtocolSuppliedValue, ProtocolSupply,
+    SuppliedValue,
 };
 
 const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
     held: 0,
+    held_frames: 0,
 };
-const LIMITS: ScalarLimits = ScalarLimits {
+const LIMITS: ValueLimits = ValueLimits {
     integer_bits: 100_000,
     decimal_digits: 100_000,
     scale_expansion: 100_000,
@@ -36,12 +40,32 @@ const LIMITS: ScalarLimits = ScalarLimits {
     normalized_scalars: 100_000,
     unit_edges: 100_000,
     value_occurrences: 100_000,
-    work_units: 100_000,
-    result_units: 100_000,
-    projection_bytes: 0,
 };
 
-type Raw = (Result<DiagnosticRun, UnavailableRead>, BinderCharges);
+type Raw = Result<DiagnosticRun, UnavailableRead>;
+
+fn bounds() -> Bounds {
+    Bounds::new(LIMITS, Cancel::new())
+}
+
+/// The kernel stop an evaluation stopped with.
+fn stop_of(raw: &DiagnosticRun) -> &Stop {
+    let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = &raw.0.outcome else {
+        panic!("the original native stop is preserved: {:?}", raw.0.outcome);
+    };
+    stop
+}
+
+/// Whether `diagnostic` is the diagnostic form of the kernel `stop`.
+fn is_diagnostic_of(stop: &Stop, diagnostic: &DiagnosticStop) -> bool {
+    match (stop, diagnostic) {
+        (Stop::Cancelled { cause }, DiagnosticStop::Budget(BudgetStop::Cancelled(observed))) => {
+            cause == observed
+        }
+        (stop, DiagnosticStop::Budget(BudgetStop::Kernel(observed))) => stop == observed,
+        _ => false,
+    }
+}
 
 pub(super) fn with_fixture(
     run: impl FnOnce(
@@ -57,10 +81,12 @@ pub(super) fn with_fixture(
     ),
 ) {
     let parser = fsl_cst::ParserContext::new();
-    let models = fsl_model_intake::package_input([include_bytes!(
-        "../../../../examples/config-version/model.semantic-ir.json"
+    let (fixture_bounds, fixture_storage) = crate::test_support::context();
+    let models = fsl_model_intake::package_input(
+        [include_bytes!("../../../../examples/config-version/model.semantic-ir.json").as_slice()],
+        &fixture_bounds,
+        &fixture_storage,
     )
-    .as_slice()])
     .expect("the actual model fixture reads");
     let text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -87,6 +113,8 @@ pub(super) fn with_fixture(
         &unit.selections().models,
         &models,
         ModelNormalizationLimits::default(),
+        &fixture_bounds,
+        &fixture_storage,
     )
     .expect("the actual model selection");
     let source = fsl_package::CheckedPackage::link(
@@ -96,6 +124,8 @@ pub(super) fn with_fixture(
             unit,
             admitted,
             Vec::new(),
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("the actual package assembly")
         .check(
@@ -107,9 +137,17 @@ pub(super) fn with_fixture(
     );
     let state = fsl_semantics::model::state::StateModel::new(
         source.model_inputs(),
-        source.checked().scope().types(),
+        crate::test_support::built(
+            source
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&fixture_bounds, &fixture_storage),
+        ),
         &models,
         ModelNormalizationLimits::default(),
+        &fixture_bounds,
+        &fixture_storage,
     )
     .expect("the actual source model");
     let owner = state
@@ -119,6 +157,8 @@ pub(super) fn with_fixture(
                 node: "ix://example/config-version/ConfigVersion".to_owned(),
             },
             "c1",
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("the actual declared object identity");
     let population = state
@@ -126,8 +166,12 @@ pub(super) fn with_fixture(
         .into_iter()
         .find(|population| population.key.node == "ix://example/config-version/config_history")
         .expect("the explicitly declared population");
-    let population = fsl_semantics::model::key::population_node_key(&population.key)
-        .expect("the declared population key");
+    let population = fsl_semantics::model::key::population_node_key(
+        &population.key,
+        &fixture_bounds,
+        &fixture_storage,
+    )
+    .expect("the declared population key");
     let keys = source
         .checked()
         .protocol_node_keys("Frames")
@@ -197,16 +241,24 @@ pub(super) fn with_fixture(
         identity.clone(),
         serde_json::to_vec(&snapshot).expect("snapshot bytes"),
     )]);
-    let observation = bare.admit_protocol_observation(
-        &filament_checked::model::domain_package::DomainPackageRef {
-            identity: "example/config-version".to_owned(),
-        },
-        &models,
-        ModelNormalizationLimits::default(),
-        &snapshots,
-        &identity,
-        fsl_semantics::model::observation::ObservationLimits::default(),
-    );
+    let observation = bare
+        .admit_protocol_observation(
+            &filament_checked::model::domain_package::DomainPackageRef {
+                identity: "example/config-version".to_owned(),
+            },
+            fsl_package_read::ModelDocuments {
+                packages: &models,
+                limits: ModelNormalizationLimits::default(),
+            },
+            fsl_package_read::SnapshotProvision {
+                snapshots: &snapshots,
+                selected: &identity,
+                limits: fsl_semantics::model::observation::ObservationLimits::default(),
+            },
+            &fixture_bounds,
+            &fixture_storage,
+        )
+        .expect("the fixture observation admits under roomy bounds");
     assert!(
         observation.authority().is_ok(),
         "this actual BarePackage admits the observation: {observation:?}"
@@ -245,7 +297,7 @@ fn source_frame(
             .iter()
             .find(|binder| binder.name() == *name)
             .expect("actual source binder");
-        frame.push(value.clone());
+        frame.push(value.as_ref().map(crate::test_support::copy));
         reference_origins.push(origins.clone());
         binder_slots.insert(index, binder.node().clone());
         if let Some(cause) = unavailable {
@@ -264,7 +316,7 @@ fn source_run(
     source: &fsl_package::CheckedPackage,
     frame: ProtocolFrame<ReferenceOrigins>,
     current: &ObjectEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     session: SessionLimits,
 ) -> Raw {
     let body = &source
@@ -274,7 +326,7 @@ fn source_run(
         .obligations()
         .captures()[0]
         .initializer();
-    evaluate_protocol_slot_native_frame(source, body, frame, current, meter, session)
+    evaluate_protocol_slot_native_frame(source, body, frame, current, ctx, session)
         .expect("the native source frame runs")
 }
 
@@ -296,15 +348,16 @@ fn assert_original_stop_points(
             .resolve(&source_point.node().clone(), source_point.origin()),
         source_run.0.location.as_ref()
     );
+    let (fixture_bounds, fixture_storage) = crate::test_support::context();
     let selected = bare
-        .select_protocol_slot(&ProtocolSlotDescriptor::new(
-            slot.node.clone(),
-            slot.member.clone(),
-            slot.index,
-        ))
+        .select_protocol_slot(
+            &ProtocolSlotDescriptor::new(slot.node.clone(), slot.member.clone(), slot.index),
+            &fixture_bounds,
+            &fixture_storage,
+        )
         .expect("actual selected slot");
     let projection = bare
-        .project_protocol_slot(&selected)
+        .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
         .expect("actual admitted projection");
     assert_eq!(
         projection.occurrence(projection.root()),
@@ -315,9 +368,10 @@ fn assert_original_stop_points(
 
 #[trace("FR-226-AC-9", "FR-226-AC-16")]
 #[test]
-fn native_frame_raw_values_keep_explicit_origins_and_binder_charges() {
+fn native_frame_raw_values_keep_explicit_origins() {
     with_fixture(
         |source, bare, owner, binder, population, slot, observation| {
+            let bounds = bounds();
             for seeded in [false, true] {
                 let references = if seeded {
                     vec![ReferenceOccurrence {
@@ -338,27 +392,26 @@ fn native_frame_raw_values_keep_explicit_origins_and_binder_charges() {
                     )],
                     observation: Some(observation),
                 };
-                let mut source_meter = Meter::new(LIMITS);
-                let (source_raw, source_charges) = source_run(
+                let mut source_ctx = test_context(&bounds);
+                let source_raw = source_run(
                     source,
                     source_frame(source, Some(Value::Reference(owner.clone())), roots, None),
                     observation
                         .authority()
                         .expect("current authority")
                         .environment(),
-                    &mut source_meter,
+                    &mut source_ctx,
                     SESSION,
                 );
-                let mut package_meter = Meter::new(LIMITS);
-                let (package_raw, package_charges) =
-                    evaluate_generated_package_protocol_slot_native_frame(
-                        bare,
-                        slot,
-                        &supply,
-                        &mut package_meter,
-                        SESSION,
-                    )
-                    .expect("native package frame");
+                let mut package_ctx = test_context(&bounds);
+                let package_raw = evaluate_generated_package_protocol_slot_native_frame(
+                    bare,
+                    slot,
+                    &supply,
+                    &mut package_ctx,
+                    SESSION,
+                )
+                .expect("native package frame");
                 let source_raw = source_raw.expect("source value");
                 let package_raw = package_raw.expect("package value");
                 for raw in [&source_raw, &package_raw] {
@@ -371,35 +424,20 @@ fn native_frame_raw_values_keep_explicit_origins_and_binder_charges() {
                         "equal values and population membership do not mint P"
                     );
                 }
-                assert!(source_charges.binder(binder).is_some());
-                assert!(package_charges.binder(binder).is_some());
-                assert_eq!(source_charges.total(), package_charges.total());
-                for kind in LimitKind::ALL {
-                    assert_eq!(
-                        source_meter.consumed(kind),
-                        package_meter.consumed(kind),
-                        "{kind:?}"
-                    );
-                }
-                let mut ordinary_meter = Meter::new(LIMITS);
+                let mut ordinary_ctx = test_context(&bounds);
                 let ordinary = super::bare::evaluate_generated_package_protocol_slot(
                     bare,
                     slot,
                     &supply,
-                    &mut ordinary_meter,
+                    &mut ordinary_ctx,
                 )
                 .expect("ordinary package frame");
-                let super::ProtocolSlotEvaluation::Evaluated(ordinary, ordinary_charges) = ordinary
-                else {
+                let super::ProtocolSlotEvaluation::Evaluated(ordinary) = ordinary else {
                     panic!("the ordinary slot evaluates");
                 };
                 assert!(
                     matches!(&ordinary.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Reference(actual))) if actual == owner)
                 );
-                assert_eq!(ordinary_charges, package_charges);
-                for kind in LimitKind::ALL {
-                    assert_eq!(ordinary_meter.consumed(kind), package_meter.consumed(kind));
-                }
             }
         },
     );
@@ -407,7 +445,7 @@ fn native_frame_raw_values_keep_explicit_origins_and_binder_charges() {
 
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 #[test]
-fn native_frame_raw_stops_retain_actual_cause_point_session_and_charges() {
+fn native_frame_raw_stops_retain_actual_cause_point_and_session() {
     with_fixture(|source, bare, owner, binder, _, slot, observation| {
         let supply = ProtocolSupply {
             binders: vec![(
@@ -419,103 +457,85 @@ fn native_frame_raw_stops_retain_actual_cause_point_session_and_charges() {
             )],
             observation: Some(observation),
         };
-        for (limits, session, expected) in [
-            (
-                ScalarLimits {
-                    work_units: 0,
-                    ..LIMITS
-                },
-                SESSION,
-                LimitKind::WorkUnits,
-            ),
-            (
-                LIMITS,
-                SessionLimits {
-                    live_occurrences: 0,
-                    held: 0,
-                },
-                LimitKind::LiveOccurrences,
-            ),
-        ] {
-            let mut source_meter = Meter::new(limits);
-            let (source_raw, source_charges) = source_run(
+        let bounds = bounds();
+        let session = SessionLimits {
+            live_occurrences: 0,
+            held: 0,
+            held_frames: 0,
+        };
+        let mut source_ctx = test_context(&bounds);
+        let source_raw = source_run(
+            source,
+            source_frame(
                 source,
-                source_frame(
-                    source,
-                    Some(Value::Reference(owner.clone())),
-                    ReferenceOrigins::default(),
-                    None,
-                ),
-                observation
-                    .authority()
-                    .expect("current authority")
-                    .environment(),
-                &mut source_meter,
-                session,
-            );
-            let mut package_meter = Meter::new(limits);
-            let (package_raw, package_charges) =
-                evaluate_generated_package_protocol_slot_native_frame(
-                    bare,
-                    slot,
-                    &supply,
-                    &mut package_meter,
-                    session,
-                )
-                .expect("native package stop");
-            let source_raw = source_raw.expect("a stop is original Evaluation data");
-            let package_raw = package_raw.expect("a stop is original Evaluation data");
-            assert_original_stop_points(source, bare, slot, &source_raw, &package_raw);
-            let mut records = Vec::new();
-            for raw in [&source_raw, &package_raw] {
-                let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = &raw.0.outcome else {
-                    panic!("the original native stop is preserved");
-                };
-                assert_eq!(record.limit_kind, expected);
-                assert_eq!(record.limit, 0);
-                records.push(record.clone());
-            }
-            assert_eq!(records[0], records[1]);
-            assert_eq!(source_charges.total(), package_charges.total());
-            let package_owner = fsl_foundation::budget::DiagnosticBudget::new(
-                0,
-                limits,
-                &filament_exact::Cancel::new(),
-            );
-            let adapted = super::bare::evaluate_generated_package_protocol_slot_diagnostic(
-                bare,
-                slot,
-                &supply,
-                session,
-                &package_owner,
-            )
-            .expect("the existing wrapper delegates");
-            assert!(matches!(adapted, DiagnosticEvaluation::Stopped {
-                cause: fsl_foundation::budget::DiagnosticStop::KernelAccounting { record, .. }, ..
-            } if record.as_ref() == &records[1]));
-            let source_adapted = super::diagnostic::evaluation(Ok(source_raw), &source_meter);
-            assert!(matches!(source_adapted, DiagnosticEvaluation::Stopped {
-                cause: fsl_foundation::budget::DiagnosticStop::KernelAccounting { record, .. }, ..
-            } if record.as_ref() == &records[0]));
+                Some(Value::Reference(owner.clone())),
+                ReferenceOrigins::default(),
+                None,
+            ),
+            observation
+                .authority()
+                .expect("current authority")
+                .environment(),
+            &mut source_ctx,
+            session,
+        );
+        let mut package_ctx = test_context(&bounds);
+        let package_raw = evaluate_generated_package_protocol_slot_native_frame(
+            bare,
+            slot,
+            &supply,
+            &mut package_ctx,
+            session,
+        )
+        .expect("native package stop");
+        let source_raw = source_raw.expect("a stop is original Evaluation data");
+        let package_raw = package_raw.expect("a stop is original Evaluation data");
+        assert_original_stop_points(source, bare, slot, &source_raw, &package_raw);
+        let package_stop = stop_of(&package_raw);
+        for stop in [stop_of(&source_raw), package_stop] {
+            let Stop::ValueLimit { limit, bound, .. } = stop else {
+                panic!("the live-occurrence limit stops the frame: {stop:?}");
+            };
+            assert_eq!(*limit, LimitKind::LiveOccurrences);
+            assert_eq!(*bound, 0);
         }
+        assert_eq!(stop_of(&source_raw), package_stop);
+
+        let cancel = Cancel::new();
+        // The owner's grant also holds the admitted arguments, so it is roomy:
+        // the session's live-occurrence limit is what stops this frame.
+        let package_owner = fsl_foundation::budget::DiagnosticBudget::new(100_000, LIMITS, &cancel);
+        let adapted = super::bare::evaluate_generated_package_protocol_slot_diagnostic(
+            bare,
+            slot,
+            &supply,
+            session,
+            &package_owner,
+        )
+        .expect("the existing wrapper delegates");
+        assert!(
+            matches!(adapted, DiagnosticEvaluation::Stopped { cause, .. }
+            if is_diagnostic_of(package_stop, &cause))
+        );
+        let source_adapted = super::diagnostic::evaluation(Ok(source_raw), &source_ctx);
+        assert!(
+            matches!(source_adapted, DiagnosticEvaluation::Stopped { cause, .. }
+            if is_diagnostic_of(package_stop, &cause))
+        );
     });
 }
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn native_frame_diagnostic_setup_denial_precedes_body_accounting() {
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop};
+    use fsl_foundation::budget::DiagnosticBudget;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::Setting;
     use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
 
     with_fixture(|source, _, reference, _, _, _, observation| {
-        let limits = ScalarLimits {
-            work_units: 0,
-            ..LIMITS
-        };
-        let cancel = filament_exact::Cancel::new();
-        let owner = DiagnosticBudget::new(0, limits, &cancel);
+        let cancel = Cancel::new();
+        let owner = DiagnosticBudget::new(0, LIMITS, &cancel);
         let body = &source
             .checked()
             .protocol("Frames")
@@ -534,6 +554,8 @@ fn native_frame_diagnostic_setup_denial_precedes_body_accounting() {
             .saturating_sub(frame.frame.len());
         let setup_bytes = extra_slots * std::mem::size_of::<Option<Value>>()
             + std::mem::size_of::<ClockDeclarationTable>();
+        let ctx_bounds = bounds();
+        let mut ctx = test_context(&ctx_bounds);
         let adapted = super::evaluate_protocol_slot_diagnostic(
             source,
             body,
@@ -542,8 +564,11 @@ fn native_frame_diagnostic_setup_denial_precedes_body_accounting() {
                 .authority()
                 .expect("current authority")
                 .environment(),
-            SESSION,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            (
+                &mut ctx,
+                SESSION,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ),
             &owner,
         )
         .expect("setup denial is diagnostic data");
@@ -553,13 +578,12 @@ fn native_frame_diagnostic_setup_denial_precedes_body_accounting() {
             locus: None,
         } if stop == LimitExceeded::new(Setting::AnalysisRetainedBytes, 0, setup_bytes as u128)));
         assert_eq!(owner.usage().retained_bytes, 0);
-        assert_eq!(owner.usage().work_units, 0);
     });
 }
 
 #[trace("FR-226-AC-16", "FR-390-AC-64")]
 #[test]
-fn native_frame_raw_unavailable_reads_keep_the_exact_binder_cause_and_charge_prefix() {
+fn native_frame_raw_unavailable_reads_keep_the_exact_binder_cause() {
     with_fixture(|source, bare, _, binder, _, slot, observation| {
         let cause = CatalogCode::new("unavailable_observation", "missing-required-artifact");
         let supply = ProtocolSupply {
@@ -572,23 +596,24 @@ fn native_frame_raw_unavailable_reads_keep_the_exact_binder_cause_and_charge_pre
             )],
             observation: Some(observation),
         };
-        let mut source_meter = Meter::new(LIMITS);
-        let (source_raw, source_charges) = source_run(
+        let bounds = bounds();
+        let mut source_ctx = test_context(&bounds);
+        let source_raw = source_run(
             source,
             source_frame(source, None, ReferenceOrigins::default(), Some(cause)),
             observation
                 .authority()
                 .expect("current authority")
                 .environment(),
-            &mut source_meter,
+            &mut source_ctx,
             SESSION,
         );
-        let mut package_meter = Meter::new(LIMITS);
-        let (package_raw, package_charges) = evaluate_generated_package_protocol_slot_native_frame(
+        let mut package_ctx = test_context(&bounds);
+        let package_raw = evaluate_generated_package_protocol_slot_native_frame(
             bare,
             slot,
             &supply,
-            &mut package_meter,
+            &mut package_ctx,
             SESSION,
         )
         .expect("native unavailable read");
@@ -607,18 +632,5 @@ fn native_frame_raw_unavailable_reads_keep_the_exact_binder_cause_and_charge_pre
             assert_eq!(&actual_binder, binder);
             assert_eq!(actual_cause, cause);
         }
-        assert!(source_charges.binder(binder).is_some());
-        assert!(package_charges.binder(binder).is_some());
-        assert_eq!(source_charges.total(), package_charges.total());
-        assert_eq!(
-            source_charges.total(),
-            super::protocol_slot::ChargeAmounts::from_meter(&source_meter),
-            "the unavailable read retains exactly the native source charge prefix"
-        );
-        assert_eq!(
-            package_charges.total(),
-            super::protocol_slot::ChargeAmounts::from_meter(&package_meter),
-            "the unavailable read retains exactly the native package charge prefix"
-        );
     });
 }

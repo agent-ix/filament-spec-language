@@ -27,7 +27,9 @@ pub fn prepare_frame_source<W: SourceWriter>(
     caller: &CallerLimits,
     exec: &Exec<'_>,
 ) -> Result<(Recompiled, Box<filament_contract_model::CheckedPackageV2>), ReplayRefusal> {
-    let encoded_input_bytes = measured_encoded_bytes_with(wire, || exec.poll())?;
+    let encoded_input_bytes =
+        measured_encoded_bytes_with(wire, exec.bounds(), exec.storage().budget())
+            .map_err(|stop| crate::execute::recompile::stopped(exec, stop))?;
     BoundExceeded::check(encoded_input_bytes, caller.replay)
         .map_err(ReplayRequestRefusal::BoundExceeded)?;
     let (target, _) = validate_wire_target(wire, None)?;
@@ -75,7 +77,7 @@ pub fn prepare_frame_source<W: SourceWriter>(
         .collect::<Result<Vec<_>, _>>()?;
     let mut provision = std::collections::BTreeMap::new();
     for (authority, identity, bytes) in &wire.byte_provision {
-        crate::model_check::replay::poll_cancel(exec)?;
+        crate::execute::recompile::poll(exec)?;
         if provision
             .insert((authority.as_str(), identity.as_str()), bytes.as_slice())
             .is_some()
@@ -94,7 +96,7 @@ pub fn prepare_frame_source<W: SourceWriter>(
                     .map(|source| ("dependencies", source))
             }))
     {
-        crate::model_check::replay::poll_cancel(exec)?;
+        crate::execute::recompile::poll(exec)?;
         if !provision.contains_key(&(source.authority(), source.identity())) {
             return Err(ReplayRequestRefusal::IncompleteByteProvision {
                 requested: format!("{} {}", source.authority(), source.identity()),
@@ -106,7 +108,7 @@ pub fn prepare_frame_source<W: SourceWriter>(
     let mut packages = ModelPackageInput::new();
     let mut states = BTreeSet::new();
     for bytes in &wire.documents {
-        crate::model_check::replay::poll_cancel(exec)?;
+        crate::execute::recompile::poll(exec)?;
         if fsl_semantics::model::observation::document_format(bytes).is_some() {
             let reference = fsl_semantics::model::observation::document_reference(bytes)
                 .ok_or(ReplayRequestRefusal::IdentityContentConflict)?;

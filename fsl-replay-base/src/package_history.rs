@@ -24,6 +24,8 @@ pub fn prepare_package_history<'a>(
     view: RefinementView<'a>,
     package: &BarePackage<'_>,
     input: &'a PackageModelInput<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<PreparedPackageHistory<'a>, PackageRefinementRefusal> {
     let mut histories = Vec::new();
     let mut fields = Vec::new();
@@ -37,7 +39,7 @@ pub fn prepare_package_history<'a>(
     let world = input.refinement_world();
     let model = input.refinement_model();
     let name = view.name();
-    input.with_refinement_history_preparation(|graph, operations, preparation| {
+    input.with_refinement_history_preparation(bounds, storage, |graph, operations, preparation| {
         let ((), steps) =
             package.read_refinement_rows(view, graph, world, preparation, |reader| {
                 let missing =
@@ -50,8 +52,10 @@ pub fn prepare_package_history<'a>(
                         let (owner, method) = reader.operation(&update.operation)?;
                         let (key, anchor) = reader.object(owner)?;
                         let types = world.types();
-                        let mut cost = || reader.work(1);
-                        if !types.conforms_with_work_ref(&receiver, &anchor, &mut cost)? {
+                        let conforms = |sub: &EffectiveId, sup: &EffectiveId| {
+                            types.conforms(sub, sup, bounds, storage).map_err(stopped)
+                        };
+                        if !conforms(&receiver, &anchor)? {
                             return Err(missing());
                         }
                         let declaration =
@@ -61,9 +65,7 @@ pub fn prepare_package_history<'a>(
                         for ty in types.object_types() {
                             reader.work(1)?;
                             let other = ty.key_ref();
-                            if !types.conforms_with_work_ref(&receiver, other, &mut cost)?
-                                || types.conforms_with_work_ref(&anchor, other, &mut cost)?
-                            {
+                            if !conforms(&receiver, other)? || conforms(&anchor, other)? {
                                 continue;
                             }
                             if lookup(reader, operations, other, method)?.is_some() {
@@ -193,4 +195,13 @@ fn order_histories(
         }
     }
     Ok(())
+}
+
+/// The route's stop during the history walk, carried as the preparation's.
+fn stopped(stop: filament_exact::Stop) -> PackageRefinementRefusal {
+    PackageRefinementRefusal::from(
+        fsl_package_read::refinement_view::RefinementRowRefusal::from(
+            fsl_package_read::input_preparation::InputPreparationFailure::from(stop),
+        ),
+    )
 }

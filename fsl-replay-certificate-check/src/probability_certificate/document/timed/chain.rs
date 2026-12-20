@@ -8,12 +8,12 @@
 //! goal itself, by exact Gaussian elimination, and never reads a value from
 //! the producer. Nothing here calls into the producer's code.
 
-use crate::probability_certificate::ChainRefusal;
+use crate::probability_certificate::{ChainRefusal, ProbabilityCheck, ProbabilityDocumentError};
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
 /// One state of a stated chain.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct ChainState {
     /// The exact delay taken in the state before its branches fire.
     pub(super) delay: Rational,
@@ -23,24 +23,24 @@ pub(super) struct ChainState {
     pub(super) goal: bool,
 }
 
-fn integer(value: i64) -> Rational {
-    Rational::from_integer(value.into())
-}
-
 /// The expected elapsed time from `initial` to the goal, solved exactly.
 ///
-/// `step` is called once for each row built and each row an elimination step
-/// rewrites; its refusal stops the solve before that work is done.
+/// `charge` is the caller's meter, in units of one matrix cell for each row
+/// built and one for each row an elimination step rewrites; its refusal stops
+/// the solve before that work is done. Every exact operation runs under
+/// `meter`, so a reached bound is the check's stop, never a verdict.
 #[implements("FR-922-AC-7")]
-pub(super) fn expected_elapsed<E: From<ChainRefusal>>(
+pub(super) fn expected_elapsed<E: From<ChainRefusal> + From<ProbabilityDocumentError>>(
     states: &[ChainState],
     initial: usize,
-    mut step: impl FnMut() -> Result<(), E>,
+    meter: &ProbabilityCheck<'_>,
+    mut charge: impl FnMut(u64) -> Result<(), E>,
 ) -> Result<Rational, E> {
     let size = states.len();
     if initial >= size {
         return Err(ChainRefusal::Malformed.into());
     }
+    let one = meter.integer(1)?;
     for state in states {
         if state.goal {
             if !state.branches.is_empty() {
@@ -48,7 +48,7 @@ pub(super) fn expected_elapsed<E: From<ChainRefusal>>(
             }
             continue;
         }
-        let mut sum = integer(0);
+        let mut sum = meter.integer(0)?;
         for (target, probability) in &state.branches {
             if *target >= size {
                 return Err(ChainRefusal::TargetOutOfRange.into());
@@ -56,30 +56,38 @@ pub(super) fn expected_elapsed<E: From<ChainRefusal>>(
             if probability.numerator().is_negative() {
                 return Err(ChainRefusal::ProbabilitiesDoNotSumToOne.into());
             }
-            sum = sum.add(probability);
+            sum = meter.add(&sum, probability)?;
         }
-        if sum != integer(1) {
+        if sum != one {
             return Err(ChainRefusal::ProbabilitiesDoNotSumToOne.into());
         }
     }
     if states[initial].goal {
-        return Ok(integer(0));
+        return Ok(meter.integer(0)?);
     }
     // Unknowns: the non-goal states. Row i: E_i - sum p_ij E_j = delay_i.
     let unknowns: Vec<usize> = (0..size).filter(|at| !states[*at].goal).collect();
     let column_of = |state: usize| unknowns.iter().position(|at| *at == state);
     let width = unknowns.len() + 1;
+    let cells = u64::try_from(width).unwrap_or(u64::MAX);
     let mut rows: Vec<Vec<Rational>> = Vec::new();
+    rows.try_reserve_exact(unknowns.len())
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
     for at in &unknowns {
-        step()?;
-        let mut row = vec![integer(0); width];
-        row[column_of(*at).unwrap_or(0)] = integer(1);
+        charge(cells)?;
+        let mut row = Vec::new();
+        row.try_reserve_exact(width)
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        for _ in 0..width {
+            row.push(meter.integer(0)?);
+        }
+        row[column_of(*at).unwrap_or(0)] = meter.integer(1)?;
         for (target, probability) in &states[*at].branches {
             if let Some(column) = column_of(*target) {
-                row[column] = row[column].sub(probability);
+                row[column] = meter.sub(&row[column], probability)?;
             }
         }
-        row[width - 1] = states[*at].delay.clone();
+        row[width - 1] = meter.copy(&states[*at].delay)?;
         rows.push(row);
     }
     for column in 0..unknowns.len() {
@@ -88,26 +96,30 @@ pub(super) fn expected_elapsed<E: From<ChainRefusal>>(
             .find(|row| !rows[*row][column].is_zero())
             .ok_or(ChainRefusal::Improper)?;
         rows.swap(pivot, column);
-        let lead = rows[column][column].clone();
-        let pivot_row: Vec<Rational> = rows[column]
-            .iter()
-            .map(|cell| cell.div(&lead).ok_or(ChainRefusal::Improper))
-            .collect::<Result<_, _>>()?;
+        let lead = meter.copy(&rows[column][column])?;
+        let mut pivot_row: Vec<Rational> = Vec::new();
+        pivot_row
+            .try_reserve_exact(width)
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        for cell in &rows[column] {
+            pivot_row.push(meter.div(cell, &lead)?);
+        }
         for (at, row) in rows.iter_mut().enumerate() {
             if at == column || row[column].is_zero() {
                 continue;
             }
-            step()?;
-            let factor = row[column].clone();
+            charge(1)?;
+            let factor = meter.copy(&row[column])?;
             for (cell, pivot_cell) in row.iter_mut().zip(&pivot_row) {
-                *cell = cell.sub(&factor.mul(pivot_cell));
+                let scaled = meter.mul(&factor, pivot_cell)?;
+                *cell = meter.sub(cell, &scaled)?;
             }
         }
         rows[column] = pivot_row;
-        step()?;
+        charge(1)?;
     }
     let at = column_of(initial).ok_or(ChainRefusal::Malformed)?;
-    Ok(rows[at][width - 1].clone())
+    Ok(meter.copy(&rows[at][width - 1])?)
 }
 
 #[cfg(test)]
@@ -135,7 +147,7 @@ mod tests {
         }
     }
 
-    fn no_refusal() -> Result<(), ChainRefusal> {
+    fn unmetered(_: u64) -> Result<(), ChainRefusal> {
         Ok(())
     }
 
@@ -152,8 +164,37 @@ mod tests {
     #[trace("FR-922-AC-6")]
     #[test]
     fn the_retry_loop_chain_solves_to_98_over_25() {
-        let value = expected_elapsed(&retry_loop(ratio(49, 25)), 0, no_refusal).expect("solves");
+        let value = expected_elapsed(&retry_loop(ratio(49, 25)), 0, unmetered).expect("solves");
         assert_eq!(value, ratio(98, 25));
+    }
+
+    /// A solve under the state and edge visit bound completes; under a zero
+    /// bound the checker stops it with a search-limit record.
+    #[trace("FR-922-AC-6")]
+    #[test]
+    fn the_chain_solve_stops_at_the_visit_bound() {
+        let solve = |visits: u64| {
+            let limits = crate::ProbabilityDocumentLimits {
+                bytes: 1_000_000,
+                storage_bytes: 1_000_000,
+                states: 100,
+                edges: 100,
+                scalar_bits: 128,
+                state_edge_visits: visits,
+            };
+            let cancel = filament_exact::Cancel::new();
+            let bounds = crate::probability_certificate::ProbabilityBounds::new(&limits, &cancel);
+            let meter = crate::probability_certificate::ProbabilityCheck::start(&bounds);
+            expected_elapsed(&retry_loop(ratio(49, 25)), 0, |units| {
+                super::super::charge_work(&meter, &cancel, units)
+            })
+        };
+        assert!(matches!(solve(1_000), Ok(value) if value == ratio(98, 25)));
+        let stopped = solve(0);
+        assert!(
+            matches!(stopped, Err(crate::ProbabilityDocumentError::Stopped(_))),
+            "{stopped:?}"
+        );
     }
 
     #[trace("FR-922-AC-6")]
@@ -164,7 +205,7 @@ mod tests {
             state(ratio(1, 4), vec![(2, integer(1))]),
             goal(),
         ];
-        assert_eq!(expected_elapsed(&path, 0, no_refusal), Ok(ratio(7, 4)));
+        assert_eq!(expected_elapsed(&path, 0, unmetered), Ok(ratio(7, 4)));
     }
 
     #[trace("FR-922-AC-7")]
@@ -172,7 +213,7 @@ mod tests {
     fn a_branch_probability_that_does_not_sum_to_one_is_refused() {
         let chain = vec![state(integer(1), vec![(1, ratio(1, 2))]), goal()];
         assert_eq!(
-            expected_elapsed(&chain, 0, no_refusal),
+            expected_elapsed(&chain, 0, unmetered),
             Err(ChainRefusal::ProbabilitiesDoNotSumToOne)
         );
     }
@@ -182,7 +223,7 @@ mod tests {
     fn a_closed_class_that_never_reaches_the_goal_is_improper() {
         let chain = vec![state(integer(1), vec![(0, integer(1))]), goal()];
         assert_eq!(
-            expected_elapsed(&chain, 0, no_refusal),
+            expected_elapsed(&chain, 0, unmetered),
             Err(ChainRefusal::Improper)
         );
     }
@@ -192,7 +233,7 @@ mod tests {
     fn a_branch_to_a_missing_state_is_refused() {
         let chain = vec![state(integer(1), vec![(5, integer(1))]), goal()];
         assert_eq!(
-            expected_elapsed(&chain, 0, no_refusal),
+            expected_elapsed(&chain, 0, unmetered),
             Err(ChainRefusal::TargetOutOfRange)
         );
     }
@@ -200,17 +241,17 @@ mod tests {
     #[trace("FR-922-AC-7")]
     #[test]
     fn a_chain_over_the_work_bound_is_limit_reached() {
-        // The step hook refuses the second step, so no solve runs to its end.
+        // The meter refuses the second unit, so no solve runs to its end.
         let mut spent = 0;
-        let refuses_second_step = || {
-            spent += 1;
+        let metered = |units: u64| {
+            spent += units;
             if spent > 1 {
                 return Err(ChainRefusal::LimitReached);
             }
             Ok(())
         };
         assert_eq!(
-            expected_elapsed(&retry_loop(ratio(49, 25)), 0, refuses_second_step),
+            expected_elapsed(&retry_loop(ratio(49, 25)), 0, metered),
             Err(ChainRefusal::LimitReached)
         );
     }

@@ -108,6 +108,11 @@ fn selected<'a, 'p>(
     }
 }
 
+/// A kernel stop of the read, carried as the preparation stop it is.
+fn stopped(stop: filament_exact::Stop) -> PackageRefinementRefusal {
+    fsl_package_read::input_preparation::InputPreparationFailure::from(stop).into()
+}
+
 fn object_key(
     package: &BarePackage<'_>,
     node: &CheckedNodeId,
@@ -123,10 +128,14 @@ fn operation<'a>(
     package: &BarePackage<'_>,
     input: &'a PackageModelInput<'_>,
     node: &CheckedNodeId,
+    exec: &Exec<'_>,
 ) -> Result<&'a fsl_semantics::model::domain_package::OperationMemberRecord, PackageRefinementRefusal>
 {
     let unsupported = || PackageRefinementRefusal::Unsupported("selected operation declaration");
-    let (context, name) = package.operation_anchor(node).ok_or_else(unsupported)?;
+    let (context, name) = package
+        .operation_anchor(node, exec.bounds(), exec.storage().budget())
+        .map_err(stopped)?
+        .ok_or_else(unsupported)?;
     let owner = object_key(package, context)?;
     input
         .refinement_model()
@@ -140,13 +149,14 @@ fn source_operation<'a>(
     package: &BarePackage<'_>,
     input: &'a PackageModelInput<'_>,
     row: &filament_contract_model::RefinementStep,
+    exec: &Exec<'_>,
 ) -> Result<&'a fsl_semantics::model::domain_package::OperationMemberRecord, PackageRefinementRefusal>
 {
     let unsupported =
         || PackageRefinementRefusal::Unsupported("selected operation class declaration");
     let node = row.source_node.as_ref().ok_or_else(unsupported)?;
     let Some(catalog) = view.class_catalog() else {
-        return operation(package, input, node);
+        return operation(package, input, node, exec);
     };
     if !catalog.concrete.iter().any(|entry| {
         matches!(entry,
@@ -176,25 +186,20 @@ fn package_fairness(
     use filament_contract_model::{
         RefinementFairnessKind as Kind, RefinementGranularity as Granularity,
     };
-    let (owner, operation) =
-        package
-            .operation_anchor(node)
-            .ok_or(PackageRefinementRefusal::Unsupported(
-                "fairness operation anchor",
-            ))?;
+    let (owner, operation) = package
+        .operation_anchor(node, exec.bounds(), exec.storage().budget())
+        .map_err(stopped)?
+        .ok_or(PackageRefinementRefusal::Unsupported(
+            "fairness operation anchor",
+        ))?;
     let key = object_key(package, owner)?;
     let (bounds, storage) = (exec.bounds(), exec.storage().budget());
-    let declaring = filament_exact::OriginalDeclarationKey::construct(
-        key.package,
-        key.node,
-        bounds,
-        storage,
-    )
-    .and_then(|original| filament_exact::EffectiveId::construct(None, original, bounds, storage))
-    .map_err(|stop| match exec.stop_record(stop) {
-        Ok(record) => PackageRefinementRefusal::Stopped(record),
-        Err(_) => PackageRefinementRefusal::Unsupported("fairness operation identity"),
-    })?;
+    let declaring =
+        filament_exact::OriginalDeclarationKey::construct(key.package, key.node, bounds, storage)
+            .and_then(|original| {
+                filament_exact::EffectiveId::construct(None, original, bounds, storage)
+            })
+            .map_err(stopped)?;
     Ok(FairnessConstraint::new(
         match kind {
             Kind::Weak => FairnessKind::Weak,
@@ -216,6 +221,7 @@ fn source_protocol(
     view: RefinementView<'_>,
     package: &BarePackage<'_>,
     row: &filament_contract_model::RefinementStep,
+    exec: &Exec<'_>,
 ) -> Result<Option<(filament_exact::NodeKey, String)>, PackageRefinementRefusal> {
     use filament_contract_model::{CheckedNodeKind, ProtocolForm};
     let Some(id) = row.source_node.as_ref() else {
@@ -265,7 +271,10 @@ fn source_protocol(
         .and_then(|declaration| declaration.qualified_name.last())
         .ok_or_else(unsupported)?;
     Ok(Some((
-        package.node_key(id).ok_or_else(unsupported)?,
+        package
+            .node_key(id, exec.bounds(), exec.storage().budget())
+            .map_err(stopped)?
+            .ok_or_else(unsupported)?,
         clause_name.to_string(),
     )))
 }
@@ -273,16 +282,19 @@ fn source_protocol(
 fn read_populations(
     view: RefinementView<'_>,
     package: &BarePackage<'_>,
+    exec: &Exec<'_>,
 ) -> Result<Vec<Population>, PackageRefinementRefusal> {
     let unsupported = PackageRefinementRefusal::Unsupported;
     let mut populations = Vec::new();
     for row in view.populations() {
         let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
         let abstract_key = abstract_owner
-            .node_key(abstract_node)
+            .node_key(abstract_node, exec.bounds(), exec.storage().budget())
+            .map_err(stopped)?
             .ok_or_else(|| unsupported("abstract population identity"))?;
         let concrete_key = package
-            .node_key(&row.concrete)
+            .node_key(&row.concrete, exec.bounds(), exec.storage().budget())
+            .map_err(stopped)?
             .ok_or_else(|| unsupported("concrete population identity"))?;
         let (abstract_population, _) = abstract_owner
             .population_types(&abstract_key)
@@ -321,10 +333,10 @@ pub fn read_package_refinement<'a>(
         histories,
         fields,
         steps: prepared_steps,
-    } = prepare_package_history(view, package, input)?;
+    } = prepare_package_history(view, package, input, exec.bounds(), exec.storage().budget())?;
     let mut prepared_fields = fields.into_iter();
     let mut prepared_steps = prepared_steps.into_iter();
-    let populations = read_populations(view, package)?;
+    let populations = read_populations(view, package, exec)?;
     let mut objects = Vec::new();
     for row in view.objects() {
         let (abstract_owner, abstract_node) = selected(package, &row.abstract_type)?;
@@ -362,7 +374,13 @@ pub fn read_package_refinement<'a>(
                 expression: Expression {
                     world,
                     projection: if histories.is_empty() {
-                        package.project_refinement_row(&field.expression, region, world)?
+                        package.project_refinement_row(
+                            &field.expression,
+                            region,
+                            world,
+                            exec.bounds(),
+                            exec.storage().budget(),
+                        )?
                     } else {
                         prepared_fields
                             .next()
@@ -394,7 +412,7 @@ pub fn read_package_refinement<'a>(
                 .next()
                 .ok_or_else(|| unsupported("prepared refinement step"))?
         };
-        let concrete = if let Some((protocol, name)) = source_protocol(view, package, row)? {
+        let concrete = if let Some((protocol, name)) = source_protocol(view, package, row, exec)? {
             if concrete_protocol
                 .as_ref()
                 .is_some_and(|selected| selected != &protocol)
@@ -407,7 +425,7 @@ pub fn read_package_refinement<'a>(
         } else if row.source_node.is_none() && row.source_class.starts_with("memory ") {
             None
         } else {
-            Some(source_operation(view, package, input, row)?)
+            Some(source_operation(view, package, input, row, exec)?)
         };
         let target = match &row.target {
             RefinementStepTarget::Operation {
@@ -417,7 +435,7 @@ pub fn read_package_refinement<'a>(
                 arguments,
             } => {
                 let (operation_owner, operation_node) = selected(package, target)?;
-                let abstract_operation = operation(operation_owner, input, operation_node)?;
+                let abstract_operation = operation(operation_owner, input, operation_node, exec)?;
                 let (type_owner, type_node) = selected(package, target_type)?;
                 let target_type = object_key(type_owner, type_node)?;
                 if arguments.len() != abstract_operation.parameters.len() {
@@ -435,6 +453,8 @@ pub fn read_package_refinement<'a>(
                                     receiver,
                                     step_region,
                                     world,
+                                    exec.bounds(),
+                                    exec.storage().budget(),
                                 )?,
                             }))
                         }
@@ -454,7 +474,13 @@ pub fn read_package_refinement<'a>(
                     receiver: Expression {
                         world,
                         projection: if histories.is_empty() {
-                            package.project_refinement_row(receiver, step_region, world)?
+                            package.project_refinement_row(
+                                receiver,
+                                step_region,
+                                world,
+                                exec.bounds(),
+                                exec.storage().budget(),
+                            )?
                         } else {
                             receiver_projection.ok_or_else(|| {
                                 unsupported("history refinement receiver projection")
@@ -494,6 +520,8 @@ pub fn read_package_refinement<'a>(
                                     term,
                                     step_region,
                                     world,
+                                    exec.bounds(),
+                                    exec.storage().budget(),
                                 )?,
                             }))
                         }
@@ -761,8 +789,9 @@ step Impl::Counter::retryB -> stutter;
             view.class_catalog().is_some(),
             "the admitted class correspondence is retained"
         );
-        let refinement = read_package_refinement(view, &bare, &input, OpenArgumentRows::Refuse, &exec)
-            .expect("the package rows read without a source refinement substitute");
+        let refinement =
+            read_package_refinement(view, &bare, &input, OpenArgumentRows::Refuse, &exec)
+                .expect("the package rows read without a source refinement substitute");
         assert_eq!(
             refinement.abstract_internal_names().collect::<Vec<_>>(),
             ["Twice::Done"]

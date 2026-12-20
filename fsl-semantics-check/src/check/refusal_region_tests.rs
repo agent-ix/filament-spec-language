@@ -7,7 +7,6 @@
 //! a refinement, timed or task-set refusal raised for a whole declaration is
 //! located under that declaration's owner, so its span resolves the same way.
 
-use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -37,7 +36,8 @@ fn sole_refusal(text: &str) -> (SemanticCheckRefusal, Option<(usize, usize)>) {
         fsl_forms::build_unit(&parsed).expect("S2 builds the unit"),
         Vec::new(),
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the unit assembles: {refusal:?}"));
     let regions = declarations.regions();
@@ -46,7 +46,6 @@ fn sole_refusal(text: &str) -> (SemanticCheckRefusal, Option<(usize, usize)>) {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the unit refuses");
     let [refusal] = <[SemanticCheckRefusal; 1]>::try_from(refusals)
@@ -227,7 +226,8 @@ fn two_unit_refusals_over(
             crate::model::intake::SelectedModels::from(models()),
             Vec::new(),
             AssemblyLimits::default(),
-            &crate::check::TestRoute::new().exec(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .unwrap_or_else(|refusal| panic!("the units assemble: {refusal:?}"));
         assert_ne!(
@@ -260,7 +260,6 @@ fn sole_check_refusal(declarations: PackageDeclarations) -> SemanticCheckRefusal
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the package refuses");
     let [refusal] = <[SemanticCheckRefusal; 1]>::try_from(refusals)
@@ -347,7 +346,8 @@ fn a_missing_name_outside_a_plan_site_stays_unlocated() {
         fsl_forms::build_unit(&parsed).expect("S2 builds the unit"),
         Vec::new(),
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .expect("the unit assembles");
     let regions = declarations.regions();

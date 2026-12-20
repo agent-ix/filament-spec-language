@@ -35,7 +35,6 @@ pub(super) fn check_on_small_stack(
                 CheckMode::Linked,
                 limits,
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
         })
         .expect("the check thread spawns")
@@ -132,7 +131,6 @@ fn a_postcondition_pre_over_1000_levels_refuses_on_a_small_stack() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect("the minimal fixture package checks");
     let refused = std::thread::scope(|scope| {
@@ -150,7 +148,6 @@ fn a_postcondition_pre_over_1000_levels_refuses_on_a_small_stack() {
                     Some(&ValueType::Boolean),
                     CheckMode::Linked,
                     CheckingLimits::default(),
-                    &crate::check::TestRoute::new().exec(),
                 )
             })
             .expect("the check thread spawns")

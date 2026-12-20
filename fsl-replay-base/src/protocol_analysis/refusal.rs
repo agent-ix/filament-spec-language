@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared typed refusal and outcome records for native protocol analysis.
 
+use crate::proof_result::protocol_key::MissingMember;
 use filament_contract_model::CheckedNodeId;
 use filament_exact::CancelCause;
 use fsl_eval::simulation::protocol::ProtocolRefusal;
-use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_package_read::protocol_view::ViewRefusal;
-use crate::proof_result::protocol_key::MissingMember;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::artifact::vocabulary::ProjectionWitness;
 use super::strategy::{RealizabilityCounterexample, RealizabilityWitness};
 use super::vocabulary::PremiseRefusal;
-use crate::proof_result::protocol_key::ProtocolAnalysisKey;
-use crate::spine::protocol_structure::vocabulary::StructureError;
-use crate::protocol_analysis::vocabulary::AnalysisOutcome;
-use fsl_eval::simulation::ExpansionStop;
 use crate::proof_result::protocol_evidence::ProjectionCounterexample;
+use crate::proof_result::protocol_key::ProtocolAnalysisKey;
+use crate::protocol_analysis::vocabulary::AnalysisOutcome;
+use crate::spine::protocol_structure::vocabulary::StructureError;
+use fsl_eval::simulation::ExpansionStop;
 
 /// A request the engine refuses before any projection analysis.
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectionRefusal {
-    /// The original owner refused a retained native request copy.
-    #[error("projection request copy refused: {0:?}")]
-    Retention(filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>),
+    /// A retained native request copy stopped under the caller's bounds.
+    #[error("projection request copy stopped: {0:?}")]
+    Retention(filament_exact::Stop),
     /// The checked native selection differs from its requested binding.
     #[error("projection request binding differs: {0}")]
     Binding(&'static str),

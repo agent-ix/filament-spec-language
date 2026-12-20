@@ -415,7 +415,7 @@ fn assert_generated_frame(unit: &str, document: &[u8], site: &OperationSite, own
         site.frame_occurrence.clone(),
         filament_semantic_value::provenance::OccurrenceKey::new(
             site.frame.clone(),
-            crate::kernel_fixture::origin("generated", 0)
+            filament_exact::Origin::new(filament_exact::Role::new("generated"), 0)
         )
     );
 }

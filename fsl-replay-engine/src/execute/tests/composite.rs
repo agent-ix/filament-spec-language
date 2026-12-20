@@ -86,6 +86,7 @@ fn tc_906_a_nested_composite_counterexample_replays_on_both_arms() {
     let fixture = fixture(NESTED);
     for result in fixture.both("p", outer(&fixture, int(7), vec![int(1), int(2)])) {
         let result = assert_reproduced(result);
+        assert!(result.charges().work_units > 0);
     }
     for result in fixture.both("p", outer(&fixture, int(3), vec![int(1), int(2)])) {
         let result = result.expect("the replay runs");
@@ -238,8 +239,9 @@ fn occurrence_boundary(fixture: &Fixture, value: &WitnessValue) -> (u64, ReplayR
 /// FR-098-AC-9 (TC-906): a request whose `value_occurrences` is one below
 /// the argument's occurrence count makes no call and settles `inconclusive`
 /// with cause `NoValue`, carrying the conversion-phase pre-call limit that
-/// names the counter, its configured value and the count reached; raised to fit, the
-/// replay runs.
+/// names the counter, its configured value and the count reached (and no
+/// kernel charge point); raised to fit, the
+/// replay runs and its charges equal those of an unlimited request.
 #[trace("TC-906", "FR-098-AC-9")]
 #[test]
 fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
@@ -262,11 +264,95 @@ fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
         below.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
+    assert_eq!(below.charges().work_units, 0, "no call, no charge");
 
     let mut raised = fixture.input("p", value.clone());
     raised.accounting_limits.value_occurrences = fits;
     let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
+    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
+    assert_eq!(raised.charges(), unlimited.charges());
 }
+
+/// FR-098-AC-9 (TC-906): a request whose `work_units` is below the
+/// argument's node count settles the same way, naming `work_units`.
+#[trace("TC-906", "FR-098-AC-9")]
+#[test]
+fn tc_906_the_node_limit_stops_the_replay_before_the_call() {
+    let fixture = fixture(NESTED);
+    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
+    // Outer, i, a, b, o and its payload, s and its two elements.
+    let nodes = 9_u64;
+    let mut wire = fixture.input("p", value.clone());
+    wire.accounting_limits.work_units = nodes - 1;
+    let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
+    let stop = result.pre_call_limit().expect("the pre-call limit record");
+    let limit = stop.limit().expect("a limit");
+    assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
+    assert_eq!(stop.context.event, Some(SuppliedEvent::ConvertedNode));
+    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
+    assert_eq!(limit.limit, nodes - 1);
+    assert_eq!(limit.counter, AttemptedCount::Count(nodes));
+    assert!(
+        result.limit().is_none(),
+        "no kernel Incomplete, no FunctionCall"
+    );
+    assert_eq!(result.category(), Category::Incomplete);
+    assert!(matches!(
+        result.disagreement(),
+        Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
+    ));
+    assert_eq!(result.charges().work_units, 0);
+
+    let mut raised = fixture.input("p", value.clone());
+    raised.accounting_limits.work_units = 10_000;
+    let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
+    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
+    assert_eq!(raised.charges(), unlimited.charges());
+}
+
+/// FR-255-AC-10 (TC-921): a `stage_limits` entry `accounting.work_units` is the
+/// call's `work_units` whatever the request's accounting limits give it,
+/// and every other counter keeps the request's value; for FR-098-AC-9's
+/// counterexample the entry one below the node count settles `NoValue`
+/// naming `work_units`, and raised to fit the replay runs.
+#[trace("TC-921", "FR-255-AC-10")]
+#[test]
+fn tc_921_a_stage_limits_counter_entry_sets_the_budget() {
+    let fixture = fixture(NESTED);
+    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
+    let nodes = 9_u64;
+    let mut wire = fixture.input("p", value.clone());
+    wire.accounting_limits.work_units = 10_000;
+    wire.stage_limits
+        .insert("accounting.work_units".to_owned(), nodes - 1);
+    let request = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).expect("decodes");
+    assert_eq!(request.accounting_limits().work_units, nodes - 1);
+    assert_eq!(
+        request.accounting_limits().value_occurrences,
+        wire.accounting_limits.value_occurrences
+    );
+    let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
+    let limit = result
+        .pre_call_limit()
+        .and_then(SuppliedStop::limit)
+        .expect("the pre-call limit");
+    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
+    assert_eq!(limit.limit, nodes - 1);
+    assert!(matches!(
+        result.disagreement(),
+        Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
+    ));
+
+    let mut raised = fixture.input("p", value.clone());
+    raised.accounting_limits.work_units = 0;
+    raised
+        .stage_limits
+        .insert("accounting.work_units".to_owned(), 10_000);
+    let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
+    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
+    assert_eq!(raised.charges(), unlimited.charges());
+}
+
 
 const LEAVES: &str = "enum Color { BLUE, GREEN, RED }\n\
      enum Shade { DARK, LIGHT }\n\
@@ -340,16 +426,14 @@ fn tc_906_leaf_families_replay_and_refuse_by_kind_and_domain() {
 fn convert_one(
     declared: &ValueType,
     value: &WitnessValue,
-    limits: &ValueLimits,
+    limits: &ScalarLimits,
 ) -> Result<filament_exact::Value, argument::Stopped> {
-    let bounds = fsl_replay_spine::route::route_bounds(*limits, &filament_exact::Cancel::new());
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
     let converted = argument::convert_arguments(
         &fixture.compiled.package,
         std::slice::from_ref(declared),
         std::slice::from_ref(value),
-        &exec,
+        limits,
         &mut default_run(),
         &argument::ReferenceModel::unselected(),
     );
@@ -373,7 +457,7 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
         unit,
     };
     let converted =
-        convert_one(&declared, &quantity(declared_unit.clone()), &unlimited()).expect("converts");
+        convert_one(&declared, &quantity(declared_unit.clone()), &UNLIMITED).expect("converts");
     let filament_exact::Value::Quantity(converted) = converted else {
         panic!("a quantity");
     };
@@ -386,7 +470,7 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
     let refused = convert_one(
         &declared,
         &quantity(filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(8))),
-        &unlimited(),
+        &UNLIMITED,
     );
     assert_eq!(
         refused.as_ref().err().and_then(refused_parameter),
@@ -410,17 +494,15 @@ fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
         },
         unit: declared_unit.clone(),
     };
-    let limits = ValueLimits {
+    let limits = ScalarLimits {
         scale_expansion: 64,
-        ..unlimited()
+        ..UNLIMITED
     };
-    let bounds = fsl_replay_spine::route::route_bounds(limits, &filament_exact::Cancel::new());
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let stopped = argument::convert_arguments(
         &fixture.compiled.package,
         &[ValueType::Quantity(declared_unit)],
         &[value],
-        &exec,
+        &limits,
         &mut default_run(),
         &argument::ReferenceModel::unselected(),
     );
@@ -541,7 +623,7 @@ impl DeepSum {
             obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
-            accounting_limits: unlimited(),
+            accounting_limits: UNLIMITED,
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,
@@ -807,7 +889,7 @@ fn convert_via_witness(
         .unwrap()
         .decode(&[binding])
         .expect("the entry decodes");
-    convert_one(declared, &decoded[0], &unlimited())
+    convert_one(declared, &decoded[0], &UNLIMITED)
 }
 
 /// The typed refusal a native payload carries: its parameter, its catalog
@@ -846,7 +928,7 @@ fn both_arms(
     value: &WitnessValue,
 ) -> [Result<filament_exact::Value, argument::Stopped>; 2] {
     [
-        convert_one(declared, value, &unlimited()),
+        convert_one(declared, value, &UNLIMITED),
         convert_via_witness(declared, value),
     ]
 }
@@ -985,7 +1067,7 @@ fn tc_1028_another_kind_at_a_native_parameter_is_wrong_value_kind() {
         (ValueType::Integer, timestamp("0")),
         (ValueType::Boolean, uuid(UUID_TEXT)),
     ] {
-        let Err(stopped) = convert_one(&declared, &value, &unlimited()) else {
+        let Err(stopped) = convert_one(&declared, &value, &UNLIMITED) else {
             panic!("{declared:?}: expected a refusal");
         };
         assert_eq!(refused_parameter(&stopped), Some(0), "{declared:?}");
@@ -1202,83 +1284,4 @@ fn tc_906_a_replayed_value_beyond_a_unit_bound_refuses_before_the_call() {
             assert!(named.contains(expected), "{expected}: {named}");
         }
     }
-}
-
-/// R8: a handle cancelled before the replay, by request or by its deadline,
-/// stops the replay with the stop record of that cause. The replay settles
-/// no verdict and refuses no input.
-#[test]
-fn a_cancelled_handle_stops_the_replay_and_settles_no_verdict() {
-    use filament_exact::CancelCause;
-    use fsl_foundation::stop_record::{StopClass, StopCause};
-    for (cause, expected) in [
-        (CancelCause::Requested, StopCause::Cancelled),
-        (CancelCause::Deadline, StopCause::Deadline),
-    ] {
-        let fixture = fixture(NESTED);
-        let value = outer(&fixture, int(7), vec![int(1), int(2)]);
-        let cancel = filament_exact::Cancel::new();
-        cancel.cancel(cause);
-        let result = crate::replay_jobs::replay_with_cancel(
-            fixture.input("p", value),
-            ReplayLimits::default(),
-            &cancel,
-        );
-        let Err(ReplayRefusal::Stopped(record)) = result else {
-            panic!("a cancelled handle stops the replay: {result:?}");
-        };
-        assert_eq!(record.cause, expected);
-        assert_eq!(record.cause.class(), StopClass::Interrupted);
-    }
-}
-
-/// R8: a route whose storage owner holds no bytes stops the argument
-/// conversion with a storage stop record, never a wrong-value refusal.
-#[test]
-fn an_exhausted_storage_owner_stops_the_argument_conversion() {
-    use filament_exact::{StorageBudget, StorageClass};
-    use fsl_foundation::exec::{Exec, StorageOwner};
-    use fsl_foundation::stop_record::StopCause;
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = Exec::route_root(
-        &bounds,
-        StorageOwner::new(
-            StorageBudget::new(StorageClass::Builder, 0),
-            fsl_replay_spine::route::BUILDER_BYTES_SETTING,
-        ),
-    );
-    let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
-    let declared = ValueType::Integer;
-    let value = WitnessValue::Integer(1 << 40);
-    let stopped = argument::convert_arguments(
-        &fixture.compiled.package,
-        std::slice::from_ref(&declared),
-        std::slice::from_ref(&value),
-        &exec,
-        &mut default_run(),
-        &argument::ReferenceModel::unselected(),
-    );
-    let Err(argument::Stopped::Refusal(refusal)) = stopped else {
-        panic!("a storage stop, not a conversion: {stopped:?}");
-    };
-    let ReplayRefusal::Stopped(record) = *refusal else {
-        panic!("a stop record");
-    };
-    assert_eq!(record.cause, StopCause::StorageLimit);
-}
-
-/// Argument conversion refuses one occurrence over `value_occurrences` and
-/// admits the value at the limit.
-#[test]
-fn the_occurrence_limit_refuses_one_over_and_admits_the_boundary() {
-    let fixture = fixture(NESTED);
-    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
-    let (fits, _) = occurrence_boundary(&fixture, &value);
-    let at = |occurrences: u64| {
-        let mut wire = fixture.input("p", value.clone());
-        wire.accounting_limits.value_occurrences = occurrences;
-        replay(wire, ReplayLimits::default()).expect("the replay settles")
-    };
-    assert!(at(fits).pre_call_limit().is_none(), "the boundary admits");
-    assert!(at(fits - 1).pre_call_limit().is_some(), "one over stops");
 }

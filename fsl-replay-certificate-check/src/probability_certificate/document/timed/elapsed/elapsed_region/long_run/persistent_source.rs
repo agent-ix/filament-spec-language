@@ -19,7 +19,7 @@ use ix_trace_rs::implements;
 pub(super) fn derive(
     graph: &SourceGraph,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     if !graph.pending_nodes.is_empty() || graph.roots.is_empty() {
         return Err(unavailable());
@@ -35,9 +35,9 @@ pub(super) fn derive(
     for slot in 0..count {
         let mut bad = BTreeSet::new();
         for (key, node) in &graph.nodes {
-            budget.work()?;
+            budget.work(node.frame.live_slots.len().saturating_add(1))?;
             let bounds = budget.invariants(timed, &node.frame.state)?;
-            budget.work()?;
+            budget.work(bounds.len())?;
             let mut eligible = node.frame.live_slots.contains(&slot)
                 && budget.live(timed, &timed.places()[slot], &node.frame.state)?
                 && bounds.iter().any(|bound| {
@@ -50,35 +50,48 @@ pub(super) fn derive(
             if eligible {
                 let expansion = {
                     let mut admission = ProbabilityKeyAdmission::new(
-                        budget.exec,
+                        budget.meter,
                         budget.storage,
                         budget.limits.storage_bytes,
+                        budget.cancel,
                     );
                     timed
                         .guarded_expansion_with_budget(
                             &node.frame.state,
                             IdentityLimits::default(),
-                            &mut admission,
-                            budget.exec.bounds().cancel(),
+                            &mut admission.meter().ctx_mut(),
                         )
                         .map_err(|error| admission.refusal(error))?
-                        .map_err(reset_long_run::timed_stop)?
+                        .map_err(|stop| timed_stop_error(budget.meter, stop))?
                 };
                 if let Some(finding) = expansion.undefined {
-                    return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
+                    return Err(timed_stop_error(
+                        budget.meter,
+                        timed.undefined_stop(finding, &budget.meter.ctx()),
+                    ));
                 }
                 if let Some(finding) = expansion.refused {
-                    return Err(reset_long_run::refused_finding(&finding, budget.exec));
+                    return Err(reset_long_run::refused_finding(&finding, budget.cancel));
                 }
                 // With no operation to take, the tightest bound of every clock
                 // decides where time stops: a strict one is only approached, so
                 // its flow ends at no attained endpoint (FR-204-AC-44). This is
                 // the producer's rule, read from the one timed owner.
-                if expansion.steps.is_empty() && !TimedSystem::upper_bounds_attained(&bounds) {
+                if expansion.steps.is_empty()
+                    && !budget.meter.kernel(TimedSystem::upper_bounds_attained(
+                        &bounds,
+                        &budget.meter.ctx(),
+                    ))?
+                {
                     eligible = false;
                 }
                 for step in &expansion.steps {
-                    budget.work()?;
+                    budget.work(
+                        step.resets()
+                            .len()
+                            .saturating_add(step.carries().len())
+                            .saturating_add(1),
+                    )?;
                     if !step.task_releases().is_empty()
                         || !budget.live(timed, &timed.places()[slot], step.post())?
                         || step.resets().iter().any(|(target, _)| *target == slot)
@@ -99,13 +112,13 @@ pub(super) fn derive(
         }
         let bad = continuation::predecessors_borrowed_where(graph, bad, |_, _| true, budget)?;
         for (at, key) in graph.nodes.keys().enumerate() {
-            budget.work()?;
+            budget.work(1)?;
             proved[at] |= u8::from(!bad.contains(key));
         }
     }
     let mut facts = BTreeSet::new();
     for (at, (key, node)) in graph.nodes.iter().enumerate() {
-        budget.work()?;
+        budget.work(1)?;
         if proved[at] != 0
             && matches!(
                 node.control,
@@ -123,7 +136,6 @@ pub(super) fn derive(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -134,10 +146,11 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             super::super::super::source_lock::tests::original_source(
                 bounded,
                 predicate,
-                |timed, original, limits, exec, storage| {
+                |timed, original, limits, cancel, meter, storage| {
                     let mut budget = Budget {
                         limits,
-                        exec,
+                        cancel,
+                        meter,
                         storage,
                     };
                     let grid = grid::reconstruct(timed, original, &mut budget).unwrap();
@@ -198,14 +211,18 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Upper")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
-        let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
-
+        let cancel = filament_exact::Cancel::new();
+        let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+        );
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            exec: &exec,
+            cancel: &cancel,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -256,15 +273,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .find(|claim| claim.name() == "Upper")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-            let root = crate::exec_fixture::Root::new();
-            let exec = root.exec();
+            let cancel = filament_exact::Cancel::new();
             let limits =
-                crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
-
+                crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
+                    &crate::ExactProbLimits::default(),
+                );
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                exec: &exec,
+                cancel: &cancel,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

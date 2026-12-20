@@ -7,7 +7,7 @@ use filament_exact::PathSegment;
 use ix_trace_rs::trace;
 
 fn key(name: &str) -> NodeKey {
-    NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
+    crate::check::test_exact::node_key_of("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
 }
 
 fn pending() -> NodeRef {

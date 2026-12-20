@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::check::check::{Signatures, Typer};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::location::{ExpressionLocation as Location, ExpressionOwner as Origin};
+use fsl_forms::{ClauseKind, IntegerLiteral};
+use crate::check::test_exact::{exact, scope_over, type_environment};
 use crate::small_stack::on_small_stack;
 use fsl_forms::ExpressionBuilder;
 use ix_trace_rs::trace;
@@ -7,12 +12,38 @@ use ix_trace_rs::trace;
 /// The old recursive `integer_literal`.
 fn integer_literal_recursive(expression: ExprRef<'_>) -> Option<Integer> {
     match expression.node() {
-        ExprNode::Integer(value) => Some(value.clone()),
-        ExprNode::Negate(operand) => {
-            integer_literal_recursive(expression.at(*operand)).map(|value| value.neg())
-        }
+        ExprNode::Integer(value) => Some(
+            value
+                .to_integer(exact().bounds(), exact().storage())
+                .expect("within the fixture limits"),
+        ),
+        ExprNode::Negate(operand) => integer_literal_recursive(expression.at(*operand))
+            .map(|value| exact().neg(&value).expect("within the fixture limits")),
         _ => None,
     }
+}
+
+/// The checker's `integer_literal` over `expression`.
+fn integer_literal(expression: ExprRef<'_>) -> Option<Integer> {
+    let scope = scope_over(type_environment([], []));
+    let signatures = Signatures::default();
+    let mut nodes = 0;
+    let typer = Typer::new(
+        &scope,
+        &signatures,
+        CheckingLimits::default(),
+        &mut nodes,
+        ClauseKind::Body,
+    );
+    let location = Location::at(Origin::Expression, &[1]);
+    typer
+        .integer_literal(expression, &location)
+        .expect("within the checking limits")
+}
+
+/// The literal spelled `value`.
+fn literal(value: i64) -> IntegerLiteral {
+    IntegerLiteral::from(value)
 }
 
 /// `count` negations over `leaf`.
@@ -31,8 +62,8 @@ fn stack_safe_integer_literal_matches_recursive() {
     let mut some = 0;
     for count in 0..12 {
         for leaf in [
-            ExprNode::Integer(Integer::from(7_i64)),
-            ExprNode::Integer(Integer::from(-3_i64)),
+            ExprNode::Integer(literal(7)),
+            ExprNode::Integer(literal(-3)),
             ExprNode::Boolean(true),
         ] {
             let tree = negations(count, leaf);
@@ -48,9 +79,9 @@ fn stack_safe_integer_literal_matches_recursive() {
 #[test]
 fn stack_safe_integer_literal_deep() {
     on_small_stack(|| {
-        let tree = negations(100_000, ExprNode::Integer(Integer::from(5_i64)));
+        let tree = negations(100_000, ExprNode::Integer(literal(5)));
         assert_eq!(integer_literal(tree.root()), Some(Integer::from(5_i64)));
-        let tree = negations(100_001, ExprNode::Integer(Integer::from(5_i64)));
+        let tree = negations(100_001, ExprNode::Integer(literal(5)));
         assert_eq!(integer_literal(tree.root()), Some(Integer::from(-5_i64)));
     });
 }

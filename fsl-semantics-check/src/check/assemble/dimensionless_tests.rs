@@ -42,13 +42,15 @@ fn source_assembly_keeps_empty_derived_dimension_dimensionless() {
     .expect("the source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("the source forms build");
+    let exec = crate::check::stage_exec::StageExec::roomy();
     let package = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "test/package".to_owned(),
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        exec.bounds(),
+        exec.storage(),
     )
     .expect("the source declarations assemble");
 
@@ -76,7 +78,6 @@ fn source_assembly_keeps_empty_derived_dimension_dimensionless() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect("the assembled package checks");
     let graph = checked.semantic_graph();

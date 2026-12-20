@@ -69,7 +69,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             package_program,
             self.owner,
             producers,
-            session,
         )
         .map_err(|original| (Box::new(original), None, None))?;
         let points = prepare_package_points(
@@ -77,7 +76,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             (&prepared.slots, &prepared.clauses, &prepared.joins),
             self.owner,
             producers,
-            session,
         )
         .map_err(before)?;
         let mut wire = prepare_wire_points(&points, self.owner, project)
@@ -141,7 +139,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         // Only the original admitted population/node pairing can justify this
         // selected reference. Cached O intentionally need not have provenance.
         // In particular, never fall back to a source-definition identity mint.
-        super::super::driver::work(self.owner, 1)
+        super::super::driver::work(self.owner)
             .map_err(|original| before(native::Stop::Projection(original)))?;
         let declaration = system
             .selected_diagnostic_over()
@@ -149,12 +147,11 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             .map(|(declaration, _original_reference)| declaration);
         let population = match (declaration, observed.origin_custody()) {
             (Some(declaration), Some((indices, _))) => indices
-                .population_node_with_work(declaration, &mut |units| {
+                .population_node_with_work(declaration, &mut |_| {
                     self.owner
-                        .charge(
-                            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                                .work(filament_exact::Integer::from(units)),
-                        )
+                        .bounds()
+                        .poll()
+                        .map_err(fsl_foundation::budget::BudgetStop::from)
                         .map_err(|original| {
                             native::Stop::Projection(ProjectionStop::Owned(original))
                         })

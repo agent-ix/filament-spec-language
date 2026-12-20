@@ -1,37 +1,53 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Structural fixture identities for `fsl-eval`'s integration tests.
-#![allow(dead_code)]
 
 use filament_exact::{
     EffectiveId, NodeKey, OriginalDeclarationKey, PathSegment, UniverseId, VariantId,
 };
 
+use super::kernel;
+
 /// A structural fixture node identity named by `seed`.
 pub(crate) fn node_key(seed: impl AsRef<[u8]>) -> NodeKey {
-    NodeKey::new(
+    kernel::built(kernel::node_key(
         "fixture",
         vec![PathSegment::Text(format!("{:?}", seed.as_ref()))],
         0,
-    )
-    .expect("a fixture node identity is well formed")
+    ))
 }
 
 /// A structural fixture effective declaration identity named by `seed`.
 pub(crate) fn effective_id(seed: impl AsRef<[u8]>) -> EffectiveId {
-    EffectiveId::new(
-        None,
-        OriginalDeclarationKey::new("fixture", format!("{:?}", seed.as_ref())),
-    )
+    declared_effective_id("fixture", format!("{:?}", seed.as_ref()))
+}
+
+/// The top-level effective identity of the declaration `node` of `package`.
+pub(crate) fn declared_effective_id(
+    package: impl Into<String>,
+    node: impl Into<String>,
+) -> EffectiveId {
+    let (bounds, storage) = (kernel::bounds(), kernel::storage());
+    let original = kernel::built(OriginalDeclarationKey::construct(
+        package.into(),
+        node.into(),
+        &bounds,
+        &storage,
+    ));
+    kernel::built(EffectiveId::construct(None, original, &bounds, &storage))
 }
 
 /// A structural fixture universe identity named by `seed`.
 pub(crate) fn universe_id(seed: impl AsRef<[u8]>) -> UniverseId {
-    UniverseId::new(node_key(seed))
+    kernel::built(UniverseId::construct(
+        node_key(seed),
+        &kernel::bounds(),
+        &kernel::storage(),
+    ))
 }
 
 /// A structural fixture variant identity of `seed`'s node.
 pub(crate) fn variant_id(seed: impl AsRef<[u8]>) -> VariantId {
-    VariantId::new(node_key(seed), "case").expect("a fixture variant case is non-empty")
+    kernel::built(kernel::variant_id(node_key(seed), "case"))
 }
 
 /// An unused record supplying one node to a hand-built fixture package.
@@ -45,7 +61,8 @@ pub(crate) fn declared_type() -> filament_semantic_value::declaration::Composite
 
 /// A node identity as its wire JSON.
 pub(crate) fn node_json(key: &NodeKey) -> serde_json::Value {
-    fsl_foundation::node_wire::node_key_to_json(key).expect("a fixture node key encodes")
+    fsl_foundation::node_wire::node_key_to_json(key, &kernel::bounds(), &kernel::storage())
+        .expect("a fixture node key encodes")
 }
 
 /// An effective declaration identity as FR-201's recursive record.

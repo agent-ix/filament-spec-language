@@ -354,12 +354,6 @@ pub struct DeclarationRegions {
 }
 
 impl DeclarationRegions {
-    /// The source region for an authored span, including an embedded
-    /// specification document when one supplied the declaration.
-    pub(crate) fn at_span(&self, span: Span) -> Option<SourceRegion> {
-        region(&self.source, self.embedding.as_deref(), span)
-    }
-
     /// `span` as a region of the unit `location` was read from: a kept
     /// operation clause's original text, else the unit that owns `location`'s
     /// origin (QSL-4609), not the primary unit.
@@ -751,14 +745,7 @@ impl SourceCheckedGraph {
         node: filament_exact::NodeKey,
         origin: &filament_exact::Origin,
     ) -> Option<Span> {
-        let first = (
-            node.clone(),
-            filament_exact::Origin::new(filament_exact::Role::new(String::new()), 0),
-        );
-        self.parameter_spans
-            .range(first..)
-            .take_while(|((key, _), _)| key == &node)
-            .find_map(|((_, candidate), span)| (candidate == origin).then_some(*span))
+        self.parameter_spans.get(&(node, origin.clone())).copied()
     }
 
     /// FR-569: the region of `node`'s `declaration` occurrence when `node` is
@@ -1173,7 +1160,6 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .expect("the unit checks");
         for (location, expected) in &cases {
@@ -1216,7 +1202,8 @@ mod tests {
                     fsl_forms::build_unit(&parsed).expect("the source forms build"),
                     Vec::new(),
                     Vec::new(),
-                    &crate::check::TestRoute::new().exec(),
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage(),
                 )
                 .expect("the declarations assemble");
                 let prefix = "# Notes\n\n```fsl\n";
@@ -1276,7 +1263,6 @@ mod tests {
                         CheckMode::Kernel,
                         CheckingLimits::default(),
                         &crate::check::test_support::ZeroRewardEvaluator,
-                        &crate::check::TestRoute::new().exec(),
                     )
                     .expect_err("integer slash without a rational context refuses");
                 let [refusal] = refusals.as_slice() else {
@@ -1353,7 +1339,6 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .expect("the unit checks");
         for location in &unresolved {
@@ -1380,7 +1365,6 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .unwrap();
         assert_eq!(checked.region(&body(&[])), None);
@@ -1459,7 +1443,6 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .expect("the unit checks");
         let cases = [
@@ -1623,13 +1606,14 @@ mod tests {
         .is_some());
     }
 
-    /// FR-096 (SR-745 FND-003): each of node count and input bytes is a
-    /// `SemanticCheckRefusal` with code `stage_limit_exceeded`, carrying its
-    /// kind, bound and counter, located at a specific source text. Input
-    /// bytes is the family's per-declaration stage-entry check, fired before
-    /// `Typer` starts, and located at the whole declaration's span. The node
-    /// count is `Typer`'s package-wide charge and is located at the node
-    /// whose entry failed it.
+    /// FR-096 (SR-745 FND-003): each of node count and input bytes is a `SemanticCheckRefusal` with code `stage_limit_exceeded`, carrying
+    /// its kind, bound and counter, located at a specific source text. Input
+    /// bytes is the family's per-declaration stage-entry check
+    /// (`check_input_bytes`), fired before `Typer` starts, and located at the
+    /// whole declaration's span. The node count is `Typer`'s package-wide
+    /// charge and is located at the node whose entry failed it. The work
+    /// count is deleted with its limit, so its two cases (the family's charge
+    /// and lowering's, `a_lowering_stop_is_located_by_its_location`) are gone.
     #[trace("TC-427", "FR-096-AC-4", "FR-096-AC-5", "FR-096-AC-11")]
     #[test]
     fn a_checking_limit_stop_is_located_at_its_node() {
@@ -1644,7 +1628,6 @@ mod tests {
                 u128::from(metrics.input_bytes),
                 declaration_text,
             ),
-
             (
                 CheckingLimits::new(2),
                 CheckingLimitKind::Nodes,
@@ -1661,7 +1644,6 @@ mod tests {
                     CheckMode::Linked,
                     limits,
                     &crate::check::test_support::ZeroRewardEvaluator,
-                    &crate::check::TestRoute::new().exec(),
                 )
                 .expect_err("the limit stops checking");
             let [refusal] = refusals.as_slice() else {
@@ -1762,7 +1744,6 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::new(g1_count + 1),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .expect_err("g2's Typer walk crosses the package-wide node bound");
         let [refusal] = refusals.as_slice() else {

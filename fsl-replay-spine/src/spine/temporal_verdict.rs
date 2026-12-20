@@ -318,6 +318,10 @@ pub enum TemporalTraceRefusal {
     /// An invariant of the checked clause or the evaluator broke.
     #[error("temporal evaluation broke invariant {0:?}")]
     Fault(InternalFault),
+    /// The caller's bound, cancel or storage stopped the evaluation; the
+    /// stop record is carried, never a refusal of the trace.
+    #[error("the temporal evaluation stopped")]
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
 }
 
 impl TemporalTraceRefusal {
@@ -347,6 +351,7 @@ impl TemporalTraceRefusal {
             }
             Self::Encoding(error) => error.catalog_code(),
             Self::Fault(fault) => fault.catalog_code(),
+            Self::Stopped(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
         }
     }
 }
@@ -592,6 +597,7 @@ pub fn trace_refusal(refusal: crate::spine_eval_api::SpineEvalTemporalRefusal) -
             }
         }
         TemporalRefusal::Fault(fault) => TemporalTraceRefusal::Fault(fault),
+        TemporalRefusal::Stopped(record) => TemporalTraceRefusal::Stopped(record),
         // The observed letters keep every refused condition whole, and the
         // caller reports that stop before it reads this refusal.
         TemporalRefusal::ConditionRefused { .. } => {

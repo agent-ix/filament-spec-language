@@ -35,43 +35,50 @@
 
 pub use fsl_replay_base::proof_result::claim_forms::ClaimForm;
 mod induction;
-pub use induction::InductionObligation;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
-    Cancel, IntegerInterval, NodeKey, Outcome, SemanticStop, Stop, Undefined, Value, ValueType,
+    Bounds, IntegerInterval, NodeKey, Outcome, SemanticStop, Stop, StorageBudget, Undefined, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::exec::Exec;
-use fsl_replay_spine::route::{route_bounds, route_exec};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
-use fsl_foundation::budget::BudgetStop;
-use fsl_foundation::QualifiedName;
+use fsl_foundation::{QualifiedName, QualifiedNameError};
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+pub use induction::InductionObligation;
 use std::sync::Arc;
 
-use fsl_replay_base::limits::AccountingLimits;
-use fsl_replay_base::outcome::label::kernel_undefined_reason;
+use fsl_replay_base::outcome::label::{self, kernel_undefined_reason};
 use ix_trace_rs::implements;
 
 use fsl_replay_base::value_check::vocabulary;
 pub use vocabulary::{
-    Assignment, ParameterDomain, UndefinedAt, UnsupportedDomain,
-    ValueCheckVerdict, Violation, DEFAULT_MAX_CASES,
+    Assignment, ParameterDomain, UndefinedAt, UnsupportedDomain, ValueCheckVerdict, Violation,
+    DEFAULT_MAX_CASES,
 };
+
+/// A replay's result: the reproduced violation or its absence, or the
+/// stop that ended the replay; the function-body cases it evaluated; and
+/// whether the case budget ran out.
+pub type Replayed = (Result<Option<ReproducedViolation>, label::Stop>, u64, bool);
 
 /// A violation the native replay reproduced: the only evidence of a
 /// `refuted` arm outcome.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReproducedViolation {
     assignment: Assignment,
     violation: Violation,
-    package_wire:
-        Option<Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>>,
+    package_wire: Option<
+        Result<
+            serde_json::Value,
+            fsl_replay_base::outcome::counterexample::CounterexampleWireError,
+        >,
+    >,
 }
 
 impl ReproducedViolation {
@@ -88,8 +95,12 @@ impl ReproducedViolation {
     /// The assignment encoded with package-authenticated declarations, when replayed from bytes.
     pub fn package_wire(
         &self,
-    ) -> Option<&Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>>
-    {
+    ) -> Option<
+        &Result<
+            serde_json::Value,
+            fsl_replay_base::outcome::counterexample::CounterexampleWireError,
+        >,
+    > {
         self.package_wire.as_ref()
     }
 }
@@ -106,6 +117,9 @@ pub enum ValueCheckSelection {
     MissingNode,
     /// A broken invariant of the checked package; the item settles `failed`.
     Fault(InternalFault),
+    /// A stop of the caller's bounds while the target was read: carried to
+    /// the caller's route, never a selection verdict.
+    Stopped(Stop),
 }
 
 /// Why a claim of an admitted package selects no evaluable target.
@@ -123,7 +137,7 @@ pub enum PackageSelection {
 }
 
 /// One parameter of the claim's function.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TargetParameter {
     node: NodeKey,
     domain: ParameterDomain,
@@ -161,15 +175,15 @@ impl Evaluator<'_> {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        exec: &Exec,
+        ctx: &mut EvalContext<'_>,
         options: ApplicationObservationOptions,
     ) -> fsl_eval::value::ApplicationObservation {
         match self {
             Self::Source(package) => {
-                package.call_observing_applications(function, arguments, objects, exec, options)
+                package.call_observing_applications(function, arguments, objects, ctx, options)
             }
             Self::Package(package) => {
-                package.call_observing_applications(function, arguments, objects, exec, options)
+                package.call_observing_applications(function, arguments, objects, ctx, options)
             }
         }
     }
@@ -195,7 +209,6 @@ pub struct ValueTarget<'p> {
     result_bound: Option<ValueType>,
     extent: Option<fsl_semantics::family::ClaimExtent>,
     parameters: Vec<TargetParameter>,
-    limits: AccountingLimits,
     scalar_smt_identity: Arc<()>,
     induction: Option<Box<InductionObligation>>,
 }
@@ -242,6 +255,8 @@ impl<'p> ValueTarget<'p> {
         package: &'p CheckedPackage,
         function: &str,
         claim: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ValueCheckSelection> {
         let graph = package.checker_record();
         let fault =
@@ -251,8 +266,11 @@ impl<'p> ValueTarget<'p> {
             .functions()
             .callable(function)
             .ok_or(ValueCheckSelection::NoForm)?;
-        let name = QualifiedName::unqualified(function)
-            .map_err(|_| fault("function-name-is-an-identifier"))?;
+        let name =
+            QualifiedName::unqualified(function, bounds, storage).map_err(|error| match error {
+                QualifiedNameError::Stopped(stop) => ValueCheckSelection::Stopped(stop),
+                QualifiedNameError::Invalid(_) => fault("function-name-is-an-identifier"),
+            })?;
         let semantic = graph.semantic_graph();
         let parameters = semantic
             .node(callable.identity().clone())
@@ -303,11 +321,14 @@ impl<'p> ValueTarget<'p> {
         let parameters = parameters
             .into_iter()
             .zip(callable.parameters())
-            .map(|(node, (_, value_type))| TargetParameter {
-                node,
-                domain: parameter_domain(value_type, types),
+            .map(|(node, (_, value_type))| {
+                Ok(TargetParameter {
+                    node,
+                    domain: parameter_domain(value_type, types, bounds, storage)?,
+                })
             })
-            .collect();
+            .collect::<Result<_, Stop>>()
+            .map_err(ValueCheckSelection::Stopped)?;
         let claim_location = graph
             .checked()
             .occurrences()
@@ -327,10 +348,17 @@ impl<'p> ValueTarget<'p> {
             .requirements()
             .get(claim)
             .filter(|_| form == ClaimForm::ScalarOperation)
-            .map(|record| record.result_bound().value_type().clone());
+            .map(|record| {
+                record
+                    .result_bound()
+                    .value_type()
+                    .checked_copy(bounds, storage)
+            })
+            .transpose()
+            .map_err(ValueCheckSelection::Stopped)?;
         Ok(Self {
             evaluator: Evaluator::Source(package),
-            induction: induction::source(package, form, callable.identity())?,
+            induction: induction::source(package, form, callable.identity(), bounds, storage)?,
             loci: Loci::Source(package),
             name,
             form,
@@ -339,7 +367,6 @@ impl<'p> ValueTarget<'p> {
             result_bound,
             extent: None,
             parameters,
-            limits: AccountingLimits::default(),
             scalar_smt_identity: Arc::new(()),
         })
     }
@@ -359,7 +386,11 @@ impl<'p> ValueTarget<'p> {
         package: &'p BarePackage<'p>,
         function: &fsl_package::ValueFunction,
         claim: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageSelection> {
+        let stopped = |stop| PackageSelection::Selection(ValueCheckSelection::Stopped(stop));
+        let node_key = |node| package.node_key(node, bounds, storage);
         let fault = |invariant| {
             PackageSelection::Selection(ValueCheckSelection::Fault(InternalFault::new(
                 "value-check",
@@ -367,47 +398,64 @@ impl<'p> ValueTarget<'p> {
             )))
         };
         let body = package
-            .value_function_body(function)
-            .map_err(PackageSelection::Unread)?
+            .value_function_body(function, bounds, storage)
+            .map_err(unread)?
             .ok_or(PackageSelection::Selection(ValueCheckSelection::NoForm))?;
         let projection = package
-            .project_value_function(function)
-            .map_err(PackageSelection::Unread)?
+            .project_value_function(function, bounds, storage)
+            .map_err(unread)?
             .ok_or(PackageSelection::Selection(ValueCheckSelection::NoForm))?;
         let selected = projection
             .selected_function()
             .ok_or_else(|| fault("projection-selects-its-function"))?;
-        let name = QualifiedName::unqualified(&function.name)
-            .map_err(|_| fault("function-name-is-an-identifier"))?;
+        let name = QualifiedName::unqualified(&function.name, bounds, storage).map_err(
+            |error| match error {
+                QualifiedNameError::Stopped(stop) => stopped(stop),
+                QualifiedNameError::Invalid(_) => fault("function-name-is-an-identifier"),
+            },
+        )?;
         let is_clause_key = *claim.node() == body.node
             && ["declaration", "claim"].contains(&claim.origin().role().as_str())
             && body.occurrences.contains(claim);
-        if !is_clause_key
-            && package.requirement_items().iter().any(|row| {
-                value_validity_record(row).is_some_and(|record| {
-                    package.node_key(&record.owner).as_ref() == Some(selected.node)
-                        && (package.node_key(&row.claim).is_none()
-                            || package.node_key(&record.application).is_none()
-                            || package.node_key(&record.result_bound).is_none()
-                            || package
-                                .package()
-                                .path_condition(record)
-                                .iter()
-                                .any(|guard| package.node_key(guard.guard).is_none()))
-                })
-            })
-        {
-            return Err(PackageSelection::UnresolvedRequirementHolder);
+        // Every node-key read below is bounded; a stop is carried, never read
+        // as an unresolved holder or an absent record.
+        if !is_clause_key {
+            for row in package.requirement_items() {
+                let Some(record) = value_validity_record(row) else {
+                    continue;
+                };
+                if node_key(&record.owner).map_err(stopped)?.as_ref() != Some(selected.node) {
+                    continue;
+                }
+                let mut unresolved = node_key(&row.claim).map_err(stopped)?.is_none()
+                    || node_key(&record.application).map_err(stopped)?.is_none()
+                    || node_key(&record.result_bound).map_err(stopped)?.is_none();
+                for guard in package.package().path_condition(record).iter() {
+                    unresolved = unresolved || node_key(guard.guard).map_err(stopped)?.is_none();
+                }
+                if unresolved {
+                    return Err(PackageSelection::UnresolvedRequirementHolder);
+                }
+            }
         }
-        let record = package.requirement_items().iter().find(|row| {
-            package.node_key(&row.claim).as_ref() == Some(claim.node())
+        let mut record = None;
+        for row in package.requirement_items() {
+            let owned = match value_validity_record(row) {
+                Some(found) => {
+                    node_key(&found.owner).map_err(stopped)?.as_ref() == Some(selected.node)
+                }
+                None => false,
+            };
+            if owned
                 && row.occurrence.role == filament_contract_model::CheckedOccurrenceRole::Expression
                 && row.occurrence.ordinal == claim.origin().ordinal()
                 && row.kind == filament_contract_model::CapabilityKind::ValueValidity
-                && value_validity_record(row).is_some_and(|record| {
-                    package.node_key(&record.owner).as_ref() == Some(selected.node)
-                })
-        });
+                && node_key(&row.claim).map_err(stopped)?.as_ref() == Some(claim.node())
+            {
+                record = Some(row);
+                break;
+            }
+        }
         let form = if is_clause_key {
             if *selected.result_type != ValueType::Boolean {
                 return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
@@ -418,31 +466,56 @@ impl<'p> ValueTarget<'p> {
         } else {
             return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
         };
-        let induction = induction::admitted(package, form, &function.node)?;
+        let induction = induction::admitted(package, form, &function.node, bounds, storage)?;
         if induction.is_some()
             && !package
-                .value_function_clause(function)
+                .value_function_clause(function, bounds, storage)
+                .map_err(stopped)?
                 .is_some_and(|clause| clause.occurrences.contains(claim))
         {
             return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
         }
-        let world = package.world().map_err(|_| fault("package-world-reads"))?;
+        let world = package
+            .world(bounds, storage)
+            .map_err(|failure| match unread(failure) {
+                PackageSelection::Selection(ValueCheckSelection::Stopped(stop)) => stopped(stop),
+                _ => fault("package-world-reads"),
+            })?;
         let parameters = selected
             .parameters
             .iter()
-            .map(|parameter| TargetParameter {
-                node: parameter.node.clone(),
-                domain: parameter_domain(&parameter.value_type, world.types()),
+            .map(|parameter| {
+                Ok(TargetParameter {
+                    node: parameter.node.clone(),
+                    domain: parameter_domain(
+                        &parameter.value_type,
+                        world.types(),
+                        bounds,
+                        storage,
+                    )?,
+                })
             })
-            .collect();
+            .collect::<Result<_, Stop>>()
+            .map_err(stopped)?;
         let roots: Vec<(NodeKey, &ValueType)> = selected
             .parameters
             .iter()
             .map(|parameter| (parameter.node.clone(), &parameter.value_type))
             .collect();
-        let extent =
-            fsl_semantics::family::requirements::classify_extent(&roots, world.types(), u64::MAX)
-                .ok();
+        // A type that does not classify has no extent; a stop is carried.
+        let extent = match fsl_semantics::family::requirements::classify_extent(
+            &roots,
+            world.types(),
+            u64::MAX,
+            bounds,
+            storage,
+        ) {
+            Ok(extent) => Some(extent),
+            Err(fsl_semantics::family::requirements::ClassifyFailure::Stopped(stop)) => {
+                return Err(stopped(stop))
+            }
+            Err(_) => None,
+        };
         let result_bound = record
             .and_then(value_validity_record)
             .map(|record| {
@@ -450,8 +523,10 @@ impl<'p> ValueTarget<'p> {
                     .exact_type_projections()
                     .get(&record.result_bound)
                     .and_then(|projection| projection.as_ref().ok())
-                    .map(|projection| projection.value_type().clone())
-                    .ok_or_else(|| fault("record-result-bound-has-exact-type"))
+                    .ok_or_else(|| fault("record-result-bound-has-exact-type"))?
+                    .value_type()
+                    .checked_copy(bounds, storage)
+                    .map_err(stopped)
             })
             .transpose()?;
         let claim_location = projection
@@ -479,7 +554,6 @@ impl<'p> ValueTarget<'p> {
             result_bound,
             extent,
             parameters,
-            limits: AccountingLimits::default(),
             scalar_smt_identity: Arc::new(()),
         })
     }
@@ -495,10 +569,20 @@ impl<'p> ValueTarget<'p> {
     /// `interval` (a `ProofBound` of kind `integer-range`, FSpec FR-483
     /// "The check input"). A restriction that leaves no value empties the
     /// parameter's domain. A bound on a parameter that is not an integer one
-    /// changes nothing.
-    #[must_use]
+    /// changes nothing. The restricted interval is retained under the caller's
+    /// bounds and storage.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop retaining the interval raised.
     #[implements("FSpec-FR-483-AC-2", "FSpec-FR-484-AC-8", "FR-1065-AC-6")]
-    pub fn bounded(mut self, node: NodeKey, interval: &IntegerInterval) -> Self {
+    pub fn bounded(
+        mut self,
+        node: NodeKey,
+        interval: &IntegerInterval,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let mut changed = false;
         for parameter in &mut self.parameters {
             if parameter.node != node {
@@ -506,13 +590,15 @@ impl<'p> ValueTarget<'p> {
             }
             match &mut parameter.domain {
                 ParameterDomain::Integers(declared) => {
-                    *declared = declared
-                        .take()
-                        .and_then(|declared| intersect(&declared, interval));
+                    *declared = match declared.take() {
+                        Some(declared) => intersect(&declared, interval, bounds, storage)?,
+                        None => None,
+                    };
                     changed = true;
                 }
                 ParameterDomain::Unbounded => {
-                    parameter.domain = ParameterDomain::Integers(Some(interval.clone()));
+                    parameter.domain =
+                        ParameterDomain::Integers(Some(interval.checked_copy(bounds, storage)?));
                     changed = true;
                 }
                 ParameterDomain::Boolean
@@ -524,14 +610,7 @@ impl<'p> ValueTarget<'p> {
         if changed {
             self.scalar_smt_identity = Arc::new(());
         }
-        self
-    }
-
-    /// This target evaluating under `limits`, the call's accounting limits.
-    #[must_use]
-    pub fn with_limits(mut self, limits: AccountingLimits) -> Self {
-        self.limits = limits;
-        self
+        Ok(self)
     }
 
     /// The claim's form.
@@ -560,12 +639,22 @@ impl<'p> ValueTarget<'p> {
     }
 
     /// Encode an assignment using the admitted package's authentic enum identities.
-    /// Source targets defer to their checked scope at settlement.
+    /// Source targets defer to their checked scope at settlement. A stop of
+    /// the encoding is carried as [`CounterexampleWireError::Stopped`].
+    ///
+    /// [`CounterexampleWireError::Stopped`]: fsl_replay_base::outcome::counterexample::CounterexampleWireError::Stopped
     pub fn package_assignment_wire(
         &self,
         assignment: &[Value],
-    ) -> Option<Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>> {
-        self.assignment_wire(&self.parameters, assignment)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Option<
+        Result<
+            serde_json::Value,
+            fsl_replay_base::outcome::counterexample::CounterexampleWireError,
+        >,
+    > {
+        self.assignment_wire(&self.parameters, assignment, bounds, storage)
     }
 
     #[implements("FSpec-FR-347-AC-3")]
@@ -573,27 +662,50 @@ impl<'p> ValueTarget<'p> {
         &self,
         parameters: &[TargetParameter],
         assignment: &[Value],
-    ) -> Option<Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Option<
+        Result<
+            serde_json::Value,
+            fsl_replay_base::outcome::counterexample::CounterexampleWireError,
+        >,
+    > {
+        use fsl_replay_base::outcome::counterexample::CounterexampleWireError;
         let Evaluator::Package(package) = self.evaluator else {
             return None;
         };
         Some((|| {
-            let world = package
-                .world()
-                .map_err(|_| fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled("value-check scope"))?;
-            let values = parameters.iter().zip(assignment).map(|(parameter, value)| {
-                Ok(serde_json::json!({
-                    "parameter": fsl_foundation::node_wire::node_key_to_json(&parameter.node)
-                        .map_err(|_| fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled("parameter"))?,
-                    "value": fsl_eval::simulation::model::package_value_json(value, world.types(), world.enum_members())
-                        .ok_or(fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled("assignment value"))?,
-                }))
-            }).collect::<Result<Vec<_>, fsl_replay_base::outcome::counterexample::CounterexampleWireError>>()?;
+            let world =
+                package
+                    .world(bounds, storage)
+                    .map_err(|failure| match unread(failure) {
+                        PackageSelection::Selection(ValueCheckSelection::Stopped(stop)) => {
+                            CounterexampleWireError::Stopped(stop)
+                        }
+                        _ => CounterexampleWireError::Unspelled("value-check scope"),
+                    })?;
+            let mut values = Vec::with_capacity(parameters.len());
+            for (parameter, value) in parameters.iter().zip(assignment) {
+                values.push(serde_json::json!({
+                    "parameter": fsl_foundation::node_wire::node_key_to_json(
+                        &parameter.node,
+                        bounds,
+                        storage,
+                    )
+                    .map_err(CounterexampleWireError::Stopped)?,
+                    "value": fsl_eval::simulation::model::package_value_json(
+                        value,
+                        world.types(),
+                        world.enum_members(),
+                    )
+                    .ok_or(CounterexampleWireError::Unspelled("assignment value"))?,
+                }));
+            }
             Ok(serde_json::json!({"type": "assignments", "values": values}))
         })())
     }
 
-    /// Evaluate the claim at `assignment`.
+    /// Evaluate the claim at `assignment`, under the caller's route context.
     ///
     /// # Errors
     ///
@@ -603,45 +715,48 @@ impl<'p> ValueTarget<'p> {
     pub fn evaluate(
         &self,
         assignment: &[Value],
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ValueCheckVerdict, InternalFault> {
-        self.evaluate_with_case_budget(assignment, cancel, DEFAULT_MAX_CASES)
+        self.evaluate_with_case_budget(assignment, ctx, DEFAULT_MAX_CASES)
             .map(|(verdict, _)| verdict)
     }
 
     /// Evaluate `assignment` under a limit on value-function body
     /// evaluations. The returned count lets the check arm charge nested
     /// callees to the same `max_cases` budget as parameter assignments.
+    /// A stop of the caller's bounds is the verdict
+    /// [`ValueCheckVerdict::Stopped`], carried as the stop it is.
     #[deny(clippy::wildcard_enum_match_arm)]
     pub fn evaluate_with_case_budget(
         &self,
         assignment: &[Value],
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
         function_case_limit: u64,
     ) -> Result<(ValueCheckVerdict, u64), InternalFault> {
         if function_case_limit == 0 {
             return Ok((ValueCheckVerdict::CaseLimit, 0));
         }
-        let bounds = route_bounds(self.limits.0, cancel);
-        let exec = route_exec(&bounds);
+        let arguments = match copy_values(assignment, ctx.bounds(), ctx.builder()) {
+            Ok(arguments) => arguments,
+            Err(stop) => return Ok((ValueCheckVerdict::Stopped(carried(ctx, stop, None)?), 0)),
+        };
         let objects = ObjectEnvironment::default().with_unresolved_references();
         let call = self.evaluator.call_observing_applications(
             &self.name,
-            assignment.to_vec(),
+            arguments,
             &objects,
-            &exec,
+            ctx,
             ApplicationObservationOptions {
                 function_case_limit,
-                // ValueValidity consumes completed applications, not an event
-                // ledger. Zero capacities explicitly request no retained events.
-                max_events: 0,
-                max_size_requests: 0,
             },
         );
         let observed = call.observed;
         let unavailable_imported_call = call.unavailable_imported_call;
         let function_evaluations = call.function_evaluations;
         let function_case_limit_reached = call.function_case_limit_reached;
+        let stopped = |verdict: label::Stop| {
+            Ok::<_, InternalFault>((ValueCheckVerdict::Stopped(verdict), function_evaluations))
+        };
         let evaluation = match call.evaluation {
             Ok(evaluation) => evaluation,
             Err(CallFailure::Fault(_)) if function_case_limit_reached => {
@@ -650,17 +765,21 @@ impl<'p> ValueTarget<'p> {
             Err(CallFailure::Fault(_)) if unavailable_imported_call => {
                 return Ok((ValueCheckVerdict::CallNotEvaluable, function_evaluations));
             }
-            Err(CallFailure::Cancelled(cause)) => {
-                return Ok((
-                    ValueCheckVerdict::Stopped(BudgetStop::Cancelled(cause)),
-                    function_evaluations,
-                ));
-            }
+            Err(CallFailure::Cancelled(cause)) => return stopped(label::Stop::Cancelled(cause)),
+            Err(CallFailure::Storage { stop, .. }) => return stopped(carried(ctx, stop, None)?),
             Err(CallFailure::Input(
                 filament_semantic_value::call::InputRefusal::UnknownFunction(_),
             )) => return Ok((ValueCheckVerdict::CallNotEvaluable, function_evaluations)),
             Err(CallFailure::Fault(fault)) => return Err(fault),
-            Err(_) => {
+            Err(
+                CallFailure::Input(_)
+                | CallFailure::Admission(_)
+                | CallFailure::Body(_)
+                | CallFailure::Supplied(_)
+                | CallFailure::UnsupportedHelper(_)
+                | CallFailure::Unsupported(_)
+                | CallFailure::Limit(_),
+            ) => {
                 return Err(InternalFault::new(
                     "value-check",
                     "assignment-is-admitted-by-the-call",
@@ -670,11 +789,8 @@ impl<'p> ValueTarget<'p> {
         if function_case_limit_reached {
             return Ok((ValueCheckVerdict::CaseLimit, function_evaluations));
         }
-        if let Some(cause) = cancel.tripped() {
-            return Ok((
-                ValueCheckVerdict::Stopped(BudgetStop::Cancelled(cause)),
-                function_evaluations,
-            ));
+        if let Some(cause) = ctx.bounds().cancel().tripped() {
+            return stopped(label::Stop::Cancelled(cause));
         }
         let target_location = self.claim_location.as_ref();
         let result_bound = self.result_bound.as_ref();
@@ -685,9 +801,13 @@ impl<'p> ValueTarget<'p> {
                 .map(|(_, value)| value)
         });
         let reached = target_value.is_some();
-        let out_of_bound = result_bound
-            .zip(target_value)
-            .is_some_and(|(bound, value)| !bound.admits(value));
+        let out_of_bound = match result_bound.zip(target_value) {
+            Some((bound, value)) => match bound.admits(value, ctx.bounds(), ctx.builder()) {
+                Ok(admitted) => !admitted,
+                Err(stop) => return stopped(carried(ctx, stop, None)?),
+            },
+            None => false,
+        };
         let scalar_result = || {
             if out_of_bound {
                 ValueCheckVerdict::Violated(Violation {
@@ -700,7 +820,13 @@ impl<'p> ValueTarget<'p> {
                 ValueCheckVerdict::Holds
             }
         };
-        let verdict = match (evaluation.outcome, self.form) {
+        let filament_eval::Evaluation {
+            outcome,
+            location,
+            stop: at,
+            ..
+        } = evaluation;
+        let verdict = match (outcome, self.form) {
             (
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))),
                 ClaimForm::Clause,
@@ -723,14 +849,15 @@ impl<'p> ValueTarget<'p> {
                 ))
             }
             (
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(reason)))),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(reason),
+                ))),
                 form,
             ) => {
-                let at = evaluation
-                    .location
+                let found = location
                     .as_ref()
                     .and_then(|location| self.locus_of(location));
-                match (form, at) {
+                match (form, found) {
                     (ClaimForm::Clause, Some(locus)) => ValueCheckVerdict::Violated(Violation {
                         undefined: Some(UndefinedAt {
                             locus,
@@ -750,28 +877,20 @@ impl<'p> ValueTarget<'p> {
                     (ClaimForm::ScalarOperation, _) => ValueCheckVerdict::NotDecisive,
                 }
             }
-            (
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(_)))),
-                ClaimForm::ScalarOperation,
-            )
+            (FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(_))), form) => {
+                if form == ClaimForm::ScalarOperation && reached {
+                    scalar_result()
+                } else {
+                    ValueCheckVerdict::Refused
+                }
+            }
+            (FamilyOutcome::Evaluated(Outcome::Stopped(_)), ClaimForm::ScalarOperation)
                 if reached =>
             {
                 scalar_result()
             }
-            (
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(_)))),
-                _,
-            ) => ValueCheckVerdict::Refused,
-            // A cancel or deadline decides nothing, however far the call got.
-            (FamilyOutcome::Evaluated(Outcome::Stopped(stop @ Stop::Cancelled { .. })), _) => {
-                ValueCheckVerdict::Stopped(BudgetStop::from(stop))
-            }
-            (
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit { .. } | Stop::Physical(_))),
-                ClaimForm::ScalarOperation,
-            ) if reached => scalar_result(),
             (FamilyOutcome::Evaluated(Outcome::Stopped(stop)), _) => {
-                ValueCheckVerdict::Stopped(BudgetStop::from(stop))
+                ValueCheckVerdict::Stopped(carried(ctx, stop, at.as_deref())?)
             }
             (FamilyOutcome::FamilyEvaluated(_), ClaimForm::ScalarOperation) if reached => {
                 scalar_result()
@@ -836,43 +955,53 @@ impl<'p> ValueTarget<'p> {
         &self,
         assignment: &[Value],
         expected: &Violation,
-        cancel: &Cancel,
-    ) -> Result<Option<ReproducedViolation>, InternalFault> {
-        self.replay_with_case_budget(assignment, expected, cancel, DEFAULT_MAX_CASES)
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Result<Option<ReproducedViolation>, label::Stop>, InternalFault> {
+        self.replay_with_case_budget(assignment, expected, ctx, DEFAULT_MAX_CASES)
             .map(|(reproduced, _, _)| reproduced)
     }
 
-    /// Replay a candidate under a remaining function-body case budget.
+    /// Replay a candidate under a remaining function-body case budget. A
+    /// reproduced violation retains its assignment copied under the caller's
+    /// bounds. A stop of the replay, or of that copy, is the inner `Err`:
+    /// carried, never read as a reproduction or its absence.
     pub fn replay_with_case_budget(
         &self,
         assignment: &[Value],
         expected: &Violation,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
         function_case_limit: u64,
-    ) -> Result<(Option<ReproducedViolation>, u64, bool), InternalFault> {
+    ) -> Result<Replayed, InternalFault> {
         if !self.admits(assignment) {
-            return Ok((None, 0, false));
+            return Ok((Ok(None), 0, false));
         }
         let (verdict, function_evaluations) =
-            self.evaluate_with_case_budget(assignment, cancel, function_case_limit)?;
+            self.evaluate_with_case_budget(assignment, ctx, function_case_limit)?;
         let case_limit = matches!(verdict, ValueCheckVerdict::CaseLimit);
         Ok((
             match verdict {
                 ValueCheckVerdict::Violated(found) if found == *expected => {
-                    Some(ReproducedViolation {
-                        assignment: assignment.to_vec(),
-                        violation: found,
-                        package_wire: self.package_assignment_wire(assignment),
-                    })
+                    match copy_values(assignment, ctx.bounds(), ctx.builder()) {
+                        Ok(assignment) => Ok(Some(ReproducedViolation {
+                            package_wire: self.package_assignment_wire(
+                                &assignment,
+                                ctx.bounds(),
+                                ctx.builder(),
+                            ),
+                            assignment,
+                            violation: found,
+                        })),
+                        Err(stop) => Err(carried(ctx, stop, None)?),
+                    }
                 }
+                ValueCheckVerdict::Stopped(stop) => Err(stop),
                 ValueCheckVerdict::Violated(_)
                 | ValueCheckVerdict::Holds
                 | ValueCheckVerdict::NotDecisive
-                | ValueCheckVerdict::Stopped(_)
                 | ValueCheckVerdict::CallNotEvaluable
                 | ValueCheckVerdict::CaseLimit
                 | ValueCheckVerdict::Refused
-                | ValueCheckVerdict::Unlocated => None,
+                | ValueCheckVerdict::Unlocated => Ok(None),
             },
             function_evaluations,
             case_limit,
@@ -902,44 +1031,82 @@ impl<'p> ValueTarget<'p> {
     }
 }
 
-/// The enumerable domain for a claim parameter. Primitive numeric and union
-/// payload domains stay lazy; enum domains retain their finite checked values.
-fn parameter_domain(value_type: &ValueType, types: &TypeEnvironment) -> ParameterDomain {
-    match value_type {
-        ValueType::Boolean => ParameterDomain::Boolean,
-        ValueType::Int(interval) => ParameterDomain::Integers(Some(interval.clone())),
-        ValueType::Integer => ParameterDomain::Unbounded,
-        ValueType::Enum(shape) => ParameterDomain::Values(
-            shape
-                .variants()
-                .enumerate()
-                .filter_map(|(rank, variant)| {
-                    u32::try_from(rank).ok().map(|rank| {
-                        Value::Enum(filament_exact::EnumMember::new(variant.clone(), rank))
-                    })
-                })
-                .collect(),
-        ),
-        ValueType::Composite(declaration) => types
-            .composite(declaration.clone())
-            .and_then(|declaration| match declaration.shape() {
-                CompositeShape::Union(members) => union_domains(members),
-                _ => None,
-            })
-            .map(ParameterDomain::Union)
-            .unwrap_or(ParameterDomain::Unsupported(
-                UnsupportedDomain::ParameterType,
-            )),
-        _ => ParameterDomain::Unsupported(UnsupportedDomain::ParameterType),
+/// A package read failure as the selection refusal: a stop of the caller's
+/// bounds is carried as [`ValueCheckSelection::Stopped`], never read as an
+/// unprojected function.
+fn unread(failure: BareSelectionFailure) -> PackageSelection {
+    let stop = match &failure {
+        BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Stopped(stop)) => {
+            Some(stop.clone())
+        }
+        BareSelectionFailure::NativeJoin(join) => join.stop().cloned(),
+        _ => None,
+    };
+    match stop {
+        Some(stop) => PackageSelection::Selection(ValueCheckSelection::Stopped(stop)),
+        None => PackageSelection::Unread(failure),
     }
 }
+
+/// The enumerable domain for a claim parameter. Primitive numeric and union
+/// payload domains stay lazy; enum domains retain their finite checked values.
+/// Every retained interval, member and type read is bounded by the caller's
+/// bounds and storage; a stop is carried.
+fn parameter_domain(
+    value_type: &ValueType,
+    types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ParameterDomain, Stop> {
+    Ok(match value_type {
+        ValueType::Boolean => ParameterDomain::Boolean,
+        ValueType::Int(interval) => {
+            ParameterDomain::Integers(Some(interval.checked_copy(bounds, storage)?))
+        }
+        ValueType::Integer => ParameterDomain::Unbounded,
+        ValueType::Enum(shape) => {
+            let mut values = Vec::with_capacity(shape.variants().count());
+            for (rank, variant) in shape.variants().enumerate() {
+                let Ok(rank) = u32::try_from(rank) else {
+                    continue;
+                };
+                values.push(Value::Enum(filament_exact::EnumMember::construct(
+                    variant.clone(),
+                    rank,
+                    bounds,
+                    storage,
+                )?));
+            }
+            ParameterDomain::Values(values)
+        }
+        ValueType::Composite(declaration) => {
+            let union = match types.composite(declaration, bounds, storage)? {
+                Some(composite) => match composite.shape() {
+                    CompositeShape::Union(members) => union_domains(members, bounds, storage)?,
+                    _ => None,
+                },
+                None => None,
+            };
+            union.map_or(
+                ParameterDomain::Unsupported(UnsupportedDomain::ParameterType),
+                ParameterDomain::Union,
+            )
+        }
+        _ => ParameterDomain::Unsupported(UnsupportedDomain::ParameterType),
+    })
+}
+
+/// One union member and its payload domains.
+type UnionDomain = (filament_exact::UnionMember, Vec<ParameterDomain>);
 
 /// The lazy per-member domains of a closed union with Boolean or bounded
 /// integer payloads. Refuse a declaration with an unsupported payload
 /// instead of silently proving over a partial member domain.
 fn union_domains(
     members: &[filament_semantic_value::declaration::UnionMemberDeclaration],
-) -> Option<Vec<(filament_exact::UnionMember, Vec<ParameterDomain>)>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<UnionDomain>>, Stop> {
     let mut cases = Vec::new();
     let mut members: Vec<_> = members.iter().collect();
     members.sort_by(|left, right| {
@@ -948,19 +1115,28 @@ fn union_domains(
             .cmp(right.identifier().as_bytes())
     });
     for member in members {
-        let identity = member.member()?.clone();
-        let payload_domains: Vec<ParameterDomain> = member
-            .positions()
-            .iter()
-            .map(|position| match position {
-                ValueType::Boolean => Some(ParameterDomain::Boolean),
-                ValueType::Int(interval) => Some(ParameterDomain::Integers(Some(interval.clone()))),
-                _ => None,
-            })
-            .collect::<Option<_>>()?;
+        let Some(identity) = member.member() else {
+            return Ok(None);
+        };
+        let mut payload_domains = Vec::with_capacity(member.positions().len());
+        for position in member.positions() {
+            payload_domains.push(match position {
+                ValueType::Boolean => ParameterDomain::Boolean,
+                ValueType::Int(interval) => {
+                    ParameterDomain::Integers(Some(interval.checked_copy(bounds, storage)?))
+                }
+                _ => return Ok(None),
+            });
+        }
+        let identity = filament_exact::UnionMember::construct(
+            identity.declaration().clone(),
+            identity.identifier().to_owned(),
+            bounds,
+            storage,
+        )?;
         cases.push((identity, payload_domains));
     }
-    Some(cases)
+    Ok(Some(cases))
 }
 
 /// Equality for the deliberately small materialized domain used by union
@@ -989,12 +1165,47 @@ fn value_in_domain(value: &Value, domain: &ParameterDomain) -> bool {
     }
 }
 
+/// A kernel stop of the caller's bounds as the verdict's stop: a cancellation
+/// as itself, every other stop as the route context's portable record. A stop
+/// the context cannot carry is a broken invariant.
+fn carried(
+    ctx: &EvalContext<'_>,
+    stop: Stop,
+    at: Option<&filament_eval::StopRecord>,
+) -> Result<label::Stop, InternalFault> {
+    match stop {
+        Stop::Cancelled { cause } => Ok(label::Stop::Cancelled(cause)),
+        stop => ctx
+            .portable_stop(stop, at)
+            .map(label::Stop::Stopped)
+            .map_err(|_| InternalFault::new("value-check", "kernel-stop-is-portable")),
+    }
+}
+
+/// `values` copied one by one under the caller's bounds and storage.
+fn copy_values(
+    values: &[Value],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Value>, Stop> {
+    let mut copied = Vec::with_capacity(values.len());
+    for value in values {
+        copied.push(value.checked_copy(bounds, storage)?);
+    }
+    Ok(copied)
+}
+
 fn undefined_reason(reason: Undefined) -> &'static str {
     kernel_undefined_reason(reason)
 }
 
 /// `a` restricted to `b`, or `None` when they share no value.
-fn intersect(a: &IntegerInterval, b: &IntegerInterval) -> Option<IntegerInterval> {
+fn intersect(
+    a: &IntegerInterval,
+    b: &IntegerInterval,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<IntegerInterval>, Stop> {
     let lower = if a.lower() >= b.lower() {
         a.lower()
     } else {
@@ -1005,7 +1216,16 @@ fn intersect(a: &IntegerInterval, b: &IntegerInterval) -> Option<IntegerInterval
     } else {
         b.upper()
     };
-    IntegerInterval::new(lower.clone(), upper.clone()).ok()
+    if lower > upper {
+        return Ok(None);
+    }
+    IntegerInterval::construct(
+        lower.checked_copy(bounds, storage)?,
+        upper.checked_copy(bounds, storage)?,
+        bounds,
+        storage,
+    )
+    .map(Some)
 }
 
 /// The value-validity record a requirement row carries; an operation-contract

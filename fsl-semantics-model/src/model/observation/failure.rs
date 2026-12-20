@@ -13,7 +13,10 @@ impl AdmissionFailure {
     pub fn allocation_requested(&self) -> Option<usize> {
         let record = match self {
             Self::Refused(record) | Self::Incomplete(record) => record,
-            Self::Fault(_) => return None,
+            Self::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes },
+            )) => return Some(*requested_bytes),
+            Self::Fault(_) | Self::Stopped(_) => return None,
         };
         if record.catalog != ALLOCATION_FAILED {
             return None;

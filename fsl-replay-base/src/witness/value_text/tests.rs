@@ -10,9 +10,8 @@ use ix_trace_rs::trace;
 
 use super::super::envelope_tests::full_packet;
 use super::super::{
-    measured_encoded_bytes, DecodeRefusal, QuantityMagnitude, Witness,
-    WitnessBinding, WitnessEnvelope, WitnessField, WitnessRefusal, WitnessSlot, WitnessValue,
-    WitnessValueType,
+    measured_encoded_bytes, DecodeRefusal, QuantityMagnitude, Witness, WitnessBinding,
+    WitnessEnvelope, WitnessField, WitnessRefusal, WitnessSlot, WitnessValue, WitnessValueType,
 };
 use super::EntryFault;
 use crate::bounds::BoundExceeded;

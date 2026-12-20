@@ -75,18 +75,9 @@ impl ModelSystem<'_> {
                     semantic = Some(FootprintError::Refused(original));
                     Ok(None)
                 }
-                Err(FootprintBuildError::Derivation(FootprintDerivationError::Denied)) => {
-                    Err(ModelKeyError::Denied.into())
+                Err(FootprintBuildError::Derivation(FootprintDerivationError::Stopped(stop))) => {
+                    Err(ModelKeyError::Stopped(stop).into())
                 }
-                Err(FootprintBuildError::Derivation(FootprintDerivationError::SizeOverflow)) => {
-                    Err(ModelKeyError::SizeOverflow.into())
-                }
-                Err(FootprintBuildError::Derivation(FootprintDerivationError::Allocation {
-                    requested,
-                })) => Err(ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                )
-                .into()),
                 Err(FootprintBuildError::Key(original)) => Err(original),
             })
             .map_err(DiagnosticFootprintError::Expansion)?;
@@ -165,7 +156,6 @@ impl ModelSystem<'_> {
     ) -> Result<Footprint, DiagnosticFootprintError> {
         self.with_diagnostic_footprint(construct, &mut |values| {
             if let OperationFootprintRoute::Package { world, .. } = &route {
-                work(values, 1)?;
                 if !self
                     .input
                     .package_owner()
@@ -187,7 +177,7 @@ impl ModelSystem<'_> {
             let operation = PackageOperation {
                 receiver_type,
                 declaring,
-                operation: &application.declaration,
+                operation: application.declaration,
                 arguments: &types,
             };
             let symbolic = match route {
@@ -199,7 +189,8 @@ impl ModelSystem<'_> {
                         operation,
                         &literals,
                         selected,
-                        values.budget,
+                        values.bounds(),
+                        values.budget(),
                     )?
                 }
                 OperationFootprintRoute::Package { world, clauses } => match selected {
@@ -211,7 +202,8 @@ impl ModelSystem<'_> {
                         &literals,
                         operation,
                         selected,
-                        values.budget,
+                        values.bounds(),
+                        values.budget(),
                     ),
                     None => crate::value::package_operation_footprint_diagnostic_selecting(
                         world.types(),
@@ -221,7 +213,8 @@ impl ModelSystem<'_> {
                         &literals,
                         operation,
                         None,
-                        values.budget,
+                        values.bounds(),
+                        values.budget(),
                     ),
                 }?,
             };
@@ -362,7 +355,6 @@ impl ModelSystem<'_> {
                 } => {
                     let mut parameters = Vec::new();
                     for binder in protocol.slots().scopes().binders() {
-                        work(values, 1)?;
                         push(
                             values,
                             &mut parameters,
@@ -378,12 +370,14 @@ impl ModelSystem<'_> {
                             &parameters,
                             &[0],
                             body.root(),
-                            values.budget,
+                            values.bounds(),
+                            values.budget(),
                         )?;
                     let literals =
                         fsl_semantics::model::footprint::reference_literals_of_with_budget(
                             body.root(),
-                            values.budget,
+                            values.bounds(),
+                            values.budget(),
                         )?;
                     BodyReads { reads, literals }
                 }
@@ -394,7 +388,6 @@ impl ModelSystem<'_> {
                     projection,
                     over_key,
                 } => {
-                    work(values, 1)?;
                     if !self
                         .input
                         .package_owner()
@@ -413,7 +406,8 @@ impl ModelSystem<'_> {
                             slot,
                             projection,
                             over_key,
-                            values.budget,
+                            values.bounds(),
+                            values.budget(),
                         )
                         .map_err(FootprintBuildError::Fault)??
                 }
@@ -428,23 +422,26 @@ impl ModelSystem<'_> {
         operation: &OperationRef<'_>,
         receiver: &ObjectReference,
         values: &mut Values<'_>,
-    ) -> Result<&'system Application, FootprintBuildError> {
-        if !self.types.conforms_with_work_ref(
-            receiver.object_type(),
-            &operation.receiver,
-            &mut || work(values, 1),
-        )? {
+    ) -> Result<&'system Application<'system>, FootprintBuildError> {
+        if !self
+            .types
+            .conforms(
+                receiver.object_type(),
+                &operation.receiver,
+                values.bounds(),
+                values.budget(),
+            )
+            .map_err(ModelKeyError::from)?
+        {
             return Err(FootprintError::UnknownTransition.into());
         }
         for (object_type, applications) in &self.applications {
-            work(values, 1)?;
-            if !effective_equal(values, object_type, receiver.object_type())? {
+            if object_type != receiver.object_type() {
                 continue;
             }
             for application in applications {
-                work(values, 1)?;
-                if effective_equal(values, &application.declaring, &operation.declaring)?
-                    && text_equal(values, &application.name, operation.name)?
+                if application.declaring == operation.declaring
+                    && application.name == operation.name
                 {
                     return Ok(application);
                 }
@@ -463,9 +460,11 @@ impl ModelSystem<'_> {
         let values = RefCell::new(values);
         self.reference_bindings
             .try_for_each_created_for_footprints(
-                &mut |units| {
+                &mut |_units| {
                     let mut values = values.borrow_mut();
-                    work(&mut values, units)
+                    let polled = values.poll();
+                    values.required(polled)?;
+                    Ok::<(), FootprintBuildError>(())
                 },
                 &mut |object_type, identity, populations| {
                     let mut values = values.borrow_mut();
@@ -474,21 +473,14 @@ impl ModelSystem<'_> {
                     let identity = bytes(&mut values, identity)?;
                     let mut copied = Vec::new();
                     for population in populations {
-                        work(&mut values, 1)?;
                         let population = super::declaration_diagnostic(&mut values, population)?;
                         push(&mut values, &mut copied, population)?;
                     }
                     let key = (object_type, identity);
-                    for candidate in result.keys() {
-                        literal_key_admission(&mut values, candidate, &key)?;
-                    }
                     let present = result.contains_key(&key);
                     if !present {
                         let admitted = values.storage(256);
                         values.required(admitted)?;
-                    }
-                    for candidate in result.keys() {
-                        literal_key_admission(&mut values, candidate, &key)?;
                     }
                     result.insert(key, copied);
                     Ok::<(), FootprintBuildError>(())
@@ -508,16 +500,13 @@ impl ModelSystem<'_> {
         let BodyReads { reads, literals } = body;
         let mut populations = Vec::new();
         for (object_type, literal) in &literals {
-            let binding =
-                self.reference_bindings
-                    .get_with_work(object_type, literal, &mut |units| work(values, units))?;
+            let binding = self.reference_bindings.get(object_type, literal);
             if let Some(ReferenceBinding::CreatedObject {
                 populations: created,
                 ..
             }) = binding
             {
                 for population in created {
-                    work(values, 1)?;
                     push(values, &mut populations, population)?;
                 }
             }
@@ -527,7 +516,6 @@ impl ModelSystem<'_> {
         }
         let mut found = BTreeSet::new();
         for location in &reads {
-            work(values, 1)?;
             let location = super::lower_using(
                 location,
                 values,
@@ -578,18 +566,11 @@ impl ModelSystem<'_> {
 }
 
 #[implements("FR-226-AC-13")]
-fn work(values: &mut Values<'_>, units: u64) -> Result<(), FootprintBuildError> {
-    let charged = values.work(units);
-    values.required(charged)?;
-    Ok(())
-}
-#[implements("FR-226-AC-13")]
 fn push<T>(
     values: &mut Values<'_>,
     list: &mut Vec<T>,
     value: T,
 ) -> Result<(), FootprintBuildError> {
-    work(values, 1)?;
     let bytes = std::mem::size_of::<T>();
     let requested = list
         .len()
@@ -599,17 +580,15 @@ fn push<T>(
     let admitted = values.storage(bytes);
     values.required(admitted)?;
     list.try_reserve_exact(1).map_err(|_| {
-        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
+        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+            requested,
+        })
     })?;
     list.push(value);
     Ok(())
 }
 #[implements("FR-226-AC-13")]
 fn bytes(values: &mut Values<'_>, input: &[u8]) -> Result<Vec<u8>, FootprintBuildError> {
-    work(
-        values,
-        u64::try_from(input.len()).map_err(|_| ModelKeyError::SizeOverflow)?,
-    )?;
     let admitted = values.storage(input.len());
     values.required(admitted)?;
     let mut output = Vec::new();
@@ -622,76 +601,12 @@ fn bytes(values: &mut Values<'_>, input: &[u8]) -> Result<Vec<u8>, FootprintBuil
     Ok(output)
 }
 #[implements("FR-226-AC-13")]
-fn text_equal(
-    values: &mut Values<'_>,
-    left: &str,
-    right: &str,
-) -> Result<bool, FootprintBuildError> {
-    for value in [left, right] {
-        work(
-            values,
-            u64::try_from(value.len()).map_err(|_| ModelKeyError::SizeOverflow)?,
-        )?;
-    }
-    Ok(left == right)
-}
-#[implements("FR-226-AC-13")]
-fn effective_admission(
-    values: &mut Values<'_>,
-    left: &EffectiveId,
-    right: &EffectiveId,
-) -> Result<(), FootprintBuildError> {
-    for value in [left, right] {
-        work(values, 1)?;
-        for part in value.owner_chain() {
-            work(values, 1)?;
-            work(
-                values,
-                u64::try_from(part.package().len()).map_err(|_| ModelKeyError::SizeOverflow)?,
-            )?;
-            work(
-                values,
-                u64::try_from(part.node().len()).map_err(|_| ModelKeyError::SizeOverflow)?,
-            )?;
-        }
-    }
-    Ok(())
-}
-#[implements("FR-226-AC-13")]
-fn effective_equal(
-    values: &mut Values<'_>,
-    left: &EffectiveId,
-    right: &EffectiveId,
-) -> Result<bool, FootprintBuildError> {
-    effective_admission(values, left, right)?;
-    Ok(left == right)
-}
-#[implements("FR-226-AC-13")]
-fn literal_key_admission(
-    values: &mut Values<'_>,
-    left: &(EffectiveId, Vec<u8>),
-    right: &(EffectiveId, Vec<u8>),
-) -> Result<(), FootprintBuildError> {
-    // Admission covers original tuple Eq/Ord. Its result is never substituted.
-    effective_admission(values, &left.0, &right.0)?;
-    work(
-        values,
-        u64::try_from(left.1.len()).map_err(|_| ModelKeyError::SizeOverflow)?,
-    )?;
-    work(
-        values,
-        u64::try_from(right.1.len()).map_err(|_| ModelKeyError::SizeOverflow)?,
-    )?;
-    Ok(())
-}
-#[implements("FR-226-AC-13")]
 fn argument_types(
     arguments: &[(String, Value)],
     values: &mut Values<'_>,
 ) -> Result<Vec<(String, EffectiveId)>, FootprintBuildError> {
     let mut types = Vec::new();
     for (name, value) in arguments {
-        work(values, 1)?;
         if let Some(reference) = super::referenced(value) {
             let name = values.text(name);
             let name = values.required(name)?;

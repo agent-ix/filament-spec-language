@@ -1,26 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Checker-owned text numeric grammar and target conversion (FSpec FR-478).
+//! Checker-owned text numeric grammar and target conversion (FSpec FR-478),
+//! on the kernel's bounded parse, arithmetic and IEEE rounding.
 
-use std::cmp::Ordering;
-use std::str::FromStr;
-
+use super::stop::membership_stop;
+use filament_eval::Exec;
 use filament_exact::{
-    Decimal, DecimalType, FloatType, IeeeFlag, IeeeFlags, IeeeValue, IeeeWidth, Integer, LimitKind,
-    Quantity, Rational, Refusal, RoundingMode, TextProfile, Undefined, Value, ValueType,
+    evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic, exact_to_ieee,
+    Decimal, DecimalOperation, DecimalType, FloatType, IeeeFlags, IeeeValue, IeeeWidth, Integer,
+    IntegerArithmetic, LimitKind, Needed, Quantity, Rational, RationalArithmetic, Refusal, Stop,
+    Undefined, Value, ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::loss::ValueLoss;
-use filament_semantic_value::quantity::UnitScope;
-use filament_semantic_value::stop::Stop;
-use fsl_foundation::exec::Exec;
-
-use super::stop::{admit_size, poll};
+use filament_semantic_value::quantity::{UnitScope, UnitTable};
+use fsl_eval::value::stop::{into_stop, refused, undefined};
 use ix_trace_rs::implements;
-use num_bigint::BigUint;
-use num_integer::Integer as _;
-use num_traits::{ToPrimitive, Zero};
 
-/// Convert the retained text, admitting only FR-478's declared boundaries.
+/// The conversion's result: the value and the loss its rounding recorded.
+type Converted = (Value, Option<ValueLoss>);
+
+/// The conversion of text that is not a number of the requested form.
+fn malformed_number() -> Stop {
+    undefined(Undefined::MalformedNumber)
+}
+
+/// Convert one admitted `Text` or `String` value to its checked numeric target.
 #[implements("FSpec-FR-478-AC-1", "FSpec-FR-478-AC-5", "FSpec-FR-478-AC-11")]
 pub(super) fn convert(
     types: &TypeEnvironment,
@@ -28,450 +32,503 @@ pub(super) fn convert(
     target: &ValueType,
     source: &Value,
     exec: &Exec<'_>,
-) -> Result<(Value, Option<ValueLoss>), Stop> {
-    let (input, retained, profile) = match source {
-        Value::String(value) => (value.as_str(), value.as_str(), None),
-        Value::Text(value) => (
-            value.payload().as_str(),
-            value.retained(),
-            Some(value.text_type().profile()),
+) -> Result<Converted, Stop> {
+    let (text, input, profile) = match source {
+        Value::Text(text) => (
+            text.retained(),
+            text.payload().as_str(),
+            Some(text.text_type().profile()),
         ),
-        _ => return Err(malformed()),
+        Value::String(text) => (text.as_str(), text.as_str(), None),
+        _ => return Err(malformed_number()),
     };
-    admit_text(input, retained, profile, exec)?;
-    let value = match target {
-        ValueType::Integer => Value::Integer(integer(retained).ok_or_else(malformed)?),
+    admit_input(input, text, profile, exec)?;
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let ceiling = bounds.limits().integer_bits;
+
+    match target {
+        ValueType::Integer => Ok(parse_integer(text, exec)?
+            .map(|value| (Value::Integer(value), None))
+            .ok_or_else(malformed_number)?),
         ValueType::Int(domain) => {
-            let value = integer(retained).ok_or_else(malformed)?;
-            if !domain.contains(&value) {
-                return Err(Stop::Refused(Refusal::IntegerOutOfDomain {
-                    target: Box::new(domain.clone()),
-                }));
+            let value = parse_integer(text, exec)?.ok_or_else(malformed_number)?;
+            if domain
+                .try_contains_bounded(&value, ceiling, bounds.cancel())
+                .map_err(membership_stop)?
+            {
+                Ok((Value::Integer(value), None))
+            } else {
+                Err(refused(Refusal::IntegerOutOfDomain {
+                    target: filament_exact::StorageBox::admitted(
+                        domain.checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
+                }))
             }
-            Value::Integer(value)
         }
+        ValueType::Decimal(domain) => convert_decimal(text, domain, exec),
         ValueType::Rational(domain) => {
-            let value = rational(retained).ok_or_else(malformed)?;
-            if !domain.contains(&value) {
-                return Err(Stop::Refused(Refusal::RationalOutOfDomain {
-                    target: Box::new(domain.clone()),
-                }));
+            let value = parse_rational(text, exec)?.ok_or_else(malformed_number)?;
+            if domain
+                .try_contains_bounded(&value, ceiling, bounds.cancel())
+                .map_err(membership_stop)?
+            {
+                Ok((Value::Rational(value), None))
+            } else {
+                Err(refused(Refusal::RationalOutOfDomain {
+                    target: filament_exact::StorageBox::admitted(
+                        domain.checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
+                }))
             }
-            Value::Rational(value)
         }
-        ValueType::Decimal(domain) => return decimal(retained, domain, exec),
-        ValueType::Float(domain) => return float(retained, domain, exec),
+        ValueType::Float(target) => convert_float(text, target, exec),
         ValueType::Quantity(unit) => {
-            let name = unit
-                .declared_key()
-                .and_then(|key| types.units().nominal_node(key))
-                .and_then(|node| node.declaration.qualified_declaration.last())
-                .map(String::as_str)
-                .ok_or_else(malformed)?;
-            let (magnitude, suffix) = match retained.split_once(' ') {
-                Some((magnitude, suffix)) if !suffix.is_empty() && !suffix.contains(' ') => {
-                    (magnitude, Some(suffix))
-                }
-                Some(_) => return Err(malformed()),
-                None => (retained, None),
-            };
-            if suffix.is_some_and(|suffix| suffix != name) || units.get(unit.clone()).is_none() {
-                return Err(malformed());
+            let unit_name = declared_unit_name(types.units(), unit).ok_or_else(malformed_number)?;
+            let (magnitude, written_unit) =
+                parse_quantity(text, exec)?.ok_or_else(malformed_number)?;
+            if written_unit.is_some_and(|written| written != unit_name) {
+                return Err(malformed_number());
             }
-            Value::Quantity(Quantity::new(
-                rational(magnitude).ok_or_else(malformed)?,
-                unit.clone(),
+            if units.get(unit.clone()).is_none() {
+                return Err(malformed_number());
+            }
+            Ok((
+                Value::Quantity(Quantity::new(magnitude, unit.clone())),
+                None,
             ))
         }
-        _ => return Err(malformed()),
-    };
-    Ok((value, None))
+        _ => Err(malformed_number()),
+    }
 }
 
-#[implements("FSpec-FR-478-AC-5", "FSpec-FR-478-AC-11")]
-fn admit_text(
+/// Admit the source text and its normalized spelling against the text limits
+/// before any of it is parsed.
+fn admit_input(
     input: &str,
     retained: &str,
-    profile: Option<TextProfile>,
+    profile: Option<filament_exact::TextProfile>,
     exec: &Exec<'_>,
 ) -> Result<(), Stop> {
-    let count = |length| u64::try_from(length).unwrap_or(u64::MAX);
-    poll(exec)?;
-    admit_size(exec, LimitKind::TextInputBytes, count(input.len()))?;
-    admit_size(exec, LimitKind::TextScalars, count(input.chars().count()))?;
+    let bounds = exec.bounds();
+    bounds.poll()?;
+    let limits = bounds.limits();
+    let count = |length: usize| u64::try_from(length).unwrap_or(u64::MAX);
+    let mut sizes = vec![
+        (
+            LimitKind::TextInputBytes,
+            limits.text_input_bytes,
+            count(input.len()),
+        ),
+        (
+            LimitKind::TextScalars,
+            limits.text_scalars,
+            count(input.chars().count()),
+        ),
+    ];
     if profile.is_some_and(|profile| profile.normalization().is_some()) {
-        admit_size(
-            exec,
+        sizes.push((
             LimitKind::NormalizedScalars,
+            limits.normalized_scalars,
             count(retained.chars().count()),
-        )?;
+        ));
+    }
+    for (limit, bound, needed) in sizes {
+        if needed > bound {
+            return Err(Stop::ValueLimit {
+                limit,
+                bound,
+                needed: Needed::Exact(needed),
+            });
+        }
     }
     Ok(())
 }
 
-fn malformed() -> Stop {
-    Stop::Undefined(Undefined::MalformedNumber)
-}
-
-fn natural(text: &str) -> bool {
-    !text.is_empty()
-        && text.bytes().all(|byte| byte.is_ascii_digit())
-        && (text == "0" || !text.starts_with('0'))
-}
-
-fn signed(text: &str) -> Option<(bool, &str)> {
-    let negative = text.starts_with('-');
-    let magnitude = text.strip_prefix('-').unwrap_or(text);
-    (!magnitude.is_empty()).then_some((negative, magnitude))
-}
-
-#[implements("FSpec-FR-478-AC-1", "FSpec-FR-478-AC-2")]
-fn integer(text: &str) -> Option<Integer> {
-    let (negative, digits) = signed(text)?;
-    if !natural(digits) || (negative && digits == "0") {
-        return None;
+fn convert_decimal(text: &str, target: &DecimalType, exec: &Exec<'_>) -> Result<Converted, Stop> {
+    let decimal = parse_decimal(text, exec)?.ok_or_else(malformed_number)?;
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let result = into_stop(evaluate_decimal(
+        DecimalOperation::Round(&decimal),
+        target,
+        bounds,
+        storage,
+    ))?;
+    if decimal.representation().scale() <= target.max_scale() {
+        return Ok((Value::Decimal(decimal), None));
     }
-    let value = Integer::from_str(digits).ok()?;
-    Some(if negative { value.neg() } else { value })
-}
-
-#[implements("FSpec-FR-478-AC-2")]
-fn decimal_parts(text: &str, signed_zero: bool) -> Option<(Integer, u32, bool)> {
-    let (negative, magnitude) = signed(text)?;
-    let (whole, fraction) = magnitude.split_once('.').unwrap_or((magnitude, ""));
-    if !natural(whole)
-        || (magnitude.contains('.') && fraction.is_empty())
-        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    let mut digits = String::with_capacity(whole.len().checked_add(fraction.len())?);
-    digits.push_str(whole);
-    digits.push_str(fraction);
-    let canonical = digits.trim_start_matches('0');
-    let mut coefficient =
-        Integer::from_str(if canonical.is_empty() { "0" } else { canonical }).ok()?;
-    if negative {
-        if coefficient.is_zero() && !signed_zero {
-            return None;
-        }
-        coefficient = coefficient.neg();
-    }
-    Some((coefficient, u32::try_from(fraction.len()).ok()?, negative))
-}
-
-#[implements("FSpec-FR-478-AC-7")]
-fn rational(text: &str) -> Option<Rational> {
-    if let Some((numerator, denominator)) = text.split_once('/') {
-        if !natural(denominator) || denominator == "0" {
-            return None;
-        }
-        return Rational::new(integer(numerator)?, Integer::from_str(denominator).ok()?).ok();
-    }
-    let (coefficient, scale, _) = decimal_parts(text, false)?;
-    Rational::new(coefficient, Integer::power_of_ten(u64::from(scale))).ok()
-}
-
-#[implements("FSpec-FR-478-AC-6")]
-fn decimal(
-    text: &str,
-    target: &DecimalType,
-    exec: &Exec<'_>,
-) -> Result<(Value, Option<ValueLoss>), Stop> {
-    let (coefficient, scale, _) = decimal_parts(text, false).ok_or_else(malformed)?;
-    let parsed = Decimal::new(coefficient, scale);
-    if scale <= target.max_scale() {
-        if !target.contains(&parsed) {
-            return Err(Stop::Refused(Refusal::DecimalOutOfDomain {
-                target: Box::new(target.clone()),
-            }));
-        }
-        return Ok((Value::Decimal(parsed), None));
-    }
-    let coefficient = parsed.representation().coefficient();
-    let discarded = coefficient
-        .to_string()
-        .bytes()
-        .rev()
-        .take(usize::try_from(scale - target.max_scale()).unwrap_or(usize::MAX))
-        .any(|digit| digit != b'0');
-    if discarded && target.rounding() != RoundingMode::Exact {
-        admit_size(exec, LimitKind::IntegerBits, coefficient.magnitude_bits())?;
-        admit_size(exec, LimitKind::DecimalDigits, coefficient.decimal_digits())?;
-    }
-    let exact = parsed.representation().to_rational();
-    let result = target
-        .placement(&exact)
-        .map_err(Stop::Refused)?
-        .materialize()
-        .map_err(Stop::Refused)?
-        .admit()
-        .map_err(Stop::Refused)?
-        .retain();
+    let loss = result.loss().map(|loss| loss.checked_copy(bounds, storage));
+    let loss = loss.transpose()?.map(ValueLoss::Decimal);
     Ok((
-        Value::Decimal(result.value().clone()),
-        result.loss().cloned().map(ValueLoss::Decimal),
+        Value::Decimal(result.value().checked_copy(bounds, storage)?),
+        loss,
     ))
 }
 
-enum FloatInput {
+fn convert_float(text: &str, target: &FloatType, exec: &Exec<'_>) -> Result<Converted, Stop> {
+    match parse_float(text, exec)?.ok_or_else(malformed_number)? {
+        ParsedFloat::Infinity(negative) => {
+            Ok((Value::Float(infinity(target.width(), negative)), None))
+        }
+        ParsedFloat::Nan => Ok((Value::Float(canonical_nan(target.width())), None)),
+        ParsedFloat::Finite(value, negative_zero) => {
+            round_float(&value, negative_zero, target, exec)
+        }
+        ParsedFloat::Extreme { overflow, negative } => {
+            let (bounds, storage) = (exec.bounds(), exec.builder());
+            let magnitude = if overflow {
+                rational(
+                    &Integer::power_of_ten(400, bounds, storage)?,
+                    &Integer::one(),
+                    exec,
+                )?
+            } else {
+                rational(
+                    &Integer::one(),
+                    &Integer::power_of_ten(500, bounds, storage)?,
+                    exec,
+                )?
+            };
+            let value = if negative {
+                into_stop(evaluate_rational_arithmetic(
+                    RationalArithmetic::Negate(&magnitude),
+                    None,
+                    bounds,
+                    storage,
+                ))?
+            } else {
+                magnitude
+            };
+            round_float(&value, false, target, exec)
+        }
+    }
+}
+
+fn round_float(
+    value: &Rational,
+    negative_zero: bool,
+    target: &FloatType,
+    exec: &Exec<'_>,
+) -> Result<Converted, Stop> {
+    if negative_zero {
+        return Ok((Value::Float(negative_zero_value(target.width())), None));
+    }
+    let result = into_stop(exact_to_ieee(
+        value,
+        target.width(),
+        target.rounding(),
+        exec.bounds(),
+        exec.builder(),
+    ))?;
+    let loss = (result.flags() != IeeeFlags::EMPTY).then_some(ValueLoss::IeeeFlags(result.flags()));
+    Ok((Value::Float(result.value()), loss))
+}
+
+fn declared_unit_name<'a>(table: &'a UnitTable, unit: &filament_exact::UnitId) -> Option<&'a str> {
+    let key = unit.declared_key()?;
+    table
+        .nominal_node(key)?
+        .declaration
+        .qualified_declaration
+        .last()
+        .map(String::as_str)
+}
+
+/// The rational `numerator / denominator`, reduced.
+fn rational(numerator: &Integer, denominator: &Integer, exec: &Exec<'_>) -> Result<Rational, Stop> {
+    Rational::from_parts(numerator, denominator, exec.bounds(), exec.builder())
+}
+
+/// The product of two integers under the context's limits.
+fn multiply(left: &Integer, right: &Integer, exec: &Exec<'_>) -> Result<Integer, Stop> {
+    into_stop(evaluate_integer_arithmetic(
+        IntegerArithmetic::Multiply(left, right),
+        None,
+        exec.bounds(),
+        exec.builder(),
+    ))
+}
+
+/// The canonical integer spelled by `text`, or none for another spelling.
+#[ix_trace_rs::string_edge]
+fn parse_integer(text: &str, exec: &Exec<'_>) -> Result<Option<Integer>, Stop> {
+    let Some((negative, digits)) = unsigned_body(text) else {
+        return Ok(None);
+    };
+    if !natural(digits) || (negative && digits == "0") {
+        return Ok(None);
+    }
+    Integer::parse_canonical(text, exec.bounds(), exec.builder()).map(Some)
+}
+
+fn parse_decimal(text: &str, exec: &Exec<'_>) -> Result<Option<Decimal>, Stop> {
+    let Some(parts) = parse_decimal_parts(text, false, exec)? else {
+        return Ok(None);
+    };
+    Decimal::from_coefficient(
+        parts.coefficient,
+        parts.scale,
+        exec.bounds(),
+        exec.builder(),
+    )
+    .map(Some)
+}
+
+/// A decimal spelling split into its coefficient and scale.
+struct DecimalParts {
+    coefficient: Integer,
+    scale: u32,
+    negative: bool,
+    /// The decimal digits of the coefficient's magnitude.
+    digits: u64,
+}
+
+fn parse_decimal_parts(
+    text: &str,
+    allow_negative_zero: bool,
+    exec: &Exec<'_>,
+) -> Result<Option<DecimalParts>, Stop> {
+    let Some((negative, unsigned)) = unsigned_body(text) else {
+        return Ok(None);
+    };
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) if !fraction.is_empty() => (whole, Some(fraction)),
+        Some(_) => return Ok(None),
+        None => (unsigned, None),
+    };
+    if !natural(whole) || fraction.is_some_and(|fraction| !fraction.bytes().all(ascii_digit)) {
+        return Ok(None);
+    }
+    let digits = fraction.map_or(whole.to_owned(), |fraction| format!("{whole}{fraction}"));
+    let digits = digits.trim_start_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let zero = digits == "0";
+    if negative && zero && !allow_negative_zero {
+        return Ok(None);
+    }
+    let spelling = if negative && !zero {
+        format!("-{digits}")
+    } else {
+        digits.to_owned()
+    };
+    let coefficient = Integer::parse_canonical(&spelling, exec.bounds(), exec.builder())?;
+    let Ok(scale) = u32::try_from(fraction.map_or(0, str::len)) else {
+        return Ok(None);
+    };
+    Ok(Some(DecimalParts {
+        coefficient,
+        scale,
+        negative,
+        digits: u64::try_from(digits.len()).unwrap_or(u64::MAX),
+    }))
+}
+
+fn parse_rational(text: &str, exec: &Exec<'_>) -> Result<Option<Rational>, Stop> {
+    if let Some((numerator, denominator)) = text.split_once('/') {
+        if denominator.contains('/') || !positive(denominator) {
+            return Ok(None);
+        }
+        let Some(numerator) = parse_integer(numerator, exec)? else {
+            return Ok(None);
+        };
+        let denominator = Integer::parse_canonical(denominator, exec.bounds(), exec.builder())?;
+        return rational(&numerator, &denominator, exec).map(Some);
+    }
+    let Some(decimal) = parse_decimal(text, exec)? else {
+        return Ok(None);
+    };
+    decimal
+        .representation()
+        .to_rational(exec.bounds(), exec.builder())
+        .map(Some)
+}
+
+fn parse_quantity<'t>(
+    text: &'t str,
+    exec: &Exec<'_>,
+) -> Result<Option<(Rational, Option<&'t str>)>, Stop> {
+    let (magnitude, unit) = match text.split_once(' ') {
+        Some((magnitude, unit)) if !unit.is_empty() && !unit.contains(' ') => {
+            (magnitude, Some(unit))
+        }
+        Some(_) => return Ok(None),
+        None => (text, None),
+    };
+    Ok(parse_rational(magnitude, exec)?.map(|magnitude| (magnitude, unit)))
+}
+
+enum ParsedFloat {
     Infinity(bool),
     Nan,
     Finite(Rational, bool),
+    Extreme { overflow: bool, negative: bool },
 }
 
-#[implements("FSpec-FR-478-AC-8", "FSpec-FR-478-AC-9")]
-fn float_input(text: &str) -> Option<FloatInput> {
-    match text {
-        "inf" => return Some(FloatInput::Infinity(false)),
-        "-inf" => return Some(FloatInput::Infinity(true)),
-        "nan" => return Some(FloatInput::Nan),
-        _ => {}
+#[ix_trace_rs::string_edge]
+fn parse_float(text: &str, exec: &Exec<'_>) -> Result<Option<ParsedFloat>, Stop> {
+    if text == "inf" {
+        return Ok(Some(ParsedFloat::Infinity(false)));
     }
-    let (mantissa, exponent) = text
-        .split_once('e')
-        .map_or((text, None), |(a, b)| (a, Some(b)));
-    let exponent = match exponent {
-        Some(text) => {
-            let (negative, digits) = signed(text)?;
-            if !natural(digits) || (negative && digits == "0") {
-                return None;
+    if text == "-inf" {
+        return Ok(Some(ParsedFloat::Infinity(true)));
+    }
+    if text == "nan" {
+        return Ok(Some(ParsedFloat::Nan));
+    }
+    let (mantissa, exponent, extreme_exponent) = match text.split_once('e') {
+        Some((mantissa, exponent)) if !exponent.contains('e') => {
+            let Some((exponent_negative, digits)) = unsigned_body(exponent) else {
+                return Ok(None);
+            };
+            if !natural(digits) || (exponent_negative && digits == "0") {
+                return Ok(None);
             }
-            Some((negative, digits.parse::<u64>().ok()))
+            match digits.parse::<u64>().ok() {
+                Some(exponent) => (mantissa, Some((exponent_negative, exponent)), None),
+                None => (mantissa, None, Some(exponent_negative)),
+            }
         }
-        None => None,
+        Some(_) => return Ok(None),
+        None => (text, None, None),
     };
-    let (coefficient, scale, negative) = decimal_parts(mantissa, true)?;
+    let Some(parts) = parse_decimal_parts(mantissa, true, exec)? else {
+        return Ok(None);
+    };
+    let DecimalParts {
+        coefficient,
+        scale,
+        negative,
+        digits,
+    } = parts;
     if coefficient.is_zero() {
-        return Some(FloatInput::Finite(
-            Rational::from_integer(coefficient),
-            negative,
-        ));
+        let zero = rational(&Integer::zero(), &Integer::one(), exec)?;
+        return Ok(Some(ParsedFloat::Finite(zero, negative)));
     }
-    let signed_exponent = match exponent {
-        Some((true, Some(value))) => -i128::from(value),
-        Some((false, Some(value))) => i128::from(value),
-        Some((true, None)) => i128::MIN / 2,
-        Some((false, None)) => i128::MAX / 2,
-        None => 0,
-    };
-    let adjusted =
-        i128::from(coefficient.decimal_digits()) - 1 - i128::from(scale) + signed_exponent;
-    let value = if exponent.is_some() && adjusted > 400 {
-        let value = Rational::from_integer(Integer::power_of_ten(400));
-        if negative {
-            value.neg()
-        } else {
-            value
+    if let Some(exponent_negative) = extreme_exponent {
+        return Ok(Some(ParsedFloat::Extreme {
+            overflow: !exponent_negative,
+            negative,
+        }));
+    }
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let value = if let Some((exponent_negative, exponent)) = exponent {
+        let adjusted = adjusted_exponent(digits, scale, exponent_negative, exponent);
+        if adjusted > 400 {
+            return Ok(Some(ParsedFloat::Extreme {
+                overflow: true,
+                negative: coefficient.is_negative(),
+            }));
         }
-    } else if exponent.is_some() && adjusted < -500 {
-        let value = Rational::new(Integer::one(), Integer::power_of_ten(500)).ok()?;
-        if negative {
-            value.neg()
-        } else {
-            value
+        if adjusted < -500 {
+            return Ok(Some(ParsedFloat::Extreme {
+                overflow: false,
+                negative: coefficient.is_negative(),
+            }));
         }
-    } else {
+        let signed_exponent = if exponent_negative {
+            -i128::from(exponent)
+        } else {
+            i128::from(exponent)
+        };
         let shift = signed_exponent - i128::from(scale);
         if shift >= 0 {
-            Rational::from_integer(
-                coefficient.mul(&Integer::power_of_ten(u64::try_from(shift).ok()?)),
-            )
-        } else {
-            Rational::new(
-                coefficient,
-                Integer::power_of_ten(u64::try_from(-shift).ok()?),
-            )
-            .ok()?
-        }
-    };
-    Some(FloatInput::Finite(value, false))
-}
-
-#[implements("FSpec-FR-478-AC-8", "FSpec-FR-478-AC-9")]
-fn float(
-    text: &str,
-    target: &FloatType,
-    exec: &Exec<'_>,
-) -> Result<(Value, Option<ValueLoss>), Stop> {
-    let width = target.width();
-    let (fraction, _, _, sign) = format(width);
-    match float_input(text).ok_or_else(malformed)? {
-        FloatInput::Infinity(negative) => Ok((
-            Value::Float(bits(
-                width,
-                infinity_bits(width) | if negative { sign } else { 0 },
-            )),
-            None,
-        )),
-        FloatInput::Nan => Ok((
-            Value::Float(bits(
-                width,
-                infinity_bits(width) | (1_u64 << (fraction - 1)),
-            )),
-            None,
-        )),
-        FloatInput::Finite(value, negative_zero) => {
-            admit_size(exec, LimitKind::IntegerBits, u64::from(width.bits()))?;
-            let (encoded, flags) = if negative_zero {
-                (bits(width, sign), IeeeFlags::EMPTY)
-            } else {
-                round_binary(&value, width, target.rounding())?
+            let Ok(shift) = u64::try_from(shift) else {
+                return Ok(None);
             };
-            if target.rounding() == RoundingMode::Exact && !flags.is_empty() {
-                return Err(Stop::Refused(Refusal::IeeeNotExact {
-                    target: width,
-                    would_be: flags,
-                }));
-            }
-            Ok((
-                Value::Float(encoded),
-                (!flags.is_empty()).then_some(ValueLoss::IeeeFlags(flags)),
-            ))
+            let scaled = multiply(
+                &coefficient,
+                &Integer::power_of_ten(shift, bounds, storage)?,
+                exec,
+            )?;
+            rational(&scaled, &Integer::one(), exec)?
+        } else {
+            let Ok(shift) = u64::try_from(shift.unsigned_abs()) else {
+                return Ok(None);
+            };
+            rational(
+                &coefficient,
+                &Integer::power_of_ten(shift, bounds, storage)?,
+                exec,
+            )?
         }
-    }
+    } else {
+        filament_exact::DecimalRepresentation::new(coefficient, scale)
+            .to_rational(bounds, storage)?
+    };
+    Ok(Some(ParsedFloat::Finite(value, false)))
 }
 
-fn format(width: IeeeWidth) -> (u32, i32, i32, u64) {
-    match width {
-        IeeeWidth::Binary32 => (23, -126, 127, 1_u64 << 31),
-        IeeeWidth::Binary64 => (52, -1022, 1023, 1_u64 << 63),
-    }
+fn adjusted_exponent(
+    coefficient_digits: u64,
+    scale: u32,
+    exponent_negative: bool,
+    exponent: u64,
+) -> i128 {
+    let exponent = i128::from(exponent);
+    let signed_exponent = if exponent_negative {
+        -exponent
+    } else {
+        exponent
+    };
+    i128::from(coefficient_digits) - 1 - i128::from(scale) + signed_exponent
 }
 
-fn infinity_bits(width: IeeeWidth) -> u64 {
-    match width {
-        IeeeWidth::Binary32 => 0x7f80_0000,
-        IeeeWidth::Binary64 => 0x7ff0_0000_0000_0000,
-    }
+fn unsigned_body(text: &str) -> Option<(bool, &str)> {
+    let (negative, digits) = text
+        .strip_prefix('-')
+        .map_or((false, text), |digits| (true, digits));
+    (!digits.starts_with('+') && !digits.is_empty()).then_some((negative, digits))
 }
 
-fn bits(width: IeeeWidth, value: u64) -> IeeeValue {
+#[ix_trace_rs::string_edge]
+fn natural(text: &str) -> bool {
+    text == "0"
+        || (text
+            .as_bytes()
+            .first()
+            .is_some_and(|digit| (b'1'..=b'9').contains(digit))
+            && text.bytes().all(ascii_digit))
+}
+
+fn positive(text: &str) -> bool {
+    text.as_bytes()
+        .first()
+        .is_some_and(|digit| (b'1'..=b'9').contains(digit))
+        && text.bytes().all(ascii_digit)
+}
+
+fn ascii_digit(byte: u8) -> bool {
+    byte.is_ascii_digit()
+}
+
+fn infinity(width: IeeeWidth, negative: bool) -> IeeeValue {
     match width {
         IeeeWidth::Binary32 => {
-            IeeeValue::binary32(u32::try_from(value).expect("binary32 encoding"))
+            IeeeValue::binary32(if negative { 0xff80_0000 } else { 0x7f80_0000 })
         }
-        IeeeWidth::Binary64 => IeeeValue::binary64(value),
+        IeeeWidth::Binary64 => IeeeValue::binary64(if negative {
+            0xfff0_0000_0000_0000
+        } else {
+            0x7ff0_0000_0000_0000
+        }),
     }
 }
 
-/// Round positive `numerator/denominator` on the `2^quantum` grid.
-fn binary_coefficient(
-    numerator: &BigUint,
-    denominator: &BigUint,
-    quantum: i32,
-    negative: bool,
-    mode: RoundingMode,
-) -> Result<(u64, bool), Stop> {
-    let (scaled_numerator, scaled_denominator) = if quantum < 0 {
-        (numerator << quantum.unsigned_abs(), denominator.clone())
-    } else {
-        (numerator.clone(), denominator << quantum.unsigned_abs())
-    };
-    let (whole, remainder) = scaled_numerator.div_rem(&scaled_denominator);
-    let discarded = !remainder.is_zero();
-    let half = (&remainder << 1_u32).cmp(&scaled_denominator);
-    let increment = match mode {
-        RoundingMode::Exact | RoundingMode::NearestEven => {
-            half == Ordering::Greater || (half == Ordering::Equal && whole.is_odd())
-        }
-        RoundingMode::NearestAway => half != Ordering::Less,
-        RoundingMode::TowardPositive => discarded && !negative,
-        RoundingMode::TowardNegative => discarded && negative,
-        RoundingMode::TowardZero => false,
-    };
-    let whole = whole.to_u64().ok_or_else(malformed)?;
-    Ok((
-        whole
-            .checked_add(u64::from(increment))
-            .ok_or_else(malformed)?,
-        discarded,
-    ))
+fn canonical_nan(width: IeeeWidth) -> IeeeValue {
+    match width {
+        IeeeWidth::Binary32 => IeeeValue::binary32(0x7fc0_0000),
+        IeeeWidth::Binary64 => IeeeValue::binary64(0x7ff8_0000_0000_0000),
+    }
 }
 
-#[implements("FSpec-FR-478-AC-8", "FSpec-FR-478-AC-9")]
-fn round_binary(
-    value: &Rational,
-    width: IeeeWidth,
-    mode: RoundingMode,
-) -> Result<(IeeeValue, IeeeFlags), Stop> {
-    let (fraction, minimum, maximum, sign_mask) = format(width);
-    let negative = value.numerator().is_negative();
-    let sign = if negative { sign_mask } else { 0 };
-    let numerator = value.numerator().as_big().magnitude();
-    let denominator = value.denominator().as_big().magnitude();
-    if numerator.is_zero() {
-        return Ok((bits(width, sign), IeeeFlags::EMPTY));
+fn negative_zero_value(width: IeeeWidth) -> IeeeValue {
+    match width {
+        IeeeWidth::Binary32 => IeeeValue::binary32(0x8000_0000),
+        IeeeWidth::Binary64 => IeeeValue::binary64(0x8000_0000_0000_0000),
     }
-    let estimated = i128::from(numerator.bits()) - i128::from(denominator.bits());
-    let quantum_min = minimum - i32::try_from(fraction).expect("IEEE precision");
-    let overflow = || {
-        let infinity = match mode {
-            RoundingMode::Exact | RoundingMode::NearestEven | RoundingMode::NearestAway => true,
-            RoundingMode::TowardPositive => !negative,
-            RoundingMode::TowardNegative => negative,
-            RoundingMode::TowardZero => false,
-        };
-        (
-            bits(width, sign | (infinity_bits(width) - u64::from(!infinity))),
-            [IeeeFlag::Overflow, IeeeFlag::Inexact]
-                .into_iter()
-                .collect(),
-        )
-    };
-    if estimated > i128::from(maximum + 2) {
-        return Ok(overflow());
-    }
-    if estimated < i128::from(quantum_min - 2) {
-        let upward = (mode == RoundingMode::TowardPositive && !negative)
-            || (mode == RoundingMode::TowardNegative && negative);
-        return Ok((
-            bits(width, sign | u64::from(upward)),
-            [IeeeFlag::Underflow, IeeeFlag::Inexact]
-                .into_iter()
-                .collect(),
-        ));
-    }
-    let mut exponent = i32::try_from(estimated).map_err(|_| malformed())?;
-    let below = if exponent >= 0 {
-        numerator < &(denominator << exponent.unsigned_abs())
-    } else {
-        &(numerator << exponent.unsigned_abs()) < denominator
-    };
-    exponent -= i32::from(below);
-    if exponent > maximum {
-        return Ok(overflow());
-    }
-    let quantum = (exponent - i32::try_from(fraction).expect("IEEE precision")).max(quantum_min);
-    let (mut coefficient, inexact) =
-        binary_coefficient(numerator, denominator, quantum, negative, mode)?;
-    let mut flags = Vec::new();
-    if inexact {
-        flags.push(IeeeFlag::Inexact);
-        if exponent < minimum {
-            let unbounded_quantum = exponent - i32::try_from(fraction).expect("IEEE precision");
-            let (unbounded, _) =
-                binary_coefficient(numerator, denominator, unbounded_quantum, negative, mode)?;
-            if exponent < minimum - 1 || unbounded < (1_u64 << (fraction + 1)) {
-                flags.push(IeeeFlag::Underflow);
-            }
-        }
-    }
-    let encoded = if coefficient < (1_u64 << fraction) {
-        coefficient
-    } else {
-        exponent = exponent.max(minimum);
-        if coefficient == (1_u64 << (fraction + 1)) {
-            coefficient >>= 1;
-            exponent += 1;
-        }
-        if exponent > maximum {
-            return Ok(overflow());
-        }
-        (u64::try_from(exponent - minimum + 1).map_err(|_| malformed())? << fraction)
-            | (coefficient - (1_u64 << fraction))
-    };
-    Ok((bits(width, sign | encoded), flags.into_iter().collect()))
 }
 
 #[cfg(test)]
@@ -650,7 +707,7 @@ mod tests {
         assert_eq!(loss.rounded_coefficient(), &Integer::from(156_i64));
         assert!(matches!(
             run("1.555", &target(RoundingMode::Exact), &exec),
-            Err(Stop::Refused(_))
+            Err(Stop::Semantic(SemanticStop::Refused(_)))
         ));
         assert!(run("1.500", &target(RoundingMode::Exact), &exec).is_ok());
     }
@@ -662,7 +719,7 @@ mod tests {
             IeeeWidth::Binary64,
             RoundingMode::NearestEven,
         ));
-        let stopped = |result: Result<(Value, Option<ValueLoss>), Stop>| matches!(&result, Err(stop) if !matches!(stop, Stop::Refused(_) | Stop::Undefined(_)));
+        let stopped = |result: Result<(Value, Option<ValueLoss>), Stop>| matches!(&result, Err(stop) if !matches!(stop, Stop::Semantic(SemanticStop::Refused(_)) | Stop::Semantic(SemanticStop::Undefined(_))));
         let cancel = Cancel::new();
         let root = Root::with_cancel(&cancel);
         let exec = root.exec();

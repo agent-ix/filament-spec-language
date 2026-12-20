@@ -61,14 +61,14 @@ fn check(text: &str, limits: CheckingLimits) -> Result<SourceCheckedGraph, Vec<S
         unit,
         vec![obligation_model()],
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .check(
         CheckMode::Linked,
         limits,
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     )
 }
 
@@ -76,7 +76,6 @@ fn check(text: &str, limits: CheckingLimits) -> Result<SourceCheckedGraph, Vec<S
 type Cap = fn(u64) -> CheckingLimits;
 
 const NODES: Cap = CheckingLimits::new;
-
 
 /// The smallest value of the limit `make` builds under which `text` checks,
 /// and the proof that one below it refuses on `kind` at that bound.
@@ -108,6 +107,7 @@ fn exact(text: &str, make: Cap, kind: CheckingLimitKind) -> u64 {
     admitted
 }
 
+/// The work count is deleted: the node count is the one charge left.
 const KINDS: [(Cap, CheckingLimitKind); 1] = [(NODES, CheckingLimitKind::Nodes)];
 
 /// A protocol's charge does not depend on the controls of the

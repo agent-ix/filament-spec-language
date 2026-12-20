@@ -110,7 +110,6 @@ impl ModelForm {
                         CheckMode::Linked,
                         limits,
                         &crate::check::test_support::ZeroRewardEvaluator,
-                        &crate::check::TestRoute::new().exec(),
                     )
                     .map(drop)
             })

@@ -24,6 +24,7 @@ use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use super::assemble::{source_member_type, AssemblyCause, AssemblyError, SourceObjectFault};
+use super::exact_ops::Exact;
 use super::lowering::strongly_connected;
 use super::type_form::{resolve_form, TypeNames};
 use crate::model::domain_package::{
@@ -77,6 +78,9 @@ pub(super) struct Context<'a> {
     /// The selected domain packages, by the alias that selects each, whose
     /// value types and object types a field, parameter or result may name.
     pub foreign: &'a [(&'a str, &'a DomainPackage)],
+    /// The bounds and storage the build's types are resolved and retained
+    /// under.
+    pub exact: Exact<'a>,
 }
 
 impl<'a> Context<'a> {
@@ -742,10 +746,15 @@ fn effect(
 }
 
 /// No names: a field, parameter or result of a source object type names no
-/// declaration the build does not resolve itself.
-struct NoNames;
+/// declaration the build does not resolve itself. Types resolve under the
+/// build's bounds and storage.
+struct NoNames<'a>(Exact<'a>);
 
-impl TypeNames for NoNames {
+impl TypeNames for NoNames<'_> {
+    fn exact(&self) -> Exact<'_> {
+        self.0
+    }
+
     fn named_types(&self, _name: &str) -> &[filament_exact::ValueType] {
         &[]
     }
@@ -833,6 +842,10 @@ fn scalar_type(
 ) -> Result<ValueTypeRef, AssemblyError> {
     let identity = context.identity;
     let unsupported = || fault(SourceObjectFault::UnsupportedType, form.span);
+    let stopped = |stop| AssemblyError {
+        cause: AssemblyCause::Stopped(stop),
+        span: form.span,
+    };
     match &form.head {
         TypeFormHead::Builtin(BuiltinType::Boolean) => {
             Ok(ValueTypeRef::Native(NativeValueType::Boolean))
@@ -846,9 +859,12 @@ fn scalar_type(
                 return Err(unsupported());
             };
             if super::type_form::is_clock_type_form(target) {
-                return Ok(ValueTypeRef::Resolved(Box::new(
-                    crate::model::clock_reference::clock_reference_type(),
-                )));
+                return Ok(ValueTypeRef::Resolved(
+                    context
+                        .exact
+                        .retain(crate::model::clock_reference::clock_reference_type())
+                        .map_err(stopped)?,
+                ));
             }
             let TypeFormHead::Name(name) = &target.head else {
                 return Err(unsupported());
@@ -879,10 +895,16 @@ fn scalar_type(
             None => Err(missing(&name.name, form.span)),
         },
         TypeFormHead::Builtin(BuiltinType::Int | BuiltinType::Text | BuiltinType::Decimal) => {
-            let resolved = resolve_form(&NoNames, form).map_err(|error| AssemblyError {
-                cause: AssemblyCause::IllFormedBounds(error.fault),
-                span: error.span,
-            })?;
+            let resolved =
+                resolve_form(&NoNames(context.exact), form).map_err(|error| AssemblyError {
+                    cause: match error.fault {
+                        super::type_form::TypeFormFault::Stopped(stop) => {
+                            AssemblyCause::Stopped(stop)
+                        }
+                        fault => AssemblyCause::IllFormedBounds(fault),
+                    },
+                    span: error.span,
+                })?;
             let domain = match resolved {
                 filament_exact::ValueType::Int(_) => {
                     let bound = |at: usize| {
@@ -897,7 +919,11 @@ fn scalar_type(
                 }
                 filament_exact::ValueType::Text(text) => ScalarValueDomain::Text(text),
                 filament_exact::ValueType::Decimal(ref decimal) => {
-                    ScalarValueDomain::Decimal(decimal.clone())
+                    let exact = context.exact;
+                    let copy = decimal
+                        .checked_copy(exact.bounds(), exact.storage())
+                        .map_err(stopped)?;
+                    ScalarValueDomain::Decimal(exact.retain(copy).map_err(stopped)?)
                 }
                 _ => return Err(unsupported()),
             };
@@ -935,16 +961,26 @@ impl SourceRowParameter {
     /// A parameter of the declared type `declared`, held as S3 holds a source
     /// member: one outer collection is the multiplicity, and a reference
     /// element names its object type.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// The stop of copying the declared type under `bounds` and `storage`.
     #[implements("FR-740-AC-6")]
-    pub fn declared(name: String, optional: bool, declared: &filament_exact::ValueType) -> Self {
-        let (value_type, multiplicity) = source_member_type(declared);
-        Self {
+    pub fn declared(
+        name: String,
+        optional: bool,
+        declared: &filament_exact::ValueType,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let (value_type, multiplicity) =
+            source_member_type(declared, super::exact_ops::Exact::new(bounds, storage))?;
+        Ok(Self {
             name,
             optional,
             multiplicity,
             value_type,
-        }
+        })
     }
 }
 
@@ -966,19 +1002,25 @@ impl SourceRowField {
     /// A field of the declared type `declared`, held as S3 holds a source
     /// member: one outer collection is the multiplicity, and a reference
     /// element names its object type.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// The stop of copying the declared type under `bounds` and `storage`.
     pub fn declared(
         name: String,
         presence: Presence,
         declared: &filament_exact::ValueType,
-    ) -> Self {
-        let (value_type, multiplicity) = source_member_type(declared);
-        Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let (value_type, multiplicity) =
+            source_member_type(declared, super::exact_ops::Exact::new(bounds, storage))?;
+        Ok(Self {
             name,
             presence,
             multiplicity,
             value_type,
-        }
+        })
     }
 
     /// A single-valued clock field, which S3 records with the clock type.
@@ -1202,10 +1244,23 @@ pub fn source_identity(package_name: &str, position: usize) -> String {
 
 /// The structural node key of the object type `object` the unit of the
 /// package `package_name` declares: the key a `probabilistic` node names it
-/// by. `None` when `object` is no artifact id.
-#[must_use]
-pub fn source_type_node_key(package_name: &str, object: &str) -> Option<filament_exact::NodeKey> {
-    crate::value::node_path::source_object_node_key(package_name, object)
+/// by, minted under `bounds` and `storage`. `None` when `object` is no
+/// artifact id.
+///
+/// # Errors
+///
+/// Any other kernel stop of minting the key.
+pub fn source_type_node_key(
+    package_name: &str,
+    object: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+    match crate::value::node_path::source_object_node_key(package_name, object, bounds, storage) {
+        Ok(key) => Ok(Some(key)),
+        Err(filament_exact::Stop::Semantic(filament_exact::SemanticStop::NodeKey(_))) => Ok(None),
+        Err(stop) => Err(stop),
+    }
 }
 
 /// Builds the source object's assembly error at its declaration span.
@@ -1296,6 +1351,7 @@ mod stack_safe_source_model_value_type_tests {
             identity: "m",
             declared_types: &declared,
             foreign: &[],
+            exact: crate::check::test_exact::exact(),
         };
         body(&model, &context)
     }

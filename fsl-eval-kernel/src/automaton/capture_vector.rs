@@ -196,10 +196,17 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn capture(value: Option<Json>, removed: bool) -> CaptureVector {
+        let (bounds, storage) = crate::timed::test_context();
         CaptureVector {
             values: vec![(
-                NodeKey::new("fixture", vec![PathSegment::Text("capture".into())], 0)
-                    .expect("a capture node"),
+                NodeKey::construct(
+                    String::from("fixture"),
+                    vec![PathSegment::Text("capture".into())],
+                    0,
+                    &bounds,
+                    &storage,
+                )
+                .expect("a capture node"),
                 value,
             )],
             bound: Some(CaptureBound {

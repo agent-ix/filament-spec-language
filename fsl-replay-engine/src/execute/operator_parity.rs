@@ -16,25 +16,24 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use super::parity_identity::{parity_obligation, Domain, ParityArgument, ParityPreimage};
 use super::scalar_site::{applies, check_node_operands, in_body};
 use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
-use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_certificate_check::request::ReplayRequest;
-use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 use crate::scalar::{
     evaluated, scalar_agreement, Evaluated, GeneratedFault, NativeOutcome, OperandRefusal,
     OperatorClaim, OperatorIdentity, ScalarClaim, ScalarOperation, ScalarOutcome,
 };
-use fsl_replay_base::target::ReplayEntry;
 use filament_exact::{
-    evaluate_integer_arithmetic, Cancel, Integer, IntegerArithmetic, Outcome, Value,
+    evaluate_integer_arithmetic, Bounds, Cancel, Integer, IntegerArithmetic, Outcome, Stop,
+    StorageBudget, Value,
 };
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::stop_record::StopRecord;
-use fsl_replay_spine::route::{route_bounds, route_exec};
-use filament_semantic_value::catalog::InternalFault;
 use fsl_package_base::ObligationIdentity;
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::target::ReplayEntry;
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use ix_trace_rs::implements;
 
 /// What an operator-level replay found. None of these is a `Refuted`
@@ -62,8 +61,8 @@ pub enum OperatorParityResult {
     GeneratedFault(GeneratedFault),
     /// An operand is outside its range, so no outcome is compared.
     RefusedInput(OperandRefusal),
-    /// The exact evaluation stopped (a bound, storage, deadline or
-    /// cancellation) before it produced an outcome. It compares nothing.
+    /// The exact evaluation stopped at a value limit or cancellation before
+    /// it produced an outcome.
     Incomplete(Box<StopRecord>),
     /// The proving context did not recompile to the claim's package, or the
     /// claim's node or operator is not that package's: refused before any
@@ -102,9 +101,9 @@ impl OperatorParityReport {
         &self.result
     }
 
-    /// The terminal value this report settles ([`OperatorParityResult::terminal_value`]).
-    pub fn terminal_value(&self) -> TerminalValue {
-        self.result.terminal_value()
+    /// The terminal value this report settles ([`OperatorParityResult::into_terminal_value`]).
+    pub fn into_terminal_value(self) -> TerminalValue {
+        self.result.into_terminal_value()
     }
 }
 
@@ -113,17 +112,17 @@ impl OperatorParityResult {
     /// a generated-artifact fault, `Inconclusive(ScalarAgrees)` for an
     /// agreement, `Inconclusive(ReplayRefused)` with `invalid_runtime_input`
     /// for a refused operand and `Incomplete` for a reached limit.
-    pub fn terminal_value(&self) -> TerminalValue {
+    pub fn into_terminal_value(self) -> TerminalValue {
         match self {
             Self::Diverged { .. } | Self::GeneratedFault(_) => TerminalValue::Failed,
-            Self::Agrees { agreement } => {
-                TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement.clone()))
+            Self::Agrees { agreement, .. } => {
+                TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement))
             }
             Self::RefusedInput(refusal) => {
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(refusal.code()))
             }
             Self::Incomplete(_) => TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
-            Self::Refused(refusal) => TerminalValue::from(&**refusal),
+            Self::Refused(refusal) => TerminalValue::from(&*refusal),
         }
     }
 }
@@ -139,11 +138,14 @@ impl OperatorParityResult {
 #[implements("FR-357-AC-7", "FR-357-AC-8", "FR-357-AC-9", "FR-357-AC-10")]
 fn compare(
     claim: &OperatorIdentity,
-    exec: &Exec,
-) -> Result<OperatorParityResult, InternalFault> {
+    ctx: &EvalContext<'_>,
+) -> Result<OperatorParityResult, ReplayRefusal> {
     let generated = match &claim.generated {
         NativeOutcome::Completed(value) => {
-            ScalarOutcome::Value(Box::new(Value::Integer(value.clone())))
+            let value = value
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::stop_refusal(ctx, stop))?;
+            ScalarOutcome::Value(Box::new(Value::Integer(value)))
         }
         NativeOutcome::RefusedOutOfRange => ScalarOutcome::OutOfRange,
         NativeOutcome::Undefined => ScalarOutcome::Undefined,
@@ -164,42 +166,78 @@ fn compare(
             return Ok(OperatorParityResult::RefusedInput(OperandRefusal { index }));
         }
     }
+    // The claim's value limits over the route's cancellation handle.
+    let bounds = Bounds::new(claim.limits, ctx.bounds().cancel().clone());
     let range = &claim.result_range;
-    let bounds = exec.bounds();
-    let storage = exec.storage().budget();
     let outcome = match &claim.operation {
         ScalarOperation::Add { left, right } => evaluate_integer_arithmetic(
             IntegerArithmetic::Add(&left.exact(), &right.exact()),
             Some(range),
-            bounds,
-            storage,
+            &bounds,
+            ctx.builder(),
         ),
         ScalarOperation::Subtract { left, right } => evaluate_integer_arithmetic(
             IntegerArithmetic::Subtract(&left.exact(), &right.exact()),
             Some(range),
-            bounds,
-            storage,
+            &bounds,
+            ctx.builder(),
         ),
         ScalarOperation::Multiply { left, right } => evaluate_integer_arithmetic(
             IntegerArithmetic::Multiply(&left.exact(), &right.exact()),
             Some(range),
-            bounds,
-            storage,
+            &bounds,
+            ctx.builder(),
         ),
         ScalarOperation::Negate { operand } => evaluate_integer_arithmetic(
             IntegerArithmetic::Negate(&operand.exact()),
             Some(range),
-            bounds,
-            storage,
+            &bounds,
+            ctx.builder(),
         ),
     };
-    let exact = match evaluated(as_value(outcome), exec)? {
+    let exact = match evaluated(as_value(outcome)).map_err(ReplayRefusal::Fault)? {
         Evaluated::Outcome(exact) => exact,
-        Evaluated::Stopped(record) => return Ok(OperatorParityResult::Incomplete(record)),
+        Evaluated::Stopped(stop) => {
+            return match ctx.portable_stop(stop, None) {
+                Ok(record) => Ok(OperatorParityResult::Incomplete(record)),
+                Err(not_a_stop) => Err(ReplayRefusal::ValueMaterialization(not_a_stop.0)),
+            }
+        }
     };
-    Ok(match scalar_agreement(ScalarClaim::Operator(Box::new(claim.clone())), exact) {
-        Ok(agreement) => OperatorParityResult::Agrees { agreement },
-        Err(exact) => OperatorParityResult::Diverged { exact, generated },
+    // The agreement retains its own copy of the claim; the report keeps the
+    // original.
+    let copied = copy_identity(claim, ctx.bounds(), ctx.builder())
+        .map_err(|stop| super::stop_refusal(ctx, stop))?;
+    let wire = fsl_foundation::identity_text::WireLimits {
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
+    };
+    Ok(
+        match scalar_agreement(ScalarClaim::Operator(Box::new(copied)), exact, &wire)
+            .map_err(|stop| super::stop_refusal(ctx, stop))?
+        {
+            Ok(agreement) => OperatorParityResult::Agrees { agreement },
+            Err(exact) => OperatorParityResult::Diverged { exact, generated },
+        },
+    )
+}
+
+/// A copy of `claim` under the caller's bounds, for the agreement that
+/// retains its own.
+fn copy_identity(
+    claim: &OperatorIdentity,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<OperatorIdentity, Stop> {
+    Ok(OperatorIdentity {
+        obligation: claim.obligation.clone(),
+        node: claim.node.clone(),
+        operation: claim.operation.checked_copy(bounds, storage)?,
+        occurrence: claim.occurrence.clone(),
+        obligation_kind: claim.obligation_kind.clone(),
+        result_range: claim.result_range.checked_copy(bounds, storage)?,
+        limits: claim.limits,
+        generated: claim.generated.checked_copy(bounds, storage)?,
     })
 }
 
@@ -227,6 +265,11 @@ fn as_value(outcome: Outcome<Integer>) -> Outcome<Value> {
 /// from the claim's ADR-013 O-09 preimage and a mismatch refuses
 /// [`ReplayRefusal::ScalarIdentity`]. `replay_limits` is `replay.input_bytes`,
 /// as [`crate::execute::replay`](fn@crate::execute::replay) takes it.
+///
+/// The entry is its route's root: the request's value limits over the
+/// caller's `cancel` handle bound every stage, with the published storage
+/// defaults; the exact evaluation runs under the claim's value limits over
+/// the same handle.
 pub fn replay_operator_parity(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
@@ -235,9 +278,28 @@ pub fn replay_operator_parity(
     cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> OperatorParityReport {
-    let obligation = wire.obligation_identity.clone();
-    let identity = claim.identity(obligation);
-    let request = match fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits) {
+    // The report carries the claim itself as its identity: moved, not copied.
+    let OperatorClaim {
+        node,
+        operation,
+        occurrence,
+        obligation_kind,
+        result_range,
+        limits,
+        generated,
+    } = claim;
+    let identity = OperatorIdentity {
+        obligation: wire.obligation_identity.clone(),
+        node,
+        operation,
+        occurrence,
+        obligation_kind,
+        result_range,
+        limits,
+        generated,
+    };
+    let request = match fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)
+    {
         Ok(request) => request,
         Err(refusal) => {
             return OperatorParityReport::new(
@@ -246,13 +308,15 @@ pub fn replay_operator_parity(
             );
         }
     };
+    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let result = match settle(
         &request,
         packages,
         &identity,
         replay_limits,
-        cancel,
         output_owner,
+        &ctx,
     ) {
         Ok(result) => result,
         Err(refusal) => OperatorParityResult::Refused(Box::new(refusal)),
@@ -266,35 +330,45 @@ pub fn replay_operator_parity(
 pub(super) fn verify_obligation(
     claim: &OperatorIdentity,
     claimed: ObligationIdentity,
-) -> Result<(), ScalarIdentityMismatch> {
-    let recomputed =
-        parity_obligation(&preimage_of(claim)).map_err(ScalarIdentityMismatch::Encoding)?;
+    ctx: &EvalContext<'_>,
+) -> Result<(), ReplayRefusal> {
+    let mismatch = |cause| ReplayRefusal::ScalarIdentity(Box::new(cause));
+    let preimage = preimage_of(claim, ctx.bounds(), ctx.builder())
+        .map_err(|stop| super::stop_refusal(ctx, stop))?;
+    let recomputed = parity_obligation(&preimage)
+        .map_err(|error| mismatch(ScalarIdentityMismatch::Encoding(error)))?;
     if recomputed == claimed {
         Ok(())
     } else {
-        Err(ScalarIdentityMismatch::Obligation {
+        Err(mismatch(ScalarIdentityMismatch::Obligation {
             claimed,
             recomputed,
-        })
+        }))
     }
 }
 
 /// The O-09 preimage of an operator claim: one range-domain argument per
-/// operand.
-pub(super) fn preimage_of(claim: &OperatorIdentity) -> ParityPreimage {
+/// operand, each range copied under the caller's bounds.
+pub(super) fn preimage_of(
+    claim: &OperatorIdentity,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ParityPreimage, Stop> {
     let (first, second) = claim.operation.operands();
-    ParityPreimage {
+    Ok(ParityPreimage {
         node: claim.node.clone(),
         occurrence: claim.occurrence.clone(),
         obligation_kind: claim.obligation_kind.clone(),
         arguments: std::iter::once(first)
             .chain(second)
-            .map(|operand| ParityArgument {
-                identity: operand.identity.clone(),
-                domain: Domain::Range(operand.range.clone()),
+            .map(|operand| {
+                Ok(ParityArgument {
+                    identity: operand.identity.clone(),
+                    domain: Domain::Range(operand.range.checked_copy(bounds, storage)?),
+                })
             })
-            .collect(),
-    }
+            .collect::<Result<_, Stop>>()?,
+    })
 }
 
 #[implements("FR-357-AC-11")]
@@ -303,20 +377,24 @@ fn settle(
     packages: &ModelPackageInput,
     claim: &OperatorIdentity,
     replay_limits: ReplayLimits,
-    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<OperatorParityResult, ReplayRefusal> {
+    ctx.poll().map_err(ReplayRefusal::Stopped)?;
     let function_name = function_target(request, ReplayEntry::ReplayOperatorParity)?;
-    let limits = request_limits(request.stage_limits(), replay_limits)?;
-    let request_bounds = route_bounds(request.accounting_limits(), cancel);
-    let request_exec = route_exec(&request_bounds);
+    let limits = request_limits(
+        request.stage_limits(),
+        request.value_limits(),
+        replay_limits,
+    )?;
     crate::execute::admit_function_source_observation(
         request,
         limits.observation,
-        &request_exec,
+        ctx,
         output_owner,
     )?;
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(request, packages, &limits, &request_exec)?;
+    let compiled =
+        recompile::<fsl_package::UseEmissionBudget>(request, packages, &limits, ctx.route())?;
     let package = compiled.package.clone();
     let checked_graph = compiled.checked.package().checker_record();
     let graph = checked_graph.semantic_graph();
@@ -359,12 +437,7 @@ fn settle(
             },
         )));
     }
-    check_node_operands(node, &claim.node, &claim.operation)?;
-    verify_obligation(claim, request.obligation_identity())
-        .map_err(|mismatch| ReplayRefusal::ScalarIdentity(Box::new(mismatch)))?;
-    // The operator runs under the claim's own limits, over the caller's one
-    // cancellation handle.
-    let claim_bounds = route_bounds(claim.limits, cancel);
-    let claim_exec = route_exec(&claim_bounds);
-    compare(claim, &claim_exec).map_err(ReplayRefusal::Fault)
+    check_node_operands(node, &claim.node, &claim.operation, ctx)?;
+    verify_obligation(claim, request.obligation_identity(), ctx)?;
+    compare(claim, ctx)
 }

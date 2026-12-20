@@ -5,13 +5,13 @@
 //! shape of FR-070 with the same type and case. Two units that select the
 //! package under different aliases assign equal keys of both kinds.
 
-use filament_exact::{Value, ValueType};
+use filament_exact::{EnumMember, Value, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::CheckedPackage;
 use ix_trace_rs::trace;
 
-use super::{default_run, refused_parameter, unlimited, WitnessValue};
+use super::{default_run, refused_parameter, WitnessValue, UNLIMITED};
 use crate::execute::argument::convert_arguments;
 
 #[path = "../../../../fsl-semantics/tests/support/variant_fields.rs"]
@@ -98,13 +98,11 @@ fn converted(
     value: WitnessValue,
     slot: ValueType,
 ) -> Result<Value, usize> {
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     match convert_arguments(
         package,
         &[slot],
         &[value],
-        &exec,
+        &UNLIMITED,
         &mut default_run(),
         &crate::execute::argument::ReferenceModel::unselected(),
     ) {
@@ -129,7 +127,7 @@ fn member_of(declaration: &fsl_semantics::check::VariantTypeDeclaration, case: &
         .iter()
         .position(|candidate| candidate.name() == case)
         .expect("the case is declared");
-    Value::Enum(super::enum_member(
+    Value::Enum(EnumMember::new(
         declaration.cases()[rank].variant(),
         u32::try_from(rank).unwrap(),
     ))

@@ -2,9 +2,7 @@
 use super::*;
 use crate::spine::{compose, DependencyInput};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{
-    BoundViolation, CardinalityBound, CollectionKind, Integer, Undefined, Value,
-};
+use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Integer, Undefined, Value};
 use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::{
     CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
@@ -1734,8 +1732,9 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
 
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
-    let convert =
-        |outcome: FamilyOutcome<Value>| convert_outcome(evaluation(outcome), graph, &sources, &exec);
+    let convert = |outcome: FamilyOutcome<Value>| {
+        convert_outcome(evaluation(outcome), graph, &sources, &exec)
+    };
 
     // Completed: each value kind.
     for (value, expected) in [
@@ -1802,7 +1801,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             bound: CardinalityBound::new(1, 3).unwrap(),
             count,
         };
-        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))))).unwrap() {
+        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Refused(refusal),
+        ))))
+        .unwrap()
+        {
             CallOutcome::Refused(CallRefusal::Record {
                 code,
                 fields,
@@ -1964,7 +1967,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             ),
         ];
         for (refusal, code, cause, expected_fields) in kernel_value_refusals {
-            match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal.clone()))))).unwrap() {
+            match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                SemanticStop::Refused(refusal.clone()),
+            ))))
+            .unwrap()
+            {
                 CallOutcome::Refused(CallRefusal::Record {
                     code: got_code,
                     fields,
@@ -1990,7 +1997,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         let required = crate::spine::fixture_ids::universe(0x01);
         let supplied = crate::spine::fixture_ids::universe(0x02);
         let refusal = Refusal::ForeignReference { required, supplied };
-        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))))).unwrap() {
+        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Refused(refusal),
+        ))))
+        .unwrap()
+        {
             CallOutcome::Refused(CallRefusal::Record {
                 code,
                 fields,
@@ -2018,11 +2029,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     }
 
     // `CheckedInvariant`: an internal failure, not a `refused` outcome.
-    let err = convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
-        Refusal::CheckedInvariant {
+    let err = convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+        SemanticStop::Refused(Refusal::CheckedInvariant {
             cause: filament_exact::CheckedInvariantCause::EqualityOperandSourceNotAdmitted,
-        },
-    )))))
+        }),
+    ))))
     .unwrap_err();
     assert!(matches!(
         *err,
@@ -2031,9 +2042,9 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     ));
 
     for cause in fsl_semantics::check::received_kernel_causes() {
-        let err = convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
-            Refusal::CheckedInvariant { cause },
-        )))))
+        let err = convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Refused(Refusal::CheckedInvariant { cause }),
+        ))))
         .unwrap_err();
         assert!(matches!(*err, RunRefusal::Fault(ref fault)
             if fault.stage() == "S6a"
@@ -2051,7 +2062,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         (Undefined::SumOutOfDomain, "sum-out-of-domain"),
         (Undefined::MalformedNumber, "malformed-number"),
     ] {
-        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(reason))))).unwrap() {
+        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Undefined(reason),
+        ))))
+        .unwrap()
+        {
             CallOutcome::Undefined { reason, .. } => assert_eq!(reason, spelling),
             other => panic!("{other:?}"),
         }
@@ -2374,7 +2389,9 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         assert!(
             matches!(
                 evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain))))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::SumOutOfDomain)
+                )))
             ),
             "{elements:?}: {:?}",
             evaluation.outcome
@@ -2392,7 +2409,8 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         }
     }
 
-    let completed = convert_outcome(evaluate(q(vec![4])), package.checker_record(), &[], &exec).unwrap();
+    let completed =
+        convert_outcome(evaluate(q(vec![4])), package.checker_record(), &[], &exec).unwrap();
     assert_eq!(completed.category().exit_code(), 0);
     match completed {
         CallOutcome::Completed(CallValue::Integer(value)) => assert_eq!(value.to_string(), "4"),

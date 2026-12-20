@@ -11,12 +11,10 @@ use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::implements;
 
 pub(super) fn encoding_error(error: Error) -> fsl_eval::simulation::model::ModelRestoreError {
-    use fsl_eval::simulation::{
-        model::{ModelKeyError, ModelRestoreError as Stop},
-    };
+    use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError as Stop};
     use fsl_foundation::diagnostic::EncodingRefusal;
     match error {
-        Error::ReservationDenied { .. } => Stop::Key(ModelKeyError::Denied),
+        Error::ReservationDenied { .. } => super::restore::denied(),
         Error::Allocation { requested } => {
             Stop::Key(ModelKeyError::Encoding(EncodingRefusal::Allocation {
                 requested,
@@ -40,28 +38,24 @@ pub(super) fn validate_descriptor(
     descriptor: filament_canonical::NodeRef<'_>,
     unit: filament_canonical::NodeRef<'_>,
     max_bytes: u64,
-    budget: &mut dyn fsl_eval::simulation::model::ModelRestoreBudget,
+    budget: &mut crate::ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<(), fsl_eval::simulation::model::ModelRestoreError> {
-    use fsl_eval::simulation::model::{
-        ModelKeyError, ModelRestoreBudget, ModelRestoreError as Stop,
-    };
+    use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError as Stop};
     use std::cell::RefCell;
-    struct Reservation<'a, 'b>(&'a RefCell<&'b mut dyn ModelRestoreBudget>);
-    impl filament_canonical::Reservation for Reservation<'_, '_> {
+    struct Reservation<'a, 'b, 'c, 'e>(&'a RefCell<&'b mut crate::ProbabilityKeyAdmission<'c, 'e>>);
+    impl filament_canonical::Reservation for Reservation<'_, '_, '_, '_> {
         fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-            self.0
-                .borrow_mut()
-                .reserve(bytes)
-                .map_err(|_| filament_canonical::ReservationDenied)
+            self.0.borrow_mut().reserve(bytes)
         }
     }
-    struct Descriptor<'a, 'b, 'c> {
+    struct Descriptor<'a, 'b, 'c, 'd, 'e> {
         reward: &'a crate::probability_certificate::document::ProbabilityRewardObjective,
         unit: bool,
-        budget: &'b RefCell<&'c mut dyn ModelRestoreBudget>,
+        budget: &'b RefCell<&'c mut crate::ProbabilityKeyAdmission<'d, 'e>>,
         max_bytes: u64,
+        stopped: &'b RefCell<Option<filament_exact::Stop>>,
     }
-    impl Encode for Descriptor<'_, '_, '_> {
+    impl Encode for Descriptor<'_, '_, '_, '_, '_> {
         #[implements("FR-196-AC-9")]
         fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
             if self.unit {
@@ -74,11 +68,17 @@ pub(super) fn validate_descriptor(
                             budget
                                 .integer(value)
                                 .map_err(|_| Error::ReservationDenied { requested: 0 })?;
+                            let (bounds, storage) = budget.bounds();
                             fsl_foundation::scalar_wire::integer_text(
                                 value,
                                 self.max_bytes,
-                                Some(&mut **budget),
-                            )?
+                                bounds,
+                                storage,
+                            )
+                            .map_err(|stop| {
+                                self.stopped.borrow_mut().get_or_insert(stop);
+                                Error::ReservationDenied { requested: 0 }
+                            })?
                         };
                         writer.string(&text)
                     },
@@ -92,25 +92,38 @@ pub(super) fn validate_descriptor(
         }
     }
     let budget = RefCell::new(budget);
+    let stopped = RefCell::new(None);
+    let refused = |error: Error| match stopped.borrow_mut().take() {
+        Some(stop) => super::restore::kernel_stop(stop),
+        None => encoding_error(error),
+    };
     for (actual, is_unit) in [(descriptor, false), (unit, true)] {
         let expected = Descriptor {
             reward,
             unit: is_unit,
             budget: &budget,
             max_bytes,
+            stopped: &stopped,
         };
         let actual = super::super::super::writer::encode_admitted(
             &actual,
             max_bytes,
             &mut Reservation(&budget),
         )
-        .map_err(encoding_error)?;
+        .map_err(refused)?;
         let expected = super::super::super::writer::encode_admitted(
             &expected,
             max_bytes,
             &mut Reservation(&budget),
         )
-        .map_err(encoding_error)?;
+        .map_err(refused)?;
+        budget
+            .borrow_mut()
+            .work(
+                u64::try_from(actual.len().min(expected.len()).saturating_add(1))
+                    .map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?,
+            )
+            .map_err(|_| super::restore::denied())?;
         if actual != expected {
             return Err(Stop::Malformed("accumulator"));
         }

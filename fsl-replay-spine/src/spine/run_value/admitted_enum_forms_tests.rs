@@ -148,7 +148,8 @@ fn enum_lookup_preserves_exact_and_unpaid_native_metadata() {
             let exec = crate::route::route_exec(&bounds);
             let result = {
                 let budget = std::cell::RefCell::new(Some(&mut joins));
-                let forms = Forms::from_admitted(world.types(), world.source_enums(), &budget, &exec);
+                let forms =
+                    Forms::from_admitted(world.types(), world.source_enums(), &budget, &exec);
                 forms.has_form_scoped(&ValueType::Enum(shape.clone()))
             };
             (result, joins)

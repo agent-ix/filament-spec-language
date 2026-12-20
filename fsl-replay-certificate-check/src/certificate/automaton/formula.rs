@@ -15,15 +15,15 @@ use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
     FormulaNode, FormulaNodeId, UnaryTemporal,
 };
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_eval::automaton::grow_policy_storage;
+use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::simulation::model::PlanRegionFailure;
 use ix_trace_rs::implements;
 
 use crate::certificate::automaton::error::AutomatonError;
 use crate::certificate::automaton::key_state::{Occurrence, PastOperator, Polarity};
 use crate::certificate::automaton::letter::Atom;
+use crate::certificate::exact_ops::{growth, Route};
 
 /// One node of the arena, by index. Operands have smaller indexes than their
 /// operators.
@@ -199,22 +199,27 @@ pub(super) fn invariant(invariant: &'static str) -> AutomatonError {
     AutomatonError::Invariant { invariant }
 }
 
+/// The plan-lowering failure of a kernel stop: the stop itself, unchanged.
+fn stopped(stop: filament_exact::Stop) -> PlanRegionFailure {
+    PolicyStateError::from(stop).into()
+}
+
 struct LoweringStorage<'a, W> {
-    exec: Option<&'a Exec<'a>>,
+    exec: Option<&'a dyn Route>,
     plan_keys: Vec<(Node<W>, AutomatonNodeId)>,
 }
 
 impl<W: Copy + Ord> LoweringStorage<'_, W> {
     fn visit(&mut self) -> Result<(), PlanRegionFailure> {
         if let Some(exec) = self.exec {
-            exec.poll().map_err(PlanRegionFailure::Stopped)?;
+            exec.bounds().poll().map_err(stopped)?;
         }
         Ok(())
     }
 
     fn reserve<T>(&mut self, slots: &mut Vec<T>, extra: usize) -> Result<(), PlanRegionFailure> {
         if let Some(exec) = self.exec {
-            grow_policy_storage(slots, extra, exec)?;
+            growth(slots, extra, exec).map_err(stopped)?;
         }
         Ok(())
     }
@@ -254,7 +259,7 @@ impl<W: Copy + Ord> LoweringStorage<'_, W> {
         self.reserve(&mut ir.nodes, 1)?;
         self.reserve(&mut ir.has_future, 1)?;
         self.reserve(&mut ir.cores, 1)?;
-        grow_policy_storage(&mut self.plan_keys, 1, exec)?;
+        growth(&mut self.plan_keys, 1, exec).map_err(stopped)?;
         let id = AutomatonNodeId(ir.nodes.len());
         ir.nodes.push(node);
         ir.has_future.push(future);
@@ -721,7 +726,7 @@ pub(super) struct LoweredPlan<W> {
 pub(super) fn lower_plan(
     formula: &CheckedFormula,
     past_over_future: bool,
-    exec: &Exec<'_>,
+    exec: &dyn Route,
 ) -> Result<LoweredPlan<usize>, PlanRegionFailure> {
     let (ir, atoms, pairs) = lower_pairs(
         formula,
@@ -755,7 +760,7 @@ fn lower_pairs<W: Copy + Ord>(
     formula: &CheckedFormula,
     normal: bool,
     past_over_future: bool,
-    exec: Option<&Exec<'_>>,
+    exec: Option<&dyn Route>,
     mut window: impl FnMut(usize, Option<&CheckedInterval>) -> Result<(W, Option<W>), AutomatonError>,
 ) -> Result<LoweredPairs<W>, PlanRegionFailure> {
     let mut ir = if normal { Ir::normal() } else { Ir::default() };

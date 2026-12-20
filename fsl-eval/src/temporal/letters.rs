@@ -4,24 +4,24 @@
 //! [`TemporalLetters`] reads each atom of the clause at a position.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Incomplete, Meter};
 use filament_semantic_value::catalog::{InternalFault, UndefinedRecord};
+use fsl_foundation::stop_record::StopRecord;
+
+use crate::context::EvalContext;
 
 use super::finite_window::Valuation;
 use super::position::TemporalPosition;
 use super::window::{InsufficientData, WindowLimitReached, WindowRefusal};
 
-/// Preserve a cancellation already recorded before position admission without
-/// changing the successful letter's work charges or injection points.
+/// Observe a cancellation already recorded before position admission, then
+/// admit the position.
 pub(super) fn enter_position(
     letters: &mut impl TemporalLetters,
     position: TemporalPosition,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), LetterStop> {
-    if meter.cancel().is_some_and(|cancel| cancel.cause().is_some()) {
-        meter.charge(filament_exact::Charge::new(filament_exact::ChargePoint::TemporalVisit))?;
-    }
-    letters.begin_position(position)
+    super::visit::poll(ctx)?;
+    letters.begin_position(position, ctx)
 }
 
 /// What reading the captures of an activation gave (FR-337 "Capture
@@ -79,9 +79,10 @@ pub enum LetterStop {
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// A source identity read stopped under the operation allowance.
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
-    /// The work budget ran out (ADR-014 TR-5).
-    Incomplete(Incomplete),
-    /// A family reported a semantic incomplete result, not a meter denial.
+    /// The evaluation stopped on a bound or an interruption (ADR-014 TR-5):
+    /// no truth value.
+    Incomplete(Box<StopRecord>),
+    /// A family reported a semantic incomplete result, not a stop.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// A window aggregate outgrew `max_window_values` (ADR-018 V-7).
     WindowLimit(WindowLimitReached),
@@ -98,9 +99,28 @@ pub enum LetterStop {
     Refused,
 }
 
-impl From<Incomplete> for LetterStop {
-    fn from(incomplete: Incomplete) -> Self {
-        Self::Incomplete(incomplete)
+impl From<Box<StopRecord>> for LetterStop {
+    fn from(record: Box<StopRecord>) -> Self {
+        Self::Incomplete(record)
+    }
+}
+
+impl LetterStop {
+    /// The stop of a kernel `stop` that arose in a letter's own work at this
+    /// point of the evaluation.
+    pub(crate) fn of_kernel(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> Self {
+        match super::visit::kernel(ctx, stop) {
+            super::visit::Kernel::Record(record) => Self::Incomplete(record),
+            super::visit::Kernel::Allocation(requested) => {
+                Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+            super::visit::Kernel::Refused => Self::Fault(InternalFault::new(
+                "temporal.letters",
+                "kernel-operation-refused-an-admitted-operand",
+            )),
+        }
     }
 }
 
@@ -119,13 +139,18 @@ impl From<InternalFault> for LetterStop {
 /// Reads the clause's letter, the value of each atom of the clause at a
 /// position (ADR-018 UE-1).
 ///
-/// Every method charges the caller's `meter` for its own work; the evaluator
-/// charges one work unit for the read itself. An exhausted meter is
-/// returned as `Err(LetterStop::Incomplete)`, never as a reading.
+/// Every method runs under the caller's execution context, whose one step
+/// counter and cancellation poll it shares; the evaluator begins one dispatch
+/// for the read itself. A stop is returned as `Err(LetterStop::Incomplete)`,
+/// never as a reading.
 pub trait TemporalLetters {
     /// Admit a live position before reading its guard, captures or atoms.
     /// Letters over record samples or precomputed valuations need no check.
-    fn begin_position(&mut self, _position: TemporalPosition) -> Result<(), LetterStop> {
+    fn begin_position(
+        &mut self,
+        _position: TemporalPosition,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<(), LetterStop> {
         Ok(())
     }
 
@@ -134,7 +159,7 @@ pub trait TemporalLetters {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop>;
 
     /// The valuation of the `holds` atom `atom` at the represented
@@ -147,9 +172,9 @@ pub trait TemporalLetters {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Valuation, LetterStop> {
-        self.atom(atom, position, meter).map(Valuation::from)
+        self.atom(atom, position, ctx).map(Valuation::from)
     }
 
     /// Read an atom while exposing one charge seam per aggregate window
@@ -158,10 +183,10 @@ pub trait TemporalLetters {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
-        _visit: &mut dyn FnMut(&mut Meter) -> Result<(), LetterStop>,
+        ctx: &mut EvalContext<'_>,
+        _visit: &mut dyn FnMut(&mut EvalContext<'_>) -> Result<(), LetterStop>,
     ) -> Result<Valuation, LetterStop> {
-        self.valuation(atom, position, meter)
+        self.valuation(atom, position, ctx)
     }
 
     /// The ticks an aggregate atom's window ends before its position, the
@@ -186,7 +211,7 @@ pub trait TemporalLetters {
     fn activation(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop>;
 
     /// FR-337 "Capture observation": fix the clause's captures, in source
@@ -200,7 +225,7 @@ pub trait TemporalLetters {
     fn captures(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
         Err(LetterStop::Fault(InternalFault::new(
             "temporal.letters",
@@ -245,4 +270,113 @@ pub trait TemporalLetters {
 /// Builds a temporal letter fault.
 pub(crate) fn letter_stop(stage: &'static str, invariant: &'static str) -> LetterStop {
     LetterStop::Fault(crate::fault::identity(stage, invariant))
+}
+
+/// How the evaluation of one `holds` condition, a window expression or an
+/// aggregate term reads at the temporal seam.
+pub(super) enum Classified {
+    /// The expression completed with a value.
+    Completed(filament_exact::Value),
+    /// The expression is undefined (ADR-018 UE-2).
+    Undefined(UndefinedCause),
+    /// A value, storage or live-frame bound, or an interruption, stopped it.
+    Stopped(Box<StopRecord>),
+    /// A family reported a semantic incomplete result.
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
+    /// The allocator refused native storage, or a size was not representable.
+    Native(LetterStop),
+    /// The expression was refused. The evaluation is kept whole.
+    Refused(filament_eval::Evaluation),
+}
+
+/// Classify a finished `evaluation` for the temporal seam. The step count and
+/// location of a stop come from the evaluation's own record.
+#[deny(clippy::wildcard_enum_match_arm)]
+pub(super) fn classify(ctx: &EvalContext<'_>, evaluation: filament_eval::Evaluation) -> Classified {
+    use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
+    use filament_exact::{Outcome, PhysicalStop, SemanticStop, Stop};
+
+    if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+        let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
+            cause.as_ref(),
+            evaluation.location.as_ref(),
+        );
+        if outcome.allocation_stop().is_some() {
+            return Classified::Native(LetterStop::NativeConstruction(Box::new(outcome)));
+        }
+    }
+    let Evaluation {
+        outcome,
+        location,
+        losses: _,
+        stop,
+        peak_live_occurrences,
+    } = evaluation;
+    let rebuilt = |outcome| {
+        Classified::Refused(Evaluation {
+            outcome,
+            location: location.clone(),
+            losses: Vec::new(),
+            stop: stop.clone(),
+            peak_live_occurrences,
+        })
+    };
+    match outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Classified::Completed(value),
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            undefined,
+        )))) => Classified::Undefined(UndefinedCause::Kernel(undefined)),
+        FamilyOutcome::Evaluated(Outcome::Stopped(
+            stop_cause @ (Stop::ValueLimit { .. }
+            | Stop::Cancelled { .. }
+            | Stop::Physical(PhysicalStop::WorkspaceLimit { .. })),
+        )) => match ctx.portable_stop(stop_cause.clone(), stop.as_deref()) {
+            Ok(record) => Classified::Stopped(record),
+            Err(_) => rebuilt(FamilyOutcome::Evaluated(Outcome::Stopped(stop_cause))),
+        },
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes,
+        }))) => Classified::Native(LetterStop::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: requested_bytes,
+            },
+        )),
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Physical(PhysicalStop::Capacity {
+            ..
+        }))) => Classified::Native(LetterStop::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: usize::MAX,
+            },
+        )),
+        FamilyOutcome::Evaluated(Outcome::Stopped(refused @ Stop::Semantic(_))) => {
+            rebuilt(FamilyOutcome::Evaluated(Outcome::Stopped(refused)))
+        }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
+            Classified::Undefined(UndefinedCause::Family(cause.undefined_record()))
+        }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+            Classified::FamilyIncomplete(Box::new(crate::semantic_incomplete::snapshot(cause)))
+        }
+        refused @ FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => rebuilt(refused),
+        #[cfg(seam_probe_eval_downstream)]
+        FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
+    }
+}
+
+/// A copy of `value` under the bounds and builder storage of `ctx`.
+pub(super) fn copy_value(
+    ctx: &EvalContext<'_>,
+    value: &filament_exact::Value,
+) -> Result<filament_exact::Value, LetterStop> {
+    value
+        .checked_copy(ctx.bounds(), ctx.builder())
+        .map_err(|stop| LetterStop::of_kernel(ctx, stop))
+}
+
+/// Copies of `values` under the bounds and builder storage of `ctx`.
+pub(super) fn copy_values(
+    ctx: &EvalContext<'_>,
+    values: &[filament_exact::Value],
+) -> Result<Vec<filament_exact::Value>, LetterStop> {
+    values.iter().map(|value| copy_value(ctx, value)).collect()
 }

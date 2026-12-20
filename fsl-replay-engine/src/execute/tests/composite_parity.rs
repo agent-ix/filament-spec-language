@@ -2,7 +2,7 @@
 //! FR-358 (TC-907): a composite equality-parity claim settles `Diverged`,
 //! `Agrees` or refused when falsified, and by rows V-1 to V-5 when verified.
 
-use filament_exact::{Integer, ValueLimits};
+use filament_exact::{Integer, LimitKind, ScalarLimits};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::bound::DomainKind;
@@ -32,7 +32,7 @@ fn replay_composite_parity_with_input(
 ) -> CompositeParityReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
-    crate::composite::replay_composite_parity(wire, &packages, claim, evidence, limits, &filament_exact::Cancel::new(), &mut owner)
+    crate::composite::replay_composite_parity(wire, &packages, claim, evidence, limits, &mut owner)
 }
 
 fn settle_verified_shadow_with_input(
@@ -43,7 +43,7 @@ fn settle_verified_shadow_with_input(
 ) -> VerifiedShadowReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
-    crate::composite::settle_verified_shadow(wire, &packages, claim, evidence, limits, &filament_exact::Cancel::new(), &mut owner)
+    crate::composite::settle_verified_shadow(wire, &packages, claim, evidence, limits, &mut owner)
 }
 
 const UNIT: &str = "record Q { x: Int[0, 9]; s: Sequence<Int[0, 9]>[0, 3]; }\n\
@@ -255,7 +255,7 @@ impl Unit {
             operator,
             obligation_kind: "bounded_shadow".to_owned(),
             harness_bounds,
-            limits: unlimited(),
+            limits: UNLIMITED,
         }
     }
 
@@ -472,9 +472,9 @@ fn tc_907_the_falsified_rows_settle_in_order() {
             NativeParityObservation::ExecutionFault(NativeCause::new(cause.to_owned())),
         ]
     };
-    let tight = || ValueLimits {
+    let tight = || ScalarLimits {
         value_occurrences: 0,
-        ..unlimited()
+        ..UNLIMITED
     };
 
     // F-2: a native stop settles `GeneratedFault` with no admission and no
@@ -482,7 +482,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
     // refinement ceiling: an artifact fault is never hidden.
     for native in native_stop("the run stopped") {
         for (limits, refinement) in [
-            (unlimited(), Refinement::Exhausted),
+            (UNLIMITED, Refinement::Exhausted),
             (tight(), Refinement::CeilingReached),
         ] {
             let (left, right) = two();
@@ -575,7 +575,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
                 report.result()
             );
         };
-        assert_eq!(incomplete.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+        assert_eq!(incomplete.limit_kind, LimitKind::ValueOccurrences);
         assert_resource_exhausted(&report.terminal_value());
     }
 
@@ -1180,9 +1180,9 @@ fn tc_907_a_refinement_disagreement_overrides_every_row() {
         replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default())
     };
     let (left, right) = (unit.q(1, &[2]), unit.q(1, &[3]));
-    let tight = ValueLimits {
+    let tight = ScalarLimits {
         value_occurrences: 0,
-        ..unlimited()
+        ..UNLIMITED
     };
 
     let mut cases: Vec<(CompositeParityClaim, FalsifiedParity)> = vec![
@@ -1362,7 +1362,7 @@ fn tc_907_a_preimage_the_encoder_refuses_never_yields_an_identity() {
     ));
     site.occurrence = OccurrenceKey::new(
         claim.node.clone(),
-        super::origin("expression", 1_u64 << 60),
+        filament_exact::Origin::new(filament_exact::Role::new("expression"), 1_u64 << 60),
     );
     assert!(matches!(
         identity_tie(&zero, &compiled, &site, &claim),
@@ -1460,7 +1460,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
     // An occurrence the node has in no body, and one it has in another
     // function.
     let mut absent = at(1);
-    absent.occurrence = super::origin("expression", 99);
+    absent.occurrence = filament_exact::Origin::new(filament_exact::Role::new("expression"), 99);
     let mut elsewhere = at(1);
     elsewhere.occurrence = unit.occurrence_n("f", 0);
     for claim in [absent, elsewhere] {
@@ -1495,9 +1495,9 @@ fn tc_907_every_outcome_carries_the_full_claim() {
     let claim = || unit.claim("f", EqualityOperator::Equal, unit.covering());
     let agreeing = outcome(false, 4);
     let base = || falsified(unit.q(1, &[2]), unit.q(1, &[3]), agreeing);
-    let tight = || ValueLimits {
+    let tight = || ScalarLimits {
         value_occurrences: 0,
-        ..unlimited()
+        ..UNLIMITED
     };
     type Scenario<'a> =
         Box<dyn Fn(&mut ReplayRequestWire, &mut CompositeParityClaim, &mut FalsifiedParity) + 'a>;

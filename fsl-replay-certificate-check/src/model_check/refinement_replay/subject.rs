@@ -4,9 +4,9 @@
 use crate::refinement::protocol_system::{
     protocol_bound_replay_transitions, protocol_replay_transitions, protocol_share_replay_retained,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::budget::Budget;
-use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 use crate::certificate::simulation::{
@@ -23,8 +23,6 @@ use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWo
 /// subjects. The simulation request is the same plain claim-and-subject
 /// record used by its certificate checker.
 pub struct RefinementReplayRequest<'p, 'r> {
-    /// The route's execution context for admission and replay.
-    pub exec: &'r Exec<'r>,
     /// The checked concrete package, refinement name and initial bindings.
     pub subject: SimulationCertificateRequest<'p>,
     /// The original replay's expansion and model-check ceilings.
@@ -78,15 +76,21 @@ impl ReplayCompletion for () {
     "FR-255-AC-47"
 )]
 #[implements("FR-145-AC-9")]
-pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
+pub(crate) fn with_systems_accounted<'c, R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
+    ctx: &mut EvalContext<'c>,
     stopped: impl FnOnce(ReachedLimit) -> R,
-    read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
+    read: impl FnOnce(
+        &dyn RefinementRead,
+        &RefinementSystems<'_>,
+        &mut EvalContext<'c>,
+    ) -> Result<R, ReplayRefusal>,
 ) -> Result<(R, Option<(u64, u64)>), ReplayRefusal> {
-    crate::model_check::replay::poll_cancel(request.exec)?;
+    crate::model_check::replay::poll_cancel(ctx)?;
     let declared = find_declared(
         &request.subject.concrete.package,
         &request.subject.refinement,
+        ctx,
     )
     .map_err(|failure| {
         preparation_cancellation(&failure).map_or_else(
@@ -95,7 +99,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
                     Box::new(fsl_eval::simulation::model::PendingPackageForm::Preparation(failure)),
                 )))
             },
-            |cause| crate::model_check::replay::cancelled(request.exec, cause),
+            |cause| crate::model_check::replay::cancelled(ctx, cause),
         )
     })?
     .ok_or_else(|| ReplayRefusal::UnknownRefinement {
@@ -114,20 +118,24 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
         refinement,
         &concrete,
         abstract_world,
-        request.exec.bounds().cancel(),
-        |world| with_world_accounted(request, refinement, &concrete, world, stopped, read),
+        |world| with_world_accounted(request, refinement, &concrete, world, ctx, stopped, read),
     )
     .map_err(|refusal| ReplayRefusal::RefinementSubject(Box::new(refusal)))?
 }
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
-fn with_world_accounted<R: ReplayCompletion>(
+fn with_world_accounted<'c, R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     refinement: &dyn RefinementRead,
     concrete: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
     abstract_world: &dyn RefinementWorld,
+    ctx: &mut EvalContext<'c>,
     stopped: impl FnOnce(ReachedLimit) -> R,
-    read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
+    read: impl FnOnce(
+        &dyn RefinementRead,
+        &RefinementSystems<'_>,
+        &mut EvalContext<'c>,
+    ) -> Result<R, ReplayRefusal>,
 ) -> Result<(R, Option<(u64, u64)>), ReplayRefusal> {
     let opened = crate::refinement::subject::with_bound_systems(
         refinement,
@@ -135,7 +143,8 @@ fn with_world_accounted<R: ReplayCompletion>(
         abstract_world,
         &request.subject,
         Some(request.limits.limits.max_states),
-        |systems| read_opened(request, refinement, systems, read),
+        ctx,
+        |systems, ctx| read_opened(request, refinement, systems, ctx, read),
     );
     match opened {
         Ok(result) => result,
@@ -147,17 +156,27 @@ fn with_world_accounted<R: ReplayCompletion>(
             None,
         )),
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
+            if stop
+                .kernel
+                .as_deref()
+                .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_))) =>
+        {
+            match stop.kernel {
+                Some(kernel) => Err(crate::model_check::replay::stop_refusal(ctx, *kernel)),
+                None => Err(crate::model_check::replay::fault(
+                    "a-kernel-stop-keeps-its-stop",
+                )),
+            }
+        }
+        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
             if !stop.is_internal_failure() && stop.limit.is_some() =>
         {
             let reached = match &stop.limit {
-                Some(ExpansionLimit::Stopped(record)) => {
-                    return Err(ReplayRefusal::Stopped(record.clone()));
-                }
                 Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
                     limit: ModelCheckLimit::MaxCandidates,
                     value: concrete.limits.expansion.max_candidates,
                 },
-                None => {
+                Some(_) | None => {
                     return Err(ReplayRefusal::RefinementSubject(Box::new(
                         ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)),
                     )))
@@ -174,19 +193,35 @@ fn with_world_accounted<R: ReplayCompletion>(
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 #[implements("FR-255-AC-30", "FR-255-AC-47")]
-fn read_opened<R: ReplayCompletion>(
+fn read_opened<'c, R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     refinement: &dyn RefinementRead,
     mut systems: RefinementSystems<'_>,
-    read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
+    ctx: &mut EvalContext<'c>,
+    read: impl FnOnce(
+        &dyn RefinementRead,
+        &RefinementSystems<'_>,
+        &mut EvalContext<'c>,
+    ) -> Result<R, ReplayRefusal>,
 ) -> Result<(R, Option<(u64, u64)>), ReplayRefusal> {
-    crate::model_check::replay::poll_cancel(request.exec)?;
+    crate::model_check::replay::poll_cancel(ctx)?;
+    let bounded = |stop| crate::model_check::replay::stop_refusal(ctx, stop);
     systems.concrete = systems
         .concrete
-        .with_proof_bounds(&request.subject.concrete.proof_bounds);
+        .with_proof_bounds(
+            &request.subject.concrete.proof_bounds,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(bounded)?;
     systems.abstract_system = systems
         .abstract_system
-        .with_proof_bounds(&request.subject.concrete.proof_bounds);
+        .with_proof_bounds(
+            &request.subject.concrete.proof_bounds,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(bounded)?;
     if let Some(binding) = &request.subject.concrete_protocol_binding {
         use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
         use crate::model_check::replay::{refused, ModelTraceRefusal};
@@ -196,6 +231,7 @@ fn read_opened<R: ReplayCompletion>(
             &binding.protocol,
             &binding.capacities,
             &binding.memory,
+            ctx,
         )
         .map_err(|refusal| {
             refused(match refusal {
@@ -206,8 +242,6 @@ fn read_opened<R: ReplayCompletion>(
             })
         })?;
     }
-    systems.concrete.cancel_plan_with(request.exec.bounds().cancel());
-    systems.abstract_system.cancel_plan_with(request.exec.bounds().cancel());
     for protocol in systems
         .abstract_protocol
         .iter()
@@ -216,22 +250,23 @@ fn read_opened<R: ReplayCompletion>(
         protocol_bound_replay_transitions(
             protocol,
             crate::certificate::timed_explore::widen(request.limits.limits.max_transitions),
+            ctx.bounds().cancel(),
         );
         if let Some(retained) = request.retained {
             protocol_share_replay_retained(protocol, retained);
         }
     }
-    let result = match read(refinement, &systems) {
+    let result = match read(refinement, &systems, ctx) {
         Ok(result) => {
             if !result.has_resource_stop() {
-                crate::model_check::replay::poll_cancel(request.exec)?;
+                crate::model_check::replay::poll_cancel(ctx)?;
             }
             result
         }
         Err(error) => {
             if error.code() == fsl_foundation::diagnostic::Code::Cancelled {
-                if let Some(cause) = request.exec.bounds().cancel().tripped() {
-                    return Err(crate::model_check::replay::cancelled(request.exec, cause));
+                if let Some(cause) = ctx.bounds().cancel().tripped() {
+                    return Err(crate::model_check::replay::cancelled(ctx, cause));
                 }
             }
             return Err(error);
@@ -248,12 +283,17 @@ fn read_opened<R: ReplayCompletion>(
 
 #[implements("FR-145-AC-1", "FR-145-AC-7")]
 #[implements("FR-145-AC-9")]
-pub(crate) fn with_systems<R: ReplayCompletion>(
+pub(crate) fn with_systems<'c, R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
+    ctx: &mut EvalContext<'c>,
     stopped: impl FnOnce(ReachedLimit) -> R,
-    read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
+    read: impl FnOnce(
+        &dyn RefinementRead,
+        &RefinementSystems<'_>,
+        &mut EvalContext<'c>,
+    ) -> Result<R, ReplayRefusal>,
 ) -> Result<R, ReplayRefusal> {
-    with_systems_accounted(request, stopped, read).map(|(result, _)| result)
+    with_systems_accounted(request, ctx, stopped, read).map(|(result, _)| result)
 }
 
 #[cfg(test)]
@@ -267,9 +307,12 @@ mod cancellation_tests {
     use super::*;
     use crate::refinement_cas::{cas_refines_counter, World, UNLIMITED};
 
-    fn request<'p, 'r>(world: &'p World, exec: &'r Exec<'r>) -> RefinementReplayRequest<'p, 'r> {
+    fn request<'p, 'r>(
+        world: &'p World,
+        ctx: &'r EvalContext<'r>,
+    ) -> RefinementReplayRequest<'p, 'r> {
         RefinementReplayRequest {
-            exec,
+            ctx,
             subject: SimulationCertificateRequest {
                 concrete: crate::certificate::subject::checked_subject(
                     &world.concrete_request(UNLIMITED),
@@ -295,8 +338,8 @@ mod cancellation_tests {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             let root = crate::exec_fixture::Root::with_cancel(&cancel);
-            let exec = root.exec();
-            let request = request(&world, &exec);
+            let ctx = root.ctx();
+            let request = request(&world, &ctx);
             with_systems(&request, |_| (), |_, _| Ok(())).expect("the live request opens");
             cancel.cancel(cause);
             assert!(matches!(
@@ -331,8 +374,8 @@ mod cancellation_tests {
                 .set(cancel.clone())
                 .expect("one original caller handle");
             let root = crate::exec_fixture::Root::with_cancel(&cancel);
-            let exec = root.exec();
-            let request = request(&world, &exec);
+            let ctx = root.ctx();
+            let request = request(&world, &ctx);
             let result = with_systems(
                 &request,
                 |_| (),
@@ -342,7 +385,9 @@ mod cancellation_tests {
                     Ok(())
                 },
             );
-            assert!(matches!(result, Err(ReplayRefusal::Stopped(found)) if found.cause == fsl_foundation::stop_record::StopCause::from(cause)));
+            assert!(
+                matches!(result, Err(ReplayRefusal::Stopped(found)) if found.cause == fsl_foundation::stop_record::StopCause::from(cause))
+            );
             assert_eq!(cancel.tripped(), Some(cause));
             assert!(observations.load(Ordering::SeqCst) >= 3);
         }
@@ -369,8 +414,8 @@ mod cancellation_tests {
                 .set(cancel.clone())
                 .expect("one original caller handle");
             let root = crate::exec_fixture::Root::with_cancel(&cancel);
-            let exec = root.exec();
-            let mut request = request(&world, &exec);
+            let ctx = root.ctx();
+            let mut request = request(&world, &ctx);
             request.subject.concrete.limits.observation.document_bytes = 0;
             let result = with_systems(
                 &request,
@@ -411,8 +456,8 @@ mod cancellation_tests {
                 .set(cancel.clone())
                 .expect("one original caller handle");
             let root = crate::exec_fixture::Root::with_cancel(&cancel);
-            let exec = root.exec();
-            let request = request(&world, &exec);
+            let ctx = root.ctx();
+            let request = request(&world, &ctx);
             let mut after_denial = 0;
             let result = with_systems(
                 &request,

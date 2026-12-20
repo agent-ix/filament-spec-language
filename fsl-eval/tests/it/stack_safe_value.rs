@@ -6,7 +6,7 @@
 //! walk anywhere in the path overflows the test instead of passing quietly.
 //! Deep inputs are built in code, never parsed.
 
-use filament_exact::{CollectionKind, CollectionType, ValueType};
+use filament_exact::{CollectionKind, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::execution::{BackendCoverage, CoverageValueType};
 use fsl_eval::hyper::{
@@ -16,9 +16,10 @@ use fsl_eval::hyper::{
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
+
+use crate::support::kernel::{self, bounds, storage};
 
 const DEPTH: usize = 100_000;
 
@@ -98,7 +99,7 @@ fn package() -> CheckedPackage {
     .expect("source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("forms build");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "stack_safe_value".to_owned(),
         unit,
@@ -127,7 +128,7 @@ fn coverage_lists_a_100000_deep_collection_type() {
         let package = package();
         let mut deep = ValueType::Integer;
         for _ in 0..DEPTH {
-            deep = ValueType::collection(CollectionType::new(CollectionKind::Sequence, deep, None));
+            deep = kernel::collection_type(CollectionKind::Sequence, deep, None);
         }
         let listed = BackendCoverage {
             value_types: [CoverageValueType::Collection, CoverageValueType::Integer]
@@ -135,11 +136,15 @@ fn coverage_lists_a_100000_deep_collection_type() {
                 .collect(),
             ..BackendCoverage::default()
         };
-        assert!(listed.lists_type(package.checked(), &deep));
+        assert!(listed
+            .lists_type(package.checked(), &deep, &bounds(), &storage())
+            .expect("the roomy limits stop nothing"));
         let unlisted = BackendCoverage {
             value_types: [CoverageValueType::Collection].into_iter().collect(),
             ..BackendCoverage::default()
         };
-        assert!(!unlisted.lists_type(package.checked(), &deep));
+        assert!(!unlisted
+            .lists_type(package.checked(), &deep, &bounds(), &storage())
+            .expect("the roomy limits stop nothing"));
     });
 }

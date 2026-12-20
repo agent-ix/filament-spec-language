@@ -30,23 +30,17 @@ fn unwind() -> ExpansionStop {
         cause: crate::simulation::model::BROKEN,
         limit: None,
         allocation_requested: None,
+        kernel: None,
     }
 }
 
-fn attempt(
-    package_route: bool,
-    retained: u64,
-    work: u64,
-    cancelled: bool,
-    late_cancel: bool,
-) -> Attempt {
+fn attempt(package_route: bool, retained: u64, cancelled: bool, late_cancel: bool) -> Attempt {
     let mut actual = None;
     fixture("Reference<M::ConfigVersion>", |source, bare| {
         let system = if package_route { bare } else { source };
         actual = Some(attempt_model(
             system.model,
             retained,
-            work,
             cancelled,
             late_cancel,
         ));
@@ -57,16 +51,17 @@ fn attempt(
 fn attempt_model(
     model: ModelSystem<'_>,
     retained: u64,
-    work: u64,
     cancelled: bool,
     late_cancel: bool,
 ) -> Attempt {
+    let bounds = crate::simulation::test_route::bounds();
+    let mut ctx = crate::simulation::test_route::root(&bounds);
     let observed = model
-        .precheck_observation()
+        .precheck_observation(&ctx)
         .expect("original first-state generation succeeds")
         .expect("original admitted first state");
     let observation = model
-        .observation_of(observed)
+        .observation_of(observed, &mut ctx)
         .expect("original observation");
     let declaration = DeclarationKey {
         package: "example/config-version".to_owned(),
@@ -79,7 +74,7 @@ fn attempt_model(
     // Original ordinary row factory/domain is the independent oracle, outside
     // this request. No hand-built effective/universe/object identities.
     let expected = model
-        .values_of(&value_type, observed, &mut model.budget())
+        .values_of(&value_type, observed, &mut model.budget(), &mut ctx)
         .expect("original native rows")
         .expect("original finite reference domain");
     assert!(
@@ -88,15 +83,7 @@ fn attempt_model(
     );
 
     let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
-    let owner = DiagnosticBudget::new(
-        retained,
-        filament_exact::ScalarLimits {
-            work_units: work,
-            ..LIMITS
-        },
-        &cancel,
-    );
+    let owner = DiagnosticBudget::new(retained, LIMITS, &cancel);
     if cancelled {
         owner.cancel(CancelCause::Requested);
     }
@@ -107,7 +94,7 @@ fn attempt_model(
         },
     );
     let observed = diagnostic
-        .precheck_observation()
+        .precheck_observation(&ctx)
         .expect("the original cached first state remains available")
         .expect("the fixture contains its admitted first state");
     let producers = RefCell::new(Producers::new(&owner));
@@ -153,6 +140,7 @@ fn attempt_model(
                 construct_value: &construct_value,
             },
             &visitor,
+            &mut super::super::admission::diagnostic_context(&owner),
         )
     };
     let result = invoke();
@@ -173,11 +161,6 @@ fn attempt_model(
         );
     }
     let native = diagnostic.take_diagnostic_stop();
-    assert_eq!(
-        cancel.charges(),
-        0,
-        "ordinary verdict counters stay unchanged"
-    );
     assert_eq!(cancel.tripped(), None);
     Attempt {
         result,
@@ -195,12 +178,12 @@ fn assert_budget_denial(actual: &Attempt) {
         matches!(
             &actual.first,
             Some(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_)
+                BudgetStop::Limit(_) | BudgetStop::Kernel(_)
             )))
         ) || matches!(
             &actual.native,
             Some(DiagnosticStop::Budget(
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_)
+                BudgetStop::Limit(_) | BudgetStop::Kernel(_)
             ))
         ),
         "the real first owner denial must survive: {:?}, {:?}",
@@ -218,7 +201,7 @@ fn assert_budget_denial(actual: &Attempt) {
 fn source_and_strict_bare_reference_rows_preserve_original_triple_order_and_owner_bounds() {
     let mut native_results = Vec::new();
     for package_route in [false, true] {
-        let full = attempt(package_route, 100_000_000, 10_000_000, false, false);
+        let full = attempt(package_route, 100_000_000, false, false);
         assert!(full.result.is_ok(), "{:?}, {:?}", full.first, full.native);
         assert!(full.first.is_none());
         assert!(full.native.is_none());
@@ -230,15 +213,9 @@ fn source_and_strict_bare_reference_rows_preserve_original_triple_order_and_owne
             assert!(matches!(reference.object().as_str(), "c1" | "c2"));
         }
         let n = full.usage;
-        assert!(n.retained_bytes > 0 && n.work_units > 0);
+        assert!(n.retained_bytes > 0);
         for extra in [0, 1] {
-            let exact = attempt(
-                package_route,
-                n.retained_bytes + extra,
-                n.work_units + extra,
-                false,
-                false,
-            );
+            let exact = attempt(package_route, n.retained_bytes + extra, false, false);
             assert!(
                 exact.result.is_ok(),
                 "{:?}, {:?}",
@@ -251,16 +228,10 @@ fn source_and_strict_bare_reference_rows_preserve_original_triple_order_and_owne
                 "capacity is not an extra logical-length fee"
             );
         }
-        for (retained, work) in [
-            (0, 10_000_000),
-            (100_000_000, 0),
-            (n.retained_bytes - 1, 10_000_000),
-            (100_000_000, n.work_units - 1),
-        ] {
-            let denied = attempt(package_route, retained, work, false, true);
+        for retained in [0, n.retained_bytes - 1] {
+            let denied = attempt(package_route, retained, false, true);
             assert_budget_denial(&denied);
             assert!(denied.usage.retained_bytes <= retained);
-            assert!(denied.usage.work_units <= work);
         }
         native_results.push(full.actual);
     }
@@ -271,11 +242,10 @@ fn source_and_strict_bare_reference_rows_preserve_original_triple_order_and_owne
 #[test]
 fn cancelled_original_reference_row_production_has_no_value_or_owner_debit() {
     for package_route in [false, true] {
-        let actual = attempt(package_route, 100_000_000, 10_000_000, true, false);
+        let actual = attempt(package_route, 100_000_000, true, false);
         assert!(actual.result.is_err());
         assert!(actual.actual.is_empty());
         assert_eq!(actual.usage.retained_bytes, 0);
-        assert_eq!(actual.usage.work_units, 0);
         assert!(
             matches!(
                 actual.first,

@@ -1326,7 +1326,8 @@ pub enum ClauseReadError {
 fn read_stop(exec: &Exec, member: &str, stop: Stop) -> ClauseReadError {
     match exec.stop_record(stop) {
         Ok(record) => ClauseReadError::Stopped(record),
-        Err(not_a_stop) => invalid(member, format!("{:?}", not_a_stop.0)).into(),
+        // Only a semantic refusal is not a stop: the document's own defect.
+        Err(_) => invalid(member, "is not a value of its kind").into(),
     }
 }
 
@@ -1337,7 +1338,10 @@ fn exact_rational(text: &str, member: &str, exec: &Exec) -> Result<Rational, Cla
                 Stop::Semantic(_) => invalid(member, "expected a canonical rational").into(),
                 other => read_stop(exec, member, other),
             })?;
-        if value.to_string() != part {
+        let spelled = value
+            .to_decimal_text(exec.bounds(), exec.storage().budget())
+            .map_err(|stop| read_stop(exec, member, stop))?;
+        if *spelled != *part {
             return Err(invalid(member, "expected a canonical rational").into());
         }
         Ok(value)
@@ -1585,7 +1589,7 @@ fn selection(
                                     .map_err(|error| invalid("parameters", error.to_string()))?;
                             Ok((name, snapshot_value(document.root())?))
                         })
-                        .collect::<Result<BTreeMap<_, _>, LocatedReason>>()?;
+                        .collect::<Result<BTreeMap<_, _>, ClauseReadError>>()?;
                     ClauseSelectionInput::PreCall {
                         snapshot: document.reference.clone(),
                         self_object: clause.self_object,

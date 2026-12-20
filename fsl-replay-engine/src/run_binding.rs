@@ -2,7 +2,6 @@
 //! Original source and admitted-package identity retained by a clause run.
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::exec::Exec;
 use fsl_replay_spine::spine::clause_request::ClauseRunSelection;
 use ix_trace_rs::implements;
 
@@ -19,12 +18,13 @@ impl RunBinding {
     /// The binding of a run of the temporal clause `name` over the admitted
     /// `package`: its `{name, lock}` identity and, when it has a clause-name
     /// row for `name`, that row's claim. `None` when the row's declaration is
-    /// no keyed clause node, which an admitted package does not hold. A kernel stop while building the claim is returned, never read as no claim.
+    /// no keyed clause node, which an admitted package does not hold.
     #[implements("FR-267-AC-42")]
     pub fn of_admitted(
         package: &filament_contract_model::CheckedPackageV2,
         name: &str,
-        exec: &Exec,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<Self>, filament_exact::Stop> {
         let row = package
             .temporal_clause_names()
@@ -33,17 +33,23 @@ impl RunBinding {
             .find(|row| *row.name == *name);
         let claim = match row {
             Some(row) => {
-                let Some(key) =
-                    fsl_package::checked_views::temporal_subject(package, &row.declaration)
-                        .ok()
-                        .and_then(|subject| subject.declaration_key())
+                let Ok(view) = fsl_package::checked_views::temporal_subject(
+                    package,
+                    &row.declaration,
+                    bounds,
+                    storage,
+                )?
                 else {
                     return Ok(None);
                 };
-                let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+                let Some(key) = view.declaration_key(bounds, storage)? else {
+                    return Ok(None);
+                };
                 let role = filament_exact::Role::construct("claim".to_owned(), bounds, storage)?;
-                let origin = filament_exact::Origin::construct(role, row.occurrence, bounds, storage)?;
-                Some(OccurrenceKey::new(key, origin))
+                Some(OccurrenceKey::new(
+                    key,
+                    filament_exact::Origin::construct(role, row.occurrence, bounds, storage)?,
+                ))
             }
             None => None,
         };

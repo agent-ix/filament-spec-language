@@ -17,7 +17,6 @@ fn checks_with_header(header: &str, source: &str) {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
 }
@@ -32,7 +31,6 @@ fn refusals_with_header(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the wrong profile kind refuses");
     (text, refusals)
@@ -447,7 +445,6 @@ fn a_compensation_without_its_temporal_alias_keeps_missing_profile() {
             CheckMode::Linked,
             filament_semantic_value::checking::CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a template whose using alias is not selected refuses");
     let missing_profile = found.iter().find_map(|refusal| {

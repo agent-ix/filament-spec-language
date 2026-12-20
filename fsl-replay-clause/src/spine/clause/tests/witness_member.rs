@@ -56,15 +56,13 @@ pub(super) fn comparison_report_count_current(clause: &str, history: &[i64]) -> 
         ObservationLimits::default(),
     )
     .expect("the selected observation admits");
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let evaluation = unit
         .compiled
         .package
         .evaluate_clause(
             &QualifiedName::unqualified(clause).expect("the clause name is unqualified"),
             &observations,
-            &exec,
+            &mut Meter::new(default_accounting(1_000_000)),
         )
         .expect("the clause evaluates");
     graph

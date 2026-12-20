@@ -185,7 +185,7 @@ pub fn source_object_member_facts(
         &facts.original_member_identity,
         &facts.admitted_name,
         facts.presence,
-        facts.value_type.as_ref(),
+        facts.value_type.as_deref(),
     )
 }
 
@@ -199,7 +199,7 @@ pub fn source_object_member_facts_row(
     original_member_identity: alloc::boxed::Box<str>,
     admitted_name: alloc::boxed::Box<str>,
     presence: filament_exact::Presence,
-    value_type: Option<filament_exact::ValueType>,
+    value_type: Option<std::sync::Arc<filament_exact::ValueType>>,
 ) -> crate::SourceObjectMemberFacts {
     crate::SourceObjectMemberFacts {
         original_member_identity,
@@ -259,7 +259,7 @@ pub fn source_collection_row(
     base_node: filament_contract_model::CheckedNodeId,
     element_node: filament_contract_model::CheckedNodeId,
     key_node: Option<filament_contract_model::CheckedNodeId>,
-    value_type: filament_exact::ValueType,
+    value_type: std::sync::Arc<filament_exact::ValueType>,
 ) -> crate::SelectedSourceCollectionRow {
     crate::SelectedSourceCollectionRow {
         structural_node,
@@ -276,7 +276,7 @@ pub fn source_record_member_row(
     admitted_name: alloc::boxed::Box<str>,
     presence: filament_exact::Presence,
     type_node: Option<filament_contract_model::CheckedNodeId>,
-    value_type: Option<filament_exact::ValueType>,
+    value_type: Option<std::sync::Arc<filament_exact::ValueType>>,
     member_type: Option<alloc::boxed::Box<str>>,
     collections: Vec<filament_contract_model::SelectedClockCollectionLayer>,
 ) -> crate::SelectedSourceRecordMemberRow {
@@ -558,7 +558,7 @@ pub fn source_record_member_fields(
         &row.admitted_name,
         row.presence,
         row.type_node.as_ref(),
-        row.value_type.as_ref(),
+        row.value_type.as_deref(),
         row.member_type.as_deref(),
         &row.collections,
     )
@@ -636,7 +636,7 @@ pub fn source_collection_fields(
     &filament_contract_model::CheckedNodeId,
     Option<&filament_contract_model::CheckedNodeId>,
     &filament_contract_model::CheckedNodeId,
-    &filament_exact::ValueType,
+    &std::sync::Arc<filament_exact::ValueType>,
 ) {
     (
         &row.structural_node,
@@ -1187,7 +1187,7 @@ pub fn equality_fact_witness_row(
     structural_key: NodeKey,
     structural_node: filament_contract_model::CheckedNodeId,
     owner: Option<filament_contract_model::CheckedNodeOwner>,
-    value_type: Option<filament_exact::ValueType>,
+    value_type: Option<std::sync::Arc<filament_exact::ValueType>>,
     fact: crate::EqualityFactWitness,
     selected_for_emission: bool,
 ) -> crate::EqualityFactWitnessRow {

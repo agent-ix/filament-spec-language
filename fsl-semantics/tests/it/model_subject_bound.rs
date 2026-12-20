@@ -20,7 +20,7 @@ use serde_json::json;
 
 /// A structural fixture node key named `name`.
 fn fixture_node(name: &str) -> NodeKey {
-    NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0)
+    crate::kernel::node_key("fixture", vec![PathSegment::Text(name.to_owned())], 0)
         .expect("a fixture node key is well formed")
 }
 
@@ -72,7 +72,7 @@ fn graph(document: &[u8]) -> SourceCheckedGraph {
 }
 
 fn identifier(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    crate::kernel::identifier(text).expect("an identifier")
 }
 
 /// FR-336-AC-1: `ReachesTwo` over `config_history`, declared with no

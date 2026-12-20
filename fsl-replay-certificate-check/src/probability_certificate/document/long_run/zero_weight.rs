@@ -9,10 +9,10 @@ type Actions = [Vec<Vec<(usize, Rational)>>];
 fn all_inside(
     successors: &[(usize, Rational)],
     contains: impl Fn(usize) -> bool,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     for (next, _) in successors {
-        cx.poll()?;
+        cx.work(1)?;
         if !contains(*next) {
             return Ok(false);
         }
@@ -27,7 +27,7 @@ pub(super) fn components(
     mecs: &[Vec<usize>],
     weights: Option<&BTreeMap<ProbabilityProductKey, Vec<Rational>>>,
     all_zero: &[bool],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<Vec<Vec<usize>>>, ProbabilityDocumentError> {
     cx.reserve(
         mecs.len()
@@ -55,7 +55,7 @@ pub(super) fn components(
                 .get(keys[*state])
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             for (action, successors) in actions[*state].iter().enumerate() {
-                cx.poll()?;
+                cx.work(1)?;
                 if per_action.get(action).is_none_or(Rational::is_zero)
                     && all_inside(successors, |next| local.contains_key(&next), cx)?
                 {
@@ -99,11 +99,15 @@ fn value<'a>(
 }
 
 #[implements("FR-201-AC-92")]
-pub(super) fn combined(component: &LongRunProbabilityComponent, minimum: bool) -> Rational {
+pub(super) fn combined(
+    component: &LongRunProbabilityComponent,
+    minimum: bool,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Rational, ProbabilityDocumentError> {
     match &component.zero_weight {
-        None => component.value.clone(),
-        Some(pair) if minimum => component.value.clone().min(pair.value.clone()),
-        Some(pair) => component.value.clone().max(pair.value.clone()),
+        None => meter.copy(&component.value),
+        Some(pair) if minimum => meter.min(&component.value, &pair.value),
+        Some(pair) => meter.max(&component.value, &pair.value),
     }
 }
 
@@ -135,7 +139,7 @@ pub(super) fn coverage(
     component: &LongRunProbabilityComponent,
     parts: &[Vec<usize>],
     keys: &[&ProbabilityProductKey],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
     if parts.is_empty() {
         return Ok(component
@@ -162,7 +166,7 @@ pub(super) fn coverage(
         return Ok(Some(malformed_member("components")));
     }
     for state in &union {
-        cx.poll()?;
+        cx.work(1)?;
         if value(&pair.bias, keys[*state]).is_none() {
             return Ok(Some(malformed_member("components")));
         }
@@ -173,7 +177,7 @@ pub(super) fn coverage(
 #[implements("FR-199-AC-6", "FR-201-AC-92")]
 pub(super) fn check(
     e: Evidence<'_>,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
     let Some(pair) = &e.component.zero_weight else {
         return Ok(None);
@@ -185,13 +189,13 @@ pub(super) fn check(
     )?;
     let mut witness = None;
     for part in e.parts {
-        cx.poll()?;
+        cx.work(1)?;
         if part.len() != pair.policy.len() {
             continue;
         }
         let mut matches = true;
         for state in part {
-            cx.poll()?;
+            cx.work(1)?;
             matches &= pair
                 .policy
                 .binary_search_by(|row| row.state.cmp(e.keys[*state]))
@@ -211,7 +215,7 @@ pub(super) fn check(
         .collect::<std::collections::BTreeSet<_>>();
     let mut policy = BTreeMap::new();
     for row in &pair.policy {
-        cx.poll()?;
+        cx.work(1)?;
         let Ok(state) = e.keys.binary_search(&&row.state) else {
             return Ok(Some(malformed_member("policy")));
         };
@@ -223,7 +227,7 @@ pub(super) fn check(
             return Ok(Some(malformed_member("policy")));
         };
         for action in &indices {
-            cx.poll()?;
+            cx.work(1)?;
             let zero = e
                 .weights
                 .and_then(|weights| weights.get(e.keys[state]))
@@ -257,14 +261,12 @@ pub(super) fn check(
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
         for state in part {
-            cx.poll()?;
+            cx.work(1)?;
             let own =
                 value(&pair.bias, e.keys[*state]).ok_or(ProbabilityDocumentError::Malformed)?;
-            let indicator = if e.graph.states[e.keys[*state]].terminal == Some(true) {
-                rational(1)
-            } else {
-                rational(0)
-            };
+            let indicator = cx.meter.integer(i64::from(
+                e.graph.states[e.keys[*state]].terminal == Some(true),
+            ))?;
             let reward = cx.arithmetic(filament_exact::RationalArithmetic::Subtract(
                 &indicator,
                 &pair.value,
@@ -279,9 +281,9 @@ pub(super) fn check(
                 {
                     continue;
                 }
-                let mut sum = reward.clone();
+                let mut sum = cx.meter.copy(&reward)?;
                 for (next, probability) in successors {
-                    cx.poll()?;
+                    cx.work(1)?;
                     let next = value(&pair.bias, e.keys[*next])
                         .ok_or(ProbabilityDocumentError::Malformed)?;
                     let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
@@ -290,7 +292,11 @@ pub(super) fn check(
                     ))?;
                     sum = cx.arithmetic(filament_exact::RationalArithmetic::Add(&sum, &term))?;
                 }
-                let on_side = if e.minimum { own <= &sum } else { own >= &sum };
+                let on_side = if e.minimum {
+                    cx.meter.le(own, &sum)?
+                } else {
+                    cx.meter.ge(own, &sum)?
+                };
                 if !on_side
                     || (policy
                         .get(state)
@@ -311,13 +317,14 @@ pub(super) fn check(
 #[implements("FR-201-AC-92")]
 pub(super) fn read_pair(
     pair: WireClassPair,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<LongRunClassPair, ProbabilityDocumentError> {
-    let value = ratio(pair.value, cx.limits.scalar_bits, cx.exec)?;
+    let value = ratio(pair.value, cx.limits.scalar_bits, cx.meter, cx.cancel)?;
     let gain = ratio_checked(
         pair.gain,
         cx.limits.scalar_bits,
-        cx.exec,
+        cx.meter,
+        cx.cancel,
         false,
     )?;
     let bias = read_rows(pair.bias, false, cx)?;
@@ -326,7 +333,7 @@ pub(super) fn read_pair(
         .policy
         .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?
     {
-        cx.poll()?;
+        cx.work(1)?;
         let state = decode_key(&row.state, cx.limits)?;
         if policy.last().is_some_and(|last| last.state >= state) {
             return Err(ProbabilityDocumentError::MalformedMember("policy"));

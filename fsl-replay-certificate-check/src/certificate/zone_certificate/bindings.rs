@@ -16,7 +16,7 @@ struct Kind<'a> {
     tag: &'a str,
 }
 
-impl<O> Checker<'_, '_, O> {
+impl<O> Checker<'_, '_, '_, '_, O> {
     /// A match in reach() already compared the complete recomputed argument
     /// identity, including the source object's live slot coordinates. Require
     /// such a match even for a surplus edge or one from an unreached node.

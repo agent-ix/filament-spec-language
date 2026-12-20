@@ -10,18 +10,12 @@
 //! generated code, never a property of a spec, so no result here is
 //! `Refuted`.
 
-use fsl_foundation::stop_record::StopRecord;
-
 use crate::execute::ReplayRefusal;
-use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, ProofBasis, TerminalValue,
-};
-use crate::scalar::{
-    CompositeIdentity, EqualityOutcome, NativeParityObservation, OperandRefusal,
-};
+use crate::scalar::{CompositeIdentity, EqualityOutcome, NativeParityObservation, OperandRefusal};
 use fsl_package_base::ObligationIdentity;
+use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
+use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis, TerminalValue};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 pub(crate) mod parity;
 
@@ -37,9 +31,9 @@ pub enum IncompleteStage {
     /// value, the successful spend and the denied amount (FR-277). No exact
     /// evaluation ran and no charge point is named.
     Admission(Box<filament_semantic_value::supplied_stop::SuppliedStop>),
-    /// FSL's exact evaluation stopped: a bound, storage, deadline or
-    /// cancellation stop record.
-    ExactEvaluation(Box<StopRecord>),
+    /// FSL's exact evaluation stopped on a value, storage or search bound or
+    /// an interruption: the portable stop record.
+    ExactEvaluation(Box<fsl_foundation::stop_record::StopRecord>),
     /// The refinement run reached a ceiling before it finished (CG
     /// FR-028-AC-24).
     RefinementCeiling,
@@ -87,7 +81,7 @@ pub enum CompositeParityResult {
 
 impl CompositeParityResult {
     /// The terminal value this result settles for the proof envelope.
-    pub fn terminal_value(&self) -> TerminalValue {
+    pub fn into_terminal_value(self) -> TerminalValue {
         match self {
             Self::Disagreed | Self::GeneratedFault { .. } | Self::Diverged { .. } => {
                 TerminalValue::Failed
@@ -98,10 +92,10 @@ impl CompositeParityResult {
             Self::Incomplete { .. } => {
                 TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
             }
-            Self::Agrees { agreement } => {
-                TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement.clone()))
+            Self::Agrees { agreement, .. } => {
+                TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement))
             }
-            Self::Refused(refusal) => TerminalValue::from(&**refusal),
+            Self::Refused(refusal) => TerminalValue::from(&*refusal),
         }
     }
 }
@@ -136,8 +130,8 @@ impl CompositeParityReport {
     }
 
     /// The terminal value this report settles.
-    pub fn terminal_value(&self) -> TerminalValue {
-        self.result.terminal_value()
+    pub fn into_terminal_value(self) -> TerminalValue {
+        self.result.into_terminal_value()
     }
 }
 

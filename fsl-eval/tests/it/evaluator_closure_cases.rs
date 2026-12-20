@@ -4,38 +4,18 @@
 
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
-    evaluate_integer_arithmetic, AdmittedCharge, Integer, IntegerArithmetic, Meter, Outcome, Value,
-    ValueType,
+    evaluate_integer_arithmetic, Integer, IntegerArithmetic, Outcome, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::{
     evaluate_closed_with_frame, evaluate_protocol_slot, CheckedPackageEvaluation,
 };
 use fsl_forms::{BinaryOperator, Expression};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 use super::quantity_literals::package_with;
-
-#[derive(Debug, PartialEq)]
-struct Record {
-    outcome: String,
-    charges: Vec<AdmittedCharge>,
-}
-
-impl Record {
-    fn new(outcome: &Outcome<Value>, meter: &Meter) -> Self {
-        assert!(
-            !meter.charge_log_truncated(),
-            "the entire charge log is required"
-        );
-        Self {
-            outcome: format!("{outcome:?}"),
-            charges: meter.admitted_charges().to_vec(),
-        }
-    }
-}
+use crate::support::{kernel, route};
 
 fn completed(evaluation: Evaluation) -> Outcome<Value> {
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -44,11 +24,17 @@ fn completed(evaluation: Evaluation) -> Outcome<Value> {
     outcome
 }
 
+fn integer(value: &Integer) -> Value {
+    Value::Integer(kernel::built(
+        value.checked_copy(&kernel::bounds(), &kernel::storage()),
+    ))
+}
+
 /// A node's frame is the caller's actual arguments. The independent kernel
-/// result and complete charge records detect wrong binding, arithmetic or
-/// metering; the two FSL entries are never called independent evaluators.
+/// result detects wrong binding or arithmetic; the two FSL entries are never
+/// called independent evaluators.
 #[test]
-fn closed_and_protocol_bodies_observe_arguments_and_kernel_charges() {
+fn closed_and_protocol_bodies_observe_arguments_and_kernel_results() {
     let package = package_with("function keep using v(x: Integer): Integer pure { x }")
         .expect("the real source package checks");
     let expression = package
@@ -71,77 +57,66 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_charges() {
     for (a, b, sum) in [(2_i64, 3_i64, 5_i64), (-8, 3, -5), (0, 0, 0)] {
         let a = Integer::from(a);
         let b = Integer::from(b);
-        let arguments = vec![Value::Integer(a.clone()), Value::Integer(b.clone())];
-        let mut kernel_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let Outcome::Completed(expected) =
-            evaluate_integer_arithmetic(IntegerArithmetic::Add(&a, &b), None, &mut kernel_meter)
-        else {
-            panic!("the direct unbounded kernel addition completes");
+        let arguments = || vec![integer(&a), integer(&b)];
+        let Outcome::Completed(expected) = evaluate_integer_arithmetic(
+            IntegerArithmetic::Add(&a, &b),
+            None,
+            &kernel::bounds(),
+            &kernel::storage(),
+        ) else {
+            panic!("the direct kernel addition completes");
         };
-        let expected = Outcome::Completed(Value::Integer(expected));
-        assert_eq!(
-            format!("{expected:?}"),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(sum)))
-            )
-        );
-        let expected = Record::new(&expected, &kernel_meter);
-        assert!(
-            !expected.charges.is_empty(),
-            "the arithmetic must actually run"
-        );
-        let mut closed_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        assert_eq!(expected, Integer::from(sum));
+        let is_expected = |outcome: &Outcome<Value>| matches!(outcome, Outcome::Completed(Value::Integer(n)) if *n == expected);
+        let bounds = route::bounds();
         let closed = evaluate_closed_with_frame(
             &package,
             expression.term().body().root(),
             expression.term().slots(),
-            arguments.clone(),
+            arguments(),
             expression.term().formed_units(),
-            &mut closed_meter,
+            &mut route::root(&bounds),
         )
         .expect("the checked closed body runs");
-        assert_eq!(Record::new(&completed(closed), &closed_meter), expected);
-        let mut protocol_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let closed = completed(closed);
+        assert!(is_expected(&closed), "{closed:?}");
         let protocol = evaluate_protocol_slot(
             &package,
             expression.term().body(),
-            arguments.into_iter().map(Some).collect(),
+            arguments().into_iter().map(Some).collect(),
             &ObjectEnvironment::default(),
-            &mut protocol_meter,
+            &mut route::root(&bounds),
         )
         .expect("the checked protocol body runs");
-        assert_eq!(Record::new(&completed(protocol), &protocol_meter), expected);
-        let mut public_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let protocol = completed(protocol);
+        assert!(is_expected(&protocol), "{protocol:?}");
         let public = package
             .evaluate(
                 &expression,
-                vec![Value::Integer(a), Value::Integer(b)],
+                arguments(),
                 &ObjectEnvironment::default(),
-                &mut public_meter,
+                &mut route::root(&bounds),
             )
             .expect("the checked expression admits its arguments");
-        assert_eq!(Record::new(&completed(public), &public_meter), expected);
-        // Negative controls change actual captured data, rather than
-        // manufacturing another evaluator or a second claimed implementation.
-        let mut changed_result = Record {
-            outcome: expected.outcome.clone(),
-            charges: expected.charges.clone(),
-        };
-        changed_result.outcome = "wrong result".to_owned();
-        assert_ne!(changed_result, expected);
-        let mut changed_charge = Record {
-            outcome: expected.outcome.clone(),
-            charges: expected.charges.clone(),
-        };
-        changed_charge.charges.remove(0);
-        assert_ne!(changed_charge, expected);
+        let public = completed(public);
+        assert!(is_expected(&public), "{public:?}");
+        // Negative control: a changed argument changes the observed result.
+        let changed = package
+            .evaluate(
+                &expression,
+                vec![integer(&a), Value::Integer(Integer::from(100_i64))],
+                &ObjectEnvironment::default(),
+                &mut route::root(&bounds),
+            )
+            .expect("the checked expression admits its arguments");
+        let changed = completed(changed);
+        assert!(!is_expected(&changed), "{changed:?}");
     }
 }
 
 #[trace("FR-049-AC-2")]
 #[test]
-fn checked_expression_argument_refusals_leave_the_evaluation_meter_unchanged() {
+fn checked_expression_argument_refusals_take_no_evaluation_dispatch() {
     use filament_eval::CallFailure;
     use filament_semantic_value::call::InputRefusal;
 
@@ -184,20 +159,21 @@ fn checked_expression_argument_refusals_leave_the_evaluation_meter_unchanged() {
             InputRefusal::WrongValueKind { parameter: 0 },
         ),
     ] {
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let before = meter.clone();
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let actual = package
             .evaluate(
                 &expression,
                 arguments,
                 &ObjectEnvironment::default(),
-                &mut meter,
+                &mut ctx,
             )
             .expect_err("invalid arguments must be refused before the addition");
         assert_eq!(actual, CallFailure::Input(expected));
         assert_eq!(
-            meter, before,
-            "admission must leave every evaluation counter and charge unchanged"
+            ctx.stop_record(None).steps,
+            0,
+            "admission refuses before any evaluation dispatch"
         );
     }
 }

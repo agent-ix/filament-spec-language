@@ -20,9 +20,6 @@ pub enum ClauseRefusal {
     NativeConstruction(NativeConstructionFailure),
     /// The caller cancelled the call.
     Cancelled(CancelCause),
-    /// A bound, deadline or storage stop met outside an evaluation; the state
-    /// is unchanged and the stop establishes nothing.
-    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// The progress the call asserts contradicts the retained progress
     /// (FR-502).
     Contradiction(Box<ProgressRefusal>),

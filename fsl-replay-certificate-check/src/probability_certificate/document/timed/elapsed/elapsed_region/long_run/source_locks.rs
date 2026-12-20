@@ -13,12 +13,12 @@ pub(super) fn derive(
     original: &CheckedProbabilisticClaim,
     scale: u64,
     caps: &[u64],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     let continuation = continuation::classify(graph, budget)?;
     let mut selected = Vec::new();
     for (key, node) in &graph.nodes {
-        budget.work()?;
+        budget.work(1)?;
         if !matches!(node.control, GeneralLongRunControl::Ready { .. })
             || node.tail != DigitalTail::Running
             || node.pending.is_some()
@@ -45,7 +45,7 @@ pub(super) fn derive(
     let mut queried = Vec::new();
     if model_source {
         for (key, node) in &selected {
-            budget.work()?;
+            budget.work(node.frame.live_slots.len().saturating_add(1))?;
             if node.frame.live_slots.len() != caps.len()
                 || node.frame.live_slots.iter().copied().ne(0..caps.len())
             {
@@ -76,7 +76,8 @@ pub(super) fn derive(
             caps,
             &queries,
             budget.limits,
-            budget.exec,
+            budget.cancel,
+            budget.meter,
             budget.storage,
         )?
     };
@@ -86,7 +87,7 @@ pub(super) fn derive(
             return Err(unavailable());
         }
         for (key, locked) in queried.into_iter().zip(facts) {
-            budget.work()?;
+            budget.work(1)?;
             if locked {
                 budget.retain(key.as_bytes().len().saturating_add(128))?;
                 locks.insert(key.clone());
@@ -112,10 +113,11 @@ mod tests {
             super::super::super::source_lock::tests::original_source(
                 bounded,
                 false,
-                |timed, original, limits, exec, storage| {
+                |timed, original, limits, cancel, meter, storage| {
                     let mut budget = Budget {
                         limits,
-                        exec,
+                        cancel,
+                        meter,
                         storage,
                     };
                     let grid = grid::reconstruct(timed, original, &mut budget).unwrap();

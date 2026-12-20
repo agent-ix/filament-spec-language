@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authored temporal members captured before normalization under their caller.
 
-use filament_contract_model::NativeJoinChargeKind;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 use super::{
@@ -44,7 +42,7 @@ pub struct SourcePreparation<'a> {
     mode: CheckMode,
     limits: CheckingLimits,
     evaluator: &'a dyn RewardEvaluator,
-    exec: &'a Exec<'a>,
+    cancel: &'a filament_exact::Cancel,
     continue_protocols: bool,
     output: &'a mut Option<SourceCheckedGraph>,
 }
@@ -56,7 +54,7 @@ impl<'a> SourcePreparation<'a> {
         mode: CheckMode,
         limits: CheckingLimits,
         evaluator: &'a dyn RewardEvaluator,
-        exec: &'a Exec<'a>,
+        cancel: &'a filament_exact::Cancel,
         continue_protocols: bool,
         output: &'a mut Option<SourceCheckedGraph>,
     ) -> Self {
@@ -66,15 +64,15 @@ impl<'a> SourcePreparation<'a> {
             mode,
             limits,
             evaluator,
-            exec,
+            cancel,
             continue_protocols,
             output,
         }
     }
 
-    /// The route's cancellation handle, which the original charging owner must share.
+    /// The cancellation identity the original charging owner must share.
     pub fn cancel(&self) -> &filament_exact::Cancel {
-        self.exec.bounds().cancel()
+        self.cancel
     }
 
     /// Charge and check the original input once. Only successful checking can
@@ -91,7 +89,7 @@ impl<'a> SourcePreparation<'a> {
             self.mode,
             self.limits,
             self.evaluator,
-            self.exec,
+            self.cancel,
             budget,
             self.continue_protocols,
         )?;
@@ -114,7 +112,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         evaluator: &dyn RewardEvaluator,
-        exec: &Exec<'_>,
+        cancel: &filament_exact::Cancel,
         budget: &mut B,
         continue_protocols: bool,
     ) -> Result<SourceCheckedGraph, SourcePreparedCheckRefusal<B::Error>>
@@ -122,12 +120,12 @@ impl PackageDeclarations {
         B::Error: std::fmt::Debug,
     {
         budget
-            .charge(NativeJoinChargeKind::Work, 0, SourceUseLocus::Root(0))
+            .visit(0, SourceUseLocus::Root(0))
             .map_err(|error| SourcePreparedCheckRefusal::Source(SourceUseRefusal::Budget(error)))?;
         if continue_protocols {
-            self.check_with_protocol_continuation(mode, limits, evaluator, exec)
+            self.check_with_protocol_continuation_and_cancel(mode, limits, evaluator, cancel)
         } else {
-            self.check(mode, limits, evaluator, exec)
+            self.check_with_cancel(mode, limits, evaluator, cancel)
         }
         .map_err(SourcePreparedCheckRefusal::Check)
     }

@@ -38,10 +38,64 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
-use std::str::FromStr;
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, IntegerArithmetic, Rational, RationalArithmetic, Stop};
 use ix_trace_rs::implements;
+
+use super::exact_ops::{self, Route};
+
+/// Why a proof read or check ended before its answer.
+#[derive(Debug)]
+pub(crate) enum Interrupt {
+    /// The caller's count refused a charge.
+    Refused,
+    /// The route stopped an exact operation.
+    Stopped(Stop),
+}
+
+impl From<Stop> for Interrupt {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// The route a proof's exact arithmetic is admitted against, and the
+/// caller's count of the checker's edges.
+pub(crate) struct Meter<'m> {
+    route: &'m dyn Route,
+    count: &'m mut dyn FnMut(u64) -> bool,
+}
+
+impl<'m> Meter<'m> {
+    /// Meter a read or check over `route`, `count` charging each edge count.
+    pub(crate) fn new(route: &'m dyn Route, count: &'m mut dyn FnMut(u64) -> bool) -> Self {
+        Self { route, count }
+    }
+
+    /// Charge `edges`, or the caller's refusal.
+    fn admit(&mut self, edges: u64) -> Result<(), Interrupt> {
+        if (self.count)(edges) {
+            Ok(())
+        } else {
+            Err(Interrupt::Refused)
+        }
+    }
+
+    /// The route exact operations are admitted against.
+    fn route(&self) -> &'m dyn Route {
+        self.route
+    }
+}
+
+/// `-value` under `route`.
+fn negated(value: &Rational, route: &dyn Route) -> Result<Rational, Stop> {
+    exact_ops::rational(RationalArithmetic::Negate(value), route)
+}
+
+/// `-value` under `route`.
+fn negated_integer(value: &Integer, route: &dyn Route) -> Result<Integer, Stop> {
+    exact_ops::integer(IntegerArithmetic::Negate(value), route)
+}
 
 mod fold;
 mod term;
@@ -125,8 +179,7 @@ fn read_sexprs(text: &str) -> Option<Vec<Sexpr>> {
 }
 
 /// A term of a query or proof, after its `:named` and `define-fun` proxies
-/// are expanded.
-#[derive(Clone)]
+/// are expanded. Shared through `Rc`, never copied.
 pub(crate) enum Term {
     /// A symbol: a constant, `true`, `false`, or a bound variable.
     Symbol(Rc<str>),
@@ -296,16 +349,42 @@ type Clause = Rc<[Rc<Term>]>;
 /// The proxies a query or proof defines: `:named` annotations and
 /// `define-fun` commands without parameters, and the `define-fun` commands
 /// with parameters, which an application expands.
-#[derive(Default)]
-struct Names {
+struct Names<'r> {
     terms: HashMap<Rc<str>, Rc<Term>>,
     functions: HashMap<Rc<str>, Function>,
     /// The variables of the binders being read, innermost last: a bound
     /// variable shadows a proxy of its name.
     bound: Vec<Rc<str>>,
+    /// The route numeric literals are admitted against.
+    route: &'r dyn Route,
+    /// The first stop of the route while a literal was read; the read
+    /// returns it, whatever it would otherwise give.
+    stop: Option<Stop>,
 }
 
-impl Names {
+impl<'r> Names<'r> {
+    /// No proxies yet, literals admitted against `route`.
+    fn new(route: &'r dyn Route) -> Self {
+        Self {
+            terms: HashMap::new(),
+            functions: HashMap::new(),
+            bound: Vec::new(),
+            route,
+            stop: None,
+        }
+    }
+
+    /// The value of `result`, or `None` with its stop held for the read.
+    fn held<T>(&mut self, result: Result<T, Stop>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(stop) => {
+                self.stop.get_or_insert(stop);
+                None
+            }
+        }
+    }
+
     /// Read `sexpr` as a term, recording each `:named` proxy it introduces.
     /// `#[string_edge]`: reads an S-expression of the query or proof text into a term.
     #[ix_trace_rs::string_edge]
@@ -313,14 +392,17 @@ impl Names {
         walks::read_term(self, sexpr)
     }
 
-    fn atom(&self, atom: &Rc<str>) -> Rc<Term> {
+    /// The term an atom names. A literal the route stops holds the stop and
+    /// reads as its symbol; the read returns the stop.
+    fn atom(&mut self, atom: &Rc<str>) -> Rc<Term> {
         if self.bound.contains(atom) {
             return Rc::new(Term::Symbol(atom.clone()));
         }
         if let Some(term) = self.terms.get(atom) {
             return term.clone();
         }
-        if let Some(value) = number(atom) {
+        let read = number(atom, self.route);
+        if let Some(Some(value)) = self.held(read) {
             return Rc::new(value);
         }
         Rc::new(Term::Symbol(atom.clone()))
@@ -348,45 +430,85 @@ fn is_free_in(name: &str, term: &Term) -> bool {
 }
 
 /// A numeric literal: an integer numeral (optionally negative), a decimal,
-/// or a rational `p/q`.
-fn number(atom: &str) -> Option<Term> {
+/// or a rational `p/q`, admitted against `route`. `None` for any other atom.
+fn number(atom: &str, route: &dyn Route) -> Result<Option<Term>, Stop> {
     let (negative, digits) = match atom.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, atom),
     };
     if digits.is_empty() || !digits.starts_with(|c: char| c.is_ascii_digit()) {
-        return None;
+        return Ok(None);
     }
-    let sign = |value: Rational| if negative { value.neg() } else { value };
+    let sign = |value: Rational| {
+        if negative {
+            negated(&value, route)
+        } else {
+            Ok(value)
+        }
+    };
     if let Some((numerator, denominator)) = digits.split_once('/') {
-        let n = integer(numerator)?;
-        let d = integer(denominator)?;
-        let value = Rational::new(n, d).ok()?;
-        return Some(Term::Number {
-            value: sign(value),
+        let (Some(n), Some(d)) = (integer(numerator, route)?, integer(denominator, route)?) else {
+            return Ok(None);
+        };
+        if d.is_zero() {
+            return Ok(None);
+        }
+        return Ok(Some(Term::Number {
+            value: sign(exact_ops::ratio(&n, &d, route)?)?,
             real: true,
-        });
+        }));
     }
     if let Some((whole, fraction)) = digits.split_once('.') {
-        let scale = u64::try_from(fraction.len()).ok()?;
-        let joined = format!("{whole}{fraction}");
-        let value = Rational::from_integer(integer(&joined)?).divided_by_power_of_ten(scale);
-        return Some(Term::Number {
-            value: sign(value),
+        let Ok(scale) = u64::try_from(fraction.len()) else {
+            return Ok(None);
+        };
+        if fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(None);
+        }
+        let Some(whole) = integer(whole, route)? else {
+            return Ok(None);
+        };
+        // `w.f` is `w + f / 10^|f|`, `f` read without its leading zeros.
+        let fraction = fraction.trim_start_matches('0');
+        let fraction = if fraction.is_empty() { "0" } else { fraction };
+        let Some(fraction) = integer(fraction, route)? else {
+            return Ok(None);
+        };
+        let fraction = exact_ops::whole(&fraction, route)?.divided_by_power_of_ten(
+            scale,
+            route.bounds(),
+            route.storage(),
+        )?;
+        let value = exact_ops::rational(
+            RationalArithmetic::Add(&exact_ops::whole(&whole, route)?, &fraction),
+            route,
+        )?;
+        return Ok(Some(Term::Number {
+            value: sign(value)?,
             real: true,
-        });
+        }));
     }
-    Some(Term::Number {
-        value: sign(Rational::from_integer(integer(digits)?)),
+    let Some(value) = integer(digits, route)? else {
+        return Ok(None);
+    };
+    Ok(Some(Term::Number {
+        value: sign(exact_ops::whole(&value, route)?)?,
         real: false,
-    })
+    }))
 }
 
-fn integer(digits: &str) -> Option<Integer> {
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+/// The canonical numeral `digits` (`0` or no leading zero), admitted
+/// against `route`. `None` for any other text.
+fn integer(digits: &str, route: &dyn Route) -> Result<Option<Integer>, Stop> {
+    let canonical = match digits.as_bytes() {
+        [] => false,
+        [b'0'] => true,
+        [first, rest @ ..] => (b'1'..=b'9').contains(first) && rest.iter().all(u8::is_ascii_digit),
+    };
+    if !canonical {
+        return Ok(None);
     }
-    Integer::from_str(digits).ok()
+    Integer::parse_canonical(digits, route.bounds(), route.storage()).map(Some)
 }
 
 /// The query a part's proof refutes, as the checker reads it.
@@ -403,12 +525,21 @@ pub(crate) struct Query {
 }
 
 /// Read `bytes` as an SMT-LIB script: its `declare-const` commands and its
-/// assertions. `None` when it does not parse.
+/// assertions, each literal admitted against `route`. `None` when it does
+/// not parse; the route's stop when it stops a literal.
 /// `#[string_edge]`: reads the SMT-LIB script's command keywords and sorts.
 #[ix_trace_rs::string_edge]
-pub(crate) fn read_query(bytes: &[u8]) -> Option<Query> {
+pub(crate) fn read_query(bytes: &[u8], route: &dyn Route) -> Result<Option<Query>, Stop> {
+    let mut names = Names::new(route);
+    let query = read_commands(bytes, &mut names);
+    match names.stop.take() {
+        Some(stop) => Err(stop),
+        None => Ok(query),
+    }
+}
+
+fn read_commands(bytes: &[u8], names: &mut Names<'_>) -> Option<Query> {
     let text = std::str::from_utf8(bytes).ok()?;
-    let mut names = Names::default();
     let mut assertions = HashSet::new();
     let mut integers = HashSet::new();
     let mut sorts = HashMap::new();
@@ -436,7 +567,7 @@ pub(crate) fn read_query(bytes: &[u8]) -> Option<Query> {
         assertions,
         integers,
         sorts,
-        names: names.terms,
+        names: std::mem::take(&mut names.terms),
     })
 }
 
@@ -854,8 +985,8 @@ pub(crate) enum Reading {
     Read(Proof),
     /// The proof is not a sequence of well-formed Alethe commands.
     Malformed,
-    /// A count was refused, and the read stopped.
-    Stopped,
+    /// The read ended before its answer: a refused count, or a stop.
+    Interrupted(Interrupt),
 }
 
 /// An open subproof while the proof is read.
@@ -880,7 +1011,7 @@ fn context_of(frames: &[Frame]) -> Rc<[Entry]> {
 /// An anchor's `:args`: each `(x S)` fixes `x`, each `(:= (x S) t)` maps it.
 /// `#[string_edge]`: reads an anchor's `:args` text.
 #[ix_trace_rs::string_edge]
-fn anchor_arguments(value: Option<&Sexpr>, names: &mut Names) -> Option<Vec<Entry>> {
+fn anchor_arguments(value: Option<&Sexpr>, names: &mut Names<'_>) -> Option<Vec<Entry>> {
     let Some(value) = value else {
         return Some(Vec::new());
     };
@@ -916,31 +1047,37 @@ fn anchor_arguments(value: Option<&Sexpr>, names: &mut Names) -> Option<Vec<Entr
 }
 
 /// Read `bytes` as an Alethe proof of `query`, numbering its commands.
-/// `admit` is called with the edge count of each command (one, plus one per
-/// `:premises` and `:discharge` entry) before the command is read, and stops
-/// the read when it returns `false`.
+/// `meter` is charged the edge count of each command (one, plus one per
+/// `:premises` and `:discharge` entry) before the command is read, and the
+/// read ends when it refuses; each literal is admitted against its route,
+/// whose stop ends the read.
 /// `#[string_edge]`: reads the Alethe proof's command keywords and attributes.
 #[ix_trace_rs::string_edge]
-pub(crate) fn read_proof(
-    bytes: &[u8],
-    query: &Query,
-    admit: &mut dyn FnMut(u64) -> bool,
-) -> Reading {
+pub(crate) fn read_proof(bytes: &[u8], query: &Query, meter: &mut Meter<'_>) -> Reading {
+    let mut names = Names::new(meter.route());
+    names.terms = query.names.clone();
+    let reading = read_commands_of(bytes, &mut names, meter);
+    match names.stop.take() {
+        Some(stop) => Reading::Interrupted(Interrupt::Stopped(stop)),
+        None => reading,
+    }
+}
+
+fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, meter: &mut Meter<'_>) -> Reading {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Reading::Malformed;
     };
     let Some(sexprs) = read_sexprs(text) else {
         return Reading::Malformed;
     };
-    let mut names = Names {
-        terms: query.names.clone(),
-        ..Names::default()
-    };
     let mut defined: HashSet<Rc<str>> = HashSet::new();
     // Each visible id's conclusion clause, and its equality as written.
     let mut visible: HashMap<Rc<str>, (Clause, Oriented)> = HashMap::new();
     let mut frames: Vec<Frame> = Vec::new();
-    let mut commands = Vec::with_capacity(sexprs.len());
+    let mut commands = Vec::new();
+    if let Err(stop) = exact_ops::growth(&mut commands, sexprs.len(), meter.route()) {
+        return Reading::Interrupted(Interrupt::Stopped(stop));
+    }
     for sexpr in &sexprs {
         let Sexpr::List(items) = sexpr else {
             return Reading::Malformed;
@@ -959,8 +1096,8 @@ pub(crate) fn read_proof(
             },
             _ => 1,
         };
-        if !admit(cost) {
-            return Reading::Stopped;
+        if let Err(interrupt) = meter.admit(cost) {
+            return Reading::Interrupted(interrupt);
         }
         match (&**head, &items[1..]) {
             ("assume", [Sexpr::Atom(id), term]) => {
@@ -991,7 +1128,7 @@ pub(crate) fn read_proof(
                 let Some(Sexpr::Atom(closing)) = attrs.get(":step") else {
                     return Reading::Malformed;
                 };
-                let Some(arguments) = anchor_arguments(attrs.get(":args"), &mut names) else {
+                let Some(arguments) = anchor_arguments(attrs.get(":args"), names) else {
                     return Reading::Malformed;
                 };
                 frames.push(Frame {
@@ -1040,7 +1177,7 @@ pub(crate) fn read_proof(
                     literals,
                     oriented,
                     poly_relations,
-                }) = read_clause(clause, &mut names)
+                }) = read_clause(clause, names)
                 else {
                     return Reading::Malformed;
                 };
@@ -1226,7 +1363,7 @@ fn id_list(value: Option<&Sexpr>) -> Option<Vec<Rc<str>>> {
 /// Read a step's clause and its equality metadata in one alias-expansion pass.
 /// `#[string_edge]`: reads a `(cl ...)` clause from the proof text.
 #[ix_trace_rs::string_edge]
-fn read_clause(sexpr: &Sexpr, names: &mut Names) -> Option<ReadClause> {
+fn read_clause(sexpr: &Sexpr, names: &mut Names<'_>) -> Option<ReadClause> {
     let Sexpr::List(items) = sexpr else {
         return None;
     };
@@ -1306,8 +1443,8 @@ impl Proof {
     pub(crate) fn invalid_step(
         &self,
         query: &Query,
-        admit: &mut impl FnMut(u64) -> bool,
-    ) -> Result<Option<u64>, ()> {
+        admit: &mut Meter<'_>,
+    ) -> Result<Option<u64>, Interrupt> {
         self.first(query, Check::Fails, admit)
     }
 
@@ -1324,8 +1461,8 @@ impl Proof {
     pub(crate) fn outcome(
         &self,
         query: &Query,
-        admit: &mut impl FnMut(u64) -> bool,
-    ) -> Result<ProofOutcome, ()> {
+        admit: &mut Meter<'_>,
+    ) -> Result<ProofOutcome, Interrupt> {
         match self.first(query, Check::Undecided, admit)? {
             Some(step) => Ok(ProofOutcome::Unverifiable { step }),
             None => Ok(ProofOutcome::Refutes),
@@ -1336,8 +1473,8 @@ impl Proof {
         &self,
         query: &Query,
         wanted: Check,
-        admit: &mut impl FnMut(u64) -> bool,
-    ) -> Result<Option<u64>, ()> {
+        admit: &mut Meter<'_>,
+    ) -> Result<Option<u64>, Interrupt> {
         for (command, index) in self.commands.iter().zip(0_u64..) {
             if command.judge(query, admit)? == wanted {
                 return Ok(Some(index));
@@ -1365,8 +1502,8 @@ type Polynomial = std::collections::BTreeMap<Vec<Rc<Term>>, Integer>;
 fn polynomial_equality(
     term: &Term,
     query: &Query,
-    admit: &mut impl FnMut(u64) -> bool,
-) -> Result<Option<(Polynomial, Polynomial)>, ()> {
+    admit: &mut Meter<'_>,
+) -> Result<Option<(Polynomial, Polynomial)>, Interrupt> {
     let Some([left, right]) = term.args_of("=").and_then(two) else {
         return Ok(None);
     };
@@ -1383,8 +1520,8 @@ fn polynomial_rule(
     step: &Step,
     rule: Rule,
     query: &Query,
-    admit: &mut impl FnMut(u64) -> bool,
-) -> Result<Check, ()> {
+    admit: &mut Meter<'_>,
+) -> Result<Check, Interrupt> {
     let clause = match step.clause.as_slice() {
         [literal] => literal,
         _ => return Ok(Check::Fails),
@@ -1534,8 +1671,8 @@ impl RareRewrite {
 fn relation_polynomial(
     relations: Option<&PolyRelations>,
     query: &Query,
-    admit: &mut impl FnMut(u64) -> bool,
-) -> Result<Option<(AtomRelation, Polynomial, AtomRelation, Polynomial)>, ()> {
+    admit: &mut Meter<'_>,
+) -> Result<Option<(AtomRelation, Polynomial, AtomRelation, Polynomial)>, Interrupt> {
     let Some(relations) = relations else {
         return Ok(None);
     };
@@ -1572,25 +1709,36 @@ fn relation_polynomial(
 /// orientation. Choose one exact representative before comparing scales.
 fn canonical_equality_difference(
     polynomial: Polynomial,
-    admit: &mut impl FnMut(u64) -> bool,
-) -> Result<Polynomial, ()> {
+    admit: &mut Meter<'_>,
+) -> Result<Polynomial, Interrupt> {
     // Choose the representative whose first coefficient is positive. Both
     // maps have the same keys, so inspect the first coefficient and avoid
     // constructing a second map unless its sign requires reversal.
     let reverse = polynomial
         .first_key_value()
-        .is_some_and(|(_, coefficient)| coefficient < &Integer::zero());
+        .is_some_and(|(_, coefficient)| coefficient.is_negative());
     if !reverse {
         return Ok(polynomial);
     }
     let mut negative = Polynomial::new();
     for (monomial, coefficient) in polynomial {
-        if !admit(1) {
-            return Err(());
-        }
-        negative.insert(monomial, coefficient.neg());
+        admit.admit(1)?;
+        negative.insert(monomial, negated_integer(&coefficient, admit.route())?);
     }
     Ok(negative)
+}
+
+/// Charge the comparison of `left` and `right`: one edge per entry.
+fn admit_pair(
+    left: &Polynomial,
+    right: &Polynomial,
+    admit: &mut Meter<'_>,
+) -> Result<(), Interrupt> {
+    admit.admit(
+        u64::try_from(left.len().saturating_add(right.len()))
+            .unwrap_or(u64::MAX)
+            .max(1),
+    )
 }
 
 /// Whether `right` is a positive exact-rational multiple of `left`. A
@@ -1599,15 +1747,9 @@ fn canonical_equality_difference(
 fn relation_scale(
     left: &Polynomial,
     right: &Polynomial,
-    admit: &mut impl FnMut(u64) -> bool,
-) -> Result<Option<bool>, ()> {
-    if !admit(
-        u64::try_from(left.len().saturating_add(right.len()))
-            .unwrap_or(u64::MAX)
-            .max(1),
-    ) {
-        return Err(());
-    }
+    admit: &mut Meter<'_>,
+) -> Result<Option<bool>, Interrupt> {
+    admit_pair(left, right, admit)?;
     if left.is_empty() || right.is_empty() {
         return Ok((left.is_empty() && right.is_empty()).then_some(true));
     }
@@ -1618,32 +1760,32 @@ fn relation_scale(
     let Some(target) = right.get(basis) else {
         return Ok(None);
     };
-    let Some(scale) =
-        Rational::from_integer(target.clone()).div(&Rational::from_integer(coefficient.clone()))
-    else {
+    let route = admit.route();
+    let scale = exact_ops::ratio(target, coefficient, route)?;
+    for (monomial, value) in left {
+        let Some(target) = right.get(monomial) else {
+            return Ok(None);
+        };
+        let scaled = exact_ops::rational(
+            RationalArithmetic::Multiply(&scale, &exact_ops::whole(value, route)?),
+            route,
+        )?;
+        if scaled != exact_ops::whole(target, route)? {
+            return Ok(None);
+        }
+    }
+    if !right.keys().all(|monomial| left.contains_key(monomial)) {
         return Ok(None);
-    };
-    let exact = left.iter().all(|(monomial, value)| {
-        right.get(monomial).is_some_and(|target| {
-            scale.mul(&Rational::from_integer(value.clone()))
-                == Rational::from_integer(target.clone())
-        })
-    }) && right.keys().all(|monomial| left.contains_key(monomial));
-    Ok(exact.then_some(!scale.numerator().is_negative()))
+    }
+    Ok(Some(!scale.numerator().is_negative()))
 }
 
 fn polynomial_equal(
     left: &Polynomial,
     right: &Polynomial,
-    admit: &mut impl FnMut(u64) -> bool,
-) -> Result<bool, ()> {
-    if !admit(
-        u64::try_from(left.len().saturating_add(right.len()))
-            .unwrap_or(u64::MAX)
-            .max(1),
-    ) {
-        return Err(());
-    }
+    admit: &mut Meter<'_>,
+) -> Result<bool, Interrupt> {
+    admit_pair(left, right, admit)?;
     Ok(left == right)
 }
 
@@ -1651,22 +1793,33 @@ fn add_polynomial(
     into: &mut Polynomial,
     from: Polynomial,
     factor: &Integer,
-    admit: &mut impl FnMut(u64) -> bool,
-) -> Result<(), ()> {
+    admit: &mut Meter<'_>,
+) -> Result<(), Interrupt> {
     for (monomial, coefficient) in from {
-        if !admit(1) {
-            return Err(());
-        }
-        let total = into
-            .get(&monomial)
-            .cloned()
-            .unwrap_or_else(Integer::zero)
-            .add(&coefficient.mul(factor));
-        if total.is_zero() {
-            into.remove(&monomial);
-        } else {
-            into.insert(monomial, total);
-        }
+        admit.admit(1)?;
+        let route = admit.route();
+        let coefficient =
+            exact_ops::integer(IntegerArithmetic::Multiply(&coefficient, factor), route)?;
+        add_term(into, monomial, coefficient, route)?;
+    }
+    Ok(())
+}
+
+/// Add `coefficient · monomial` into `into`, dropping a zero sum.
+fn add_term(
+    into: &mut Polynomial,
+    monomial: Vec<Rc<Term>>,
+    coefficient: Integer,
+    route: &dyn Route,
+) -> Result<(), Stop> {
+    let total = match into.get(&monomial) {
+        Some(held) => exact_ops::integer(IntegerArithmetic::Add(held, &coefficient), route)?,
+        None => coefficient,
+    };
+    if total.is_zero() {
+        into.remove(&monomial);
+    } else {
+        into.insert(monomial, total);
     }
     Ok(())
 }
@@ -1683,7 +1836,7 @@ impl From<bool> for Check {
 
 impl Command {
     /// FR-314's test of one command.
-    fn judge(&self, query: &Query, admit: &mut impl FnMut(u64) -> bool) -> Result<Check, ()> {
+    fn judge(&self, query: &Query, admit: &mut Meter<'_>) -> Result<Check, Interrupt> {
         if !self.premises_visible {
             return Ok(Check::Fails);
         }
@@ -1725,8 +1878,8 @@ impl Step {
         &self,
         context: &[Entry],
         query: &Query,
-        admit: &mut impl FnMut(u64) -> bool,
-    ) -> Result<Check, ()> {
+        admit: &mut Meter<'_>,
+    ) -> Result<Check, Interrupt> {
         let Some(rule) = checked_rule(&self.rule) else {
             return Ok(Check::Undecided);
         };
@@ -1752,7 +1905,7 @@ impl Step {
         }
         Ok(match (&self.closes, rule) {
             (Some(subproof), Rule::Subproof) if subproof.arguments.is_empty() => {
-                self.follows(Rule::Subproof, query).into()
+                self.follows(Rule::Subproof).into()
             }
             (Some(subproof), Rule::Bind) => self.binds(subproof, context).into(),
             // A subproof closed by another rule, or `subproof` over a
@@ -1767,11 +1920,40 @@ impl Step {
                 _ => Check::Undecided,
             },
             (None, Rule::Resolution) => resolution(&self.premises, &self.clause, &self.args),
-            (None, rule) => self.follows(rule, query).into(),
+            (None, Rule::LaGeneric | Rule::LaTautology) => {
+                self.linear_arithmetic(rule, query, admit.route())?.into()
+            }
+            (None, rule) => self.follows(rule).into(),
         })
     }
 
-    fn admit_work(&self, admit: &mut impl FnMut(u64) -> bool) -> Result<(), ()> {
+    /// `la_generic` and `la_tautology`, their exact arithmetic admitted
+    /// against `route`.
+    fn linear_arithmetic(
+        &self,
+        rule: Rule,
+        query: &Query,
+        route: &dyn Route,
+    ) -> Result<bool, Stop> {
+        let clause = self.clause.as_slice();
+        if !self.premises.is_empty() {
+            return Ok(false);
+        }
+        Ok(match (rule, clause) {
+            (Rule::LaGeneric, _) => la_generic(clause, &self.args, query, route)?.unwrap_or(false),
+            (Rule::LaTautology, [literal]) => la_trivial(literal, route)?.unwrap_or(false),
+            (Rule::LaTautology, [_, _]) => {
+                let one = Rc::new(Term::Number {
+                    value: exact_ops::whole(&Integer::one(), route)?,
+                    real: true,
+                });
+                la_generic(clause, &[one.clone(), one], query, route)?.unwrap_or(false)
+            }
+            _ => false,
+        })
+    }
+
+    fn admit_work(&self, admit: &mut Meter<'_>) -> Result<(), Interrupt> {
         let work = self
             .clause
             .iter()
@@ -1779,14 +1961,10 @@ impl Step {
             .map(|term| term_nodes(term))
             .fold(0_u64, u64::saturating_add)
             .max(1);
-        if admit(work) {
-            Ok(())
-        } else {
-            Err(())
-        }
+        admit.admit(work)
     }
 
-    fn equality(&self) -> Option<(&Term, &Term)> {
+    fn equality(&self) -> Option<(&Rc<Term>, &Rc<Term>)> {
         let [literal] = self.clause.as_slice() else {
             return None;
         };
@@ -1798,16 +1976,12 @@ impl Step {
 
     fn equality_is(&self, expected_left: &Term, expected_right: &Term) -> bool {
         self.equality().is_some_and(|(left, right)| {
-            (left == expected_left && right == expected_right)
-                || (left == expected_right && right == expected_left)
+            (**left == *expected_left && **right == *expected_right)
+                || (**left == *expected_right && **right == *expected_left)
         })
     }
 
-    fn rare_rewrite(
-        &self,
-        query: &Query,
-        admit: &mut impl FnMut(u64) -> bool,
-    ) -> Result<Check, ()> {
+    fn rare_rewrite(&self, query: &Query, admit: &mut Meter<'_>) -> Result<Check, Interrupt> {
         if !self.premises.is_empty() {
             return Ok(Check::Fails);
         }
@@ -1866,7 +2040,7 @@ impl Step {
                     vec![
                         bound.clone(),
                         Rc::new(Term::Number {
-                            value: Rational::from_integer(Integer::one()),
+                            value: exact_ops::whole(&Integer::one(), admit.route())?,
                             real: false,
                         }),
                     ],
@@ -1886,7 +2060,7 @@ impl Step {
         Ok(holds.into())
     }
 
-    fn evaluate(&self, admit: &mut impl FnMut(u64) -> bool) -> Result<Check, ()> {
+    fn evaluate(&self, admit: &mut Meter<'_>) -> Result<Check, Interrupt> {
         if !self.premises.is_empty() || !self.args.is_empty() {
             return Ok(Check::Fails);
         }
@@ -1894,16 +2068,16 @@ impl Step {
         let Some((left, right)) = self.equality() else {
             return Ok(Check::Fails);
         };
-        let Some(left) = evaluate_integer(left) else {
+        let Some(left) = evaluate_integer(left, admit.route())? else {
             return Ok(Check::Undecided);
         };
-        let Some(right) = evaluate_integer(right) else {
+        let Some(right) = evaluate_integer(right, admit.route())? else {
             return Ok(Check::Undecided);
         };
         Ok((left == right).into())
     }
 
-    fn aci_simp(&self, query: &Query, admit: &mut impl FnMut(u64) -> bool) -> Result<Check, ()> {
+    fn aci_simp(&self, query: &Query, admit: &mut Meter<'_>) -> Result<Check, Interrupt> {
         if !self.premises.is_empty() || !self.args.is_empty() {
             return Ok(Check::Fails);
         }
@@ -2071,7 +2245,7 @@ impl Step {
     }
 
     #[allow(clippy::too_many_lines)] // one arm per checked rule, as the rule table lists them
-    fn follows(&self, rule: Rule, query: &Query) -> bool {
+    fn follows(&self, rule: Rule) -> bool {
         let clause = self.clause.as_slice();
         let no_premises = self.premises.is_empty();
         let not = Term::not;
@@ -2092,7 +2266,7 @@ impl Step {
                     .is_some_and(|args| matches!(args, [left, right] if alpha_equal(left, right))),
                 _ => false,
             },
-            Rule::EqReflexive => no_premises && self.follows(Rule::Refl, query),
+            Rule::EqReflexive => no_premises && self.follows(Rule::Refl),
             Rule::Trans => match clause {
                 [literal] => {
                     let Some([first, last]) = literal.args_of("=").and_then(two) else {
@@ -2287,23 +2461,9 @@ impl Step {
                 matches!(clause, [literal] if literal == unit
                     && unit.negated().is_some_and(|eq| eq.args_of("=").is_some()))
             }),
-            Rule::LaGeneric => {
-                no_premises && la_generic(clause, &self.args, query).unwrap_or(false)
-            }
-            Rule::LaTautology => {
-                no_premises
-                    && match clause {
-                        [literal] => la_trivial(literal, query).unwrap_or(false),
-                        [_, _] => {
-                            let one = Rc::new(Term::Number {
-                                value: Rational::from_integer(Integer::one()),
-                                real: true,
-                            });
-                            la_generic(clause, &[one.clone(), one], query).unwrap_or(false)
-                        }
-                        _ => false,
-                    }
-            }
+            // Decided in `judge`, whose exact arithmetic is admitted against
+            // the route.
+            Rule::LaGeneric | Rule::LaTautology => false,
             Rule::LaDisequality => {
                 no_premises
                     && match clause {
@@ -2635,16 +2795,10 @@ fn resolution(premises: &[Rc<[Rc<Term>]>], conclusion: &[Rc<Term>], args: &[Rc<T
 }
 
 /// A linear combination: each atom's coefficient, and the constant.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Linear {
     terms: BTreeMap<Rc<Term>, Rational>,
     constant: Rational,
-}
-
-impl Default for Linear {
-    fn default() -> Self {
-        Self::constant(Rational::from_integer(Integer::zero()))
-    }
 }
 
 impl Linear {
@@ -2655,30 +2809,46 @@ impl Linear {
         }
     }
 
-    fn scaled(&self, factor: &Rational) -> Self {
-        Self {
-            terms: self
-                .terms
-                .iter()
-                .map(|(atom, c)| (atom.clone(), c.mul(factor)))
-                .collect(),
-            constant: self.constant.mul(factor),
-        }
+    /// The zero combination, its constant admitted against `route`.
+    fn zero(route: &dyn Route) -> Result<Self, Stop> {
+        Ok(Self::constant(exact_ops::whole(&Integer::zero(), route)?))
     }
 
-    fn plus(&mut self, other: &Self) {
+    fn scaled(&self, factor: &Rational, route: &dyn Route) -> Result<Self, Stop> {
+        let mut terms = BTreeMap::new();
+        for (atom, c) in &self.terms {
+            route.bounds().poll()?;
+            terms.insert(
+                atom.clone(),
+                exact_ops::rational(RationalArithmetic::Multiply(c, factor), route)?,
+            );
+        }
+        Ok(Self {
+            terms,
+            constant: exact_ops::rational(
+                RationalArithmetic::Multiply(&self.constant, factor),
+                route,
+            )?,
+        })
+    }
+
+    fn plus(&mut self, other: &Self, route: &dyn Route) -> Result<(), Stop> {
         for (atom, c) in &other.terms {
-            let sum = self
-                .terms
-                .get(atom)
-                .map_or_else(|| c.clone(), |existing| existing.add(c));
+            let sum = match self.terms.get(atom) {
+                Some(existing) => exact_ops::rational(RationalArithmetic::Add(existing, c), route)?,
+                None => exact_ops::copy_rational(c, route)?,
+            };
             if sum.is_zero() {
                 self.terms.remove(atom);
             } else {
                 self.terms.insert(atom.clone(), sum);
             }
         }
-        self.constant = self.constant.add(&other.constant);
+        self.constant = exact_ops::rational(
+            RationalArithmetic::Add(&self.constant, &other.constant),
+            route,
+        )?;
+        Ok(())
     }
 
     fn is_constant(&self) -> bool {
@@ -2686,13 +2856,13 @@ impl Linear {
     }
 }
 
-fn atom(term: &Rc<Term>) -> Linear {
+fn atom(term: &Rc<Term>, route: &dyn Route) -> Result<Linear, Stop> {
     let mut terms = BTreeMap::new();
-    terms.insert(term.clone(), Rational::from_integer(Integer::one()));
-    Linear {
+    terms.insert(term.clone(), exact_ops::whole(&Integer::one(), route)?);
+    Ok(Linear {
         terms,
-        constant: Rational::from_integer(Integer::zero()),
-    }
+        constant: exact_ops::whole(&Integer::zero(), route)?,
+    })
 }
 
 /// The relation of a normalized inequality `s ⋈ d`.
@@ -2706,46 +2876,54 @@ enum Relation {
 /// Steps 1 to 3 of `la_generic` over one literal: the negation of the
 /// literal as `s ⋈ d`. `None` for a literal that is not a linear
 /// (in)equality, or a positive equality, which `la_generic` never carries.
-fn normalized(literal: &Rc<Term>) -> Option<(Linear, Relation)> {
+fn normalized(literal: &Rc<Term>, route: &dyn Route) -> Result<Option<(Linear, Relation)>, Stop> {
     let (relation, left, right) = match literal.negated() {
         // Step 2: `¬(s1 ⋈ s2)` is `s1 ⋈ s2`, `<` and `<=` turned around.
         Some(atom) => {
-            let (head, [s1, s2]) = comparison(atom)?;
+            let Some((head, [s1, s2])) = comparison(atom) else {
+                return Ok(None);
+            };
             match head {
                 Op::Lt => (Relation::Greater, s2, s1),
                 Op::Le => (Relation::GreaterEqual, s2, s1),
                 Op::Gt => (Relation::Greater, s1, s2),
                 Op::Ge => (Relation::GreaterEqual, s1, s2),
                 Op::Eq => (Relation::Equal, s1, s2),
-                _ => return None,
+                _ => return Ok(None),
             }
         }
         // Step 1: a positive literal is negated.
         None => {
-            let (head, [s1, s2]) = comparison(literal)?;
+            let Some((head, [s1, s2])) = comparison(literal) else {
+                return Ok(None);
+            };
             match head {
                 Op::Gt => (Relation::GreaterEqual, s2, s1),
                 Op::Ge => (Relation::Greater, s2, s1),
                 Op::Lt => (Relation::GreaterEqual, s1, s2),
                 Op::Le => (Relation::Greater, s1, s2),
-                _ => return None,
+                _ => return Ok(None),
             }
         }
     };
     // Step 3: `s ⋈ d`, `s` the left side's atoms less the right side's and
     // `d` the right constant less the left.
-    let mut s = linear(left)?;
-    let right = linear(right)?;
-    s.plus(&right.scaled(&Rational::from_integer(Integer::one()).neg()));
-    let d = s.constant.neg();
-    s.constant = Rational::from_integer(Integer::zero());
-    Some((
+    let Some(mut s) = linear(left, route)? else {
+        return Ok(None);
+    };
+    let Some(right) = linear(right, route)? else {
+        return Ok(None);
+    };
+    let minus = negated(&exact_ops::whole(&Integer::one(), route)?, route)?;
+    s.plus(&right.scaled(&minus, route)?, route)?;
+    let d = negated(&s.constant, route)?;
+    Ok(Some((
         Linear {
             terms: s.terms,
             constant: d,
         },
         relation,
-    ))
+    )))
 }
 
 /// A comparison's operator and its two operands.
@@ -2775,75 +2953,85 @@ fn integer_sorted(s: &Linear, query: &Query) -> bool {
     })
 }
 
-/// `⌊d⌋`.
-fn floor(d: &Rational) -> Integer {
-    let Ok(denominator) = filament_exact::NonZeroInteger::try_from(d.denominator()) else {
-        return Integer::zero();
-    };
-    d.numerator().div_mod_floor(denominator).0
+/// `⌊d⌋ + 1`.
+fn floor_successor(d: &Rational, route: &dyn Route) -> Result<Rational, Stop> {
+    let (floor, _) = exact_ops::floor_div_mod(d.numerator(), d.denominator(), route)?;
+    let successor = exact_ops::integer(IntegerArithmetic::Add(&floor, &Integer::one()), route)?;
+    exact_ops::whole(&successor, route)
 }
 
-/// The `la_generic` check of `clause` with the coefficients `args`.
+/// Whether `value` is zero or above.
+fn non_negative(value: &Rational) -> bool {
+    !value.numerator().is_negative()
+}
+
+/// The `la_generic` check of `clause` with the coefficients `args`, its
+/// exact arithmetic admitted against `route`.
 /// A zero coefficient is refused: it would drop its literal from the sum
 /// while still lending it strictness. `None` when a literal or coefficient
 /// cannot be read.
 #[implements("FR-314-AC-24")]
-fn la_generic(clause: &[Rc<Term>], args: &[Rc<Term>], query: &Query) -> Option<bool> {
+fn la_generic(
+    clause: &[Rc<Term>],
+    args: &[Rc<Term>],
+    query: &Query,
+    route: &dyn Route,
+) -> Result<Option<bool>, Stop> {
     if clause.len() != args.len() || clause.is_empty() {
-        return Some(false);
+        return Ok(Some(false));
     }
-    let one = Rational::from_integer(Integer::one());
-    let mut sum = Linear::default();
-    let mut relations = Vec::with_capacity(clause.len());
+    let mut sum = Linear::zero(route)?;
+    let mut relations = Vec::new();
+    exact_ops::growth(&mut relations, clause.len(), route)?;
     for (literal, coefficient) in clause.iter().zip(args) {
         let Term::Number { value: a, .. } = &**coefficient else {
-            return None;
+            return Ok(None);
         };
         if a.is_zero() {
-            return Some(false);
+            return Ok(Some(false));
         }
-        let (mut s, mut relation) = normalized(literal)?;
+        let Some((mut s, mut relation)) = normalized(literal, route)? else {
+            return Ok(None);
+        };
         // Step 4: integer strengthening.
         if integer_sorted(&s, query) {
-            let d = s.constant.clone();
             match relation {
                 Relation::Greater => {
                     relation = Relation::GreaterEqual;
-                    s.constant = if d.is_integer() {
-                        d.add(&one)
-                    } else {
-                        Rational::from_integer(floor(&d)).add(&one)
-                    };
+                    // `d + 1` for an integer `d`, `⌊d⌋ + 1` otherwise: both
+                    // are `⌊d⌋ + 1`.
+                    s.constant = floor_successor(&s.constant, route)?;
                 }
                 Relation::GreaterEqual => {
-                    if !d.is_integer() {
-                        s.constant = Rational::from_integer(floor(&d)).add(&one);
+                    if !s.constant.is_integer() {
+                        s.constant = floor_successor(&s.constant, route)?;
                     }
                 }
                 Relation::Equal => {}
             }
         }
         // Step 5: scale by `a`, or `|a|` for an inequality.
+        let magnitude;
         let factor = if relation == Relation::Equal || !a.numerator().is_negative() {
-            a.clone()
+            a
         } else {
-            a.neg()
+            magnitude = negated(a, route)?;
+            &magnitude
         };
-        let scaled = s.scaled(&factor);
+        let scaled = s.scaled(factor, route)?;
         let mut terms = scaled.terms;
         terms.retain(|_, c| !c.is_zero());
-        let mut part = Linear {
-            terms,
-            constant: Rational::from_integer(Integer::zero()),
-        };
         // The constant is the right-hand side; keep it apart from the
         // atoms' sum.
-        part.constant = scaled.constant;
-        sum.plus(&part);
+        let part = Linear {
+            terms,
+            constant: scaled.constant,
+        };
+        sum.plus(&part, route)?;
         relations.push(relation);
     }
     if !sum.terms.values().all(Rational::is_zero) {
-        return Some(false);
+        return Ok(Some(false));
     }
     let relation = if relations.iter().all(|r| *r == relations[0]) {
         relations[0]
@@ -2852,26 +3040,26 @@ fn la_generic(clause: &[Rc<Term>], args: &[Rc<Term>], query: &Query) -> Option<b
     } else {
         Relation::GreaterEqual
     };
-    let zero = Rational::from_integer(Integer::zero());
-    Some(match relation {
-        Relation::Greater => sum.constant >= zero,
-        Relation::GreaterEqual | Relation::Equal => sum.constant > zero,
-    })
+    Ok(Some(match relation {
+        Relation::Greater => non_negative(&sum.constant),
+        Relation::GreaterEqual | Relation::Equal => exact_ops::is_positive(&sum.constant),
+    }))
 }
 
 /// `la_tautology`'s unit form: after steps 1 to 3 the negated literal is
 /// `0 ⋈ d` and is false.
-fn la_trivial(literal: &Rc<Term>, _query: &Query) -> Option<bool> {
-    let (s, relation) = normalized(literal)?;
+fn la_trivial(literal: &Rc<Term>, route: &dyn Route) -> Result<Option<bool>, Stop> {
+    let Some((s, relation)) = normalized(literal, route)? else {
+        return Ok(None);
+    };
     if !s.terms.values().all(Rational::is_zero) {
-        return Some(false);
+        return Ok(Some(false));
     }
-    let zero = Rational::from_integer(Integer::zero());
-    Some(match relation {
-        Relation::Greater => s.constant >= zero,
-        Relation::GreaterEqual => s.constant > zero,
-        Relation::Equal => s.constant != zero,
-    })
+    Ok(Some(match relation {
+        Relation::Greater => non_negative(&s.constant),
+        Relation::GreaterEqual => exact_ops::is_positive(&s.constant),
+        Relation::Equal => !s.constant.is_zero(),
+    }))
 }
 
 /// `la_mult_pos` and `la_mult_neg` over one literal: `(=> (and (> t1 0) R)

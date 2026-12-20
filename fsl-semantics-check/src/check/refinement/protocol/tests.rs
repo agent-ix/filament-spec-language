@@ -145,7 +145,12 @@ fn abstract_model() -> SelectedModel {
         records,
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
     else {
         panic!("the abstract fixture normalizes");
     };
@@ -232,7 +237,8 @@ fn check_over(
         unit,
         models,
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .with_unwritten_refinements()
@@ -246,7 +252,6 @@ fn check_over(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .map_err(|refusals| {
             refusals
@@ -1019,17 +1024,17 @@ const REFUNDS: &str = "protocol Refunds using pp over (view: M::Node)\n\
     role Service on M::Node;\n\
     compensate Refund for Main::Applied as (forward: M::Receipt)\n\
         by Service on M::Node::step using e clock \"refund-clock\" {\n\
-      capture target: M::Total = forward.total;\n\
-      activate first (trigger: M::Flag) when { not trigger.ready and target >= 0 } {\n\
+      capture aim: M::Total = forward.total;\n\
+      activate first (trigger: M::Flag) when { not trigger.ready and aim >= 0 } {\n\
         capture activated: Boolean = trigger.ready;\n\
       }\n\
       within [0,30]; attempts 3 of M::Attempt;\n\
       retry (earlier: M::Attempt, later: M::Attempt) {\n\
         earlier.tally < 3 and later.tally = earlier.tally + 1\n\
-        and target >= 0 and not activated\n\
+        and aim >= 0 and not activated\n\
       };\n\
       commit Main::Committed;\n\
-      recover (recovered: M::Receipt) { recovered.n = 1 and target >= 0 and not activated };\n\
+      recover (recovered: M::Receipt) { recovered.n = 1 and aim >= 0 and not activated };\n\
     }\n\
     run sequence Main {\n\
       attempt Tried by Service on M::Node::step contracts [] as (attempted: M::Flag) { true };\n\
@@ -1293,7 +1298,12 @@ fn account_model(
         },
         declared,
     );
-    let NormalizeOutcome::Completed(view) = normalize(&domain, ModelNormalizationLimits::UNLIMITED)
+    let NormalizeOutcome::Completed(view) = normalize(
+        &domain,
+        ModelNormalizationLimits::UNLIMITED,
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
+    )
     else {
         panic!("the account model normalizes");
     };
@@ -2551,7 +2561,8 @@ fn check_written(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefu
         unit,
         vec![concrete_model(), abstract_model()],
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .with_unwritten_refinements()
@@ -2559,7 +2570,6 @@ fn check_written(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefu
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     )
 }
 

@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::protocol::CheckedProtocolFairness;
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::fairness::FairnessConstraint;
+use fsl_eval::context::EvalContext;
 
 use fsl_eval::fairness::{EdgeLabel, FairnessError, Identity, Vertex};
 use fsl_eval::simulation::ConstraintError;
@@ -108,7 +108,7 @@ impl<S: ClauseConstraints> ZeroGraph<S> {
         context: &S::Context,
         authored: &[FairnessConstraint],
         authored_targets: &[CheckedProtocolFairness],
-        exec: &Exec<'_>,
+        exec: &EvalContext<'_>,
     ) -> Result<BTreeSet<usize>, ZeroProgressStop> {
         if self.edges.is_empty() {
             return Ok(BTreeSet::new());

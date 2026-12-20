@@ -110,7 +110,6 @@ pub(super) fn check_on_small_stack(
                 CheckMode::Linked,
                 limits,
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
         })
         .expect("the check thread spawns")
@@ -231,23 +230,22 @@ impl<W: filament_walk::Walk> filament_walk::Walk for Counting<'_, W> {
 }
 
 /// FR-258 behaviour 3: the text-leaf walk's heap stack grows by a constant
-/// per composite. The walk names each visit once and enters every visit it
-/// names, so its stack never holds more entries than the visits it enters.
-/// Over a 1,000-record chain each record is one entered type and one entered
-/// field.
+/// per charged composite. The walk names each visit once and enters every
+/// visit it names, so its stack never holds more entries than the visits it
+/// enters. Over a 1,000-record chain each record is one entered type and
+/// one entered field, and each record charges one work unit on entry.
 #[trace("FR-258-AC-6", "TC-726")]
 #[test]
-fn the_text_leaf_walk_enters_two_visits_per_record() {
+fn the_text_leaf_walk_enters_two_visits_per_charged_record() {
     const RECORDS: usize = 1_000;
     let types = TypeEnvironment::new(chain(RECORDS), []).expect("FR-143 admits the chain");
     let location = Location::root(filament_semantic_value::location::ExpressionOwner::Expression);
-    let route = crate::check::TestRoute::new();
-    let exec = route.exec();
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut reach = HashMap::new();
     let mut walk = LeafWalk {
         types: &types,
         location: &location,
-        exec: &exec,
+        exec: &mut exec,
         reach: &mut reach,
         stack: Vec::new(),
         prefixes: Vec::new(),
@@ -272,8 +270,13 @@ fn the_text_leaf_walk_enters_two_visits_per_record() {
     assert!(walked.is_continue(), "the chain walks to its text leaf");
     let entered = counting.entered;
     assert_eq!(walk.leaves.len(), 1, "one text leaf");
+    // The 1,000 records and `Leaf` are each charged one work unit; the
+    // leaf's key bytes are charged on top.
+    let charged = usize::try_from(exec.work_used()).expect("a work count");
+    assert!(charged > RECORDS, "each record is charged");
     // Each record and `Leaf`: its type and its field. Then the text type.
     assert_eq!(entered, 2 * (RECORDS + 1) + 1);
+    assert!(entered <= 2 * charged + 1);
 }
 
 /// The path of the one text leaf of `graph`'s structural equality.

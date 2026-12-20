@@ -8,10 +8,11 @@ use filament_semantic_value::call::InputRefusal;
 use fsl_semantics::model::observation::AdmittedObservations;
 use std::collections::BTreeSet;
 
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Outcome, Stop, Value};
 use ix_trace_rs::implements;
 
 use super::{resolve_clause, ClauseEvaluation, QualifiedName};
+use crate::context::EvalContext;
 use filament_eval::CallFailure;
 use fsl_package_base::CheckedPackage;
 
@@ -24,8 +25,6 @@ pub struct ClauseSetEntry {
     pub name: QualifiedName,
     /// The clause's evaluation.
     pub evaluation: ClauseEvaluation,
-    /// The live owner used to fund semantic result projection.
-    pub meter: Meter,
 }
 
 /// The conjunction of a clause set's entries (FR-120).
@@ -37,7 +36,8 @@ pub enum ClauseSetOutcome {
     False,
     /// No entry is `Completed(false)` and one or more completed no Boolean.
     Undecided,
-    /// A clause evaluated to `Incomplete`; it is the last entry.
+    /// A clause stopped on a value limit, a storage bound or cancellation;
+    /// it is the last entry.
     Incomplete,
 }
 
@@ -64,6 +64,7 @@ pub(crate) trait ClauseHost {
         name: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
+        ctx: &EvalContext<'_>,
     ) -> Result<Observation, CallFailure>;
 
     /// The clause's evaluation.
@@ -72,7 +73,7 @@ pub(crate) trait ClauseHost {
         name: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure>;
 }
 
@@ -82,6 +83,7 @@ impl ClauseHost for CheckedPackage {
         name: &QualifiedName,
         observations: &AdmittedObservations,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
+        _ctx: &EvalContext<'_>,
     ) -> Result<Observation, CallFailure> {
         Ok(resolve_clause(self, name, observations)?.observation())
     }
@@ -92,16 +94,15 @@ impl ClauseHost for CheckedPackage {
         name: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        super::evaluate_source_clause_with_observation_using_allocation(
+        super::evaluate_source_clause_with_observation(
             self,
             name,
             observations,
             Some(types),
-            meter,
+            ctx,
             None,
-            &mut fsl_foundation::native_allocation::NoQuotaReservation,
         )
     }
 }
@@ -118,7 +119,12 @@ fn verdict(evaluation: &ClauseEvaluation) -> ClauseSetOutcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
     ) {
         ClauseSetOutcome::False
-    } else if matches!(outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(_))) {
+    } else if matches!(
+        outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(
+            Stop::ValueLimit { .. } | Stop::Cancelled { .. } | Stop::Physical(_)
+        ))
+    ) {
         ClauseSetOutcome::Incomplete
     } else {
         ClauseSetOutcome::Undecided
@@ -218,9 +224,9 @@ pub(crate) trait ClauseSetPolicy {
         observations: &Self::Input,
     ) -> Result<Observation, CallFailure>;
 
-    /// Invoke the same clause under its owning meter policy. Ordinary hosts
-    /// materialize the supplied meter here; a diagnostic host lends its actual
-    /// request invocation inside its already funded native-frame callback.
+    /// Invoke the same clause under its owning execution policy. Ordinary
+    /// hosts evaluate under the route's context; a diagnostic host lends its
+    /// actual request invocation inside its already funded native-frame callback.
     fn clause_using(
         &self,
         name: &QualifiedName,
@@ -229,30 +235,26 @@ pub(crate) trait ClauseSetPolicy {
     ) -> Result<Self::Evaluation, CallFailure>;
 }
 
-struct Ordinary<'a, H: ?Sized>(
+struct Ordinary<'a, 'c, 'b, H: ?Sized>(
     &'a H,
     &'a filament_semantic_value::declaration::TypeEnvironment,
-    std::cell::RefCell<&'a mut dyn FnMut() -> Meter>,
+    std::cell::RefCell<&'c mut EvalContext<'b>>,
 );
-impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, H> {
+impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, '_, '_, H> {
     type Input = AdmittedObservations;
-    type Evaluation = (ClauseEvaluation, Meter);
+    type Evaluation = ClauseEvaluation;
     type Entry = ClauseSetEntry;
-    fn entry(&self, name: QualifiedName, (evaluation, meter): Self::Evaluation) -> Self::Entry {
-        ClauseSetEntry {
-            name,
-            evaluation,
-            meter,
-        }
+    fn entry(&self, name: QualifiedName, evaluation: Self::Evaluation) -> Self::Entry {
+        ClauseSetEntry { name, evaluation }
     }
     fn split_entry(&self, entry: Self::Entry) -> (QualifiedName, Self::Evaluation) {
-        (entry.name, (entry.evaluation, entry.meter))
+        (entry.name, entry.evaluation)
     }
     fn verdict(&self, evaluation: &Self::Evaluation) -> ClauseSetOutcome {
-        verdict(&evaluation.0)
+        verdict(evaluation)
     }
     fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool {
-        allocation_failed(&evaluation.0)
+        allocation_failed(evaluation)
     }
     #[implements("FR-940-AC-78")]
     fn clause_observation(
@@ -260,7 +262,8 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, H> {
         name: &QualifiedName,
         observations: &Self::Input,
     ) -> Result<Observation, CallFailure> {
-        self.0.clause_observation(name, observations, self.1)
+        self.0
+            .clause_observation(name, observations, self.1, &self.2.borrow())
     }
     fn clause_using(
         &self,
@@ -268,23 +271,18 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, H> {
         observations: &Self::Input,
         types: &filament_semantic_value::declaration::TypeEnvironment,
     ) -> Result<Self::Evaluation, CallFailure> {
-        let mut meter = (self.2.borrow_mut())();
-        let evaluation = self.0.clause(name, observations, types, &mut meter)?;
-        Ok((evaluation, meter))
+        self.0
+            .clause(name, observations, types, &mut self.2.borrow_mut())
     }
 }
 
-type PlanMeterLoan<'a> = dyn FnMut(
-    &mut dyn FnMut(&mut Meter) -> Result<ClauseEvaluation, CallFailure>,
-) -> Result<ClauseEvaluation, CallFailure> + 'a;
-
-struct PlanClauses<'a, H: ?Sized> {
+struct PlanClauses<'a, 'c, 'b, H: ?Sized> {
     package: &'a H,
     types: &'a filament_semantic_value::declaration::TypeEnvironment,
-    loan: std::cell::RefCell<&'a mut PlanMeterLoan<'a>>,
+    ctx: std::cell::RefCell<&'c mut EvalContext<'b>>,
 }
 
-impl<H: ClauseHost + ?Sized> ClauseSetPolicy for PlanClauses<'_, H> {
+impl<H: ClauseHost + ?Sized> ClauseSetPolicy for PlanClauses<'_, '_, '_, H> {
     type Input = AdmittedObservations;
     type Evaluation = ClauseEvaluation;
     type Entry = (QualifiedName, ClauseEvaluation);
@@ -310,7 +308,8 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for PlanClauses<'_, H> {
         name: &QualifiedName,
         observations: &Self::Input,
     ) -> Result<Observation, CallFailure> {
-        self.package.clause_observation(name, observations, self.types)
+        self.package
+            .clause_observation(name, observations, self.types, &self.ctx.borrow())
     }
 
     #[implements("FR-940-AC-78", "FR-1012-AC-19")]
@@ -320,9 +319,8 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for PlanClauses<'_, H> {
         observations: &Self::Input,
         types: &filament_semantic_value::declaration::TypeEnvironment,
     ) -> Result<Self::Evaluation, CallFailure> {
-        (self.loan.borrow_mut())(&mut |meter| {
-            self.package.clause(name, observations, types, meter)
-        })
+        self.package
+            .clause(name, observations, types, &mut self.ctx.borrow_mut())
     }
 }
 
@@ -331,11 +329,10 @@ pub(crate) struct PolicyEvaluation<E> {
     pub(crate) outcome: ClauseSetOutcome,
 }
 
-/// Evaluate `group` in order, each clause with a fresh meter; `false` when
-/// the group stopped: on an `Incomplete` clause, or, with `short_circuit`,
-/// on the first clause that is not `Completed(true)` (FR-006's
-/// short-circuit, FSpec FR-151-AC-19). The clauses after the stop are
-/// neither evaluated nor charged.
+/// Evaluate `group` in order; `false` when the group stopped: on a clause that
+/// stopped on a limit or cancellation, or, with `short_circuit`, on the first
+/// clause that is not `Completed(true)` (FR-006's short-circuit, FSpec
+/// FR-151-AC-19). The clauses after the stop are not evaluated.
 #[implements("FR-107-AC-18", "FR-226-AC-13")]
 fn run_group<H: ClauseSetPolicy + ?Sized>(
     package: &H,
@@ -443,55 +440,31 @@ fn combine(verdicts: &[ClauseSetOutcome]) -> ClauseSetOutcome {
     }
 }
 
-pub(super) fn evaluate<H: ClauseHost + ?Sized>(
-    package: &H,
-    clauses: &[(QualifiedName, &AdmittedObservations)],
-    limits: ScalarLimits,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-) -> Result<ClauseSetEvaluation, CallFailure> {
-    evaluate_with_cancel(package, clauses, limits, types, None)
-}
-
-pub(crate) fn evaluate_with_cancel<H: ClauseHost + ?Sized>(
-    package: &H,
-    clauses: &[(QualifiedName, &AdmittedObservations)],
-    limits: ScalarLimits,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    cancel: Option<&filament_exact::Cancel>,
-) -> Result<ClauseSetEvaluation, CallFailure> {
-    evaluate_with_meter_factory(package, clauses, types, &mut || {
-        let meter = Meter::new(limits);
-        match cancel {
-            Some(cancel) => meter.with_cancel(cancel.clone()),
-            None => meter,
-        }
-    })
-}
-
+/// Evaluate `clauses` in order under the route's context `ctx`.
 #[implements("FR-940-AC-78")]
-pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
+pub(crate) fn evaluate_clause_set<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    fresh_meter: &mut dyn FnMut() -> Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
-    let owner = Ordinary(package, types, std::cell::RefCell::new(fresh_meter));
+    let owner = Ordinary(package, types, std::cell::RefCell::new(ctx));
     let PolicyEvaluation { results, outcome } = evaluate_policy(&owner, clauses, types)?;
     Ok(ClauseSetEvaluation { results, outcome })
 }
 
-/// Run the original clause-set recipe with one native ledger loan per body.
+/// Run the original clause-set recipe under the route's context for every body.
 #[implements("FR-107-AC-18", "FR-940-AC-78", "FR-1012-AC-19")]
 pub(crate) fn evaluate_plan_clause_set<'a, H: ClauseHost + ?Sized>(
     package: &'a H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
     types: &'a filament_semantic_value::declaration::TypeEnvironment,
-    loan: &'a mut PlanMeterLoan<'a>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<PolicyEvaluation<(QualifiedName, ClauseEvaluation)>, CallFailure> {
     let owner = PlanClauses {
         package,
         types,
-        loan: std::cell::RefCell::new(loan),
+        ctx: std::cell::RefCell::new(ctx),
     };
     evaluate_policy(&owner, clauses, types)
 }

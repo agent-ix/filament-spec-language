@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native contract results retain the actual checked query that executed.
 
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
 use fsl_replay_base::contract_check::vocabulary::{ContractClaim, ContractReplayRequest};
 use fsl_replay_base::proof_result::certificate_locus::QueryPart;
@@ -50,14 +50,14 @@ use fsl_replay_base::contract_check::vocabulary::ContractSimulationData;
 /// ```
 /// use fsl_engine_arms::contract_check::{check_contract_record, ContractReport};
 /// use fsl_replay_base::contract_check::vocabulary::ContractReplayRequest;
-/// use filament_exact::Cancel;
+/// use fsl_eval::context::EvalContext;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3", "FR-146-AC-3")]
-/// fn native<'r, 'p>(request: &'r ContractReplayRequest<'p>, cancel: &Cancel,
+/// fn native<'r, 'p>(request: &'r ContractReplayRequest<'p>, ctx: &mut EvalContext<'_>,
 ///     output: &mut fsl_foundation::budget::OutputAdmission)
 ///     -> Result<ContractReport<'r, 'p>, fsl_engine_arms::contract_check::ContractRefusal>
 /// {
-///     check_contract_record(request, None, std::num::NonZeroU64::new(10).unwrap(), cancel, output)
+///     check_contract_record(request, None, std::num::NonZeroU64::new(10).unwrap(), ctx, output)
 /// }
 /// ```
 /// The concrete report returned by the operation-contract producer.
@@ -118,10 +118,10 @@ pub fn check_contract_record<'r, 'p>(
     request: &'r ContractReplayRequest<'p>,
     simulation: Option<ContractSimulationData<'_>>,
     max_cases: std::num::NonZeroU64,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
-    native_record(request, simulation, None, max_cases, cancel, output)
+    native_record(request, simulation, None, max_cases, ctx, output)
 }
 
 /// Read one supplied contract counterexample through the same native selected
@@ -132,17 +132,10 @@ pub fn read_contract_record<'r, 'p>(
     simulation: Option<ContractSimulationData<'_>>,
     received: &fsl_replay_base::contract_check::vocabulary::ContractCounterexampleDocument,
     max_cases: std::num::NonZeroU64,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
-    native_record(
-        request,
-        simulation,
-        Some(received),
-        max_cases,
-        cancel,
-        output,
-    )
+    native_record(request, simulation, Some(received), max_cases, ctx, output)
 }
 
 #[implements("FR-289-AC-3", "FR-146-AC-8")]
@@ -151,40 +144,56 @@ fn native_record<'r, 'p>(
     simulation: Option<ContractSimulationData<'_>>,
     received: Option<&fsl_replay_base::contract_check::vocabulary::ContractCounterexampleDocument>,
     max_cases: std::num::NonZeroU64,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
-    let run = |native: super::ContractRequest<'_>| {
+    let run = |native: super::ContractRequest<'_>, ctx: &mut EvalContext<'_>| {
         let query = query_part(&native.claim)?;
         let outcome = if let Some(received) = received {
-            super::read_received_inner(&native, received, Some(request), |replay, candidate, wire| {
-                use fsl_replay_certificate_check::contract_check::ReadDocument;
-                fsl_replay_certificate_check::contract_check::read_contract_counterexample_document(replay, candidate)
+            super::read_received_inner(
+                &native,
+                received,
+                Some(request),
+                ctx,
+                |replay, candidate, wire, ctx| {
+                    use fsl_replay_certificate_check::contract_check::ReadDocument;
+                    fsl_replay_certificate_check::contract_check::read_contract_counterexample_document(
+                        replay, candidate, ctx,
+                    )
                     .map(|read| match read {
                         ReadDocument::Reproduced(found) => {
-                            let document = wire(found.counterexample());
+                            let document = wire(found.counterexample(), ctx);
                             super::ReceivedContract::Reproduced(found, Box::new(document))
-                        },
+                        }
                         ReadDocument::NotReproduced(_) => super::ReceivedContract::NotReproduced,
                         ReadDocument::ReplayRefused => super::ReceivedContract::ReplayRefused,
                     })
-            }).map(|read| match read {
-                super::ReceivedContract::Reproduced(found, wire) => ContractOutcome::Refuted(found, wire),
+                },
+            )
+            .map(|read| match read {
+                super::ReceivedContract::Reproduced(found, wire) => {
+                    ContractOutcome::Refuted(found, wire)
+                }
                 super::ReceivedContract::NotReproduced => ContractOutcome::ReplayParity,
                 super::ReceivedContract::ReplayRefused => ContractOutcome::ReplayRefused,
             })
         } else {
-            super::evaluate_contract(&native, cancel, Some(request), |replay, candidate, wire| {
-                fsl_replay_certificate_check::contract_check::replay_contract_counterexample(
-                    replay, candidate,
-                )
-                .map(|found| {
-                    found.map(|found| {
-                        let document = wire(found.counterexample());
-                        (found, document)
+            super::evaluate_contract(
+                &native,
+                ctx,
+                Some(request),
+                |replay, candidate, wire, ctx| {
+                    fsl_replay_certificate_check::contract_check::replay_contract_counterexample(
+                        replay, candidate, ctx,
+                    )
+                    .map(|found| {
+                        found.map(|found| {
+                            let document = wire(found.counterexample(), ctx);
+                            (found, document)
+                        })
                     })
-                })
-            })
+                },
+            )
         };
         let selected = native.claim;
         Ok(ContractReport::new(outcome, request, selected, query))
@@ -194,9 +203,14 @@ fn native_record<'r, 'p>(
             if simulation.is_some() {
                 return Err(ContractRefusal::Admission);
             }
-            let selected =
-                fsl_engine_kernel::contract_selection::select_contract(package, &request.claim)
-                    .map_err(selection_refusal)?;
+            let selected = fsl_engine_kernel::contract_selection::select_contract(
+                package,
+                &request.claim,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|stop| ContractRefusal::Expansion(stop.into()))?
+            .map_err(selection_refusal)?;
             if let Some(reason) = super::refusal(&selected) {
                 return issued_refusal(request, selected, reason);
             }
@@ -212,17 +226,20 @@ fn native_record<'r, 'p>(
                 package,
                 initial: request.abstract_initial.clone(),
             });
-            run(super::ContractRequest {
-                package: Some(package),
-                input: Some(super::ContractInput::SourcePackage(package)),
-                claim: selected,
-                subject: prepared_subject(request, output)?,
-                abstract_subject,
-                max_cases: Some(max_cases),
-            })
+            run(
+                super::ContractRequest {
+                    package: Some(package),
+                    input: Some(super::ContractInput::SourcePackage(package)),
+                    claim: selected,
+                    subject: prepared_subject(request, output)?,
+                    abstract_subject,
+                    max_cases: Some(max_cases),
+                },
+                ctx,
+            )
         }
         SubjectPackage::Package(owner) => {
-            package_record(request, owner, simulation, max_cases, output, run)
+            package_record(request, owner, simulation, max_cases, (output, ctx), run)
         }
     }
 }
@@ -242,8 +259,14 @@ fn package_record<'r, 'p>(
     owner: &fsl_eval::simulation::model::PackageModelInput<'p>,
     simulation: Option<ContractSimulationData<'_>>,
     max_cases: std::num::NonZeroU64,
-    output: &mut fsl_foundation::budget::OutputAdmission,
-    run: impl FnOnce(super::ContractRequest<'_>) -> Result<ContractReport<'r, 'p>, ContractRefusal>,
+    (output, ctx): (
+        &mut fsl_foundation::budget::OutputAdmission,
+        &mut EvalContext<'_>,
+    ),
+    run: impl FnOnce(
+        super::ContractRequest<'_>,
+        &mut EvalContext<'_>,
+    ) -> Result<ContractReport<'r, 'p>, ContractRefusal>,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
     use filament_contract_model::CheckedOccurrenceRole;
     use fsl_replay_base::contract_check::vocabulary::ContractSubject;
@@ -253,18 +276,23 @@ fn package_record<'r, 'p>(
             return Err(ContractRefusal::Admission);
         }
         let selected =
-            super::select_package_contract(owner, &request.claim).map_err(selection_refusal)?;
+            super::select_package_contract(owner, &request.claim, ctx.bounds(), ctx.builder())
+                .map_err(|stop| ContractRefusal::Expansion(stop.into()))?
+                .map_err(selection_refusal)?;
         if let Some(reason) = super::refusal(&selected) {
             return issued_refusal(request, selected, reason);
         }
-        return run(super::ContractRequest {
-            package: None,
-            input: None,
-            claim: selected,
-            subject: prepared_subject(request, output)?,
-            abstract_subject: None,
-            max_cases: Some(max_cases),
-        });
+        return run(
+            super::ContractRequest {
+                package: None,
+                input: None,
+                claim: selected,
+                subject: prepared_subject(request, output)?,
+                abstract_subject: None,
+                max_cases: Some(max_cases),
+            },
+            ctx,
+        );
     }
     let simulation = simulation.ok_or(ContractRefusal::Admission)?;
     let ordinal = usize::try_from(request.claim.origin().ordinal())
@@ -281,14 +309,17 @@ fn package_record<'r, 'p>(
         },
         bound: false,
     };
-    run(super::ContractRequest {
-        package: None,
-        input: Some(super::ContractInput::Simulation(&simulation)),
-        claim: selected,
-        subject: prepared_subject(request, output)?,
-        abstract_subject: None,
-        max_cases: Some(max_cases),
-    })
+    run(
+        super::ContractRequest {
+            package: None,
+            input: Some(super::ContractInput::Simulation(&simulation)),
+            claim: selected,
+            subject: prepared_subject(request, output)?,
+            abstract_subject: None,
+            max_cases: Some(max_cases),
+        },
+        ctx,
+    )
 }
 
 #[implements("FR-146-AC-8")]

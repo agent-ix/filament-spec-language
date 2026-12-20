@@ -5,9 +5,7 @@ use crate::exec_fixture::Root;
 use crate::spine::{self, ParseRequest, SpineLimits};
 use crate::{DependencyInput, SourceIdentity};
 use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{
-    Cancel, CancelCause, Integer, Outcome, Value,
-};
+use filament_exact::{Cancel, CancelCause, Integer, Outcome, Value};
 use fsl_semantics::model::{intake::ModelPackageInput, object_environment::ObjectEnvironment};
 use ix_trace_rs::trace;
 

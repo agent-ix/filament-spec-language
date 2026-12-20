@@ -55,7 +55,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{
     Constraint, Edge, EdgeLabel, FairnessError, Identity, Obligation, Strength, Vertex,
 };
@@ -69,7 +69,6 @@ use fsl_replay_base::proof_result::proof_certificate::ProductStateRef;
 pub(crate) use fsl_replay_base::proof_result::proof_certificate::{
     Component, ComponentCertificate, ComponentWitness,
 };
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 /// Which pass of the component traversal a step belongs to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -470,7 +469,7 @@ pub(crate) fn has_fair_cycle<K: Clone + Ord>(
     graph: &ProductGraph<K>,
     within: &BTreeSet<Vertex>,
     constraints: &[Constraint],
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, FairnessError> {
     Ok(!fair_component_vertices(graph, within, constraints, exec)?.is_empty())
 }
@@ -490,7 +489,7 @@ pub(crate) fn fair_component_vertices<K: Clone + Ord>(
     graph: &ProductGraph<K>,
     within: &BTreeSet<Vertex>,
     constraints: &[Constraint],
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<BTreeSet<Vertex>, FairnessError> {
     let poll = || exec.poll().map_err(|_| FairnessError::Cancelled);
     fair_component_vertices_with_work(graph, within, constraints, poll, |_| Ok(()), |error| error)
@@ -701,7 +700,7 @@ pub(crate) fn check_partition<K: CertificateState>(
     product: &ProductGraph<K>,
     components: &[Component<K>],
     constraints: &[Constraint],
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, EmptyProduct> {
     let least = product.states.iter().min().cloned().ok_or(EmptyProduct)?;
     let checker = Checker {
@@ -730,14 +729,14 @@ pub(crate) fn check_partition<K: CertificateState>(
 struct Checker<'p, K> {
     product: &'p ProductGraph<K>,
     constraints: &'p [Constraint],
-    exec: &'p Exec<'p>,
+    exec: &'p EvalContext<'p>,
 }
 
 impl<'p, K: CertificateState> Checker<'p, K> {
     fn poll(&self) -> Step<()> {
         self.exec
             .poll()
-            .map_err(|record| TemporalCertificateCheck::Stopped(IncompleteCause::Stopped(record)))
+            .map_err(|record| TemporalCertificateCheck::Stopped(crate::certificate::exact_ops::stopped_cause(record)))
     }
 
     /// Check one level; the `sub` levels of its refining witnesses, in
@@ -985,6 +984,7 @@ mod tests {
     use crate::exec_fixture::Root;
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::automaton::AutomatonStateKey;
+    use fsl_replay_base::result::terminal_data::IncompleteCause;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1434,7 +1434,7 @@ mod tests {
                 &exec,
             )
             .expect("the product holds states");
-            let TemporalCertificateCheck::Stopped(IncompleteCause::Stopped(record)) = checked
+            let TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: record }) = checked
             else {
                 panic!("a stopped route settles nothing: {checked:?}");
             };

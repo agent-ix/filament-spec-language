@@ -3,6 +3,7 @@
 
 use super::super::super::scheduler_choice::{read_scheduler_choice, Alternative, Randomized};
 use super::*;
+use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
@@ -68,16 +69,20 @@ pub fn read_general_long_run_reset_probability_certificate(
     bytes: &[u8],
     root_count: usize,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
-    read_reset_with_budget(bytes, root_count, limits, exec, &mut 0)
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    read_reset_with_budget(bytes, root_count, limits, cancel, meter, &mut 0)
 }
 
 pub(in super::super::super) fn read_reset_with_budget(
     bytes: &[u8],
     root_count: usize,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
     if root_count == 0 {
@@ -86,7 +91,8 @@ pub(in super::super::super) fn read_reset_with_budget(
     read_role(
         bytes,
         limits,
-        exec,
+        cancel,
+        meter,
         storage,
         Some(root_count),
         |_, _, _, _, _| Ok(()),
@@ -104,21 +110,21 @@ pub fn write_general_long_run_reset_probability_certificate(
     document: &GeneralLongRunDocument,
     root_count: usize,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if root_count == 0 {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
-    write_role(document, limits, exec, Some(root_count))
+    write_role(document, limits, cancel, Some(root_count))
 }
 
 #[implements("FSpec-FR-725-AC-15")]
-fn atom(bytes: &[u8], cx: &mut Context<'_>) -> Result<ProductAction, ProbabilityDocumentError> {
-    cx.poll()?;
+fn atom(bytes: &[u8], cx: &mut Context<'_, '_>) -> Result<ProductAction, ProbabilityDocumentError> {
+    cx.work(bytes.len())?;
     if is_reset_choice(bytes) {
         return Ok(ProductAction::Reset);
     }
-    let action = match read_scheduler_choice(bytes, cx.limits, cx.exec, cx.storage)
+    let action = match read_scheduler_choice(bytes, cx.limits, cx.cancel, (cx.meter, cx.storage))
         .map_err(|error| at_member(error, "policy"))?
     {
         crate::ProbabilisticSchedulerChoice::Deterministic(action) => action,
@@ -133,9 +139,9 @@ fn atom(bytes: &[u8], cx: &mut Context<'_>) -> Result<ProductAction, Probability
 #[implements("FSpec-FR-725-AC-15")]
 pub(super) fn read_choice(
     bytes: &[u8],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
-    cx.poll()?;
+    cx.work(bytes.len())?;
     if bytes.first() == Some(&b'[') || is_reset_choice(bytes) {
         let action = atom(bytes, cx)?;
         return Ok(LongRunPolicyChoice::Deterministic(action));
@@ -148,25 +154,26 @@ pub(super) fn read_choice(
     cx.rows(wire.choices.len())?;
     cx.reserve(wire.choices.len().saturating_mul(256))?;
     let mut seen = std::collections::BTreeSet::new();
-    let mut total = super::super::super::rational(0);
+    let mut total = cx.meter.integer(0)?;
     let mut choices = Vec::with_capacity(wire.choices.len());
     for row in wire.choices {
         let action = atom(row.choice.get().as_bytes(), cx)?;
         let probability = cx.value(row.probability, true)?;
         cx.reserve(row.choice.get().len())?;
-        if probability <= super::super::super::rational(0)
+        if !crate::probability_certificate::positive(&probability)
             || !seen.insert(row.choice.get().as_bytes().to_vec())
         {
             return Err(ProbabilityDocumentError::MalformedMember("policy"));
         }
         total = super::super::super::arithmetic(
             filament_exact::RationalArithmetic::Add(&total, &probability),
-            cx.exec,
+            cx.meter,
+            cx.cancel,
         )?;
         check_scalar(&total, cx.limits)?;
         choices.push((action, probability));
     }
-    if total != super::super::super::rational(1) {
+    if total != cx.meter.integer(1)? {
         return Err(ProbabilityDocumentError::MalformedMember("policy"));
     }
     Ok(LongRunPolicyChoice::Randomized(choices))
@@ -181,7 +188,7 @@ fn raw(bytes: Vec<u8>) -> Result<Box<RawValue>, ProbabilityDocumentError> {
 #[implements("FSpec-FR-725-AC-15")]
 fn atom_bytes(
     action: &ProductAction,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     match action {
         ProductAction::Reset => canonical(&ResetChoice::Reset, cx.limits.bytes),
@@ -197,12 +204,12 @@ fn atom_bytes(
 #[implements("FSpec-FR-725-AC-15")]
 pub(super) fn wire_policy(
     rows: &[LongRunPolicyRow],
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<Vec<long_run::WirePolicy>, ProbabilityDocumentError> {
     cx.rows(rows.len())?;
     let mut result = Vec::with_capacity(rows.len());
     for row in rows {
-        cx.poll()?;
+        cx.work(1)?;
         let bytes = match &row.choice {
             LongRunPolicyChoice::Deterministic(action) => atom_bytes(action, cx)?,
             LongRunPolicyChoice::Randomized(distribution) => {
@@ -212,7 +219,7 @@ pub(super) fn wire_policy(
                 for (action, probability) in distribution {
                     choices.push(Alternative {
                         choice: raw(atom_bytes(action, cx)?)?,
-                        probability: wire_ratio(probability),
+                        probability: wire_ratio(probability, cx.meter)?,
                     });
                 }
                 canonical(
@@ -245,18 +252,21 @@ mod tests {
     #[test]
     fn non_reset_actions_keep_the_original_canonical_storage_ledger() {
         let limits = crate::probability_certificate::document::tests::limits();
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
+        let cancel = Cancel::new();
         let bytes = ProductAction::IdleDelay.to_bytes().unwrap();
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 11;
         let mut cx = Context {
             limits,
-            exec: &exec,
+            cancel: &cancel,
+            meter,
             storage: &mut storage,
             reset_roots: Some(1),
             reset_fair: true,
         };
-        cx.poll().unwrap();
+        cx.work(7).unwrap();
         for index in 1..=2 {
             assert_eq!(atom(&bytes, &mut cx).unwrap(), ProductAction::IdleDelay);
             assert_eq!(*cx.storage, 11 + index * bytes.len() as u64);
@@ -270,56 +280,74 @@ mod tests {
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-15", "FR-276-AC-7")]
     #[test]
-    fn non_reset_actions_preserve_storage_denial_and_cancellation_stops() {
+    fn non_reset_actions_preserve_original_denials_and_cancellation_prefixes() {
         let bytes = ProductAction::IdleDelay.to_bytes().unwrap();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.storage_bytes = 11 + bytes.len() as u64 - 1;
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
-        let mut storage = 11;
-        let mut cx = Context {
-            limits,
-            exec: &exec,
-            storage: &mut storage,
-            reset_roots: Some(1),
-            reset_fair: true,
-        };
-        cx.poll().unwrap();
-        let error = atom(&bytes, &mut cx).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes,
-                    ..
-                }
-            ),
-            "{error:?}"
-        );
-        assert_eq!(*cx.storage, 11);
+        for storage_denial in [false, true] {
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            if storage_denial {
+                limits.storage_bytes = 11 + bytes.len() as u64 - 1;
+            } else {
+                limits.state_edge_visits = 7 + bytes.len() as u64;
+            }
+            let cancel = Cancel::new();
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
+            let mut storage = 11;
+            let mut cx = Context {
+                limits,
+                cancel: &cancel,
+                meter,
+                storage: &mut storage,
+                reset_roots: Some(1),
+                reset_fair: true,
+            };
+            cx.work(7).unwrap();
+            let error = atom(&bytes, &mut cx).unwrap_err();
+            if storage_denial {
+                assert!(
+                    matches!(
+                        error,
+                        ProbabilityDocumentError::Limit {
+                            limit: ProbabilityDocumentLimit::StorageBytes,
+                            ..
+                        }
+                    ),
+                    "{error:?}"
+                );
+            } else {
+                assert!(
+                    matches!(error, ProbabilityDocumentError::Stopped(_)),
+                    "{error:?}"
+                );
+            }
+            assert_eq!(*cx.storage, 11);
+        }
         for cause in [
             filament_exact::CancelCause::Requested,
             filament_exact::CancelCause::Deadline,
         ] {
             let limits = crate::probability_certificate::document::tests::limits();
-            let cancel = filament_exact::Cancel::new();
-            let cancel_root = crate::exec_fixture::Root::with_cancel(&cancel);
-            let exec = cancel_root.exec();
+            let cancel = Cancel::new();
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 11;
             let mut cx = Context {
                 limits,
-                exec: &exec,
+                cancel: &cancel,
+                meter,
                 storage: &mut storage,
                 reset_roots: Some(1),
                 reset_fair: true,
             };
-            cx.poll().unwrap();
+            cx.work(7).unwrap();
             cancel.cancel(cause);
-            assert!(matches!(
-                atom(&bytes, &mut cx),
-                Err(ProbabilityDocumentError::Stopped(_))
-            ));
+            assert!(
+                matches!(atom(&bytes, &mut cx), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
+            );
             assert_eq!(*cx.storage, 11);
+            assert_eq!(cancel.tripped(), Some(cause));
         }
     }
 
@@ -327,12 +355,15 @@ mod tests {
     #[test]
     fn fair_reset_policy_round_trips_original_and_reset_action_support() {
         let limits = crate::probability_certificate::document::tests::limits();
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
+        let cancel = Cancel::new();
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut cx = Context {
             limits,
-            exec: &exec,
+            cancel: &cancel,
+            meter,
             storage: &mut storage,
             reset_roots: Some(1),
             reset_fair: true,
@@ -374,12 +405,15 @@ mod tests {
     #[test]
     fn general_roles_refuse_ordinary_reset_action_aliases() {
         let limits = crate::probability_certificate::document::tests::limits();
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
+        let cancel = Cancel::new();
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut cx = Context {
             limits,
-            exec: &exec,
+            cancel: &cancel,
+            meter,
             storage: &mut storage,
             reset_roots: Some(1),
             reset_fair: true,

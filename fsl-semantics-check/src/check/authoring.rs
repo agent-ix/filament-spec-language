@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{EndSide, RecordField};
-use filament_exact::{Cancel, EffectiveId, NodeKey, ValueType};
+use filament_exact::{Cancel, EffectiveId, NodeKey, StorageBox, ValueType};
 use filament_semantic_value::declaration::FieldRef;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -94,13 +94,13 @@ pub enum ResolvedDeclarationType {
     /// The checked type node of a value, or the checked domain of a trace role.
     SemanticType(NodeKey),
     /// The checker’s resolved value type where the graph has no corresponding type node.
-    AdmittedValue(ValueType),
+    AdmittedValue(StorageBox<ValueType>),
     /// A callable signature that retains the checker’s types directly.
     AdmittedCallable {
         /// Resolved parameter types in declaration order.
-        parameters: Vec<ValueType>,
+        parameters: Vec<StorageBox<ValueType>>,
         /// The operation’s resolved result type.
-        result: ValueType,
+        result: StorageBox<ValueType>,
     },
     /// An admitted callable signature.
     Callable {
@@ -194,6 +194,7 @@ struct Observation {
 pub(crate) struct State {
     cancel: Cancel,
     budget: OutputAdmission,
+    values: super::stage_exec::StageExec,
     limit: Option<OutputAdmissionFailure>,
     pub(crate) uses: Vec<(Span, Target)>,
     pub(crate) definitions: BTreeMap<Target, Span>,
@@ -306,6 +307,7 @@ impl AuthoringObservation {
             position,
             kind,
             state: Mutex::new(State {
+                values: super::stage_exec::StageExec::observing(cancel.clone()),
                 cancel,
                 budget: OutputAdmission::new(limits),
                 limit: None,
@@ -628,7 +630,10 @@ impl AuthoringObservation {
                 .get(body)
                 .is_none_or(|bindings| !bindings.contains_key(&namespace));
             if new_namespace
-                && !state.charge(0, size_of::<(HyperNamespace, BTreeMap<String, HyperRole>)>())
+                && !state.charge(
+                    0,
+                    size_of::<(HyperNamespace, BTreeMap<String, HyperRole>)>(),
+                )
             {
                 return;
             }
@@ -748,7 +753,7 @@ impl AuthoringObservation {
                     }
                     let admitted_type = match &candidate.value_type {
                         Some(value_type) => {
-                            let Some(value_type) = state.copy_type(value_type) else {
+                            let Some(value_type) = state.retained_copy(value_type) else {
                                 break;
                             };
                             Some(ResolvedDeclarationType::AdmittedValue(value_type))
@@ -1022,7 +1027,15 @@ impl AuthoringObservation {
             }
             let key = match value {
                 ValueType::Composite(key) => Some(key.clone()),
-                _ => scalar.and_then(|scalar| super::builtin_scalar_type_key(package, scalar).ok()),
+                _ => scalar.and_then(|scalar| {
+                    super::builtin_scalar_type_key(
+                        package,
+                        scalar,
+                        state.values.bounds(),
+                        state.values.storage(),
+                    )
+                    .ok()
+                }),
             };
             if let Some(key) = key {
                 state.alias_types.insert(index, key);
@@ -1366,7 +1379,13 @@ fn resolve_target(
             let MemberTerm::Binding(binding) = group.members.get(*index)? else {
                 return None;
             };
-            let member = super::sum_case::mint_union_member_key(&union, &binding.name).ok()?;
+            let member = super::sum_case::mint_union_member_key(
+                &union,
+                &binding.name,
+                state.values.bounds(),
+                state.values.storage(),
+            )
+            .ok()?;
             let resolved_type = if materialize_type {
                 Some(Callable {
                     parameters: binding_types(state, &binding.value, |parameter| {
@@ -1420,8 +1439,9 @@ fn resolve_target(
         Target::ModelObject(object) => {
             let owner = model_object_owner(state, graph, object)?;
             let resolved_type = if materialize_type {
+                let object = state.copy_object(object)?;
                 Some(ResolvedDeclarationType::AdmittedValue(
-                    ValueType::Reference(state.copy_object(object)?),
+                    state.retained_type(ValueType::Reference(object))?,
                 ))
             } else {
                 None
@@ -1711,29 +1731,53 @@ impl State {
             .saturating_sub(self.budget.work_units())
     }
 
-    pub(crate) fn observe_native<T>(&mut self, run: impl FnOnce(&Cancel) -> T) -> T {
-        run(&self.cancel)
+    /// Run a native step under the query's cancellation and the bounded
+    /// exact arithmetic its values are admitted under.
+    pub(crate) fn observe_native<T>(
+        &mut self,
+        run: impl FnOnce(&Cancel, super::exact_ops::Exact<'_>) -> T,
+    ) -> T {
+        run(
+            &self.cancel,
+            super::exact_ops::Exact::new(self.values.bounds(), self.values.storage()),
+        )
     }
 
     pub(crate) fn copy_type(&mut self, value_type: &ValueType) -> Option<ValueType> {
+        if self.stopped() {
+            return None;
+        }
         value_type
-            .try_clone_with_funding(&mut |request| self.fund_value(request))
+            .checked_copy(self.values.bounds(), self.values.storage())
             .ok()
+    }
+
+    /// `value_type` retained shared under the query's bounds.
+    pub(crate) fn retained_type(&mut self, value_type: ValueType) -> Option<StorageBox<ValueType>> {
+        if self.stopped() {
+            return None;
+        }
+        StorageBox::admitted(value_type, self.values.bounds(), self.values.storage()).ok()
+    }
+
+    /// A copy of `value_type` retained shared under the query's bounds.
+    pub(crate) fn retained_copy(&mut self, value_type: &ValueType) -> Option<StorageBox<ValueType>> {
+        let copy = self.copy_type(value_type)?;
+        self.retained_type(copy)
+    }
+
+    pub(crate) fn option_type(&mut self, payload: ValueType) -> Option<ValueType> {
+        if self.stopped() {
+            return None;
+        }
+        ValueType::option(payload, self.values.bounds(), self.values.storage()).ok()
     }
 
     pub(crate) fn copy_object(&mut self, object: &EffectiveId) -> Option<EffectiveId> {
-        object
-            .try_clone_with_funding(&mut |request| self.fund_value(request))
-            .ok()
-    }
-
-    fn fund_value(&mut self, request: filament_exact::ValueFundingRequest) -> Result<(), ()> {
         if self.stopped() {
-            return Err(());
+            return None;
         }
-        self.budget.admit_value_funding(request).map_err(|limit| {
-            self.limit = Some(limit);
-        })
+        Some(object.clone())
     }
 
     pub(crate) fn charge(&mut self, work: u64, storage: usize) -> bool {

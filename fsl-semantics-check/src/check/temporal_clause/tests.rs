@@ -3,6 +3,7 @@
 //! complete-V1 source: S1 (`fsl_cst::parse`), S2 (`fsl_forms::build_unit`),
 //! the assembler, then [`TemporalTraceFamily::check`] directly.
 
+use crate::check::test_exact::{bounds, exact, node_key_of, storage};
 use filament_exact::NodeKey;
 use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper};
 use filament_semantic_value::checking::CheckMode;
@@ -55,6 +56,14 @@ fn timestamped_source(formula: &str) -> String {
         )
 }
 
+/// An exact copy of the optional interval `interval`.
+fn copy_interval_option(interval: &Option<CheckedInterval>) -> Option<CheckedInterval> {
+    interval.as_ref().map(|interval| {
+        crate::check::temporal_clause::copy_interval(interval, exact())
+            .expect("within the fixture limits")
+    })
+}
+
 fn assemble(text: &str) -> PackageDeclarations {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -72,7 +81,8 @@ fn assemble(text: &str) -> PackageDeclarations {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        bounds(),
+        storage(),
     )
     .expect("the unit assembles")
 }
@@ -127,6 +137,42 @@ impl Checked {
 
 /// The unit's one clause, checked by the family.
 fn check(package: &PackageDeclarations) -> Outcome {
+    let types = package
+        .types
+        .extended(
+            [],
+            [],
+            filament_semantic_value::quantity::UnitTable::default(),
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            bounds(),
+            storage(),
+        )
+        .expect("the package's own environment is admitted again");
+    let aliases = package
+        .aliases
+        .iter()
+        .map(|(name, value_type)| {
+            let value_type = value_type
+                .checked_copy(bounds(), storage())
+                .expect("a roomy context copies an alias type");
+            (name.clone(), value_type)
+        })
+        .collect();
+    let scope = Scope::new(
+        types,
+        package
+            .operations
+            .checked_copy(bounds(), storage())
+            .expect("a roomy context copies the operation table"),
+        package.enums.clone(),
+        aliases,
+        Vec::new(),
+        None,
+        Vec::new(),
+        bounds(),
+        storage(),
+    )
+    .expect("a roomy context indexes the scope");
     let units = crate::check::time_units::TimeUnits::new(
         &package.units,
         &package.nominal_spans,
@@ -134,16 +180,9 @@ fn check(package: &PackageDeclarations) -> Outcome {
         &package.dimension_equivalences,
         &package.source,
         &package.package_name,
-    );
-    let scope = Scope::new(
-        package.types.clone(),
-        package.operations.clone(),
-        package.enums.clone(),
-        package.aliases.clone(),
-        Vec::new(),
-        None,
-        Vec::new(),
-    );
+        exact(),
+    )
+    .expect("a roomy context reads the package's time units");
     let declarations = TemporalDeclarations {
         scope: &scope,
         selections: &package.temporal_selections,
@@ -160,8 +199,7 @@ fn check(package: &PackageDeclarations) -> Outcome {
             clock_units: &package.clock_units,
         },
     };
-    let route = crate::check::TestRoute::new();
-    let exec = route.exec();
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut cx = CheckContext::new(
@@ -170,7 +208,7 @@ fn check(package: &PackageDeclarations) -> Outcome {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         },
-        &exec,
+        &mut exec,
         &mut diagnostics,
         &mut scopes,
     );
@@ -252,8 +290,8 @@ fn first(text: &str, needle: &str) -> Span {
 }
 
 fn node(byte: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture".to_owned(),
+    node_key_of(
+        "fixture",
         vec![filament_exact::PathSegment::Text(format!("node-{byte}"))],
         0,
     )
@@ -319,7 +357,7 @@ fn intervals_are_admitted_by_profile_and_the_horizon_is_the_greatest_reach() {
     let intervals: Vec<_> = nested
         .operators()
         .iter()
-        .map(|operator| operator.interval.clone())
+        .map(|operator| copy_interval_option(&operator.interval))
         .collect();
     assert_eq!(
         intervals,
@@ -510,7 +548,6 @@ fn package_refusal(text: &str) -> TemporalCause {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the clause is refused");
     if refusals.len() != 1 {
@@ -546,7 +583,6 @@ fn the_package_check_refuses_a_clause_no_emission_writes() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .expect("an emitted clause compiles");
         let [clause] = graph.checked().temporal_clauses() else {
@@ -570,7 +606,6 @@ fn package_admits(text: &str) {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("`{text}` checks: {refusals:?}"));
     assert_eq!(graph.checked().temporal_clauses().len(), 1, "{text}");
@@ -599,7 +634,6 @@ fn a_carried_aggregate_value_or_threshold_is_refused_at_the_carried_expression()
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .expect_err("the carried expression is refused at S3")
             .into_iter()
@@ -721,6 +755,8 @@ record Counter",
             Span { start: 0, end: 1 },
             model.clone(),
             crate::model::accounting::ModelNormalizationLimits::UNLIMITED,
+            bounds(),
+            storage(),
         )
         .expect("the package model admits");
         PackageDeclarations::assemble(
@@ -729,14 +765,14 @@ record Counter",
             unit,
             selected,
             Vec::new(),
-            &crate::check::TestRoute::new().exec(),
+            bounds(),
+            storage(),
         )
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
     };
     for formula in [
@@ -872,7 +908,6 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a threshold of another dimension is refused at S3");
     assert_eq!(refusals[0].cause.code(), Code::IllTyped);
@@ -907,7 +942,6 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a rational count threshold is refused");
     assert!(matches!(
@@ -925,7 +959,6 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a non-Boolean aggregate filter is refused");
     assert_eq!(refusals[0].cause.code(), Code::IllTyped);
@@ -937,7 +970,6 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a threshold must match the aggregate value type");
     assert!(matches!(
@@ -951,7 +983,6 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a count threshold is dimensionless numeric");
     assert!(matches!(
@@ -978,7 +1009,6 @@ fn aggregate_atoms_are_checked_and_admitted() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .expect_err(formula);
         assert!(
@@ -1018,7 +1048,6 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("the clause checks: {refusals:?}"));
     let [clause] = graph.checked().temporal_clauses() else {
@@ -1079,7 +1108,7 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
     let ms = |value: i64| {
         (
             Some(LiteralValue::Quantity(
-                filament_exact::Rational::from_integer(filament_exact::Integer::from(value)),
+                crate::check::test_exact::rational(filament_exact::Integer::from(value)),
             )),
             Some(unit.clone()),
         )
@@ -1097,7 +1126,6 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("the clause checks: {refusals:?}"));
     let converted = graph
@@ -1148,7 +1176,6 @@ fn a_converted_duration_bound_past_the_rational_bits_ceiling_is_a_limit() {
             CheckMode::Linked,
             within(16),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the converted bound is past the ceiling");
     let [refusal] = &refusals[..] else {
@@ -1167,7 +1194,6 @@ fn a_converted_duration_bound_past_the_rational_bits_ceiling_is_a_limit() {
             CheckMode::Linked,
             within(18),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("within the ceiling: {refusals:?}"));
 }
@@ -1200,7 +1226,6 @@ fn an_on_each_guard_is_kept_with_the_emitted_clause() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("{activation}: {refusals:?}"));
         let [clause] = graph.checked().temporal_clauses() else {
@@ -1224,7 +1249,6 @@ fn ordinary_temporal_hyper_read_refuses_outside_a_hyper_clause() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("an ordinary temporal clause cannot read a trace variable");
     assert!(
@@ -1250,7 +1274,6 @@ fn a_holds_condition_is_typed_over_the_over_parameter() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("an unbound name is refused");
     let [refusal] = refusals.as_slice() else {
@@ -1270,7 +1293,6 @@ fn a_holds_condition_is_typed_over_the_over_parameter() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a non-Boolean condition is refused");
     let [refusal] = refusals.as_slice() else {
@@ -1319,7 +1341,7 @@ fn the_finite_window_profile_admits_only_integral_closed_tick_intervals() {
     let intervals: Vec<_> = clause
         .operators()
         .iter()
-        .filter_map(|operator| operator.interval.clone())
+        .filter_map(|operator| copy_interval_option(&operator.interval))
         .collect();
     assert_eq!(
         intervals,
@@ -1503,8 +1525,8 @@ fn an_unwritten_clock_is_the_default_role() {
 fn a_clock_binding_is_tag_form_clock_and_unit() {
     let text = |value: &str| filament_exact::PathSegment::Text(value.to_owned());
     assert_eq!(
-        clock_binding("p", "c", "model-time", Some("ms")).unwrap(),
-        NodeKey::new(
+        clock_binding("p", "c", "model-time", Some("ms"), exact()).unwrap(),
+        node_key_of(
             "p",
             vec![
                 text("clock-binding"),
@@ -1517,8 +1539,8 @@ fn a_clock_binding_is_tag_form_clock_and_unit() {
         .unwrap()
     );
     assert_eq!(
-        clock_binding("p", "c", "model-steps", None).unwrap(),
-        NodeKey::new(
+        clock_binding("p", "c", "model-steps", None, exact()).unwrap(),
+        node_key_of(
             "p",
             vec![text("clock-binding"), text("model-steps"), text("c")],
             0

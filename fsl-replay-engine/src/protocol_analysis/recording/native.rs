@@ -10,13 +10,12 @@ use super::{
     RecordingRefusal,
 };
 use filament_contract_model::NativeJoinLocus;
-use filament_exact::{Cancel, ValueLimits};
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::model::ReferenceBudget;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
 use fsl_foundation::{RequestIndex, WorkflowInstanceKey};
-use std::sync::Arc;
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 /// A borrowed system with one of the three existing concrete native memory owners.
 #[derive(Clone, Copy)]
@@ -43,12 +42,10 @@ pub struct NativeRecordingRequest<'r, 'model, 'input> {
     pub(super) execution: Option<&'r WorkflowInstanceKey>,
     pub(super) workflow: Option<&'r RecordingWorkflowBindings>,
     pub(super) original: &'r ReferenceBudget,
-    pub(super) cancel: &'r Cancel,
     pub(super) locus: NativeJoinLocus,
     pub(super) root: &'r AssessedRootDraft,
     pub(super) incremental: bool,
     pub(super) backend: &'r str,
-    pub(super) accounting: ValueLimits,
 }
 
 impl<'r, 'model, 'input> NativeRecordingRequest<'r, 'model, 'input> {
@@ -73,12 +70,11 @@ impl<'r, 'model, 'input> NativeRecordingRequest<'r, 'model, 'input> {
         execution: Option<&'r WorkflowInstanceKey>,
         workflow: Option<&'r RecordingWorkflowBindings>,
         original: &'r ReferenceBudget,
-        cancel: &'r Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         locus: NativeJoinLocus,
         root: &'r AssessedRootDraft,
         incremental: bool,
         backend: &'r str,
-        accounting: ValueLimits,
     ) -> Result<Self, RecordingRefusal> {
         if root.observation.is_none() {
             return Err(RecordingRefusal::new(
@@ -104,7 +100,7 @@ impl<'r, 'model, 'input> NativeRecordingRequest<'r, 'model, 'input> {
                     ));
                 }
                 super::super::native_protocol_recording_root_matches(
-                    $system, original, cancel, object, locus,
+                    $system, original, ctx, object, locus,
                 )
                 .map_err(RecordingRefusal::native_prefix_failure)?
             }};
@@ -133,12 +129,10 @@ impl<'r, 'model, 'input> NativeRecordingRequest<'r, 'model, 'input> {
             execution,
             workflow,
             original,
-            cancel,
             locus,
             root,
             incremental,
             backend,
-            accounting,
         })
     }
 }
@@ -244,6 +238,7 @@ fn projected<
     T: filament_canonical::FixedShape + ?Sized,
 >(
     native: NativeSubject<'_, '_, M>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
     value: &T,
 ) -> Result<
     serde_json::Value,
@@ -252,7 +247,7 @@ fn projected<
     fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_output(
         native.system,
         native.original,
-        native.cancel,
+        ctx,
         value,
         native.locus,
     )
@@ -260,21 +255,28 @@ fn projected<
 
 fn operations<M: fsl_eval::simulation::protocol::MemoryModel>() -> NativeRecordingOperations<M> {
     NativeRecordingOperations {
-        charge: |native, kind, amount| {
-            super::super::admit_native_protocol_charge(
+        poll: |native| {
+            super::super::admit_native_protocol_work(
                 native.system,
                 native.original,
-                native.cancel,
-                kind,
-                amount,
+                native.bounds,
                 native.locus,
             )
         },
-        json_ownership: |native, value| {
+        reserve: |native, bytes| {
+            super::super::reserve_native_protocol_storage(
+                native.system,
+                native.original,
+                native.bounds,
+                bytes,
+                native.locus,
+            )
+        },
+        json_ownership: |native, ctx, value| {
             super::super::admit_native_protocol_json_ownership(
                 native.system,
                 native.original,
-                native.cancel,
+                ctx,
                 value,
                 native.locus,
             )
@@ -287,14 +289,17 @@ fn operations<M: fsl_eval::simulation::protocol::MemoryModel>() -> NativeRecordi
     }
 }
 
-/// Execute the original recording with private concrete native operations.
-/// The publication hook cannot replace the mandatory one-shot check or its error.
+/// Execute the original recording with private concrete native operations,
+/// under the caller's route. The publication hook cannot replace the
+/// mandatory one-shot check or its error.
 ///
 /// # Errors
-/// Returns the original selection, ownership, publication or native resource refusal.
+/// Returns the original selection, ownership, publication or native resource
+/// refusal, or the route's stop.
 #[implements("FR-289-AC-3", "FR-895-AC-56", "FR-895-AC-61")]
 pub fn assess_recording_native<'r, 'model, 'input>(
     request: NativeRecordingRequest<'r, 'model, 'input>,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
     mut before_prefix: impl FnMut(
         &RecordingAssessment,
         &AdmittedRecording,
@@ -306,9 +311,9 @@ pub fn assess_recording_native<'r, 'model, 'input>(
     >,
 ) -> Result<NativeRecordingCompletion<'r, 'model, 'input>, RecordingRefusal> {
     let (assessment, prefixes, counterexample) = match request.system {
-        NativeRecordingSystem::Sc(system) => execute(&request, system, &mut before_prefix)?,
-        NativeRecordingSystem::Tso(system) => execute(&request, system, &mut before_prefix)?,
-        NativeRecordingSystem::Ra(system) => execute(&request, system, &mut before_prefix)?,
+        NativeRecordingSystem::Sc(system) => execute(&request, system, ctx, &mut before_prefix)?,
+        NativeRecordingSystem::Tso(system) => execute(&request, system, ctx, &mut before_prefix)?,
+        NativeRecordingSystem::Ra(system) => execute(&request, system, ctx, &mut before_prefix)?,
     };
     Ok(NativeRecordingCompletion {
         source: CompletionSource::Full(request),
@@ -319,10 +324,19 @@ pub fn assess_recording_native<'r, 'model, 'input>(
     })
 }
 
+/// What native execution assesses: the whole recording, each prefix when
+/// asked for, and the counterexample when the recording does not conform.
+type Executed = (
+    Arc<RecordingAssessment>,
+    Option<Vec<Arc<RecordingAssessment>>>,
+    Option<Arc<super::CheckedRecordingCounterexample>>,
+);
+
 #[implements("FR-289-AC-3", "FR-895-AC-56", "FR-895-AC-61")]
 fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
     request: &NativeRecordingRequest<'_, '_, '_>,
     system: &ProtocolSystem<'_, M>,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
     before_prefix: &mut impl FnMut(
         &RecordingAssessment,
         &AdmittedRecording,
@@ -332,14 +346,7 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
         Arc<fsl_replay_base::outcome::recording_vocabulary::RecordingConformanceOutput>,
         RecordingRefusal,
     >,
-) -> Result<
-    (
-        Arc<RecordingAssessment>,
-        Option<Vec<Arc<RecordingAssessment>>>,
-        Option<Arc<super::CheckedRecordingCounterexample>>,
-    ),
-    RecordingRefusal,
-> {
+) -> Result<Executed, RecordingRefusal> {
     let operations = operations::<M>();
     let selection = super::RecordingSelection {
         monitor_requirement: super::monitor_requirement,
@@ -348,22 +355,24 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
         compensation_limits: request.compensation,
         execution_instance: request.execution,
         workflow_bindings: request.workflow,
-        cancel: request.cancel,
-        accounting: request.accounting,
     };
+    let bounds = ctx.bounds();
+    let storage = ctx.builder().clone();
     let native = NativeSubject {
         system,
         original: request.original,
-        cancel: request.cancel,
+        bounds,
+        storage: &storage,
         locus: request.locus,
     };
-    // This copy remains after the caller's original header/accounting preparation
-    // and before the original recording admission, exactly once.
-    let root = super::super::copy_assessed_root_funded(
+    // This copy remains after the caller's original header preparation and
+    // before the original recording admission, exactly once. Its lease lives
+    // as long as the copied root does.
+    let (root, _root_storage) = super::super::copy_assessed_root_funded(
         request.root,
         system,
         request.original,
-        request.cancel,
+        bounds,
         request.locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)?;
@@ -377,7 +386,8 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
     let mut counterexample = None;
     let mut publication = |assessment: &RecordingAssessment,
                            admitted: &AdmittedRecording,
-                           deciding: Option<&filament_exact::NodeKey>| {
+                           deciding: Option<&filament_exact::NodeKey>,
+                           ctx: &mut fsl_eval::context::EvalContext<'_>| {
         let full = first;
         first = false;
         let required = full && assessment.global().label == "refuted";
@@ -390,12 +400,12 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
                 checked = Some(match root.take() {
                     Some(root) => super::refutation::prepare_recording_counterexample(
                         &operations,
-                        assessment,
-                        admitted,
+                        (assessment, admitted),
                         deciding,
                         root,
                         selection,
                         native,
+                        ctx,
                     ),
                     None => Err(RecordingRefusal::fault(
                         "recording-original-root",
@@ -439,10 +449,10 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
         super::assess_selected_recording_native_prefixes(
             &operations,
             request.input,
-            request.protocol,
-            request.bytes,
+            (request.protocol, request.bytes),
             selection,
             native,
+            ctx,
             &mut publication,
         )?
     } else {
@@ -457,6 +467,7 @@ fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
                     original_indices: None,
                 },
                 native,
+                ctx,
                 &mut publication,
             )?,
             None,

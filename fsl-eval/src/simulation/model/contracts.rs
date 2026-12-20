@@ -4,16 +4,20 @@
 //! clauses through FR-107.
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Incomplete, ObjectReference, Outcome, Value};
+use filament_exact::{EffectiveId, ObjectReference, Outcome, SemanticStop, Stop, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, SelfKind};
 
 use ix_trace_rs::implements;
 
-use super::walk::{exhausted, rows_of, stop, Row, Walk};
-use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, NativeCandidateError, BROKEN};
-use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
+use super::walk::{rows_of, stop, Row, Walk};
+use super::{
+    ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, NativeCandidateError,
+    BROKEN,
+};
+use crate::context::EvalContext;
+use crate::simulation::expansion::ExpansionStop;
 use crate::value::{ClauseEvaluation, ClauseHost, ClauseSetOutcome, OperationClause};
 use fsl_foundation::QualifiedName;
 
@@ -46,14 +50,14 @@ pub fn verdict(
             Outcome::Completed(Value::Boolean(true)) => ClauseEvaluationVerdict::True,
             Outcome::Completed(Value::Boolean(false)) => ClauseEvaluationVerdict::False,
             Outcome::Completed(_) => ClauseEvaluationVerdict::Undecided(ClauseOutcome::NotBoolean),
-            Outcome::Undefined(undefined) => {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(undefined))) => {
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelUndefined(undefined))
             }
-            Outcome::Refused(refusal) => {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => {
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelRefused(refusal))
             }
-            Outcome::Incomplete(incomplete) => {
-                ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete))
+            Outcome::Stopped(stop) => {
+                ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop))
             }
         },
         FamilyOutcome::FamilyEvaluated(family) => {
@@ -77,7 +81,7 @@ pub fn verdict(
 /// The observations of an invariant over one object of the state.
 #[implements("FR-226-AC-13")]
 pub(super) fn invariant_observations(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clause: &ClauseInfo,
     row: usize,
 ) -> AdmittedObservations {
@@ -108,7 +112,7 @@ pub(super) fn invariant_observations(
 /// Every invariant of the package, in ascending name order, for each object
 /// of the state whose most-specific type conforms to the clause's context, in
 /// ascending reference-key order (FR-120 "Invariants").
-pub(super) fn invariants(walk: &Walk<'_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
+pub(super) fn invariants(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
     evaluate_invariants(walk, false, None)
 }
 
@@ -116,17 +120,55 @@ pub(super) fn invariants(walk: &Walk<'_, '_>) -> Result<Vec<ModelFinding>, Expan
 /// "Invariant findings"): a clause evaluation that breaks reports that
 /// invariant undetermined for that object, with the broken evaluation's
 /// cause, and the other clauses and objects are still evaluated.
-pub(super) fn invariants_alone(walk: &Walk<'_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
+pub(super) fn invariants_alone(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
     evaluate_invariants(walk, true, None)
 }
 
 /// [`invariants_alone`] for one selected invariant, so a named model-based
 /// oracle does not evaluate unrelated clauses.
 pub(super) fn invariant_alone(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     name: &str,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
     evaluate_invariants(walk, true, Some(name))
+}
+
+/// Whether `sub` conforms to `sup`, under the walk's limits.
+fn conforms(
+    walk: &Walk<'_, '_, '_>,
+    sub: &EffectiveId,
+    sup: &EffectiveId,
+) -> Result<bool, ExpansionStop> {
+    let ctx = walk.ctx();
+    walk.system
+        .types
+        .conforms(sub, sup, ctx.bounds(), ctx.builder())
+        .map_err(ExpansionStop::from_stop)
+}
+
+/// The stop a failed clause evaluation carries: its cancellation, the kernel
+/// stop of its storage, or its refused allocation. `None` for a refusal or
+/// fault, which is a broken invariant of the expansion.
+fn call_stop(failure: filament_eval::CallFailure) -> Option<ExpansionStop> {
+    match failure {
+        filament_eval::CallFailure::Cancelled(cause) => {
+            Some(ExpansionStop::from_stop(Stop::Cancelled { cause }))
+        }
+        filament_eval::CallFailure::Storage { stop, .. } => Some(ExpansionStop::from_stop(stop)),
+        filament_eval::CallFailure::Body(body) => match *body {
+            filament_eval::BodyFailure::Allocation { requested_bytes } => {
+                Some(ExpansionStop::allocation(requested_bytes))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A failed clause evaluation as the expansion's stop: the stop it carries,
+/// else a broken invariant.
+fn evaluation_stop(failure: filament_eval::CallFailure) -> ExpansionStop {
+    call_stop(failure).unwrap_or_else(|| stop(BROKEN))
 }
 
 /// The rows of `walk` in ascending reference order.
@@ -138,7 +180,7 @@ fn reference_order(rows: &[Row]) -> Vec<usize> {
 
 #[implements("FR-120-AC-5", "FR-120-AC-6")]
 fn evaluate_invariants(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     alone: bool,
     selected: Option<&str>,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
@@ -167,6 +209,7 @@ fn evaluate_invariants(
         walk.state,
         &walk.rows,
         &reference_order(&walk.rows),
+        &walk.ctx(),
     )?);
     Ok(findings)
 }
@@ -175,7 +218,7 @@ fn evaluate_invariants(
 /// provenance is claimed by evaluating a predicate over a generated value.
 #[implements("FR-752-AC-22")]
 pub(super) fn invariant_values(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     selected: Option<&str>,
 ) -> Result<Vec<(ObjectReference, ClauseEvaluationVerdict)>, ExpansionStop> {
     let mut values = Vec::new();
@@ -189,7 +232,7 @@ pub(super) fn invariant_values(
 #[implements("FR-120-AC-5", "FR-120-AC-6", "FR-752-AC-22")]
 #[implements("FR-941-AC-16")]
 fn visit_invariants(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     alone: bool,
     selected: Option<&str>,
     mut visit: impl FnMut(
@@ -206,48 +249,41 @@ fn visit_invariants(
         }
         for row in &order {
             let reference = &walk.rows[*row].reference;
-            if !system
-                .types
-                .conforms(reference.object_type().clone(), clause.context.clone())
-            {
+            if !conforms(walk, reference.object_type(), &clause.context)? {
                 continue;
             }
             let observations = invariant_observations(walk, clause, *row);
-            #[cfg(feature = "test-support")]
-            super::finite_replay_probe::visit(system, super::finite_replay_probe::ReplayWorkEvent::Invariant);
             let evaluation = match system.evaluator().evaluate_clause(
                 &clause.qualified,
                 &observations,
                 system.types,
-                &mut walk.meter(),
+                &mut walk.ctx(),
             ) {
                 Ok(evaluation) => evaluation,
-                Err(_) if alone => {
-                    visit(
-                        clause,
-                        reference,
-                        ClauseEvaluationVerdict::Undecided(ClauseOutcome::Stopped(BROKEN)),
-                    )?;
-                    continue;
-                }
-                Err(_) => return Err(stop(BROKEN)),
+                Err(failure) => match call_stop(failure) {
+                    Some(stopped) => return Err(stopped),
+                    None if alone => {
+                        visit(
+                            clause,
+                            reference,
+                            ClauseEvaluationVerdict::Undecided(ClauseOutcome::Stopped(BROKEN)),
+                        )?;
+                        continue;
+                    }
+                    None => return Err(stop(BROKEN)),
+                },
             };
             system.check_replay_evaluation(&evaluation.evaluation.outcome)?;
-            if walk
-                .cancel
-                .as_ref()
-                .is_some_and(|cancel| cancel.tripped().is_some())
-            {
-                return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                    filament_exact::LimitKind::WorkUnits,
-                )));
-            }
+            walk.ctx()
+                .bounds()
+                .poll()
+                .map_err(ExpansionStop::from_stop)?;
             let verdict = verdict(
                 evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
             );
             if let ClauseEvaluationVerdict::Undecided(outcome) = &verdict {
-                if let Some(stop) = outcome.allocation_stop() {
+                if let Some(stop) = carried_stop(walk, outcome) {
                     return Err(stop);
                 }
             }
@@ -266,22 +302,30 @@ fn visit_invariants(
 /// # Errors
 ///
 /// `runtime_invariant`/`established-invariant-broken` when the state's
-/// objects cannot be referenced, so no object can be named.
+/// objects cannot be referenced, so no object can be named; the kernel stop
+/// of a conformance walk or a bound reading under `ctx`.
 pub(super) fn stopped_invariants(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     cause: CatalogCode,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
-    let rows = rows_of(system, state.state())?;
+    let rows = rows_of(system, state.state(), ctx)?;
     let order = reference_order(&rows);
     let mut findings = Vec::new();
     for clause in &system.clauses.invariants {
         for row in &order {
             let reference = &rows[*row].reference;
-            if system
+            let conforms = system
                 .types
-                .conforms(reference.object_type().clone(), clause.context.clone())
-            {
+                .conforms(
+                    reference.object_type(),
+                    &clause.context,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(ExpansionStop::from_stop)?;
+            if conforms {
                 findings.push(ModelFinding::InvariantUndetermined {
                     clause: clause.name.clone(),
                     self_object: reference.clone(),
@@ -291,7 +335,7 @@ pub(super) fn stopped_invariants(
             }
         }
     }
-    findings.extend(bound_findings(system, state, &rows, &order)?);
+    findings.extend(bound_findings(system, state, &rows, &order, ctx)?);
     Ok(findings)
 }
 
@@ -302,19 +346,25 @@ fn bound_findings(
     state: &ModelSimState,
     rows: &[Row],
     order: &[usize],
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
     let mut findings = Vec::new();
     for bound in &system.member_bounds {
         for row in order {
             let row = &rows[*row];
-            let violated = state
+            let value = state
                 .state()
                 .populations
                 .get(&row.population)
                 .and_then(|objects| objects.get(row.key.as_str()))
-                .and_then(|object| object.fields.get(&bound.member))
-                .and_then(|value| bound.violation(value, system.types))
-                .is_some();
+                .and_then(|object| object.fields.get(&bound.member));
+            let violated = match value {
+                Some(value) => bound
+                    .violation(value, system.types, ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionStop::from_stop)?
+                    .is_some(),
+                None => false,
+            };
             if violated {
                 findings.push(ModelFinding::InvariantViolated {
                     clause: bound.constraint.node.clone(),
@@ -367,7 +417,7 @@ impl Conjunction {
 pub(super) fn operation_conjunction<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[OperationClause<'_>],
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     combined: Conjunction,
@@ -418,9 +468,7 @@ pub(super) fn operation_conjunction<
                 }
                 fsl_foundation::diagnostic::DiagnosticEvaluation::FamilyIncomplete { .. }
                 | fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-                    cause:
-                        fsl_foundation::budget::DiagnosticStop::KernelAccounting { .. }
-                        | fsl_foundation::budget::DiagnosticStop::Budget(_),
+                    cause: fsl_foundation::budget::DiagnosticStop::Budget(_),
                     ..
                 } => {
                     walk.discard_diagnostic_selection();
@@ -440,7 +488,7 @@ pub(super) fn operation_conjunction<
             continue;
         }
         let evaluation = clause
-            .evaluate(observations, &mut walk.meter())
+            .evaluate(observations, &mut walk.ctx())
             .map_err(|_| stop(BROKEN))?;
         if walk.candidate_visitor.is_none() {
             walk.system.check_replay_evaluation(&evaluation.outcome)?;
@@ -468,11 +516,11 @@ pub(super) fn operation_conjunction<
                     combined = Conjunction::False(name());
                 }
             }
-            ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                return Err(contract_accounting_stop(walk, incomplete));
+            ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stopped)) => {
+                return Err(contract_stop(walk, stopped));
             }
             ClauseEvaluationVerdict::Undecided(outcome) => {
-                if let Some(stop) = outcome.allocation_stop() {
+                if let Some(stop) = carried_stop(walk, &outcome) {
                     return Err(stop);
                 }
                 match &mut combined {
@@ -500,16 +548,16 @@ pub(super) fn operation_conjunction<
 }
 
 /// Evaluate `clauses`, each over the observations `observe` builds for it,
-/// each with a fresh meter and in the order given (ascending name).
+/// in the order given (ascending name), under the walk's one context.
 ///
 /// # Errors
 ///
-/// An `Incomplete` evaluation stops the expansion with
-/// `resource_exhausted`/`insufficient-next-charge`; a call failure stops it
+/// A kernel stop of an evaluation ends the expansion with that stop, unchanged;
+/// a call failure stops it
 /// with `runtime_invariant`/`established-invariant-broken`.
 #[implements("FR-941-AC-16")]
 pub(super) fn conjunction(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[&ClauseInfo],
     observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations, ExpansionStop>,
 ) -> Result<Conjunction, ExpansionStop> {
@@ -531,39 +579,41 @@ pub(super) fn conjunction(
     if walk.candidate_visitor.is_some() {
         let package: &dyn ClauseHost = match walk.system.source_package() {
             Some(source) => source,
-            None => walk.system.input().package_owner().ok_or_else(|| stop(BROKEN))?.package(),
+            None => walk
+                .system
+                .input()
+                .package_owner()
+                .ok_or_else(|| stop(BROKEN))?
+                .package(),
         };
         let evaluation = crate::value::evaluate_plan_clause_set(
             package,
             &set,
             walk.system.types,
-            &mut |evaluate| evaluate(&mut walk.meter()),
+            &mut walk.ctx(),
         )
-        .map_err(|_| stop(BROKEN))?;
+        .map_err(evaluation_stop)?;
         return conjunction_outcome(walk, clauses, evaluation.outcome, evaluation.results);
     }
     let evaluation = walk
         .system
         .evaluator()
-        .evaluate_clause_set(&set, walk.system.types, &mut || {
-            let meter = walk.system.fresh_meter();
-            match &walk.cancel {
-                Some(cancel) => meter.with_cancel(cancel.clone()),
-                None => meter,
-            }
-        })
-        .map_err(|_| stop(BROKEN))?;
+        .evaluate_clause_set(&set, walk.system.types, &mut walk.ctx())
+        .map_err(evaluation_stop)?;
     conjunction_outcome(
         walk,
         clauses,
         evaluation.outcome,
-        evaluation.results.into_iter().map(|entry| (entry.name, entry.evaluation)),
+        evaluation
+            .results
+            .into_iter()
+            .map(|entry| (entry.name, entry.evaluation)),
     )
 }
 
 #[implements("FR-941-AC-16", "FR-1012-AC-19")]
 fn conjunction_outcome(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[&ClauseInfo],
     outcome: ClauseSetOutcome,
     results: impl IntoIterator<Item = (QualifiedName, ClauseEvaluation)>,
@@ -571,11 +621,19 @@ fn conjunction_outcome(
     match outcome {
         ClauseSetOutcome::Incomplete => {
             for (_, entry) in results {
-                if walk.candidate_visitor.is_none() && walk.system.replay_denial.is_some() {
-                    walk.system.check_replay_evaluation(&entry.evaluation.outcome)?;
+                if walk.candidate_visitor.is_none() {
+                    walk.system
+                        .check_replay_evaluation(&entry.evaluation.outcome)?;
                 }
-                if let FamilyOutcome::Evaluated(Outcome::Incomplete(original)) = entry.evaluation.outcome {
-                    return Err(contract_accounting_stop(walk, original));
+                if let FamilyOutcome::Evaluated(Outcome::Stopped(original)) =
+                    entry.evaluation.outcome
+                {
+                    if !matches!(
+                        original,
+                        Stop::Semantic(SemanticStop::Undefined(_) | SemanticStop::Refused(_))
+                    ) {
+                        return Err(contract_stop(walk, original));
+                    }
                 }
             }
             Err(stop(BROKEN))
@@ -601,11 +659,10 @@ fn conjunction_outcome(
         ClauseSetOutcome::Undecided => {
             let mut undecided = Vec::new();
             for (qualified, entry) in results {
-                if let ClauseEvaluationVerdict::Undecided(outcome) = verdict(
-                    entry.evaluation.outcome,
-                    entry.evaluation.location.as_ref(),
-                ) {
-                    if let Some(stop) = outcome.allocation_stop() {
+                if let ClauseEvaluationVerdict::Undecided(outcome) =
+                    verdict(entry.evaluation.outcome, entry.evaluation.location.as_ref())
+                {
+                    if let Some(stop) = carried_stop(walk, &outcome) {
                         return Err(stop);
                     }
                     let name = clauses
@@ -621,16 +678,32 @@ fn conjunction_outcome(
     }
 }
 
+/// The stop an undecided clause outcome carries out of the expansion: a native
+/// physical failure or a cancellation is the route's own stop, never a
+/// verdict about the clause.
+fn carried_stop(walk: &Walk<'_, '_, '_>, outcome: &ClauseOutcome) -> Option<ExpansionStop> {
+    if let Some(stop) = outcome.allocation_stop() {
+        return Some(stop);
+    }
+    match outcome {
+        ClauseOutcome::KernelStopped(stopped @ (Stop::Cancelled { .. } | Stop::Physical(_))) => {
+            Some(contract_stop(walk, stopped.clone()))
+        }
+        _ => None,
+    }
+}
+
 #[implements("FR-941-AC-16", "FR-1012-AC-19")]
-fn contract_accounting_stop(walk: &Walk<'_, '_>, original: Incomplete) -> ExpansionStop {
-    let expansion = exhausted(ExpansionLimit::EvaluationMeter(original.limit_kind));
+fn contract_stop(walk: &Walk<'_, '_, '_>, original: Stop) -> ExpansionStop {
+    let expansion = ExpansionStop::from_stop(original.clone());
     if walk.candidate_visitor.is_some() {
-        let cause = walk.cancel.as_ref().and_then(filament_exact::Cancel::tripped);
-        let failure = match cause {
-            Some(cause) => NativeCandidateError::Cancelled(cause),
-            None => NativeCandidateError::ContractAccounting(original),
+        let failure = match original {
+            Stop::Cancelled { cause } => NativeCandidateError::Cancelled(cause),
+            other => NativeCandidateError::ContractStopped(other),
         };
-        walk.plan_candidate_failure.borrow_mut().get_or_insert(failure);
+        walk.plan_candidate_failure
+            .borrow_mut()
+            .get_or_insert(failure);
     }
     expansion
 }

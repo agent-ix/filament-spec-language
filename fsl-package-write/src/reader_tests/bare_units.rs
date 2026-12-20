@@ -19,21 +19,34 @@ mod tests {
         NodeOwner::Source(OwnerSubject::new("a", identity, "pkg"))
     }
 
+    fn fraction(numerator: i64, denominator: i64) -> Rational {
+        let (bounds, storage) = crate::emit::tests::execution();
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            &bounds,
+            &storage,
+        )
+        .expect("a small rational")
+    }
+
     /// R's `Money` and `U`, owned by `owner`, with their keys.
     fn money(owner: &NodeOwner) -> (DimensionPreimage, NodeKey, UnitPreimage, NodeKey) {
-        let dimension = DimensionPreimage::new(owner.clone(), vec!["Money".to_owned()], Vec::new())
+        let (bounds, storage) = crate::emit::tests::execution();
+        let dimension = DimensionPreimage::new(owner.clone(), vec!["Money".to_owned()], Vec::new(), &bounds, &storage)
             .expect("a dimension");
-        let dimension_key = dimension.key().expect("a key");
+        let dimension_key = dimension.key(&bounds, &storage).expect("a key");
         let unit = UnitPreimage::new(
             owner.clone(),
             vec!["U".to_owned()],
             dimension_key.clone(),
             None,
-            &Rational::from_integer(Integer::from(1_i64)),
-            &Rational::from_integer(Integer::from(0_i64)),
+            (&fraction(1, 1), &fraction(0, 1)),
+            &bounds,
+            &storage,
         )
         .expect("a unit");
-        let unit_key = unit.key().expect("a key");
+        let unit_key = unit.key(&bounds, &storage).expect("a key");
         (dimension, dimension_key, unit, unit_key)
     }
 
@@ -42,25 +55,26 @@ mod tests {
     #[trace("TC-1333", "FR-533-AC-19")]
     #[test]
     fn a_unit_of_an_unselected_owner_is_no_unit_graph() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let owned = source_owner("u");
-        let (dimension, dimension_key, unit, unit_key) = money(&owned);
         let parts = || {
+            let (dimension, dimension_key, unit, unit_key) = money(&owned);
             (
-                vec![(dimension.clone(), dimension_key.clone())],
-                vec![(unit.clone(), unit_key.clone())],
+                vec![(dimension, dimension_key)],
+                vec![(unit, unit_key)],
             )
         };
         let (dimensions, units) = parts();
-        assert!(admit(dimensions, units, &OwnerSelection::new([owned.clone()])).is_ok());
+        assert!(admit(dimensions, units, &OwnerSelection::new([owned.clone()]), &bounds, &storage).is_ok());
         let (dimensions, units) = parts();
         assert_eq!(
             admit(
                 dimensions,
                 units,
                 &OwnerSelection::new([source_owner("other")])
-            )
+            , &bounds, &storage)
             .unwrap_err(),
-            UnitDefinitionRefusal::Graph
+            fsl_package_read::bare_units::UnitTableReadFailure::Refused(UnitDefinitionRefusal::Graph)
         );
     }
 
@@ -93,20 +107,22 @@ mod tests {
     #[trace("TC-1333", "FR-533-AC-19")]
     #[test]
     fn an_unreduced_conversion_spelling_is_refused() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let spelled = |numerator: &str, denominator: &str| CheckedRational {
             numerator: numerator.into(),
             denominator: denominator.into(),
         };
-        assert!(rational(&spelled("1", "2")).is_some());
-        assert!(rational(&spelled("2", "4")).is_none());
-        assert!(rational(&spelled("0", "1")).is_some());
-        assert!(rational(&spelled("0", "3")).is_none());
+        assert!(rational(&spelled("1", "2"), &bounds, &storage).expect("the generous fixture allowance admits").is_some());
+        assert!(rational(&spelled("2", "4"), &bounds, &storage).expect("the generous fixture allowance admits").is_none());
+        assert!(rational(&spelled("0", "1"), &bounds, &storage).expect("the generous fixture allowance admits").is_some());
+        assert!(rational(&spelled("0", "3"), &bounds, &storage).expect("the generous fixture allowance admits").is_none());
     }
 
     fn admitted_units(
         name: &str,
         declarations: &str,
-    ) -> (fsl_package_base::Emission, std::sync::Arc<CheckedPackageV2>) {
+    ) -> (std::sync::Arc<fsl_package_base::Emission>, std::sync::Arc<CheckedPackageV2>) {
+        let (bounds, storage) = crate::emit::tests::execution();
         use filament_contract_model::CheckedPackageEvidence;
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::check::PackageDeclarations;
@@ -128,7 +144,7 @@ mod tests {
             fsl_forms::build_unit(&parsed).expect("the unit forms"),
             Vec::new(),
             Vec::new(),
-        )
+         &bounds, &storage)
         .expect("the unit assembles");
         let checked = crate::CheckedPackage::link(
             declarations
@@ -190,11 +206,11 @@ mod tests {
             .expect("the actual admitted units join");
         assert_eq!(
             bare.time_unit_scale("s"),
-            Some(Rational::from_integer(Integer::one()))
+            Some(&fraction(1, 1))
         );
         assert_eq!(
             bare.time_unit_scale("ms"),
-            Some(Rational::new(Integer::one(), Integer::from(1000_i64)).unwrap())
+            Some(&fraction(1, 1000))
         );
         assert!(bare.declares_unit("U"));
         assert_eq!(bare.time_unit_scale("U"), None);
@@ -207,6 +223,7 @@ mod tests {
     #[trace("FR-533-AC-23", "TC-1333", "FSpec-FR-142-AC-26")]
     #[test]
     fn a_package_equivalence_resolves_its_admitted_direct_dependency() {
+        let (bounds, storage) = crate::emit::tests::execution();
         use filament_contract_model::{
             encode_checked_package_v2, CheckedDeclaredNodeId, CheckedDependencySelection,
             CheckedDimensionOperand, CheckedNodeId, CheckedNodeKind, CheckedNodePathSegment,
@@ -214,7 +231,7 @@ mod tests {
             CheckedPackageNodeRef, CheckedPackageSidecarsRef,
             CheckedPackageSourceCorrespondenceRef, CheckedTerm, NominalBody, ScalarTypeForm,
         };
-        use filament_exact::{Meter, Outcome, Quantity, ScalarLimits, UnitId};
+        use filament_exact::{Outcome, Quantity, UnitId};
         use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
         use fsl_semantics::library::LibraryName;
         let (dependency_emission, dependency) = admitted_units(
@@ -248,15 +265,15 @@ mod tests {
             matches!(&dependency.resolved_graph().nodes[foreign_index].owner,
             Some(CheckedNodeOwner::Source { authority, identity }) if &**authority == "fixture" && &**identity == "time-library")
         );
-        let local_key = wire_graph(&root)
+        let local_key = wire_graph(&root, &bounds, &storage)
             .expect("the root keys")
-            .key(&local)
+            .key(&local, &bounds, &storage)
             .expect("the local dimension key");
-        let foreign_key = wire_graph(&dependency)
+        let foreign_key = wire_graph(&dependency, &bounds, &storage)
             .expect("the dependency keys")
-            .key(&foreign)
+            .key(&foreign, &bounds, &storage)
             .expect("the exact dependency dimension key");
-        let quarter = Rational::new(Integer::from(1_i64), Integer::from(4_i64)).expect("a quarter");
+        let quarter = fraction(1, 4);
         let foreign_operand = CheckedDimensionOperand::Package(CheckedPackageNodeRef {
             package: dependency.name().into(),
             node: CheckedDeclaredNodeId::try_new(foreign.clone())
@@ -273,7 +290,7 @@ mod tests {
             (
                 [foreign_operand, local_operand],
                 [foreign, local.clone()],
-                Rational::from_integer(Integer::from(4_i64)),
+                fraction(4, 1),
             )
         };
         // As in IR's mixed dimension-operand fixture, the producer-selected
@@ -310,8 +327,18 @@ mod tests {
             NominalBody::try_dimension_equivalence(
                 operands,
                 CheckedRational {
-                    numerator: ratio.numerator().to_string().into(),
-                    denominator: ratio.denominator().to_string().into(),
+                    numerator: ratio
+                        .numerator()
+                        .to_decimal_text(&bounds, &storage)
+                        .expect("a small numerator")
+                        .to_string()
+                        .into(),
+                    denominator: ratio
+                        .denominator()
+                        .to_decimal_text(&bounds, &storage)
+                        .expect("a small denominator")
+                        .to_string()
+                        .into(),
                 },
             )
             .expect("the admitted dimension pair"),
@@ -405,8 +432,8 @@ mod tests {
             &mut budget,
         )
         .expect("dependency unit witnesses");
-        let identity_bytes = identities.to_bytes(&dependency).expect("identity bytes");
-        let equality_bytes = equality.to_bytes(&dependency).expect("equality bytes");
+        let identity_bytes = identities.to_bytes(&dependency, &bounds, &storage).expect("identity bytes");
+        let equality_bytes = equality.to_bytes(&dependency, &bounds, &storage).expect("equality bytes");
         let artifacts = [fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
             dependency.name().to_owned(),
             dependency,
@@ -419,7 +446,7 @@ mod tests {
             .expect("the actual dependency artifacts join");
         bare.replace_units_for_test(read_unit_table(&admitted, root_equality.source_units(), &mut budget)
             .expect("the admitted local unit definitions"));
-        let table = world_units(&bare).expect("the Package operand reconstructs the runtime graph");
+        let table = world_units(&bare, &bounds, &storage).expect("the Package operand reconstructs the runtime graph");
         let declared_unit = |package: &CheckedPackageV2| {
             let node = package
                 .resolved_graph()
@@ -432,48 +459,37 @@ mod tests {
                     )
                 })
                 .expect("the actual declared unit");
-            UnitId::declared(
-                wire_graph(package)
+            UnitId::Declared(
+                wire_graph(package, &bounds, &storage)
                     .expect("the keys")
-                    .key(&node.node_id)
+                    .key(&node.node_id, &bounds, &storage)
                     .expect("the unit key"),
             )
         };
         let source = Quantity::new(
-            Rational::from_integer(Integer::one()),
+            fraction(1, 1),
             declared_unit(&admitted),
         );
         let target = declared_unit(&artifacts[0].package);
-        let mut meter = Meter::new(ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        });
         let Outcome::Completed(converted) = convert_quantity(
             table.resolve(&source).expect("the local source unit"),
             table
                 .get(target.clone())
                 .expect("the actual dependency unit"),
             &QuantityTarget::Exact,
-            &mut meter,
+            &bounds,
+            &storage,
         )
         .expect("the class conversion is eligible") else {
             panic!("the exact conversion completes");
         };
         let (quantity, _) = converted
-            .identified_quantity()
+            .identified_quantity(filament_canonical::Limits::new(1 << 20), &bounds, &storage)
+            .expect("the admitted conversion")
             .expect("the exact target quantity");
         assert_eq!(
             quantity.magnitude(),
-            &Rational::new(Integer::from(1_i64), Integer::from(4_i64)).expect("a quarter")
+            &fraction(1, 4)
         );
         assert_eq!(quantity.unit(), &target);
     }

@@ -384,14 +384,14 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
     let end = start + "self.versionNumber".len();
     assert_eq!((region.start(), region.end()), (start as u64, end as u64));
     let evaluation_at = |location| filament_eval::Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
-            filament_exact::SemanticStop::Refused(filament_exact::Refusal::IntegerOutOfDomain {
+        outcome: FamilyOutcome::Evaluated(Outcome::Refused(
+            filament_exact::Refusal::IntegerOutOfDomain {
                 target: Box::new(filament_exact::IntegerInterval::spanning(
                     filament_exact::Integer::from(0_i64),
                     filament_exact::Integer::from(9_i64),
                 )),
-            }),
-        ))),
+            },
+        )),
         location: Some(location),
         losses: Vec::new(),
         frame_depth: 0,

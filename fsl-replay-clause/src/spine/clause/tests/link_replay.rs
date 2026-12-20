@@ -24,7 +24,7 @@ fn replay_frame(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<FrameReplayResult, fsl_replay_certificate_check::execute::refusal::ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_frame(wire, &packages, envelope, limits, &filament_exact::Cancel::new())
+    crate::replay_frame(wire, &packages, envelope, limits)
 }
 
 const PACKAGE: &str = "test/orders";
@@ -250,7 +250,7 @@ fn replay_rehome(modifies: &[String], change: ClaimedChange) -> FrameReplayResul
     let unit = orders_unit(modifies);
     let (invocation, documents) = invocation_i();
     let graph = unit.compiled.package.checker_record();
-    let identifier = |text: &str| crate::kernel_fixture::identifier(text);
+    let identifier = |text: &str| Identifier::new(text).expect("an identifier");
     let selection = graph
         .resolve_operation(
             &identifier("Orders"),

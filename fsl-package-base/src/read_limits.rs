@@ -95,14 +95,12 @@ impl NativeJoinLimits {
     /// charges admitted before the current join.
     #[must_use]
     pub fn from_budget(budget: &filament_contract_model::NativeJoinBudget) -> Self {
-        Self::new(budget.work_limit(), budget.storage_limit())
+        Self::new(budget.visit_limit(), budget.storage().bound())
     }
 
     /// Map an exhausted native join using this pass's original ceilings and
-    /// the budget's first unpaid charge. A bound retained by the owner refusal
-    /// remains authoritative.
-    /// Returns `None` for a non-budget error or a budget without a recorded
-    /// unpaid charge. `native` and `budget` must come from the same pass.
+    /// the stop the owner refusal retains.
+    /// Returns `None` for a non-budget error. `native` must come from this pass.
     pub fn refusal(
         self,
         native: impl Into<crate::NativeJoinFailure>,
@@ -113,35 +111,34 @@ impl NativeJoinLimits {
         Some(crate::NativeJoinLimitError { native, limit })
     }
 
-    /// Derive the stage diagnostic from the original native budget and owner.
+    /// Derive the stage diagnostic from the original native refusal and the
+    /// ceilings of the same caller budget.
     #[implements("FR-531-AC-30")]
     pub(crate) fn project_refusal(
         self,
         native: &crate::NativeJoinFailure,
         budget: &filament_contract_model::NativeJoinBudget,
     ) -> Option<LimitExceeded> {
-        use crate::NativeJoinCause;
-
         let setting = native.setting()?;
-        let unpaid = budget.first_unpaid()?;
-        let (bound, consumed) = match unpaid.kind {
-            filament_contract_model::NativeJoinChargeKind::Work => {
-                (self.work, budget.consumed().work)
-            }
-            filament_contract_model::NativeJoinChargeKind::Storage => {
-                (self.storage, budget.consumed().storage)
-            }
-        };
-        let bound = match native.native() {
-            NativeJoinCause::Projection(error) => error.configured_bound.unwrap_or(bound),
-            NativeJoinCause::Rows(error) => error.configured_bound().unwrap_or(bound),
-            NativeJoinCause::Equality(_)
-            | NativeJoinCause::SourceEnum(_)
-            | NativeJoinCause::UnitDefinitions { .. }
-            | NativeJoinCause::PopulationCatalog { .. } => bound,
-        };
-        let actual = u128::from(consumed).saturating_add(unpaid.amount);
-        Some(LimitExceeded::new(setting, bound, actual))
+        if let Some(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit {
+                bound, requested, ..
+            },
+        )) = native.stop()
+        {
+            return Some(LimitExceeded::new(
+                setting,
+                *bound,
+                crate::native_join_failure::needed_amount(*requested),
+            ));
+        }
+        let visits = budget.visits();
+        let attempted = budget.visit_denial().map_or(1, |denial| denial.visits);
+        Some(LimitExceeded::new(
+            setting,
+            self.work,
+            u128::from(visits).saturating_add(attempted),
+        ))
     }
 
     /// Limits of `work` steps and `storage` units.
@@ -198,13 +195,40 @@ impl V2ReadLimits {
     }
 
     /// The native-join and strict-read budget of a pass over a package read
-    /// under these limits; every join and read charge shares this value.
+    /// under these limits; every join and read charge shares this value. Its
+    /// value bounds are [`Self::value_limits`], so a pass over an admitted
+    /// package holds every value the read admitted.
     #[must_use]
     #[implements("FR-255-AC-51")]
     pub fn native_join_budget(&self) -> filament_contract_model::NativeJoinBudget {
-        self.native_join_limits()
-            .budget()
-            .with_read_storage_limit(self.read_storage_bytes)
+        let budget = filament_contract_model::NativeJoinBudget::new(
+            self.work,
+            self.storage.saturating_add(self.read_storage_bytes),
+        );
+        let storage = budget.storage().clone();
+        let bounds =
+            filament_exact::Bounds::new(self.value_limits(), filament_exact::Cancel::new());
+        budget.with_execution(&bounds, &storage)
+    }
+
+    /// The value bounds IR's strict read derives from [`Self::for_ir`]:
+    /// text, digit and scalar limits of `i2.input_bytes`, integer bits four
+    /// times that, unit edges of `i2.edges` and value occurrences of
+    /// `i2.occurrences`.
+    #[must_use]
+    #[implements("FR-255-AC-1")]
+    pub fn value_limits(&self) -> filament_exact::ValueLimits {
+        let ir = self.for_ir();
+        filament_exact::ValueLimits {
+            integer_bits: ir.bytes.saturating_mul(4),
+            decimal_digits: ir.bytes,
+            scale_expansion: ir.bytes,
+            text_input_bytes: ir.bytes,
+            text_scalars: ir.bytes,
+            normalized_scalars: ir.bytes,
+            unit_edges: ir.edges,
+            value_occurrences: ir.occurrences,
+        }
     }
 
     /// These limits with the native-join storage ceiling set to `bound`.

@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::probability_certificate::document::ProbabilityDocumentLimits;
-use fsl_foundation::exec::Exec;
+use crate::probability_certificate::ProbabilityCheck;
+use filament_exact::Cancel;
 use ix_trace_rs::implements;
 
 /// A sufficient first-race proof. The initial point is independently obtained
@@ -24,7 +25,8 @@ pub(in crate::probability_certificate) fn first_free_undefined_race(
     elapsed: &Rational,
     selected: &ScheduledIdentity,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<bool, Error> {
     if !matches!(
@@ -44,7 +46,8 @@ pub(in crate::probability_certificate) fn first_free_undefined_race(
     }
     let mut budget = Budget {
         limits,
-        exec,
+        cancel,
+        meter,
         storage,
     };
     let grid = grid::reconstruct(timed, original, &mut budget)?;
@@ -56,17 +59,23 @@ pub(in crate::probability_certificate) fn first_free_undefined_race(
     }
     let selected = {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.exec,
+            budget.meter,
             budget.storage,
             limits.storage_bytes,
+            cancel,
         );
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let pending = timed
             .system()
-            .pending_key_bytes_with_budget(selected, &[], identity, &mut admission, exec.bounds().cancel())
+            .pending_key_bytes_with_budget(selected, &[], identity, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?;
-        Schedule::read_pending_with_budget(&pending, identity, &mut admission, exec.bounds().cancel())
-            .map_err(|error| admission.refusal(error))?
+        Schedule::read_pending_with_budget(
+            &pending,
+            identity,
+            admission.meter().bounds(),
+            admission.meter().storage(),
+        )
+        .map_err(|error| admission.refusal(error))?
     };
     let plans = plans::enumerate(
         &ready,
@@ -76,7 +85,7 @@ pub(in crate::probability_certificate) fn first_free_undefined_race(
     )?;
     let mut unresolved_tie = false;
     for plan in plans {
-        budget.work()?;
+        budget.work(plan.tie.len().saturating_add(1))?;
         if plan.tie.binary_search(&selected).is_err()
             || !plan
                 .cell

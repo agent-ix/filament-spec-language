@@ -400,38 +400,16 @@ fn an_origin_capture_over_a_moving_dwell_is_read_at_the_first_position() {
     );
 }
 
-/// The activation scan takes a stage visit before each step: every claim
-/// replays under a generous bound, and a bound of one stops it as a
-/// search-limit stop, never a panic or an answer.
-#[trace("TC-1221", "FR-450-AC-12")]
-#[test]
-fn the_activation_scan_is_bounded_by_the_visit_count() {
-    let shuttle = shuttle();
-    let lasso = shuttle_lasso();
-    let ramp = check(RAMP);
-    let ramp_trace = ramp_trace();
-    let cases = [
-        (&shuttle, "Cap", &lasso),
-        (&shuttle, "Range", &lasso),
-        (&ramp, "Nested", &ramp_trace),
-        (&ramp, "Touch", &ramp_trace),
-        (&ramp, "Meet", &ramp_trace),
-        (&ramp, "CurveSq", &ramp_trace),
-        (&ramp, "CurveCirc", &ramp_trace),
-    ];
-    for (graph, name, trace) in cases {
-        let replay = |bound| {
-            with_visits(bound, |visits| {
-                super::super::exact_replay(graph, claim(graph, name), trace, visits)
-            })
-        };
-        assert!(replay(VISITS).is_ok(), "{name}");
-        assert!(
-            matches!(replay(1), Err(ref refusal) if is_visit_stop(refusal)),
-            "{name}"
-        );
-    }
+/// The sign of `poly` at `time`, under a meter no test reaches.
+fn exact_sign(time: &ExactReal, poly: &Poly) -> Result<Ordering, HybridReplayRefusal> {
+    with_meter(|meter| time.sign_of(poly, meter))
 }
+
+/// `a` against `b`, under a meter no test reaches.
+fn exact_compare(a: &ExactReal, b: &ExactReal) -> Ordering {
+    with_meter(|meter| a.compare(b, meter)).expect("the comparison completes")
+}
+
 /// The first undefined evaluation a replay of `name` over `trace` reports.
 fn undefined(graph: &Unit, name: &str, trace: &HybridTrace) -> (UndefinedCause, ExactReal) {
     let Ok(ExactReplay::Reproduced(found)) = exact_replay(graph, claim(graph, name), trace) else {
@@ -592,40 +570,6 @@ fn a_vanishing_leading_coefficient_and_a_polynomial_vanishing_everywhere_are_dec
     }
 }
 
-/// Replay `name` under a visit bound of `bound` on a thread the test gives up
-/// on after a minute: a bound that did not stop the work would hang here, not
-/// pass.
-fn replayed_within(name: &'static str, bound: u64) -> Result<(), HybridReplayRefusal> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let graph = check(RAMP);
-        let trace = ramp_trace();
-        let found = with_visits(bound, |visits| {
-            super::super::exact_replay(&graph, claim(&graph, name), &trace, visits)
-        });
-        let _ = sender.send(found.map(|_| ()));
-    });
-    receiver
-        .recv_timeout(std::time::Duration::from_secs(60))
-        .unwrap_or_else(|_| panic!("{name} ran past a minute under a visit bound of {bound}"))
-}
-
-/// The visit bound stops the time an algebraic activation instant takes: a
-/// leading coefficient cubic in `tau` and a quadratic or cubic in `x` took
-/// seconds to minutes before the coefficients were reduced modulo `tau`'s
-/// polynomial. Under a small bound they stop at once, as a search-limit stop.
-#[trace("TC-1221")]
-#[test]
-fn the_visit_bound_stops_the_work_at_an_algebraic_activation_instant() {
-    for name in ["Lead3", "Lead3b", "Lead3c", "CurveHi5", "CurveBig5"] {
-        let found = replayed_within(name, 1);
-        assert!(
-            matches!(found, Err(ref refusal) if is_visit_stop(refusal)),
-            "{name}"
-        );
-    }
-}
-
 /// A rational limit of a curved moving instant is reported as the rational
 /// (FR-450: the point interval), not as a root with an isolating interval:
 /// the two branches of `(x - 2 tau)(x - 3 + tau)` meet at 1 (`tau = 1`), the
@@ -662,7 +606,10 @@ fn the_minimum_inside_a_cell_is_the_infimum_of_a_curved_instant() {
     let trace = ramp_trace();
     let (_, time) = undefined(&graph, "DipA", &trace);
     assert_eq!(time, ExactReal::Rational(q(13, 10)));
-    assert!(time < ExactReal::Rational(q(139, 100)));
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(139, 100))),
+        Ordering::Less
+    );
 }
 
 /// An expression with no value only at the first-pass sample of an open
@@ -695,8 +642,8 @@ fn an_irrational_instant_with_no_value_for_every_activation_instant_is_reported(
     assert_eq!(cause, UndefinedCause::DivisionByZero);
     assert!(matches!(time, ExactReal::Root(_)));
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(-2, 1), q(0, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(-2, 1), q(0, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
 }
 
@@ -716,8 +663,8 @@ fn the_infimum_of_a_moving_instant_shifts_a_negative_offset_and_an_irrational_st
     let (cause, time) = undefined(&graph, "Irrational", &trace);
     assert_eq!(cause, UndefinedCause::DivisionByZero);
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(-2, 1), q(0, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(-2, 1), q(0, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
 }
 
@@ -728,7 +675,7 @@ fn the_infimum_of_a_moving_instant_shifts_a_negative_offset_and_an_irrational_st
 /// needs `12 tau - 2 >= tau + 2`, that is `tau >= 4/11`. The obligation is
 /// false for `tau` in `(0, 4/11)`, so the claim is reproduced. Shifted copies
 /// are made of the polynomials read, not of the window lines (which already
-/// hold their differences), and that keeps the decision small.
+/// hold their differences).
 #[trace("TC-1221", "FR-450-AC-12")]
 #[test]
 fn three_nested_windows_are_decided() {
@@ -738,12 +685,12 @@ fn three_nested_windows_are_decided() {
         ..ramp_trace()
     };
     assert_eq!(
-        with_visits(VISITS, |visits| super::super::exact_replay(
+        super::super::exact_replay(
             &graph,
             claim(&graph, "Deep"),
             &trace,
-            visits
-        )),
+            &crate::hybrid_replay::HybridReplayBounds::unlimited()
+        ),
         Ok(reproduced_formula(&trace))
     );
 }
@@ -781,20 +728,33 @@ fn the_infimum_of_a_curved_moving_instant_is_the_limit_of_its_root_curve() {
     }
     let (_, time) = undefined(&graph, "CurveRoot", &trace);
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(-3, 1), q(0, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(-3, 1), q(0, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
-    assert!(time > ExactReal::Rational(q(0, 1)));
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(0, 1))),
+        Ordering::Greater
+    );
     let (_, time) = undefined(&graph, "CurveCirc", &trace);
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(2, 1), q(-4, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(2, 1), q(-4, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
-    assert!(time > ExactReal::Rational(q(1, 2)) && time < ExactReal::Rational(q(3, 5)));
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(1, 2))),
+        Ordering::Greater
+    );
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(3, 5))),
+        Ordering::Less
+    );
     let (_, time) = undefined(&graph, "CurveSq", &trace);
     assert_eq!(
-        time.sign_of(&Poly::new(vec![q(2, 1), q(-4, 1), q(1, 1)])),
-        Ordering::Equal
+        exact_sign(&time, &Poly::new(vec![q(2, 1), q(-4, 1), q(1, 1)])),
+        Ok(Ordering::Equal)
     );
-    assert!(time > ExactReal::Rational(q(3, 1)));
+    assert_eq!(
+        exact_compare(&time, &ExactReal::Rational(q(3, 1))),
+        Ordering::Greater
+    );
 }

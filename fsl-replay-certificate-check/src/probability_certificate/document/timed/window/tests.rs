@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use crate::{ExactProbabilityValue, ProbabilityDocumentLimit};
-use crate::exec_fixture::Root;
 use ix_trace_rs::trace;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
@@ -47,15 +46,18 @@ fn delay_fraction(horizon: u64, scale: u64) -> WindowQuery {
     }
 }
 
-fn with_arithmetic<T>(f: impl FnOnce(&mut Arithmetic<'_>) -> T) -> T {
+fn with_arithmetic<T>(f: impl FnOnce(&mut Arithmetic<'_, '_>) -> T) -> T {
     let limits = crate::probability_certificate::document::tests::limits();
-    let root = Root::new();
-    let exec = root.exec();
+    let cancel = Cancel::new();
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     f(&mut Arithmetic {
         limits,
-        exec: &exec,
+        meter,
         storage: &mut storage,
+        cancel: &cancel,
     })
 }
 
@@ -178,13 +180,12 @@ fn delay_fraction_physical_scalars_use_original_storage_and_cancel() {
         assert_eq!(*work.storage, 0);
     });
     with_arithmetic(|work| {
-        work.exec
-            .bounds()
-            .cancel()
-            .cancel(filament_exact::CancelCause::Deadline);
+        work.cancel.cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(
             keyed.delay_sums(work),
-            Err(ProbabilityDocumentError::Stopped(_))
+            Err(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
         ));
         assert_eq!(*work.storage, 0);
     });
@@ -199,13 +200,12 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     let system = world.system();
     let claims = world.package.checked().probabilistic_model().claims();
     let limits = crate::probability_certificate::document::tests::limits();
-    let root = Root::new();
-    let exec = root.exec();
+    let cancel = Cancel::new();
     let mut storage = 0;
     let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
     assert!(fsl_semantics::check::claim_reads_clock(clock));
     assert!(matches!(
-        window_claim(&system, clock, 1, limits, &exec, &mut storage),
+        window_claim(&system, clock, 1, limits, &cancel, &mut storage),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     let huge = claims.iter().find(|claim| claim.name() == "Huge").unwrap();
@@ -213,7 +213,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     assert!(horizon.numerator().magnitude_bits() > 128);
     let mut oversize_storage = 0;
     assert!(matches!(
-        window_claim(&system, huge, 1, limits, &exec, &mut oversize_storage),
+        window_claim(&system, huge, 1, limits, &cancel, &mut oversize_storage),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     assert_eq!(
@@ -222,7 +222,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     );
     let data = claims.iter().find(|claim| claim.name() == "Data").unwrap();
     assert!(!fsl_semantics::check::claim_reads_clock(data));
-    let admitted = window_claim(&system, data, 1, limits, &exec, &mut storage)
+    let admitted = window_claim(&system, data, 1, limits, &cancel, &mut storage)
         .unwrap()
         .unwrap();
     let timed = TimedSystem::for_subject(&system, data.subject()).unwrap();
@@ -238,11 +238,11 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     let binding = claim_binding(&system, data).unwrap().unwrap().reference;
     let before = admitted
         .watch
-        .read(&system, Some(&binding), initial.discrete(), &exec)
+        .read(&system, Some(&binding), initial.discrete(), &cancel)
         .unwrap();
     let after = admitted
         .watch
-        .read(&system, Some(&binding), delayed.discrete(), &exec)
+        .read(&system, Some(&binding), delayed.discrete(), &cancel)
         .unwrap();
     assert_eq!(before, after);
     let steps = timed.guarded_steps(delayed.discrete()).unwrap();
@@ -253,7 +253,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
         assert_eq!(
             admitted
                 .watch
-                .read(&system, Some(&binding), post, &exec)
+                .read(&system, Some(&binding), post, &cancel)
                 .unwrap(),
             before
         );
@@ -757,8 +757,6 @@ fn graph_of(states: Vec<FixtureState>) -> CheckerGraph {
 #[trace("FR-204-AC-57")]
 #[test]
 fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
-    let root = Root::new();
-    let exec = root.exec();
     let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
     let initial = key(0);
     let row = key(1);
@@ -827,7 +825,8 @@ fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
                 &policies,
                 &ranks,
                 objective,
-                &exec,
+                meter(),
+                &Cancel::new(),
             ))
             .unwrap(),
             Some(value)
@@ -844,8 +843,6 @@ fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
 #[trace("FR-204-AC-57")]
 #[test]
 fn reset_checker_rejects_each_forged_reset_part() {
-    let root = Root::new();
-    let exec = root.exec();
     let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
     let (initial, row, zero_root, one_root) = (key(0), key(1), key(2), key(3));
     let graph = || {
@@ -919,7 +916,8 @@ fn reset_checker_rejects_each_forged_reset_part() {
             &policies,
             &ranks,
             ProbabilityObjective::Minimum,
-            &exec,
+            meter(),
+            &Cancel::new(),
         )
     };
     assert_eq!(
@@ -958,20 +956,27 @@ fn reset_checker_rejects_each_forged_reset_part() {
     ));
 }
 
+/// A fresh check that lives for the whole test process, so the call sites can
+/// pass it inline.
+fn meter() -> &'static ProbabilityCheck<'static> {
+    let limits = crate::probability_certificate::document::tests::limits();
+    let bounds: &'static ProbabilityBounds =
+        Box::leak(Box::new(ProbabilityBounds::new(&limits, &Cancel::new())));
+    Box::leak(Box::new(ProbabilityCheck::start(bounds)))
+}
+
 /// FR-921-AC-22: a two-state class with no terminal is not absorbing and
 /// the window check refuses it; a leaky self-loop that exits to a
 /// terminal, and a chain, are absorbing.
 #[test]
 #[trace("TC-2490", "FR-921-AC-22")]
 fn checker_refuses_a_graph_that_is_not_absorbing() {
-    let root = Root::new();
-    let exec = root.exec();
     let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
     let closed = graph_of(vec![
         (key(0), None, vec![vec![(key(1), int(1))]]),
         (key(1), None, vec![vec![(key(0), int(1))]]),
     ]);
-    assert!(!(absorbing(&closed, &exec)).unwrap());
+    assert!(!(absorbing(&closed, meter(), &Cancel::new())).unwrap());
     let leaky = graph_of(vec![
         (
             key(0),
@@ -980,7 +985,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         ),
         (key(1), Some(true), Vec::new()),
     ]);
-    assert!((absorbing(&leaky, &exec)).unwrap());
+    assert!((absorbing(&leaky, meter(), &Cancel::new())).unwrap());
     // A choice that stays in a closed pair keeps its state out, though
     // another choice exits.
     let partly = graph_of(vec![
@@ -992,7 +997,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         (key(1), None, vec![vec![(key(0), int(1))]]),
         (key(2), Some(false), Vec::new()),
     ]);
-    assert!(!(absorbing(&partly, &exec)).unwrap());
+    assert!(!(absorbing(&partly, meter(), &Cancel::new())).unwrap());
 }
 
 /// FR-921-AC-22: a member of a zero-time end component with no exit is
@@ -1001,8 +1006,6 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
 #[test]
 #[trace("TC-2490", "FR-921-AC-22")]
 fn checker_lock_pre_pass_needs_a_derived_value() {
-    let root = Root::new();
-    let exec = root.exec();
     let locked = crate::digital_probability_product_key(crate::DigitalProductKeyInput {
         binding: None,
         discrete: serde_json::json!([]),
@@ -1043,7 +1046,7 @@ fn checker_lock_pre_pass_needs_a_derived_value() {
             &mut graph(),
             &watch,
             &mut terminals,
-            &exec,
+            &Cancel::new(),
             &mut GraphWork::default(),
         ),
         Err(ProbabilityDocumentError::Unsupported)
@@ -1057,7 +1060,7 @@ fn checker_lock_pre_pass_needs_a_derived_value() {
         &mut rebuilt,
         &watch,
         &mut terminals,
-        &exec,
+        &Cancel::new(),
         &mut GraphWork::default(),
     )
     .expect("the lock is valued");

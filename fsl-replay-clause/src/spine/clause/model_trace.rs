@@ -35,7 +35,7 @@ use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
 };
-
+use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
@@ -198,6 +198,13 @@ pub(super) fn run_model(
         decisive: None,
         counterexample: None,
     };
+    let cancel = run.cancel.cloned().unwrap_or_default();
+    if let Some(cause) = cancel.cause() {
+        return stopped(
+            ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+            admitted,
+        );
+    }
     let Some(over) = over else {
         return stopped(
             refused(
@@ -225,6 +232,12 @@ pub(super) fn run_model(
     // by FR-106 before the behaviour is simulated over their populations.
     let graph = run.package.checker_record();
     for document in universe_documents {
+        if let Some(cause) = cancel.cause() {
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+                admitted,
+            );
+        }
         match admit_trace_snapshot(
             graph.model_inputs(),
             graph.scope().types(),
@@ -259,13 +272,20 @@ pub(super) fn run_model(
             expansion: ExpansionLimits {
                 max_candidates: *max_candidates,
             },
-            meter: *run.exec.bounds().limits(),
+            meter: run.accounting,
             emit: run.emit,
         },
     };
-    let system = match ModelSystem::new(request) {
-        Ok(system) => system,
-        Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
+    let system = ModelSystem::new_with_cancel(request, &cancel);
+    let system = match (cancel.cause(), system) {
+        (Some(cause), _) => {
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+                admitted,
+            );
+        }
+        (None, Ok(system)) => system,
+        (None, Err(failure)) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
     let instances = match claim_instances(&system, over_type) {
         Ok(instances) => instances,
@@ -302,11 +322,15 @@ pub(super) fn run_model(
         &payload,
         evaluator_clause,
         &letters,
-        run.exec,
+        run.accounting,
+        &cancel,
     ) {
         Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
         Ok(ModelTraceEnd::Stopped(stop)) => {
-            return stopped(expansion_stop(&stop, *max_candidates), admitted);
+            return stopped(
+                expansion_stop(&stop, run.accounting, *max_candidates),
+                admitted,
+            );
         }
         Err(refusal) => return stopped(replay_refusal(refusal), admitted),
     };
@@ -318,6 +342,7 @@ pub(super) fn run_model(
         decisive,
         observation,
         undefined,
+        mut meter,
         ..
     } = evaluated;
     if let Some(failure) = use_failure {
@@ -335,7 +360,7 @@ pub(super) fn run_model(
         outcome,
         run.package.checker_record(),
         run.sources,
-        run.exec,
+        &mut meter,
     );
     let violated = matches!(
         disposition,
@@ -362,7 +387,7 @@ pub(super) fn run_model(
                             authority: observed.identity.authority,
                             identity: observed.identity.identity,
                         },
-                        run.exec,
+                        &mut meter,
                     ) {
                         Ok(record) => decisive_record = record,
                         Err(stopped_at) => disposition = *stopped_at,
@@ -408,10 +433,7 @@ pub(super) fn run_model(
     ModelRun {
         counterexample,
         disposition,
-        usage: ClauseRunUsage {
-            admission_consumed: admitted,
-            ..ClauseRunUsage::default()
-        },
+        usage: ClauseRunUsage::from_meter(&meter, admitted),
         decisive: decisive_record,
     }
 }
@@ -472,7 +494,7 @@ pub(super) fn run_behaviours(
             expansion: ExpansionLimits {
                 max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
             },
-            meter: *run.exec.bounds().limits(),
+            meter: run.accounting,
             emit: run.emit,
         },
     };
@@ -497,7 +519,7 @@ pub(super) fn run_behaviours(
         &letters,
         &instances,
         max_steps,
-        run.exec,
+        run.accounting,
     ) {
         Ok(behaviours) => ClauseDisposition::TemporalValuation(Box::new(
             super::TemporalValuation::from_node(node, graph, None, Some(behaviours)),
@@ -525,10 +547,8 @@ pub struct PackageBehaviours<'a> {
     pub initial: &'a fsl_semantics::model::observation::DocumentRef,
     /// FR-106's observation limits.
     pub observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    /// The value limits every value of the run fits.
-    pub accounting: filament_exact::ValueLimits,
-    /// The handle the run polls; the caller arms its deadline.
-    pub cancel: &'a filament_exact::Cancel,
+    /// The evaluation meter's accounting limits.
+    pub accounting: filament_exact::ScalarLimits,
     /// The longest behaviour, in steps.
     pub max_steps: usize,
     /// The ceiling on the bytes of each package emission the run makes
@@ -562,12 +582,9 @@ pub fn run_package_behaviours(
         initial,
         observation_limits,
         accounting,
-        cancel,
         max_steps,
         emit,
     } = request;
-    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let Some(mut universes) = universes(snapshots, std::slice::from_ref(initial)) else {
         return Err(Box::new(
             faulted_run("admitted-universe-snapshot-reads").disposition,
@@ -612,7 +629,7 @@ pub fn run_package_behaviours(
         &letters,
         &instances,
         max_steps,
-        &exec,
+        accounting,
     )
     .map_err(|refusal| Box::new(behaviour_valuation_refusal(refusal)))
 }
@@ -628,13 +645,22 @@ fn behaviour_valuation_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
 }
 
 /// The disposition of an expansion that stopped before the behaviour was
-/// replayed (FR-203, FR-126): the candidate bound it reached and its value in
-/// the run. A stop that names no bound is a fault, never a completed run.
-pub(super) fn expansion_stop(stop: &ExpansionStop, max_candidates: u64) -> ClauseDisposition {
+/// replayed (FR-203, FR-126): the bound it reached, or the `accounting.*`
+/// counter, and its value in the run. A stop that names no bound is a fault,
+/// never a completed run.
+pub(super) fn expansion_stop(
+    stop: &ExpansionStop,
+    accounting: filament_exact::ScalarLimits,
+    max_candidates: u64,
+) -> ClauseDisposition {
     let reached = match stop.limit {
         Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
             limit: ModelCheckLimit::MaxCandidates,
             value: max_candidates,
+        },
+        Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
+            limit: ModelCheckLimit::EvaluationMeter { counter },
+            value: meter_bound(&accounting, counter),
         },
         None => {
             return ClauseDisposition::EvaluateFault(
@@ -735,6 +761,9 @@ pub(super) fn claim_instances(
 /// admission failure, or `invalid_runtime_input`/`invalid-value` naming why.
 pub(super) fn replay_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
     match refusal {
+        ReplayRefusal::Cancelled(cause) => {
+            ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause))
+        }
         ReplayRefusal::Admission(failure) => ClauseDisposition::Admit(failure),
         ReplayRefusal::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { refusal, .. }) => {
             use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
@@ -783,7 +812,11 @@ mod tests {
             limit: Some(ExpansionLimit::MaxCandidates),
         };
         let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached)) =
-            expansion_stop(&stop, 7)
+            expansion_stop(
+                &stop,
+                fsl_replay_base::limits::AccountingLimits::default().0,
+                7,
+            )
         else {
             panic!("a stop at the candidate bound is a limit");
         };
@@ -801,7 +834,11 @@ mod tests {
             limit: None,
         };
         assert!(matches!(
-            expansion_stop(&stop, 7),
+            expansion_stop(
+                &stop,
+                fsl_replay_base::limits::AccountingLimits::default().0,
+                7
+            ),
             ClauseDisposition::EvaluateFault(_)
         ));
     }

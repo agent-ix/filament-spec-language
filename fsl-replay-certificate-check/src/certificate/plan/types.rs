@@ -2,18 +2,67 @@
 //! Shared FR-650 plan-certificate data and rule interface.
 
 pub(crate) use crate::limits::plan_search::{PlanLimit, PlanSearchLimits};
-use filament_exact::{CancelCause, LimitKind, Needed, PhysicalStop, Rational, Stop};
+use filament_exact::{CancelCause, Integer, LimitKind, Needed, Rational, RationalArithmetic, Stop};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::{NotAStop, StopCause, StopRecord};
+use fsl_eval::automaton::PolicyStateError;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
 use fsl_eval::simulation::ExpansionStop;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use ix_trace_rs::implements;
 
-pub(crate) fn zero() -> Rational {
-    Rational::from_integer(filament_exact::Integer::from(0_i64))
+use crate::certificate::exact_ops::{self, Route};
+
+/// The exact zero, admitted against the route.
+pub(crate) fn zero(route: &(impl Route + ?Sized)) -> Result<Rational, Stop> {
+    exact_ops::whole(&Integer::zero(), route)
+}
+
+/// A copy of `bound`, its value admitted against the route.
+fn copy_bound(
+    bound: Option<&(Rational, bool)>,
+    route: &(impl Route + ?Sized),
+) -> Result<Option<(Rational, bool)>, Stop> {
+    bound
+        .map(|(value, attained)| Ok((exact_ops::copy_rational(value, route)?, *attained)))
+        .transpose()
+}
+
+/// A copy of `monitors`, each byte vector admitted against the route.
+pub(crate) fn copy_monitors(
+    monitors: &[Vec<u8>],
+    route: &(impl Route + ?Sized),
+) -> Result<Vec<Vec<u8>>, Stop> {
+    let mut copied = Vec::new();
+    exact_ops::growth(&mut copied, monitors.len(), route)?;
+    for monitor in monitors {
+        let mut bytes = Vec::new();
+        exact_ops::growth(&mut bytes, monitor.len(), route)?;
+        bytes.extend_from_slice(monitor);
+        copied.push(bytes);
+    }
+    Ok(copied)
+}
+
+/// A value either lent by its owner or derived and owned here.
+#[derive(Debug)]
+pub(crate) enum Lent<'a, T> {
+    /// The owner's value, borrowed.
+    Borrowed(&'a T),
+    /// A value derived for this reading.
+    Owned(T),
+}
+
+impl<T> std::ops::Deref for Lent<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        match self {
+            Self::Borrowed(value) => value,
+            Self::Owned(value) => value,
+        }
+    }
 }
 
 /// The plan lengths the declaration's `domain` admits: an integer range
@@ -66,7 +115,7 @@ pub(crate) enum ObjectiveKind {
 }
 
 /// The result of evaluating a general objective on a completed plan.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(crate) enum ObjectiveEvaluation {
     /// A comparable exact projection of the typed objective value.
     Value(Rational),
@@ -74,6 +123,24 @@ pub(crate) enum ObjectiveEvaluation {
     Undefined,
     /// A floating-point NaN excludes this plan under FR-802.
     NaN,
+}
+
+/// One instance of one dense timed policy.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PolicyInstance {
+    /// The policy's index.
+    pub(crate) policy: usize,
+    /// The instance's index within the policy.
+    pub(crate) instance: usize,
+}
+
+/// A rule's preparation of a derived step (FSpec FR-808).
+#[derive(Debug)]
+pub(crate) enum PreparedStep {
+    /// The derived step is kept as the model produced it.
+    Same,
+    /// The step with its plan-specific data attached, such as a timed delay.
+    Timed(Box<PlanStep>),
 }
 
 /// A policy monitor's verdict after reading one position.
@@ -87,7 +154,7 @@ pub(crate) enum MonitorStep {
 
 /// A plan-owned invocation identity plus its canonical runtime outcome.
 /// Native ModelTransition remains unchanged for every other model caller.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct PlanStep {
     invocation: ModelTransition,
     outcome_ordinal: Option<u64>,
@@ -98,7 +165,7 @@ pub(crate) struct PlanStep {
 }
 
 /// One model state and its exact weight in a probabilistic plan prefix.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct PlanOutcome {
     /// The model state reached on this outcome.
     pub(crate) state: ModelSimState,
@@ -108,8 +175,29 @@ pub(crate) struct PlanOutcome {
     pub(crate) monitors: Vec<Vec<u8>>,
 }
 
+impl PlanOutcome {
+    /// A copy of this outcome, its state, probability and monitors admitted
+    /// against the route.
+    pub(crate) fn copy(
+        &self,
+        system: &ModelSystem<'_>,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Self, PolicyStateError> {
+        Ok(Self {
+            state: system.clone_state_within(
+                &self.state,
+                system.identity_limits(),
+                route.bounds(),
+                route.storage(),
+            )?,
+            probability: exact_ops::copy_rational(&self.probability, route)?,
+            monitors: copy_monitors(&self.monitors, route)?,
+        })
+    }
+}
+
 /// One adversarial choice of the model's stochastic transition relation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct PlanScenario {
     /// The exact weighted support in this adversarial scenario.
     pub(crate) outcomes: Vec<PlanOutcome>,
@@ -125,28 +213,7 @@ impl PartialEq for PlanStep {
     }
 }
 impl Eq for PlanStep {}
-impl PartialOrd for PlanStep {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for PlanStep {
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (
-            &self.invocation,
-            self.outcome_ordinal,
-            &self.delay,
-            &self.objective_bound,
-        )
-            .cmp(&(
-                &other.invocation,
-                other.outcome_ordinal,
-                &other.delay,
-                &other.objective_bound,
-            ))
-    }
-}
+
 impl PlanStep {
     /// Reconstitute checker-local transition data from the base transport.
     pub(crate) fn from_certificate_step(
@@ -163,15 +230,42 @@ impl PlanStep {
     }
 
     /// Bind an invocation to an ordinal, present only for multiple outcomes.
-    pub(crate) fn new(invocation: ModelTransition, outcome_ordinal: Option<u64>) -> Self {
-        Self {
+    /// Its zero delay is admitted against the route.
+    pub(crate) fn new(
+        invocation: ModelTransition,
+        outcome_ordinal: Option<u64>,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Self, Stop> {
+        Ok(Self {
             invocation,
             outcome_ordinal,
-            delay: zero(),
+            delay: zero(route)?,
             objective_bound: None,
             native: None,
             scheduled: None,
-        }
+        })
+    }
+
+    /// A copy of this step: its invocation, delay and objective bound admitted
+    /// against the route, its native values and scheduled identity shared.
+    pub(crate) fn copy(
+        &self,
+        system: &ModelSystem<'_>,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Self, PolicyStateError> {
+        Ok(Self {
+            invocation: system.clone_transition_within(
+                &self.invocation,
+                system.identity_limits(),
+                route.bounds(),
+                route.storage(),
+            )?,
+            outcome_ordinal: self.outcome_ordinal,
+            delay: exact_ops::copy_rational(&self.delay, route)?,
+            objective_bound: copy_bound(self.objective_bound.as_ref(), route)?,
+            native: self.native.clone(),
+            scheduled: self.scheduled.clone(),
+        })
     }
 
     /// Attach a timed delay and its exact elapsed infimum contribution.
@@ -210,34 +304,30 @@ impl PlanStep {
         invocation: ModelTransition,
         outcome_ordinal: Option<u64>,
         receiver: &filament_exact::ObjectReference,
-        arguments: &[filament_exact::Value],
-        exec: &Exec<'_>,
+        arguments: Vec<filament_exact::Value>,
+        exec: &EvalContext<'_>,
     ) -> Result<Self, RuleStop> {
         exec.poll()?;
+        let stopped = |stop| RuleStop::from_stop(exec, stop);
         let mut occurrences: u64 = 2;
-        for value in arguments {
-            let count = value
-                .occ(exec.bounds(), exec.storage().budget())
-                .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+        for value in &arguments {
+            let count = value.occ(exec.bounds(), exec.builder()).map_err(stopped)?;
             occurrences = occurrences.saturating_add(count.to_u64().unwrap_or(u64::MAX));
         }
         let bound = exec.bounds().limits().value_occurrences;
         if occurrences > bound {
-            return Err(RuleStop::from_stop(
-                exec,
-                Stop::ValueLimit {
-                    limit: LimitKind::ValueOccurrences,
-                    bound,
-                    needed: Needed::Exact(occurrences),
-                },
-            ));
+            return Err(stopped(Stop::ValueLimit {
+                limit: LimitKind::ValueOccurrences,
+                bound,
+                needed: Needed::Exact(occurrences),
+            }));
         }
         Ok(Self {
             invocation,
             outcome_ordinal,
-            delay: zero(),
+            delay: zero(exec).map_err(stopped)?,
             objective_bound: None,
-            native: Some(std::sync::Arc::new((receiver.clone(), arguments.to_vec()))),
+            native: Some(std::sync::Arc::new((receiver.clone(), arguments))),
             scheduled: None,
         })
     }
@@ -249,38 +339,56 @@ impl PlanStep {
         action: &Action,
         draw: &Draw,
         system: &ModelSystem<'_>,
-        exec: &Exec<'_>,
+        exec: &EvalContext<'_>,
     ) -> Result<Self, RuleStop> {
-        let positions = system
-            .random_parameter_positions(&action.identity.operation)
-            .collect::<Vec<_>>();
+        let stopped = |stop| RuleStop::from_stop(exec, stop);
+        let malformed = || {
+            RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "plan-step",
+                "draw-arguments-fill-the-declared-positions",
+            ))
+        };
+        let mut positions = Vec::new();
+        for position in system.random_parameter_positions(&action.identity.operation) {
+            exact_ops::growth(&mut positions, 1, exec).map_err(stopped)?;
+            positions.push(position);
+        }
         let mut random = positions.iter().copied().zip(draw.random.iter());
-        let mut arguments = Vec::with_capacity(draw.transition.arguments().len());
+        let mut arguments = Vec::new();
+        exact_ops::growth(&mut arguments, draw.transition.arguments().len(), exec)
+            .map_err(stopped)?;
         let mut scheduled = action.identity.arguments.iter();
         for position in 0..draw.transition.arguments().len() {
-            if positions.binary_search(&position).is_ok() {
-                let Some((_, value)) = random.next() else {
-                    return Err(RuleStop::Cancelled(CancelCause::Requested));
-                };
-                arguments.push(value.clone());
+            let value = if positions.binary_search(&position).is_ok() {
+                random.next().map(|(_, value)| value)
             } else {
-                let Some(value) = scheduled.next() else {
-                    return Err(RuleStop::Cancelled(CancelCause::Requested));
-                };
-                arguments.push(value.clone());
-            }
+                scheduled.next()
+            };
+            let value = value.ok_or_else(malformed)?;
+            arguments.push(value.checked_copy(exec.bounds(), exec.builder()).map_err(stopped)?);
         }
         if scheduled.next().is_some() || random.next().is_some() {
-            return Err(RuleStop::Cancelled(CancelCause::Requested));
+            return Err(malformed());
         }
+        let transition = system
+            .clone_transition_within(
+                &draw.transition,
+                system.identity_limits(),
+                exec.bounds(),
+                exec.builder(),
+            )
+            .map_err(|original| RuleStop::from(PolicyStateError::NativeKey(original)))?;
         let mut step = Self::from_native(
-            draw.transition.clone(),
+            transition,
             None,
             &action.identity.receiver,
-            &arguments,
+            arguments,
             exec,
         )?;
-        step.scheduled = Some(std::sync::Arc::new(action.identity.clone()));
+        let identity = system
+            .clone_scheduled_identity_with_budget(&action.identity, system.identity_limits(), exec)
+            .map_err(|original| RuleStop::from(PolicyStateError::NativeKey(original)))?;
+        step.scheduled = Some(std::sync::Arc::new(identity));
         Ok(step)
     }
 
@@ -311,11 +419,6 @@ impl std::ops::Deref for PlanStep {
     type Target = ModelTransition;
     fn deref(&self) -> &Self::Target {
         &self.invocation
-    }
-}
-impl From<ModelTransition> for PlanStep {
-    fn from(invocation: ModelTransition) -> Self {
-        Self::new(invocation, None)
     }
 }
 
@@ -350,8 +453,9 @@ pub(crate) enum RuleStop {
     NativeEvaluation(Box<fsl_eval::simulation::model::ClauseOutcome>),
     /// Original checked call or consuming-use preparation, kept whole.
     NativeUse(fsl_eval::value::TemporalUseFailure),
-    /// Original native numeric capacity/allocation failure, retained whole.
-    NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
+    /// A kernel stop met where no route context classified it, carried
+    /// unchanged. It establishes nothing about the plan.
+    Kernel(Stop),
     /// Original model-policy operation failure not reduced to cancellation.
     NativePolicy(fsl_eval::automaton::PolicyStateError),
     /// Original native timed predicate or move stop, retained whole.
@@ -393,19 +497,18 @@ impl From<Box<StopRecord>> for RuleStop {
 }
 
 impl RuleStop {
-    /// Classify a kernel stop observed under `exec`: a bound or interruption
-    /// becomes its record, an allocation failure its native construction stop,
-    /// and anything else an evaluator fault.
-    pub(crate) fn from_stop(exec: &Exec<'_>, stop: Stop) -> Self {
-        match exec.stop_record(stop) {
-            Ok(record) => record.into(),
-            Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))) => {
-                Self::NativeConstruction(ExpansionStop::allocation(requested_bytes))
-            }
-            Err(NotAStop(_)) => Self::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "plan-reader",
-                "kernel-stop-is-a-bound-or-an-allocation",
-            )),
+    /// Carry a kernel stop observed under the route: a cancel or deadline keeps
+    /// its cause, and every other stop is carried unchanged.
+    pub(crate) fn from_stop(_exec: &EvalContext<'_>, stop: Stop) -> Self {
+        stop.into()
+    }
+}
+
+impl From<Stop> for RuleStop {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { cause } => Self::Cancelled(cause),
+            other => Self::Kernel(other),
         }
     }
 }
@@ -442,8 +545,8 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
 impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
     fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
         match original {
-            fsl_eval::automaton::PolicyStateError::Stopped(record) => record.into(),
-            fsl_eval::automaton::PolicyStateError::NativeCopy(original) => Self::NativeCopy(original),
+            fsl_eval::automaton::PolicyStateError::Stopped(stop) => Self::Kernel(stop),
+            fsl_eval::automaton::PolicyStateError::Cancelled(cause) => Self::Cancelled(cause),
             other => Self::NativePolicy(other),
         }
     }
@@ -452,7 +555,7 @@ impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
 impl From<fsl_eval::automaton::AutomatonError> for RuleStop {
     fn from(original: fsl_eval::automaton::AutomatonError) -> Self {
         match original {
-            fsl_eval::automaton::AutomatonError::Stopped(record) => record.into(),
+            fsl_eval::automaton::AutomatonError::Cancelled(cause) => Self::Cancelled(cause),
             other => Self::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(other)),
         }
     }
@@ -505,7 +608,7 @@ impl RetainedPlanSemanticIncomplete {
 /// A running exact objective value, including its family's admitted payload.
 /// The payload preserves Decimal scale and rounding state across extensions;
 /// ordering and certificate values use the exact Rational projection.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct StepTotal {
     /// Exact rational projection used for comparisons and certificate values.
     pub(crate) value: Rational,
@@ -542,36 +645,59 @@ pub(crate) trait PlanRules {
         false
     }
 
-    fn dense_policy_quiescent(&self, _states: &[&ModelSimState]) -> Result<bool, RuleStop> {
+    fn dense_policy_quiescent(
+        &self,
+        _states: &[&ModelSimState],
+        _exec: &mut EvalContext<'_>,
+    ) -> Result<bool, RuleStop> {
         Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }
 
-    fn dense_policy_instances(&mut self, _policy: usize) -> Result<usize, RuleStop> {
+    fn dense_policy_instances(
+        &mut self,
+        _policy: usize,
+        _exec: &mut EvalContext<'_>,
+    ) -> Result<usize, RuleStop> {
         Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }
 
     fn dense_policy_bad(
         &mut self,
         _owner: &mut super::timed_regions::PlanZones<'_, '_, '_>,
-        _policy: usize,
-        _instance: usize,
+        _at: PolicyInstance,
         _states: &[&ModelSimState],
         _cell: &crate::certificate::zone::Zone<filament_exact::Integer>,
         _prefix: bool,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<Vec<crate::certificate::zone::Zone<filament_exact::Integer>>, RuleStop> {
         Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }
 
     /// FSpec FR-804's step order key: operation declaration order, then the
     /// arguments in their canonical value order.
-    type StepKey: Ord + Clone;
+    type StepKey;
+
+    /// The FSpec FR-804 order of two step keys. Exact values are compared
+    /// under the route, so the order can stop.
+    ///
+    /// # Errors
+    /// [`RuleStop`] when the route stops the comparison.
+    fn compare_step_keys(
+        &mut self,
+        left: &Self::StepKey,
+        right: &Self::StepKey,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<std::cmp::Ordering, RuleStop>;
 
     /// Lend the checker-owned dense timed subject.
     fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
         None
     }
     /// Re-read the checker's own comparisons over the complete timed word.
-    fn timed_goal_bounds(&self) -> Result<Vec<(bool, Rational)>, RuleStop> {
+    fn timed_goal_bounds(
+        &self,
+        _exec: &mut EvalContext<'_>,
+    ) -> Result<Vec<(bool, Rational)>, RuleStop> {
         Ok(Vec::new())
     }
     /// Whether the original objective minimizes dense elapsed time.
@@ -584,8 +710,9 @@ pub(crate) trait PlanRules {
         &mut self,
         _plan: &PlanView<'_>,
         elapsed: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Rational, RuleStop> {
-        Ok(elapsed.clone())
+        exact_ops::copy_rational(elapsed, &*exec).map_err(|stop| RuleStop::from_stop(exec, stop))
     }
 
     /// The objective's direction.
@@ -596,7 +723,11 @@ pub(crate) trait PlanRules {
     /// # Errors
     /// [`RuleStop`] if the admitted invocation values cannot be retained or
     /// validated under the request's execution context.
-    fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop>;
+    fn step_key(
+        &mut self,
+        step: &PlanStep,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Self::StepKey, RuleStop>;
 
     /// Attach plan-specific transition data, such as a timed delay, after the
     /// source model has produced the discrete invocation and post-state.
@@ -607,10 +738,11 @@ pub(crate) trait PlanRules {
     fn prepare_step(
         &mut self,
         _prefix: &PlanView<'_>,
-        step: &PlanStep,
+        _step: &PlanStep,
         _post: &ModelSimState,
-    ) -> Result<Option<PlanStep>, RuleStop> {
-        Ok(Some(step.clone()))
+        _exec: &mut EvalContext<'_>,
+    ) -> Result<Option<PreparedStep>, RuleStop> {
+        Ok(Some(PreparedStep::Same))
     }
 
     /// The admitted native operation order when this rule uses the gated
@@ -637,7 +769,7 @@ pub(crate) trait PlanRules {
     /// Whether any requested policy has no admitted instance. Implementations
     /// must distinguish a non-reference `over` binding from an empty object
     /// population.
-    fn has_empty_policy_instance(&mut self) -> Result<bool, RuleStop> {
+    fn has_empty_policy_instance(&mut self, _exec: &mut EvalContext<'_>) -> Result<bool, RuleStop> {
         Ok(false)
     }
 
@@ -645,8 +777,11 @@ pub(crate) trait PlanRules {
     ///
     /// # Errors
     /// [`RuleStop`] before denied storage growth.
-    fn policy_states(&mut self) -> Result<Vec<Vec<u8>>, RuleStop> {
-        Ok(Vec::with_capacity(self.policy_count()))
+    fn policy_states(&mut self, exec: &mut EvalContext<'_>) -> Result<Vec<Vec<u8>>, RuleStop> {
+        let mut states = Vec::new();
+        exact_ops::growth(&mut states, self.policy_count(), &*exec)
+            .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+        Ok(states)
     }
 
     /// Compare monitor vectors through the rule's representation ledger.
@@ -657,6 +792,7 @@ pub(crate) trait PlanRules {
         &mut self,
         left: &[Vec<u8>],
         right: &[Vec<u8>],
+        _exec: &mut EvalContext<'_>,
     ) -> Result<std::cmp::Ordering, RuleStop> {
         Ok(left.cmp(right))
     }
@@ -669,6 +805,7 @@ pub(crate) trait PlanRules {
         &mut self,
         policy: usize,
         state: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, RuleStop>;
 
     /// The increment from the original prepared step, on this policy's clock.
@@ -681,8 +818,9 @@ pub(crate) trait PlanRules {
         &mut self,
         _policy: usize,
         step: &'step PlanStep,
-    ) -> Result<std::borrow::Cow<'step, Rational>, RuleStop> {
-        Ok(std::borrow::Cow::Borrowed(step.delay()))
+        _exec: &mut EvalContext<'_>,
+    ) -> Result<Lent<'step, Rational>, RuleStop> {
+        Ok(Lent::Borrowed(step.delay()))
     }
 
     /// Policy `policy`'s monitor after the actual elapsed increment and state.
@@ -695,6 +833,7 @@ pub(crate) trait PlanRules {
         monitor: &[u8],
         elapsed: &Rational,
         state: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MonitorStep, RuleStop>;
 
     /// Whether policy `policy` holds on a completed plan whose monitor is
@@ -709,13 +848,14 @@ pub(crate) trait PlanRules {
         monitor: &[u8],
         plan: &PlanView<'_>,
         last: &ModelSimState,
+        exec: &mut EvalContext<'_>,
     ) -> Result<bool, RuleStop>;
 
     /// Whether `plan` reaches the goal.
     ///
     /// # Errors
     /// [`RuleStop`] when a bound or a cancellation stops the evaluation.
-    fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop>;
+    fn goal(&mut self, plan: &PlanView<'_>, exec: &mut EvalContext<'_>) -> Result<bool, RuleStop>;
 
     /// The cost of step `index` of `plan`, for a [`ObjectiveKind::StepSum`]
     /// objective; `None` when it is undefined.
@@ -726,6 +866,7 @@ pub(crate) trait PlanRules {
         &mut self,
         plan: &PlanView<'_>,
         index: usize,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop>;
 
     /// Evaluate one step's cost with any admitted numeric payload needed by
@@ -737,8 +878,11 @@ pub(crate) trait PlanRules {
         &mut self,
         plan: &PlanView<'_>,
         index: usize,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<StepTotal>, RuleStop> {
-        Ok(self.step_cost(plan, index)?.map(StepTotal::from_rational))
+        Ok(self
+            .step_cost(plan, index, exec)?
+            .map(StepTotal::from_rational))
     }
 
     /// Extend an ordered sum after the engine has inspected the step's sign.
@@ -752,9 +896,10 @@ pub(crate) trait PlanRules {
         plan: &PlanView<'_>,
         total: &StepTotal,
         cost: &StepTotal,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<StepTotal>, RuleStop> {
         Ok(self
-            .accumulate_step_cost(plan, &total.value, &cost.value)?
+            .accumulate_step_cost(plan, &total.value, &cost.value, exec)?
             .map(StepTotal::from_rational))
     }
 
@@ -767,8 +912,9 @@ pub(crate) trait PlanRules {
         _plan: &PlanView<'_>,
         total: &Rational,
         cost: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop> {
-        self.add_objective_values(total, cost)
+        self.add_objective_values(total, cost, exec)
     }
 
     /// Add exact objective projections while constructing or checking a
@@ -777,14 +923,23 @@ pub(crate) trait PlanRules {
         &mut self,
         left: &Rational,
         right: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop> {
-        Ok(Some(left.add(right)))
+        exact_ops::rational(RationalArithmetic::Add(left, right), &*exec)
+            .map(Some)
+            .map_err(|stop| RuleStop::from_stop(exec, stop))
     }
 
     /// The constant offset of a per-step objective, evaluated independently
     /// of its steps. It is added once, including for an empty plan.
-    fn objective_offset(&mut self, _plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
-        Ok(Some(zero()))
+    fn objective_offset(
+        &mut self,
+        _plan: &PlanView<'_>,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Option<Rational>, RuleStop> {
+        zero(&*exec)
+            .map(Some)
+            .map_err(|stop| RuleStop::from_stop(exec, stop))
     }
 
     /// Complete a per-step objective from its accumulated costs and its
@@ -794,9 +949,10 @@ pub(crate) trait PlanRules {
         &mut self,
         plan: &PlanView<'_>,
         total: &Rational,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Rational>, RuleStop> {
-        match self.objective_offset(plan)? {
-            Some(offset) => self.add_objective_values(total, &offset),
+        match self.objective_offset(plan, exec)? {
+            Some(offset) => self.add_objective_values(total, &offset, exec),
             None => Ok(None),
         }
     }
@@ -806,7 +962,11 @@ pub(crate) trait PlanRules {
     ///
     /// # Errors
     /// [`RuleStop`] when a bound or a cancellation stops the evaluation.
-    fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop>;
+    fn objective(
+        &mut self,
+        plan: &PlanView<'_>,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Option<Rational>, RuleStop>;
 
     /// Evaluate a general objective while retaining the distinction between
     /// undefined values and NaNs. Existing exact adapters keep their
@@ -815,9 +975,10 @@ pub(crate) trait PlanRules {
     fn objective_evaluation(
         &mut self,
         plan: &PlanView<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<ObjectiveEvaluation, RuleStop> {
         Ok(self
-            .objective(plan)?
+            .objective(plan, exec)?
             .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value))
     }
 }

@@ -4,14 +4,13 @@
 //! package as from the checked source.
 
 use filament_checked::node::NodeKind;
-use filament_exact::Meter;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{ClauseFacts, ModelSelections};
 use ix_trace_rs::trace;
 
-use super::native_allocation_tests::{observations, observations_from};
+use super::native_allocation_tests::{observations, observations_from, test_bounds, test_context};
 use super::{CheckedPackageEvaluation, QualifiedName};
 use crate::simulation::model::PackageModelInput;
 
@@ -25,7 +24,11 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
     ));
     let package = CheckedPackage::link(checked.graph);
     let snapshots = crate::test_native_clock::snapshots();
-    let name = QualifiedName::unqualified(clause).expect("declared clause name");
+    let bounds = test_bounds();
+    let mut source_context = test_context(&bounds);
+    let name =
+        QualifiedName::unqualified(clause, source_context.bounds(), source_context.builder())
+            .expect("declared clause name");
 
     let source_observations = observations(
         clause,
@@ -35,11 +38,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         &snapshots,
     );
     let from_source = package
-        .evaluate_clause(
-            &name,
-            &source_observations,
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
-        )
+        .evaluate_clause(&name, &source_observations, &mut source_context)
         .expect("the source evaluates the clause");
     assert_eq!(from_source.completed_boolean(), Some(false), "{body}");
 
@@ -73,11 +72,18 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the package supplies its identities")
-        .with_call_model(&checked.packages, ModelNormalizationLimits::default());
+        .with_call_model(
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+            source_context.bounds(),
+            source_context.builder(),
+        )
+        .expect("the call model prepares");
     let prepared = PackageModelInput::of_timed_trace(
         &bare,
         &checked.packages,
         ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("the package's model input prepares");
     let input = prepared.input();
@@ -96,14 +102,18 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         .find(|selection| selection.identity == selected_model)
         .expect("the owner is a retained selection");
     let clock_declarations = bare
-        .clock_declaration_table()
+        .clock_declaration_table(source_context.bounds(), source_context.builder())
         .expect("the package authenticates its Clock declarations");
     let facts = ClauseFacts {
         identity: declaration.identity.clone(),
         kind: StateClauseKind::Invariant,
         context: declaration.context.clone(),
         operation: None,
-        operations: input.operations.clone(),
+        operations: crate::test_support::built(
+            input
+                .operations
+                .checked_copy(source_context.bounds(), source_context.builder()),
+        ),
         named_populations: fsl_semantics::source::state_clause_named_reads(
             package
                 .checked()
@@ -120,12 +130,9 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         &checked.packages,
         &snapshots,
     );
+    let mut package_context = test_context(&bounds);
     let from_package = bare
-        .evaluate_clause(
-            &name,
-            &package_observations,
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
-        )
+        .evaluate_clause(&name, &package_observations, &mut package_context)
         .expect("the package evaluates the clause");
     assert_eq!(
         from_package.completed_boolean(),

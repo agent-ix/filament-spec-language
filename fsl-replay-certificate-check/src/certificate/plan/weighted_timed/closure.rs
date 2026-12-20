@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Coverage and complete support of the checker's common timestamp cells.
 
-use std::ops::Range;
-use std::sync::Arc;
-
-use filament_exact::Integer;
+use filament_exact::{Integer, StorageBox};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::plan_zone::JointClockZone;
 use fsl_eval::simulation::model::{
     native_weighted_draw_regions, Action, NativeWeightedPlanHistory, NativeWeightedPlanScenario,
     PlanRegionFailure, TimedState, TimedSystem,
 };
 use ix_trace_rs::implements;
+use std::ops::Range;
 
 use super::{broken, Cell, PlanZones, Zone};
 
 struct Alternative {
     draw: usize,
-    history: Arc<NativeWeightedPlanHistory>,
+    history: StorageBox<NativeWeightedPlanHistory>,
 }
 
 struct RequiredDraw {
@@ -37,6 +36,7 @@ pub(super) fn successors(
     actions: &[&Action],
     owner: &mut PlanZones<'_, '_, '_>,
     domain: Zone<Integer>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<Cell>, PlanRegionFailure> {
     let previous = owner.cut.checked_sub(1).ok_or_else(broken)?;
     let mut draws = Vec::new();
@@ -64,19 +64,20 @@ pub(super) fn successors(
                     (scenario, history),
                     owner,
                     &domain,
-                    |owner, zone, ordinal, history| {
+                    |owner, zone, ordinal, history, _| {
                         let branch = first_branch.checked_add(ordinal).ok_or_else(broken)?;
                         if branch == alternatives.len() {
                             owner.reserve(&mut alternatives, 1)?;
                             alternatives.push(Alternative {
                                 draw: draws.len(),
-                                history: Arc::clone(history),
+                                history: StorageBox::clone(history),
                             });
                         }
                         owner.reserve(&mut parts, 1)?;
                         parts.push((branch, zone));
                         Ok(())
                     },
+                    exec,
                 )?;
                 owner.reserve(&mut draws, 1)?;
                 draws.push(RequiredDraw {
@@ -241,7 +242,7 @@ fn supports(
                 owner.visit()?;
                 let branch = *available.get(*cursor).ok_or_else(broken)?;
                 let alternative = alternatives.get(branch).ok_or_else(broken)?;
-                support.push(Arc::clone(&alternative.history));
+                support.push(StorageBox::clone(&alternative.history));
             }
             owner.reserve(&mut result, 1)?;
             result.push(support);

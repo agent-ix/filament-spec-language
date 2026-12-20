@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
-use filament_exact::Rational;
+use filament_exact::{Rational, StorageBox};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     AllowancePhase, ModelKeyEncoder, ModelSimState, ModelSystem, TaskProductJob, TaskProductPlan,
@@ -23,7 +23,6 @@ use fsl_foundation::task_transition::{
 };
 
 use super::funding::{self, Funding, Stop};
-use super::kernel::zero;
 use super::replay_resources::Diagnostic;
 
 /// Borrowed adapters to the original replay caller's resource policies.
@@ -53,6 +52,8 @@ pub(in super::super) trait ReplayResources: Funding {
     fn sub(&self, left: &Rational, right: &Rational) -> Result<Rational, Self::Stop>;
     fn compare(&self, left: &Rational, right: &Rational) -> Result<Ordering, Self::Stop>;
     fn copy_rational(&self, value: &Rational) -> Result<Rational, Self::Stop>;
+    /// A kernel stop of exact arithmetic or of a model evaluation.
+    fn kernel(&self, stop: filament_exact::Stop) -> Self::Stop;
 }
 
 /// The execution refusal remains the native replay refusal. A denied resource
@@ -122,7 +123,7 @@ enum KeyOutput<'a> {
 struct Replay<'k, 's, 'a, 'r, R> {
     source: &'k TimedSystem<'s, 'a>,
     plan: &'k TaskProductPlan<'a>,
-    source_ceilings: &'k [Rational],
+    source_ceilings: &'k [StorageBox<Rational>],
     resources: &'r R,
     encoder: RefCell<Option<ModelKeyEncoder<'s, 'a>>>,
 }
@@ -135,7 +136,7 @@ struct Replay<'k, 's, 'a, 'r, R> {
 pub(super) fn replay<R: ReplayResources>(
     source: &TimedSystem<'_, '_>,
     plan: &TaskProductPlan<'_>,
-    source_ceilings: &[Rational],
+    source_ceilings: &[StorageBox<Rational>],
     trace: &Sequence<'_>,
     post_keys: &[&StateKey],
     resources: &R,
@@ -168,6 +169,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 ReplayStop::Resource(self.resources.allocation())
             }
             Stop::Work => ReplayStop::Resource(self.resources.denied()),
+            Stop::Kernel(stop) => ReplayStop::Resource(self.resources.kernel(stop)),
+            Stop::SourceKey(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
+                ReplayStop::Resource(self.resources.kernel(stop))
+            }
+            Stop::SourceKey(_) => ReplayStop::Product(TaskProductReplayRefusal::Transition),
             Stop::Automaton(_) | Stop::Plan(_) | Stop::Key(_) => {
                 ReplayStop::Product(TaskProductReplayRefusal::Transition)
             }
@@ -216,6 +222,23 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         self.resources
             .copy_rational(value)
             .map_err(ReplayStop::Resource)
+    }
+
+    fn kernel<T>(&self, result: Result<T, filament_exact::Stop>) -> Check<T, R::Stop> {
+        result.map_err(|stop| ReplayStop::Resource(self.resources.kernel(stop)))
+    }
+
+    fn zero(&self) -> Check<Rational, R::Stop> {
+        self.kernel(super::kernel::zero(self.resources.route()))
+    }
+
+    fn boxed(&self, value: Rational) -> Check<StorageBox<Rational>, R::Stop> {
+        self.kernel(crate::certificate::exact_ops::boxed(value, self.resources.route()))
+    }
+
+    /// One model evaluation over the caller's context.
+    fn eval<T>(&self, body: impl FnOnce(&mut fsl_eval::context::EvalContext<'_>) -> T) -> T {
+        funding::eval(self.resources, body)
     }
 
     #[implements("FR-237-AC-16")]
@@ -309,8 +332,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
     fn initial(&self, index: usize) -> Check<Frame, R::Stop> {
         self.spend(1)?;
         let source = self
-            .source
-            .initial()
+            .eval(|ctx| self.source.initial(ctx))
             .map_err(|stop| {
                 ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop.into()))
             })?
@@ -320,8 +342,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         let count = self.plan.tasks.len();
         Ok(Frame {
             source: self.retain_source(source)?,
-            elapsed: zero(),
-            ages: self.admitted(funding::filled(self.resources, count, None))?,
+            elapsed: self.zero()?,
+            ages: self.admitted(funding::filled_with(self.resources, count, || None))?,
             next: self.admitted(funding::filled(self.resources, count, 0))?,
             used_slots: Vec::new(),
             live: Vec::new(),
@@ -489,7 +511,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             return self.member(
                 Some(step),
                 "/transition/budget_delta",
-                self.shown(Diagnostic::Budget(&supplied.budget_delta))?,
+                self.shown(Diagnostic::BorrowedBudget(supplied.budget_delta.as_deref()))?,
                 self.shown(Diagnostic::BorrowedBudget(budget_delta))?,
             );
         }
@@ -742,8 +764,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             }
         }
         let Some(source) = self
-            .source
-            .delay(&frame.source, amount)
+            .eval(|ctx| self.source.delay(&frame.source, amount, ctx))
             .map_err(|stop| ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop)))?
         else {
             return Ok(false);
@@ -766,7 +787,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         for (index, job) in frame.live.iter_mut().enumerate() {
             self.spend(1)?;
             if frame.processor == Some(index) {
-                job.service = self.add(&job.service, amount)?;
+                job.service = self.boxed(self.add(&job.service, amount)?)?;
             }
             job.ready = self
                 .cmp(&frame.elapsed, &self.add(&job.activated_at, &job.jitter)?)?
@@ -783,8 +804,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             return Ok(candidates);
         }
         let steps = self
-            .source
-            .steps(&frame.source)
+            .eval(|ctx| self.source.steps(&frame.source, ctx))
             .map_err(|stop| ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop)))?;
         for (step, reached) in steps {
             self.spend(1)?;
@@ -920,11 +940,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     generation,
                     occurrence,
                     release: self.clone_transition(step.transition())?,
-                    demand: self.copy_rational(demand)?,
-                    jitter: self.copy_rational(task.jitter())?,
-                    deadline: self.add(&frame.elapsed, task.deadline())?,
-                    activated_at: self.copy_rational(&frame.elapsed)?,
-                    service: zero(),
+                    demand: self.boxed(self.copy_rational(demand)?)?,
+                    jitter: self.boxed(self.copy_rational(task.jitter())?)?,
+                    deadline: self.boxed(self.add(&frame.elapsed, task.deadline())?)?,
+                    activated_at: self.boxed(self.copy_rational(&frame.elapsed)?)?,
+                    service: self.boxed(self.zero()?)?,
                     ready: true,
                     allowance_phase: if task.criticality() == Criticality::Hi
                         && (frame.high || switches)
@@ -978,7 +998,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 job.occurrence.checked_add(1).ok_or(ReplayStop::Product(
                     TaskProductReplayRefusal::UnresolvedChoice,
                 ))?;
-            *self.entry_mut(&mut frame.ages, job.task_index)? = Some(zero());
+            *self.entry_mut(&mut frame.ages, job.task_index)? = Some(self.zero()?);
             self.push(&mut frame.live, job)?;
             self.push(&mut frame.release_keys, OnceCell::new())?;
         }
@@ -1051,7 +1071,12 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 .places()
                 .get(place)
                 .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
-            if !self.source.live(source_place, frame.source.discrete()) {
+            let live = self
+                .eval(|ctx| self.source.live(source_place, frame.source.discrete(), ctx))
+                .map_err(|stop| {
+                    ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop.into()))
+                })?;
+            if !live {
                 self.emit(text, "-")?;
                 continue;
             }
@@ -1151,10 +1176,10 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             self.key_number(text, job.slot)?;
             self.emit(text, ":")?;
             for value in [
-                &job.demand,
-                &job.jitter,
+                &*job.demand,
+                &*job.jitter,
                 &self.sub(&job.deadline, &frame.elapsed)?,
-                &job.service,
+                &*job.service,
             ] {
                 self.emit(text, &self.rational(value)?)?;
                 self.emit(text, ":")?;
@@ -1240,10 +1265,10 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             let mut row = String::new();
             self.number(&mut row, job.task_index)?;
             for value in [
-                &job.demand,
-                &job.jitter,
+                &*job.demand,
+                &*job.jitter,
                 &self.sub(&job.deadline, &frame.elapsed)?,
-                &job.service,
+                &*job.service,
             ] {
                 self.text(&mut row, ":")?;
                 self.text(&mut row, &self.rational(value)?)?;
@@ -1317,16 +1342,15 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             }
             let consumed = match &recorded.transition {
                 TaskProductTransition::TerminalStutter => {
-                    let quiescent =
-                        self.source
-                            .is_quiescent(state.source.discrete())
+                    let quiescent = self
+                        .eval(|ctx| self.source.is_quiescent(state.source.discrete(), ctx))
                             .map_err(|stop| {
                                 ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop))
                             })?;
-                    let source = self.source.steps(&state.source).map_err(|stop| {
+                    let source = self.eval(|ctx| self.source.steps(&state.source, ctx)).map_err(|stop| {
                         ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop))
                     })?;
-                    if !self.cmp(recorded.delay, &zero())?.is_gt() {
+                    if !self.cmp(recorded.delay, &self.zero()?)?.is_gt() {
                         return self.member(
                             Some(at),
                             "/delay",
@@ -1558,7 +1582,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 );
             }
             let elapsed = self.sub(&state.elapsed, &elapsed)?;
-            if !self.cmp(&elapsed, &zero())?.is_gt() {
+            if !self.cmp(&elapsed, &self.zero()?)?.is_gt() {
                 return self.member(
                     None,
                     "/loop",

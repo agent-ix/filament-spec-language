@@ -53,14 +53,10 @@ pub use clause_root::{
     ClauseRoot, ClauseRootUnresolved,
 };
 mod hybrid;
-#[cfg(all(test, not(feature = "test-support")))]
-pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use hybrid::value_type_of as hybrid_value_type_of;
-pub(crate) use hybrid::{
-    decimal_range_type_using, decimal_range_type_with_native, float_rounding_type_with_native,
-};
+pub(crate) use hybrid::{decimal_range_type_with_native, float_rounding_type_with_native};
 pub use hybrid::{
     read_hybrid_items, read_hybrids, HybridExpressionLocation, HybridExpressionOccurrence, HybridOccurrenceCount, HybridRead, HybridReadError,
     PackageHybridReader, ReadHybridClaim, ReadHybridModel, SelectedHybrid, SelectedHybridReadError,
@@ -95,9 +91,19 @@ pub(crate) fn compound_unit_with_native(
     native: Option<
         &dyn crate::reader_protocol_projection::preparation::native_type::NativeTypeProvision,
     >,
+    exact: Option<(&filament_exact::Bounds, &filament_exact::StorageBudget)>,
+    construct: impl FnOnce(
+        Vec<(filament_exact::NodeKey, filament_exact::Integer)>,
+    ) -> Result<filament_exact::UnitId, crate::reader_protocol_projection::TypeError>,
 ) -> Result<Option<filament_exact::UnitId>, crate::reader_protocol_projection::TypeError> {
     use crate::reader_protocol_projection::TypeError;
     use filament_contract_model::{CheckedBindingNameKind, CheckedLiteralValue, CheckedTerm};
+    // The plain route builds under the walk's own bounds and storage owner.
+    let plain = || {
+        exact.ok_or_else(|| {
+            TypeError::Fault(InternalFault::new("FR-390", "reader-type-reader-has-bounds"))
+        })
+    };
     let work = |units| -> Result<(), TypeError> {
         if let Some(native) = native {
             native.work(units)?;
@@ -172,7 +178,16 @@ pub(crate) fn compound_unit_with_native(
                                     .key(graph, target)
                                     .map_err(|_| TypeError::Preparation)?,
                             ),
-                            None => graph.key(target).ok(),
+                            None => {
+                                let (bounds, storage) = plain()?;
+                                match graph.key(target, bounds, storage) {
+                                    Ok(key) => Some(key),
+                                    Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => {
+                                        return Err(TypeError::Stopped(stop))
+                                    }
+                                    Err(_) => None,
+                                }
+                            }
                         }
                     };
                 }
@@ -184,7 +199,10 @@ pub(crate) fn compound_unit_with_native(
                             Some(caller) => caller
                                 .literal_read(value)
                                 .map_err(|_| TypeError::Preparation)?,
-                            None => value.literal_read(),
+                            None => {
+                                let (bounds, storage) = plain()?;
+                                value.literal_read(bounds, storage)?
+                            }
                         }
                     };
                     let Some(literal) = literal else {
@@ -225,7 +243,7 @@ pub(crate) fn compound_unit_with_native(
         }
         terms.push((unit, exponent));
     }
-    Ok(Some(filament_exact::UnitId::compound(terms)))
+    construct(terms).map(Some)
 }
 
 /// The native identity witness a reader-backed evaluation view projects over
@@ -267,14 +285,15 @@ pub trait EvaluationWitnessSupplier {
 /// The supplier of the source route: the identity rows `emission` carries.
 #[derive(Debug)]
 pub struct SourceWitnessSupplier {
-    emission: Emission,
+    emission: Arc<Emission>,
 }
 
 impl SourceWitnessSupplier {
-    /// The supplier over the rows `emission` carries.
-    pub fn new(emission: &Emission) -> Self {
+    /// The supplier over the rows `emission` carries, sharing the emission
+    /// the read admits rather than copying it.
+    pub fn new(emission: &Arc<Emission>) -> Self {
         Self {
-            emission: emission.clone(),
+            emission: Arc::clone(emission),
         }
     }
 }
@@ -332,11 +351,11 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
 #[implements("FR-640-AC-17")]
 pub fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
-    emission: &Emission,
+    emission: &Arc<Emission>,
     identity: LibraryName,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    mut emissions: BTreeMap<LibraryName, Emission>,
+    mut emissions: BTreeMap<LibraryName, Arc<Emission>>,
     witnesses: impl EvaluationWitnessSupplier + 'package,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -352,17 +371,23 @@ pub fn read_evaluation_emission<'package>(
     let mut closure = reader.admitted;
     emissions.retain(|name, _| closure.contains_key(name));
     closure.insert(identity.clone(), Arc::clone(&read.admitted));
-    let reader_nodes = reader_node_keys(&read.admitted).map_err(|_| ImportViewRefusal::Read {
-        package: identity,
-        refusal: Box::new(StageFailure::Fault(InternalFault::new(
-            "FR-390",
-            "admitted-reader-graph-has-structural-keys",
-        ))),
-    })?;
+    // The keys are built under the read's own effective limits.
+    let budget = read.effective_limits.native_join_budget();
+    let reader_nodes = reader_node_keys(&read.admitted, budget.bounds(), budget.storage())
+        .map_err(|error| ImportViewRefusal::Read {
+            package: identity,
+            refusal: Box::new(match error {
+                WireIdError::Stopped(stop) => crate::read::stopped_stage_failure(stop),
+                _ => StageFailure::Fault(InternalFault::new(
+                    "FR-390",
+                    "admitted-reader-graph-has-structural-keys",
+                )),
+            }),
+        })?;
     let admitted_identity = LibraryName::of_package(&read.admitted);
     Ok(AdmittedPackageRead {
         source: package,
-        emission: emission.clone(),
+        emission: Arc::clone(emission),
         witnesses: Box::new(witnesses),
         read,
         dependencies: crate::internal::read::admitted_packages_from_map(closure),
@@ -452,7 +477,7 @@ impl<'a> SourceRead<'a> {
 /// callers cannot pair an admitted IR graph with an unrelated FSL package.
 pub struct AdmittedPackageRead<'package> {
     source: &'package CheckedPackage,
-    emission: Emission,
+    emission: Arc<Emission>,
     /// The supplier view creation asks for the identity witness, on the
     /// same native budget as the validation and projection that follow.
     witnesses: Box<dyn EvaluationWitnessSupplier + 'package>,
@@ -460,7 +485,7 @@ pub struct AdmittedPackageRead<'package> {
     dependencies: AdmittedPackages,
     /// Inputs actually read by this admission. Projection validates each
     /// witness against that same admitted package on its native budget.
-    dependency_emissions: BTreeMap<LibraryName, Emission>,
+    dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
     reader_nodes: std::collections::HashSet<NodeKey>,
     /// The admitted package's identity, read from its `name()` and never
     /// from the source package (FR-940 `identity`).
@@ -491,7 +516,7 @@ impl AdmittedPackageRead<'_> {
         &self,
         identity: &LibraryName,
     ) -> Option<(Arc<CheckedPackageV2>, &Emission)> {
-        let emission = self.dependency_emissions.get(identity)?;
+        let emission: &Emission = self.dependency_emissions.get(identity)?;
         let package = self.dependencies.shared_package(identity)?;
         Some((package, emission))
     }
@@ -549,12 +574,6 @@ impl AdmittedPackageRead<'_> {
             .nodes()
             .map(|node| node.key())
             .collect();
-        if !fsl_semantics::check::node_keys_within(&source_nodes, &self.reader_nodes) {
-            return Err(ViewFailure::ReaderSourceMismatch(InternalFault::new(
-                "FR-390",
-                "reader-evaluation-view-retains-source-nodes",
-            )));
-        }
         let limits = self.read.effective_limits;
         let mut budget = limits.native_join_budget();
         let fault = || {
@@ -563,12 +582,33 @@ impl AdmittedPackageRead<'_> {
                 "reader-selected-identities-are-admitted",
             ))
         };
-        let exhausted = |native, budget: &filament_contract_model::NativeJoinBudget| match limits
-            .native_join_limits()
-            .refusal(native, budget)
-        {
-            Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-            None => fault(),
+        let within = fsl_semantics::check::node_keys_within(
+            &source_nodes,
+            &self.reader_nodes,
+            budget.bounds(),
+            budget.storage(),
+        )
+        .map_err(|stop| {
+            let rows =
+                crate::row_ledger::stopped("reader-evaluation-view-source-nodes")(stop.clone());
+            match limits.native_join_limits().refusal(rows, &budget) {
+                Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
+                None => ViewFailure::Stopped(stop),
+            }
+        })?;
+        if !within {
+            return Err(ViewFailure::ReaderSourceMismatch(InternalFault::new(
+                "FR-390",
+                "reader-evaluation-view-retains-source-nodes",
+            )));
+        }
+        let exhausted = |native: filament_contract_model::ExactTypeProjectionError,
+                         budget: &filament_contract_model::NativeJoinBudget| {
+            let stop = native.stop.clone();
+            match limits.native_join_limits().refusal(native, budget) {
+                Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
+                None => stop.map_or_else(fault, ViewFailure::Stopped),
+            }
         };
         let witness = |refusal: crate::bare::IdentityWitnessRefusal| {
             ViewFailure::Unsupported(Box::new(
@@ -584,9 +624,10 @@ impl AdmittedPackageRead<'_> {
                 return Err(exhausted(*native, &budget));
             }
             Err(WitnessSupplyFailure::Rows(rows)) => {
+                let stop = rows.stop().cloned();
                 return Err(match limits.native_join_limits().refusal(rows, &budget) {
                     Some(denial) => ViewFailure::Exhausted(Box::new(denial)),
-                    None => fault(),
+                    None => stop.map_or_else(fault, ViewFailure::Stopped),
                 });
             }
             Err(WitnessSupplyFailure::Fault) => return Err(fault()),
@@ -599,7 +640,7 @@ impl AdmittedPackageRead<'_> {
             .map_err(|refusal| {
                 use filament_contract_model::ExactTypeProjectionErrorCode as Code;
                 match refusal.code {
-                    Code::ExhaustedWork | Code::ExhaustedStorage => exhausted(refusal, &budget),
+                    Code::ExhaustedWork | Code::Stopped => exhausted(refusal, &budget),
                     Code::ForeignNode
                     | Code::MismatchedIdentityWitness
                     | Code::ConflictingIdentityWitness => {
@@ -623,11 +664,14 @@ impl AdmittedPackageRead<'_> {
                 Ok((admitted, emission))
             })
             .collect::<Result<Vec<_>, ViewFailure>>()?;
+        let requests = self
+            .slot_requests(budget.bounds(), budget.storage())
+            .map_err(ViewFailure::Stopped)?;
         let slots = project_package(
             &self.read.admitted,
             &self.emission,
             self.emission.package().name(),
-            self.slot_requests(),
+            requests,
             identities,
             &dependencies,
             &mut budget,
@@ -651,7 +695,11 @@ impl AdmittedPackageRead<'_> {
     /// lists it, with its root, origin name and binders in local-slot order.
     /// The source package selects the slots and names their binders; their
     /// expressions come from the admitted graph alone.
-    fn slot_requests(&self) -> Vec<crate::reader_protocol_projection::SlotRequest> {
+    fn slot_requests(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Vec<crate::reader_protocol_projection::SlotRequest>, filament_exact::Stop> {
         let graph = self.source.checker_record();
         let mut requests = Vec::new();
         let mut seen = BTreeSet::new();
@@ -661,10 +709,10 @@ impl AdmittedPackageRead<'_> {
             };
             for body in crate::protocol_selection::slot_bodies(protocol) {
                 let location = body.root().location();
-                let (Some(origin), Some(root)) = (
-                    crate::protocol_selection::slot_origin(body),
-                    crate::protocol_selection::root_node(self.source, body),
-                ) else {
+                let root = crate::protocol_selection::root_node(self.source, body, bounds, storage)?;
+                let (Some(origin), Some(root)) =
+                    (crate::protocol_selection::slot_origin(body), root)
+                else {
                     continue;
                 };
                 if !self.reader_nodes.contains(&root) || !seen.insert(location) {
@@ -690,7 +738,7 @@ impl AdmittedPackageRead<'_> {
                 });
             }
         }
-        requests
+        Ok(requests)
     }
 
     pub(crate) fn source_package(&self) -> &CheckedPackage {
@@ -704,13 +752,15 @@ impl AdmittedPackageRead<'_> {
 
 fn reader_node_keys(
     package: &CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<std::collections::HashSet<NodeKey>, WireIdError> {
-    let graph = wire_graph(package)?;
+    let graph = wire_graph(package, bounds, storage)?;
     package
         .resolved_graph()
         .nodes
         .iter()
-        .map(|node| graph.key(&node.node_id))
+        .map(|node| graph.key(&node.node_id, bounds, storage))
         .collect()
 }
 
@@ -723,7 +773,7 @@ pub fn supply_closure(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    emissions: &BTreeMap<LibraryName, Emission>,
+    emissions: &BTreeMap<LibraryName, Arc<Emission>>,
     evidence: &mut CheckedPackageEvidence,
 ) -> Result<(), ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -762,7 +812,7 @@ struct ClosureReader<'p> {
     domain_packages: &'p fsl_semantics::model::intake::ModelPackageInput,
     admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
-    emissions: &'p BTreeMap<LibraryName, Emission>,
+    emissions: &'p BTreeMap<LibraryName, Arc<Emission>>,
 }
 
 impl ClosureReader<'_> {

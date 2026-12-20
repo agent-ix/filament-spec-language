@@ -78,13 +78,12 @@ use super::automaton::subject_context::{
 };
 use super::automaton::{translate, translate_counted, Monitor, PropertyAutomaton};
 use filament_checked::model::protocol::CheckedActivation;
-use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::{
     Atom, AutomatonStateKey, BoundedKind, BoundedState, Letter, SafetyItem, SafetyState, StateId,
     SubjectKind,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{
     refused_invariant, AtomStop, CapacityBinding, ModelLetters, ModelSubject, ProtocolSubject,
 };
@@ -104,12 +103,14 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use crate::certificate::check::{
     admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll, stopped, widen,
     Budgets, Checker, Halt, Step,
 };
+use crate::certificate::exact_ops::{growth, LentRoute, Settle as _};
 use crate::certificate::protocol_fairness::{ClauseConstraints, FairnessInputs};
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
@@ -118,6 +119,7 @@ use crate::certificate::subject::{
 };
 use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
+use fsl_eval::simulation::InitialStream as _;
 use fsl_package_base::{PackageProvision, TemporalClockSelection};
 use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{CheckItem, ItemRefusal, ModelCheckItem};
@@ -292,7 +294,7 @@ pub fn check_closure(
     request: &CertificateRequest<'_>,
     certificate: &ClosureCertificate,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     check_model(request, Proof::closure(certificate), limits, exec, false)
 }
@@ -312,15 +314,9 @@ pub fn check_components(
     request: &CertificateRequest<'_>,
     certificate: &ComponentCertificate,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    check_model(
-        request,
-        Proof::components(certificate),
-        limits,
-        exec,
-        false,
-    )
+    check_model(request, Proof::components(certificate), limits, exec, false)
 }
 
 /// [`check_components`] over the item's stutter closure (FSpec FR-380): the
@@ -335,15 +331,9 @@ pub fn check_components_over_stutter_closure(
     request: &CertificateRequest<'_>,
     certificate: &ComponentCertificate,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    check_model(
-        request,
-        Proof::components(certificate),
-        limits,
-        exec,
-        true,
-    )
+    check_model(request, Proof::components(certificate), limits, exec, true)
 }
 
 #[implements("FR-338-AC-1", "FR-1051-AC-4")]
@@ -351,23 +341,29 @@ fn check_model(
     request: &CertificateRequest<'_>,
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     stutter_closure: bool,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     // FR-1051 "No producer objects": the subject, the clause, its letters
     // and the item are the checker's own, read from the checked package.
-    let subject = crate::certificate::subject::subject_model(&request.subject);
+    let subject = match crate::certificate::subject::subject_model(&request.subject, &*exec) {
+        Ok(subject) => subject,
+        Err(stop) => return finish(Err(Halt::Kernel(stop)), &*exec),
+    };
     let simulation = subject.simulation.clone();
     let system = if matches!(request.item, CheckItem::DeadlockFreedom) {
-        admit_read_identities(simulation, &subject.proof_bounds)
+        admit_read_identities(simulation, &subject.proof_bounds, exec)
     } else {
-        admit(simulation, &subject.proof_bounds)
+        admit(simulation, &subject.proof_bounds, exec)
     }?
     .with_identity_limits(limits.identity);
-    let clause = own_item_clause(&request.subject.package, &request.item)?;
+    let clause = match own_clause(&request.subject.package, &request.item, exec) {
+        Ok(clause) => clause,
+        Err(settled) => return settled,
+    };
     let letters = clause
         .as_ref()
-        .map(|clause| clause.letters(&system, limits.identity))
+        .map(|clause| clause.letters(&system, limits.identity, exec))
         .transpose()
         .map_err(|_| fault("the-checked-clause-has-letters"))?;
     let item = own_item(
@@ -421,7 +417,7 @@ pub fn check_protocol_closure(
     request: &ProtocolCertificateRequest<'_>,
     certificate: &ClosureCertificate,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     check_protocol(request, Proof::closure(certificate), limits, exec)
 }
@@ -440,7 +436,7 @@ pub fn check_protocol_components(
     request: &ProtocolCertificateRequest<'_>,
     certificate: &ComponentCertificate,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     check_protocol(request, Proof::components(certificate), limits, exec)
 }
@@ -469,6 +465,7 @@ pub(crate) fn admit_capacity_rule(
     protocol: &str,
     bindings: &[CapacityBinding],
     memory: &ResolvedMemory,
+    ctx: &EvalContext<'_>,
 ) -> Result<bool, CapacityAdmissionRefusal> {
     use CapacityAdmissionRefusal::{NotSimulated as Bound, Protocol};
     let capacities = Capacities::admit_input(input, protocol, bindings).map_err(Protocol)?;
@@ -502,13 +499,20 @@ pub(crate) fn admit_capacity_rule(
     };
     match definition {
         ProtocolDefinition::Source(source) => {
-            check_protocol_bounds(model, source, &capacities, input.evaluator, BOUND_POSITIONS)
-                .map_err(Bound)?;
+            check_protocol_bounds(
+                model,
+                source,
+                &capacities,
+                input.evaluator,
+                BOUND_POSITIONS,
+                ctx,
+            )
+            .map_err(Bound)?;
         }
         ProtocolDefinition::Package(form) => {
-            let program = PackageProtocolProgram::with_memory(input, *form, memory.clone())
+            let program = PackageProtocolProgram::with_memory(input, *form, memory.clone(), ctx)
                 .map_err(|refusal| Protocol(refusal.into_protocol()))?;
-            check_package_protocol_bounds(model, &program, &capacities, BOUND_POSITIONS)
+            check_package_protocol_bounds(model, &program, &capacities, BOUND_POSITIONS, ctx)
                 .map_err(Bound)?;
         }
     }
@@ -521,38 +525,57 @@ fn check_protocol(
     request: &ProtocolCertificateRequest<'_>,
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let subject = protocol_subject(&request.subject);
+    let subject = match protocol_subject(&request.subject, &*exec) {
+        Ok(subject) => subject,
+        Err(stop) => return finish(Err(Halt::Kernel(stop)), &*exec),
+    };
     let model = admit(
         subject.model.simulation.clone(),
         &subject.model.proof_bounds,
+        exec,
     )?;
     let input = &subject.model.simulation.input;
     // One rule, both routes (FR-1051-AC-20/21): the capacity bindings and the
     // `requires` bounds admit as the replay route admits them, and the
     // protocol's activation says whether the run is bound by instances.
-    let on_each = admit_capacity_rule(
+    let on_each = match admit_capacity_rule(
         &model,
         input,
         &request.subject.protocol,
         &request.subject.capacities,
         &request.subject.memory,
-    )
-    .map_err(|refusal| match refusal {
-        CapacityAdmissionRefusal::Protocol(refusal) => ClosureRefusal::Protocol(refusal),
-        CapacityAdmissionRefusal::NotSimulated(refusal) => {
-            ClosureRefusal::from_not_simulated(refusal)
+        exec,
+    ) {
+        Ok(on_each) => on_each,
+        Err(CapacityAdmissionRefusal::Protocol(refusal)) => {
+            return Err(ClosureRefusal::Protocol(refusal));
         }
-    })?;
+        Err(CapacityAdmissionRefusal::NotSimulated(NotSimulated::Stopped(stop))) => {
+            return finish(Err(Halt::Kernel(stop)), &*exec);
+        }
+        Err(CapacityAdmissionRefusal::NotSimulated(refusal)) => {
+            return Err(ClosureRefusal::from_not_simulated(refusal));
+        }
+    };
     let package_route = matches!(
         input.protocol_definition(&request.subject.protocol),
         Some(ProtocolDefinition::Package(_))
     );
-    let own_clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
-    let step_reads = own_clause
+    let own_clause = match own_clause(&request.subject.model.package, &request.item.as_ref(), exec)
+    {
+        Ok(clause) => clause,
+        Err(settled) => return settled,
+    };
+    let step_reads = match own_clause
         .as_ref()
-        .map_or(StepReads::Unread, |clause| clause.step_reads(&model));
+        .map(|clause| clause.step_reads(&model, exec))
+        .transpose()
+    {
+        Ok(reads) => reads.unwrap_or(StepReads::Unread),
+        Err(stop) => return finish(Err(Halt::Kernel(stop)), &*exec),
+    };
     if package_route && on_each && step_reads.reads_any() {
         if let Some(clause) = &own_clause {
             return Err(ClosureRefusal::StepReadInstanceScope {
@@ -576,6 +599,7 @@ fn check_protocol(
                 subject,
                 Sc,
                 loop_proof_target(&request.item.as_ref()),
+                exec,
             )
             .map_err(ClosureRefusal::Protocol)?
             .with_max_live_instances(live_instances)
@@ -604,6 +628,7 @@ fn check_protocol(
                 subject,
                 tso,
                 loop_proof_target(&request.item.as_ref()),
+                exec,
             )
             .map_err(ClosureRefusal::Protocol)?
             .with_max_live_instances(live_instances)
@@ -632,6 +657,7 @@ fn check_protocol(
                 subject,
                 ra,
                 loop_proof_target(&request.item.as_ref()),
+                exec,
             )
             .map_err(ClosureRefusal::Protocol)?
             .with_max_live_instances(live_instances)
@@ -663,6 +689,7 @@ pub(crate) fn new_protocol_system<'a, M: MemoryModel>(
     subject: &'a ProtocolSubject<'a>,
     memory: M,
     loop_proof_target: Option<ProtocolLoopProofTarget>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolSystem<'a, M>, ProtocolRefusal> {
     match subject
         .model
@@ -671,11 +698,15 @@ pub(crate) fn new_protocol_system<'a, M: MemoryModel>(
         .protocol_definition(&subject.protocol)
     {
         Some(ProtocolDefinition::Source(_)) => {
-            ProtocolSystem::new_with_loop_proof(model, subject, memory, loop_proof_target)
+            ProtocolSystem::new_with_loop_proof(model, subject, memory, loop_proof_target, ctx)
         }
-        Some(ProtocolDefinition::Package(_)) => {
-            ProtocolSystem::new_package_with_loop_proof(model, subject, memory, loop_proof_target)
-        }
+        Some(ProtocolDefinition::Package(_)) => ProtocolSystem::new_package_with_loop_proof(
+            model,
+            subject,
+            memory,
+            loop_proof_target,
+            ctx,
+        ),
         None => Err(ProtocolRefusal::UnknownProtocol {
             protocol: subject.protocol.clone(),
         }),
@@ -717,13 +748,16 @@ fn check_protocol_system<M: MemoryModel>(
     subject: &ProtocolSubject<'_>,
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     let model = system.model();
-    let clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
+    let clause = match own_clause(&request.subject.model.package, &request.item.as_ref(), exec) {
+        Ok(clause) => clause,
+        Err(settled) => return settled,
+    };
     let letters = clause
         .as_ref()
-        .map(|clause| clause.letters(model, limits.identity))
+        .map(|clause| clause.letters(model, limits.identity, exec))
         .transpose()
         .map_err(|_| fault("the-checked-clause-has-letters"))?;
     let item = own_item(
@@ -821,7 +855,7 @@ fn check_system<S: ClauseConstraints>(
     temporal_clock_selections: &[TemporalClockSelection],
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     stutter_closure: bool,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     refuse_unscoped_reads(item, bounds)?;
@@ -866,10 +900,8 @@ fn check_system<S: ClauseConstraints>(
     })();
     let (mut instances, capture_nodes) = match prepared {
         Ok(instances) => instances,
-        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(record))) => {
-            return Ok(TemporalCertificateCheck::Stopped(
-                IncompleteCause::Stopped(record),
-            ));
+        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
+            return finish(Err(Halt::Kernel(stop)), &*exec);
         }
         Err(ItemRefusal::Unbounded(refusal)) => {
             return Err(ClosureRefusal::from_not_simulated(refusal));
@@ -880,7 +912,7 @@ fn check_system<S: ClauseConstraints>(
     // no initial state, then no instance.
     if system
         .initial_iter()
-        .next()
+        .next_with(exec)
         .transpose()
         .map_err(|error| ClosureRefusal::Protocol(error.into()))?
         .is_none()
@@ -906,13 +938,16 @@ fn check_system<S: ClauseConstraints>(
     let mut refused: Option<ProductStateRef> = None;
     for (read, state) in proof.closure.states.iter().enumerate() {
         if let Err(halt) = poll(exec) {
-            return finish(Err(halt));
+            return finish(Err(halt), &*exec);
         }
         if read >= entries {
-            return finish(Err(stopped(
-                ModelCheckLimit::MaxStates,
-                widen(limits.limits.max_states),
-            )));
+            return finish(
+                Err(stopped(
+                    ModelCheckLimit::MaxStates,
+                    widen(limits.limits.max_states),
+                )),
+                &*exec,
+            );
         }
         let mut admitted = false;
         for (_, translation) in &instances {
@@ -971,7 +1006,7 @@ fn check_system<S: ClauseConstraints>(
         item,
         limits,
         budgets,
-        exec,
+        exec: LentRoute::new(exec),
         members: &members,
         models: &models,
         reached: 0,
@@ -1006,7 +1041,11 @@ fn check_system<S: ClauseConstraints>(
             None => Err(fault("instance-bound-cut-without-bound")),
         };
     }
-    match (finish(run)?, proof.components, check.recording.take()) {
+    match (
+        finish(run, &check.exec)?,
+        proof.components,
+        check.recording.take(),
+    ) {
         (TemporalCertificateCheck::Accepted, Some(components), Some(recording)) => {
             check.components(recording, components)
         }
@@ -1149,7 +1188,7 @@ type SubjectExpansion<S> = (
     Cut,
 );
 
-struct Check<'c, S: ClauseConstraints> {
+struct Check<'c, 'e, S: ClauseConstraints> {
     /// The subject's kind, which decides whether every step counts.
     subject_kind: SubjectKind,
     /// Whether every model state with an enabled operation also has FSpec
@@ -1167,7 +1206,7 @@ struct Check<'c, S: ClauseConstraints> {
     item: &'c ModelCheckItem<'c>,
     limits: &'c ModelCheckLimits,
     budgets: Budgets,
-    exec: &'c Exec<'c>,
+    exec: LentRoute<'c, 'e>,
     members: &'c IdentitySet<ProductStateRef>,
     models: &'c StateKeySet,
     reached: usize,
@@ -1187,13 +1226,14 @@ struct Check<'c, S: ClauseConstraints> {
     capture_nodes: Vec<Option<filament_exact::NodeKey>>,
 }
 
-impl<S: ClauseConstraints> Check<'_, S> {
+impl<S: ClauseConstraints> Check<'_, '_, S> {
     fn reject(rule: CertificateRule, at: ProductStateRef) -> Halt {
         Halt::Check(Box::new(rejected(rule, at)))
     }
 
     fn poll(&self) -> Step<()> {
-        poll(self.exec)
+        self.exec.poll_route()?;
+        Ok(())
     }
 
     /// Whether the item is a clause that reads a step identity, whose letter
@@ -1262,7 +1302,8 @@ impl<S: ClauseConstraints> Check<'_, S> {
         if recorded.graph.is_empty() {
             return Ok(partition_of_no_state(components));
         }
-        check_partition(&recorded.graph, components, &constraints, self.exec)
+        self.exec
+            .read(|ctx| check_partition(&recorded.graph, components, &constraints, ctx))
             .map_err(|_| fault("the-partitioned-product-holds-a-state"))
     }
 
@@ -1270,15 +1311,24 @@ impl<S: ClauseConstraints> Check<'_, S> {
     fn run(&mut self, instances: &mut [Instance]) -> Step<()> {
         self.poll()?;
         let mut initial = Vec::new();
-        for (index, state) in self.system.initial_iter().enumerate() {
+        let mut stream = self.system.initial_iter();
+        let mut index = 0;
+        while let Some(state) = self.exec.eval(|ctx| stream.next_with(ctx)) {
+            self.poll()?;
             let state = state.map_err(|error| ClosureRefusal::Protocol(error.into()))?;
             let key = self
-                .system
-                .encoded_state_key(&state, self.limits.identity)?
+                .exec
+                .read(|ctx| {
+                    self.system
+                        .encoded_state_key(&state, self.limits.identity, ctx)
+                })
+                .map_err(key_halt)?
                 .as_bytes()
                 .to_vec();
             let state_key = StateKey::from_canonical_bytes(key.clone());
+            growth(&mut initial, 1, &self.exec)?;
             initial.push((key, index, state_key, state));
+            index += 1;
         }
         initial.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         initial.dedup_by(|later, earlier| later.0 == earlier.0);
@@ -1830,14 +1880,17 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let when = automaton.when();
         let active = if let Some(when) = when {
             self.poll()?;
-            match letters.activation(binding, state, self.exec) {
+            match self
+                .exec
+                .eval(|ctx| letters.activation(binding, state, ctx))
+            {
                 Ok(AtomReading::True) => {
                     letter = letter.with(when);
                     true
                 }
                 Ok(AtomReading::False) => false,
                 Ok(AtomReading::Undefined(_)) => return Ok(None),
-                Err(AtomStop::Stopped(record)) => return Err(record_halt(record)),
+                Err(AtomStop::Stopped(stop)) => return Err(Halt::Kernel(stop)),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(*cause));
                 }
@@ -1861,10 +1914,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
         };
         if captures_at_position && !clause.captures().is_empty() {
             self.poll()?;
-            match letters.captures(binding, state, self.exec) {
+            match self.exec.eval(|ctx| letters.captures(binding, state, ctx)) {
                 Ok(CaptureReading::Fixed) => {}
                 Ok(CaptureReading::Undefined { .. }) => return Ok(None),
-                Err(AtomStop::Stopped(record)) => return Err(record_halt(record)),
+                Err(AtomStop::Stopped(stop)) => return Err(Halt::Kernel(stop)),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(*cause));
                 }
@@ -1975,7 +2028,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => {
                 ClosureRefusal::Encoding.into()
             }
-            fsl_eval::automaton::AutomatonError::Cancelled(_) => match self.exec.poll() {
+            fsl_eval::automaton::AutomatonError::Cancelled(_) => match self.exec.poll_route() {
                 Err(record) => record_halt(record),
                 Ok(()) => fault("a-cancelled-run-has-a-cause").into(),
             },
@@ -2129,13 +2182,15 @@ impl<S: ClauseConstraints> Check<'_, S> {
             };
             graph.edge(self.system, *from, *to, transition)?;
         }
-        let fair = match graph.fair_states(
-            self.system,
-            self.context,
-            clause.fairness(),
-            clause.protocol_fairness(),
-            self.exec,
-        ) {
+        let fair = match self.exec.read(|ctx| {
+            graph.fair_states(
+                self.system,
+                self.context,
+                clause.fairness(),
+                clause.protocol_fairness(),
+                ctx,
+            )
+        }) {
             Ok(fair) => fair,
             Err(ZeroProgressStop::Cancelled) => {
                 self.poll()?;
@@ -2181,14 +2236,15 @@ impl<S: ClauseConstraints> Check<'_, S> {
         }
         self.poll()?;
         let atom_state = self.system.atom_state(state);
-        let reading = match run
-            .letters
-            .activation(run.binding, atom_state.as_ref(), self.exec)
+        let (letters, binding) = (run.letters, run.binding);
+        let reading = match self
+            .exec
+            .eval(|ctx| letters.activation(binding, atom_state.as_ref(), ctx))
         {
             Ok(AtomReading::True) => Some(true),
             Ok(AtomReading::False) => Some(false),
             Ok(AtomReading::Undefined(_)) => None,
-            Err(AtomStop::Stopped(record)) => return Err(record_halt(record)),
+            Err(AtomStop::Stopped(stop)) => return Err(Halt::Kernel(stop)),
             Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => return Err(ClosureRefusal::Fault(internal).into()),
@@ -2348,14 +2404,19 @@ impl<S: ClauseConstraints> Check<'_, S> {
     /// with its state key.
     #[implements("FR-259-AC-7")]
     fn ordered(&self, successors: Vec<(S::TransitionId, S::State)>) -> Step<Vec<Keyed<S>>> {
-        let mut keyed = Vec::with_capacity(successors.len());
+        let mut keyed = Vec::new();
+        growth(&mut keyed, successors.len(), &self.exec)?;
         for (transition, state) in successors {
             let order = self
                 .system
                 .encoded_transition_key(&transition, self.limits.identity)?;
             let key = self
-                .system
-                .encoded_state_key(&state, self.limits.identity)?
+                .exec
+                .read(|ctx| {
+                    self.system
+                        .encoded_state_key(&state, self.limits.identity, ctx)
+                })
+                .map_err(key_halt)?
                 .as_bytes()
                 .to_vec();
             let state_key = StateKey::from_canonical_bytes(key);
@@ -2442,8 +2503,14 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     return Err(fault("invariant-item-translation").into());
                 };
                 let value = self
-                    .model
-                    .constraint_value(&self.system.atom_state(&state), clause.name)
+                    .exec
+                    .eval(|ctx| {
+                        self.model.constraint_value(
+                            &self.system.atom_state(&state),
+                            clause.name,
+                            ctx,
+                        )
+                    })
                     .map_err(|stop| self.expansion_stop(stop))?;
                 match value {
                     ConstraintValue::Holds => (translation.read(before, true), None),
@@ -2475,8 +2542,11 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 let class = if boundary {
                     TerminalClass::NotTerminal
                 } else {
-                    self.system
-                        .terminal_class(&state, &expansion, cut.clone())
+                    self.exec
+                        .eval(|ctx| {
+                            self.system
+                                .terminal_class(&state, &expansion, cut.clone(), ctx)
+                        })
                         .map_err(|stop| self.expansion_stop(stop))?
                 };
                 let holds = match class {
@@ -2523,8 +2593,11 @@ impl<S: ClauseConstraints> Check<'_, S> {
     fn expand(&mut self, state: &S::State, at: &ProductStateRef) -> Step<SubjectExpansion<S>> {
         self.poll()?;
         let (expansion, cut) = self
-            .system
-            .successors_bounded_with_identity(state, self.limits.identity)
+            .exec
+            .eval(|ctx| {
+                self.system
+                    .successors_bounded_with_identity(state, self.limits.identity, ctx)
+            })
             .map_err(|error| self.key_expansion_stop(error))?;
         if cut.memory {
             self.limited.insert(at.model_state.clone());
@@ -2588,11 +2661,14 @@ impl<S: ClauseConstraints> Check<'_, S> {
         state: &ModelSimState,
     ) -> Step<Option<bool>> {
         self.poll()?;
-        match letters.atom(atom, instance, state, self.exec) {
+        match self
+            .exec
+            .eval(|ctx| letters.atom(atom, instance, state, ctx))
+        {
             Ok(AtomReading::True) => Ok(Some(true)),
             Ok(AtomReading::False) => Ok(Some(false)),
             Ok(AtomReading::Undefined(_)) => Ok(None),
-            Err(AtomStop::Stopped(record)) => Err(record_halt(record)),
+            Err(AtomStop::Stopped(stop)) => Err(Halt::Kernel(stop)),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
@@ -2625,10 +2701,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
             return Ok(true);
         }
         self.poll()?;
-        match letters.captures(instance, state, self.exec) {
+        match self.exec.eval(|ctx| letters.captures(instance, state, ctx)) {
             Ok(CaptureReading::Fixed) => Ok(true),
             Ok(CaptureReading::Undefined { .. }) => Ok(false),
-            Err(AtomStop::Stopped(record)) => Err(record_halt(record)),
+            Err(AtomStop::Stopped(stop)) => Err(Halt::Kernel(stop)),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
@@ -2658,9 +2734,34 @@ fn fault(invariant: &'static str) -> ClosureRefusal {
 
 /// The halt of a route stop (cancel, deadline or a bound): the check is
 /// stopped with the observed record and settles nothing.
+/// The halt of a state key that was not built: an encoding refusal refuses
+/// the check, a kernel stop is settled by the route at the end.
+/// The clause `item` names in `package`, read under `exec`; a kernel stop of
+/// the reading is settled to the check's result, never refused.
+fn own_clause<'p>(
+    package: &SubjectPackage<'p>,
+    item: &CheckItem<'_>,
+    exec: &EvalContext<'_>,
+) -> Result<Option<OwnClause<'p>>, Result<TemporalCertificateCheck, ClosureRefusal>> {
+    match own_item_clause(package, item, exec) {
+        Ok(clause) => Ok(clause),
+        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
+            Err(finish(Err(Halt::Kernel(stop)), exec))
+        }
+        Err(refusal) => Err(Err(refusal.into())),
+    }
+}
+
+pub(super) fn key_halt(error: fsl_eval::simulation::StateKeyError) -> Halt {
+    match error {
+        fsl_eval::simulation::StateKeyError::Encoding(refusal) => refusal.into(),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => Halt::Kernel(stop),
+    }
+}
+
 pub(super) fn record_halt(record: Box<StopRecord>) -> Halt {
     Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
-        IncompleteCause::Stopped(record),
+        crate::certificate::exact_ops::stopped_cause(record),
     )))
 }
 

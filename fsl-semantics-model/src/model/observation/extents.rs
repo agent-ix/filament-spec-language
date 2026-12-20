@@ -10,14 +10,14 @@
 //! binds the manifest, the observation and the type environment".
 
 use super::{admission_record, AdmissionRecordExt};
-use filament_exact::{NodeKey, ObjectReference};
+use filament_exact::{Bounds, NodeKey, ObjectReference, StorageBudget};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{
     ClosedPopulationManifest, EndSide, ExtentRefusal, ExtentState, ManifestFailure,
-    ManifestOutcome, NavigationRelationship, NavigationRelationshipTable, PopulationCatalog,
-    PopulationEntry, PopulationEnumerator, PopulationStateRefusal, PopulationStateView,
-    RelationshipExtent, RelationshipExtentStore, Resolution, StopReason, TableRefusal,
+    ManifestOutcome, NavigationRelationship, NavigationRelationshipTable, PopulationEntry,
+    PopulationEnumerator, RelationshipExtent, RelationshipExtentStore, Resolution, StopReason,
+    TableRefusal,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
@@ -76,32 +76,30 @@ impl PopulationEnumerator<DeclarationKey> for Replay {
 /// traversal, or partial with the failure.
 pub type PopulationManifest<'t> = ManifestOutcome<'t, DeclarationKey, PopulationEnumerationFailure>;
 
-pub(super) type PopulationCatalogBuild = (
-    Arc<PopulationCatalog<'static, DeclarationKey>>,
-    Arc<Vec<PopulationEntry<DeclarationKey>>>,
-);
-
-/// Build the immutable package catalog and retain its source rows once for
-/// the legacy manifest projection.
-pub(super) fn build_population_catalog<E>(
+/// Traverse the package's population declarations once and retain the rows
+/// of the closed manifest, so each state replays them with its own
+/// completeness.
+///
+/// # Errors
+///
+/// A `Fault` when the traversal does not close, or the kernel stop.
+pub(super) fn build_population_rows<E>(
     types: &TypeEnvironment,
     enumerator: &mut E,
     row_limit: usize,
-) -> Result<PopulationCatalogBuild, AdmissionFailure>
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Arc<Vec<PopulationEntry<DeclarationKey>>>, AdmissionFailure>
 where
     E: PopulationEnumerator<DeclarationKey, Error = PopulationEnumerationFailure>,
 {
-    let outcome = ClosedPopulationManifest::from_enumerator(types, enumerator, row_limit)
-        .map_err(manifest_fault)?;
+    let outcome =
+        ClosedPopulationManifest::from_enumerator(types, enumerator, row_limit, bounds, storage)
+            .map_err(manifest_fault)?;
     if outcome.state() != filament_semantic_value::relationship_extent::ManifestState::Closed {
         return Err(fault("population-catalog-incomplete"));
     }
-    let rows = Arc::new(outcome.rows().cloned().collect());
-    let catalog = outcome
-        .into_owned_catalog()
-        .map_err(manifest_fault)?
-        .ok_or_else(|| fault("population-catalog-incomplete"))?;
-    Ok((Arc::new(catalog), rows))
+    Ok(Arc::new(outcome.rows().cloned().collect()))
 }
 
 /// FR-364: the extents of every navigation relationship an observation lists,
@@ -111,7 +109,6 @@ where
 pub struct RelationshipExtents {
     store: RelationshipExtentStore<DeclarationKey>,
     traversal: RetainedTraversal,
-    catalog: Option<Arc<PopulationCatalog<'static, DeclarationKey>>>,
     static_rows: Option<Arc<Vec<PopulationEntry<DeclarationKey>>>>,
     complete_populations: Vec<DeclarationKey>,
 }
@@ -128,22 +125,28 @@ impl RelationshipExtents {
     /// The first failing condition of FR-364 conditions 1 to 4 as
     /// `Refused`, with the relationship, the zero-based instance and the end
     /// it names; a navigation table or a manifest the store cannot hold is a
-    /// `Fault`, because both come from the authenticated declarations.
+    /// `Fault`, because both come from the authenticated declarations; the
+    /// kernel stop as `Stopped`.
     pub fn admit<E>(
         types: &TypeEnvironment,
         navigation: impl IntoIterator<Item = NavigationRelationship<DeclarationKey>>,
         extents: impl IntoIterator<Item = RelationshipExtent<DeclarationKey>>,
         enumerator: &mut E,
         row_limit: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AdmissionFailure>
     where
         E: PopulationEnumerator<DeclarationKey, Error = PopulationEnumerationFailure>,
     {
-        let table = NavigationRelationshipTable::new(types, navigation).map_err(table_fault)?;
-        let store = RelationshipExtentStore::new(types, &table, extents)
+        let table = NavigationRelationshipTable::new(types, navigation, bounds, storage)
+            .map_err(table_fault)?;
+        let store = RelationshipExtentStore::new(types, &table, extents, bounds, storage)
             .map_err(|refusal| extent_refusal(types, refusal))?;
-        let outcome = ClosedPopulationManifest::from_enumerator(types, enumerator, row_limit)
-            .map_err(manifest_fault)?;
+        let outcome = ClosedPopulationManifest::from_enumerator(
+            types, enumerator, row_limit, bounds, storage,
+        )
+        .map_err(manifest_fault)?;
         let failure = match outcome.stop() {
             None => None,
             Some(StopReason::EnumeratorError(failure)) => Some(failure.clone()),
@@ -156,29 +159,38 @@ impl RelationshipExtents {
                 failure,
                 row_limit,
             },
-            catalog: None,
             static_rows: None,
             complete_populations: Vec::new(),
         })
     }
 
-    /// Admit extents against a cached package catalog and this state's
-    /// completeness set, reusing the package's indexed population rows.
+    /// Admit extents against the package's retained population rows and
+    /// this state's completeness set: every complete population is a row of
+    /// the package, listed once.
     #[implements("FR-120-AC-29")]
-    pub(super) fn admit_with_catalog(
+    pub(super) fn admit_with_rows(
         types: &TypeEnvironment,
         navigation: impl IntoIterator<Item = NavigationRelationship<DeclarationKey>>,
         extents: impl IntoIterator<Item = RelationshipExtent<DeclarationKey>>,
-        catalog: Arc<PopulationCatalog<'static, DeclarationKey>>,
         static_rows: Arc<Vec<PopulationEntry<DeclarationKey>>>,
-        complete_populations: Vec<DeclarationKey>,
+        mut complete_populations: Vec<DeclarationKey>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AdmissionFailure> {
-        let table = NavigationRelationshipTable::new(types, navigation).map_err(table_fault)?;
-        let store = RelationshipExtentStore::new(types, &table, extents)
+        let table = NavigationRelationshipTable::new(types, navigation, bounds, storage)
+            .map_err(table_fault)?;
+        let store = RelationshipExtentStore::new(types, &table, extents, bounds, storage)
             .map_err(|refusal| extent_refusal(types, refusal))?;
-        catalog
-            .state_view(complete_populations.iter().cloned())
-            .map_err(state_refusal_fault)?;
+        complete_populations.sort();
+        for (index, population) in complete_populations.iter().enumerate() {
+            bounds.poll()?;
+            if !static_rows.iter().any(|row| row.population() == population) {
+                return Err(fault("population-state-unknown-complete"));
+            }
+            if index > 0 && complete_populations[index - 1] == *population {
+                return Err(fault("population-state-duplicate-complete"));
+            }
+        }
         Ok(Self {
             store,
             traversal: RetainedTraversal {
@@ -186,7 +198,6 @@ impl RelationshipExtents {
                 failure: None,
                 row_limit: 0,
             },
-            catalog: Some(catalog),
             static_rows: Some(static_rows),
             complete_populations,
         })
@@ -231,50 +242,51 @@ impl RelationshipExtents {
     /// # Errors
     ///
     /// A `Fault` when the store cannot hold the retained rows, which the
-    /// admitted traversal already held.
+    /// admitted traversal already held; the kernel stop as `Stopped`.
     pub fn manifest<'t>(
         &self,
         types: &'t TypeEnvironment,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<PopulationManifest<'t>, AdmissionFailure> {
         if let Some(rows) = &self.static_rows {
             let mut replay = CatalogReplay {
                 rows: rows.iter(),
                 complete: &self.complete_populations,
+                bounds,
+                storage,
             };
-            return ClosedPopulationManifest::from_enumerator(types, &mut replay, rows.len())
-                .map_err(manifest_fault);
+            return ClosedPopulationManifest::from_enumerator(
+                types,
+                &mut replay,
+                rows.len(),
+                bounds,
+                storage,
+            )
+            .map_err(manifest_fault);
         }
         let mut replay = Replay {
             rows: self.traversal.rows.clone().into_iter(),
             failure: self.traversal.failure.clone(),
         };
-        ClosedPopulationManifest::from_enumerator(types, &mut replay, self.traversal.row_limit)
-            .map_err(manifest_fault)
-    }
-
-    fn state_view(
-        &self,
-    ) -> Result<
-        Option<(
-            PopulationStateView<'_, 'static, DeclarationKey>,
-            &TypeEnvironment,
-        )>,
-        AdmissionFailure,
-    > {
-        let Some(catalog) = &self.catalog else {
-            return Ok(None);
-        };
-        let view = catalog
-            .state_view(self.complete_populations.iter().cloned())
-            .map_err(state_refusal_fault)?;
-        Ok(Some((view, catalog.types())))
+        ClosedPopulationManifest::from_enumerator(
+            types,
+            &mut replay,
+            self.traversal.row_limit,
+            bounds,
+            storage,
+        )
+        .map_err(manifest_fault)
     }
 }
 
-/// The catalog's retained declarations with completeness supplied by one state.
+/// The package's retained declarations with completeness supplied by one
+/// state. `complete` is sorted.
 struct CatalogReplay<'a> {
     rows: std::slice::Iter<'a, PopulationEntry<DeclarationKey>>,
     complete: &'a [DeclarationKey],
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 impl PopulationEnumerator<DeclarationKey> for CatalogReplay<'_> {
@@ -292,23 +304,11 @@ impl PopulationEnumerator<DeclarationKey> for CatalogReplay<'_> {
             key.clone(),
             row.covered_types().iter().cloned(),
             is_complete,
+            self.bounds,
+            self.storage,
         )
         .map(Some)
         .map_err(|_| PopulationEnumerationFailure { declaration: key })
-    }
-}
-
-fn state_refusal_fault(refusal: PopulationStateRefusal<DeclarationKey>) -> AdmissionFailure {
-    match refusal {
-        PopulationStateRefusal::UnknownCompletePopulation(_) => {
-            fault("population-state-unknown-complete")
-        }
-        PopulationStateRefusal::DuplicateCompletePopulation(_) => {
-            fault("population-state-duplicate-complete")
-        }
-        PopulationStateRefusal::Allocation(_) | PopulationStateRefusal::Capacity(_) => {
-            fault("population-state-storage")
-        }
     }
 }
 
@@ -316,9 +316,7 @@ fn table_fault(refusal: TableRefusal<DeclarationKey>) -> AdmissionFailure {
     match refusal {
         TableRefusal::DuplicateRelationshipKey(_) => fault("navigation-table-duplicate-key"),
         TableRefusal::UnknownEndType { .. } => fault("navigation-table-unknown-end-type"),
-        TableRefusal::Allocation(_) | TableRefusal::Capacity(_) => {
-            fault("navigation-table-storage")
-        }
+        TableRefusal::Stopped(stop) => AdmissionFailure::Stopped(stop),
     }
 }
 
@@ -328,9 +326,7 @@ fn manifest_fault(failure: ManifestFailure<DeclarationKey>) -> AdmissionFailure 
         ManifestFailure::UnknownCoveredType { .. } => {
             fault("population-manifest-unknown-covered-type")
         }
-        ManifestFailure::Allocation(_) | ManifestFailure::Capacity(_) => {
-            fault("population-manifest-storage")
-        }
+        ManifestFailure::Stopped(stop) => AdmissionFailure::Stopped(stop),
     }
 }
 
@@ -406,7 +402,7 @@ fn extent_refusal(
                 .with("relationship", relationship.node)
                 .with("end", end_name(side)),
         ),
-        ExtentRefusal::Allocation(_) | ExtentRefusal::Capacity(_) => fault("extent-store-storage"),
+        ExtentRefusal::Stopped(stop) => AdmissionFailure::Stopped(stop),
     }
 }
 
@@ -492,24 +488,12 @@ impl BundleRefusal {
     }
 }
 
-/// The population proof and type environment selected for a bundle.
-#[derive(Debug)]
-enum ResolveEvidence<'a, 't> {
-    Manifest {
-        manifest: PopulationManifest<'t>,
-        types: &'t TypeEnvironment,
-    },
-    State {
-        view: PopulationStateView<'a, 'a, DeclarationKey>,
-        types: &'a TypeEnvironment,
-    },
-}
-
-/// The population proof, object closure and type environment of one selected
-/// key: the only way to resolve a missing reference.
+/// The population manifest, object closure and type environment of one
+/// selected key: the only way to resolve a missing reference.
 #[derive(Debug)]
 pub struct ResolveBundle<'a, 't> {
-    evidence: ResolveEvidence<'a, 't>,
+    manifest: PopulationManifest<'t>,
+    types: &'t TypeEnvironment,
     closure: &'a ObjectClosure,
 }
 
@@ -541,10 +525,8 @@ impl<'a, 't> ResolveBundle<'a, 't> {
             }));
         }
         Ok(Self {
-            evidence: ResolveEvidence::Manifest {
-                manifest: manifest.part,
-                types: types.part,
-            },
+            manifest: manifest.part,
+            types: types.part,
             closure: closure.part,
         })
     }
@@ -555,27 +537,20 @@ impl<'a, 't> ResolveBundle<'a, 't> {
     /// # Errors
     ///
     /// A `Fault` when the environment holds no extents or the manifest
-    /// cannot be rebuilt.
+    /// cannot be rebuilt; the kernel stop as `Stopped`.
     pub fn over(
         environment: &'a ObjectEnvironment,
         key: &BundleKey,
         types: &'t TypeEnvironment,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AdmissionFailure> {
         let extents = environment
             .extents()
             .ok_or_else(|| fault("bundle-extents-missing"))?;
-        if let Some((view, state_types)) = extents.state_view()? {
-            return Ok(Self {
-                evidence: ResolveEvidence::State {
-                    view,
-                    types: state_types,
-                },
-                closure: environment.objects(),
-            });
-        }
         let manifest = Keyed {
             key: key.clone(),
-            part: extents.manifest(types)?,
+            part: extents.manifest(types, bounds, storage)?,
         };
         let closure = Keyed {
             key: key.clone(),
@@ -592,14 +567,7 @@ impl<'a, 't> ResolveBundle<'a, 't> {
     /// FR-364 `resolve(x)`: `present` when the observation holds the object;
     /// otherwise `dangling` or `undecidable` by the manifest alone.
     pub fn resolve(&self, reference: &ObjectReference) -> Resolution {
-        match &self.evidence {
-            ResolveEvidence::Manifest { manifest, types } => {
-                self.closure.resolve(reference, types, manifest)
-            }
-            ResolveEvidence::State { view, types } => {
-                self.closure.resolve_in_state(reference, types, view)
-            }
-        }
+        self.closure.resolve(reference, self.types, &self.manifest)
     }
 }
 
@@ -610,12 +578,15 @@ impl super::AdmittedObservations {
     /// # Errors
     ///
     /// A `Fault` when this admission holds no such observation or no
-    /// extents, or the manifest cannot be rebuilt.
+    /// extents, or the manifest cannot be rebuilt; the kernel stop as
+    /// `Stopped`.
     pub fn bundle<'a, 't>(
         &'a self,
         role: ObservationRole,
         source: &RawSourceRef,
         types: &'t TypeEnvironment,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ResolveBundle<'a, 't>, AdmissionFailure> {
         let observation = match role {
             ObservationRole::Current => self.current.as_ref(),
@@ -634,6 +605,6 @@ impl super::AdmittedObservations {
             role,
             origin: ObservationOrigin::Document(observation.identity.clone()),
         };
-        ResolveBundle::over(&observation.environment, &key, types)
+        ResolveBundle::over(&observation.environment, &key, types, bounds, storage)
     }
 }

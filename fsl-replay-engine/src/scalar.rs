@@ -14,13 +14,15 @@ use ix_trace_rs::implements;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Code;
 use filament_exact::{Outcome, Refusal, SemanticStop, Stop, Value};
-use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::StopRecord;
 pub use fsl_replay_base::proof_result::scalar_agreement::*;
 
 #[implements("FR-357-AC-10")]
-pub(crate) fn scalar_agreement(claim: ScalarClaim, outcome: ScalarOutcome) -> Result<ScalarAgreement, ScalarOutcome> {
-    ScalarAgreement::compare(claim, outcome)
+pub(crate) fn scalar_agreement(
+    claim: ScalarClaim,
+    outcome: ScalarOutcome,
+    w: &fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<Result<ScalarAgreement, ScalarOutcome>, Stop> {
+    ScalarAgreement::compare(claim, outcome, w)
 }
 
 
@@ -50,45 +52,23 @@ pub enum GeneratedFault {
 }
 
 
-/// An exact scalar evaluation: its outcome, or the stop it reached.
+/// An exact scalar evaluation: its outcome, or the stop that ended it (a
+/// value limit, a cancellation or a physical stop), carried to the caller.
 pub(crate) enum Evaluated {
     Outcome(ScalarOutcome),
-    /// A cancel, deadline, bound or storage stop: no outcome to compare.
-    Stopped(Box<StopRecord>),
+    Stopped(Stop),
 }
 
 /// The scalar outcome of a kernel outcome. A broken checked invariant is a
-/// fault, and a stop is `Stopped`, never an outcome.
+/// fault.
 #[deny(clippy::wildcard_enum_match_arm)]
-pub(crate) fn evaluated(
-    outcome: Outcome<Value>,
-    exec: &Exec,
-) -> Result<Evaluated, InternalFault> {
+pub(crate) fn evaluated(outcome: Outcome<Value>) -> Result<Evaluated, InternalFault> {
     Ok(match outcome {
         Outcome::Completed(value) => Evaluated::Outcome(ScalarOutcome::Value(Box::new(value))),
-        Outcome::Stopped(Stop::Semantic(semantic)) => {
-            Evaluated::Outcome(semantic_outcome(semantic)?)
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))) => {
+            Evaluated::Outcome(ScalarOutcome::Undefined)
         }
-        Outcome::Stopped(stop @ (Stop::ValueLimit { .. } | Stop::Cancelled { .. } | Stop::Physical(_))) => {
-            match exec.stop_record(stop) {
-                Ok(record) => Evaluated::Stopped(record),
-                Err(_) => {
-                    return Err(InternalFault::new(
-                        "replay",
-                        "physical-stop-has-no-record",
-                    ))
-                }
-            }
-        }
-    })
-}
-
-/// The scalar outcome of a semantic stop: undefined, out of range or another
-/// refusal.
-fn semantic_outcome(semantic: SemanticStop) -> Result<ScalarOutcome, InternalFault> {
-    Ok(match semantic {
-        SemanticStop::Undefined(_) => ScalarOutcome::Undefined,
-        SemanticStop::Refused(refusal) => match refusal {
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => match refusal {
             Refusal::DecimalOutOfDomain { .. }
             | Refusal::DivisionOutOfDomain { .. }
             | Refusal::ModuloOutOfDomain { .. }
@@ -97,12 +77,14 @@ fn semantic_outcome(semantic: SemanticStop) -> Result<ScalarOutcome, InternalFau
             | Refusal::RationalOutOfDomain { .. }
             | Refusal::BoundedQuantityOutOfDomain { .. }
             | Refusal::IeeeRationalOutOfDomain { .. }
-            | Refusal::CardinalityOutOfBound { .. } => ScalarOutcome::OutOfRange,
+            | Refusal::CardinalityOutOfBound { .. } => {
+                Evaluated::Outcome(ScalarOutcome::OutOfRange)
+            }
             Refusal::InexactDecimal { .. }
             | Refusal::InexactConversion { .. }
             | Refusal::IeeeNotExact { .. }
             | Refusal::IeeeNanPayloadNotRepresentable { .. }
-            | Refusal::ForeignReference { .. } => ScalarOutcome::OtherRefusal,
+            | Refusal::ForeignReference { .. } => Evaluated::Outcome(ScalarOutcome::OtherRefusal),
             Refusal::CheckedInvariant { cause } => {
                 return Err(InternalFault::from_kernel(
                     "replay",
@@ -111,11 +93,16 @@ fn semantic_outcome(semantic: SemanticStop) -> Result<ScalarOutcome, InternalFau
                 ))
             }
         },
-        // A construction or spelling refusal names no scalar outcome of its
-        // own: the replay reads it as another refusal.
-        _ => ScalarOutcome::OtherRefusal,
+        Outcome::Stopped(Stop::Semantic(_)) => {
+            return Err(InternalFault::new(
+                "replay",
+                "scalar-evaluation-keeps-its-checked-invariants",
+            ))
+        }
+        Outcome::Stopped(stop) => Evaluated::Stopped(stop),
     })
 }
+
 
 #[cfg(test)]
 mod terminal_record_tests;

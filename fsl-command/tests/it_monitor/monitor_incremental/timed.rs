@@ -3,8 +3,8 @@
 
 use super::*;
 use fsl_package::number::ExactRational;
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_replay::spine::TimedObservation;
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 
 #[path = "../../../../fsl-analyze/tests/support/timed_world.rs"]
 mod timed_world;
@@ -28,6 +28,35 @@ temporal Fraction using t over (r: Reading) clock "plant" on origin {
 
 fn stamp(n: i64, d: i64) -> ExactRational {
     ExactRational::new(n, d).unwrap()
+}
+
+#[test]
+#[trace("FR-643-AC-15")]
+fn a_deadline_at_a_through_commit_leaves_the_timed_session_unchanged() {
+    let world = world_source(SOURCE);
+    let mut session = world
+        .open(&["Ack"], MonitorTraceKind::Timed, None, 2)
+        .unwrap();
+    feed(&mut session, true, false, stamp(0, 1)).unwrap();
+    let saved = session.checkpoint().unwrap();
+    let cancel = Cancel::new();
+    let result = session.assert_through_with_checkpoint(stamp(250, 1), &cancel, &|| {
+        cancel.cancel(filament_exact::CancelCause::Deadline)
+    });
+    assert!(matches!(
+        result,
+        Err(StageFailure::Cancelled(
+            filament_exact::CancelCause::Deadline
+        ))
+    ));
+    assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+    let step = session
+        .assert_through(stamp(250, 1), &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        step.statuses[0].1.record().verdict,
+        MonitorVerdict::Violated
+    );
 }
 
 fn sample(req: bool, ack: bool) -> String {
@@ -160,9 +189,7 @@ fn late_ack_settles_at_the_observation_and_keeps_the_batch_report() {
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
 fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
-    use fsl_replay::spine::{
-        CarriedClauseLimits, ClauseTraceKind, OverObject,
-    };
+    use fsl_replay::spine::{CarriedClauseLimits, ClauseTraceKind, OverObject};
     use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
 
     let document = timed_world::document(&[], &[]);

@@ -10,6 +10,7 @@ use filament_semantic_value::checking::CheckMode;
 use ix_trace_rs::trace;
 
 use super::*;
+use crate::check::test_exact::{bounds, storage};
 use crate::check::{SourceCheckedGraph, SemanticNode};
 
 const SHAPE_DECL: &str = "union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\n";
@@ -29,7 +30,6 @@ fn graph(declarations: &str) -> SourceCheckedGraph {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
 }
@@ -76,7 +76,8 @@ fn ids(graph: &SourceCheckedGraph) -> Ids {
         .union_key(handle.clone())
         .expect("check sealed the union under its node id");
     let CompositeShape::Union(members) = types
-        .composite(handle)
+        .composite(&handle, bounds(), storage())
+        .expect("the lookup completes")
         .expect("the declaration is retained")
         .shape()
     else {
@@ -150,11 +151,13 @@ fn a_checked_member_variant_id_is_its_member_over_the_union_node() {
     for (position, (member, variant)) in ids.variants.iter().enumerate() {
         assert_eq!(
             variant,
-            &mint_union_variant_id(ids.union.clone(), member).expect("a member name"),
+            &mint_union_variant_id(ids.union.clone(), member, bounds(), storage())
+                .expect("a member name"),
             "{member}"
         );
         let (found, _) = types
-            .union_member(handle.clone(), variant.clone())
+            .union_member(&handle, variant, bounds())
+            .expect("the lookup completes")
             .expect("the sealed union resolves its member");
         assert_eq!(found, position);
     }

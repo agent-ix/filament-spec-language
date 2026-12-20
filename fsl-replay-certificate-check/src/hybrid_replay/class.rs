@@ -14,7 +14,7 @@ use std::ops::ControlFlow;
 use super::counterexample::TermLocus;
 use super::expand::{Exp, Expander};
 use super::UnsupportedConstruct;
-use super::{ExpressionSite, HybridReplayRefusal, HybridVisits};
+use super::{ExpressionSite, HybridCheck, HybridReplayRefusal};
 
 /// Whether a term is read as a number or as a Boolean.
 #[derive(Clone, Copy)]
@@ -33,7 +33,7 @@ struct Gap {
 
 struct Walk<'a, 'g> {
     expander: &'a mut Expander<'g>,
-    visits: &'a HybridVisits<'a, 'a>,
+    meter: &'a HybridCheck<'a>,
     #[cfg(test)]
     stats: WalkStats,
 }
@@ -58,7 +58,7 @@ impl Walk<'_, '_> {
     ) -> Result<Option<Gap>, HybridReplayRefusal> {
         let mut walker = TermWalk {
             expander: &mut *self.expander,
-            visits: self.visits,
+            meter: self.meter,
             path_prefix: path.to_vec(),
             paths: vec![PathLink {
                 parent: None,
@@ -105,7 +105,7 @@ enum TermStop {
 
 struct TermWalk<'a, 'g, 't, 's> {
     expander: &'a mut Expander<'g>,
-    visits: &'a HybridVisits<'a, 'a>,
+    meter: &'a HybridCheck<'a>,
     path_prefix: Vec<usize>,
     paths: Vec<PathLink>,
     #[cfg(test)]
@@ -233,7 +233,7 @@ impl<'a, 'g, 't, 's> filament_walk::Walk for TermWalk<'a, 'g, 't, 's> {
                 }
             }
             (HybridTerm::Call(..), _) => {
-                let expanded = match self.expander.term(node.term, self.visits) {
+                let expanded = match self.expander.term(node.term, self.meter) {
                     Ok(expanded) => expanded,
                     Err(refusal) => return ControlFlow::Break(TermStop::Refusal(refusal)),
                 };
@@ -412,17 +412,17 @@ fn polynomial_gap_with_stats(
 ///
 /// # Errors
 ///
-/// [`HybridReplayRefusal`] when expanding a call of the model is stopped by
-/// `visits` or the package holds no such function.
+/// [`HybridReplayRefusal`] when expanding a call of the model exhausts
+/// `meter` or the package holds no such function.
 pub fn polynomial_class_gap(
     graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
-    visits: &HybridVisits<'_, '_>,
+    meter: &HybridCheck<'_>,
 ) -> Result<Option<UnsupportedConstruct>, HybridReplayRefusal> {
     let mut expander = Expander::new(graph);
     let mut walk = Walk {
         expander: &mut expander,
-        visits,
+        meter,
         #[cfg(test)]
         stats: WalkStats::default(),
     };
@@ -506,16 +506,9 @@ pub fn polynomial_class_gap(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::Rational;
+    use crate::hybrid_replay::q;
     use fsl_semantics::check::CompareOp;
     use ix_trace_rs::trace;
-    use crate::exec_fixture::Root;
-
-    const TEST_VISITS: u64 = 1 << 32;
-
-    fn q(numerator: i64) -> Rational {
-        Rational::new(numerator.into(), 1_i64.into()).expect("one is a nonzero denominator")
-    }
 
     fn deep_term(depth: usize) -> &'static HybridTerm {
         let mut term = Box::new(HybridTerm::ActivationVariable(VariableIndex::new(0)));
@@ -536,12 +529,11 @@ mod tests {
     fn assert_linear_hybrid_walk(graph: &SourceCheckedGraph, depth: usize) {
         let term = deep_term(depth);
         let mut expander = Expander::new(graph);
-        let root = Root::new();
-        let exec = root.exec();
-        let visits = HybridVisits::new(&exec, TEST_VISITS);
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&meter_bounds);
         let mut walk = Walk {
             expander: &mut expander,
-            visits: &visits,
+            meter: &meter,
             stats: WalkStats::default(),
         };
         let gap = walk
@@ -643,12 +635,11 @@ mod tests {
         ];
         for (term, position, expected) in fixtures {
             let mut expander = Expander::new(&graph);
-            let root = Root::new();
-            let exec = root.exec();
-            let visits = HybridVisits::new(&exec, TEST_VISITS);
+            let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&meter_bounds);
             let actual = Walk {
                 expander: &mut expander,
-                visits: &visits,
+                meter: &meter,
                 stats: WalkStats::default(),
             }
             .term(&term, &[], position)
@@ -716,12 +707,11 @@ mod tests {
             .stack_size(512 * 1024)
             .spawn(move || {
                 let mut expander = Expander::new(&graph);
-                let root = Root::new();
-                let exec = root.exec();
-                let visits = HybridVisits::new(&exec, TEST_VISITS);
+                let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+                let meter = HybridCheck::replay(&meter_bounds);
                 let mut walk = Walk {
                     expander: &mut expander,
-                    visits: &visits,
+                    meter: &meter,
                     stats: WalkStats::default(),
                 };
                 let gap = walk

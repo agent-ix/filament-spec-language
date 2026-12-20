@@ -293,7 +293,8 @@ fn replicated_role_selects_the_declared_population_and_rejects_an_absent_one() {
             fsl_forms::build_unit(&parsed).expect("forms"),
             vec![model],
             Vec::new(),
-            &crate::check::TestRoute::new().exec(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
         )
         .expect("assembled");
         let regions = declarations.regions();
@@ -301,7 +302,6 @@ fn replicated_role_selects_the_declared_population_and_rejects_an_absent_one() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         );
         if missing {
             let found = match result {

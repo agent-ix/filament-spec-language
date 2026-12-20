@@ -113,7 +113,7 @@ const ALLOWED: [Allowance; 20] = [
     admission("check::state_graph_claim::PackageStateGraphForm", 2),
     admission("check::state_graph_claim::package_state_graph_claim", 1),
     current_admission("check::temporal_clause::ClauseCheck", 3),
-    current_admission("check::temporal_clause::PackageClauseRefusal", 11),
+    current_admission("check::temporal_clause::PackageClauseRefusal", 13),
     admission("check::temporal_clause::package::model_time_binding", 1),
     admission("check::temporal_clause::package::package_clause", 1),
     admission(
@@ -970,7 +970,7 @@ mod tests {
     #[test]
     fn the_allowance_list_names_exact_admission_and_metadata_sites() {
         assert_eq!(ALLOWED.len(), 20);
-        assert_eq!(ALLOWED.iter().map(|entry| entry.sites).sum::<usize>(), 37);
+        assert_eq!(ALLOWED.iter().map(|entry| entry.sites).sum::<usize>(), 39);
         assert_eq!(
             ALLOWED
                 .iter()
@@ -1011,7 +1011,7 @@ mod tests {
             ),
             (
                 "check::temporal_clause::PackageClauseRefusal",
-                11,
+                13,
                 Class::PackageAdmission,
             ),
             (

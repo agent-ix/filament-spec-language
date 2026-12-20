@@ -34,7 +34,7 @@ pub fn recompile_request<W: SourceWriter>(
     request: CompileRequest<'_>,
     exec: &Exec<'_>,
 ) -> Result<Recompiled, ReplayRefusal> {
-    with_inputs(request, |inputs| {
+    with_inputs(request, *exec.bounds().limits(), |inputs| {
         compile_unit(
             inputs,
             |subject, options| spine::check_for_continuation::<W>(subject, options, None),
@@ -46,6 +46,7 @@ pub fn recompile_request<W: SourceWriter>(
 
 fn with_inputs(
     request: CompileRequest<'_>,
+    value: filament_exact::ValueLimits,
     compile: impl FnOnce(UnitInputs<'_>) -> Result<Recompiled, ReplayRefusal>,
 ) -> Result<Recompiled, ReplayRefusal> {
     let CompileRequest {
@@ -64,7 +65,7 @@ fn with_inputs(
         limits,
         replay_limits,
     } = request;
-    let limits = request_limits(&limits, replay_limits)?;
+    let limits = request_limits(&limits, value, replay_limits)?;
     dependencies
         .check_unit_owner(&source)
         .map_err(ReplayRefusal::DependencyInput)?;
@@ -94,7 +95,7 @@ pub(crate) mod fixtures {
     pub(crate) fn compile(request: CompileRequest<'_>) -> Result<Recompiled, ReplayRefusal> {
         let root = crate::exec_fixture::Root::new();
         let exec = root.exec();
-        with_inputs(request, |inputs| {
+        with_inputs(request, *exec.bounds().limits(), |inputs| {
             compile_unit(inputs, fixture_continuation, fixture_package, &exec)
         })
     }

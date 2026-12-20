@@ -21,19 +21,21 @@ use super::read::vocabulary::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
-use filament_exact::{ObjectReference, Value};
+use filament_exact::{ObjectReference, Stop, StorageBox, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     operation_identity_text, AbstractApplication, Judgement, ModelFinding, ModelSimState,
     ModelSystem, Rejection, ResolvedStep, RowReading,
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, StepKind};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, StateKeyError};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition;
 use fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef;
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -48,8 +50,8 @@ use crate::refinement::failure::{
 };
 use crate::refinement::history::{advance, environment, has_update, initial_history};
 use crate::refinement::map::{
-    lift_value, map_state, object_of, EvalFailure, Lifting, MappedState, MappingFailure,
-    MappingRowRef, MappingUndetermined, StepArgument,
+    lift_value, map_state, object_of, reserve, EvalFailure, Lifting, MapError, MappedState,
+    MappingFailure, MappingRowRef, MappingUndetermined, StepArgument,
 };
 use crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 use crate::refinement::protocol_system::{
@@ -108,12 +110,11 @@ fn visible_part(refinement: &dyn RefinementRead, state: &ModelState) -> ModelSta
 fn sorted(
     system: &ModelSystem<'_>,
     states: impl IntoIterator<Item = ModelState>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelState>, StepVerdict> {
     let mut keyed = Vec::new();
     for state in states {
-        let (key, _) = system
-            .state_key_of(&state)
-            .map_err(|_| refinement_step("abstract-state-encodes"))?;
+        let key = key_bytes(system, &state, ctx, "abstract-state-encodes")?;
         keyed.push((key, state));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -128,6 +129,7 @@ fn sorted_with_duplicate_candidates(
     system: &ModelSystem<'_>,
     states: impl IntoIterator<Item = ModelState>,
     rows: &[CandidateStep],
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelState>, StepVerdict> {
     let mut sources_by_key = std::collections::BTreeMap::<Vec<u8>, Vec<usize>>::new();
     for row in rows {
@@ -138,9 +140,7 @@ fn sorted_with_duplicate_candidates(
     }
     let mut keyed = Vec::new();
     for state in states {
-        let (key, _) = system
-            .state_key_of(&state)
-            .map_err(|_| refinement_step("abstract-state-encodes"))?;
+        let key = key_bytes(system, &state, ctx, "abstract-state-encodes")?;
         keyed.push((key, state));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -166,14 +166,12 @@ fn sorted_merged_candidates(
     system: &ModelSystem<'_>,
     states: impl IntoIterator<Item = ModelState>,
     rows: &mut [CandidateStep],
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelState>, StepVerdict> {
-    let candidates = sorted(system, states)?;
+    let candidates = sorted(system, states, ctx)?;
     let mut ordinals = std::collections::BTreeMap::<Vec<u8>, usize>::new();
     for (ordinal, candidate) in candidates.iter().enumerate() {
-        let key = system
-            .state_key_of(candidate)
-            .map_err(|_| refinement_step("candidate-state-encodes"))?
-            .0;
+        let key = key_bytes(system, candidate, ctx, "candidate-state-encodes")?;
         ordinals.insert(key, ordinal);
     }
     for row in rows {
@@ -188,15 +186,16 @@ fn assign_post_candidates(
     system: &ModelSystem<'_>,
     candidates: &[ModelState],
     rows: &mut [CandidateStep],
+    ctx: &EvalContext<'_>,
 ) -> Result<(), StepVerdict> {
     let mut keys = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        keys.push(
-            system
-                .state_key_of(candidate)
-                .map_err(|_| refinement_step("candidate-state-encodes"))?
-                .0,
-        );
+        keys.push(key_bytes(
+            system,
+            candidate,
+            ctx,
+            "candidate-state-encodes",
+        )?);
     }
     let mut ordinals = std::collections::BTreeMap::<(Vec<u8>, usize), usize>::new();
     let mut sources_by_key = std::collections::BTreeMap::<Vec<u8>, Vec<usize>>::new();
@@ -239,38 +238,58 @@ pub fn check_initial(
     abstract_system: &ModelSystem<'_>,
     index: usize,
     concrete_initial: &ModelState,
+    ctx: &mut EvalContext<'_>,
 ) -> StepVerdict {
-    let history = initial_history(refinement, concrete_system, concrete_initial);
+    let history = match initial_history(refinement, concrete_system, concrete_initial, ctx) {
+        Ok(history) => history,
+        Err(stop) => return kernel_verdict(concrete_system, stop),
+    };
     let mapped = match map_state(
         refinement,
         concrete_system,
         abstract_system,
         concrete_initial,
         &history,
+        ctx,
     ) {
-        Ok(mapped) => mapped,
-        Err(failure) => {
-            return mapping_verdict(|| state_key(concrete_system, concrete_initial), 0, failure);
+        Ok(Ok(mapped)) => mapped,
+        Ok(Err(failure)) => {
+            return mapping_verdict(
+                || state_key(concrete_system, concrete_initial, ctx),
+                0,
+                failure,
+            );
         }
+        Err(stop) => return stop_verdict(concrete_system, stop),
     };
-    let Ok((mapped_key, _)) = abstract_system.state_key_of(&mapped.visible) else {
-        return refinement_step("mapped-state-encodes");
+    let mapped_key = match key_bytes(
+        abstract_system,
+        &mapped.visible,
+        ctx,
+        "mapped-state-encodes",
+    ) {
+        Ok(key) => key,
+        Err(verdict) => return verdict,
     };
     let mut matching = Vec::new();
-    let initial = match abstract_system.initial_states() {
+    let initial = match abstract_system.initial_states(ctx) {
         Ok(initial) => initial,
         Err(stop) => return stop_verdict(abstract_system, stop),
     };
     for initial in initial {
         let visible = visible_part(refinement, initial.state());
-        let Ok((key, _)) = abstract_system.state_key_of(&visible) else {
-            return refinement_step("initial-state-encodes");
+        let key = match key_bytes(abstract_system, &visible, ctx, "initial-state-encodes") {
+            Ok(key) => key,
+            Err(verdict) => return verdict,
         };
         if key == mapped_key {
+            if let Err(stop) = reserve(&mut matching, 1) {
+                return stop_verdict(abstract_system, stop);
+            }
             matching.push(initial.state().clone());
         }
     }
-    let candidates = match sorted(abstract_system, matching) {
+    let candidates = match sorted(abstract_system, matching, ctx) {
         Ok(candidates) => candidates,
         Err(verdict) => return verdict,
     };
@@ -300,6 +319,7 @@ pub fn check_step(
     abstract_system: &ModelSystem<'_>,
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> StepResult {
     check_step_inner(
         refinement,
@@ -311,6 +331,7 @@ pub fn check_step(
             allow_protocol_node: false,
             merge_candidate_states: false,
         },
+        ctx,
     )
 }
 
@@ -325,6 +346,7 @@ pub fn check_step_for_model(
     abstract_system: &ModelSystem<'_>,
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> StepResult {
     check_step_inner(
         refinement,
@@ -336,6 +358,7 @@ pub fn check_step_for_model(
             allow_protocol_node: false,
             merge_candidate_states: true,
         },
+        ctx,
     )
 }
 
@@ -356,16 +379,17 @@ fn check_step_inner(
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
     product: StepProduct,
+    ctx: &mut EvalContext<'_>,
 ) -> StepResult {
     let mut abstract_successors = 0;
     let verdict = decide_step(
         refinement,
-        concrete_system,
-        abstract_system,
+        (concrete_system, abstract_system),
         pre,
         step,
         &mut abstract_successors,
         product,
+        ctx,
     );
     StepResult {
         verdict,
@@ -387,6 +411,7 @@ pub fn check_protocol_initial(
     protocol: &AbstractProtocolSystem<'_>,
     index: usize,
     concrete_initial: &ModelState,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepResult, ProtocolRefusal> {
     let (max, consumed) = protocol_replay_transitions(protocol);
     let result = check_protocol_initial_with_transition_limit(
@@ -399,6 +424,7 @@ pub fn check_protocol_initial(
         max,
         consumed,
         Some(&protocol_replay_retained(protocol)),
+        ctx,
     )?;
     protocol_charge_replay_transitions(protocol, result.abstract_successors);
     Ok(result)
@@ -421,6 +447,7 @@ pub fn check_protocol_initial_with_transition_limit(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepResult, ProtocolRefusal> {
     let verdict = check_initial(
         refinement,
@@ -428,6 +455,7 @@ pub fn check_protocol_initial_with_transition_limit(
         abstract_system,
         index,
         concrete_initial,
+        ctx,
     );
     let StepVerdict::Passes { post, taken } = verdict else {
         return Ok(StepResult {
@@ -435,33 +463,39 @@ pub fn check_protocol_initial_with_transition_limit(
             abstract_successors: 0,
         });
     };
-    let visible_key =
-        match abstract_system.state_key_of(&visible_part(refinement, &post.abstract_states[0])) {
-            Ok((key, _)) => key,
-            Err(_) => {
-                return Ok(StepResult {
-                    verdict: refinement_step("mapped-state-encodes"),
-                    abstract_successors: 0,
-                })
-            }
-        };
+    let at = |verdict| StepResult {
+        verdict,
+        abstract_successors: 0,
+    };
+    let visible_key = match key_bytes(
+        abstract_system,
+        &visible_part(refinement, &post.abstract_states[0]),
+        ctx,
+        "mapped-state-encodes",
+    ) {
+        Ok(key) => key,
+        Err(verdict) => return Ok(at(verdict)),
+    };
     let mut roots = Vec::new();
-    for candidate in protocol_initial(protocol) {
+    let mut initial = protocol_initial(protocol);
+    while let Some(candidate) = initial.next_with(ctx) {
         let candidate = candidate?;
         let Some(state) = protocol_model_state(protocol, &candidate) else {
-            return Ok(StepResult {
-                verdict: refinement_step("candidate-belongs-to-admitted-system"),
-                abstract_successors: 0,
-            });
+            return Ok(at(refinement_step("candidate-belongs-to-admitted-system")));
         };
-        let Ok((key, _)) = abstract_system.state_key_of(&visible_part(refinement, state.state()))
-        else {
-            return Ok(StepResult {
-                verdict: refinement_step("initial-state-encodes"),
-                abstract_successors: 0,
-            });
+        let key = match key_bytes(
+            abstract_system,
+            &visible_part(refinement, state.state()),
+            ctx,
+            "initial-state-encodes",
+        ) {
+            Ok(key) => key,
+            Err(verdict) => return Ok(at(verdict)),
         };
         if key == visible_key {
+            if let Err(stop) = reserve(&mut roots, 1) {
+                return Ok(at(stop_verdict(abstract_system, stop)));
+            }
             roots.push(candidate);
         }
     }
@@ -472,6 +506,7 @@ pub fn check_protocol_initial_with_transition_limit(
         max_transitions.saturating_sub(already_consumed),
         max_transitions,
         retained,
+        ctx,
     ) {
         Ok(closure) => closure,
         Err(verdict) => {
@@ -517,6 +552,7 @@ pub fn check_protocol_step(
     protocol: &AbstractProtocolSystem<'_>,
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> StepResult {
     let (max, consumed) = protocol_replay_transitions(protocol);
     let result = check_protocol_step_with_transition_limit(
@@ -529,6 +565,7 @@ pub fn check_protocol_step(
         max,
         consumed,
         Some(&protocol_replay_retained(protocol)),
+        ctx,
     );
     protocol_charge_replay_transitions(protocol, result.abstract_successors);
     result
@@ -551,6 +588,7 @@ pub fn check_protocol_step_with_transition_limit(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
+    ctx: &mut EvalContext<'_>,
 ) -> StepResult {
     let row = step
         .transition
@@ -566,6 +604,7 @@ pub fn check_protocol_step_with_transition_limit(
             allow_protocol_node: protocol_node,
             merge_candidate_states: false,
         },
+        ctx,
     );
     let StepVerdict::Passes { mut post, taken } = model_result.verdict else {
         if matches!(
@@ -598,6 +637,7 @@ pub fn check_protocol_step_with_transition_limit(
             max_transitions,
             already_consumed,
             retained,
+            ctx,
         );
     }
     if protocol_node {
@@ -613,6 +653,7 @@ pub fn check_protocol_step_with_transition_limit(
             max_transitions,
             already_consumed,
             retained,
+            ctx,
         );
     }
     // In a protocol refinement, each protocol candidate already identifies
@@ -644,24 +685,28 @@ pub fn check_protocol_step_with_transition_limit(
             };
         }
     };
-    let visible_key =
-        match abstract_system.state_key_of(&visible_part(refinement, &post.abstract_states[0])) {
-            Ok((key, _)) => key,
-            Err(_) => {
-                return StepResult {
-                    verdict: refinement_step("mapped-state-encodes"),
-                    abstract_successors: model_result.abstract_successors,
-                };
-            }
-        };
+    let visible_key = match key_bytes(
+        abstract_system,
+        &visible_part(refinement, &post.abstract_states[0]),
+        ctx,
+        "mapped-state-encodes",
+    ) {
+        Ok(key) => key,
+        Err(verdict) => {
+            return StepResult {
+                verdict,
+                abstract_successors: model_result.abstract_successors,
+            };
+        }
+    };
     let mut matching = Vec::new();
     let mut count = model_result.abstract_successors;
     for before in &pre.abstract_protocol_states {
-        let expansion = match protocol_successors(protocol, before) {
+        let expansion = match protocol_successors(protocol, before, ctx) {
             Ok(expansion) => expansion,
-            Err(_) => {
+            Err(stop) => {
                 return StepResult {
-                    verdict: refinement_step("protocol-expansion"),
+                    verdict: evaluation_verdict(abstract_system, stop, "protocol-expansion"),
                     abstract_successors: count,
                 };
             }
@@ -675,35 +720,24 @@ pub fn check_protocol_step_with_transition_limit(
             if !accepted.contains(application) {
                 continue;
             }
-            let Some(state) = protocol_model_state(protocol, &candidate) else {
+            let seeded = matching_seed(
+                (refinement, abstract_system, protocol),
+                &visible_key,
+                before,
+                (transition, candidate),
+                ctx,
+            )
+            .and_then(|trace| match trace {
+                Some(trace) => reserve(&mut matching, 1)
+                    .map(|()| matching.push(trace))
+                    .map_err(|stop| stop_verdict(abstract_system, stop)),
+                None => Ok(()),
+            });
+            if let Err(verdict) = seeded {
                 return StepResult {
-                    verdict: refinement_step("candidate-belongs-to-admitted-system"),
+                    verdict,
                     abstract_successors: count,
                 };
-            };
-            let Ok((key, _)) =
-                abstract_system.state_key_of(&visible_part(refinement, state.state()))
-            else {
-                return StepResult {
-                    verdict: refinement_step("protocol-model-state-encodes"),
-                    abstract_successors: count,
-                };
-            };
-            if key == visible_key {
-                match make_protocol_trace(
-                    protocol,
-                    before.clone(),
-                    vec![transition],
-                    vec![candidate],
-                ) {
-                    Ok(trace) => matching.push(trace),
-                    Err(verdict) => {
-                        return StepResult {
-                            verdict: *verdict,
-                            abstract_successors: count,
-                        };
-                    }
-                }
             }
         }
     }
@@ -717,6 +751,7 @@ pub fn check_protocol_step_with_transition_limit(
         remaining_transitions,
         max_transitions,
         retained,
+        ctx,
     ) {
         Ok(closure) => closure,
         Err(verdict) => {
@@ -727,46 +762,106 @@ pub fn check_protocol_step_with_transition_limit(
         }
     };
     count = count.saturating_add(closure_count);
-    let mut candidates = paths
-        .iter()
-        .map(ProtocolPathRef::endpoint)
-        .cloned()
-        .collect::<Vec<_>>();
-    candidates.sort_by_key(|candidate| {
-        protocol_state_key(protocol, candidate)
-            .ok()
-            .map(|(key, _)| key)
-    });
-    candidates.dedup_by(|later, earlier| {
-        protocol_state_key(protocol, later).ok().map(|(key, _)| key)
-            == protocol_state_key(protocol, earlier)
-                .ok()
-                .map(|(key, _)| key)
-    });
-    if candidates.is_empty() {
-        return StepResult {
+    match settled_endpoints(protocol, abstract_system, &paths, ctx) {
+        Ok(None) => StepResult {
             verdict: fails(RefinementFailure::NoAbstractMatch {
                 position: step.position,
             }),
             abstract_successors: count,
-        };
-    }
-    let mut model_states = Vec::with_capacity(candidates.len());
-    for candidate in &candidates {
-        let Some(state) = protocol_model_state(protocol, candidate) else {
-            return StepResult {
-                verdict: refinement_step("candidate-belongs-to-admitted-system"),
+        },
+        Ok(Some((model_states, candidates))) => {
+            post.abstract_states = model_states;
+            post.abstract_protocol_states = candidates;
+            StepResult {
+                verdict: passes(*post, Taken::ProtocolPathRefs(paths)),
                 abstract_successors: count,
-            };
+            }
+        }
+        Err(verdict) => StepResult {
+            verdict,
+            abstract_successors: count,
+        },
+    }
+}
+
+/// The trace `before` then `transition` to `candidate` when the candidate's
+/// model state has the visible part `visible_key`; `None` when it has
+/// another.
+fn matching_seed(
+    (refinement, abstract_system, protocol): (
+        &dyn RefinementRead,
+        &ModelSystem<'_>,
+        &AbstractProtocolSystem<'_>,
+    ),
+    visible_key: &[u8],
+    before: &ProtocolCandidate,
+    (transition, candidate): (
+        fsl_eval::simulation::protocol::ProtocolTransition,
+        ProtocolCandidate,
+    ),
+    ctx: &EvalContext<'_>,
+) -> Result<Option<ProtocolTrace>, StepVerdict> {
+    let Some(state) = protocol_model_state(protocol, &candidate) else {
+        return Err(refinement_step("candidate-belongs-to-admitted-system"));
+    };
+    let key = key_bytes(
+        abstract_system,
+        &visible_part(refinement, state.state()),
+        ctx,
+        "protocol-model-state-encodes",
+    )?;
+    if key != visible_key {
+        return Ok(None);
+    }
+    let mut transitions = Vec::new();
+    let mut candidates = Vec::new();
+    reserve(&mut transitions, 1)
+        .and_then(|()| reserve(&mut candidates, 1))
+        .map_err(|stop| stop_verdict(abstract_system, stop))?;
+    transitions.push(transition);
+    candidates.push(candidate);
+    make_protocol_trace(protocol, before.clone(), transitions, candidates, ctx)
+        .map(Some)
+        .map_err(|verdict| *verdict)
+}
+
+/// Settled protocol endpoints: their model states and their candidates.
+type Endpoints = (Vec<ModelState>, Vec<ProtocolCandidate>);
+
+/// The protocol candidates `paths` end at, in protocol state-key order and
+/// each once, with their model states; `None` when there are none.
+fn settled_endpoints(
+    protocol: &AbstractProtocolSystem<'_>,
+    abstract_system: &ModelSystem<'_>,
+    paths: &[ProtocolPathRef],
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Endpoints>, StepVerdict> {
+    let mut keyed = Vec::new();
+    reserve(&mut keyed, paths.len()).map_err(|stop| stop_verdict(abstract_system, stop))?;
+    for path in paths {
+        let candidate = path.endpoint();
+        let (key, _) = protocol_state_key(protocol, candidate, ctx)
+            .map_err(|error| key_verdict(abstract_system, error, "protocol-state-encodes"))?;
+        keyed.push((key, candidate.clone()));
+    }
+    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+    keyed.dedup_by(|later, earlier| later.0 == earlier.0);
+    if keyed.is_empty() {
+        return Ok(None);
+    }
+    let mut model_states = Vec::new();
+    let mut candidates = Vec::new();
+    reserve(&mut model_states, keyed.len())
+        .and_then(|()| reserve(&mut candidates, keyed.len()))
+        .map_err(|stop| stop_verdict(abstract_system, stop))?;
+    for (_, candidate) in keyed {
+        let Some(state) = protocol_model_state(protocol, &candidate) else {
+            return Err(refinement_step("candidate-belongs-to-admitted-system"));
         };
         model_states.push(state.state().clone());
+        candidates.push(candidate);
     }
-    post.abstract_states = model_states;
-    post.abstract_protocol_states = candidates;
-    StepResult {
-        verdict: passes(*post, Taken::ProtocolPathRefs(paths)),
-        abstract_successors: count,
-    }
+    Ok(Some((model_states, candidates)))
 }
 
 #[allow(
@@ -785,6 +880,7 @@ fn check_protocol_any_step(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
+    ctx: &mut EvalContext<'_>,
 ) -> StepResult {
     let mapped = match post.abstract_states.first() {
         Some(state) => state,
@@ -796,24 +892,41 @@ fn check_protocol_any_step(
         }
     };
     let visible = visible_part(refinement, mapped);
-    let Ok((visible_key, _)) = abstract_system.state_key_of(&visible) else {
-        return StepResult {
-            verdict: refinement_step("mapped-state-encodes"),
-            abstract_successors: count,
-        };
+    let visible_key = match key_bytes(abstract_system, &visible, ctx, "mapped-state-encodes") {
+        Ok(key) => key,
+        Err(verdict) => {
+            return StepResult {
+                verdict,
+                abstract_successors: count,
+            };
+        }
     };
-    let pre_visible = pre
+    // A pre-state with no key did not stutter; a stop is carried.
+    let stuttered = match pre
         .abstract_states
         .first()
-        .map(|state| visible_part(refinement, state));
-    let stuttered = pre_visible
-        .and_then(|state| abstract_system.state_key_of(&state).ok())
-        .is_some_and(|(key, _)| key == visible_key);
-    let mut seeds: Vec<ProtocolTrace> = if stuttered {
-        let mut traces = Vec::new();
+        .map(|state| abstract_system.state_key_of(&visible_part(refinement, state), ctx))
+    {
+        None | Some(Err(StateKeyError::Encoding(_))) => false,
+        Some(Ok((key, _))) => key == visible_key,
+        Some(Err(StateKeyError::Stopped(stop))) => {
+            return StepResult {
+                verdict: kernel_verdict(abstract_system, stop),
+                abstract_successors: count,
+            };
+        }
+    };
+    let mut seeds: Vec<ProtocolTrace> = Vec::new();
+    if stuttered {
+        if let Err(stop) = reserve(&mut seeds, pre.abstract_protocol_states.len()) {
+            return StepResult {
+                verdict: stop_verdict(abstract_system, stop),
+                abstract_successors: count,
+            };
+        }
         for state in &pre.abstract_protocol_states {
-            match make_protocol_trace(protocol, state.clone(), Vec::new(), Vec::new()) {
-                Ok(trace) => traces.push(trace),
+            match make_protocol_trace(protocol, state.clone(), Vec::new(), Vec::new(), ctx) {
+                Ok(trace) => seeds.push(trace),
                 Err(verdict) => {
                     return StepResult {
                         verdict: *verdict,
@@ -822,10 +935,7 @@ fn check_protocol_any_step(
                 }
             }
         }
-        traces
-    } else {
-        Vec::new()
-    };
+    }
     match taken {
         Taken::Abstract(_) | Taken::CandidateSteps(_) | Taken::Stutter | Taken::Failing => {}
         Taken::Protocol(_) | Taken::ProtocolTraces(_) | Taken::ProtocolPathRefs(_) => {
@@ -837,11 +947,11 @@ fn check_protocol_any_step(
     }
     let internal: std::collections::BTreeSet<&str> = refinement.abstract_internal_names().collect();
     for before in &pre.abstract_protocol_states {
-        let expansion = match protocol_successors(protocol, before) {
+        let expansion = match protocol_successors(protocol, before, ctx) {
             Ok(expansion) => expansion,
-            Err(_) => {
+            Err(stop) => {
                 return StepResult {
-                    verdict: refinement_step("protocol-expansion"),
+                    verdict: evaluation_verdict(abstract_system, stop, "protocol-expansion"),
                     abstract_successors: count,
                 };
             }
@@ -854,35 +964,24 @@ fn check_protocol_any_step(
             if internal.contains(class.as_str()) {
                 continue;
             }
-            let Some(state) = protocol_model_state(protocol, &candidate) else {
+            let seeded = matching_seed(
+                (refinement, abstract_system, protocol),
+                &visible_key,
+                before,
+                (transition, candidate),
+                ctx,
+            )
+            .and_then(|trace| match trace {
+                Some(trace) => reserve(&mut seeds, 1)
+                    .map(|()| seeds.push(trace))
+                    .map_err(|stop| stop_verdict(abstract_system, stop)),
+                None => Ok(()),
+            });
+            if let Err(verdict) = seeded {
                 return StepResult {
-                    verdict: refinement_step("candidate-belongs-to-admitted-system"),
+                    verdict,
                     abstract_successors: count,
                 };
-            };
-            let Ok((key, _)) =
-                abstract_system.state_key_of(&visible_part(refinement, state.state()))
-            else {
-                return StepResult {
-                    verdict: refinement_step("protocol-model-state-encodes"),
-                    abstract_successors: count,
-                };
-            };
-            if key == visible_key {
-                match make_protocol_trace(
-                    protocol,
-                    before.clone(),
-                    vec![transition],
-                    vec![candidate],
-                ) {
-                    Ok(trace) => seeds.push(trace),
-                    Err(verdict) => {
-                        return StepResult {
-                            verdict: *verdict,
-                            abstract_successors: count,
-                        };
-                    }
-                }
             }
         }
     }
@@ -896,6 +995,7 @@ fn check_protocol_any_step(
         remaining_transitions,
         max_transitions,
         retained,
+        ctx,
     ) {
         Ok(closure) => closure,
         Err(verdict) => {
@@ -906,46 +1006,31 @@ fn check_protocol_any_step(
         }
     };
     count = count.saturating_add(closure_count);
-    let mut candidates = paths
-        .iter()
-        .map(ProtocolPathRef::endpoint)
-        .cloned()
-        .collect::<Vec<_>>();
-    candidates.sort_by_key(|candidate| {
-        protocol_state_key(protocol, candidate)
-            .ok()
-            .map(|(key, _)| key)
-    });
-    candidates.dedup_by(|later, earlier| {
-        protocol_state_key(protocol, later).ok().map(|(key, _)| key)
-            == protocol_state_key(protocol, earlier)
-                .ok()
-                .map(|(key, _)| key)
-    });
-    if candidates.is_empty() {
-        return StepResult {
-            verdict: fails(RefinementFailure::NoAbstractMatch {
-                position: step.position,
-            }),
-            abstract_successors: count,
-        };
-    }
-    let mut model_states = Vec::with_capacity(candidates.len());
-    for candidate in &candidates {
-        let Some(state) = protocol_model_state(protocol, candidate) else {
+    let (model_states, candidates) = match settled_endpoints(protocol, abstract_system, &paths, ctx)
+    {
+        Ok(Some(settled)) => settled,
+        Ok(None) => {
             return StepResult {
-                verdict: refinement_step("candidate-belongs-to-admitted-system"),
+                verdict: fails(RefinementFailure::NoAbstractMatch {
+                    position: step.position,
+                }),
                 abstract_successors: count,
             };
-        };
-        model_states.push(state.state().clone());
-    }
+        }
+        Err(verdict) => {
+            return StepResult {
+                verdict,
+                abstract_successors: count,
+            };
+        }
+    };
     post.abstract_states = model_states;
     post.abstract_protocol_states = candidates;
     let traces: Vec<_> = paths
         .into_iter()
         .filter(|path| !path.seed.transitions.is_empty() || path.tail.is_some())
         .collect();
+    // The kept paths reuse the allocation of `paths` (in-place collection).
     if stuttered && traces.is_empty() {
         return StepResult {
             verdict: passes(post, Taken::Stutter),
@@ -975,6 +1060,7 @@ fn check_protocol_node_step(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
+    ctx: &mut EvalContext<'_>,
 ) -> StepResult {
     let Some(transition) = step.transition else {
         return StepResult {
@@ -1006,7 +1092,7 @@ fn check_protocol_node_step(
         };
     }
     let resolved = if let Some(operation) = transition.applied_application() {
-        match concrete_system.resolve_step(&pre.concrete, operation, step.post) {
+        match concrete_system.resolve_step(&pre.concrete, operation, step.post, ctx) {
             Ok(Some(resolved)) => Some(resolved),
             Ok(None) => {
                 return StepResult {
@@ -1029,9 +1115,9 @@ fn check_protocol_node_step(
         (concrete_system, abstract_system),
         pre,
         step,
-        row,
-        resolved.as_ref(),
+        (row, resolved.as_ref()),
         &protocol_node_binder_types(protocol, node),
+        ctx,
     ) {
         Ok(result) => result,
         Err(verdict) => {
@@ -1063,19 +1149,22 @@ fn check_protocol_node_step(
             abstract_successors: count,
         };
     };
-    let Ok((visible_key, _)) = abstract_system.state_key_of(&visible) else {
-        return StepResult {
-            verdict: refinement_step("mapped-state-encodes"),
-            abstract_successors: count,
-        };
+    let visible_key = match key_bytes(abstract_system, &visible, ctx, "mapped-state-encodes") {
+        Ok(key) => key,
+        Err(verdict) => {
+            return StepResult {
+                verdict,
+                abstract_successors: count,
+            };
+        }
     };
     let mut matching = Vec::new();
     for before in &pre.abstract_protocol_states {
-        let expansion = match protocol_successors(protocol, before) {
+        let expansion = match protocol_successors(protocol, before, ctx) {
             Ok(expansion) => expansion,
-            Err(_) => {
+            Err(stop) => {
                 return StepResult {
-                    verdict: refinement_step("protocol-expansion"),
+                    verdict: evaluation_verdict(abstract_system, stop, "protocol-expansion"),
                     abstract_successors: count,
                 };
             }
@@ -1092,35 +1181,24 @@ fn check_protocol_node_step(
             ) {
                 continue;
             }
-            let Some(state) = protocol_model_state(protocol, &candidate) else {
+            let seeded = matching_seed(
+                (refinement, abstract_system, protocol),
+                &visible_key,
+                before,
+                (candidate_transition, candidate),
+                ctx,
+            )
+            .and_then(|trace| match trace {
+                Some(trace) => reserve(&mut matching, 1)
+                    .map(|()| matching.push(trace))
+                    .map_err(|stop| stop_verdict(abstract_system, stop)),
+                None => Ok(()),
+            });
+            if let Err(verdict) = seeded {
                 return StepResult {
-                    verdict: refinement_step("candidate-belongs-to-admitted-system"),
+                    verdict,
                     abstract_successors: count,
                 };
-            };
-            let Ok((key, _)) =
-                abstract_system.state_key_of(&visible_part(refinement, state.state()))
-            else {
-                return StepResult {
-                    verdict: refinement_step("protocol-model-state-encodes"),
-                    abstract_successors: count,
-                };
-            };
-            if key == visible_key {
-                match make_protocol_trace(
-                    protocol,
-                    before.clone(),
-                    vec![candidate_transition],
-                    vec![candidate],
-                ) {
-                    Ok(trace) => matching.push(trace),
-                    Err(verdict) => {
-                        return StepResult {
-                            verdict: *verdict,
-                            abstract_successors: count,
-                        };
-                    }
-                }
             }
         }
     }
@@ -1134,6 +1212,7 @@ fn check_protocol_node_step(
         remaining_transitions,
         max_transitions,
         retained,
+        ctx,
     ) {
         Ok(closure) => closure,
         Err(verdict) => {
@@ -1144,45 +1223,25 @@ fn check_protocol_node_step(
         }
     };
     count = count.saturating_add(closure_count);
-    let mut candidates = paths
-        .iter()
-        .map(ProtocolPathRef::endpoint)
-        .cloned()
-        .collect::<Vec<_>>();
-    candidates.sort_by_key(|candidate| {
-        protocol_state_key(protocol, candidate)
-            .ok()
-            .map(|(key, _)| key)
-    });
-    candidates.dedup_by(|later, earlier| {
-        protocol_state_key(protocol, later).ok().map(|(key, _)| key)
-            == protocol_state_key(protocol, earlier)
-                .ok()
-                .map(|(key, _)| key)
-    });
-    if candidates.is_empty() {
-        return StepResult {
+    match settled_endpoints(protocol, abstract_system, &paths, ctx) {
+        Ok(None) => StepResult {
             verdict: fails(RefinementFailure::NoAbstractMatch {
                 position: step.position,
             }),
             abstract_successors: count,
-        };
-    }
-    let mut model_states = Vec::with_capacity(candidates.len());
-    for candidate in &candidates {
-        let Some(state) = protocol_model_state(protocol, candidate) else {
-            return StepResult {
-                verdict: refinement_step("candidate-belongs-to-admitted-system"),
+        },
+        Ok(Some((model_states, candidates))) => {
+            post.abstract_states = model_states;
+            post.abstract_protocol_states = candidates;
+            StepResult {
+                verdict: passes(post, Taken::ProtocolPathRefs(paths)),
                 abstract_successors: count,
-            };
-        };
-        model_states.push(state.state().clone());
-    }
-    post.abstract_states = model_states;
-    post.abstract_protocol_states = candidates;
-    StepResult {
-        verdict: passes(post, Taken::ProtocolPathRefs(paths)),
-        abstract_successors: count,
+            }
+        }
+        Err(verdict) => StepResult {
+            verdict,
+            abstract_successors: count,
+        },
     }
 }
 
@@ -1251,12 +1310,17 @@ fn protocol_closure(
     remaining_transitions: u64,
     transition_limit: u64,
     retained: Option<&Budget>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(Vec<ProtocolCandidate>, u64), StepVerdict> {
-    let traces = seeds
-        .into_iter()
-        .map(|start| make_protocol_trace(system, start, Vec::new(), Vec::new()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|verdict| *verdict)?;
+    let model = protocol_model(system);
+    let mut traces = Vec::new();
+    reserve(&mut traces, seeds.len()).map_err(|stop| stop_verdict(model, stop))?;
+    for start in seeds {
+        traces.push(
+            make_protocol_trace(system, start, Vec::new(), Vec::new(), ctx)
+                .map_err(|verdict| *verdict)?,
+        );
+    }
     let (traces, expanded) = protocol_closure_traces(
         refinement,
         system,
@@ -1264,21 +1328,44 @@ fn protocol_closure(
         remaining_transitions,
         transition_limit,
         retained,
+        ctx,
     )
     .map_err(|verdict| *verdict)?;
     let mut keyed = Vec::new();
+    reserve(&mut keyed, traces.len()).map_err(|stop| stop_verdict(model, stop))?;
     for trace in traces {
         let candidate = trace.endpoint().clone();
-        let (key, _) = protocol_state_key(system, &candidate)
-            .map_err(|_| refinement_step("protocol-state-encodes"))?;
+        let (key, _) = protocol_state_key(system, &candidate, ctx)
+            .map_err(|error| key_verdict(model, error, "protocol-state-encodes"))?;
         keyed.push((key, candidate));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
     keyed.dedup_by(|later, earlier| later.0 == earlier.0);
-    Ok((
-        keyed.into_iter().map(|(_, candidate)| candidate).collect(),
-        expanded,
-    ))
+    let mut candidates = Vec::new();
+    reserve(&mut candidates, keyed.len()).map_err(|stop| stop_verdict(model, stop))?;
+    candidates.extend(keyed.into_iter().map(|(_, candidate)| candidate));
+    Ok((candidates, expanded))
+}
+
+/// The canonical key of the protocol candidate `candidate`.
+///
+/// # Errors
+///
+/// [`key_verdict`]'s verdict, boxed.
+fn protocol_key(
+    system: &AbstractProtocolSystem<'_>,
+    candidate: &ProtocolCandidate,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<u8>, Box<StepVerdict>> {
+    protocol_state_key(system, candidate, ctx)
+        .map(|(key, _)| key)
+        .map_err(|error| {
+            Box::new(key_verdict(
+                protocol_model(system),
+                error,
+                "protocol-state-encodes",
+            ))
+        })
 }
 
 fn make_protocol_trace(
@@ -1286,18 +1373,15 @@ fn make_protocol_trace(
     start: ProtocolCandidate,
     transitions: Vec<fsl_eval::simulation::protocol::ProtocolTransition>,
     candidates: Vec<ProtocolCandidate>,
+    ctx: &EvalContext<'_>,
 ) -> Result<ProtocolTrace, Box<StepVerdict>> {
-    let start_key = protocol_state_key(system, &start)
-        .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))?
-        .0;
-    let candidate_keys = candidates
-        .iter()
-        .map(|candidate| {
-            protocol_state_key(system, candidate)
-                .map(|(key, _)| key)
-                .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let start_key = protocol_key(system, &start, ctx)?;
+    let mut candidate_keys = Vec::new();
+    reserve(&mut candidate_keys, candidates.len())
+        .map_err(|stop| Box::new(stop_verdict(protocol_model(system), stop)))?;
+    for candidate in &candidates {
+        candidate_keys.push(protocol_key(system, candidate, ctx)?);
+    }
     Ok(ProtocolTrace {
         start,
         start_key,
@@ -1345,12 +1429,12 @@ fn charge_closure_path(
             limit: ModelCheckLimit::AnalysisRetainedBytes,
             value: limit.configured_bound(),
         }))),
-        // A cancelled run decides nothing; the product polls its handle
-        // before each edge and settles the cancellation itself.
-        Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
-            Undetermined::UndecidedSuccessor,
-        ))),
-        Err(BudgetStop::Kernel(_) | BudgetStop::NotHeld(_)) => Err(Box::new(refinement_step(
+        // A cancellation or a kernel stop is carried whole, never a verdict.
+        Err(BudgetStop::Cancelled(cause)) => {
+            Err(Box::new(carried_verdict(Stop::Cancelled { cause })))
+        }
+        Err(BudgetStop::Kernel(stop)) => Err(Box::new(carried_verdict(stop))),
+        Err(BudgetStop::NotHeld(_)) => Err(Box::new(refinement_step(
             "a-byte-charge-is-no-kernel-charge",
         ))),
     }
@@ -1365,6 +1449,7 @@ fn protocol_closure_traces(
     remaining_transitions: u64,
     transition_limit: u64,
     retained: Option<&Budget>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(Vec<crate::refinement::failure::ProtocolPathRef>, u64), Box<StepVerdict>> {
     let internal: std::collections::BTreeSet<&str> = refinement.abstract_internal_names().collect();
     let mut expanded = 0_u64;
@@ -1390,9 +1475,7 @@ fn protocol_closure_traces(
         let mut closure_edges = std::collections::BTreeSet::new();
         let mut closure_paths = Vec::new();
         let seed_candidate = seed.candidates.last().unwrap_or(&seed.start);
-        let seed_key = protocol_state_key(system, seed_candidate)
-            .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))?
-            .0;
+        let seed_key = protocol_key(system, seed_candidate, ctx)?;
         closure_states
             .entry(seed_key.clone())
             .or_insert_with(|| std::sync::Arc::new(seed_candidate.clone()));
@@ -1412,7 +1495,7 @@ fn protocol_closure_traces(
                 .ok_or_else(|| Box::new(refinement_step("protocol-closure-queue-has-candidate")))?
                 .clone();
             if !expansions.contains_key(&key) {
-                let expansion = protocol_successors(system, state.as_ref())
+                let expansion = protocol_successors(system, state.as_ref(), ctx)
                     .map_err(|stop| Box::new(stop_verdict(protocol_model(system), stop)))?;
                 expanded = expanded
                     .saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
@@ -1439,8 +1522,7 @@ fn protocol_closure_traces(
                     if !internal.contains(class.as_str()) {
                         continue;
                     }
-                    let (post_key, _) = protocol_state_key(system, &post)
-                        .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))?;
+                    let post_key = protocol_key(system, &post, ctx)?;
                     let transition_key = protocol_transition_key(system, &transition)
                         .map_err(|_| Box::new(refinement_step("protocol-transition-encodes")))?;
                     let edge_key = (key.clone(), transition_key.clone(), post_key.clone());
@@ -1460,6 +1542,8 @@ fn protocol_closure_traces(
                             value: protocol_model(system).max_candidates(),
                         })));
                     }
+                    reserve(&mut closure_successors, 1)
+                        .map_err(|stop| Box::new(stop_verdict(protocol_model(system), stop)))?;
                     closure_successors.push((transition_key, shared_transition, shared_candidate));
                 }
                 findings.insert(key.clone(), finding);
@@ -1487,9 +1571,7 @@ fn protocol_closure_traces(
                 .get(&key)
                 .ok_or_else(|| Box::new(refinement_step("protocol-closure-expansion-is-cached")))?;
             for (transition_key, transition, post_candidate) in closure_successors {
-                let post_key = protocol_state_key(system, post_candidate.as_ref())
-                    .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))?
-                    .0;
+                let post_key = protocol_key(system, post_candidate.as_ref(), ctx)?;
                 if known.contains_key(&post_key) {
                     if !closure_edges.insert((
                         key.clone(),
@@ -1498,6 +1580,8 @@ fn protocol_closure_traces(
                     )) {
                         continue;
                     }
+                    reserve(&mut closure_paths, 1)
+                        .map_err(|stop| Box::new(stop_verdict(protocol_model(system), stop)))?;
                     closure_paths.push((key.clone(), transition.clone(), post_key));
                     continue;
                 }
@@ -1517,6 +1601,8 @@ fn protocol_closure_traces(
                 queue.push_back(post_key);
             }
         }
+        reserve(&mut paths, known.len().saturating_add(closure_paths.len()))
+            .map_err(|stop| Box::new(stop_verdict(protocol_model(system), stop)))?;
         for tail in known.values() {
             paths.push(crate::refinement::failure::ProtocolPathRef {
                 seed: seed.clone(),
@@ -1618,32 +1704,120 @@ impl Soft {
     }
 }
 
-/// A verdict for an `ExpansionStop` of `system`: the candidate bound is a
-/// [`StepVerdict::Stopped`] naming the limit and its value, a broken
-/// invariant a fault.
+/// A verdict for an `ExpansionStop` of `system`. A kernel stop or a refused
+/// allocation is carried whole in [`StepVerdict::NativeConstruction`], the
+/// one variant that holds the stop itself, and is never a verdict; the
+/// candidate bound is a [`StepVerdict::Stopped`] naming the limit and its
+/// value; a broken invariant is a fault.
 pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdict {
-    if stop.allocation_requested.is_some() {
+    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
         return StepVerdict::NativeConstruction(stop);
     }
     if stop.is_internal_failure() {
         return refinement_step("system-invariant");
     }
-    StepVerdict::Stopped(ReachedLimit {
-        limit: ModelCheckLimit::MaxCandidates,
-        value: system.max_candidates(),
-    })
+    match stop.limit {
+        Some(ExpansionLimit::MaxCandidates) | None => StepVerdict::Stopped(ReachedLimit {
+            limit: ModelCheckLimit::MaxCandidates,
+            value: system.max_candidates(),
+        }),
+        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
+            StepVerdict::NativeConstruction(stop)
+        }
+    }
+}
+
+/// The verdict that carries the kernel `stop` whole, as [`stop_verdict`]
+/// carries it.
+fn carried_verdict(stop: Stop) -> StepVerdict {
+    StepVerdict::NativeConstruction(ExpansionStop::from_stop(stop))
+}
+
+/// A verdict for a kernel `stop` of `system`, carried as [`stop_verdict`]
+/// carries it.
+fn kernel_verdict(system: &ModelSystem<'_>, stop: Stop) -> StepVerdict {
+    stop_verdict(system, ExpansionStop::from_stop(stop))
+}
+
+/// A verdict for an `ExpansionStop` of an evaluation whose own failure is the
+/// broken invariant `invariant`: a carried stop stays the stop.
+fn evaluation_verdict(
+    system: &ModelSystem<'_>,
+    stop: ExpansionStop,
+    invariant: &'static str,
+) -> StepVerdict {
+    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
+        stop_verdict(system, stop)
+    } else {
+        refinement_step(invariant)
+    }
+}
+
+/// A verdict for a state key `error` of `system`: an encoding refusal is the
+/// broken invariant `invariant`, and a stop is carried.
+fn key_verdict(
+    system: &ModelSystem<'_>,
+    error: StateKeyError,
+    invariant: &'static str,
+) -> StepVerdict {
+    match error {
+        StateKeyError::Encoding(_) => refinement_step(invariant),
+        StateKeyError::Stopped(stop) => kernel_verdict(system, stop),
+    }
+}
+
+/// The canonical state key bytes of `state` in `system`.
+///
+/// # Errors
+///
+/// [`key_verdict`]'s verdict.
+fn key_bytes(
+    system: &ModelSystem<'_>,
+    state: &ModelState,
+    ctx: &EvalContext<'_>,
+    invariant: &'static str,
+) -> Result<Vec<u8>, StepVerdict> {
+    system
+        .state_key_of(state, ctx)
+        .map(|(bytes, _)| bytes)
+        .map_err(|error| key_verdict(system, error, invariant))
+}
+
+/// A copy of each of `values` under the route's bounds.
+fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionStop> {
+    let mut copied = Vec::new();
+    reserve(&mut copied, values.len())?;
+    for value in values {
+        copied.push(value.checked_copy(ctx.bounds(), ctx.builder())?);
+    }
+    Ok(copied)
+}
+
+/// The receiver and arguments of `resolved` as row bindings, each argument
+/// copied under the route's bounds.
+fn step_bindings(
+    resolved: &ResolvedStep,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Value>, ExpansionStop> {
+    let mut bindings = Vec::new();
+    reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
+    bindings.push(Value::Reference(resolved.receiver.clone()));
+    for argument in &resolved.arguments {
+        bindings.push(argument.checked_copy(ctx.bounds(), ctx.builder())?);
+    }
+    Ok(bindings)
 }
 
 #[implements("FR-142-AC-9")]
 #[implements("FR-214-AC-8", "FR-149-AC-14")]
 fn decide_step(
     refinement: &dyn RefinementRead,
-    concrete_system: &ModelSystem<'_>,
-    abstract_system: &ModelSystem<'_>,
+    (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
     abstract_successors: &mut u64,
     product: StepProduct,
+    ctx: &mut EvalContext<'_>,
 ) -> StepVerdict {
     let StepProduct {
         allow_protocol_node,
@@ -1675,7 +1849,8 @@ fn decide_step(
             return refinement_step("an-operation-has-an-identity-text");
         };
         if applies || updates {
-            resolved = match concrete_system.resolve_step(&pre.concrete, transition, step.post) {
+            resolved = match concrete_system.resolve_step(&pre.concrete, transition, step.post, ctx)
+            {
                 Ok(Some(found)) => Some(found),
                 Ok(None) => return refinement_step("concrete-step-names-an-argument-vector"),
                 Err(stop) => return stop_verdict(concrete_system, stop),
@@ -1698,6 +1873,7 @@ fn decide_step(
             pre,
             step,
             (row, resolved.as_ref()),
+            ctx,
         ) {
             Ok((evaluated, found)) => {
                 arguments = evaluated;
@@ -1714,19 +1890,21 @@ fn decide_step(
         step.transition
             .and_then(ConcreteTransition::applied_application)
             .zip(resolved.as_ref()),
+        ctx,
     ) {
         Ok(advanced) => advanced,
-        Err(failure) => {
+        Err(MapError::Failed(failure)) => {
             return mapping_verdict(
-                || state_key(concrete_system, step.post.state()),
+                || state_key(concrete_system, step.post.state(), ctx),
                 step.position,
-                failure,
+                *failure,
             );
         }
+        Err(MapError::Stopped(stop)) => return stop_verdict(concrete_system, stop),
     };
     for failure in advanced.outcomes.into_failures() {
         let verdict = mapping_verdict(
-            || state_key(concrete_system, step.post.state()),
+            || state_key(concrete_system, step.post.state(), ctx),
             step.position,
             failure,
         );
@@ -1744,11 +1922,12 @@ fn decide_step(
         abstract_system,
         step.post.state(),
         &history,
+        ctx,
     ) {
-        Ok(mapped) => Some(mapped),
-        Err(failure) => {
+        Ok(Ok(mapped)) => Some(mapped),
+        Ok(Err(failure)) => {
             let verdict = mapping_verdict(
-                || state_key(concrete_system, step.post.state()),
+                || state_key(concrete_system, step.post.state(), ctx),
                 step.position,
                 failure,
             );
@@ -1757,6 +1936,7 @@ fn decide_step(
             }
             None
         }
+        Err(stop) => return stop_verdict(concrete_system, stop),
     };
     if let Some(verdict) = soft.first() {
         return verdict;
@@ -1764,21 +1944,34 @@ fn decide_step(
     let Some(mapped) = mapped else {
         return refinement_step("a-mapping-gives-a-state-or-a-verdict");
     };
-    let Ok((after_key, _)) = abstract_system.state_key_of(&mapped.visible) else {
-        return refinement_step("mapped-state-encodes");
+    let after_key = match key_bytes(
+        abstract_system,
+        &mapped.visible,
+        ctx,
+        "mapped-state-encodes",
+    ) {
+        Ok(key) => key,
+        Err(verdict) => return verdict,
     };
-    let Ok((before_key, _)) = abstract_system.state_key_of(&visible_part(refinement, before))
-    else {
-        return refinement_step("mapped-state-encodes");
+    let before_key = match key_bytes(
+        abstract_system,
+        &visible_part(refinement, before),
+        ctx,
+        "mapped-state-encodes",
+    ) {
+        Ok(key) => key,
+        Err(verdict) => return verdict,
     };
     let stuttered = after_key == before_key;
     let hidden = !mapped.hidden.is_empty();
-    let pass_with_states = |taken, states: Vec<ModelState>| {
+    // A position after the step is made once, on the path that passes, so
+    // the history moves into it.
+    let pass_with_states = move |taken, states: Vec<ModelState>| {
         passes(
             RefinementPosition {
                 concrete_protocol: None,
                 concrete: step.post.state().clone(),
-                history: history.clone(),
+                history,
                 candidate_clock_blocks: (0..states.len()).collect(),
                 abstract_states: states,
                 abstract_protocol_states: Vec::new(),
@@ -1788,7 +1981,7 @@ fn decide_step(
     };
     let Some(row) = row else {
         let taken = if hidden {
-            match candidate_stutters(abstract_system, &pre.abstract_states) {
+            match candidate_stutters(abstract_system, &pre.abstract_states, ctx) {
                 Ok(steps) => Taken::CandidateSteps(steps),
                 Err(verdict) => return verdict,
             }
@@ -1802,7 +1995,7 @@ fn decide_step(
     match row.target() {
         StepTarget::Stutter => {
             let taken = if hidden {
-                match candidate_stutters(abstract_system, &pre.abstract_states) {
+                match candidate_stutters(abstract_system, &pre.abstract_states, ctx) {
                     Ok(steps) => Taken::CandidateSteps(steps),
                     Err(verdict) => return verdict,
                 }
@@ -1828,25 +2021,34 @@ fn decide_step(
             let mut matched = Vec::new();
             let mut candidate_steps = Vec::new();
             if hidden && stuttered {
-                candidate_steps = match candidate_stutters(abstract_system, &pre.abstract_states) {
-                    Ok(steps) => steps,
-                    Err(verdict) => return verdict,
-                };
+                candidate_steps =
+                    match candidate_stutters(abstract_system, &pre.abstract_states, ctx) {
+                        Ok(steps) => steps,
+                        Err(verdict) => return verdict,
+                    };
             }
             let mut undecided = false;
-            let mapped_keys: Vec<fsl_eval::simulation::StateKey> =
-                match completions(abstract_system, &mapped) {
-                    Ok(states) => states
-                        .iter()
-                        .filter_map(|state| abstract_system.state_key_of(state).ok())
-                        .map(|(bytes, _)| {
-                            fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
-                        })
-                        .collect(),
-                    Err(verdict) => return verdict,
-                };
+            let completed = match completions(abstract_system, &mapped, ctx) {
+                Ok(states) => states,
+                Err(verdict) => return verdict,
+            };
+            // A completion with no key names no candidate; a stop is carried.
+            let mut mapped_keys: Vec<fsl_eval::simulation::StateKey> = Vec::new();
+            if let Err(stop) = reserve(&mut mapped_keys, completed.len()) {
+                return stop_verdict(abstract_system, stop);
+            }
+            for state in &completed {
+                match abstract_system.state_key_of(state, ctx) {
+                    Ok((bytes, _)) => mapped_keys
+                        .push(fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)),
+                    Err(StateKeyError::Encoding(_)) => {}
+                    Err(StateKeyError::Stopped(stop)) => {
+                        return kernel_verdict(abstract_system, stop);
+                    }
+                }
+            }
             for (pre_candidate, candidate) in pre.abstract_states.iter().enumerate() {
-                let expansion = match abstract_system.expand_state(candidate) {
+                let expansion = match abstract_system.expand_state(candidate, ctx) {
                     Ok(expansion) => expansion,
                     Err(stop) => return stop_verdict(abstract_system, stop),
                 };
@@ -1854,18 +2056,28 @@ fn decide_step(
                     .saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
                 for (transition, successor) in &expansion.successors {
                     let visible = visible_part(refinement, successor.state());
-                    match abstract_system.state_key_of(&visible) {
+                    match abstract_system.state_key_of(&visible, ctx) {
                         Ok((key, _)) if key == after_key => {
                             matched.push(transition.clone());
                             if hidden {
-                                let Ok((pre_key, _)) = abstract_system.state_key_of(candidate)
-                                else {
-                                    return refinement_step("candidate-state-encodes");
-                                };
-                                let Ok((post_key, _)) =
-                                    abstract_system.state_key_of(successor.state())
-                                else {
-                                    return refinement_step("candidate-state-encodes");
+                                let keys = key_bytes(
+                                    abstract_system,
+                                    candidate,
+                                    ctx,
+                                    "candidate-state-encodes",
+                                )
+                                .and_then(|pre_key| {
+                                    key_bytes(
+                                        abstract_system,
+                                        successor.state(),
+                                        ctx,
+                                        "candidate-state-encodes",
+                                    )
+                                    .map(|post_key| (pre_key, post_key))
+                                });
+                                let (pre_key, post_key) = match keys {
+                                    Ok(keys) => keys,
+                                    Err(verdict) => return verdict,
                                 };
                                 candidate_steps.push(CandidateStep {
                                     pre_candidate,
@@ -1878,7 +2090,9 @@ fn decide_step(
                             next.push(successor.state().clone());
                         }
                         Ok(_) => {}
-                        Err(_) => return refinement_step("successor-encodes"),
+                        Err(error) => {
+                            return key_verdict(abstract_system, error, "successor-encodes");
+                        }
                     }
                 }
                 // A contract conjunction with no value refutes (ADR-018 UE-6,
@@ -1898,9 +2112,12 @@ fn decide_step(
                     }
                 });
                 if let Some(contract) = relevant_undefined {
-                    let Ok((pre_key, _)) = abstract_system.state_key_of(candidate) else {
-                        return refinement_step("candidate-state-encodes");
-                    };
+                    let pre_key =
+                        match key_bytes(abstract_system, candidate, ctx, "candidate-state-encodes")
+                        {
+                            Ok(key) => key,
+                            Err(verdict) => return verdict,
+                        };
                     return StepVerdict::Undefined(Box::new(UndefinedEvaluation::of_contract(
                         step.position,
                         fsl_eval::simulation::StateKey::from_canonical_bytes(pre_key),
@@ -1932,18 +2149,18 @@ fn decide_step(
                 });
             }
             let next = match if hidden && merge_candidate_states {
-                sorted_merged_candidates(abstract_system, next, &mut candidate_steps)
+                sorted_merged_candidates(abstract_system, next, &mut candidate_steps, ctx)
             } else if hidden {
-                sorted_with_duplicate_candidates(abstract_system, next, &candidate_steps)
+                sorted_with_duplicate_candidates(abstract_system, next, &candidate_steps, ctx)
             } else {
-                sorted(abstract_system, next)
+                sorted(abstract_system, next, ctx)
             } {
                 Ok(next) => next,
                 Err(verdict) => return verdict,
             };
             if hidden && !merge_candidate_states {
                 if let Err(verdict) =
-                    assign_post_candidates(abstract_system, &next, &mut candidate_steps)
+                    assign_post_candidates(abstract_system, &next, &mut candidate_steps, ctx)
                 {
                     return verdict;
                 }
@@ -1967,11 +2184,11 @@ fn decide_step(
             if !allow_protocol_node {
                 return refinement_step("a-protocol-node-row-needs-a-protocol-abstract-subject");
             }
-            let candidates = match completions(abstract_system, &mapped) {
+            let candidates = match completions(abstract_system, &mapped, ctx) {
                 Ok(candidates) => candidates,
                 Err(verdict) => return verdict,
             };
-            match sorted(abstract_system, candidates) {
+            match sorted(abstract_system, candidates, ctx) {
                 Ok(candidates) => pass_with_states(Taken::Abstract(Vec::new()), candidates),
                 Err(verdict) => verdict,
             }
@@ -1988,9 +2205,9 @@ fn decide_step(
                     arguments,
                 },
                 step,
-                abstract_successors,
-                merge_candidate_states,
+                (abstract_successors, merge_candidate_states),
                 pass_with_states,
+                ctx,
             )
         }
     }
@@ -2014,14 +2231,13 @@ fn stutter(
 fn candidate_stutters(
     abstract_system: &ModelSystem<'_>,
     candidates: &[ModelState],
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<CandidateStep>, StepVerdict> {
     candidates
         .iter()
         .enumerate()
         .map(|(pre_candidate, candidate)| {
-            let (key, _) = abstract_system
-                .state_key_of(candidate)
-                .map_err(|_| refinement_step("candidate-state-encodes"))?;
+            let key = key_bytes(abstract_system, candidate, ctx, "candidate-state-encodes")?;
             Ok(CandidateStep {
                 pre_candidate,
                 pre_state: key.clone(),
@@ -2206,11 +2422,16 @@ fn row_bindings(
     row: &dyn StepMapping,
     step: &ConcreteStep<'_>,
     resolved: Option<&ResolvedStep>,
+    (system, ctx): (&ModelSystem<'_>, &EvalContext<'_>),
 ) -> Result<(DeclarationKey, Vec<Value>), StepVerdict> {
+    let copy = |value: &Value| {
+        value
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .map_err(|stop| kernel_verdict(system, stop))
+    };
     if let Some(CheckedStepClass::Operation(key)) = row.class() {
         let resolved = resolved.ok_or_else(|| refinement_step("an-operation-row-resolves"))?;
-        let mut values = vec![Value::Reference(resolved.receiver.clone())];
-        values.extend(resolved.arguments.iter().cloned());
+        let values = step_bindings(resolved, ctx).map_err(|stop| stop_verdict(system, stop))?;
         return Ok((key.clone(), values));
     }
     let Some(ConcreteTransition::Protocol(transition)) = step.transition else {
@@ -2228,22 +2449,29 @@ fn row_bindings(
                 .to_owned(),
         }
     };
-    let values = match transition.binder_record() {
-        Some(Value::Composite(record)) => record
-            .slots()
-            .iter()
-            .map(|field| match field {
-                filament_exact::FieldValue::Present(value) => Ok(value.clone()),
-                _ => Err(refinement_step("a-bound-protocol-argument-has-a-value")),
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-        Some(value) => vec![value.clone()],
-        None => resolved.map_or_else(Vec::new, |operation| {
-            let mut values = vec![Value::Reference(operation.receiver.clone())];
-            values.extend(operation.arguments.iter().cloned());
-            values
-        }),
-    };
+    let mut values = Vec::new();
+    match transition.binder_record() {
+        Some(Value::Composite(record)) => {
+            reserve(&mut values, record.slots().len())
+                .map_err(|stop| stop_verdict(system, stop))?;
+            for field in record.slots() {
+                match field {
+                    filament_exact::FieldValue::Present(value) => values.push(copy(value)?),
+                    _ => return Err(refinement_step("a-bound-protocol-argument-has-a-value")),
+                }
+            }
+        }
+        Some(value) => {
+            reserve(&mut values, 1).map_err(|stop| stop_verdict(system, stop))?;
+            values.push(copy(value)?);
+        }
+        None => {
+            if let Some(operation) = resolved {
+                values =
+                    step_bindings(operation, ctx).map_err(|stop| stop_verdict(system, stop))?;
+            }
+        }
+    }
     Ok((key, values))
 }
 
@@ -2322,6 +2550,7 @@ pub fn check_protocol_state_relations(
     position_index: u64,
     recorded: &RefinementFailure,
     concrete_protocol: Option<&AbstractProtocolSystem<'_>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolStateRelation, ProtocolRelationError> {
     use fsl_eval::simulation::model::TerminalClass;
     use std::collections::{BTreeMap, BTreeSet};
@@ -2392,10 +2621,16 @@ pub fn check_protocol_state_relations(
     let mut stable_candidates = Vec::new();
     let mut candidate_labels = Vec::new();
     let mut candidate_success = Vec::new();
+    let candidates = position.abstract_protocol_states.len();
+    reserve(&mut stable_candidates, candidates)
+        .and_then(|()| reserve(&mut candidate_labels, candidates))
+        .and_then(|()| reserve(&mut candidate_success, candidates))
+        .map_err(ProtocolRelationError::Expansion)?;
     let mut expanded = 0_u64;
     for candidate in &position.abstract_protocol_states {
-        let Some((expansion, terminal)) = protocol_successors_and_terminal(protocol, candidate)
-            .map_err(ProtocolRelationError::Expansion)?
+        let Some((expansion, terminal)) =
+            protocol_successors_and_terminal(protocol, candidate, ctx)
+                .map_err(ProtocolRelationError::Expansion)?
         else {
             return Err(ProtocolRelationError::Fault(InternalFault::new(
                 "refinement-relation",
@@ -2486,7 +2721,7 @@ pub fn check_protocol_state_relations(
     if concrete_terminal {
         let class = match (concrete_protocol, position.concrete_protocol.as_ref()) {
             (Some(owner), Some(state)) => {
-                super::protocol_system::protocol_terminal_class(owner, state)
+                super::protocol_system::protocol_terminal_class(owner, state, ctx)
                     .map_err(ProtocolRelationError::Expansion)?
                     .ok_or_else(|| {
                         ProtocolRelationError::Fault(InternalFault::new(
@@ -2496,7 +2731,7 @@ pub fn check_protocol_state_relations(
                     })?
             }
             _ => concrete
-                .terminal_class(concrete_state, false)
+                .terminal_class(concrete_state, false, ctx)
                 .map_err(ProtocolRelationError::Expansion)?,
         };
         let concrete_intended = match class {
@@ -2587,6 +2822,7 @@ fn evaluate_arguments(
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
     (row, resolved): (&dyn StepMapping, Option<&ResolvedStep>),
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(Option<Arguments>, Soft), StepVerdict> {
     let StepTarget::Abstract {
         operation,
@@ -2598,14 +2834,9 @@ fn evaluate_arguments(
     else {
         return Err(refinement_step("an-abstract-row-names-an-operation"));
     };
-    let observed = environment(&pre.history, concrete_system, &pre.concrete)
-        .map_err(|_| refinement_step("pre-history-names-its-objects"))
-        .and_then(|history| {
-            concrete_system
-                .observe_with_history(&pre.concrete, history)
-                .map_err(|_| refinement_step("pre-state-observes"))
-        })?;
-    let (concrete_operation, bindings) = row_bindings(refinement, row, step, resolved)?;
+    let observed = observed_pre(concrete_system, pre, ctx)?;
+    let (concrete_operation, bindings) =
+        row_bindings(refinement, row, step, resolved, (concrete_system, ctx))?;
     let object =
         resolved.and_then(|resolved| object_of(concrete_system, &pre.concrete, &resolved.receiver));
     let parameters = abstract_system.operation_parameter_types(operation);
@@ -2616,28 +2847,36 @@ fn evaluate_arguments(
         .or_else(|| abstract_system.operation_declaring_type(operation))
         .map(filament_exact::ValueType::Reference);
     let evaluate = |expression: &dyn MappingExpression,
-                    argument: StepArgument|
+                    argument: StepArgument,
+                    ctx: &mut EvalContext<'_>|
      -> Result<Value, StepVerdict> {
         let declared = match argument {
-            StepArgument::Parameter(index) => {
-                parameters.as_ref().and_then(|found| found.get(index))
-            }
+            StepArgument::Parameter(index) => parameters
+                .as_ref()
+                .and_then(|found| found.get(index).copied()),
             StepArgument::Receiver => receiver_type.as_ref(),
         };
         let at = MappingRowRef::Argument {
             operation: concrete_operation.clone(),
             argument,
         };
-        match super::read::read_expression(expression, concrete_system, &observed, bindings.clone())
-        {
-            Err(_) => Err(refinement_step("argument-row-evaluates")),
+        let copied =
+            copied_values(&bindings, ctx).map_err(|stop| stop_verdict(concrete_system, stop))?;
+        match super::read::read_expression(expression, concrete_system, &observed, copied, ctx) {
+            Err(stop) => Err(evaluation_verdict(
+                concrete_system,
+                stop,
+                "argument-row-evaluates",
+            )),
             Ok(RowReading::Value(value)) => lift_value(
                 refinement,
                 concrete_system,
                 abstract_system,
                 declared,
                 value,
+                ctx,
             )
+            .map_err(|stop| stop_verdict(concrete_system, stop))?
             .map_err(|lifting| match lifting {
                 Lifting::Unmapped(concrete_type) => StepVerdict::Undetermined(
                     Undetermined::Mapping(Box::new(MappingUndetermined {
@@ -2649,9 +2888,12 @@ fn evaluate_arguments(
                 Lifting::Fault => refinement_step("argument-lifts"),
             }),
             Ok(RowReading::Undefined(cause)) => {
-                let Ok((bytes, _)) = concrete_system.state_key_of(step.post.state()) else {
-                    return Err(refinement_step("post-state-encodes"));
-                };
+                let bytes = key_bytes(
+                    concrete_system,
+                    step.post.state(),
+                    ctx,
+                    "post-state-encodes",
+                )?;
                 Err(undefined(UndefinedEvaluation {
                     site: UndefinedSite {
                         position: step.position,
@@ -2676,38 +2918,75 @@ fn evaluate_arguments(
         }
     };
     let mut soft = Soft::default();
-    let mut read = |expression: &dyn MappingExpression, argument: StepArgument| match evaluate(
-        expression, argument,
-    ) {
-        Ok(value) => Ok(Some(value)),
-        Err(verdict) => soft.record(verdict).map(|()| None),
-    };
-    let receiver = read(receiver, StepArgument::Receiver)?;
-    let mut supplied = Vec::with_capacity(arguments.len());
+    let mut read =
+        |expression: &dyn MappingExpression, argument: StepArgument, ctx: &mut EvalContext<'_>| {
+            match evaluate(expression, argument, ctx) {
+                Ok(value) => Ok(Some(value)),
+                Err(verdict) => soft.record(verdict).map(|()| None),
+            }
+        };
+    let receiver = read(receiver, StepArgument::Receiver, ctx)?;
+    let mut supplied = Vec::new();
+    reserve(&mut supplied, arguments.len()).map_err(|stop| stop_verdict(concrete_system, stop))?;
     let mut complete = receiver.is_some();
     for (index, argument) in arguments.iter().enumerate() {
         match argument {
             None => supplied.push(None),
-            Some(expression) => match read(*expression, StepArgument::Parameter(index))? {
+            Some(expression) => match read(*expression, StepArgument::Parameter(index), ctx)? {
                 Some(value) => supplied.push(Some(value)),
                 None => complete = false,
             },
         }
     }
+    let result = match resolved.and_then(|step| step.result.as_ref()) {
+        Some(result) if binds_result => Some(
+            result
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| kernel_verdict(concrete_system, stop))?,
+        ),
+        _ => None,
+    };
     let evaluated = match receiver {
         Some(Value::Reference(receiver)) if complete => Some(Arguments {
             receiver,
             supplied,
-            result: if binds_result {
-                resolved.and_then(|step| step.result.clone())
-            } else {
-                None
-            },
+            result,
         }),
         Some(Value::Reference(_)) | None => None,
         Some(_) => return Err(refinement_step("a-receiver-row-is-a-reference")),
     };
     Ok((evaluated, soft))
+}
+
+/// The concrete pre-state of `pre` observed with the history values it holds.
+///
+/// # Errors
+///
+/// A fault verdict when the history names an object the state lacks, and the
+/// verdict that carries a stop.
+fn observed_pre(
+    concrete_system: &ModelSystem<'_>,
+    pre: &RefinementPosition,
+    ctx: &EvalContext<'_>,
+) -> Result<fsl_eval::simulation::model::StateObservation, StepVerdict> {
+    let history = environment(&pre.history, concrete_system, &pre.concrete, ctx).map_err(
+        |error| match error {
+            MapError::Failed(_) => refinement_step("pre-history-names-its-objects"),
+            MapError::Stopped(stop) => stop_verdict(concrete_system, stop),
+        },
+    )?;
+    concrete_system
+        .observe_with_history(&pre.concrete, history, ctx)
+        .map_err(|stop| evaluation_verdict(concrete_system, stop, "pre-state-observes"))
+}
+
+/// The stop a verdict carries, if it carries one: the verdict of a step that
+/// has no arguments to report is otherwise no answer.
+fn carried_stop(verdict: StepVerdict) -> Result<(), ExpansionStop> {
+    match verdict {
+        StepVerdict::NativeConstruction(stop) => Err(stop),
+        _ => Ok(()),
+    }
 }
 
 /// FSpec FR-485 "Counterexample": the abstract operation's arguments of the
@@ -2719,89 +2998,137 @@ fn evaluate_arguments(
 /// does not map, its objects are lifted by key through the refinement object
 /// row selected by the parameter's declared type. `None` when the row applies
 /// no abstract operation or an argument has no value.
+///
+/// # Errors
+///
+/// A stop of the route, carried whole.
 #[implements("FSpec-FR-485-AC-21")]
 pub fn abstract_step_arguments(
     refinement: &dyn RefinementRead,
     (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
-) -> Option<(DeclarationKey, Vec<Value>)> {
-    let transition = step.transition?;
-    let row = step_row(refinement, concrete_system, transition)?;
-    let StepTarget::Abstract { operation, .. } = row.target() else {
-        return None;
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<(DeclarationKey, Vec<Value>)>, ExpansionStop> {
+    let Some(transition) = step.transition else {
+        return Ok(None);
     };
-    let resolved = concrete_system
-        .resolve_step(&pre.concrete, transition.applied_application()?, step.post)
-        .ok()??;
-    let (arguments, _) = evaluate_arguments(
+    let Some(row) = step_row(refinement, concrete_system, transition) else {
+        return Ok(None);
+    };
+    let StepTarget::Abstract { operation, .. } = row.target() else {
+        return Ok(None);
+    };
+    let Some(application) = transition.applied_application() else {
+        return Ok(None);
+    };
+    let Some(resolved) =
+        concrete_system.resolve_step(&pre.concrete, application, step.post, ctx)?
+    else {
+        return Ok(None);
+    };
+    let arguments = match evaluate_arguments(
         refinement,
         (concrete_system, abstract_system),
         pre,
         step,
         (row, Some(&resolved)),
-    )
-    .ok()?;
-    let arguments = arguments?;
-    let parameters = abstract_system.operation_parameter_types(operation)?;
-    let abstract_objects: Vec<ObjectReference> = pre
-        .abstract_states
-        .first()
-        .into_iter()
-        .flat_map(|state| {
-            state
-                .populations
-                .values()
-                .flat_map(|objects| objects.iter())
-        })
-        .filter_map(|(key, object)| {
-            abstract_system
-                .object_reference(&object.type_identity, key)
-                .ok()
-        })
-        .collect();
-    let values = arguments
-        .supplied
-        .into_iter()
-        .zip(parameters)
-        .map(|(supplied, declared)| match supplied {
-            Some(value) => Some(value),
-            None => {
-                let objects: Vec<ObjectReference> = if pre.abstract_states.is_empty() {
-                    pre.concrete
-                        .populations
-                        .values()
-                        .flat_map(|objects| objects.iter())
-                        .filter_map(|(key, object)| {
-                            let concrete = concrete_system
-                                .object_reference(&object.type_identity, key)
-                                .ok()?;
-                            match lift_value(
-                                refinement,
-                                concrete_system,
-                                abstract_system,
-                                Some(&declared),
-                                Value::Reference(concrete),
-                            )
-                            .ok()?
-                            {
-                                Value::Reference(abstracted) => Some(abstracted),
-                                _ => None,
-                            }
-                        })
-                        .collect()
-                } else {
-                    abstract_objects.clone()
-                };
-                abstract_system
-                    .domain_values(&declared, &objects)
-                    .ok()?
-                    .into_iter()
-                    .next()
+        ctx,
+    ) {
+        Ok((Some(arguments), _)) => arguments,
+        Ok((None, _)) => return Ok(None),
+        Err(verdict) => return carried_stop(verdict).map(|()| None),
+    };
+    let Some(parameters) = abstract_system.operation_parameter_types(operation) else {
+        return Ok(None);
+    };
+    // An object with no reference is in no domain; a stop is carried.
+    let mut abstract_objects: Vec<ObjectReference> = Vec::new();
+    for (key, object) in pre.abstract_states.first().into_iter().flat_map(|state| {
+        state
+            .populations
+            .values()
+            .flat_map(|objects| objects.iter())
+    }) {
+        match abstract_system.object_reference(&object.type_identity, key, ctx) {
+            Ok(reference) => {
+                reserve(&mut abstract_objects, 1)?;
+                abstract_objects.push(reference);
             }
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some((operation.clone(), values))
+            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionStop::from_stop(stop)),
+            Err(_) => {}
+        }
+    }
+    let mut values = Vec::new();
+    reserve(&mut values, arguments.supplied.len())?;
+    for (supplied, declared) in arguments.supplied.into_iter().zip(parameters) {
+        if let Some(value) = supplied {
+            values.push(value);
+            continue;
+        }
+        let lifted;
+        let objects: &[ObjectReference] = if pre.abstract_states.is_empty() {
+            lifted = lifted_objects(
+                refinement,
+                (concrete_system, abstract_system),
+                pre,
+                declared,
+                ctx,
+            )?;
+            &lifted
+        } else {
+            &abstract_objects
+        };
+        // A domain refused by its semantics has no first value.
+        let first = match abstract_system.domain_values(declared, objects, ctx) {
+            Ok(domain) => domain.into_iter().next(),
+            Err(stop) if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() => {
+                return Err(stop);
+            }
+            Err(_) => None,
+        };
+        let Some(first) = first else {
+            return Ok(None);
+        };
+        values.push(first);
+    }
+    Ok(Some((operation.clone(), values)))
+}
+
+/// The concrete objects of `pre` lifted by key through the refinement object
+/// row selected by `declared`; an object that does not lift is left out.
+fn lifted_objects(
+    refinement: &dyn RefinementRead,
+    (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
+    pre: &RefinementPosition,
+    declared: &filament_exact::ValueType,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<ObjectReference>, ExpansionStop> {
+    let mut objects = Vec::new();
+    for (key, object) in pre
+        .concrete
+        .populations
+        .values()
+        .flat_map(|objects| objects.iter())
+    {
+        let concrete = match concrete_system.object_reference(&object.type_identity, key, ctx) {
+            Ok(concrete) => concrete,
+            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionStop::from_stop(stop)),
+            Err(_) => continue,
+        };
+        if let Ok(Value::Reference(abstracted)) = lift_value(
+            refinement,
+            concrete_system,
+            abstract_system,
+            Some(declared),
+            Value::Reference(concrete),
+            ctx,
+        )? {
+            reserve(&mut objects, 1)?;
+            objects.push(abstracted);
+        }
+    }
+    Ok(objects)
 }
 
 fn evaluate_node_arguments(
@@ -2809,26 +3136,22 @@ fn evaluate_node_arguments(
     systems: (&ModelSystem<'_>, &ModelSystem<'_>),
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
-    row: &dyn StepMapping,
-    resolved: Option<&ResolvedStep>,
-    declared: &[filament_exact::ValueType],
+    (row, resolved): (&dyn StepMapping, Option<&ResolvedStep>),
+    declared: &[&filament_exact::ValueType],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<NodeArgumentValues, StepVerdict> {
     let (concrete_system, abstract_system) = systems;
     let StepTarget::Node { arguments, .. } = row.target() else {
         return Err(refinement_step("a-protocol-node-row-targets-a-node"));
     };
-    let observed = environment(&pre.history, concrete_system, &pre.concrete)
-        .map_err(|_| refinement_step("pre-history-names-its-objects"))
-        .and_then(|history| {
-            concrete_system
-                .observe_with_history(&pre.concrete, history)
-                .map_err(|_| refinement_step("pre-state-observes"))
-        })?;
-    let (concrete_operation, bindings) = row_bindings(refinement, row, step, resolved)?;
+    let observed = observed_pre(concrete_system, pre, ctx)?;
+    let (concrete_operation, bindings) =
+        row_bindings(refinement, row, step, resolved, (concrete_system, ctx))?;
     let object =
         resolved.and_then(|resolved| object_of(concrete_system, &pre.concrete, &resolved.receiver));
     let mut soft = Soft::default();
-    let mut values = Vec::with_capacity(arguments.len());
+    let mut values = Vec::new();
+    reserve(&mut values, arguments.len()).map_err(|stop| stop_verdict(concrete_system, stop))?;
     let mut complete = true;
     for (index, expression) in arguments.iter().enumerate() {
         let Some(expression) = expression else {
@@ -2839,21 +3162,33 @@ fn evaluate_node_arguments(
             operation: concrete_operation.clone(),
             argument: StepArgument::Parameter(index),
         };
+        let copied =
+            copied_values(&bindings, ctx).map_err(|stop| stop_verdict(concrete_system, stop))?;
         let evaluated = match super::read::read_expression(
             *expression,
             concrete_system,
             &observed,
-            bindings.clone(),
+            copied,
+            ctx,
         ) {
-            Err(_) => return Err(refinement_step("node-row-argument-evaluates")),
+            Err(stop) => {
+                return Err(evaluation_verdict(
+                    concrete_system,
+                    stop,
+                    "node-row-argument-evaluates",
+                ));
+            }
             Ok(RowReading::Value(value)) => {
                 match lift_value(
                     refinement,
                     concrete_system,
                     abstract_system,
-                    declared.get(index),
+                    declared.get(index).copied(),
                     value,
-                ) {
+                    ctx,
+                )
+                .map_err(|stop| stop_verdict(concrete_system, stop))?
+                {
                     Ok(value) => Ok(value),
                     Err(Lifting::Unmapped(concrete_type)) => Err(StepVerdict::Undetermined(
                         Undetermined::Mapping(Box::new(MappingUndetermined {
@@ -2866,9 +3201,12 @@ fn evaluate_node_arguments(
                 }
             }
             Ok(RowReading::Undefined(cause)) => {
-                let Ok((bytes, _)) = concrete_system.state_key_of(step.post.state()) else {
-                    return Err(refinement_step("post-state-encodes"));
-                };
+                let bytes = key_bytes(
+                    concrete_system,
+                    step.post.state(),
+                    ctx,
+                    "post-state-encodes",
+                )?;
                 Err(undefined(UndefinedEvaluation {
                     site: UndefinedSite {
                         position: step.position,
@@ -2911,19 +3249,34 @@ type NodeArgumentValues = (Option<Vec<Option<Value>>>, Soft);
 fn completions(
     system: &ModelSystem<'_>,
     mapped: &MappedState,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelState>, StepVerdict> {
     if mapped.hidden.is_empty() {
-        return Ok(vec![mapped.visible.clone()]);
+        let mut states = Vec::new();
+        reserve(&mut states, 1).map_err(|stop| stop_verdict(system, stop))?;
+        states.push(mapped.visible.clone());
+        return Ok(states);
     }
-    // A hidden reference ranges over the objects of the mapped state.
-    let objects: Vec<ObjectReference> = mapped
+    // A hidden reference ranges over the objects of the mapped state; an
+    // object with no reference is not in its domain, and a stop is carried.
+    let mut objects: Vec<ObjectReference> = Vec::new();
+    for (key, object) in mapped
         .visible
         .populations
         .values()
         .flat_map(|objects| objects.iter())
-        .filter_map(|(key, object)| system.object_reference(&object.type_identity, key).ok())
-        .collect();
-    let mut domains: Vec<Vec<Option<Value>>> = Vec::with_capacity(mapped.hidden.len());
+    {
+        match system.object_reference(&object.type_identity, key, ctx) {
+            Ok(reference) => {
+                reserve(&mut objects, 1).map_err(|stop| stop_verdict(system, stop))?;
+                objects.push(reference);
+            }
+            Err(AdmissionFailure::Stopped(stop)) => return Err(kernel_verdict(system, stop)),
+            Err(_) => {}
+        }
+    }
+    let mut domains: Vec<Vec<Option<StorageBox<Value>>>> = Vec::new();
+    reserve(&mut domains, mapped.hidden.len()).map_err(|stop| stop_verdict(system, stop))?;
     for slot in &mapped.hidden {
         let Some(object) = mapped
             .visible
@@ -2939,12 +3292,18 @@ fn completions(
         else {
             return Err(refinement_step("a-hidden-slot-names-a-field"));
         };
-        let mut values: Vec<Option<Value>> = system
-            .domain_values(&field.value_type, &objects)
-            .map_err(|stop| stop_verdict(system, stop))?
-            .into_iter()
-            .map(Some)
-            .collect();
+        let domain = system
+            .domain_values(&field.value_type, &objects, ctx)
+            .map_err(|stop| stop_verdict(system, stop))?;
+        let mut values: Vec<Option<StorageBox<Value>>> = Vec::new();
+        reserve(&mut values, domain.len().saturating_add(1))
+            .map_err(|stop| stop_verdict(system, stop))?;
+        for value in domain {
+            values.push(Some(
+                StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+                    .map_err(|stop| kernel_verdict(system, stop))?,
+            ));
+        }
         if field.optional {
             values.insert(0, None);
         }
@@ -2974,6 +3333,7 @@ fn completions(
                 object.fields.insert(slot.field.clone(), value.clone());
             }
         }
+        reserve(&mut states, 1).map_err(|stop| stop_verdict(system, stop))?;
         states.push(state);
         // The last slot moves fastest.
         let mut at = digits.len();
@@ -3002,15 +3362,15 @@ fn judge_operation(
     (pre_states, mapped): (&[ModelState], &MappedState),
     call: AbstractCall<'_>,
     step: &ConcreteStep<'_>,
-    abstract_successors: &mut u64,
-    merge_candidate_states: bool,
+    (abstract_successors, merge_candidate_states): (&mut u64, bool),
     passes: impl FnOnce(Taken, Vec<ModelState>) -> StepVerdict,
+    ctx: &mut EvalContext<'_>,
 ) -> StepVerdict {
     let AbstractCall {
         operation,
         arguments,
     } = call;
-    let completions = match completions(abstract_system, mapped) {
+    let completions = match completions(abstract_system, mapped, ctx) {
         Ok(completions) => completions,
         Err(verdict) => return verdict,
     };
@@ -3022,14 +3382,17 @@ fn judge_operation(
     let mut order = 0_usize;
     for (pre_candidate, before) in pre_states.iter().enumerate() {
         for post in &completions {
-            let judged = match abstract_system.judge_application(&AbstractApplication {
-                pre: before,
-                receiver: &arguments.receiver,
-                operation,
-                arguments: &arguments.supplied,
-                post,
-                result: arguments.result.as_ref(),
-            }) {
+            let judged = match abstract_system.judge_application(
+                &AbstractApplication {
+                    pre: before,
+                    receiver: &arguments.receiver,
+                    operation,
+                    arguments: &arguments.supplied,
+                    post,
+                    result: arguments.result.as_ref(),
+                },
+                ctx,
+            ) {
                 Ok(judged) => judged,
                 Err(stop) => return stop_verdict(abstract_system, stop),
             };
@@ -3043,11 +3406,20 @@ fn judge_operation(
                     Judgement::Accepted => {
                         next.push(post.clone());
                         if !mapped.hidden.is_empty() {
-                            let Ok((pre_key, _)) = abstract_system.state_key_of(before) else {
-                                return refinement_step("candidate-state-encodes");
-                            };
-                            let Ok((post_key, _)) = abstract_system.state_key_of(post) else {
-                                return refinement_step("candidate-state-encodes");
+                            let keys =
+                                key_bytes(abstract_system, before, ctx, "candidate-state-encodes")
+                                    .and_then(|pre_key| {
+                                        key_bytes(
+                                            abstract_system,
+                                            post,
+                                            ctx,
+                                            "candidate-state-encodes",
+                                        )
+                                        .map(|post_key| (pre_key, post_key))
+                                    });
+                            let (pre_key, post_key) = match keys {
+                                Ok(keys) => keys,
+                                Err(verdict) => return verdict,
                             };
                             candidate_steps.push(CandidateStep {
                                 pre_candidate,
@@ -3067,8 +3439,14 @@ fn judge_operation(
                                 Some((clause.clone(), outcome.undefined_cause()?))
                             })
                         {
-                            let Ok((pre_key, _)) = abstract_system.state_key_of(before) else {
-                                return refinement_step("candidate-state-encodes");
+                            let pre_key = match key_bytes(
+                                abstract_system,
+                                before,
+                                ctx,
+                                "candidate-state-encodes",
+                            ) {
+                                Ok(key) => key,
+                                Err(verdict) => return verdict,
                             };
                             return StepVerdict::Undefined(Box::new(
                                 UndefinedEvaluation::of_contract(
@@ -3099,11 +3477,11 @@ fn judge_operation(
     }
     if !accepted.is_empty() {
         let next_result = if mapped.hidden.is_empty() {
-            sorted(abstract_system, next)
+            sorted(abstract_system, next, ctx)
         } else if merge_candidate_states {
-            sorted_merged_candidates(abstract_system, next, &mut candidate_steps)
+            sorted_merged_candidates(abstract_system, next, &mut candidate_steps, ctx)
         } else {
-            sorted_with_duplicate_candidates(abstract_system, next, &candidate_steps)
+            sorted_with_duplicate_candidates(abstract_system, next, &candidate_steps, ctx)
         };
         let (taken, next) = match (canonical(abstract_system, accepted), next_result) {
             (Ok(taken), Ok(next)) => (taken, next),
@@ -3111,7 +3489,7 @@ fn judge_operation(
         };
         if !mapped.hidden.is_empty() && !merge_candidate_states {
             if let Err(verdict) =
-                assign_post_candidates(abstract_system, &next, &mut candidate_steps)
+                assign_post_candidates(abstract_system, &next, &mut candidate_steps, ctx)
             {
                 return verdict;
             }
@@ -3159,24 +3537,24 @@ fn judge_operation(
 fn state_key(
     system: &ModelSystem<'_>,
     state: &ModelState,
-) -> Option<fsl_eval::simulation::StateKey> {
-    system
-        .state_key_of(state)
-        .ok()
-        .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
+    ctx: &EvalContext<'_>,
+) -> Result<fsl_eval::simulation::StateKey, StepVerdict> {
+    key_bytes(system, state, ctx, "concrete-state-encodes")
+        .map(fsl_eval::simulation::StateKey::from_canonical_bytes)
 }
 
 /// The verdict of a mapping that gave no state, for the state at `position`,
 /// whose state key the evaluation reads.
 fn mapping_verdict(
-    state_key: impl FnOnce() -> Option<fsl_eval::simulation::StateKey>,
+    state_key: impl FnOnce() -> Result<fsl_eval::simulation::StateKey, StepVerdict>,
     position: u64,
     failure: MappingFailure,
 ) -> StepVerdict {
     match failure {
         MappingFailure::Undefined { row, object, cause } => {
-            let Some(state_key) = state_key() else {
-                return refinement_step("concrete-state-encodes");
+            let state_key = match state_key() {
+                Ok(state_key) => state_key,
+                Err(verdict) => return verdict,
             };
             undefined(UndefinedEvaluation {
                 site: UndefinedSite {

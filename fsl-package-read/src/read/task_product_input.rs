@@ -3,9 +3,8 @@
 
 use filament_checked::model::operation::OperationTable;
 use filament_checked::model::task::CheckedTaskSets;
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-};
+use crate::native_row::NativeChargeKind;
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
     package_declared_task_operation, package_task_mode_switch, package_task_release,
@@ -42,8 +41,8 @@ pub enum TaskInputRefusal {
     #[error("task input preparation was cancelled: {0:?}")]
     Cancelled(filament_exact::CancelCause),
     /// The unchanged original native preparation stop.
-    #[error(transparent)]
-    Preparation(#[from] InputPreparationStop),
+    #[error("task input preparation stopped: {0:?}")]
+    Preparation(InputPreparationStop),
     /// The canonical admitted structural codec refused.
     #[error(transparent)]
     Graph(NativeWireGraphError<InputPreparationStop>),
@@ -63,14 +62,20 @@ fn graph_failure(error: NativeWireGraphError<InputPreparationStop>) -> TaskInput
 #[implements("FR-940-AC-76", "FR-940-AC-67")]
 fn fund(
     context: &mut InputPreparation<'_>,
-    kind: NativeJoinChargeKind,
+    kind: NativeChargeKind,
     amount: u128,
 ) -> Result<(), TaskInputRefusal> {
     match kind {
-        NativeJoinChargeKind::Work => context.work(amount)?,
-        NativeJoinChargeKind::Storage => context.storage(amount, 0)?,
+        NativeChargeKind::Work => context.work(amount)?,
+        NativeChargeKind::Storage => context.storage(amount, 0)?,
     }
     Ok(())
+}
+
+impl From<InputPreparationStop> for TaskInputRefusal {
+    fn from(stop: InputPreparationStop) -> Self {
+        Self::Preparation(stop)
+    }
 }
 
 /// Successful existing native task values and occurrence-local conversion faults.
@@ -93,12 +98,10 @@ impl BarePackage<'_> {
         model: &StateModel,
         operations: &OperationTable,
         selected: &[(&CheckedNodeId, u64)],
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &filament_exact::Cancel,
+        budget: &NativeJoinBudget,
     ) -> Result<TaskProductInputs<'a>, TaskInputRefusal> {
-        let mut context = InputPreparation::new(
+        let mut context = InputPreparation::of(
             budget,
-            cancel,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "task-product-input",
@@ -128,12 +131,10 @@ impl BarePackage<'_> {
         operations: &OperationTable,
         selected: &[(&CheckedNodeId, u64)],
         keys: &WireGraph,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &filament_exact::Cancel,
+        budget: &NativeJoinBudget,
     ) -> Result<TaskProductInputs<'a>, TaskInputRefusal> {
-        let mut context = InputPreparation::new(
+        let mut context = InputPreparation::of(
             budget,
-            cancel,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "task-product-input",
@@ -212,15 +213,12 @@ impl BarePackage<'_> {
         model: &StateModel,
         operations: &OperationTable,
         selected: &std::collections::BTreeSet<(CheckedNodeId, u64)>,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &filament_exact::Cancel,
+        budget: &NativeJoinBudget,
     ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
-        let mut budget = budget;
         let mut selection = Vec::new();
         {
-            let mut context = InputPreparation::new(
-                budget.as_deref_mut(),
-                cancel,
+            let mut context = InputPreparation::of(
+                budget,
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::Package,
                     form: "task-product-selection",
@@ -233,7 +231,7 @@ impl BarePackage<'_> {
             }
         }
         let (inputs, failures, _) = self
-            .task_product_inputs_for_occurrences(model, operations, &selection, budget, cancel)?;
+            .task_product_inputs_for_occurrences(model, operations, &selection, budget)?;
         match failures.into_iter().next() {
             Some((_, failure)) => Err(failure),
             None => Ok(inputs),
@@ -407,7 +405,9 @@ fn bound_operation(
         operations,
         &declaring,
         member,
-        &mut |kind, amount| fund(context, kind, amount),
+        context.bounds(),
+        context.storage_owner(),
+        &mut |units| -> Result<(), TaskInputRefusal> { Ok(context.work(units)?) },
     )?;
     context.work(1 + operation.key().package.len() as u128 + selected_model.len() as u128)?;
     if operation.key().package != selected_model {
@@ -444,7 +444,7 @@ fn operation_comparison(
 struct TaskFunding<'a, 'b>(&'a mut InputPreparation<'b>);
 impl TaskFunding<'_, '_> {
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
-    fn charge(&mut self, kind: NativeJoinChargeKind, amount: u128) -> Result<(), TaskInputRefusal> {
+    fn charge(&mut self, kind: NativeChargeKind, amount: u128) -> Result<(), TaskInputRefusal> {
         fund(self.0, kind, amount)
     }
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
@@ -452,27 +452,8 @@ impl TaskFunding<'_, '_> {
         &mut self,
         term: &'a filament_contract_model::CheckedTerm,
     ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, TaskInputRefusal> {
-        use filament_contract_model::CheckedLiteralReadError as Error;
-        term.literal_read_with_budget(
-            self.0,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "task-product-literal",
-            },
-        )
-        .map_err(|error| match error {
-            Error::Budget(original) => TaskInputRefusal::Preparation(original),
-            Error::Integer(original) => TaskInputRefusal::Codec(
-                fsl_package_base::wire_id::WireGraphPreparationError::Literal(Error::Integer(
-                    original,
-                )),
-            ),
-            Error::Buffer { requested } => TaskInputRefusal::Codec(
-                fsl_package_base::wire_id::WireGraphPreparationError::Literal(Error::Buffer {
-                    requested,
-                }),
-            ),
-        })
+        term.literal_read(self.0.bounds(), self.0.storage_owner())
+            .map_err(TaskInputRefusal::Preparation)
     }
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
     fn rational(
@@ -480,31 +461,30 @@ impl TaskFunding<'_, '_> {
         read: filament_contract_model::CheckedLiteralRead<'_>,
     ) -> Result<filament_exact::Rational, TaskInputRefusal> {
         use filament_contract_model::CheckedLiteralValue;
-        match read.value {
+        let (numerator, denominator) = match read.value {
             CheckedLiteralValue::Integer(value) => {
                 self.0.work(1)?;
-                self.0.storage(1, 0)?;
-                Ok(filament_exact::Rational::from_integer(value))
+                (value, filament_exact::Integer::one())
             }
             CheckedLiteralValue::Rational {
                 numerator,
                 denominator,
-            } => self
-                .0
-                .rational(&numerator, &denominator)
-                .map_err(|error| match error {
-                    crate::input_preparation::InputPreparationFailure::Stop(original) => {
-                        TaskInputRefusal::Preparation(original)
-                    }
-                    crate::input_preparation::InputPreparationFailure::Graph(original) => {
-                        TaskInputRefusal::Graph(original)
-                    }
-                    crate::input_preparation::InputPreparationFailure::Codec(original) => {
-                        TaskInputRefusal::Codec(original)
-                    }
-                })?
-                .ok_or_else(|| PackageTaskRefusal::Time.into()),
-            _ => Err(PackageTaskRefusal::Time.into()),
-        }
+            } => (numerator, denominator),
+            _ => return Err(PackageTaskRefusal::Time.into()),
+        };
+        self.0
+            .rational(&numerator, &denominator)
+            .map_err(|error| match error {
+                crate::input_preparation::InputPreparationFailure::Stop(original) => {
+                    TaskInputRefusal::Preparation(original)
+                }
+                crate::input_preparation::InputPreparationFailure::Graph(original) => {
+                    TaskInputRefusal::Graph(original)
+                }
+                crate::input_preparation::InputPreparationFailure::Codec(original) => {
+                    TaskInputRefusal::Codec(original)
+                }
+            })?
+            .ok_or_else(|| PackageTaskRefusal::Time.into())
     }
 }

@@ -2,11 +2,12 @@
 //! FR-883 (TC-2507): evaluate population reads in protocol slots that may
 //! read model state, while keeping the protocol guard boundary at S3.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{EffectiveId, OriginalDeclarationKey, ScalarLimits, Value};
+use filament_exact::Value;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -28,20 +29,6 @@ use serde_json::{json, Value as Json};
     reason = "the shared TC-1070 model fixture is used by sibling integration tests"
 )]
 mod tc1070;
-
-const METER: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
@@ -167,12 +154,18 @@ fn package(
             "origin": tc1070::model::origin("otherNodes")
         }));
     let domain_bytes = serde_json::to_vec(&domain).expect("domain serializes");
-    let packages =
-        fsl_model_intake::package_input([domain_bytes.as_slice()]).expect("domain admits");
+    let packages = fsl_model_intake::package_input(
+        [domain_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain admits");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the model");
     let checked = CheckedPackage::link(
@@ -182,6 +175,8 @@ fn package(
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the unit assembles")
         .check(
@@ -262,11 +257,11 @@ fn run_protocol(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone()).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("model subject built");
     let checked = package
         .checked()
         .protocol(protocol_name)
@@ -292,13 +287,16 @@ fn run_protocol(
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(checked, &[]).expect("sequential consistency selected"),
     };
-    let system = ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+        .expect("protocol subject built");
     // `ProtocolSystem` borrows package, request data and subject; return only
     // its reachable result so those inputs can remain local to this helper.
+    let bounds = route::bounds();
     let graph = system
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| route::root(&bounds),
         )
         .expect("finite protocol reachability");
     let constructed_before_restore = system.constructed_initial_count();
@@ -308,10 +306,10 @@ fn run_protocol(
         .checked_sub(1)
         .expect("the finite protocol graph has an initial state");
     graph
-        .state_at(&system, last)
+        .state_at(&system, last, &route::root(&route::bounds()))
         .expect("expanded protocol state restores from its captured metadata");
     let initial = graph
-        .state_at(&system, 0)
+        .state_at(&system, 0, &route::root(&route::bounds()))
         .expect("initial protocol state restores from its captured metadata");
     assert_eq!(
         system.constructed_initial_count(),
@@ -435,11 +433,11 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request).expect("model subject built");
+    let model =
+        ModelSystem::new(request, &mut route::root(&route::bounds())).expect("model subject built");
     let over = ModelInstance {
         population: filament_checked::key::DeclarationKey {
             package: tc1070::model::PACKAGE.to_owned(),
@@ -449,19 +447,23 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
     };
     let reference = model
         .bound_reference(
-            EffectiveId::new(
-                None,
-                OriginalDeclarationKey::new(tc1070::model::PACKAGE, tc1070::model::id("Node")),
+            crate::support::ids::declared_effective_id(
+                tc1070::model::PACKAGE,
+                tc1070::model::id("Node"),
             ),
             &over,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
+        .expect("the route admits the reference")
         .expect("the selected model declares node-1");
     let observation = model
         .observe(
             model
-                .initial_states()
+                .initial_states(&route::root(&route::bounds()))
                 .expect("the fixture native initial domain constructs")[0]
                 .state(),
+            &route::root(&route::bounds()),
         )
         .expect("initial state is observable");
     let protocol = package
@@ -479,7 +481,7 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
         capture.initializer(),
         vec![Some(Value::Reference(reference))],
         observation.environment(),
-        &mut filament_exact::Meter::new(METER),
+        &mut crate::support::route::root(&crate::support::route::bounds()),
     )
     .expect("protocol capture evaluation completes with its semantic outcome");
     match evaluation.outcome {
@@ -529,12 +531,18 @@ fn all_instances_in_a_check_guard_is_refused_at_checking() {
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
         let domain_bytes = serde_json::to_vec(&tc1070::document()).expect("domain serializes");
-        let packages =
-            fsl_model_intake::package_input([domain_bytes.as_slice()]).expect("domain admits");
+        let packages = fsl_model_intake::package_input(
+            [domain_bytes.as_slice()],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("domain admits");
         let models = admit_unit(
             &unit.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("I1 admits the model");
         let graph = PackageDeclarations::assemble(
@@ -543,6 +551,8 @@ fn all_instances_in_a_check_guard_is_refused_at_checking() {
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the unit assembles")
         .check_with_protocol_results(

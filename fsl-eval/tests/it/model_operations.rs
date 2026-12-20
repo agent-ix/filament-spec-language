@@ -2,10 +2,11 @@
 //! TC-3040 step 3: FR-106-AC-71 admits present, absent and omitted optional
 //! operation parameters against the TC-2054 `test/refunds` fixture.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Outcome, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -23,20 +24,6 @@ use serde_json::{json, Value as JsonValue};
 #[path = "../support/tc2054_refunds.rs"]
 mod fixture;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 const DECLARATIONS: &str = "\
 pre NoteBy using v on R::Order::note { present(secondApprover) }\n\
 pre NoteVal using v on R::Order::note {\n\
@@ -47,8 +34,12 @@ pre NoteSame using v on R::Order::note { secondApprover = secondApprover }\n";
 fn package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let fixture_bytes = serde_json::to_vec(&fixture::document()).expect("fixture serializes");
-    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()])
-        .expect("fixture package is read");
+    let packages = fsl_model_intake::package_input(
+        [fixture_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("fixture package is read");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -75,6 +66,8 @@ fn package() -> CheckedPackage {
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("TC-2054 package is admitted");
     let declarations = PackageDeclarations::assemble(
@@ -83,6 +76,8 @@ fn package() -> CheckedPackage {
         unit,
         selected,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("declarations assemble");
     let checked = declarations
@@ -115,8 +110,12 @@ fn admit_invocation(
     parameters: JsonValue,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let fixture_bytes = serde_json::to_vec(&fixture::document()).expect("fixture serializes");
-    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()])
-        .expect("fixture package is read");
+    let packages = fsl_model_intake::package_input(
+        [fixture_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("fixture package is read");
     let model = json!({"identity": fixture::PACKAGE});
     let snapshot = |name: &str, observation: &str| {
         let identity = document_ref(name);
@@ -176,7 +175,11 @@ fn admit_invocation(
         context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: crate::kernel::built(
+                operation
+                    .declaration()
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            ),
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
@@ -196,15 +199,22 @@ fn admit_invocation(
             input: ClauseSelectionInput::Invocation { invocation },
         },
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
 }
 
 fn holds_note_by(package: &CheckedPackage, observations: &AdmittedObservations) -> bool {
     let evaluated = package
         .evaluate_clause(
-            &QualifiedName::unqualified("NoteBy").expect("clause name"),
+            &QualifiedName::unqualified(
+                "NoteBy",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("clause name"),
             observations,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("admitted observations evaluate");
     match evaluated.evaluation.outcome {

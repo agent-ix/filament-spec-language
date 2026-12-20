@@ -34,13 +34,23 @@ impl ModelBindingRead {
         self.object_type = object_type;
     }
 
-    /// Restore the canonical reference without asserting model membership.
-    pub fn typed(&self) -> ObjectReference {
+    /// Restore the canonical reference without asserting model membership,
+    /// under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop constructing the reference.
+    pub fn typed(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<ObjectReference, filament_exact::Stop> {
         let ReferenceTag::Reference = self.kind;
-        ObjectReference::new(
+        ObjectReference::construct(
             self.universe.clone(),
-            self.object_type.typed(),
+            self.object_type.typed(bounds, storage)?,
             self.identity.clone(),
+            bounds,
+            storage,
         )
     }
 }
@@ -54,13 +64,28 @@ enum ReferenceTag {
 fn object_identity<'de, D: Deserializer<'de>>(decoder: D) -> Result<ObjectId, D::Error> {
     let identity = crate::shared_wire::identity_from_wire(&String::deserialize(decoder)?)
         .ok_or_else(|| serde::de::Error::custom("expected lowercase hex identity bytes"))?;
-    ObjectId::new(identity).map_err(serde::de::Error::custom)
+    // A serde impl has no reader context: the fixed serde wire limits apply.
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    ObjectId::construct(identity, bounds, storage)
+        .map_err(|_| serde::de::Error::custom("expected an object identity within the serde limits"))
 }
 
 fn universe<'de, D: Deserializer<'de>>(decoder: D) -> Result<UniverseId, D::Error> {
     let value = serde_json::Value::deserialize(decoder)?;
-    crate::spine::identity_form::read_universe(&value, &mut crate::spine::run_value::Path::new())
-        .map_err(|_| serde::de::Error::custom("expected a closed universe node identity"))
+    // A serde impl has no reader context: the fixed serde wire limits apply.
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    match crate::spine::identity_form::read_universe(
+        &value,
+        &mut crate::spine::run_value::Path::new(),
+        bounds,
+        storage,
+    ) {
+        Ok(Ok(universe)) => Ok(universe),
+        Ok(Err(_)) => Err(serde::de::Error::custom("expected a closed universe node identity")),
+        Err(_) => Err(serde::de::Error::custom(
+            "a universe node identity exceeds the fixed serde limits",
+        )),
+    }
 }
 
 #[cfg(test)]

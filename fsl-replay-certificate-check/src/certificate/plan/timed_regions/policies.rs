@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Read every original instance on the independently derived schedule cells.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::Integer;
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, ModelSimState};
 
 use super::{coverage, PlanZones};
@@ -20,8 +20,9 @@ pub(in crate::certificate::plan) fn schedules(
     histories: &[Vec<&ModelSimState>],
     minimize: bool,
     claimed: &[TimedCertificateCell],
-) -> Result<Option<Vec<(Vec<Rational>, Rational, bool)>>, RuleStop> {
-    let (undecided, mut settled) = classify(owner, rules, undecided, histories, None)?;
+    exec: &mut EvalContext<'_>,
+) -> Result<super::Schedules, RuleStop> {
+    let (undecided, mut settled) = classify(owner, rules, undecided, histories, None, exec)?;
     owner.reserve(&mut settled, undecided.len())?;
     settled.extend(undecided.into_iter().map(|cell| (cell, false)));
     if !coverage::valid(owner, &settled, claimed)? {
@@ -38,13 +39,18 @@ pub(in crate::certificate::plan) fn schedules(
     Ok(Some(retained))
 }
 
+/// The still undecided cells, and the settled cells with whether a policy
+/// rejects each.
+type Classified = (Vec<Cell>, Vec<(Cell, bool)>);
+
 fn classify(
     owner: &mut PlanZones<'_, '_, '_>,
     rules: &mut impl PlanRules,
     mut undecided: Vec<Cell>,
     histories: &[Vec<&ModelSimState>],
     prefix_policy: Option<usize>,
-) -> Result<(Vec<Cell>, Vec<(Cell, bool)>), RuleStop> {
+    exec: &mut EvalContext<'_>,
+) -> Result<Classified, RuleStop> {
     let mut settled = Vec::new();
     for policy in 0..rules.policy_count() {
         if prefix_policy.is_some_and(|selected| selected != policy) || !rules.is_dense_policy(policy) {
@@ -54,18 +60,25 @@ fn classify(
             if undecided.is_empty() {
                 break;
             }
-            if prefix_policy.is_none() && !rules.dense_policy_quiescent(history)? {
+            if prefix_policy.is_none() && !rules.dense_policy_quiescent(history, exec)? {
                 owner.reserve(&mut settled, undecided.len())?;
                 settled.extend(undecided.drain(..).map(|cell| (cell, true)));
                 break;
             }
-            for instance in 0..rules.dense_policy_instances(policy)? {
+            for instance in 0..rules.dense_policy_instances(policy, exec)? {
                 let mut next = Vec::new();
                 for cell in undecided {
                     let mut remaining = Vec::new();
                     owner.reserve(&mut remaining, 1)?;
                     let violations =
-                        rules.dense_policy_bad(owner, policy, instance, history, &cell, prefix_policy.is_some())?;
+                        rules.dense_policy_bad(
+                        owner,
+                        crate::certificate::plan::types::PolicyInstance { policy, instance },
+                        history,
+                        &cell,
+                        prefix_policy.is_some(),
+                        exec,
+                    )?;
                     remaining.push(cell);
                     for violation in violations {
                         let mut outside = Vec::new();
@@ -94,7 +107,7 @@ fn classify(
 
 pub(in crate::certificate::plan) fn viable_prefix(
     system: &ModelSystem<'_>,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     rules: &mut impl PlanRules,
     regions: &Regions,
     histories: &[Vec<&ModelSimState>],
@@ -114,14 +127,19 @@ pub(in crate::certificate::plan) fn viable_prefix(
 
 pub(in crate::certificate::plan) fn advance_prefix(
     system: &ModelSystem<'_>,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     rules: &mut impl PlanRules,
     regions: &Regions,
     histories: &[Vec<&ModelSimState>],
     index: usize,
     viable: &mut Option<Vec<Cell>>,
 ) -> Result<bool, RuleStop> {
-    let mut owner = PlanZones { system, exec, scale: &regions.scale, cut: regions.cut };
+    let mut owner = PlanZones {
+        system,
+        exec: RouteParts::of(exec),
+        scale: &regions.scale,
+        cut: regions.cut,
+    };
     let input = match viable.take() {
         Some(cells) => cells,
         None => {
@@ -133,40 +151,43 @@ pub(in crate::certificate::plan) fn advance_prefix(
             cells
         }
     };
-    let (cells, _) = classify(&mut owner, rules, input, histories, Some(index))?;
+    let (cells, _) = classify(&mut owner, rules, input, histories, Some(index), exec)?;
     let any = !cells.is_empty();
     *viable = Some(cells);
     Ok(any)
 }
 
-use fsl_foundation::exec::Exec;
+use crate::certificate::exact_ops::RouteParts;
+use filament_exact::StorageBox;
 use fsl_eval::automaton::grow_policy_storage;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, PlanRegionFailure};
-use std::sync::Arc;
 
 use super::Regions;
 
 pub(in crate::certificate::plan) fn from_regions(
     system: &ModelSystem<'_>,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     rules: &mut impl PlanRules,
     regions: Regions,
     histories: &[Vec<&ModelSimState>],
     minimize: bool,
     claimed: &[TimedCertificateCell],
-) -> Result<Option<Vec<(Vec<Rational>, Rational, bool)>>, RuleStop> {
+) -> Result<super::Schedules, RuleStop> {
     let Regions { scale, cut, phases } = regions;
     let mut owner = PlanZones {
         system,
-        exec,
+        exec: RouteParts::of(exec),
         scale: &scale,
         cut,
     };
-    schedules(&mut owner, rules, phases, histories, minimize, claimed)
+    schedules(
+        &mut owner, rules, phases, histories, minimize, claimed, exec,
+    )
 }
 
 pub(in crate::certificate::plan) fn history<'s>(
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     states: impl ExactSizeIterator<Item = &'s ModelSimState>,
 ) -> Result<Vec<&'s ModelSimState>, PlanRegionFailure> {
     let mut result = Vec::new();
@@ -176,21 +197,21 @@ pub(in crate::certificate::plan) fn history<'s>(
 }
 
 pub(in crate::certificate::plan) fn weighted_histories<'s>(
-    exec: &Exec<'_>,
-    support: impl IntoIterator<Item = &'s [Arc<ModelSimState>]>,
+    exec: &EvalContext<'_>,
+    support: impl IntoIterator<Item = &'s [StorageBox<ModelSimState>]>,
 ) -> Result<Vec<Vec<&'s ModelSimState>>, PlanRegionFailure> {
     let mut histories: Vec<Vec<&ModelSimState>> = Vec::new();
     for original in support {
         let mut repeated = false;
         for word in &histories {
-            exec.poll().map_err(PlanRegionFailure::Stopped)?;
+            exec.bounds().poll().map_err(super::kernel_stop)?;
             if word.len() != original.len() {
                 continue;
             }
             let mut same = true;
             for (&left, right) in word.iter().zip(original) {
-                exec.poll().map_err(PlanRegionFailure::Stopped)?;
-                if !std::ptr::eq(left, right.as_ref()) {
+                exec.bounds().poll().map_err(super::kernel_stop)?;
+                if !std::ptr::eq(left, &**right) {
                     same = false;
                     break;
                 }
@@ -202,7 +223,7 @@ pub(in crate::certificate::plan) fn weighted_histories<'s>(
         }
         if !repeated {
             grow_policy_storage(&mut histories, 1, exec)?;
-            histories.push(history(exec, original.iter().map(Arc::as_ref))?);
+            histories.push(history(exec, original.iter().map(|state| &**state))?);
         }
     }
     Ok(histories)

@@ -21,9 +21,8 @@ fn fixture(
     ComposedUnit,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
-    let packages =
-        package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-            .expect("the real ConfigVersion domain admits");
+    let packages = package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+        .expect("the real ConfigVersion domain admits");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -44,7 +43,6 @@ fn fixture(
     .expect("the actual model hyper clause checks and emits");
     (unit, packages)
 }
-
 
 fn clause(unit: &ComposedUnit) -> &CheckedHyperClause {
     &unit.package.checked().hyper_clauses()[0]
@@ -196,23 +194,32 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let read_limits =
         fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
     let mut joins = read_limits.native_join_budget();
-    let evidence =
-        fsl_package_read::internal::package_admission::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
-            .expect("the actual selected domain supplies native admission evidence");
-    let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
-        unit.emitted.bytes(),
-        &evidence,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-        read_limits,
+    let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
+        &packages,
+        &std::collections::BTreeMap::new(),
+    )
+    .expect("the actual selected domain supplies native admission evidence");
+    let admitted =
+        fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
+            unit.emitted.bytes(),
+            &evidence,
+            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            read_limits,
+            &mut joins,
+        )
+        .expect("the genuine emitted package admits");
+    let identities = fsl_package_read::source_read::identity_rows(
+        unit.emitted_unit.emission(),
+        &admitted,
         &mut joins,
     )
-    .expect("the genuine emitted package admits");
-    let identities =
-        fsl_package_read::source_read::identity_rows(unit.emitted_unit.emission(), &admitted, &mut joins)
-            .expect("the actual emission identity rows join");
-    let equality =
-        fsl_package_read::source_read::equality_witness(unit.emitted_unit.emission(), &admitted, &mut joins)
-            .expect("the actual equality witness joins");
+    .expect("the actual emission identity rows join");
+    let equality = fsl_package_read::source_read::equality_witness(
+        unit.emitted_unit.emission(),
+        &admitted,
+        &mut joins,
+    )
+    .expect("the actual equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(unit.emitted.bytes())
         .with_supply(

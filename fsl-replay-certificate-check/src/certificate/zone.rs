@@ -27,8 +27,9 @@
 //! addition is checked for overflow.
 
 pub use super::zone_certificate::vocabulary::LuBounds;
-use filament_exact::{Integer, NonZeroInteger};
-use fsl_foundation::exec::Exec;
+pub use crate::certificate::exact_ops::Route;
+use crate::certificate::exact_ops;
+use filament_exact::{Integer, IntegerArithmetic, Stop};
 use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 
@@ -46,19 +47,27 @@ mod sealed {
 /// The exact integers a zone holds its encoded bounds in: [`Integer`] for
 /// the checker, a machine integer only in the Kani harnesses. Sealed: no
 /// other crate or module can add one.
-pub trait Exact: sealed::Sealed + Clone + Ord + core::fmt::Debug {
+///
+/// Every operation that makes an integer or grows storage is admitted
+/// against the caller's route and may stop; a stop is returned unchanged.
+pub trait Exact: sealed::Sealed + Ord + core::fmt::Debug + Sized {
     /// The integer `value`.
     fn of(value: i64) -> Self;
     /// `self + other`.
-    fn plus(&self, other: &Self) -> Self;
+    fn plus(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
     /// `self - other`.
-    fn minus(&self, other: &Self) -> Self;
+    fn minus(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
     /// `-self`.
-    fn negated(&self) -> Self;
+    fn negated(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
     /// Whether `self` is even.
     fn even(&self) -> bool;
     /// `self / 2`, for an even `self`.
-    fn halved(&self) -> Self;
+    fn halved(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
+    /// A copy of `self`.
+    fn copy(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
+    /// Admit `extra` more entries of `values` before it grows.
+    fn reserve<T>(values: &mut Vec<T>, extra: usize, route: &(impl Route + ?Sized))
+        -> Result<(), Stop>;
 }
 
 impl Exact for Integer {
@@ -66,26 +75,36 @@ impl Exact for Integer {
         Integer::from(value)
     }
 
-    fn plus(&self, other: &Self) -> Self {
-        self.add(other)
+    fn plus(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        exact_ops::integer(IntegerArithmetic::Add(self, other), route)
     }
 
-    fn minus(&self, other: &Self) -> Self {
-        self.sub(other)
+    fn minus(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        exact_ops::integer(IntegerArithmetic::Subtract(self, other), route)
     }
 
-    fn negated(&self) -> Self {
-        self.neg()
+    fn negated(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        exact_ops::integer(IntegerArithmetic::Negate(self), route)
     }
 
     fn even(&self) -> bool {
         self.is_even()
     }
 
-    fn halved(&self) -> Self {
-        let two = Integer::from(2_i64);
-        let divisor = NonZeroInteger::try_from(&two).expect("the literal two is nonzero");
-        self.div_mod_floor(divisor).0
+    fn halved(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(exact_ops::floor_div_mod(self, &Integer::from(2_i64), route)?.0)
+    }
+
+    fn copy(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        exact_ops::copy_integer(self, route)
+    }
+
+    fn reserve<T>(
+        values: &mut Vec<T>,
+        extra: usize,
+        route: &(impl Route + ?Sized),
+    ) -> Result<(), Stop> {
+        exact_ops::growth(values, extra, route)
     }
 }
 
@@ -97,24 +116,33 @@ impl Exact for i64 {
         value
     }
 
-    fn plus(&self, other: &Self) -> Self {
-        self + other
+    fn plus(&self, other: &Self, _: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(self + other)
     }
 
-    fn minus(&self, other: &Self) -> Self {
-        self - other
+    fn minus(&self, other: &Self, _: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(self - other)
     }
 
-    fn negated(&self) -> Self {
-        -self
+    fn negated(&self, _: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(-self)
     }
 
     fn even(&self) -> bool {
         self % 2 == 0
     }
 
-    fn halved(&self) -> Self {
-        self / 2
+    fn halved(&self, _: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(self / 2)
+    }
+
+    fn copy(&self, _: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(*self)
+    }
+
+    fn reserve<T>(values: &mut Vec<T>, extra: usize, _: &(impl Route + ?Sized)) -> Result<(), Stop> {
+        values.reserve(extra);
+        Ok(())
     }
 }
 
@@ -126,14 +154,14 @@ impl Zone<Integer> {
     pub(crate) fn same_dense_zone(
         &self,
         other: &Self,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<bool, fsl_eval::simulation::model::ModelKeyError> {
-        exec.poll()?;
+        exec.bounds().poll()?;
         if self.dim != other.dim {
             return Ok(false);
         }
         for (left, right) in self.cells.iter().zip(&other.cells) {
-            exec.poll()?;
+            exec.bounds().poll()?;
             if tighter_integer(left, right, exec)? || tighter_integer(right, left, exec)? {
                 return Ok(false);
             }
@@ -145,10 +173,10 @@ impl Zone<Integer> {
     /// The original admission covers each scalar before its operation.
     pub(crate) fn double_scale(
         &mut self,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
         for cell in &mut self.cells {
-            exec.poll()?;
+            exec.bounds().poll()?;
             if let Some(encoded) = cell {
                 let doubled = sum_integer(encoded, encoded, false, exec)?;
                 *encoded = if encoded.is_even() {
@@ -164,10 +192,10 @@ impl Zone<Integer> {
     #[implements("FR-204-AC-45")]
     fn copy_bound(
         value: &Integer,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<Integer, fsl_eval::simulation::model::ModelKeyError> {
         value
-            .checked_copy(exec.bounds(), exec.storage().budget())
+            .checked_copy(exec.bounds(), exec.storage())
             .map_err(|stop| key_stop(exec, stop))
     }
 
@@ -178,11 +206,11 @@ impl Zone<Integer> {
     #[implements("FR-204-AC-45")]
     pub(crate) fn clone_with_budget(
         &self,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::product_action::key_scope::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            exec,
+            exec.bounds(), exec.storage()
         );
         scope.poll()?;
         let mut cells = scope.vector(self.cells.len())?;
@@ -204,12 +232,12 @@ impl Zone<Integer> {
     pub(crate) fn append_timestamp_with_budget(
         &self,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
         let dim = self.dim.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?;
         let count = dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?;
-        let scope = crate::product_action::key_scope::ModelKeyScope::new(identity, exec);
+        let scope = crate::product_action::key_scope::ModelKeyScope::new(identity, exec.bounds(), exec.storage());
         scope.poll()?;
         let mut cells = scope.vector(count)?;
         for left in 0..self.dim {
@@ -225,7 +253,7 @@ impl Zone<Integer> {
             });
         }
         let last = count.checked_sub(1).ok_or(ModelKeyError::SizeOverflow)?;
-        cells.resize(last, None);
+        cells.resize_with(last, || None);
         cells.push(Some(Integer::one()));
         let mut extended = Self { dim, cells };
         if self.is_empty() {
@@ -237,7 +265,7 @@ impl Zone<Integer> {
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     pub(crate) fn universe_with_budget(
         dim: usize,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         Self::universe_domains_with_budget(dim, 0, exec)
     }
@@ -248,7 +276,7 @@ impl Zone<Integer> {
     pub(crate) fn universe_with_signed_origins_with_budget(
         dim: usize,
         source_end: usize,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         if source_end > dim {
             return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
@@ -262,20 +290,20 @@ impl Zone<Integer> {
     fn universe_domains_with_budget(
         dim: usize,
         source_end: usize,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
         let count = dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?;
         let scope = crate::product_action::key_scope::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            exec,
+            exec.bounds(), exec.storage()
         );
         scope.poll()?;
         if dim != 0 {
             scope.integer(&Integer::one())?;
         }
         let mut cells = scope.vector(count)?;
-        cells.resize(count, None);
+        cells.resize_with(count, || None);
         Ok(Self::universe_in(dim, cells, source_end))
     }
 
@@ -283,12 +311,12 @@ impl Zone<Integer> {
     pub(crate) fn reindex_with_budget(
         &self,
         clocks: &[usize],
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<Result<Self, ZoneError>, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
         let scope = crate::product_action::key_scope::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            exec,
+            exec.bounds(), exec.storage()
         );
         scope.integer(&Integer::one())?;
         scope.poll()?;
@@ -301,7 +329,7 @@ impl Zone<Integer> {
             clocks,
             |dim| scope.vector(dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?),
             |value| Self::copy_bound(value, exec),
-            || exec.poll().map_err(ModelKeyError::from),
+            || exec.bounds().poll().map_err(ModelKeyError::from),
         )
     }
 
@@ -311,11 +339,11 @@ impl Zone<Integer> {
     #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     pub(crate) fn nonempty_closed_hull(
         &self,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::product_action::key_scope::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            exec,
+            exec.bounds(), exec.storage()
         );
         scope.poll()?;
         let one = Integer::one();
@@ -330,7 +358,7 @@ impl Zone<Integer> {
         }
         let mut cells = scope.vector(self.cells.len())?;
         for cell in &self.cells {
-            exec.poll()?;
+            exec.bounds().poll()?;
             cells.push(match cell {
                 None => None,
                 Some(value) if value.is_even() => {
@@ -355,13 +383,13 @@ impl Zone<Integer> {
         &self,
         i: usize,
         j: usize,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<
         Result<Option<(Integer, bool)>, ZoneError>,
         fsl_eval::simulation::model::ModelKeyError,
     > {
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let scope = crate::product_action::key_scope::ModelKeyScope::new(identity, exec);
+        let scope = crate::product_action::key_scope::ModelKeyScope::new(identity, exec.bounds(), exec.storage());
         scope.poll()?;
         if let Err(error) = self.check_clock(i).and_then(|()| self.check_clock(j)) {
             return Ok(Err(error));
@@ -396,7 +424,7 @@ impl Zone<Integer> {
         resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
         shape: impl Fn(ZoneError) -> E,
     ) -> Result<Option<(Integer, bool)>, E> {
-        resources.resource_poll()?;
+        reference_poll(resources)?;
         self.check_clock(i).map_err(&shape)?;
         self.check_clock(j).map_err(&shape)?;
         let Some(encoded) = self.cell(i, j) else {
@@ -431,7 +459,7 @@ impl Zone<Integer> {
         }
         let mut cells = resources.resource_vec(count)?;
         for bound in bounds {
-            resources.resource_poll()?;
+            reference_poll(resources)?;
             cells.push(match bound {
                 None => None,
                 Some((value, strict)) => {
@@ -446,7 +474,7 @@ impl Zone<Integer> {
         }
         let mut zone = Self { dim, cells };
         for k in 0..dim {
-            resources.resource_poll()?;
+            reference_poll(resources)?;
             let index = k * dim + k;
             let tighter = match &zone.cells[index] {
                 None => true,
@@ -459,7 +487,7 @@ impl Zone<Integer> {
         for k in 0..dim {
             for i in 0..dim {
                 for j in 0..dim {
-                    resources.resource_poll()?;
+                    reference_poll(resources)?;
                     let via = match (zone.cell(i, k), zone.cell(k, j)) {
                         (Some(left), Some(right)) => {
                             let sum = resources.resource_add(left, right)?;
@@ -486,7 +514,7 @@ impl Zone<Integer> {
         }
         let mut empty = false;
         for k in 0..dim {
-            resources.resource_poll()?;
+            reference_poll(resources)?;
             if let Some(bound) = zone.cell(k, k) {
                 if resources.resource_compare(bound, &Integer::one())?.is_lt() {
                     empty = true;
@@ -496,7 +524,7 @@ impl Zone<Integer> {
         }
         if empty {
             for cell in &mut zone.cells {
-                resources.resource_poll()?;
+                reference_poll(resources)?;
                 *cell = Some(Integer::zero());
             }
         }
@@ -506,14 +534,15 @@ impl Zone<Integer> {
 
 /// A zone: a conjunction of `x_i - x_j ≺ c` over the reference clock and
 /// `dim - 1` clocks, as an encoded difference-bound matrix. Its order is an
-/// arbitrary total one, for keying.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+/// arbitrary total one, for keying. A copy is admitted: [`Zone::copy`].
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Zone<W: Exact = Integer> {
     dim: usize,
     cells: Vec<Cell<W>>,
 }
 
-/// A zone operation named an index or shape the zone does not have.
+/// A zone operation named an index or shape the zone does not have, or the
+/// kernel stopped it.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ZoneError {
     /// A clock index at or above the zone's dimension.
@@ -601,16 +630,59 @@ pub enum ZoneError {
         /// The zone's clock count.
         clocks: usize,
     },
+    /// The kernel stopped the operation on a value or storage bound, a
+    /// cancellation or a physical failure. It establishes nothing.
+    #[error("a kernel stop ended the zone operation")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for ZoneError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// The stop of a size that cannot be represented.
+fn size_stop() -> Stop {
+    Stop::Physical(filament_exact::PhysicalStop::Capacity {
+        requested: filament_exact::Needed::Unrepresentable,
+    })
+}
+
+/// `dim * dim`, or the stop of an unrepresentable size.
+fn squared(dim: usize) -> Result<usize, Stop> {
+    dim.checked_mul(dim).ok_or_else(size_stop)
+}
+
+/// `count` admitted entries of `fill`.
+fn filled<W: Exact, T, R: Route + ?Sized>(
+    count: usize,
+    mut fill: impl FnMut() -> T,
+    route: &R,
+) -> Result<Vec<T>, Stop> {
+    let mut values = Vec::new();
+    W::reserve(&mut values, count, route)?;
+    values.resize_with(count, &mut fill);
+    Ok(values)
 }
 
 /// `(c, <=)` encoded.
-fn non_strict<W: Exact>(c: &W) -> W {
-    c.plus(c).plus(&W::of(1))
+fn non_strict<W: Exact>(c: &W, route: &(impl Route + ?Sized)) -> Result<W, Stop> {
+    c.plus(c, route)?.plus(&W::of(1), route)
 }
 
 /// `(c, <)` encoded.
-fn strict<W: Exact>(c: &W) -> W {
-    c.plus(c)
+fn strict<W: Exact>(c: &W, route: &(impl Route + ?Sized)) -> Result<W, Stop> {
+    c.plus(c, route)
+}
+
+/// `(c, strict)` encoded.
+fn encoded<W: Exact>(c: &W, is_strict: bool, route: &(impl Route + ?Sized)) -> Result<W, Stop> {
+    if is_strict {
+        strict(c, route)
+    } else {
+        non_strict(c, route)
+    }
 }
 
 /// `(0, <=)`, the bound every diagonal entry of a non-empty zone holds.
@@ -618,19 +690,24 @@ fn zero_le<W: Exact>() -> Cell<W> {
     Some(W::of(1))
 }
 
+/// A copy of one encoded bound.
+fn copy_cell<W: Exact>(cell: &Cell<W>, route: &(impl Route + ?Sized)) -> Result<Cell<W>, Stop> {
+    cell.as_ref().map(|value| value.copy(route)).transpose()
+}
+
 /// The sum of two bounds: values add, and the sum is strict when either
 /// is. With `e = 2c + n` (`n` 1 for `<=`), `e1 + e2 - (n1 | n2)`.
-fn plus<W: Exact>(a: &Cell<W>, b: &Cell<W>) -> Cell<W> {
+fn plus<W: Exact>(a: &Cell<W>, b: &Cell<W>, route: &(impl Route + ?Sized)) -> Result<Cell<W>, Stop> {
     let (Some(a), Some(b)) = (a, b) else {
-        return None;
+        return Ok(None);
     };
     let either_non_strict = !a.even() || !b.even();
-    let sum = a.plus(b);
-    Some(if either_non_strict {
-        sum.minus(&W::of(1))
+    let sum = a.plus(b, route)?;
+    Ok(Some(if either_non_strict {
+        sum.minus(&W::of(1), route)?
     } else {
         sum
-    })
+    }))
 }
 
 /// Whether `a` is strictly tighter than `b`.
@@ -642,19 +719,25 @@ fn tighter<W: Exact>(a: &Cell<W>, b: &Cell<W>) -> bool {
     }
 }
 
+/// One clock's value in a simultaneous update: a clock of the pre-state or
+/// a constant.
+enum Assigned<W> {
+    Clock(usize),
+    Constant(W),
+}
+
 impl<W: Exact> Zone<W> {
     /// The zone holding only the valuation with every clock 0.
-    pub fn zero(dim: usize) -> Self {
-        Self {
-            dim,
-            cells: vec![zero_le(); dim * dim],
-        }
+    pub fn zero(dim: usize, route: &(impl Route + ?Sized)) -> Result<Self, ZoneError> {
+        let cells = filled::<W, _, _>(squared(dim)?, zero_le, route)?;
+        Ok(Self { dim, cells })
     }
 
     /// The zone of every valuation with every clock non-negative.
     #[implements("FSpec-FR-725-AC-16")]
-    pub fn universe(dim: usize) -> Self {
-        Self::universe_in(dim, vec![None; dim * dim], 0)
+    pub fn universe(dim: usize, route: &(impl Route + ?Sized)) -> Result<Self, ZoneError> {
+        let cells = filled::<W, _, _>(squared(dim)?, || None, route)?;
+        Ok(Self::universe_in(dim, cells, 0))
     }
 
     #[implements("FSpec-FR-725-AC-16")]
@@ -669,37 +752,46 @@ impl<W: Exact> Zone<W> {
         zone
     }
 
+    /// The encoded cells of `bounds`, each admitted before it is stored.
+    fn encoded_cells(
+        dim: usize,
+        bounds: impl IntoIterator<Item = Option<(W, bool)>>,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Vec<Cell<W>>, ZoneError> {
+        let mut cells = Vec::new();
+        W::reserve(&mut cells, squared(dim)?, route)?;
+        for bound in bounds {
+            W::reserve(&mut cells, 1, route)?;
+            cells.push(match bound {
+                Some((value, is_strict)) => Some(encoded(&value, is_strict, route)?),
+                None => None,
+            });
+        }
+        if cells.len() != squared(dim)? {
+            return Err(ZoneError::MatrixShape {
+                cells: cells.len(),
+                dim,
+            });
+        }
+        Ok(cells)
+    }
+
     /// The zone of the matrix `bounds`, row-major, each `x_i - x_j ≺ c` as
     /// `Some((c, strict))` or `None` for `∞`, closed to canonical form: how
     /// a certificate written by another DBM implementation is read.
     ///
     /// # Errors
     ///
-    /// [`ZoneError::MatrixShape`] when there are not `dim * dim` bounds.
+    /// [`ZoneError::MatrixShape`] when there are not `dim * dim` bounds, and
+    /// [`ZoneError::Stopped`] when the kernel stops.
     pub fn from_matrix(
         dim: usize,
         bounds: impl IntoIterator<Item = Option<(W, bool)>>,
+        route: &(impl Route + ?Sized),
     ) -> Result<Self, ZoneError> {
-        let cells: Vec<Cell<W>> = bounds
-            .into_iter()
-            .map(|bound| {
-                bound.map(|(value, is_strict)| {
-                    if is_strict {
-                        strict(&value)
-                    } else {
-                        non_strict(&value)
-                    }
-                })
-            })
-            .collect();
-        if cells.len() != dim.saturating_mul(dim) {
-            return Err(ZoneError::MatrixShape {
-                cells: cells.len(),
-                dim,
-            });
-        }
+        let cells = Self::encoded_cells(dim, bounds, route)?;
         let mut zone = Self { dim, cells };
-        zone.close();
+        zone.close(route)?;
         Ok(zone)
     }
 
@@ -710,42 +802,40 @@ impl<W: Exact> Zone<W> {
     ///
     /// # Errors
     ///
-    /// [`ZoneError::MatrixShape`] when there are not `dim * dim` bounds.
+    /// [`ZoneError::MatrixShape`] when there are not `dim * dim` bounds, and
+    /// [`ZoneError::Stopped`] when the kernel stops.
     pub fn from_stored_bounds(
         dim: usize,
         bounds: impl IntoIterator<Item = Option<(W, bool)>>,
+        route: &(impl Route + ?Sized),
     ) -> Result<Self, ZoneError> {
-        let cells: Vec<Cell<W>> = bounds
-            .into_iter()
-            .map(|bound| {
-                bound.map(|(value, is_strict)| {
-                    if is_strict {
-                        strict(&value)
-                    } else {
-                        non_strict(&value)
-                    }
-                })
-            })
-            .collect();
-        if cells.len() != dim.saturating_mul(dim) {
-            return Err(ZoneError::MatrixShape {
-                cells: cells.len(),
-                dim,
-            });
-        }
+        let cells = Self::encoded_cells(dim, bounds, route)?;
         Ok(Self { dim, cells })
+    }
+
+    /// A copy of this zone, each bound admitted against the route.
+    pub fn copy(&self, route: &(impl Route + ?Sized)) -> Result<Self, ZoneError> {
+        let mut cells = Vec::new();
+        W::reserve(&mut cells, self.cells.len(), route)?;
+        for cell in &self.cells {
+            cells.push(copy_cell(cell, route)?);
+        }
+        Ok(Self {
+            dim: self.dim,
+            cells,
+        })
     }
 
     /// Whether the stored matrix has `dim * dim` cells and is its own
     /// shortest-path closure, as every zone made by this type's operations is.
     /// A certificate checker refuses a node zone that is not.
-    pub fn is_canonical(&self) -> bool {
-        if self.cells.len() != self.dim.saturating_mul(self.dim) {
-            return false;
+    pub fn is_canonical(&self, route: &(impl Route + ?Sized)) -> Result<bool, ZoneError> {
+        if Some(self.cells.len()) != self.dim.checked_mul(self.dim) {
+            return Ok(false);
         }
-        let mut closed = self.clone();
-        closed.close();
-        closed == *self
+        let mut closed = self.copy(route)?;
+        closed.close(route)?;
+        Ok(closed == *self)
     }
 
     /// The dimension: the clock count plus the reference clock.
@@ -757,17 +847,17 @@ impl<W: Exact> Zone<W> {
     /// reference clock stays first; repeated indices intentionally alias
     /// one valuation in the resulting product.
     #[implements("FSpec-FR-725-AC-16")]
-    pub fn reindex(&self, clocks: &[usize]) -> Result<Self, ZoneError> {
-        let result = self.reindex_in::<std::convert::Infallible>(
+    pub fn reindex(&self, clocks: &[usize], route: &(impl Route + ?Sized)) -> Result<Self, ZoneError> {
+        self.reindex_in::<Stop>(
             clocks,
-            |dim| Ok(Vec::with_capacity(dim * dim)),
-            |value| Ok(value.clone()),
+            |dim| {
+                let mut cells = Vec::new();
+                W::reserve(&mut cells, squared(dim)?, route)?;
+                Ok(cells)
+            },
+            |value| value.copy(route),
             || Ok(()),
-        );
-        match result {
-            Ok(result) => result,
-            Err(never) => match never {},
-        }
+        )?
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -810,27 +900,49 @@ impl<W: Exact> Zone<W> {
     }
 
     /// Add clocks fixed at zero, retaining all existing clock relations.
-    pub fn append_zero_clocks(&self, count: usize) -> Self {
-        let mut clocks: Vec<_> = (0..self.dim).collect();
+    pub fn append_zero_clocks(
+        &self,
+        count: usize,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Self, ZoneError> {
+        let total = self.dim.checked_add(count).ok_or_else(size_stop)?;
+        let mut clocks = Vec::new();
+        W::reserve(&mut clocks, total, route)?;
+        clocks.extend(0..self.dim);
         clocks.extend(std::iter::repeat_n(0, count));
-        self.reindex(&clocks)
-            .expect("the generated clock indices belong to this zone")
+        self.reindex(&clocks, route)
+    }
+
+    /// The flags of `clocks`, after checking each names a real clock.
+    fn selected(
+        &self,
+        clocks: &[usize],
+        reference: ZoneError,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Vec<bool>, ZoneError> {
+        let mut selected = filled::<W, _, _>(self.dim, || false, route)?;
+        for &clock in clocks {
+            self.check_clock(clock)?;
+            if clock == 0 {
+                return Err(reference);
+            }
+            selected[clock] = true;
+        }
+        Ok(selected)
     }
 
     /// Translate selected clocks by one shared amount, preserving all
     /// difference relations exactly.
-    pub fn translate_clocks(&mut self, clocks: &[usize], amount: &W) -> Result<(), ZoneError> {
-        let mut selected = vec![false; self.dim];
-        for &clock in clocks {
-            self.check_clock(clock)?;
-            if clock == 0 {
-                return Err(ZoneError::ReassignReferenceClock);
-            }
-            selected[clock] = true;
-        }
-        let delta = amount.plus(amount);
-        let negative_delta = delta.negated();
-        let before = self.clone();
+    pub fn translate_clocks(
+        &mut self,
+        clocks: &[usize],
+        amount: &W,
+        route: &(impl Route + ?Sized),
+    ) -> Result<(), ZoneError> {
+        let selected = self.selected(clocks, ZoneError::ReassignReferenceClock, route)?;
+        let delta = amount.plus(amount, route)?;
+        let negative_delta = delta.negated(route)?;
+        let before = self.copy(route)?;
         for i in 0..self.dim {
             for j in 0..self.dim {
                 let shift = match (selected[i], selected[j]) {
@@ -838,8 +950,10 @@ impl<W: Exact> Zone<W> {
                     (false, true) => &negative_delta,
                     _ => continue,
                 };
-                self.cells[i * self.dim + j] =
-                    before.cell(i, j).as_ref().map(|bound| bound.plus(shift));
+                self.cells[i * self.dim + j] = match before.cell(i, j) {
+                    Some(bound) => Some(bound.plus(shift, route)?),
+                    None => None,
+                };
             }
         }
         Ok(())
@@ -847,15 +961,8 @@ impl<W: Exact> Zone<W> {
 
     /// Let selected clocks elapse together while all other clocks stay
     /// fixed, retaining their exact cross-clock correlation.
-    pub fn up_clocks(&mut self, clocks: &[usize]) -> Result<(), ZoneError> {
-        let mut selected = vec![false; self.dim];
-        for &clock in clocks {
-            self.check_clock(clock)?;
-            if clock == 0 {
-                return Err(ZoneError::SubtractReferenceClock);
-            }
-            selected[clock] = true;
-        }
+    pub fn up_clocks(&mut self, clocks: &[usize], route: &(impl Route + ?Sized)) -> Result<(), ZoneError> {
+        let selected = self.selected(clocks, ZoneError::SubtractReferenceClock, route)?;
         for i in 0..self.dim {
             if !selected[i] {
                 continue;
@@ -867,23 +974,39 @@ impl<W: Exact> Zone<W> {
                 }
             }
         }
-        self.close();
-        Ok(())
+        self.close(route)
     }
 
     /// The bound on `x_i - x_j` as `(c, strict)`, or `None` for `∞`.
-    pub fn bound(&self, i: usize, j: usize) -> Result<Option<(W, bool)>, ZoneError> {
+    pub fn bound(
+        &self,
+        i: usize,
+        j: usize,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Option<(W, bool)>, ZoneError> {
         self.check_clock(i)?;
         self.check_clock(j)?;
-        Ok(self.cell(i, j).as_ref().map(|e| {
-            let is_strict = e.even();
-            let twice = if is_strict {
-                e.clone()
-            } else {
-                e.minus(&W::of(1))
-            };
-            (twice.halved(), is_strict)
-        }))
+        let Some(e) = self.cell(i, j) else {
+            return Ok(None);
+        };
+        let is_strict = e.even();
+        let value = if is_strict {
+            e.halved(route)?
+        } else {
+            e.minus(&W::of(1), route)?.halved(route)?
+        };
+        Ok(Some((value, is_strict)))
+    }
+
+    /// Whether the bound on `x_i - x_j` is exactly `<= 0`.
+    ///
+    /// # Errors
+    /// [`ZoneError`] when `i` or `j` is no clock of the zone.
+    pub fn is_zero_bound(&self, i: usize, j: usize) -> Result<bool, ZoneError> {
+        self.check_clock(i)?;
+        self.check_clock(j)?;
+        // `<= 0` is encoded `2 * 0 + 1`.
+        Ok(self.cell(i, j).as_ref().is_some_and(|e| *e == W::of(1)))
     }
 
     fn cell(&self, i: usize, j: usize) -> &Cell<W> {
@@ -914,10 +1037,9 @@ impl<W: Exact> Zone<W> {
 
     /// Replace the matrix by the one empty form: every entry `(0, <)`.
     fn make_empty(&mut self) {
-        let empty = Some(strict(&W::of(0)));
         self.cells
             .iter_mut()
-            .for_each(|cell| cell.clone_from(&empty));
+            .for_each(|cell| *cell = Some(W::of(0)));
     }
 
     /// Whether the zone holds no valuation: some diagonal entry of the
@@ -928,7 +1050,7 @@ impl<W: Exact> Zone<W> {
 
     /// Canonical form by shortest-path closure; an empty zone takes the
     /// one empty form.
-    pub fn close(&mut self) {
+    pub fn close(&mut self, route: &(impl Route + ?Sized)) -> Result<(), ZoneError> {
         let dim = self.dim;
         // `x_k - x_k` is 0: no diagonal entry is looser than `(0, <=)`.
         for k in 0..dim {
@@ -939,7 +1061,7 @@ impl<W: Exact> Zone<W> {
         for k in 0..dim {
             for i in 0..dim {
                 for j in 0..dim {
-                    let via = plus(self.cell(i, k), self.cell(k, j));
+                    let via = plus(self.cell(i, k), self.cell(k, j), route)?;
                     if tighter(&via, self.cell(i, j)) {
                         self.cells[i * dim + j] = via;
                     }
@@ -949,6 +1071,7 @@ impl<W: Exact> Zone<W> {
         if self.is_empty() {
             self.make_empty();
         }
+        Ok(())
     }
 
     /// Intersect a canonical zone with `x_i - x_j ≺ value` (`strict` for
@@ -960,48 +1083,46 @@ impl<W: Exact> Zone<W> {
         j: usize,
         value: &W,
         strict_bound: bool,
+        route: &(impl Route + ?Sized),
     ) -> Result<(), ZoneError> {
         self.constrain_with(
             i,
             j,
-            value,
-            strict_bound,
-            |zone| Ok(zone.clone()),
+            (value, strict_bound),
+            |zone| zone.copy(route),
             |error| error,
+            route,
         )
     }
 
     /// The same intersection, requesting a copy only when closure needs one.
     /// Redundant or immediately inconsistent bounds do not copy the matrix.
     #[implements("FR-245-AC-4", "FR-204-AC-45")]
-    pub(crate) fn constrain_with<E>(
+    pub(crate) fn constrain_with<E: From<Stop>>(
         &mut self,
         i: usize,
         j: usize,
-        value: &W,
-        strict_bound: bool,
+        (value, strict_bound): (&W, bool),
         mut fork: impl FnMut(&Self) -> Result<Self, E>,
         shape: impl Fn(ZoneError) -> E,
+        route: &(impl Route + ?Sized),
     ) -> Result<(), E> {
         self.check_clock(i).map_err(&shape)?;
         self.check_clock(j).map_err(&shape)?;
-        let new = Some(if strict_bound {
-            strict(value)
-        } else {
-            non_strict(value)
-        });
+        let new = Some(encoded(value, strict_bound, route)?);
         if self.is_empty() || !tighter(&new, self.cell(i, j)) {
             return Ok(());
         }
-        if tighter(&plus(self.cell(j, i), &new), &zero_le()) {
+        if tighter(&plus(self.cell(j, i), &new, route)?, &zero_le()) {
             self.make_empty();
             return Ok(());
         }
         let dim = self.dim;
         let previous = fork(self)?;
         for a in 0..dim {
+            let through = plus(previous.cell(a, i), &new, route)?;
             for b in 0..dim {
-                let via = plus(&plus(previous.cell(a, i), &new), previous.cell(j, b));
+                let via = plus(&through, previous.cell(j, b), route)?;
                 if tighter(&via, previous.cell(a, b)) {
                     self.cells[a * dim + b] = via;
                 }
@@ -1011,7 +1132,7 @@ impl<W: Exact> Zone<W> {
     }
 
     /// Reset `clock` to `value` in a canonical zone, leaving it canonical.
-    pub fn reset(&mut self, clock: usize, value: &W) -> Result<(), ZoneError> {
+    pub fn reset(&mut self, clock: usize, value: &W, route: &(impl Route + ?Sized)) -> Result<(), ZoneError> {
         self.check_clock(clock)?;
         if clock == 0 {
             return Err(ZoneError::ResetReferenceClock);
@@ -1020,16 +1141,54 @@ impl<W: Exact> Zone<W> {
             return Ok(());
         }
         let dim = self.dim;
-        let to = Some(non_strict(value));
-        let from = Some(non_strict(&value.negated()));
+        let to = Some(non_strict(value, route)?);
+        let from = Some(non_strict(&value.negated(route)?, route)?);
         for k in 0..dim {
             if k == clock {
                 continue;
             }
-            self.cells[clock * dim + k] = plus(&to, self.cell(0, k));
-            self.cells[k * dim + clock] = plus(self.cell(k, 0), &from);
+            self.cells[clock * dim + k] = plus(&to, self.cell(0, k), route)?;
+            self.cells[k * dim + clock] = plus(self.cell(k, 0), &from, route)?;
         }
         Ok(())
+    }
+
+    /// The value of each clock under simultaneous carried-clock copies and
+    /// constant resets, after checking the update is well formed.
+    fn assignment(
+        &self,
+        carries: &[(usize, usize)],
+        resets: &[(usize, W)],
+        route: &(impl Route + ?Sized),
+    ) -> Result<Vec<Assigned<W>>, ZoneError> {
+        let mut values = Vec::new();
+        W::reserve(&mut values, self.dim, route)?;
+        values.extend((0..self.dim).map(Assigned::Clock));
+        let mut assigned = filled::<W, _, _>(self.dim, || false, route)?;
+        for &(target, source) in carries {
+            self.check_clock(target)?;
+            self.check_clock(source)?;
+            if target == 0 {
+                return Err(ZoneError::ReassignReferenceClock);
+            }
+            if assigned[target] {
+                return Err(ZoneError::DuplicateAssignment { clock: target });
+            }
+            assigned[target] = true;
+            values[target] = Assigned::Clock(source);
+        }
+        for (target, value) in resets {
+            self.check_clock(*target)?;
+            if *target == 0 {
+                return Err(ZoneError::ReassignReferenceClock);
+            }
+            if assigned[*target] {
+                return Err(ZoneError::DuplicateAssignment { clock: *target });
+            }
+            assigned[*target] = true;
+            values[*target] = Assigned::Constant(value.copy(route)?);
+        }
+        Ok(values)
     }
 
     /// Apply simultaneous carried-clock copies and constant resets.
@@ -1040,60 +1199,35 @@ impl<W: Exact> Zone<W> {
         &mut self,
         carries: &[(usize, usize)],
         resets: &[(usize, W)],
+        route: &(impl Route + ?Sized),
     ) -> Result<(), ZoneError> {
-        #[derive(Clone)]
-        enum Value<W> {
-            Clock(usize),
-            Constant(W),
-        }
-
-        let mut values: Vec<Value<W>> = (0..self.dim).map(Value::Clock).collect();
-        let mut assigned = vec![false; self.dim];
-        for &(target, source) in carries {
-            self.check_clock(target)?;
-            self.check_clock(source)?;
-            if target == 0 {
-                return Err(ZoneError::ReassignReferenceClock);
-            }
-            if assigned[target] {
-                return Err(ZoneError::DuplicateAssignment { clock: target });
-            }
-            assigned[target] = true;
-            values[target] = Value::Clock(source);
-        }
-        for (target, value) in resets {
-            self.check_clock(*target)?;
-            if *target == 0 {
-                return Err(ZoneError::ReassignReferenceClock);
-            }
-            if assigned[*target] {
-                return Err(ZoneError::DuplicateAssignment { clock: *target });
-            }
-            assigned[*target] = true;
-            values[*target] = Value::Constant(value.clone());
-        }
+        let values = self.assignment(carries, resets, route)?;
         if self.is_empty() {
             return Ok(());
         }
-
-        let before = self.clone();
+        let before = self.copy(route)?;
         for i in 0..self.dim {
             for j in 0..self.dim {
                 let bound = match (&values[i], &values[j]) {
-                    (Value::Clock(a), Value::Clock(b)) => before.cell(*a, *b).clone(),
-                    (Value::Clock(a), Value::Constant(b)) => {
-                        plus(before.cell(*a, 0), &Some(non_strict(&b.negated())))
+                    (Assigned::Clock(a), Assigned::Clock(b)) => {
+                        copy_cell(before.cell(*a, *b), route)?
                     }
-                    (Value::Constant(a), Value::Clock(b)) => {
-                        plus(&Some(non_strict(a)), before.cell(0, *b))
+                    (Assigned::Clock(a), Assigned::Constant(b)) => plus(
+                        before.cell(*a, 0),
+                        &Some(non_strict(&b.negated(route)?, route)?),
+                        route,
+                    )?,
+                    (Assigned::Constant(a), Assigned::Clock(b)) => {
+                        plus(&Some(non_strict(a, route)?), before.cell(0, *b), route)?
                     }
-                    (Value::Constant(a), Value::Constant(b)) => Some(non_strict(&a.minus(b))),
+                    (Assigned::Constant(a), Assigned::Constant(b)) => {
+                        Some(non_strict(&a.minus(b, route)?, route)?)
+                    }
                 };
                 self.cells[i * self.dim + j] = bound;
             }
         }
-        self.close();
-        Ok(())
+        self.close(route)
     }
 
     /// The preimage of this zone under simultaneous carried-clock copies and
@@ -1103,62 +1237,32 @@ impl<W: Exact> Zone<W> {
         &self,
         carries: &[(usize, usize)],
         resets: &[(usize, W)],
+        route: &(impl Route + ?Sized),
     ) -> Result<Self, ZoneError> {
-        #[derive(Clone)]
-        enum Value<W> {
-            Clock(usize),
-            Constant(W),
-        }
-
-        let mut values: Vec<Value<W>> = (0..self.dim).map(Value::Clock).collect();
-        let mut assigned = vec![false; self.dim];
-        for &(target, source) in carries {
-            self.check_clock(target)?;
-            self.check_clock(source)?;
-            if target == 0 {
-                return Err(ZoneError::ReassignReferenceClock);
-            }
-            if assigned[target] {
-                return Err(ZoneError::DuplicateAssignment { clock: target });
-            }
-            assigned[target] = true;
-            values[target] = Value::Clock(source);
-        }
-        for (target, value) in resets {
-            self.check_clock(*target)?;
-            if *target == 0 {
-                return Err(ZoneError::ReassignReferenceClock);
-            }
-            if assigned[*target] {
-                return Err(ZoneError::DuplicateAssignment { clock: *target });
-            }
-            assigned[*target] = true;
-            values[*target] = Value::Constant(value.clone());
-        }
+        let values = self.assignment(carries, resets, route)?;
         if self.is_empty() {
-            return Ok(self.clone());
+            return self.copy(route);
         }
-
-        let mut preimage = Self::universe(self.dim);
+        let mut preimage = Self::universe(self.dim, route)?;
         for i in 0..self.dim {
             for j in 0..self.dim {
-                let Some((bound, strict_bound)) = self.bound(i, j)? else {
+                let Some((bound, strict_bound)) = self.bound(i, j, route)? else {
                     continue;
                 };
                 match (&values[i], &values[j]) {
-                    (Value::Clock(a), Value::Clock(b)) => {
-                        preimage.constrain(*a, *b, &bound, strict_bound)?;
+                    (Assigned::Clock(a), Assigned::Clock(b)) => {
+                        preimage.constrain(*a, *b, &bound, strict_bound, route)?;
                     }
-                    (Value::Clock(a), Value::Constant(b)) => {
-                        let shifted = bound.plus(b);
-                        preimage.constrain(*a, 0, &shifted, strict_bound)?;
+                    (Assigned::Clock(a), Assigned::Constant(b)) => {
+                        let shifted = bound.plus(b, route)?;
+                        preimage.constrain(*a, 0, &shifted, strict_bound, route)?;
                     }
-                    (Value::Constant(a), Value::Clock(b)) => {
-                        let shifted = bound.minus(a);
-                        preimage.constrain(0, *b, &shifted, strict_bound)?;
+                    (Assigned::Constant(a), Assigned::Clock(b)) => {
+                        let shifted = bound.minus(a, route)?;
+                        preimage.constrain(0, *b, &shifted, strict_bound, route)?;
                     }
-                    (Value::Constant(a), Value::Constant(b)) => {
-                        let actual = a.minus(b);
+                    (Assigned::Constant(a), Assigned::Constant(b)) => {
+                        let actual = a.minus(b, route)?;
                         let satisfies = if strict_bound {
                             actual < bound
                         } else {
@@ -1178,7 +1282,7 @@ impl<W: Exact> Zone<W> {
     /// Free `clock` in a canonical zone: every constraint on it is dropped
     /// but `clock >= 0`, leaving it canonical. With the reset value
     /// constrained first, this is the inverse image of a reset.
-    pub fn free(&mut self, clock: usize) -> Result<(), ZoneError> {
+    pub fn free(&mut self, clock: usize, route: &(impl Route + ?Sized)) -> Result<(), ZoneError> {
         self.check_clock(clock)?;
         if clock == 0 {
             return Err(ZoneError::ResetReferenceClock);
@@ -1192,7 +1296,7 @@ impl<W: Exact> Zone<W> {
                 continue;
             }
             self.cells[clock * dim + k] = None;
-            self.cells[k * dim + clock] = self.cell(k, 0).clone();
+            self.cells[k * dim + clock] = copy_cell(self.cell(k, 0), route)?;
         }
         self.cells[clock] = zero_le();
         Ok(())
@@ -1212,21 +1316,21 @@ impl<W: Exact> Zone<W> {
     /// The valuations from which time elapsing reaches this canonical zone:
     /// every clock's lower bound against the reference clock is dropped to
     /// what the other clocks' differences imply, left canonical.
-    pub fn down(&mut self) {
+    pub fn down(&mut self, route: &(impl Route + ?Sized)) -> Result<(), ZoneError> {
         if self.is_empty() {
-            return;
+            return Ok(());
         }
         let dim = self.dim;
         for i in 1..dim {
             let mut lower = zero_le();
             for j in 1..dim {
                 if tighter(self.cell(j, i), &lower) {
-                    lower.clone_from(self.cell(j, i));
+                    lower = copy_cell(self.cell(j, i), route)?;
                 }
             }
             self.cells[i] = lower;
         }
-        self.close();
+        self.close(route)
     }
 
     /// This canonical zone without canonical `other`, as disjoint canonical
@@ -1234,30 +1338,33 @@ impl<W: Exact> Zone<W> {
     ///
     /// # Errors
     ///
-    /// [`ZoneError::DimensionMismatch`] for zones of different dimensions.
-    pub fn minus(&self, other: &Self) -> Result<Vec<Self>, ZoneError> {
+    /// [`ZoneError::DimensionMismatch`] for zones of different dimensions,
+    /// and [`ZoneError::Stopped`] when the kernel stops.
+    pub fn minus(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Vec<Self>, ZoneError> {
         self.check_dim(other)?;
-        if other.is_empty() || self.is_empty() {
-            return Ok(if self.is_empty() {
-                Vec::new()
-            } else {
-                vec![self.clone()]
-            });
-        }
         let mut pieces = Vec::new();
-        let mut rest = self.clone();
+        if self.is_empty() {
+            return Ok(pieces);
+        }
+        if other.is_empty() {
+            W::reserve(&mut pieces, 1, route)?;
+            pieces.push(self.copy(route)?);
+            return Ok(pieces);
+        }
+        let mut rest = self.copy(route)?;
         for i in 0..self.dim {
             for j in (0..self.dim).filter(|&j| j != i) {
-                let Some((value, is_strict)) = other.bound(i, j)? else {
+                let Some((value, is_strict)) = other.bound(i, j, route)? else {
                     continue;
                 };
                 // Not `x_i - x_j ≺ c`: `x_j - x_i ≺' -c`, `<` for `<=`.
-                let mut outside = rest.clone();
-                outside.constrain(j, i, &value.negated(), !is_strict)?;
+                let mut outside = rest.copy(route)?;
+                outside.constrain(j, i, &value.negated(route)?, !is_strict, route)?;
                 if !outside.is_empty() {
+                    W::reserve(&mut pieces, 1, route)?;
                     pieces.push(outside);
                 }
-                rest.constrain(i, j, &value, is_strict)?;
+                rest.constrain(i, j, &value, is_strict, route)?;
                 if rest.is_empty() {
                     return Ok(pieces);
                 }
@@ -1288,7 +1395,7 @@ impl<W: Exact> Zone<W> {
     /// compared with. A bound `x_i - x_j ≺ c` with `c > M_i` becomes `∞`,
     /// and one with `c < -M_j` becomes `< -M_j`, so the zones a run reaches
     /// are finitely many (FR-237's fresh exploration).
-    pub fn extrapolate(&mut self, max: &[Option<W>]) -> Result<(), ZoneError> {
+    pub fn extrapolate(&mut self, max: &[Option<W>], route: &(impl Route + ?Sized)) -> Result<(), ZoneError> {
         let clocks = self.dim.saturating_sub(1);
         if max.len() != clocks {
             return Err(ZoneError::ExtrapolationLength {
@@ -1303,27 +1410,29 @@ impl<W: Exact> Zone<W> {
         let dim = self.dim;
         for i in 0..dim {
             for j in (0..dim).filter(|&j| j != i) {
-                let Some((value, _)) = self.bound(i, j)? else {
+                let Some((value, _)) = self.bound(i, j, route)? else {
                     continue;
                 };
                 let above = match ceiling(i) {
                     Some(m) => &value > m,
                     None => i != 0,
                 };
+                let negative_ceiling = match ceiling(j) {
+                    Some(m) => m.negated(route)?,
+                    None => W::of(0),
+                };
                 let below = match ceiling(j) {
-                    Some(m) => value < m.negated(),
+                    Some(_) => value < negative_ceiling,
                     None => j != 0 && value < W::of(0),
                 };
                 if above {
                     self.cells[i * dim + j] = None;
                 } else if below {
-                    let m = ceiling(j).cloned().unwrap_or_else(|| W::of(0));
-                    self.cells[i * dim + j] = Some(strict(&m.negated()));
+                    self.cells[i * dim + j] = Some(strict(&negative_ceiling, route)?);
                 }
             }
         }
-        self.close();
-        Ok(())
+        self.close(route)
     }
 
     /// Whether this canonical zone is covered by canonical `target` under
@@ -1331,7 +1440,12 @@ impl<W: Exact> Zone<W> {
     /// Walukiewicz). It fails exactly when some clocks `x != y` have
     /// `self[0][x] >= (-U_x, <=)`, `target[y][x] < self[y][x]` and
     /// `target[y][x] + (-L_y, <) < self[0][x]`.
-    pub fn alu_covered_by(&self, target: &Self, lu: &LuBounds<W>) -> Result<bool, ZoneError> {
+    pub fn alu_covered_by(
+        &self,
+        target: &Self,
+        lu: &LuBounds<W>,
+        route: &(impl Route + ?Sized),
+    ) -> Result<bool, ZoneError> {
         self.check_dim(target)?;
         let clocks = self.dim.saturating_sub(1);
         if lu.lower.len() != clocks || lu.upper.len() != clocks {
@@ -1348,23 +1462,27 @@ impl<W: Exact> Zone<W> {
             return Ok(false);
         }
         // `(-U_x, <=)` and `(-L_y, <)`; `-(-∞)` is `∞`.
-        let bound_of = |bounds: &[Option<W>], k: usize, encode: fn(&W) -> W| {
+        let bound_of = |bounds: &[Option<W>], k: usize, is_strict: bool| -> Result<Cell<W>, Stop> {
             if k == 0 {
-                Some(encode(&W::of(0)))
+                Ok(Some(encoded(&W::of(0), is_strict, route)?))
             } else {
-                bounds[k - 1].as_ref().map(|c| encode(&c.negated()))
+                match &bounds[k - 1] {
+                    Some(c) => Ok(Some(encoded(&c.negated(route)?, is_strict, route)?)),
+                    None => Ok(None),
+                }
             }
         };
         for x in 0..self.dim {
-            let minus_u = bound_of(&lu.upper, x, non_strict);
+            let minus_u = bound_of(&lu.upper, x, false)?;
             if tighter(self.cell(0, x), &minus_u) {
                 continue;
             }
             for y in (0..self.dim).filter(|&y| y != x) {
-                let minus_l = bound_of(&lu.lower, y, strict);
-                if tighter(target.cell(y, x), self.cell(y, x))
-                    && tighter(&plus(target.cell(y, x), &minus_l), self.cell(0, x))
-                {
+                if !tighter(target.cell(y, x), self.cell(y, x)) {
+                    continue;
+                }
+                let minus_l = bound_of(&lu.lower, y, true)?;
+                if tighter(&plus(target.cell(y, x), &minus_l, route)?, self.cell(0, x)) {
                     return Ok(false);
                 }
             }
@@ -1376,7 +1494,7 @@ impl<W: Exact> Zone<W> {
 /// A declared diagonal predicate `x_left - x_right ≺ value` (`<` when
 /// `strict`) of the task product (FR-418): both sides are real clocks, and a
 /// refined region keeps the predicate's truth value.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DiagonalPredicate<W: Exact = Integer> {
     /// The clock `x_i` on the left of the difference.
     pub left: usize,
@@ -1388,13 +1506,34 @@ pub struct DiagonalPredicate<W: Exact = Integer> {
     pub strict: bool,
 }
 
+impl<W: Exact> DiagonalPredicate<W> {
+    /// A copy of the predicate, its constant admitted against the route.
+    pub fn copy(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(Self {
+            left: self.left,
+            right: self.right,
+            value: self.value.copy(route)?,
+            strict: self.strict,
+        })
+    }
+}
+
 /// Where one clock lies against its ceiling `M`: exactly the integer `k`,
 /// strictly between `k` and `k + 1`, or above `M`.
-#[derive(Clone)]
 enum Place<W> {
     Whole,
     Open(W),
     Saturated,
+}
+
+impl<W: Exact> Place<W> {
+    fn copy(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop> {
+        Ok(match self {
+            Self::Whole => Self::Whole,
+            Self::Open(base) => Self::Open(base.copy(route)?),
+            Self::Saturated => Self::Saturated,
+        })
+    }
 }
 
 /// The outcome of a region-coverage test.
@@ -1437,12 +1576,14 @@ impl<W: Exact> Zone<W> {
     /// [`ZoneError::SubtractReferenceClock`] for the reference clock, and
     /// [`ZoneError::InvalidSubtractionRange`] for a negative `amount`, a
     /// non-positive `ceiling` or an `amount` above `ceiling`. The zone is
-    /// unchanged on error.
+    /// unchanged on such an error; a [`ZoneError::Stopped`] leaves it
+    /// partly updated and establishes nothing.
     pub fn subtract_bounded(
         &mut self,
         clock: usize,
         amount: &W,
         ceiling: &W,
+        route: &(impl Route + ?Sized),
     ) -> Result<(), ZoneError> {
         self.check_clock(clock)?;
         if clock == 0 {
@@ -1455,18 +1596,19 @@ impl<W: Exact> Zone<W> {
         if self.is_empty() {
             return Ok(());
         }
-        self.constrain(0, clock, &amount.negated(), false)?;
-        self.constrain(clock, 0, ceiling, false)?;
+        let negative_amount = amount.negated(route)?;
+        self.constrain(0, clock, &negative_amount, false, route)?;
+        self.constrain(clock, 0, ceiling, false, route)?;
         if self.is_empty() {
             return Ok(());
         }
-        let down = Some(non_strict(&amount.negated()));
-        let up = Some(non_strict(amount));
-        let before = self.clone();
+        let down = Some(non_strict(&negative_amount, route)?);
+        let up = Some(non_strict(amount, route)?);
+        let before = self.copy(route)?;
         let dim = self.dim;
         for k in (0..dim).filter(|&k| k != clock) {
-            self.cells[clock * dim + k] = plus(before.cell(clock, k), &down);
-            self.cells[k * dim + clock] = plus(before.cell(k, clock), &up);
+            self.cells[clock * dim + k] = plus(before.cell(clock, k), &down, route)?;
+            self.cells[k * dim + clock] = plus(before.cell(k, clock), &up, route)?;
         }
         Ok(())
     }
@@ -1486,13 +1628,14 @@ impl<W: Exact> Zone<W> {
         right: usize,
         value: &W,
         strict_bound: bool,
+        route: &(impl Route + ?Sized),
     ) -> Result<(), ZoneError> {
         self.check_clock(left)?;
         self.check_clock(right)?;
         if left == 0 || right == 0 || left == right {
             return Err(ZoneError::NotDiagonal { left, right });
         }
-        self.constrain(left, right, value, strict_bound)
+        self.constrain(left, right, value, strict_bound, route)
     }
 
     /// A region and the part of the zone inside it, both cut by each
@@ -1500,14 +1643,15 @@ impl<W: Exact> Zone<W> {
     fn narrowed(
         (region, meet): &Cut<W>,
         bounds: &[(usize, usize, &W, bool)],
+        route: &(impl Route + ?Sized),
     ) -> Result<Option<Cut<W>>, ZoneError> {
-        let (mut region, mut meet) = (region.clone(), meet.clone());
+        let (mut region, mut meet) = (region.copy(route)?, meet.copy(route)?);
         for &(i, j, value, strict_bound) in bounds {
-            meet.constrain(i, j, value, strict_bound)?;
+            meet.constrain(i, j, value, strict_bound, route)?;
             if meet.is_empty() {
                 return Ok(None);
             }
-            region.constrain(i, j, value, strict_bound)?;
+            region.constrain(i, j, value, strict_bound, route)?;
         }
         Ok(Some((region, meet)))
     }
@@ -1538,19 +1682,27 @@ impl<W: Exact> Zone<W> {
     /// [`ZoneError::ExtrapolationLength`] for ceilings not one per clock,
     /// [`ZoneError::NegativeCeiling`] for a negative ceiling,
     /// [`ZoneError::NotDiagonal`] or [`ZoneError::ClockOutOfRange`] for a
-    /// predicate that is not over two distinct real clocks of the zone, and
+    /// predicate that is not over two distinct real clocks of the zone,
     /// [`ZoneError::NegativeClockValue`] for a zone admitting a negative
-    /// clock.
+    /// clock, and [`ZoneError::Stopped`] when the kernel stops.
     pub fn region_normalize(
         &self,
         ceilings: &[W],
         diagonals: &[DiagonalPredicate<W>],
+        route: &(impl Route + ?Sized),
     ) -> Result<Vec<Self>, ZoneError> {
         let mut regions = Vec::new();
-        self.walk_regions(ceilings, diagonals, &mut || true, &mut |region| {
-            regions.push(region.clone());
-            Ok(true)
-        })?;
+        self.walk_regions(
+            ceilings,
+            diagonals,
+            &mut || true,
+            &mut |region| {
+                W::reserve(&mut regions, 1, route)?;
+                regions.push(region.copy(route)?);
+                Ok(true)
+            },
+            route,
+        )?;
         regions.sort();
         regions.dedup();
         Ok(regions)
@@ -1568,12 +1720,20 @@ impl<W: Exact> Zone<W> {
         ceilings: &[W],
         diagonals: &[DiagonalPredicate<W>],
         step: &mut dyn FnMut() -> bool,
+        route: &(impl Route + ?Sized),
     ) -> Result<Option<Vec<Self>>, ZoneError> {
         let mut regions = Vec::new();
-        let flow = self.walk_regions(ceilings, diagonals, step, &mut |region| {
-            regions.push(region.clone());
-            Ok(true)
-        })?;
+        let flow = self.walk_regions(
+            ceilings,
+            diagonals,
+            step,
+            &mut |region| {
+                W::reserve(&mut regions, 1, route)?;
+                regions.push(region.copy(route)?);
+                Ok(true)
+            },
+            route,
+        )?;
         if matches!(flow, Flow::Exhausted) {
             return Ok(None);
         }
@@ -1611,6 +1771,7 @@ impl<W: Exact> Zone<W> {
         diagonals: &[DiagonalPredicate<W>],
         shape: TargetShape,
         step: &mut dyn FnMut() -> bool,
+        route: &(impl Route + ?Sized),
     ) -> Result<Coverage, ZoneError> {
         self.check_dim(target)?;
         self.check_regions(ceilings, diagonals)?;
@@ -1627,9 +1788,13 @@ impl<W: Exact> Zone<W> {
                 Coverage::NotCovered
             });
         }
-        let flow = self.walk_regions(ceilings, diagonals, step, &mut |region| {
-            target.includes(region)
-        })?;
+        let flow = self.walk_regions(
+            ceilings,
+            diagonals,
+            step,
+            &mut |region| target.includes(region),
+            route,
+        )?;
         Ok(match flow {
             Flow::Continue => Coverage::Covered,
             Flow::Stop => Coverage::NotCovered,
@@ -1685,6 +1850,7 @@ impl<W: Exact> Zone<W> {
         diagonals: &[DiagonalPredicate<W>],
         step: &mut dyn FnMut() -> bool,
         visit: &mut dyn FnMut(&Self) -> Result<bool, ZoneError>,
+        route: &(impl Route + ?Sized),
     ) -> Result<Flow, ZoneError> {
         self.check_regions(ceilings, diagonals)?;
         if self.is_empty() {
@@ -1696,8 +1862,10 @@ impl<W: Exact> Zone<W> {
             diagonals,
             step,
             visit,
+            route,
         };
-        walker.clock(1, (Self::universe(self.dim), self.clone()), Vec::new())
+        let cut = (Self::universe(self.dim, route)?, self.copy(route)?);
+        walker.clock(1, cut, Vec::new())
     }
 }
 
@@ -1755,15 +1923,16 @@ enum Opened<W: Exact> {
 /// The depth-first walk of the refined regions a zone meets: each clock's
 /// class, then the fractional order of the open clocks, then each diagonal's
 /// truth.
-struct Walker<'a, W: Exact> {
+struct Walker<'a, W: Exact, R: Route + ?Sized> {
     dim: usize,
     ceilings: &'a [W],
     diagonals: &'a [DiagonalPredicate<W>],
     step: &'a mut dyn FnMut() -> bool,
     visit: &'a mut dyn FnMut(&Zone<W>) -> Result<bool, ZoneError>,
+    route: &'a R,
 }
 
-impl<W: Exact> Walker<'_, W> {
+impl<W: Exact, R: Route + ?Sized> Walker<'_, W, R> {
     fn narrow(
         &mut self,
         cut: &Cut<W>,
@@ -1772,7 +1941,7 @@ impl<W: Exact> Walker<'_, W> {
         if !(self.step)() {
             return Ok(Narrow::Spent);
         }
-        Ok(match Zone::narrowed(cut, bounds)? {
+        Ok(match Zone::narrowed(cut, bounds, self.route)? {
             Some(narrowed) => Narrow::Cut(narrowed),
             None => Narrow::Empty,
         })
@@ -1789,17 +1958,25 @@ impl<W: Exact> Walker<'_, W> {
         if clock == self.dim {
             return self.fractions(&places, cut).map(Opened::Done);
         }
-        let ceiling = self.ceilings[clock - 1].clone();
+        let route = self.route;
+        let ceiling = self.ceilings[clock - 1].copy(route)?;
         let meet = &cut.1;
-        let lowest = match meet.bound(0, clock)? {
-            Some((c, _)) if c.negated() > W::of(0) => c.negated(),
-            _ => W::of(0),
+        let lowest = match meet.bound(0, clock, route)? {
+            Some((c, _)) => {
+                let negated = c.negated(route)?;
+                if negated > W::of(0) {
+                    negated
+                } else {
+                    W::of(0)
+                }
+            }
+            None => W::of(0),
         };
-        let highest = meet.bound(clock, 0)?.map(|(c, _)| c);
+        let highest = meet.bound(clock, 0, route)?.map(|(c, _)| c);
         let k = if lowest < ceiling {
             lowest
         } else {
-            ceiling.clone()
+            ceiling.copy(route)?
         };
         Ok(Opened::Level(ClockLevel {
             clock,
@@ -1821,10 +1998,12 @@ impl<W: Exact> Walker<'_, W> {
         cut: Cut<W>,
         places: Vec<Place<W>>,
     ) -> Result<Flow, ZoneError> {
+        let route = self.route;
         let mut stack: Vec<ClockLevel<W>> = Vec::new();
         let mut result = match self.open_clock(clock, cut, places)? {
             Opened::Done(flow) => Some(flow),
             Opened::Level(level) => {
+                W::reserve(&mut stack, 1, route)?;
                 stack.push(level);
                 None
             }
@@ -1844,7 +2023,7 @@ impl<W: Exact> Walker<'_, W> {
                 return Ok(Flow::Continue);
             };
             let clock = level.clock;
-            let minus = level.k.negated();
+            let minus = level.k.negated(route)?;
             let (narrowed, place) = match level.step {
                 ClockStep::Whole => {
                     level.step = ClockStep::Next;
@@ -1853,17 +2032,17 @@ impl<W: Exact> Walker<'_, W> {
                 }
                 ClockStep::Next if level.k >= level.ceiling => {
                     level.step = ClockStep::Finish;
-                    let below = level.ceiling.negated();
+                    let below = level.ceiling.negated(route)?;
                     let bounds = [(0, clock, &below, true)];
                     (self.narrow(&level.cut, &bounds)?, Place::Saturated)
                 }
                 ClockStep::Next => {
                     level.step = ClockStep::Advance;
-                    let upper = level.k.plus(&W::of(1));
+                    let upper = level.k.plus(&W::of(1), route)?;
                     let bounds = [(0, clock, &minus, true), (clock, 0, &upper, true)];
                     (
                         self.narrow(&level.cut, &bounds)?,
-                        Place::Open(level.k.clone()),
+                        Place::Open(level.k.copy(route)?),
                     )
                 }
                 ClockStep::Advance => {
@@ -1871,7 +2050,7 @@ impl<W: Exact> Walker<'_, W> {
                         stack.pop();
                         result = Some(Flow::Continue);
                     } else {
-                        level.k = level.k.plus(&W::of(1));
+                        level.k = level.k.plus(&W::of(1), route)?;
                         level.step = ClockStep::Whole;
                     }
                     continue;
@@ -1882,11 +2061,18 @@ impl<W: Exact> Walker<'_, W> {
                 Narrow::Empty => result = Some(Flow::Continue),
                 Narrow::Spent => result = Some(Flow::Exhausted),
                 Narrow::Cut(cut) => {
-                    let mut places = level.places.clone();
+                    let mut places = Vec::new();
+                    W::reserve(&mut places, level.places.len().saturating_add(1), route)?;
+                    for earlier in &level.places {
+                        places.push(earlier.copy(route)?);
+                    }
                     places.push(place);
                     match self.open_clock(clock + 1, cut, places)? {
                         Opened::Done(flow) => result = Some(flow),
-                        Opened::Level(next) => stack.push(next),
+                        Opened::Level(next) => {
+                            W::reserve(&mut stack, 1, route)?;
+                            stack.push(next);
+                        }
                     }
                 }
             }
@@ -1896,33 +2082,33 @@ impl<W: Exact> Walker<'_, W> {
     /// The order of the fractional parts of the clocks strictly between two
     /// integers: `frac(x_a) ≺ frac(x_b)` is `x_a - x_b ≺ k_a - k_b`.
     fn fractions(&mut self, places: &[Place<W>], cut: Cut<W>) -> Result<Flow, ZoneError> {
-        let open: Vec<(usize, &W)> = places
-            .iter()
-            .enumerate()
-            .filter_map(|(k, place)| match place {
-                Place::Open(base) => Some((k + 1, base)),
-                _ => None,
-            })
-            .collect();
+        let route = self.route;
+        let mut open: Vec<(usize, &W)> = Vec::new();
+        W::reserve(&mut open, places.len(), route)?;
+        open.extend(
+            places
+                .iter()
+                .enumerate()
+                .filter_map(|(k, place)| match place {
+                    Place::Open(base) => Some((k + 1, base)),
+                    _ => None,
+                }),
+        );
         let mut pairs = Vec::new();
         for (position, &(a, base_a)) in open.iter().enumerate() {
             for &(b, base_b) in &open[position + 1..] {
-                pairs.push((a, b, base_a.minus(base_b)));
+                W::reserve(&mut pairs, 1, route)?;
+                pairs.push((a, b, base_a.minus(base_b, route)?));
             }
         }
-        self.pair(&pairs, cut)
-    }
-
-    /// The order of the fractional parts of the clocks decided, then each
-    /// diagonal's truth: the choices of every pair and then of every
-    /// diagonal, depth first, on a heap stack (FR-356-AC-5).
-    #[implements("FR-356-AC-5")]
-    fn pair(&mut self, pairs: &[(usize, usize, W)], cut: Cut<W>) -> Result<Flow, ZoneError> {
-        self.choices(pairs, 0, cut)
+        self.choices(&pairs, 0, cut)
     }
 
     /// Decide `pairs` and then the diagonals from `start` on, counting the
-    /// pairs and diagonals as one run of levels.
+    /// pairs and diagonals as one run of levels: the order of the fractional
+    /// parts, then each diagonal's truth, depth first on a heap stack
+    /// (FR-356-AC-5).
+    #[implements("FR-356-AC-5")]
     fn choices(
         &mut self,
         pairs: &[(usize, usize, W)],
@@ -1935,6 +2121,7 @@ impl<W: Exact> Walker<'_, W> {
             cut: Cut<W>,
             taken: usize,
         }
+        let route = self.route;
         let diagonals = self.diagonals;
         let total = pairs.len() + diagonals.len();
         let mut stack: Vec<Level<W>> = Vec::new();
@@ -1946,6 +2133,7 @@ impl<W: Exact> Walker<'_, W> {
                         return Ok(Flow::Stop);
                     }
                 } else {
+                    W::reserve(&mut stack, 1, route)?;
                     stack.push(Level {
                         index,
                         cut,
@@ -1958,7 +2146,7 @@ impl<W: Exact> Walker<'_, W> {
             };
             let choice = level.taken;
             let narrowed = if let Some((a, b, gap)) = pairs.get(level.index) {
-                let minus = gap.negated();
+                let minus = gap.negated(route)?;
                 let bounds: &[(usize, usize, &W, bool)] = match choice {
                     0 => &[(*a, *b, gap, true)],
                     1 => &[(*a, *b, gap, false), (*b, *a, &minus, false)],
@@ -1973,7 +2161,7 @@ impl<W: Exact> Walker<'_, W> {
             } else {
                 let predicate = &diagonals[level.index - pairs.len()];
                 let (l, r) = (predicate.left, predicate.right);
-                let (value, minus) = (&predicate.value, predicate.value.negated());
+                let (value, minus) = (&predicate.value, predicate.value.negated(route)?);
                 let bounds: &[(usize, usize, &W, bool)] = match choice {
                     0 => &[(l, r, value, predicate.strict)],
                     1 => &[(r, l, &minus, !predicate.strict)],
@@ -1993,6 +2181,7 @@ impl<W: Exact> Walker<'_, W> {
         }
     }
 }
+
 
 #[cfg(any(test, kani))]
 mod reference;
@@ -2069,7 +2258,7 @@ mod funded_bound_tests {
         let error = Zone::universe_with_signed_origins_with_budget(4, 3, &exec)
             .expect_err("sixteen cells exceed one retained byte");
         assert!(stopped_by(&error, StopCause::StorageLimit), "{error:?}");
-        assert_eq!(exec.storage().budget().live(), 0);
+        assert_eq!(exec.builder().live(), 0);
     }
 
     #[trace("FR-204-AC-45", "FSpec-FR-725-AC-18")]
@@ -2128,12 +2317,12 @@ impl Zone<Integer> {
         right: usize,
         bound: &Integer,
         strict: bool,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
         self.check_clock(left).map_err(|_| ModelKeyError::SizeOverflow)?;
         self.check_clock(right).map_err(|_| ModelKeyError::SizeOverflow)?;
-        exec.poll()?;
+        exec.bounds().poll()?;
         let doubled = sum_integer(bound, bound, false, exec)?;
         let encoded = if strict {
             doubled
@@ -2153,7 +2342,7 @@ impl Zone<Integer> {
         for row in 0..self.dim {
             let through = add_cell_integer(prior.cell(row, left), &new, exec)?;
             for column in 0..self.dim {
-                exec.poll()?;
+                exec.bounds().poll()?;
                 let candidate = add_cell_integer(&through, prior.cell(right, column), exec)?;
                 if tighter_integer(&candidate, prior.cell(row, column), exec)? {
                     self.cells[row * self.dim + column] = candidate;
@@ -2164,37 +2353,22 @@ impl Zone<Integer> {
     }
 }
 
-/// The model-key error of a kernel stop at `exec`: a cancel, deadline or
-/// storage stop keeps its own record.
+/// The model-key error of a kernel stop: the stop itself, unchanged.
 fn key_stop(
-    exec: &Exec<'_>,
+    _exec: &(impl Route + ?Sized),
     stop: filament_exact::Stop,
 ) -> fsl_eval::simulation::model::ModelKeyError {
-    use filament_exact::{PhysicalStop, Stop};
-    use fsl_eval::simulation::model::ModelKeyError;
-    use fsl_foundation::stop_record::NotAStop;
-    match exec.stop_record(stop) {
-        Ok(record) => ModelKeyError::Stopped(record),
-        Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))) => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested: requested_bytes,
-            })
-        }
-        Err(NotAStop(Stop::Physical(PhysicalStop::Capacity { .. }))) => {
-            ModelKeyError::SizeOverflow
-        }
-        Err(NotAStop(_)) => ModelKeyError::Unsupported("exact integer arithmetic has a value"),
-    }
+    fsl_eval::simulation::model::ModelKeyError::Stopped(stop)
 }
 
 fn sum_integer(
     left: &Integer,
     right: &Integer,
     subtract: bool,
-    exec: &Exec<'_>,
+    exec: &(impl Route + ?Sized),
 ) -> Result<Integer, fsl_eval::simulation::model::ModelKeyError> {
     use filament_exact::{IntegerArithmetic, Outcome};
-    exec.poll()?;
+    exec.bounds().poll()?;
     let operation = if subtract {
         IntegerArithmetic::Subtract(left, right)
     } else {
@@ -2204,7 +2378,7 @@ fn sum_integer(
         operation,
         None,
         exec.bounds(),
-        exec.storage().budget(),
+        exec.storage(),
     ) {
         Outcome::Completed(value) => Ok(value),
         Outcome::Stopped(stop) => Err(key_stop(exec, stop)),
@@ -2215,10 +2389,10 @@ fn sum_integer(
 fn halve_integer(
     value: &Integer,
     two: &Integer,
-    exec: &Exec<'_>,
+    exec: &(impl Route + ?Sized),
 ) -> Result<Integer, fsl_eval::simulation::model::ModelKeyError> {
     use filament_exact::{DivisionMember, DivisionProfile, IntegerDomain, Outcome};
-    exec.poll()?;
+    exec.bounds().poll()?;
     match filament_exact::divide(
         DivisionProfile::Floor,
         DivisionMember::Quotient,
@@ -2226,7 +2400,7 @@ fn halve_integer(
         two,
         &IntegerDomain::Mathematical,
         exec.bounds(),
-        exec.storage().budget(),
+        exec.storage(),
     ) {
         Outcome::Completed(value) => Ok(value),
         Outcome::Stopped(stop) => Err(key_stop(exec, stop)),
@@ -2236,7 +2410,7 @@ fn halve_integer(
 fn add_cell_integer(
     left: &Cell<Integer>,
     right: &Cell<Integer>,
-    exec: &Exec<'_>,
+    exec: &(impl Route + ?Sized),
 ) -> Result<Cell<Integer>, fsl_eval::simulation::model::ModelKeyError> {
     let (Some(left), Some(right)) = (left, right) else {
         return Ok(None);
@@ -2254,20 +2428,32 @@ fn add_cell_integer(
 fn tighter_integer(
     left: &Cell<Integer>,
     right: &Cell<Integer>,
-    exec: &Exec<'_>,
+    exec: &(impl Route + ?Sized),
 ) -> Result<bool, fsl_eval::simulation::model::ModelKeyError> {
     use filament_exact::{OrderedOperands, OrderingOperator, Outcome};
     let (Some(left), Some(right)) = (left, right) else {
-        exec.poll()?;
+        exec.bounds().poll()?;
         return Ok(left.is_some());
     };
     match filament_exact::order_numbers(
         OrderingOperator::Less,
         OrderedOperands::Integers(left, right),
         exec.bounds(),
-        exec.storage().budget(),
+        exec.storage(),
     ) {
         Outcome::Completed(less) => Ok(less),
         Outcome::Stopped(stop) => Err(key_stop(exec, stop)),
+    }
+}
+
+/// One cancellation and deadline check of a reference scope's route.
+fn reference_poll(
+    resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+) -> Result<(), crate::ReferenceCodecError> {
+    let (_, bounds, _) = resources.resource_identity();
+    match bounds.poll() {
+        Ok(()) => Ok(()),
+        Err(stop) => Err(resources
+            .resource_key_error(fsl_eval::simulation::model::ModelKeyError::Stopped(stop))),
     }
 }

@@ -59,8 +59,8 @@ impl Typer<'_> {
                 cause: Box::new(CheckCause::MissingName(name.name.clone())),
             });
         };
-        let identity =
-            identity_value_type(field, targets.package()).ok_or_else(|| ineligible(location))?;
+        let identity = identity_value_type(field, targets.package(), self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))?;
         let step = match targets.resolve(field, &name.segments) {
             Ok(step) => step,
             Err(TargetRefusal::Missing(spelled)) => {
@@ -94,13 +94,15 @@ impl Typer<'_> {
                 });
             }
         };
+        let value_type = ValueType::option(identity, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))?;
         Ok(node(
             NodeKind::StepRead {
                 field,
                 protocol: step.protocol,
                 node: filament_checked::model::protocol::ProtocolNodeId::new(step.node.index()),
             },
-            ValueType::Option(std::sync::Arc::new(identity)),
+            value_type,
             location,
         ))
     }

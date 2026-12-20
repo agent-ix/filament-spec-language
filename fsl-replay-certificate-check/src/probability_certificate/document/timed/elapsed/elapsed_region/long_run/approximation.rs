@@ -31,11 +31,11 @@ pub(super) fn construct(
     core: &LongRunProbabilityComponent,
     minimum: bool,
     delta: &Rational,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<FiniteApproximation>, Error> {
-    let zero = Rational::from_integer(Integer::from(0_u64));
-    let one = Rational::from_integer(Integer::from(1_u64));
-    if delta <= &zero || delta >= &one {
+    let zero = budget.meter.integer(0)?;
+    let one = budget.meter.integer(1)?;
+    if budget.meter.le(delta, &zero)? || budget.meter.ge(delta, &one)? {
         return Err(unavailable());
     }
     if graph
@@ -61,13 +61,14 @@ pub(super) fn construct(
         .ok_or(Error::MissingMember("policy"))?;
     let core_mass = crate::probability_certificate::document::arithmetic(
         filament_exact::RationalArithmetic::Subtract(&one, delta),
-        budget.exec,
+        budget.meter,
+        budget.cancel,
     )?;
     let mut policy = Vec::with_capacity(keys.len());
     let mut chain = Vec::with_capacity(keys.len());
     let mut elapsed = Vec::with_capacity(keys.len());
     for (key, row) in keys.iter().zip(offered) {
-        budget.work()?;
+        budget.work(1)?;
         let node = graph.nodes.get(*key).ok_or_else(unavailable)?;
         let LongRunPolicyChoice::Deterministic(selected) = &row.choice else {
             return Err(unavailable());
@@ -90,27 +91,29 @@ pub(super) fn construct(
                 .len()
                 .saturating_mul(std::mem::size_of::<(ProductAction, Rational)>()),
         )?;
-        let divisor = Rational::from_integer(Integer::from(
+        let divisor = budget.meter.from_integer(&Integer::from(
             u64::try_from(internal.len()).map_err(|_| Error::KeySizeOverflow)?,
-        ));
+        ))?;
         let share = crate::probability_certificate::document::arithmetic(
             filament_exact::RationalArithmetic::Divide(delta, &divisor),
-            budget.exec,
+            budget.meter,
+            budget.cancel,
         )?;
         let mut choices = Vec::with_capacity(internal.len());
         let mut successors = BTreeMap::<usize, Rational>::new();
-        let mut time = zero.clone();
+        let mut time = budget.meter.copy(&zero)?;
         for action in internal {
-            budget.work()?;
-            let mut weight = share.clone();
+            budget.work(1)?;
+            let mut weight = budget.meter.copy(&share)?;
             if &action.choice == selected {
                 weight = crate::probability_certificate::document::arithmetic(
                     filament_exact::RationalArithmetic::Add(&weight, &core_mass),
-                    budget.exec,
+                    budget.meter,
+                    budget.cancel,
                 )?;
             }
             crate::probability_certificate::document::check_scalar(&weight, budget.limits)?;
-            if weight <= zero {
+            if budget.meter.le(&weight, &zero)? {
                 return Err(unavailable());
             }
             let bytes = match &action.choice {
@@ -123,27 +126,31 @@ pub(super) fn construct(
                 _ => return Err(unavailable()),
             };
             budget.retain(bytes)?;
-            choices.push((action.choice.clone(), weight.clone()));
+            choices.push((action.choice.clone(), budget.meter.copy(&weight)?));
             let weighted_time = crate::probability_certificate::document::arithmetic(
                 filament_exact::RationalArithmetic::Multiply(&weight, &action.elapsed),
-                budget.exec,
+                budget.meter,
+                budget.cancel,
             )?;
             time = crate::probability_certificate::document::arithmetic(
                 filament_exact::RationalArithmetic::Add(&time, &weighted_time),
-                budget.exec,
+                budget.meter,
+                budget.cancel,
             )?;
             crate::probability_certificate::document::check_scalar(&time, budget.limits)?;
             for (target, probability) in &action.successors {
-                budget.work()?;
+                budget.work(1)?;
                 let index = *positions.get(target).ok_or_else(unavailable)?;
                 let weighted = crate::probability_certificate::document::arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&weight, probability),
-                    budget.exec,
+                    budget.meter,
+                    budget.cancel,
                 )?;
                 let old = successors.get(&index).unwrap_or(&zero);
                 let probability = crate::probability_certificate::document::arithmetic(
                     filament_exact::RationalArithmetic::Add(old, &weighted),
-                    budget.exec,
+                    budget.meter,
+                    budget.cancel,
                 )?;
                 crate::probability_certificate::document::check_scalar(
                     &probability,
@@ -170,7 +177,8 @@ pub(super) fn construct(
         &chain,
         &elapsed,
         budget.limits,
-        budget.exec,
+        budget.cancel,
+        budget.meter,
         budget.storage,
     )? {
         return Ok(None);
@@ -187,13 +195,17 @@ pub(super) fn construct(
     let mut reverse = vec![Vec::new(); keys.len()];
     for (at, row) in adjacency.iter().enumerate() {
         for next in row {
-            budget.work()?;
+            budget.work(1)?;
             reverse[*next].push(at);
         }
     }
     let (_, classes, bottom) =
         crate::probability_certificate::bottom_components(&adjacency, &reverse, &mut |_| {
-            budget.work()
+            crate::probability_certificate::document::timed::charge_work(
+                budget.meter,
+                budget.cancel,
+                1,
+            )
         })?;
     if classes
         .iter()

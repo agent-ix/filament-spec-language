@@ -15,13 +15,13 @@
 //! as environments. Position 0's bytes are kept to resolve `over` again from
 //! the state's bytes.
 
-use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use filament_checked::model::temporal::FormulaNode;
-use fsl_foundation::exec::Exec;
+use filament_exact::Meter;
 use fsl_eval::temporal::{
     descend_positions, push_object, read_object_letter, read_object_stop, ClauseStream,
     DecisiveAtom, DescentSlice, ObservedRun, StreamStop, TapeEntry, TapeReading,
 };
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, DocumentProvision, DocumentRef, Provisions,
@@ -77,12 +77,9 @@ fn reads_false(entry: Option<&TapeEntry>) -> bool {
 
 impl<'a> ClauseState<'a> {
     /// The compiled run the state's own reads go through.
-    pub(super) fn compiled<'b>(
-        &'b self,
-        provision: &'b DocumentProvision,
-        exec: &'b Exec<'b>,
-    ) -> CompiledRun<'b> {
+    pub(super) fn compiled<'b>(&'b self, provision: &'b DocumentProvision) -> CompiledRun<'b> {
         CompiledRun {
+            cancel: None,
             consequent_limits: None,
             packages: self.open.packages,
             model_limits: self.open.limits.model,
@@ -91,7 +88,7 @@ impl<'a> ClauseState<'a> {
                 invocations: provision,
             },
             observation_limits: self.open.limits.observation,
-            exec,
+            accounting: self.open.limits.accounting,
             package: self.package,
             package_name: fsl_package::emitted_package_name(self.package).unwrap_or_default(),
             sources: self.open.sources,
@@ -151,7 +148,7 @@ impl<'a> ClauseState<'a> {
     pub(super) fn read_pending(
         &mut self,
         from: u64,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Result<(), ClauseRefusal> {
         let admission_failure_at = self
             .objects
@@ -172,7 +169,7 @@ impl<'a> ClauseState<'a> {
                 let provision = DocumentProvision::new();
                 let resolved = match self.open.over.as_ref() {
                     Some(over) => resolve_over(
-                        &self.compiled(&provision, exec),
+                        &self.compiled(&provision),
                         &self.node.clause().over().1,
                         over,
                         environment,
@@ -205,7 +202,7 @@ impl<'a> ClauseState<'a> {
                 if let Some(over) = self.open.over.as_ref() {
                     let provision = DocumentProvision::new();
                     if let Some(failure) = complete_population_over_failure(
-                        &self.compiled(&provision, exec),
+                        &self.compiled(&provision),
                         &self.node.clause().over().1,
                         over,
                         &environment,
@@ -226,7 +223,7 @@ impl<'a> ClauseState<'a> {
                     self.node,
                     stream,
                     (&environment, &over),
-                    exec,
+                    meter,
                 ) {
                     Ok(read) => {
                         if !read.is_empty() && self.objects.stop.is_none() {
@@ -239,15 +236,21 @@ impl<'a> ClauseState<'a> {
                         ))
                     }
                     Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
-                    Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
+                    Err(StreamStop::PopulationRefused { at, refusal }) => {
+                        return Err(ClauseRefusal::PopulationRefused {
+                            position: at.index(),
+                            refusal,
+                        })
+                    }
                 }
             }
+            let mut letter_meter = Meter::new(self.open.limits.accounting);
             let entry = read_object_letter(
                 self.package,
                 self.node,
                 *environment,
                 &over,
-                exec,
+                &mut letter_meter,
             );
             self.tape.replace(position, entry);
         }
@@ -330,7 +333,7 @@ impl<'a> ClauseState<'a> {
         at: u64,
         len: u64,
         silent_from: Option<u64>,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Option<ObservedRun> {
         let Some(Ok(over)) = self.objects.over.as_ref() else {
             return None;
@@ -360,7 +363,7 @@ impl<'a> ClauseState<'a> {
                 from,
             },
             (len, at, silent_from),
-            exec,
+            meter,
         )?;
         if let (true, Some(Ok(atom))) = (for_good, run.decisive.as_ref()) {
             self.snapshot_cache.replace(Some((at, *atom)));
@@ -373,7 +376,7 @@ impl<'a> ClauseState<'a> {
         &self,
         run: &CompiledRun<'_>,
         atom: DecisiveAtom,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>> {
         let failure = |invariant: &'static str| {
             Box::new(ClauseDisposition::EvaluateFault(
@@ -425,7 +428,7 @@ impl<'a> ClauseState<'a> {
                 authority: document.authority,
                 identity: document.identity,
             },
-            exec,
+            meter,
         )
     }
 
@@ -433,11 +436,11 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-350-AC-35")]
     pub(super) fn with_snapshot_tape<T>(&self, body: impl FnOnce(SnapshotTape<'_>) -> T) -> T {
         let missing = OverMiss::Missing;
-        let descend = |at: u64, len: u64, silent: Option<u64>, exec: &Exec<'_>| {
-            self.descend(at, len, silent, exec)
+        let descend = |at: u64, len: u64, silent: Option<u64>, meter: &mut Meter| {
+            self.descend(at, len, silent, meter)
         };
-        let record = |run: &CompiledRun<'_>, atom: DecisiveAtom, exec: &Exec<'_>| {
-            self.record(run, atom, exec)
+        let record = |run: &CompiledRun<'_>, atom: DecisiveAtom, meter: &mut Meter| {
+            self.record(run, atom, meter)
         };
         body(SnapshotTape {
             failure: self.objects.failed.values().next(),
@@ -457,8 +460,8 @@ impl<'a> ClauseState<'a> {
     /// resolve, then the stream's verdict with its counterexample and, for a
     /// violation, its decisive record.
     #[implements("FR-350-AC-35")]
-    pub(super) fn snapshot_finite_report(&mut self, exec: &Exec<'_>) -> ClauseRunReport {
-        let finish = |disposition: ClauseDisposition, exec: &Exec<'_>| ClauseRunReport {
+    pub(super) fn snapshot_finite_report(&mut self, meter: &mut Meter) -> ClauseRunReport {
+        let finish = |disposition: ClauseDisposition, meter: &Meter| ClauseRunReport {
             binding: None,
             basis: match &disposition {
                 ClauseDisposition::Temporal(verdict) => verdict.basis(),
@@ -470,17 +473,17 @@ impl<'a> ClauseState<'a> {
                 ConsequentSourceEvents::Unavailable
             },
             disposition,
-            usage: ClauseRunUsage::default(),
+            usage: ClauseRunUsage::from_meter(meter, Default::default()),
             ..super::pending_report()
         };
         if let Some((at, failure)) = self.objects.failed.first_key_value() {
-            let mut report = finish(ClauseDisposition::Admit(failure.clone()), exec);
+            let mut report = finish(ClauseDisposition::Admit(failure.clone()), meter);
             report.refused_at = Some(*at);
             return report;
         }
         let over = match (self.objects.over.as_ref(), self.open.over.as_ref()) {
             (Some(Ok(over)), _) => over,
-            (Some(Err(miss)), Some(object)) => return finish(miss.disposition(object), exec),
+            (Some(Err(miss)), Some(object)) => return finish(miss.disposition(object), meter),
             (None, _) | (Some(Err(_)), None) => {
                 return finish(
                     ClauseDisposition::EvaluateFault(
@@ -489,7 +492,7 @@ impl<'a> ClauseState<'a> {
                             "snapshot-state-resolves-over",
                         ),
                     ),
-                    exec,
+                    meter,
                 );
             }
         };
@@ -497,7 +500,7 @@ impl<'a> ClauseState<'a> {
             (Some(incomplete), _) => Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(
                 fsl_eval::temporal::TemporalOutcome::Incomplete(incomplete.clone()),
             )),
-            (None, Some(stream)) => stream.outcome(exec),
+            (None, Some(stream)) => stream.outcome(meter),
             (None, None) => Err(fsl_eval::temporal::TemporalRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "clause-state",
@@ -507,7 +510,7 @@ impl<'a> ClauseState<'a> {
         };
         let read = match self.objects.stop.map(|at| (at, self.tape.entry(at))) {
             Some((at, Some(TapeEntry::Object(environment)))) => {
-                read_object_stop(self.package, self.node, (environment, over), at, exec)
+                read_object_stop(self.package, self.node, (environment, over), at, meter)
             }
             _ => fsl_eval::temporal::SampleStop::default(),
         };
@@ -526,30 +529,31 @@ impl<'a> ClauseState<'a> {
             decisive: None,
             captures: Vec::new(),
         };
+        let usage = ClauseRunUsage::from_meter(meter, Default::default());
         let mut report = streamed_sample_report(
             self.package,
             self.open.sources,
             self.node,
             observed,
-            ClauseRunUsage::default(),
-            exec,
+            usage,
+            meter,
             || TraceInput::Finite(self.seen.iter().map(|p| p.reference.clone()).collect()),
         );
         if let ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) = report.disposition {
             let len = u64::try_from(self.seen.len()).unwrap_or(u64::MAX);
             let search = self
-                .descend(at, len, None, exec)
+                .descend(at, len, None, meter)
                 .and_then(|run| run.decisive);
             let provision = DocumentProvision::new();
-            let run = self.compiled(&provision, exec);
+            let run = self.compiled(&provision);
             let (disposition, counterexample, decisive) = with_decisive_by(
                 search,
                 report.disposition,
                 report.counterexample.take(),
-                |atom, exec| self.record(&run, atom, exec),
-                exec,
+                |atom, meter| self.record(&run, atom, meter),
+                meter,
             );
-            let mut decided = finish(disposition, exec);
+            let mut decided = finish(disposition, meter);
             decided.counterexample = counterexample;
             decided.decisive = decisive;
             decided.refused_at = report.refused_at;
@@ -569,7 +573,6 @@ impl ClauseState<'_> {
         reference: &DocumentRef,
         document: Option<String>,
         letter: &serde_json::Value,
-        exec: &Exec<'_>,
     ) -> Result<(), ClauseRefusal> {
         let mismatch = || ClauseRefusal::StateMismatch;
         let mut admitted = document.map(|text| {
@@ -584,7 +587,7 @@ impl ClauseState<'_> {
                     if let Some(over) = self.open.over.as_ref() {
                         let provision = DocumentProvision::new();
                         self.objects.over = Some(resolve_over(
-                            &self.compiled(&provision, exec),
+                            &self.compiled(&provision),
                             &self.node.clause().over().1,
                             over,
                             Some(environment),
@@ -595,7 +598,7 @@ impl ClauseState<'_> {
                     if let Some(over) = self.open.over.as_ref() {
                         let provision = DocumentProvision::new();
                         complete_population_over_failure(
-                            &self.compiled(&provision, exec),
+                            &self.compiled(&provision),
                             &self.node.clause().over().1,
                             over,
                             environment,
@@ -635,7 +638,7 @@ impl ClauseState<'_> {
         &mut self,
         carried: &str,
         stop: Option<u64>,
-        exec: &Exec<'_>,
+        meter: &mut Meter,
     ) -> Result<(), ClauseRefusal> {
         let mismatch = || ClauseRefusal::StateMismatch;
         if self.objects.failed.is_empty() {
@@ -655,7 +658,7 @@ impl ClauseState<'_> {
             if let (Some(environment), Some(over)) = (environment, self.open.over.as_ref()) {
                 let provision = DocumentProvision::new();
                 let resolved = resolve_over(
-                    &self.compiled(&provision, exec),
+                    &self.compiled(&provision),
                     &self.node.clause().over().1,
                     over,
                     Some(environment),
@@ -665,12 +668,12 @@ impl ClauseState<'_> {
         }
         if self.stream.is_some() && self.exhausted.is_none() {
             let mut stream =
-                ClauseStream::from_state(self.node.clause(), carried.as_bytes(), exec)
+                ClauseStream::from_state(self.node.clause(), carried.as_bytes(), meter)
                     .ok_or_else(mismatch)?;
             if let (Some(at), Some(Ok(over))) = (stop, self.objects.over.as_ref()) {
                 if let Some(TapeEntry::Object(environment)) = self.tape.entry(at) {
                     let read =
-                        read_object_stop(self.package, self.node, (environment, over), at, exec);
+                        read_object_stop(self.package, self.node, (environment, over), at, meter);
                     let refused = match &read.stopped {
                         Some(fsl_eval::temporal::HoldsStop::Refused { at, .. }) => Some(*at),
                         _ => None,

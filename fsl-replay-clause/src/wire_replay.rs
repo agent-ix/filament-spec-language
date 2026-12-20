@@ -3,7 +3,6 @@
 
 use crate::spine;
 use crate::spine::clause::{DerivationRefusal, FrameReplayResult, StateClauseReplayResult};
-use filament_exact::Cancel;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_base::result::StateClauseCounterexample;
@@ -18,10 +17,9 @@ pub fn replay_frame(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     envelope: &WitnessEnvelope<FrameCounterexample>,
     replay_limits: ReplayLimits,
-    cancel: &Cancel,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
-    spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits, cancel)
+    spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits)
 }
 
 /// Decode a state-clause replay request before passing typed request data to the spine.
@@ -31,7 +29,6 @@ pub fn replay_state_clause(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
-    cancel: &Cancel,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
     spine::clause::state_clause_replay::replay_state_clause(
@@ -39,7 +36,6 @@ pub fn replay_state_clause(
         packages,
         envelope,
         replay_limits,
-        cancel,
     )
 }
 
@@ -50,7 +46,6 @@ pub fn derive_state_clause_witness(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
-    cancel: &Cancel,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
     let request =
         fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
@@ -59,6 +54,5 @@ pub fn derive_state_clause_witness(
         packages,
         envelope,
         replay_limits,
-        cancel,
     )
 }

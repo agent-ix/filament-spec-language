@@ -37,7 +37,7 @@ use std::rc::Rc;
 
 use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
-use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
+use filament_exact::{CancelCause, Stop};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -47,6 +47,7 @@ use crate::automaton::{
     translate_itself, translate_negation, AtomSymmetry, AutomatonError, AutomatonStateKey,
     PropertyAutomaton, StateId,
 };
+use crate::context::EvalContext;
 use crate::hyper::copy_swap::{CopySwap, CopySwapInputs};
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepLabel, StepMatch};
@@ -55,11 +56,11 @@ use crate::simulation::model::{
     ModelFinding, ModelKey, ModelRestoreError, ModelSimState, ModelSystem,
 };
 use crate::simulation::{
-    ConstraintValue, Expansion, ExpansionStop, OfferedReductions, Permutation,
-    StateKey, SymmetryGroup, TransitionSystem,
+    ConstraintValue, Expansion, ExpansionStop, InitialStream, OfferedReductions, Permutation,
+    Plain, StateKey, SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::temporal::UndefinedCause;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The property component of a product state.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -141,37 +142,60 @@ enum ModelComponentReconstruction {
     CanonicalKey(Vec<u8>),
 }
 
+/// Why a product state's reconstruction data could not be captured or
+/// restored.
+#[derive(Debug, thiserror::Error)]
+pub enum HyperReconstructionError {
+    /// A component's canonical state key could not be written.
+    #[error(transparent)]
+    Encoding(#[from] filament_canonical::Error),
+    /// A component's retained payload or key could not be restored.
+    #[error(transparent)]
+    Restore(#[from] ModelRestoreError),
+    /// Packing or unpacking a component state stopped under the product's
+    /// bounds; the stop is carried as the expansion reports it.
+    #[error("component state reconstruction stopped: {0:?}")]
+    Stopped(ExpansionStop),
+}
+
 #[implements("FR-101-AC-21")]
 fn capture_component(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-) -> Result<ModelComponentReconstruction, filament_canonical::Error> {
-    if let Some(payload) = system.packed_state(state) {
+    ctx: &EvalContext<'_>,
+) -> Result<ModelComponentReconstruction, HyperReconstructionError> {
+    if let Some(payload) = system
+        .packed_state(state, ctx)
+        .map_err(HyperReconstructionError::Stopped)?
+    {
         return Ok(ModelComponentReconstruction::Packed(payload));
     }
-    filament_canonical::to_vec(
+    Ok(filament_canonical::to_vec(
         &system.key(state),
         filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
     )
-    .map(ModelComponentReconstruction::CanonicalKey)
+    .map(ModelComponentReconstruction::CanonicalKey)?)
 }
 
 #[implements("FR-101-AC-21")]
 fn restore_component(
     system: &ModelSystem<'_>,
     reconstruction: &ModelComponentReconstruction,
-) -> Result<ModelSimState, ModelRestoreError> {
+    ctx: &EvalContext<'_>,
+) -> Result<ModelSimState, HyperReconstructionError> {
     match reconstruction {
         ModelComponentReconstruction::Packed(payload) => system
-            .restore_packed_state(payload)
+            .restore_packed_state(payload, ctx)
             .ok_or(ModelRestoreError::Malformed(
                 "retained model payload is not recognized by its system",
             ))?
-            .map_err(|_| {
-                ModelRestoreError::Malformed("retained model payload could not be restored")
-            }),
+            .map_err(HyperReconstructionError::Stopped),
         ModelComponentReconstruction::CanonicalKey(key) => {
-            system.restore_state_key_for_reconstruction(key, IdentityLimits::default())
+            Ok(system.restore_state_key_for_reconstruction(
+                key,
+                IdentityLimits::default(),
+                ctx,
+            )?)
         }
     }
 }
@@ -181,11 +205,12 @@ impl HyperReconstruction {
     pub(super) fn capture(
         systems: &[&ModelSystem<'_>],
         state: &HyperState,
-    ) -> Result<Self, filament_canonical::Error> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, HyperReconstructionError> {
         let components = systems
             .iter()
             .zip(&state.components)
-            .map(|(system, component)| capture_component(system, component))
+            .map(|(system, component)| capture_component(system, component, ctx))
             .collect::<Result<Vec<_>, _>>()?;
         let property = match &state.property {
             Property::Witnesses(witnesses) => {
@@ -197,7 +222,7 @@ impl HyperReconstruction {
                         let components = existential
                             .clone()
                             .zip(member.states())
-                            .map(|(system, component)| capture_component(system, component))
+                            .map(|(system, component)| capture_component(system, component, ctx))
                             .collect::<Result<Vec<_>, _>>()?;
                         Ok(WitnessMemberReconstruction {
                             components,
@@ -205,7 +230,7 @@ impl HyperReconstruction {
                             partner: Rc::clone(member.partner()),
                         })
                     })
-                    .collect::<Result<Vec<_>, filament_canonical::Error>>()?;
+                    .collect::<Result<Vec<_>, HyperReconstructionError>>()?;
                 PropertyReconstruction::Witnesses(members)
             }
             property => PropertyReconstruction::State(property.clone()),
@@ -224,11 +249,12 @@ impl HyperReconstruction {
         &self,
         systems: &[&ModelSystem<'_>],
         automaton: &PropertyAutomaton,
-    ) -> Result<HyperState, ModelRestoreError> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<HyperState, HyperReconstructionError> {
         let components = systems
             .iter()
             .zip(&self.components)
-            .map(|(system, reconstruction)| restore_component(system, reconstruction))
+            .map(|(system, reconstruction)| restore_component(system, reconstruction, ctx))
             .collect::<Result<Vec<_>, _>>()?;
         let property = match &self.property {
             PropertyReconstruction::State(property) => property.clone(),
@@ -241,7 +267,7 @@ impl HyperReconstruction {
                             .clone()
                             .zip(&record.components)
                             .map(|(system, reconstruction)| {
-                                restore_component(system, reconstruction)
+                                restore_component(system, reconstruction, ctx)
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         Ok(WitnessMember::restored(
@@ -250,7 +276,7 @@ impl HyperReconstruction {
                             Rc::clone(&record.partner),
                         ))
                     })
-                    .collect::<Result<Vec<_>, ModelRestoreError>>()?;
+                    .collect::<Result<Vec<_>, HyperReconstructionError>>()?;
                 Property::Witnesses(WitnessSet::restored(members))
             }
         };
@@ -644,13 +670,14 @@ pub enum HyperProductHalt {
         /// Why its expansion stopped.
         stop: ExpansionStop,
     },
-    /// An atom's evaluation exhausted the meter.
-    Meter(filament_exact::LimitKind),
+    /// The kernel stopped an atom's evaluation: a value limit, a storage
+    /// limit or a physical failure. A cancellation is [`Self::Cancelled`].
+    Stopped(Stop),
     /// The selected state constraint has no value at a component state.
     ConstraintUndefined(UndefinedCause),
     /// A constraint evaluation returned a semantic incomplete cause.
     ConstraintFamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
-    /// An atom gave no reading but an exhausted meter: it was refused, its
+    /// An atom gave no reading but a kernel stop: it was refused, its
     /// state cannot be observed or the evaluator faulted (FR-487).
     Atom(crate::model_subject::AtomStop),
     /// HP-3: a witness set would hold more members than `max_witness_set`
@@ -670,6 +697,16 @@ pub enum HyperProductHalt {
     Fault(InternalFault),
 }
 
+impl From<Stop> for HyperProductHalt {
+    /// A cancellation keeps its cause; any other stop is carried unchanged.
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { cause } => Self::Cancelled(cause),
+            other => Self::Stopped(other),
+        }
+    }
+}
+
 /// Which automaton of the body a [`HyperProduct`] follows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BodySense {
@@ -682,7 +719,7 @@ pub enum BodySense {
 }
 
 /// What [`HyperProduct::new`] reads.
-pub struct HyperInputs<'r, 's> {
+pub struct HyperInputs<'r, 's, 'b> {
     /// The `ModelSystem` of each trace variable's subject, in quantifier
     /// order; two variables of one alias name the same system.
     pub systems: Vec<&'r ModelSystem<'s>>,
@@ -700,10 +737,9 @@ pub struct HyperInputs<'r, 's> {
     pub matcher: Option<&'r dyn StepMatch>,
     /// FR-184's `max_automaton_states`.
     pub max_automaton_states: u64,
-    /// The budget of each atom or `μ_U` evaluation.
-    pub meter: ScalarLimits,
-    /// The run's cancellation handle.
-    pub cancel: &'r Cancel,
+    /// The route's execution context, which every atom and `μ_U` evaluation
+    /// and the automaton translation run under.
+    pub ctx: &'r mut EvalContext<'b>,
     /// The clause's copy group when the product canonicalises under it
     /// (FR-174): the body's automaton is then built in normal form. Only a
     /// product of the [`BodySense::Negated`] body canonicalises: a possibility
@@ -731,8 +767,8 @@ enum Before {
 
 /// The self-composition of a hyper clause's subjects as a
 /// [`TransitionSystem`] (ADR-023 HC-1).
-pub struct HyperProduct<'r, 's> {
-    pub(super) joint: Joint<'r, 's>,
+pub struct HyperProduct<'r, 's, 'b> {
+    pub(super) joint: Joint<'r, 's, 'b>,
     pub(super) automaton: RefCell<PropertyAutomaton>,
     pub(super) copy_swap: Option<CopySwap>,
     pub(super) key_generators: Vec<Permutation>,
@@ -748,13 +784,13 @@ pub struct HyperProduct<'r, 's> {
     reads_no_run: bool,
 }
 
-impl<'r, 's> HyperProduct<'r, 's> {
+impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
     /// Compact reconstruction metadata for an admitted product state.
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
-    ) -> Result<HyperReconstruction, filament_canonical::Error> {
-        HyperReconstruction::capture(&self.joint.systems, state)
+    ) -> Result<HyperReconstruction, HyperReconstructionError> {
+        HyperReconstruction::capture(&self.joint.systems, state, &self.joint.ctx())
     }
 
     /// Restore an admitted product state without evaluating model successors
@@ -762,8 +798,8 @@ impl<'r, 's> HyperProduct<'r, 's> {
     pub fn restore_reconstruction(
         &self,
         reconstruction: &HyperReconstruction,
-    ) -> Result<HyperState, ModelRestoreError> {
-        reconstruction.restore(&self.joint.systems, &self.automaton())
+    ) -> Result<HyperState, HyperReconstructionError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton(), &self.joint.ctx())
     }
 
     pub(super) fn property_key(&self, property: &Property) -> PropertyKey {
@@ -778,7 +814,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
     ///
     /// [`AutomatonError`] when the body has no property automaton, or
     /// `max_automaton_states` admits no state.
-    pub fn new(inputs: HyperInputs<'r, 's>) -> Result<Self, AutomatonError> {
+    pub fn new(inputs: HyperInputs<'r, 's, 'b>) -> Result<Self, AutomatonError> {
         let generators: Vec<Vec<usize>> = inputs
             .copy_swap
             .iter()
@@ -794,13 +830,13 @@ impl<'r, 's> HyperProduct<'r, 's> {
                 inputs.profile,
                 inputs.max_automaton_states,
                 symmetry.as_ref(),
-                Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+                inputs.ctx.bounds().cancel().clone(),
             )?,
             BodySense::Itself => translate_itself(
                 inputs.body,
                 inputs.profile,
                 inputs.max_automaton_states,
-                Meter::new(inputs.meter).with_cancel(inputs.cancel.clone()),
+                inputs.ctx.bounds().cancel().clone(),
             )?,
         };
         let start = automaton.initial()?;
@@ -815,8 +851,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
                     existential: None,
                 },
                 automaton.atoms().to_vec(),
-                inputs.meter,
-                inputs.cancel,
+                inputs.ctx,
             ),
             automaton: RefCell::new(automaton),
             copy_swap: inputs
@@ -848,7 +883,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
+                system.try_initial(&mut self.joint.ctx()).map_err(|stop| {
                     self.joint
                         .record(HyperProductHalt::Expansion { component, stop })
                 })
@@ -893,10 +928,13 @@ impl<'r, 's> HyperProduct<'r, 's> {
         };
         let mut cut = false;
         for (component, (system, state)) in self.joint.systems.iter().zip(components).enumerate() {
-            match system.constraint_value(state, name).map_err(|stop| {
-                self.joint
-                    .record(HyperProductHalt::Expansion { component, stop })
-            })? {
+            let value = system
+                .constraint_value(state, name, &mut self.joint.ctx())
+                .map_err(|stop| {
+                    self.joint
+                        .record(HyperProductHalt::Expansion { component, stop })
+                })?;
+            match value {
                 ConstraintValue::Holds => {}
                 ConstraintValue::Boundary => cut = true,
                 ConstraintValue::Undefined { cause, .. } => {
@@ -996,9 +1034,6 @@ impl<'r, 's> HyperProduct<'r, 's> {
                 AutomatonError::Cancelled(cause) => {
                     self.joint.record(HyperProductHalt::Cancelled(cause))
                 }
-                AutomatonError::Work { limit_kind, .. } => {
-                    self.joint.record(HyperProductHalt::Meter(limit_kind))
-                }
                 _ => self
                     .joint
                     .record(HyperProductHalt::Fault(InternalFault::new(
@@ -1014,7 +1049,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
     }
 }
 
-impl TransitionSystem for HyperProduct<'_, '_> {
+impl TransitionSystem for HyperProduct<'_, '_, '_> {
     type State = HyperState;
     type TransitionId = HyperTransition;
     type Key = HyperKey;
@@ -1022,8 +1057,8 @@ impl TransitionSystem for HyperProduct<'_, '_> {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &HyperState) -> HyperKey {
@@ -1046,16 +1081,18 @@ impl TransitionSystem for HyperProduct<'_, '_> {
         &self,
         state: &HyperState,
         _group: &SymmetryGroup,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(HyperState, Permutation), ExpansionStop>> {
         if self.copy_swap.is_none() && self.key_generators.is_empty() {
             return None;
         }
-        Some(self.canonicalise(state))
+        Some(self.canonicalise(state, ctx.bounds(), ctx.builder()))
     }
 
     fn successors(
         &self,
         state: &HyperState,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
         self.joint.poll()?;
         let before = match &state.property {

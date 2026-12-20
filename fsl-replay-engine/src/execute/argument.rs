@@ -8,10 +8,10 @@
 //! kernel's value constructors. A value the declared type does not admit, in
 //! shape, declaration, member, arity, range, length, scale or cardinality,
 //! refuses `WrongValueKind` naming the parameter's position, before any
-//! call. The conversion builds values under the route's execution context:
-//! a decimal quantity's scale expansion is checked against `scale_expansion`,
-//! each converted argument's occurrence count against `value_occurrences`, and
-//! its node count by the run's conversion budget H.
+//! call. The conversion builds values under the route's bounds and builder
+//! storage: a decimal quantity's scale expansion is checked against
+//! `scale_expansion`, and the converted occurrence count against
+//! `value_occurrences`.
 //!
 //! FR-277/FR-098: every helper event is charged to the run's conversion
 //! budget H *before* its work, and the original `Cancel` is polled at each.
@@ -22,17 +22,16 @@
 //! `witness-materialization` per converted kernel node (a leaf before it is
 //! built, an option, record, union or collection after its children). Membership of
 //! an option payload or collection element is FSV's, spending H event by
-//! event. The semantic counter stays per argument and separate: occurrences
-//! against `value_occurrences`.
+//! event. The occurrence count stays per argument, against
+//! `value_occurrences`.
 
 use filament_exact::{
-    admit_text, form, from_admitted_slots, CollectionKind, CollectionType, ConstructionRefusal,
-    Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey,
-    NumericMembershipFailure, ObjectId, ObjectReference, OptionValue, Outcome, Presence, Quantity,
-    Rational, SemanticStop, Stop, TextPayload, Timestamp, UnionMember, UnionValue, UniverseId, Uuid, Value,
-    ValueType,
+    admit_text, form, from_admitted_slots, Bounds, CollectionKind, CollectionType,
+    ConstructionRefusal, Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue, IeeeWidth,
+    Integer, NodeKey, NumericMembershipFailure, ObjectId, ObjectReference, OptionValue, Outcome,
+    Presence, Quantity, Rational, SemanticStop, Stop, StorageBudget, TextPayload, Timestamp,
+    UnionMember, UnionValue, UniverseId, Uuid, Value, ValueType,
 };
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
@@ -42,14 +41,16 @@ use filament_semantic_value::supplied_stop::{
 };
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::observation::{composite_bounds, population_universe_for};
+use fsl_semantics::model::observation::{
+    composite_bounds, population_universe_for, AdmissionFailure,
+};
 use fsl_semantics::value::enumeration::mint_variant_id;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use super::ReplayRefusal;
-use fsl_replay_spine::spine::run_value::unit_bound_defect;
 use fsl_replay_base::witness::{QuantityMagnitude, WitnessSlot, WitnessValue};
+use fsl_replay_spine::spine::run_value::{unit_bound_defect, UnitBoundStop};
 
 /// Why a conversion stopped.
 #[derive(Debug)]
@@ -58,6 +59,9 @@ pub(crate) enum Stopped {
     Refusal(Box<ReplayRefusal>),
     /// A supplied-value conversion phase stopped before any call (FR-277).
     Supplied(SuppliedFailure),
+    /// A kernel constructor stopped at a value limit, the route's storage or
+    /// a cancellation: the stop, carried to the caller's context.
+    Kernel(Stop),
 }
 
 impl From<ReplayRefusal> for Stopped {
@@ -133,24 +137,41 @@ pub(crate) fn enum_declarations(package: &CheckedPackage) -> Vec<EnumDeclaration
     declared.chain(variant_types).collect()
 }
 
-/// Whether `candidate`'s members are exactly `shape`'s variants.
-fn declares_shape(candidate: &EnumDeclaration, shape: &filament_exact::EnumShape) -> bool {
-    candidate.members.len() == shape.variants().count()
-        && candidate
-            .members
-            .iter()
-            .map(|case| mint_variant_id(candidate.key.clone(), case).ok())
-            .eq(shape.variants().map(|variant| Some(variant.clone())))
+/// Whether `candidate`'s members are exactly `shape`'s variants. A case
+/// name the kernel refuses as an identifier names no variant; a limit or
+/// cancellation stop is carried.
+fn declares_shape(
+    candidate: &EnumDeclaration,
+    shape: &filament_exact::EnumShape,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    if candidate.members.len() != shape.variants().count() {
+        return Ok(false);
+    }
+    for (case, variant) in candidate.members.iter().zip(shape.variants()) {
+        match mint_variant_id(candidate.key.clone(), case, bounds, storage) {
+            Ok(minted) if minted == *variant => {}
+            Ok(_) | Err(Stop::Semantic(_)) => return Ok(false),
+            Err(stop) => return Err(stop),
+        }
+    }
+    Ok(true)
 }
 
 /// The declaration whose members are exactly `shape`'s variants.
 pub(super) fn declaration_of<'e>(
     enums: &'e [EnumDeclaration],
     shape: &filament_exact::EnumShape,
-) -> Option<&'e EnumDeclaration> {
-    enums
-        .iter()
-        .find(|candidate| declares_shape(candidate, shape))
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<&'e EnumDeclaration>, Stop> {
+    for candidate in enums {
+        if declares_shape(candidate, shape, bounds, storage)? {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
 }
 
 /// Whether a node of `declared` converts to its value at once, with no
@@ -207,15 +228,13 @@ struct Converter<'a, 'r> {
     position: u64,
     /// The latest event charged, which names an input refusal's event.
     last_event: SuppliedEvent,
-    /// Witness nodes visited in the current argument, which numbers the
-    /// preorder position of the next one.
+    /// Nodes converted so far in the current argument: the next node's
+    /// preorder position.
     argument_nodes: u64,
     /// The checked composites by key bytes, built once: a record's wire
     /// declaration digest is resolved against it, never minted into a key.
     composites: BTreeMap<NodeKey, &'a CompositeDeclaration>,
     enums: Vec<EnumDeclaration>,
-    /// The route's value limits, cancellation and storage owner.
-    exec: &'a Exec<'a>,
     /// Where a reference's universe is read from.
     model: &'a ReferenceModel<'a>,
     /// The references converted so far, with their parameter positions.
@@ -261,7 +280,13 @@ impl<'a> ReferenceModel<'a> {
     /// beyond a bound on the slot of a model record or tuple. The models are
     /// read only when a value is a container.
     #[implements("FR-098-AC-35")]
-    fn admit_unit_bounds(&self, types: &TypeEnvironment, values: &[Value]) -> Result<(), Stopped> {
+    fn admit_unit_bounds(
+        &self,
+        types: &TypeEnvironment,
+        values: &[Value],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stopped> {
         let holds_container = values.iter().any(|value| {
             matches!(
                 value,
@@ -275,10 +300,18 @@ impl<'a> ReferenceModel<'a> {
         if !holds_container {
             return Ok(());
         }
-        let bounds = composite_bounds(self.selections, self.packages, self.limits)
-            .map_err(super::object_environment::environment_refusal)?;
+        let declared =
+            composite_bounds(self.selections, self.packages, self.limits, bounds, storage)
+                .map_err(admission_stop)?;
         for (position, value) in values.iter().enumerate() {
-            if let Some(defect) = unit_bound_defect(&bounds, types, value, None) {
+            let defect = unit_bound_defect(&declared, types, value, None, (bounds, storage))
+                .map_err(|stop| match stop {
+                    UnitBoundStop::Stopped(stop) => Stopped::Kernel(stop),
+                    UnitBoundStop::Refused(refusal) => {
+                        Stopped::from(ReplayRefusal::PackageEvidence(refusal))
+                    }
+                })?;
+            if let Some(defect) = defect {
                 return Err(ReplayRefusal::UnitBound {
                     position,
                     defect: Box::new(defect),
@@ -328,9 +361,24 @@ impl<'a> ReferenceModel<'a> {
         }
     }
 
-    fn universe(&self, object_type: EffectiveId) -> Result<UniverseId, Stopped> {
-        population_universe_for(self.selections, self.packages, self.limits, object_type)
-            .map_err(|failure| ReplayRefusal::Admission(failure).into())
+    fn universe(
+        &self,
+        object_type: EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<UniverseId, Stopped> {
+        population_universe_for(
+            self.selections,
+            self.packages,
+            self.limits,
+            object_type,
+            bounds,
+            storage,
+        )
+        .map_err(|failure| match failure {
+            AdmissionFailure::Stopped(stop) => Stopped::Kernel(stop),
+            failure => ReplayRefusal::Admission(failure).into(),
+        })
     }
 }
 
@@ -340,7 +388,6 @@ pub(crate) fn convert_arguments(
     package: &CheckedPackage,
     declared: &[ValueType],
     values: &[WitnessValue],
-    exec: &Exec,
     run: &mut SuppliedRun,
     model: &ReferenceModel<'_>,
 ) -> Result<Converted, Stopped> {
@@ -349,7 +396,6 @@ pub(crate) fn convert_arguments(
         enum_declarations(package),
         declared,
         values,
-        exec,
         run,
         model,
     )
@@ -364,12 +410,11 @@ pub(crate) fn convert_arguments_from_projection(
     enums: Vec<EnumDeclaration>,
     declared: &[ValueType],
     values: &[WitnessValue],
-    exec: &Exec,
     run: &mut SuppliedRun,
     model: &ReferenceModel<'_>,
 ) -> Result<Converted, Stopped> {
-    let converted = convert_arguments_in(types, enums, declared, values, exec, run, model)?;
-    model.admit_unit_bounds(types, &converted.values)?;
+    let converted = convert_arguments_in(types, enums, declared, values, run, model)?;
+    model.admit_unit_bounds(types, &converted.values, run.bounds(), run.storage())?;
     Ok(converted)
 }
 
@@ -381,7 +426,6 @@ pub(super) fn convert_arguments_in(
     enums: Vec<EnumDeclaration>,
     declared: &[ValueType],
     values: &[WitnessValue],
-    exec: &Exec,
     run: &mut SuppliedRun,
     model: &ReferenceModel<'_>,
 ) -> Result<Converted, Stopped> {
@@ -396,7 +440,6 @@ pub(super) fn convert_arguments_in(
             .map(|composite| (composite.key().clone(), composite))
             .collect(),
         enums,
-        exec,
         model,
         references: Vec::new(),
     };
@@ -418,17 +461,39 @@ fn invariant(what: &'static str) -> Stopped {
     ReplayRefusal::Fault(InternalFault::new("replay", what)).into()
 }
 
-/// An integer leaf: the scalar `i128` form or an exact integer.
-fn integer_of(value: &WitnessValue) -> Option<Integer> {
+/// A model admission failure: a stop of the caller's bounds is carried as
+/// the kernel stop it is, every other failure is the environment's refusal.
+fn admission_stop(failure: AdmissionFailure) -> Stopped {
+    match super::object_environment::environment_refusal_or_stop(failure) {
+        Ok(refusal) => refusal.into(),
+        Err(stop) => Stopped::Kernel(stop),
+    }
+}
+
+/// An integer leaf: the scalar `i128` form or an exact integer, copied under
+/// the run's bounds.
+fn integer_of(
+    value: &WitnessValue,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Integer>, Stop> {
     match value {
-        WitnessValue::Integer(number) => Some(Integer::from(*number)),
-        WitnessValue::ExactInteger(number) => Some(number.clone()),
-        _ => None,
+        WitnessValue::Integer(number) => Ok(Some(Integer::from(*number))),
+        WitnessValue::ExactInteger(number) => number.checked_copy(bounds, storage).map(Some),
+        _ => Ok(None),
     }
 }
 
 /// The refusal of a native payload the kernel's canonical constructor
 /// refused, at the argument `parameter`.
+/// A kernel constructor's outcome: its stop is carried as the stop it is.
+fn completed(outcome: Outcome<Value>) -> Result<Value, Stopped> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(Stopped::Kernel(stop)),
+    }
+}
+
 fn native_payload(parameter: usize, refusal: ConstructionRefusal) -> Stopped {
     ReplayRefusal::NativePayload { parameter, refusal }.into()
 }
@@ -439,6 +504,25 @@ fn scale_of(scale: &Integer) -> Option<u32> {
 }
 
 impl<'a> Converter<'a, '_> {
+    /// A kernel constructor's result at the current node: a semantic refusal
+    /// is the node's input refusal; a limit, storage or cancellation stop is
+    /// carried as the stop it is.
+    fn built<T>(&self, parameter: usize, result: Result<T, Stop>) -> Result<T, Stopped> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(Stop::Semantic(_)) => Err(self.wrong(parameter)),
+            Err(stop) => Err(Stopped::Kernel(stop)),
+        }
+    }
+
+    /// An integer leaf copied under the run's bounds, or the node's input
+    /// refusal when the witness holds no integer.
+    fn integer(&self, parameter: usize, value: &WitnessValue) -> Result<Integer, Stopped> {
+        integer_of(value, self.run.bounds(), self.run.storage())
+            .map_err(Stopped::Kernel)?
+            .ok_or_else(|| self.wrong(parameter))
+    }
+
     /// An input refusal of the current node, with the conversion phase's
     /// context: the argument, the latest event, the node's preorder position
     /// and the successful cumulative spend of H.
@@ -527,55 +611,18 @@ impl<'a> Converter<'a, '_> {
         }
     }
 
-    /// Number the next witness node of the argument. The node count is bounded
-    /// by the run's conversion budget H, which each node's preflight event
-    /// charges before it is read.
-    fn count_node(&mut self) {
+    /// Move to the next converted node of the argument.
+    fn next_node(&mut self) {
         self.argument_nodes = self.argument_nodes.saturating_add(1);
-    }
-
-    /// The kernel stop of building one converted node, at argument
-    /// `parameter`: the original handle's cancellation keeps its conversion
-    /// phase context, and every other stop is the replay's own stop.
-    fn built(&mut self, parameter: usize, outcome: Outcome<Value>) -> Result<Value, Stopped> {
-        match outcome {
-            Outcome::Completed(value) => Ok(value),
-            Outcome::Stopped(stop) => Err(self.stopped(parameter, stop)),
-        }
-    }
-
-    /// A kernel stop met while converting argument `parameter`.
-    fn stopped(&mut self, parameter: usize, stop: Stop) -> Stopped {
-        if matches!(stop, Stop::Cancelled { .. }) {
-            if let Err(failure) = self
-                .run
-                .check_cancelled(SuppliedPhase::Conversion, parameter)
-            {
-                return Stopped::Supplied(failure);
-            }
-        }
-        super::stop_refusal(stop, self.exec, "replay", "argument-conversion").into()
-    }
-
-    /// A kernel stop of building a node from the argument's own payload. A
-    /// semantic refusal means the payload does not name a value of the slot,
-    /// so the argument is the wrong kind; every other stop is the run's stop
-    /// and never reads as a wrong kind.
-    fn stop_or_wrong(&mut self, parameter: usize, stop: Stop) -> Stopped {
-        match stop {
-            Stop::Semantic(_) => self.wrong(parameter),
-            Stop::ValueLimit { .. } | Stop::Cancelled { .. } | Stop::Physical(_) => {
-                self.stopped(parameter, stop)
-            }
-        }
     }
 
     /// The converted argument's semantic occurrence count against
     /// `value_occurrences` (FR-098): the denied amount is the count reached.
     fn check_occurrences(&self, parameter: usize, value: &Value) -> Result<(), Stopped> {
-        let bound = self.exec.bounds().limits().value_occurrences;
-        let occurrences = value.occ();
-        if occurrences <= Integer::from(bound) {
+        let occurrences = value
+            .occ(self.run.bounds(), self.run.storage())
+            .map_err(Stopped::Kernel)?;
+        if occurrences <= Integer::from(self.run.bounds().limits().value_occurrences) {
             return Ok(());
         }
         let reached = occurrences.to_u64();
@@ -589,7 +636,7 @@ impl<'a> Converter<'a, '_> {
             },
             cause: SuppliedCause::Limit(SuppliedLimit {
                 limit_kind: SuppliedLimitKind::ValueOccurrences,
-                limit: bound,
+                limit: self.run.bounds().limits().value_occurrences,
                 next_charge: reached.unwrap_or(u64::MAX),
                 counter: reached.map_or(AttemptedCount::Overflow, AttemptedCount::Count),
                 operand: None,
@@ -615,7 +662,7 @@ impl<'a> Converter<'a, '_> {
                 Step::Convert { value, declared } => {
                     self.position = self.argument_nodes;
                     self.charge(parameter, SuppliedEvent::WitnessPreflight)?;
-                    self.count_node();
+                    self.next_node();
                     if is_leaf(declared) {
                         self.charge(parameter, SuppliedEvent::WitnessMaterialization)?;
                     }
@@ -633,12 +680,15 @@ impl<'a> Converter<'a, '_> {
                     } else {
                         None
                     };
-                    let option = match payload {
-                        None => OptionValue::construct_admitted(
-                            payload_type.clone(),
+                    let payload_copy = payload_type
+                        .checked_copy(self.run.bounds(), self.run.storage())
+                        .map_err(Stopped::Kernel)?;
+                    let built = match payload {
+                        None => OptionValue::construct(
+                            payload_copy,
                             None,
-                            self.exec.bounds(),
-                            self.exec.storage().budget(),
+                            self.run.bounds(),
+                            self.run.storage(),
                         ),
                         // FR-359 item 5: the payload is admitted by conformance
                         // under the environment, so a child of the payload's
@@ -655,14 +705,14 @@ impl<'a> Converter<'a, '_> {
                                 self.admit(parameter, payload_type, &payload)?;
                             }
                             OptionValue::construct_admitted(
-                                payload_type.clone(),
+                                payload_copy,
                                 Some(payload),
-                                self.exec.bounds(),
-                                self.exec.storage().budget(),
+                                self.run.bounds(),
+                                self.run.storage(),
                             )
                         }
                     };
-                    values.push(self.built(parameter, option)?);
+                    values.push(completed(built)?);
                 }
                 Step::Composite {
                     key,
@@ -689,13 +739,12 @@ impl<'a> Converter<'a, '_> {
                         })
                         .collect::<Option<Box<[_]>>>()
                         .ok_or_else(|| invariant("converted-slots"))?;
-                    let record = from_admitted_slots(
+                    values.push(completed(from_admitted_slots(
                         key,
                         slots,
-                        self.exec.bounds(),
-                        self.exec.storage().budget(),
-                    );
-                    values.push(self.built(parameter, record)?);
+                        self.run.bounds(),
+                        self.run.storage(),
+                    ))?);
                 }
                 Step::Union {
                     member,
@@ -709,13 +758,12 @@ impl<'a> Converter<'a, '_> {
                         .checked_sub(count)
                         .ok_or_else(|| invariant("converted-payload"))?;
                     let payload = values.split_off(start);
-                    let union = UnionValue::construct_admitted(
+                    values.push(completed(UnionValue::construct_admitted(
                         member.clone(),
                         payload,
-                        self.exec.bounds(),
-                        self.exec.storage().budget(),
-                    );
-                    values.push(self.built(parameter, union)?);
+                        self.run.bounds(),
+                        self.run.storage(),
+                    ))?);
                 }
                 Step::Collection {
                     declared,
@@ -739,13 +787,7 @@ impl<'a> Converter<'a, '_> {
                             self.admit(parameter, declared.element(), element)?;
                         }
                     }
-                    let formed = form(
-                        declared,
-                        elements,
-                        self.exec.bounds(),
-                        self.exec.storage().budget(),
-                    );
-                    match formed {
+                    match form(declared, elements, self.run.bounds(), self.run.storage()) {
                         Outcome::Completed(Value::Collection(formed)) => {
                             let unique = matches!(
                                 declared.kind(),
@@ -756,14 +798,10 @@ impl<'a> Converter<'a, '_> {
                             }
                             values.push(Value::Collection(formed));
                         }
-                        // A cancel, deadline or bound stop is the run's stop,
-                        // never a wrong-value-kind refusal of the argument.
-                        Outcome::Stopped(stop @ (Stop::Cancelled { .. }
-                        | Stop::ValueLimit { .. }
-                        | Stop::Physical(_))) => return Err(self.stopped(parameter, stop)),
                         Outcome::Completed(_) | Outcome::Stopped(Stop::Semantic(_)) => {
                             return Err(self.wrong(parameter))
                         }
+                        Outcome::Stopped(stop) => return Err(Stopped::Kernel(stop)),
                     }
                 }
             }
@@ -789,9 +827,8 @@ impl<'a> Converter<'a, '_> {
                 values.push(Value::Boolean(*flag));
             }
             (ValueType::Integer, _) => {
-                values.push(Value::Integer(
-                    integer_of(value).ok_or_else(|| self.wrong(parameter))?,
-                ));
+                let number = self.integer(parameter, value)?;
+                values.push(Value::Integer(number));
             }
             // The declared domain of an Integer or Rational leaf is compared
             // under the caller's magnitude bound B (FR-277), never
@@ -799,13 +836,12 @@ impl<'a> Converter<'a, '_> {
             // admission, which stops an operand over B on its charged value
             // visit; a leaf inside a record or tuple is compared here.
             (ValueType::Int(interval), _) => {
-                let number = integer_of(value).ok_or_else(|| self.wrong(parameter))?;
+                let number = self.integer(parameter, value)?;
                 if self.position != 0 {
                     let bits = self.run.numeric_magnitude_bits();
-                    let cancel = self.run.cancel().clone();
-                    let inside = interval
-                        .try_contains_bounded(&number, bits, &cancel)
-                        .map_err(|failure| self.numeric_stop(parameter, failure))?;
+                    let inside =
+                        interval.try_contains_bounded(&number, bits, self.run.bounds().cancel());
+                    let inside = inside.map_err(|failure| self.numeric_stop(parameter, failure))?;
                     if !inside {
                         return Err(self.wrong(parameter));
                     }
@@ -822,16 +858,15 @@ impl<'a> Converter<'a, '_> {
                 let rational = Rational::from_parts(
                     numerator,
                     denominator,
-                    self.exec.bounds(),
-                    self.exec.storage().budget(),
-                )
-                .map_err(|stop| self.stop_or_wrong(parameter, stop))?;
+                    self.run.bounds(),
+                    self.run.storage(),
+                );
+                let rational = self.built(parameter, rational)?;
                 if self.position != 0 {
                     let bits = self.run.numeric_magnitude_bits();
-                    let cancel = self.run.cancel().clone();
-                    let inside = domain
-                        .try_contains_bounded(&rational, bits, &cancel)
-                        .map_err(|failure| self.numeric_stop(parameter, failure))?;
+                    let inside =
+                        domain.try_contains_bounded(&rational, bits, self.run.bounds().cancel());
+                    let inside = inside.map_err(|failure| self.numeric_stop(parameter, failure))?;
                     if !inside {
                         return Err(self.wrong(parameter));
                     }
@@ -840,14 +875,16 @@ impl<'a> Converter<'a, '_> {
             }
             (ValueType::Decimal(decimal_type), WitnessValue::Decimal { coefficient, scale }) => {
                 let scale = scale_of(scale).ok_or_else(|| self.wrong(parameter))?;
-                let decimal = Decimal::from_coefficient(
-                    coefficient.clone(),
-                    scale,
-                    self.exec.bounds(),
-                    self.exec.storage().budget(),
-                )
-                .map_err(|stop| self.stop_or_wrong(parameter, stop))?;
-                if !decimal_type.contains(&decimal) {
+                let (bounds, storage) = (self.run.bounds(), self.run.storage());
+                let decimal = coefficient
+                    .checked_copy(bounds, storage)
+                    .and_then(|coefficient| {
+                        Decimal::from_coefficient(coefficient, scale, bounds, storage)
+                    });
+                let decimal = self.built(parameter, decimal)?;
+                let inside =
+                    decimal_type.try_contains(&decimal, self.run.bounds(), self.run.storage());
+                if !self.built(parameter, inside)? {
                     return Err(self.wrong(parameter));
                 }
                 values.push(Value::Decimal(decimal));
@@ -886,37 +923,31 @@ impl<'a> Converter<'a, '_> {
                 values.push(Value::Uuid(bound));
             }
             (ValueType::Timestamp, WitnessValue::Timestamp(text)) => {
-                let bound = Timestamp::from_canonical_text(
-                    text,
-                    self.exec.bounds(),
-                    self.exec.storage().budget(),
-                )
-                .map_err(|stop| match stop {
-                    Stop::Semantic(SemanticStop::Construction(refusal)) => {
-                        native_payload(parameter, refusal)
-                    }
-                    other => self.stop_or_wrong(parameter, other),
-                })?;
+                let bound =
+                    Timestamp::from_canonical_text(text, self.run.bounds(), self.run.storage())
+                        .map_err(|stop| match stop {
+                            Stop::Semantic(SemanticStop::Construction(refusal)) => {
+                                native_payload(parameter, refusal)
+                            }
+                            stop => Stopped::Kernel(stop),
+                        })?;
                 values.push(Value::Timestamp(bound));
             }
             // A String is any Unicode scalar sequence, kept exactly: no payload
             // refusal exists (FR-056). It fits only a String slot.
             (ValueType::String, WitnessValue::String(text)) => {
-                values.push(Value::String(text.clone()));
+                let string = Value::string(text, self.run.bounds(), self.run.storage())
+                    .map_err(Stopped::Kernel)?;
+                values.push(string);
             }
             (ValueType::Text(text_type), WitnessValue::Text(text)) => {
                 let payload =
-                    TextPayload::from_utf8(text.as_bytes()).map_err(|_| self.wrong(parameter))?;
-                match admit_text(
-                    &payload,
-                    text_type,
-                    self.exec.bounds(),
-                    self.exec.storage().budget(),
-                ) {
+                    TextPayload::construct(text, None, self.run.bounds(), self.run.storage());
+                let payload = self.built(parameter, payload)?;
+                match admit_text(&payload, text_type, self.run.bounds(), self.run.storage()) {
                     Outcome::Completed(admitted) => values.push(Value::Text(admitted)),
-                    Outcome::Stopped(stop) => {
-                        return Err(self.stop_or_wrong(parameter, stop));
-                    }
+                    Outcome::Stopped(Stop::Semantic(_)) => return Err(self.wrong(parameter)),
+                    Outcome::Stopped(stop) => return Err(Stopped::Kernel(stop)),
                 }
             }
             (
@@ -927,34 +958,32 @@ impl<'a> Converter<'a, '_> {
                 },
             ) => {
                 self.charge(parameter, SuppliedEvent::DescriptorQuery)?;
-                let index = self
-                    .enums
-                    .iter()
-                    .position(|candidate| {
-                        declares_shape(candidate, shape) && candidate.key == *declaration
-                    })
-                    .ok_or_else(|| self.wrong(parameter))?;
+                let mut index = None;
+                for (at, candidate) in self.enums.iter().enumerate() {
+                    if candidate.key == *declaration
+                        && declares_shape(candidate, shape, self.run.bounds(), self.run.storage())
+                            .map_err(Stopped::Kernel)?
+                    {
+                        index = Some(at);
+                        break;
+                    }
+                }
+                let index = index.ok_or_else(|| self.wrong(parameter))?;
                 self.charge(parameter, SuppliedEvent::DescriptorQuery)?;
                 let owner = self.enums.get(index).ok_or_else(|| self.wrong(parameter))?;
                 if !owner.members.contains(member) {
                     return Err(self.wrong(parameter));
                 }
-                let variant = mint_variant_id(
-                    owner.key.clone(),
-                    member,
-                    self.exec.bounds(),
-                    self.exec.storage().budget(),
-                )
-                .map_err(|stop| self.stop_or_wrong(parameter, stop))?;
-                let rank = shape.rank(&variant).ok_or_else(|| self.wrong(parameter))?;
-                let member = EnumMember::construct(
-                    variant,
-                    rank,
-                    self.exec.bounds(),
-                    self.exec.storage().budget(),
-                )
-                .map_err(|stop| self.stop_or_wrong(parameter, stop))?;
-                values.push(Value::Enum(member));
+                let (bounds, storage) = (self.run.bounds(), self.run.storage());
+                let variant = mint_variant_id(owner.key.clone(), member, bounds, storage);
+                let variant = self.built(parameter, variant)?;
+                let rank = shape.checked_rank(&variant, self.run.bounds(), self.run.storage());
+                let rank = self
+                    .built(parameter, rank)?
+                    .ok_or_else(|| self.wrong(parameter))?;
+                let member =
+                    EnumMember::construct(variant, rank, self.run.bounds(), self.run.storage());
+                values.push(Value::Enum(self.built(parameter, member)?));
             }
             (
                 ValueType::Reference(object_type),
@@ -966,7 +995,11 @@ impl<'a> Converter<'a, '_> {
             ) => {
                 // FR-098: value shape (matched above), then universe
                 // correspondence, then conformance, as FR-100 orders them.
-                let required = self.model.universe(object_type.clone())?;
+                let required = self.model.universe(
+                    object_type.clone(),
+                    self.run.bounds(),
+                    self.run.storage(),
+                )?;
                 if &required != universe {
                     return Err(ReplayRefusal::ForeignReference {
                         position: parameter,
@@ -985,28 +1018,28 @@ impl<'a> Converter<'a, '_> {
                 let Some(supplied_type) = supplied_type else {
                     return Err(self.wrong(parameter));
                 };
-                if !self
-                    .types
-                    .conforms(supplied_type.clone(), object_type.clone())
-                {
+                let conforms = self.types.conforms(
+                    &supplied_type,
+                    object_type,
+                    self.run.bounds(),
+                    self.run.storage(),
+                );
+                if !self.built(parameter, conforms)? {
                     return Err(self.wrong(parameter));
                 }
-                let identity =
-                    String::from_utf8(identity.clone()).map_err(|_| self.wrong(parameter))?;
-                let object = ObjectId::construct(
-                    identity,
-                    self.exec.bounds(),
-                    self.exec.storage().budget(),
-                )
-                .map_err(|stop| self.stop_or_wrong(parameter, stop))?;
-                let reference = ObjectReference::construct(
-                    universe.clone(),
-                    supplied_type,
-                    object,
-                    self.exec.bounds(),
-                    self.exec.storage().budget(),
-                )
-                .map_err(|stop| self.stop_or_wrong(parameter, stop))?;
+                let identity = core::str::from_utf8(identity).map_err(|_| self.wrong(parameter))?;
+                let (bounds, storage) = (self.run.bounds(), self.run.storage());
+                let reference =
+                    ObjectId::construct(identity.to_owned(), bounds, storage).and_then(|object| {
+                        ObjectReference::construct(
+                            universe.clone(),
+                            supplied_type,
+                            object,
+                            bounds,
+                            storage,
+                        )
+                    });
+                let reference = self.built(parameter, reference)?;
                 self.references.push((parameter, reference.clone()));
                 values.push(Value::Reference(reference));
             }
@@ -1043,7 +1076,9 @@ impl<'a> Converter<'a, '_> {
                     .get(declaration)
                     .ok_or_else(|| self.wrong(parameter))?;
                 let key = record.key();
-                if !types.composite_conforms(key.clone(), slot_key.clone()) {
+                let conforms =
+                    types.composite_conforms(&key, slot_key, self.run.bounds(), self.run.storage());
+                if !self.built(parameter, conforms)? {
                     return Err(self.wrong(parameter));
                 }
                 let CompositeShape::Record(declared_fields) = record.shape() else {
@@ -1092,7 +1127,8 @@ impl<'a> Converter<'a, '_> {
                 let types: &'a TypeEnvironment = self.types;
                 self.charge(parameter, SuppliedEvent::DescriptorQuery)?;
                 let tuple = types
-                    .composite(key.clone())
+                    .composite(key, self.run.bounds(), self.run.storage())
+                    .map_err(Stopped::Kernel)?
                     .ok_or_else(|| self.wrong(parameter))?;
                 let CompositeShape::Tuple(positions) = tuple.shape() else {
                     return Err(self.wrong(parameter));
@@ -1138,7 +1174,8 @@ impl<'a> Converter<'a, '_> {
                     return Err(self.wrong(parameter));
                 }
                 let (_, declared) = types
-                    .union_member_named(slot_key.clone(), member)
+                    .union_member_named(slot_key, member, self.run.bounds(), self.run.storage())
+                    .map_err(Stopped::Kernel)?
                     .ok_or_else(|| self.wrong(parameter))?;
                 let binding = declared.member().ok_or_else(|| self.wrong(parameter))?;
                 let positions = declared.positions();
@@ -1192,59 +1229,33 @@ impl<'a> Converter<'a, '_> {
 
     /// A quantity's magnitude as the kernel's exact rational. A decimal
     /// magnitude `c`/`10^s` expands a power of ten, so its scale is checked
-    /// against the route's `scale_expansion` limit first.
+    /// against the request's `scale_expansion` limit first.
     fn magnitude(
-        &mut self,
+        &self,
         parameter: usize,
         magnitude: &QuantityMagnitude,
     ) -> Result<Rational, Stopped> {
-        let exec = self.exec;
         match magnitude {
             QuantityMagnitude::Rational {
                 numerator,
                 denominator,
-            } => Rational::from_parts(
-                numerator,
-                denominator,
-                exec.bounds(),
-                exec.storage().budget(),
-            )
-            .map_err(|stop| self.stop_or_wrong(parameter, stop)),
+            } => {
+                let rational = Rational::from_parts(
+                    numerator,
+                    denominator,
+                    self.run.bounds(),
+                    self.run.storage(),
+                );
+                self.built(parameter, rational)
+            }
+            // The power of ten is expanded under the run's `scale_expansion`
+            // bound: the kernel stops a scale beyond it before expanding.
             QuantityMagnitude::Decimal { coefficient, scale } => {
                 let exponent = scale.to_u64().ok_or_else(|| self.wrong(parameter))?;
-                let scale_expansion = exec.bounds().limits().scale_expansion;
-                if exponent > scale_expansion {
-                    return Err(Box::new(SuppliedStop {
-                        context: SuppliedContext {
-                            phase: SuppliedPhase::Conversion,
-                            parameter: Some(parameter),
-                            event: Some(SuppliedEvent::WitnessMaterialization),
-                            locus: Some(SuppliedLocus::Witness {
-                                argument: parameter,
-                                position: self.position,
-                            }),
-                            consumed: 0,
-                        },
-                        cause: SuppliedCause::Limit(SuppliedLimit {
-                            limit_kind: SuppliedLimitKind::ScaleExpansion,
-                            limit: scale_expansion,
-                            next_charge: exponent,
-                            counter: AttemptedCount::Count(exponent),
-                            operand: None,
-                        }),
-                    })
-                    .into());
-                }
-                let denominator =
-                    Integer::power_of_ten(exponent, exec.bounds(), exec.storage().budget())
-                        .map_err(|stop| self.stop_or_wrong(parameter, stop))?;
-                Rational::from_parts(
-                    coefficient,
-                    &denominator,
-                    exec.bounds(),
-                    exec.storage().budget(),
-                )
-                .map_err(|stop| self.stop_or_wrong(parameter, stop))
+                let (bounds, storage) = (self.run.bounds(), self.run.storage());
+                let rational = Integer::power_of_ten(exponent, bounds, storage)
+                    .and_then(|power| Rational::from_parts(coefficient, &power, bounds, storage));
+                self.built(parameter, rational)
             }
         }
     }

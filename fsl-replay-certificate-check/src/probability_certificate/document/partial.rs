@@ -33,11 +33,12 @@ pub(super) fn explored_subject(
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     cyclic_dtmc: bool,
     rows: &[ExactProbabilityValue],
     targets: &[ProbabilityProductKey],
     exhausted: ProbabilityDocumentError,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     control: &super::super::reward::RewardControl<'_>,
 ) -> Result<SubjectGraph, ProbabilityDocumentError> {
@@ -46,7 +47,7 @@ pub(super) fn explored_subject(
     }
     let mut named = BTreeSet::new();
     for row in rows {
-        poll(exec)?;
+        poll(cancel)?;
         super::super::cyclic::charge(
             storage,
             limits.storage_bytes,
@@ -62,11 +63,12 @@ pub(super) fn explored_subject(
         claims,
         item,
         limits,
-        exec,
+        cancel,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         cyclic_dtmc,
         false,
         Some(&named),
+        meter,
         storage,
         control,
     ) {

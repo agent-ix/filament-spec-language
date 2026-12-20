@@ -21,23 +21,23 @@ pub struct SourceEmissionOperation<'a> {
 
 impl<'a> SourceEmissionOperation<'a> {
     pub(crate) fn original(package: &'a CheckedPackage) -> Result<Self, EmitRefusal> {
-        let owner = checked_data::source_use_owner(package)
-            .ok_or(fsl_package_base::EmitRefusal::SourceUseOwnerRequired)?
+        let shared = checked_data::source_use_owner(package)
+            .ok_or(fsl_package_base::EmitRefusal::SourceUseOwnerRequired)?;
+        let held = shared
             .lock()
             .map_err(|_| fsl_package_base::EmitRefusal::SourceUseOwnerPoisoned)?;
-        if !owner
+        if !held
             .prepared_graph
             .as_ref()
             .is_some_and(|identity| identity.matches(package.checker_record()))
         {
             return Err(fsl_package_base::EmitRefusal::SourceUseOwnerRequired);
         }
+        let owner = UseEmissionBudget::from_held(Arc::clone(shared), &held);
+        drop(held);
         Ok(Self {
             package,
-            owner: Owner::Original(UseEmissionBudget::from_shared(Arc::clone(
-                checked_data::source_use_owner(package)
-                    .ok_or(fsl_package_base::EmitRefusal::SourceUseOwnerRequired)?,
-            ))),
+            owner: Owner::Original(owner),
         })
     }
 

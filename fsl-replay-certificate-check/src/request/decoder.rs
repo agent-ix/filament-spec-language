@@ -61,8 +61,8 @@ use crate::target::{
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use filament_semantic_value::value_path::InvocationDocumentRef;
 use filament_semantic_value::value_path::ObservationIdentity;
-use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::BackendId;
+use fsl_foundation::SettingName;
 use fsl_package_base::ObligationIdentity;
 use fsl_replay_base::result::ReplaySource;
 use fsl_semantics::library::LibraryName;
@@ -74,6 +74,23 @@ impl ReplayRequestWire {
     pub fn package_id(&self) -> Result<crate::identity::PackageId, ReplayRequestRefusal> {
         self.package.package_id()
     }
+
+    /// The value limits the replay runs under and any identity binds
+    /// (FR-255 Behavior 10): `value_limits` with each counter a
+    /// `stage_limits` entry names replaced by the entry's bound. Computed
+    /// here once; [`ReplayRequest::value_limits`] returns it, so the
+    /// split between the two members never reaches a claim.
+    pub fn effective_value_limits(&self) -> ValueLimits {
+        <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+            self.value_limits,
+            self.stage_limits.iter().filter_map(|(name, bound)| {
+                match SettingName::from_name(name) {
+                    Some(SettingName::Accounting(setting)) => Some((setting, *bound)),
+                    _ => None,
+                }
+            }),
+        )
+    }
 }
 
 /// The in-process shape `decode_replay_request` reads: the FR-323
@@ -81,7 +98,6 @@ impl ReplayRequestWire {
 /// `replay`) plus the QC-1 byte provision. It is never read from bytes, so
 /// its complete raw package retains its own contract version. Decoding this
 /// input descriptor does not grant native package authority.
-#[derive(Clone)]
 pub struct ReplayRequestWire {
     /// The complete raw checked-package document, admitted natively before replay.
     pub package: ReplayPackage,
@@ -95,7 +111,7 @@ pub struct ReplayRequestWire {
     pub replay_target: RequestTargetWire,
     /// The replay source: a witness transcript, canonical inputs, or a typed
     /// observed-temporal or hybrid counterexample (FR-331).
-    pub source: ReplaySource,
+    pub source: std::sync::Arc<ReplaySource>,
     /// The exact function invocation document selected by the replay request
     /// (FSpec FR-323). It is required for every function target, including
     /// ClaimFree, and forbidden for other target kinds.
@@ -116,11 +132,12 @@ pub struct ReplayRequestWire {
     pub backend: String,
     /// The scalar environment the replay starts from.
     pub state_environment: StateEnvironment,
-    /// The value limits the replay route runs under.
-    pub accounting_limits: ValueLimits,
+    /// The value limits the replay run itself is charged against.
+    pub value_limits: ValueLimits,
     /// The stage limits copied from the proving run: setting name (FR-255)
     /// to bound. Decode refuses a name that is no setting of either table,
-    /// and `replay.input_bytes` or `format.output_bytes`.
+    /// and `replay.input_bytes` or `format.output_bytes`. A name that is a value counter
+    /// replaces that counter of `value_limits`.
     pub stage_limits: BTreeMap<String, u64>,
     /// The supplied-value helper ceilings (FSpec FR-323 `limits.supplied`),
     /// not a stage setting. `None` is a caller who stated none: each ceiling
@@ -198,23 +215,27 @@ fn decode_target(wire: RequestTargetWire) -> Result<ReplayTarget, ReplayRequestR
 /// caller-declared number a request could understate to launder an
 /// oversized byte provision past the bound (B3).
 #[implements("FR-071-AC-7")]
-pub(super) fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
-    // This adapter supplies no fallible operation; native preparation uses the
-    // same traversal with its supplied cancellation token.
-    measured_encoded_bytes_with(wire, || Ok(())).expect("infallible measurement poll")
+pub(super) fn measured_encoded_bytes(
+    wire: &ReplayRequestWire,
+) -> Result<usize, filament_exact::Stop> {
+    // The no-context decode measures under the wire's own serde bounds.
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    measured_encoded_bytes_with(wire, bounds, storage)
 }
 
 #[implements("FR-071-AC-35", "FR-121-AC-40", "FR-121-AC-43")]
 pub(crate) fn measured_encoded_bytes_with(
     wire: &ReplayRequestWire,
-    mut poll: impl FnMut() -> Result<(), Box<StopRecord>>,
-) -> Result<usize, Box<StopRecord>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<usize, filament_exact::Stop> {
+    let poll = || bounds.poll();
     poll()?;
     let mut bytes = 0usize;
     let mut add = |length| {
         poll()?;
         bytes = bytes.saturating_add(length);
-        Ok::<_, Box<StopRecord>>(())
+        Ok::<_, filament_exact::Stop>(())
     };
     add(wire.package.bytes().len())?;
     if let Some(certificate) = &wire.certificate {
@@ -285,7 +306,7 @@ pub(crate) fn measured_encoded_bytes_with(
         add(labels.authority.len())?;
         add(labels.identity.len())?;
     }
-    Ok(bytes.saturating_add(wire.source.measured_bytes_with(&mut poll)?))
+    Ok(bytes.saturating_add(wire.source.measured_bytes(bounds, storage)?))
 }
 /// FR-071/ADR-013 O-26: the admitted replay request. Every
 /// recompilation input is reachable only through [`ByteProvision::get`].
@@ -298,7 +319,7 @@ pub(crate) fn measured_encoded_bytes_with(
 ///     request.encoded_input_bytes = 0;
 /// }
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReplayRequest {
     admission: std::sync::Arc<()>,
     provision: Provision,
@@ -311,7 +332,7 @@ pub struct ReplayRequest {
     replay_target: Option<ReplayTarget>,
     model_subject_target: Option<ModelSubjectTarget>,
     over: Option<ReplayOverBinding>,
-    source: ReplaySource,
+    source: std::sync::Arc<ReplaySource>,
     source_invocation: Option<InvocationDocumentRef>,
     invocation: Option<InvocationDocumentRef>,
     observation: Option<ObservationIdentity>,
@@ -321,7 +342,7 @@ pub struct ReplayRequest {
     obligation_identity: ObligationIdentity,
     backend: BackendId,
     state_environment: StateEnvironment,
-    accounting_limits: ValueLimits,
+    value_limits: ValueLimits,
     stage_limits: StageLimits,
     supplied_limits: SuppliedLimits,
     object_environment: Option<ObjectEnvironmentRef>,
@@ -412,9 +433,11 @@ impl ReplayRequest {
     pub fn state_environment(&self) -> &StateEnvironment {
         &self.state_environment
     }
-    /// The value limits the replay route runs under.
-    pub fn accounting_limits(&self) -> ValueLimits {
-        self.accounting_limits
+    /// The value limits the replay run itself is charged against: the
+    /// wire's `value_limits` with each counter its `stage_limits` names
+    /// replaced by the entry (FR-255 Behavior 10).
+    pub fn value_limits(&self) -> ValueLimits {
+        self.value_limits
     }
     /// The stage limits copied from the proving run, by setting.
     pub fn stage_limits(&self) -> &StageLimits {
@@ -603,7 +626,7 @@ pub(crate) fn validate_wire_target(
     model_subject_target: Option<&ModelSubjectTarget>,
 ) -> Result<(Option<ReplayTarget>, Option<ReplayOverBinding>), ReplayRequestRefusal> {
     if let Some(certificate) = &wire.certificate {
-        if !matches!(&wire.source, ReplaySource::Hybrid(_))
+        if !matches!(&*wire.source, ReplaySource::Hybrid(_))
             || wire.replay_target.members.state_clause.is_none()
         {
             return Err(ReplayRequestRefusal::UnexpectedCertificate);
@@ -619,15 +642,15 @@ pub(crate) fn validate_wire_target(
             || wire.invocation.is_some()
             || wire.observation.is_some()
             || wire.source_invocation.is_some()
-            || !matches!(&wire.source, ReplaySource::ModelTrace)
+            || !matches!(&*wire.source, ReplaySource::ModelTrace)
         {
             return Err(ReplayRequestRefusal::MissingReplayTarget);
         }
         (None, None)
-    } else if matches!(&wire.source, ReplaySource::ModelTrace) {
+    } else if matches!(&*wire.source, ReplaySource::ModelTrace) {
         return Err(ReplayRequestRefusal::MissingReplayTarget);
     } else if matches!(
-        wire.source,
+        &*wire.source,
         ReplaySource::ModelGraph(_) | ReplaySource::ProtocolAnalysis(_)
     ) {
         let target = wire.replay_target.clone();
@@ -651,7 +674,7 @@ pub(crate) fn validate_wire_target(
     } else {
         let over = wire.replay_target.over.clone();
         let replay_target = decode_target(wire.replay_target.clone())?;
-        if matches!(wire.source, ReplaySource::Hybrid(_))
+        if matches!(&*wire.source, ReplaySource::Hybrid(_))
             && (replay_target.member() != Ok(TargetMember::StateClause)
                 || replay_target.occurrence_key().is_some()
                 || over.is_some())
@@ -688,7 +711,7 @@ pub(crate) fn validate_wire_target(
         });
     }
     let source_selects_invocation = matches!(
-        &wire.source,
+        &*wire.source,
         ReplaySource::Witness(_) | ReplaySource::Input(_)
     );
     if function_target {
@@ -769,11 +792,13 @@ fn decode_with_target(
     provision: Provision,
     model_subject_target: Option<ModelSubjectTarget>,
 ) -> Result<ReplayRequest, ReplayRequestRefusal> {
-    let encoded_input_bytes = measured_encoded_bytes(&wire);
+    let encoded_input_bytes = measured_encoded_bytes(&wire)?;
     BoundExceeded::check(encoded_input_bytes, limits)?;
     let (replay_target, over) = validate_wire_target(&wire, model_subject_target.as_ref())?;
-    let accounting_limits = wire.accounting_limits;
-    let model_graph_certificate = match &wire.source {
+    // Once, before the wire is taken apart: this is the value the call
+    // runs under and any claim binds (FR-255 Behavior 10).
+    let value_limits = wire.effective_value_limits();
+    let model_graph_certificate = match &*wire.source {
         ReplaySource::ModelGraph(envelope) => envelope.zone_certificate().is_some(),
         _ => false,
     };
@@ -855,7 +880,7 @@ fn decode_with_target(
         obligation_identity: wire.obligation_identity.clone(),
         backend: BackendId::new(wire.backend),
         state_environment: wire.state_environment,
-        accounting_limits,
+        value_limits,
         stage_limits,
         supplied_limits,
         object_environment: wire.object_environment,
@@ -871,21 +896,43 @@ fn decode_with_target(
 ///
 /// # Errors
 ///
-/// Returns [`ReplayTargetConversionRefusal::ModelSubject`] for an
-/// internal typed model request, which has no FR-323 wire target.
+/// The outer error is the kernel stop that copying a declared domain under
+/// the caller's `bounds` and `storage` raised. The inner one is
+/// [`ReplayTargetConversionRefusal::ModelSubject`] for an internal typed
+/// model request, which has no FR-323 wire target.
 #[implements("FR-071-AC-1", "FR-071-AC-34")]
 pub fn to_wire(
     request: &ReplayRequest,
-) -> Result<ReplayRequestWire, ReplayTargetConversionRefusal> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Result<ReplayRequestWire, ReplayTargetConversionRefusal>, filament_exact::Stop> {
     if request.model_subject_target().is_some() {
-        return Err(ReplayTargetConversionRefusal::ModelSubject);
+        return Ok(Err(ReplayTargetConversionRefusal::ModelSubject));
+    }
+    let mut declared_domains = Vec::new();
+    declared_domains
+        .try_reserve_exact(request.declared_domains.len())
+        .map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::from_size(
+                    (request.declared_domains.len() as u128)
+                        .saturating_mul(std::mem::size_of::<DeclaredDomain>() as u128),
+                ),
+            })
+        })?;
+    for domain in &request.declared_domains {
+        bounds.poll()?;
+        declared_domains.push(domain.checked_copy(bounds, storage)?);
     }
     let mut replay_target = match request.replay_target().cloned() {
-        Some(target) => RequestTargetWire::try_from(target)?,
+        Some(target) => match RequestTargetWire::try_from(target) {
+            Ok(target) => target,
+            Err(refusal) => return Ok(Err(refusal)),
+        },
         None => RequestTargetWire::default(),
     };
     replay_target.over = request.over().cloned();
-    Ok(ReplayRequestWire {
+    Ok(Ok(ReplayRequestWire {
         package: request.package().clone(),
         profile_selections: request.profile_selections().to_vec(),
         dependencies: request
@@ -902,7 +949,7 @@ pub fn to_wire(
             })
             .collect(),
         replay_target,
-        source: request.source().clone(),
+        source: std::sync::Arc::clone(&request.source),
         invocation: request.invocation().cloned(),
         observation: request.observation().cloned(),
         source_invocation: request.source_invocation().cloned(),
@@ -910,11 +957,11 @@ pub fn to_wire(
         obligation_identity: request.obligation_identity(),
         backend: request.backend().as_str().to_owned(),
         state_environment: request.state_environment().clone(),
-        accounting_limits: request.accounting_limits(),
+        value_limits: request.value_limits(),
         stage_limits: request.stage_limits().to_wire(),
         supplied_limits: Some(request.supplied_limits()),
         object_environment: request.object_environment().cloned(),
-        declared_domains: request.declared_domains().to_vec(),
+        declared_domains,
         documents: request
             .byte_provision()
             .documents()
@@ -927,7 +974,7 @@ pub fn to_wire(
                 (authority.to_owned(), identity.to_owned(), bytes.to_vec())
             })
             .collect(),
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -938,16 +985,16 @@ use fsl_replay_base::proof_result::scalar_agreement::{
     ValueClaim, ValueClaimSource, ValueIdentity,
 };
 impl ValueClaimSource for ReplayRequestWire {
-    fn sent_identity(&self, claim: &ValueClaim) -> ValueIdentity {
+    fn sent_identity(&self, claim: ValueClaim) -> ValueIdentity {
         ValueIdentity {
             obligation: self.obligation_identity.clone(),
             package: self.package.clone(),
             function: self.replay_target.members.function.clone(),
             occurrence_key: self.replay_target.occurrence_key.clone(),
-            source: self.source.clone(),
-            limits: self.accounting_limits,
+            source: std::sync::Arc::clone(&self.source),
+            limits: self.effective_value_limits(),
             supplied: self.supplied_limits.unwrap_or_default(),
-            generated: claim.generated.clone(),
+            generated: claim.generated,
         }
     }
 }

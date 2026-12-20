@@ -1,37 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-body control flow using the native outcome payload owners.
 
+use filament_eval::Exec;
 use filament_eval::FamilyResult;
-use filament_exact::{CancelCause, LimitKind, Needed, Stop as KernelStop};
-use fsl_foundation::exec::Exec;
+use filament_exact::Stop;
+use filament_exact::{LimitKind, Needed, Stop as KernelStop};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
-use filament_semantic_value::stop::Stop;
 use fsl_foundation::diagnostic::FaultEnvelope;
-impl From<fsl_semantics::model::model_query::ModelQueryHalt> for Halt {
-    fn from(halt: fsl_semantics::model::model_query::ModelQueryHalt) -> Self {
+/// The checker halt of a model query's halt. An absent key names its
+/// binding by the node's wire text, rendered under the route's bounds.
+pub(super) fn model_query_halt(
+    halt: fsl_semantics::model::model_query::ModelQueryHalt,
+    exec: &Exec<'_>,
+) -> Halt {
+    {
         use filament_eval::StateModelUndefined;
         use filament_semantic_value::catalog::render_identity;
         use fsl_semantics::model::model_query::ModelQueryHalt;
         match halt {
-            ModelQueryHalt::Fault(fault) => Self::Fault(fault.into()),
-            ModelQueryHalt::Stop(stop) => Self::Stop(stop),
-            ModelQueryHalt::Refused(refusal) => Self::Family(FamilyResult::Refused(Box::new(
+            ModelQueryHalt::Fault(fault) => Halt::Fault(fault.into()),
+            ModelQueryHalt::Stop(stop) => Halt::Stop(stop),
+            ModelQueryHalt::Refused(refusal) => Halt::Family(FamilyResult::Refused(Box::new(
                 fsl_eval::value::ModelQueryRefusal {
                     cause: refusal.cause,
                     detail: refusal.detail,
                 },
             ))),
-            ModelQueryHalt::AbsentKey { population, key } => Self::Family(FamilyResult::Undefined(
-                Box::new(StateModelUndefined::AbsentKey {
-                    binding: population.node().to_string(),
-                    key: render_identity(&key),
-                }),
-            )),
+            ModelQueryHalt::AbsentKey { population, key } => {
+                let binding = match fsl_foundation::node_wire::node_key_to_text(
+                    population.node(),
+                    exec.bounds(),
+                    exec.builder(),
+                ) {
+                    Ok(binding) => binding,
+                    Err(stop) => return Halt::Stop(stop),
+                };
+                Halt::Family(FamilyResult::Undefined(Box::new(
+                    StateModelUndefined::AbsentKey {
+                        binding: binding.as_str().to_owned(),
+                        key: render_identity(&key),
+                    },
+                )))
+            }
             ModelQueryHalt::IncompleteClosure {
                 queried_type,
                 uncovered_subtypes,
-            } => Self::Family(FamilyResult::Undefined(Box::new(
+            } => Halt::Family(FamilyResult::Undefined(Box::new(
                 StateModelUndefined::IncompleteClosure {
                     queried_type,
                     uncovered_subtypes,
@@ -67,7 +82,6 @@ impl From<Stop> for Halt {
     }
 }
 
-
 impl From<fsl_eval::value::collections::ValueCollectionHalt> for Halt {
     fn from(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Self {
         use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
@@ -86,13 +100,7 @@ impl From<fsl_eval::value::collections::ValueCollectionHalt> for Halt {
 /// # Errors
 /// The cancel that stopped the context.
 pub(super) fn poll_kernel(exec: &Exec<'_>) -> Result<(), KernelStop> {
-    exec.poll().map_err(|_| KernelStop::Cancelled {
-        cause: exec
-            .bounds()
-            .cancel()
-            .tripped()
-            .unwrap_or(CancelCause::Deadline),
-    })
+    exec.bounds().poll()
 }
 
 /// The cancel point of every discrete step of the evaluation.
@@ -100,7 +108,7 @@ pub(super) fn poll_kernel(exec: &Exec<'_>) -> Result<(), KernelStop> {
 /// # Errors
 /// The cancel that stopped the context.
 pub(super) fn poll(exec: &Exec<'_>) -> Result<(), Stop> {
-    poll_kernel(exec).map_err(Stop::from)
+    poll_kernel(exec)
 }
 
 /// Refuse a value dimension that exceeds the route's limit for it.
@@ -121,17 +129,30 @@ pub(super) fn admit_size(exec: &Exec<'_>, kind: LimitKind, needed: u64) -> Resul
         LimitKind::LiveOccurrences => return Ok(()),
     };
     if needed > bound {
-        return Err(Stop::from(KernelStop::ValueLimit {
+        return Err(KernelStop::ValueLimit {
             limit: kind,
             bound,
             needed: Needed::Exact(needed),
-        }));
+        });
     }
     Ok(())
 }
 
-impl From<KernelStop> for Halt {
-    fn from(stop: KernelStop) -> Self {
-        Self::Stop(Stop::from(stop))
+/// The kernel stop of an undecided numeric-domain membership: a size the
+/// route's integer bound does not admit, or the cancellation observed.
+pub(in crate::model_check::finite_hyper_replay) fn membership_stop(
+    failure: filament_exact::NumericMembershipFailure,
+) -> Stop {
+    match failure {
+        filament_exact::NumericMembershipFailure::UnsupportedSize {
+            measured_bits,
+            limit_bits,
+            ..
+        } => Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: limit_bits,
+            needed: Needed::Exact(measured_bits),
+        },
+        filament_exact::NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
     }
 }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Concrete task replay over the common caller-owned resource scope.
 
-use filament_exact::{Rational, RationalArithmetic};
+use crate::certificate::exact_ops;
+use filament_exact::{Rational, RationalArithmetic, StorageBox};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    ModelKeyEncoder, ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem, TimedSystem,
+    ModelKeyEncoder, ModelKeyError, ModelSimState, ModelSystem, TimedSystem,
 };
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
@@ -27,7 +28,6 @@ pub(in super::super) enum Diagnostic<'a> {
     Transition(&'a ModelTransition),
     OptionalTransition(&'a Option<ModelTransition>),
     BorrowedTransition(Option<&'a ModelTransition>),
-    Budget(&'a Option<Rational>),
     BorrowedBudget(Option<&'a Rational>),
     Step(&'a TaskProductTransition),
     Action(&'a TaskTransitionAction),
@@ -78,6 +78,8 @@ impl Scope<'_, '_> {
             super::funding::Stop::Allocation => {
                 Refused::Resources(TaskReplayResourceRefusal::Allocation)
             }
+            super::funding::Stop::Kernel(stop) => Refused::Resources(self.kernel_stop(stop)),
+            super::funding::Stop::SourceKey(error) => Refused::Resources(self.key_stop(error)),
         }
     }
 
@@ -187,22 +189,26 @@ impl Scope<'_, '_> {
     fn source_ceilings(
         &self,
         source: &TimedSystem<'_, '_>,
-    ) -> Result<Vec<Rational>, TaskReplayResourceRefusal> {
-        let compared = source
-            .compared_constraints(self.exec())
+    ) -> Result<Vec<StorageBox<Rational>>, TaskReplayResourceRefusal> {
+        let compared = self
+            .exec()
+            .read(|ctx| source.compared_constraints_with_budget(ctx))
             .map_err(|error| self.key_stop(error))?;
         let count = source.model().clocks().len();
         let bytes = count
-            .checked_mul(size_of::<Rational>())
+            .checked_mul(size_of::<StorageBox<Rational>>())
             .ok_or(TaskReplayResourceRefusal::SizeOverflow)?;
         self.retain(bytes)?;
         let mut ceilings = Vec::new();
         ceilings
             .try_reserve_exact(count)
             .map_err(|_| TaskReplayResourceRefusal::Allocation)?;
+        let zero = super::kernel::zero(self.exec())
+            .and_then(|zero| exact_ops::boxed(zero, self.exec()))
+            .map_err(|stop| self.kernel_stop(stop))?;
         for _ in 0..count {
             self.poll()?;
-            ceilings.push(super::kernel::zero());
+            ceilings.push(zero.clone());
         }
         for constraint in compared {
             self.poll()?;
@@ -210,14 +216,25 @@ impl Scope<'_, '_> {
                 .get_mut(constraint.clock().index())
                 .ok_or_else(|| Self::fault("source-constraint-clock-in-layout"))?;
             if self.compare(constraint.bound(), current)?.is_gt() {
-                *current = self.copy_rational(constraint.bound())?;
+                *current = exact_ops::boxed(self.copy_rational(constraint.bound())?, self.exec())
+                    .map_err(|stop| self.kernel_stop(stop))?;
             }
         }
         self.poll()?;
-        source.raise_by_carries(&mut ceilings);
+        let route = self.exec();
+        self.exec()
+            .read(|ctx| {
+                source.raise_by_carries_with_budget(
+                    &mut ceilings,
+                    |left, right| Ok(exact_ops::order(left, right, route)?.is_gt()),
+                    ctx,
+                )
+            })
+            .map_err(|error| self.key_stop(error))?;
         self.poll()?;
         Ok(ceilings)
     }
+
 
     fn rational_debug(&self, value: &Rational) -> Result<RationalDebug, TaskReplayResourceRefusal> {
         Ok(RationalDebug {
@@ -255,12 +272,6 @@ impl Scope<'_, '_> {
             Diagnostic::BorrowedBudget(value) => {
                 self.format(&value.map(|value| self.rational_debug(value)).transpose()?)
             }
-            Diagnostic::Budget(value) => self.format(
-                &value
-                    .as_ref()
-                    .map(|value| self.rational_debug(value))
-                    .transpose()?,
-            ),
             Diagnostic::Action(value) => self.format(value),
             Diagnostic::Activation {
                 task,
@@ -307,11 +318,9 @@ impl ReplayResources for Scope<'_, '_> {
         source: &'s ModelSystem<'a>,
     ) -> Result<ModelKeyEncoder<'s, 'a>, ReplayStop<Self::Stop>> {
         self.poll().map_err(ReplayStop::Resource)?;
-        let result = fsl_eval::simulation::model::ModelSystem::state_key_encoder(
-            source,
-            self.identity(),
-            self.exec(),
-        );
+        let result = self.exec().read(|ctx| {
+            fsl_eval::simulation::model::ModelSystem::state_key_encoder(source, self.identity(), ctx)
+        });
         result.map_err(|error| self.native_key_stop(error))
     }
 
@@ -322,11 +331,7 @@ impl ReplayResources for Scope<'_, '_> {
         state: &ModelSimState,
     ) -> Result<Vec<u8>, ReplayStop<Self::Stop>> {
         self.poll().map_err(ReplayStop::Resource)?;
-        let bytes = fsl_eval::simulation::model::ModelKeyEncoder::encode(
-            encoder,
-            state,
-            ModelKeyPurpose::Temporary(self.exec()),
-        );
+        let bytes = self.exec().read(|ctx| encoder.encode(state, ctx));
         bytes.map_err(|error| self.native_key_stop(error))
     }
 
@@ -351,6 +356,9 @@ impl ReplayResources for Scope<'_, '_> {
     fn copy_rational(&self, value: &Rational) -> Result<Rational, Self::Stop> {
         Scope::copy_rational(self, value)
     }
+    fn kernel(&self, stop: filament_exact::Stop) -> Self::Stop {
+        self.kernel_stop(stop)
+    }
 }
 
 impl Scope<'_, '_> {
@@ -358,9 +366,7 @@ impl Scope<'_, '_> {
     /// route's context reports, never a verdict.
     fn key_stop(&self, error: ModelKeyError) -> TaskReplayResourceRefusal {
         match error {
-            ModelKeyError::Denied | ModelKeyError::Cancelled(_) => {
-                self.poll().err().unwrap_or_else(|| self.denied())
-            }
+            ModelKeyError::Stopped(stop) => self.kernel_stop(stop),
             other => TaskReplayResourceRefusal::Identity(other),
         }
     }
@@ -457,6 +463,14 @@ impl Funding for Scope<'_, '_> {
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn poll(&self) -> bool {
         Scope::poll(self).is_ok()
+    }
+
+    fn route(&self) -> &dyn crate::certificate::exact_ops::Route {
+        self.exec()
+    }
+
+    fn with_context(&self, body: &mut dyn FnMut(&mut fsl_eval::context::EvalContext<'_>)) {
+        self.exec().eval(|ctx| body(ctx));
     }
 }
 

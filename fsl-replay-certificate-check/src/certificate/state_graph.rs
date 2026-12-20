@@ -48,7 +48,7 @@ use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_exact::{ObjectReference, ValueType};
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
@@ -57,7 +57,9 @@ use fsl_eval::simulation::{StateKey, StateKeyMap, StateKeySet, TransitionSystem}
 use crate::certificate::check::{
     admit, expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
 };
+use crate::certificate::closure::key_halt;
 use crate::certificate::closure::{CertificateRejection, ClosureRefusal, TemporalCertificateCheck};
+use crate::certificate::exact_ops::{growth, LentRoute, Settle as _};
 use crate::certificate::subject::CheckedSubject;
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
@@ -95,12 +97,12 @@ pub fn check_state_graph(
     request: &StateGraphCertificateRequest<'_>,
     certificate: &StateGraphCertificate,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     let requested_carried = Carried::of(request.claim.form());
     let shape = validate_certificate_shape(certificate, requested_carried, exec);
     if shape.is_err() {
-        return finish(shape);
+        return finish(shape, &*exec);
     }
     let owned;
     let claim = match request.subject.package {
@@ -125,30 +127,26 @@ pub fn check_state_graph(
                 .state_graph_claim(
                     occurrence,
                     filament_semantic_value::checking::CheckingLimits::default().nodes(),
+                    exec.bounds(),
+                    exec.builder(),
                 )
                 .map_err(|error| ClosureRefusal::NativeClause(Box::new(error)))?;
             &owned
         }
     };
-    let original = StateGraphCertificateRequest {
-        subject: request.subject.clone(),
-        claim,
-        over: request.over.clone(),
-    };
-    let request = &original;
-    let carried = Carried::of(request.claim.form());
+    let carried = Carried::of(claim.form());
     if carried != requested_carried {
         let shape = validate_certificate_shape(certificate, carried, exec);
         if shape.is_err() {
-            return finish(shape);
+            return finish(shape, &*exec);
         }
     }
     let simulation = crate::certificate::subject::subject_simulation(&request.subject);
     let budgets = Budgets::of(&simulation);
-    let system = admit(simulation, &request.subject.proof_bounds)?;
-    if request.claim.over().is_none()
+    let system = admit(simulation, &request.subject.proof_bounds, exec)?;
+    if claim.over().is_none()
         && system
-            .try_initial()
+            .try_initial(exec)
             .map_err(|stop| {
                 ClosureRefusal::from_not_simulated(
                     fsl_eval::simulation::NotSimulated::native_construction(stop),
@@ -160,32 +158,42 @@ pub fn check_state_graph(
     }
     // FR-125 Instancing orders these refusals through `claim_instances`:
     // binding, no initial state, conflicting identity, then no instance.
-    let over = bound_over(request, &system)?;
-    let predicates = predicates(request.claim.form());
+    let over = bound_over(claim, request.over.as_ref(), &system, exec)?;
+    let predicates = predicates(claim.form());
     let check = Check {
         system: &system,
         certificate,
         limits,
         budgets,
-        exec,
+        exec: LentRoute::new(exec),
         over: over.as_ref(),
-        claim: request.claim,
+        claim,
         predicates: &predicates,
     };
-    finish(check.run(request.claim.form()))
+    let run = check.run(claim.form());
+    finish(run, &check.exec)
 }
 
 /// The request's `over` binding, when it is one of the subject's instances
 /// of the claim's `over` type (FR-125).
 fn bound_over(
-    request: &StateGraphCertificateRequest<'_>,
+    claim: &CheckedStateGraphClaim,
+    over: Option<&ObjectReference>,
     system: &ModelSystem<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<ObjectReference>, ClosureRefusal> {
-    match (request.claim.over(), &request.over) {
+    let stopped = |stop| {
+        ClosureRefusal::from_not_simulated(fsl_eval::simulation::NotSimulated::Stopped(stop))
+    };
+    match (claim.over(), over) {
         (None, None) => Ok(None),
         (Some(parameter), Some(reference)) => {
             let instances = system
-                .claim_instances(&ValueType::Reference(parameter.object().clone()))
+                .claim_instances(
+                    &ValueType::Reference(parameter.object().clone()),
+                    exec.bounds(),
+                    exec.builder(),
+                )
                 .map_err(|refusal| match refusal {
                     NoClaimInstances::NotSimulated(refusal) => {
                         ClosureRefusal::from_not_simulated(refusal)
@@ -195,7 +203,13 @@ fn bound_over(
                 })?;
             for instance in instances.as_slice() {
                 let bound = system
-                    .written_reference(parameter.object().clone(), instance)
+                    .written_reference(
+                        parameter.object().clone(),
+                        instance,
+                        exec.bounds(),
+                        exec.builder(),
+                    )
+                    .map_err(stopped)?
                     .map_err(ClosureRefusal::Fault)?;
                 if bound == *reference {
                     return Ok(Some(bound));
@@ -252,7 +266,7 @@ impl Carried {
 fn validate_certificate_shape(
     certificate: &StateGraphCertificate,
     carried: Carried,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Step<()> {
     let mut previous: Option<&StateKey> = None;
     for state in &certificate.closure {
@@ -332,20 +346,21 @@ impl Reached {
     }
 }
 
-struct Check<'c, 'a> {
+struct Check<'c, 'a, 'e> {
     system: &'c ModelSystem<'a>,
     certificate: &'c StateGraphCertificate,
     limits: &'c ModelCheckLimits,
     budgets: Budgets,
-    exec: &'c Exec<'c>,
+    exec: LentRoute<'c, 'e>,
     over: Option<&'c ObjectReference>,
     claim: &'c CheckedStateGraphClaim,
     predicates: &'c [PredicateRole],
 }
 
-impl Check<'_, '_> {
+impl Check<'_, '_, '_> {
     fn poll(&self) -> Step<()> {
-        poll(self.exec)
+        self.exec.poll_route()?;
+        Ok(())
     }
 
     fn halt(&self, stop: &fsl_eval::simulation::ExpansionStop) -> Halt {
@@ -373,13 +388,24 @@ impl Check<'_, '_> {
     fn run(&self, form: &StateGraphForm) -> Step<()> {
         self.poll()?;
         let mut initial = StateKeyMap::default();
-        for state in self.system.try_initial().map_err(|stop| {
-            super::check::expansion_halt(&stop, self.budgets, Checker::StateGraph)
-        })? {
-            let (bytes, _) = self.system.state_key(
-                &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )?;
+        let initials = self
+            .exec
+            .eval(|ctx| self.system.try_initial(ctx))
+            .map_err(|stop| {
+                super::check::expansion_halt(&stop, self.budgets, Checker::StateGraph)
+            })?;
+        for state in initials {
+            self.poll()?;
+            let (bytes, _) = self
+                .exec
+                .read(|ctx| {
+                    self.system.state_key(
+                        &state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        ctx,
+                    )
+                })
+                .map_err(key_halt)?;
             let key = StateKey::from_canonical_bytes(bytes);
             if !initial.contains_key(&key) {
                 initial.insert(key, state);
@@ -448,8 +474,8 @@ impl Check<'_, '_> {
                 .map(|entry| entry.state.clone())
                 .ok_or_else(|| Checker::StateGraph.fault("queued-state-is-reached"))?;
             let expansion = self
-                .system
-                .successors(&state)
+                .exec
+                .eval(|ctx| self.system.successors(&state, ctx))
                 .map_err(|stop| self.halt(&stop))?;
             if expansion.findings.iter().any(|finding| {
                 finding.undefined_contract().is_some() || finding.is_refused_contract()
@@ -459,8 +485,8 @@ impl Check<'_, '_> {
                 // FR-124: `terminal when` is read where no transition is
                 // enabled, and must have a value there.
                 let class = self
-                    .system
-                    .terminal_class(&state, false)
+                    .exec
+                    .eval(|ctx| self.system.terminal_class(&state, false, ctx))
                     .map_err(|stop| self.halt(&stop))?;
                 if matches!(
                     class,
@@ -469,8 +495,10 @@ impl Check<'_, '_> {
                     bad.insert(at.clone());
                 }
             }
-            let mut successors = Vec::with_capacity(expansion.successors.len());
+            let mut successors = Vec::new();
+            growth(&mut successors, expansion.successors.len(), &self.exec)?;
             for (_, next) in expansion.successors {
+                self.poll()?;
                 if edges >= self.limits.limits.max_transitions {
                     return Err(stopped(
                         ModelCheckLimit::MaxTransitions,
@@ -478,10 +506,16 @@ impl Check<'_, '_> {
                     ));
                 }
                 edges = edges.saturating_add(1);
-                let (bytes, _) = self.system.state_key(
-                    &next,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )?;
+                let (bytes, _) = self
+                    .exec
+                    .read(|ctx| {
+                        self.system.state_key(
+                            &next,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            ctx,
+                        )
+                    })
+                    .map_err(key_halt)?;
                 let key = StateKey::from_canonical_bytes(bytes);
                 successors.push(key.clone());
                 if !self.member(&key) {
@@ -531,18 +565,22 @@ impl Check<'_, '_> {
         &self,
         states: impl Iterator<Item = (&'r StateKey, &'r mut Reached)>,
     ) -> Step<()> {
-        let bodies: Vec<_> = self
-            .predicates
-            .iter()
-            .map(|role| (self.claim, *role, self.over))
-            .collect();
+        let mut bodies = Vec::new();
+        growth(&mut bodies, self.predicates.len(), &self.exec)?;
+        for role in self.predicates {
+            bodies.push((self.claim, *role, self.over));
+        }
         for (state_key, entry) in states {
             self.poll()?;
             let readings = self
-                .system
-                .state_graph_predicates(&entry.state, &bodies)
+                .exec
+                .eval(|ctx| {
+                    self.system
+                        .state_graph_predicates(&entry.state, &bodies, ctx)
+                })
                 .map_err(|stop| self.halt(&stop))?;
-            let mut holds = Vec::with_capacity(readings.len());
+            let mut holds = Vec::new();
+            growth(&mut holds, readings.len(), &self.exec)?;
             for (role, reading) in self.predicates.iter().zip(readings) {
                 match reading {
                     PredicateReading::True => holds.push((*role, true)),
@@ -658,11 +696,7 @@ mod tests {
     ) -> Option<(CertificateRule, CertificateLocus)> {
         let root = crate::exec_fixture::Root::new();
         let exec = root.exec();
-        match finish(validate_certificate_shape(
-            &certificate,
-            carried,
-            &exec,
-        )) {
+        match finish(validate_certificate_shape(&certificate, carried, &exec)) {
             Ok(TemporalCertificateCheck::Accepted) => None,
             Ok(TemporalCertificateCheck::Rejected(rejection)) => {
                 Some((rejection.rule, rejection.at))

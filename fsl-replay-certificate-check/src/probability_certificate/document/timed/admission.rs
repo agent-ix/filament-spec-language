@@ -47,8 +47,13 @@ pub(super) fn certificate_route(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
+    // Route selection runs before any check of the document, so it counts
+    // under its own check over the caller's cancellation and the limits.
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let meter = ProbabilityCheck::start(&own_bounds);
+    let meter = &meter;
     let (form, takes_event_maximum) = claimed_form(claim);
     let evaluator_claim = system
         .input()
@@ -69,7 +74,7 @@ pub(super) fn certificate_route(
                 ..
             }
         ),
-        read_from: position_of(system, timed, claim, exec)?,
+        read_from: position_of(system, timed, claim, meter)?,
         takes_event_maximum,
         workload_mean_time: workload_mean_time(evaluator_claim),
         workload: matches!(
@@ -77,7 +82,7 @@ pub(super) fn certificate_route(
             filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         ),
     };
-    let lock = || time_lock_reachable(system, timed, limits, exec);
+    let lock = || time_lock_reachable(system, timed, limits, cancel, meter);
     let mut choice = en5_route(conditions, lock)?;
     if matches!(choice, RouteChoice::NotBuilt(RegionCause::Fairness))
         && matches!(claim.form(), ProbForm::MeanTime { .. })
@@ -86,7 +91,7 @@ pub(super) fn certificate_route(
         // this checker's own scan establishes the premises, the claim takes the
         // route of its fairness-free twin.
         if !super::super::reset_long_run::fairness_premises_hold(
-            system, claim, limits, exec,
+            system, claim, limits, cancel, None,
         )? {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
         }
@@ -154,7 +159,7 @@ fn position_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
-    exec: &Exec<'_>,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ReadFrom, ProbabilityDocumentError> {
     if claim.activation().is_each() {
         return Ok(ReadFrom::Later);
@@ -170,16 +175,16 @@ fn position_of(
     let BoundedMeasure::Elapsed { from, .. } = measure else {
         return Ok(ReadFrom::Origin);
     };
-    let binding = claim_binding(system, claim)?.map(|binding| binding.reference);
-    for initial in timed.initial()? {
-        poll(exec)?;
+    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?.map(|binding| binding.reference);
+    for initial in timed.initial(&meter.ctx()).map_err(|stop| expansion_stop(meter, stop))? {
+        poll(meter.bounds().cancel())?;
         let readings = system
-            .state_predicates_with_cancel(
+            .state_predicates(
                 initial.discrete(),
                 &[(&**from, binding.as_ref())],
-                exec.bounds().cancel(),
+                &mut meter.ctx_mut(),
             )
-            .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+            .map_err(|stop| expansion_stop(meter, stop))?;
         if readings
             .iter()
             .any(|reading| matches!(reading, PredicateReading::False))
@@ -307,7 +312,7 @@ fn single_event(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, SingleEv
     let form = match interval {
         None => ClaimForm::Reachability,
         Some(CheckedInterval::Timed(window)) => {
-            let from_zero = window.lower() == &Rational::from_integer(Integer::from(0_i64));
+            let from_zero = window.lower().is_zero();
             window.upper()?;
             if from_zero {
                 ClaimForm::DeadlineEvent
@@ -419,30 +424,38 @@ struct Grid {
 }
 
 impl Grid {
+    /// The grid of the model's clock constants. Exact in native integers: a
+    /// canonical constant whose parts leave u64 has a scale or a unit count
+    /// that leaves u64 too, which is unsupported as before.
     fn of(timed: &TimedSystem<'_, '_>) -> Result<Self, ProbabilityDocumentError> {
-        let mut constants: Vec<Rational> = super::clock_constraints(timed)
-            .into_iter()
-            .map(|constraint| constraint.bound().clone())
-            .collect();
-        for resets in timed.model().resets() {
-            constants.extend(resets.resets().iter().map(|reset| reset.value().clone()));
+        let parts = |value: &Rational| {
+            value
+                .numerator()
+                .to_u64()
+                .zip(value.denominator().to_u64())
+                .filter(|(_, denominator)| *denominator > 0)
+                .ok_or(ProbabilityDocumentError::Unsupported)
+        };
+        let mut constants: Vec<(u64, u64)> = Vec::new();
+        for constraint in super::clock_constraints(timed) {
+            constants.push(parts(constraint.bound())?);
         }
-        let scale = constants
-            .iter()
-            .fold(BigInt::one(), |scale, value| {
-                scale.lcm(value.denominator().as_big())
-            })
-            .to_u64()
-            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        for resets in timed.model().resets() {
+            for reset in resets.resets() {
+                constants.push(parts(reset.value())?);
+            }
+        }
+        let mut scale = 1_u64;
+        for (_, denominator) in &constants {
+            scale = (scale / num_integer::gcd(scale, *denominator))
+                .checked_mul(*denominator)
+                .ok_or(ProbabilityDocumentError::Unsupported)?;
+        }
         let mut largest = 0;
-        for value in &constants {
-            let units =
-                value.numerator().as_big() * BigInt::from(scale) / value.denominator().as_big();
-            largest = largest.max(
-                units
-                    .to_u64()
-                    .ok_or(ProbabilityDocumentError::Unsupported)?,
-            );
+        for (numerator, denominator) in &constants {
+            let units = u128::from(*numerator) * u128::from(scale) / u128::from(*denominator);
+            largest = largest
+                .max(u64::try_from(units).map_err(|_| ProbabilityDocumentError::Unsupported)?);
         }
         Ok(Self { scale, largest })
     }
@@ -461,48 +474,16 @@ impl Grid {
             .collect()
     }
 
-    /// The region of the clock `values`, the divergence clock last.
-    fn region_of(&self, values: &[Rational]) -> Result<CheckerRegion, ProbabilityDocumentError> {
+    /// The region of the clock `values`, the divergence clock last: the
+    /// checker's own region of the valuation on this grid.
+    fn region_of(
+        &self,
+        values: &[Rational],
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<CheckerRegion, ProbabilityDocumentError> {
         let caps = self.caps(values.len());
-        let mut split = Vec::with_capacity(values.len());
-        let mut fractions = Vec::new();
-        for (value, cap) in values.iter().zip(&caps) {
-            let numerator = value.numerator().as_big() * BigInt::from(self.scale);
-            let denominator = value.denominator().as_big().clone();
-            let (whole, rest) = numerator.div_mod_floor(&denominator);
-            let saturated = numerator > BigInt::from(cap - 1) * &denominator;
-            if !saturated && rest != BigInt::from(0) {
-                fractions.push(rational(rest.clone(), denominator.clone())?);
-            }
-            split.push((whole, rest, saturated));
-        }
-        fractions.sort();
-        fractions.dedup();
-        let mut places = Vec::with_capacity(values.len());
-        for ((value, (whole, rest, saturated)), _) in values.iter().zip(split).zip(&caps) {
-            places.push(if saturated {
-                ClockPlace::Saturated
-            } else {
-                let whole = whole
-                    .to_u64()
-                    .ok_or(ProbabilityDocumentError::Unsupported)?;
-                if rest == BigInt::from(0) {
-                    ClockPlace::Integer(whole)
-                } else {
-                    let fraction = rational(rest, value.denominator().as_big().clone())?;
-                    let class = fractions
-                        .iter()
-                        .position(|held| held == &fraction)
-                        .and_then(|position| u32::try_from(position + 1).ok())
-                        .ok_or(ProbabilityDocumentError::Unsupported)?;
-                    ClockPlace::Open {
-                        integer: whole,
-                        class,
-                    }
-                }
-            });
-        }
-        CheckerRegion::from_places(&caps, &places).ok_or(ProbabilityDocumentError::Unsupported)
+        CheckerRegion::from_valuation(values, &caps, self.scale, meter)?
+            .ok_or(ProbabilityDocumentError::Unsupported)
     }
 
     /// The number of fraction classes of `places`.
@@ -518,28 +499,15 @@ impl Grid {
     }
 
     /// A clock valuation inside `region`: fraction class `k` of `K` reads
-    /// `k / (K + 1)` of a unit.
+    /// `k / (K + 1)` of a unit, and a saturated clock reads its cap.
     fn representative(
         &self,
         region: &CheckerRegion,
+        meter: &ProbabilityCheck<'_>,
     ) -> Result<Vec<Rational>, ProbabilityDocumentError> {
-        let places = region.places();
-        let caps = self.caps(places.len());
-        let parts = BigInt::from(Self::classes(&places) + 1);
-        places
-            .iter()
-            .zip(&caps)
-            .map(|(place, cap)| match place {
-                ClockPlace::Integer(whole) => {
-                    rational(BigInt::from(*whole), BigInt::from(self.scale))
-                }
-                ClockPlace::Open { integer, class } => rational(
-                    BigInt::from(*integer) * &parts + BigInt::from(*class),
-                    &parts * BigInt::from(self.scale),
-                ),
-                ClockPlace::Saturated => rational(BigInt::from(*cap), BigInt::from(self.scale)),
-            })
-            .collect()
+        region
+            .representative(self.scale, meter)?
+            .ok_or(ProbabilityDocumentError::Unsupported)
     }
 
     /// A delay from the representative of `region` into its successor, or
@@ -547,6 +515,7 @@ impl Grid {
     fn successor_delay(
         &self,
         region: &CheckerRegion,
+        meter: &ProbabilityCheck<'_>,
     ) -> Result<Option<Rational>, ProbabilityDocumentError> {
         let places = region.places();
         let live = places
@@ -558,19 +527,15 @@ impl Grid {
         let on_boundary = places
             .iter()
             .any(|place| matches!(place, ClockPlace::Integer(_)));
-        let halves = if on_boundary { 2 } else { 1 };
-        let parts = BigInt::from(Self::classes(&places) + 1);
-        rational(
-            BigInt::one(),
-            parts * BigInt::from(halves) * BigInt::from(self.scale),
-        )
-        .map(Some)
+        let halves = if on_boundary { 2_u128 } else { 1 };
+        let parts = u128::from(Self::classes(&places)) + 1;
+        // At most 2^32 parts, two halves and a u64 scale: within i128.
+        let denominator = i128::try_from(parts * halves * u128::from(self.scale))
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        meter
+            .ratio(&Integer::from(1_i64), &Integer::from(denominator))
+            .map(Some)
     }
-}
-
-fn rational(numerator: BigInt, denominator: BigInt) -> Result<Rational, ProbabilityDocumentError> {
-    Rational::new(Integer::from_big(numerator), Integer::from_big(denominator))
-        .map_err(|_| ProbabilityDocumentError::Unsupported)
 }
 
 /// One edge of the region graph, and whether it marks that a further unit of
@@ -593,9 +558,10 @@ fn time_lock_reachable(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    poll(exec)?;
+    poll(cancel)?;
     // This is a fact of the checked declarations, independent of the
     // producer's product and of the goal or offered numerical rows.
     if timed.timed_model().is_some_and(|model| {
@@ -608,7 +574,8 @@ fn time_lock_reachable(
         return Ok(false);
     }
     let grid = Grid::of(timed)?;
-    let zero = Rational::from_integer(Integer::from(0_i64));
+    let zero = meter.integer(0)?;
+    let unit = meter.ratio(&Integer::from(1_i64), &Integer::from(grid.scale))?;
     let mut index = BTreeMap::<(Vec<u8>, String), usize>::new();
     let mut states = Vec::<(ModelSimState, CheckerRegion)>::new();
     let mut edges = Vec::<RegionEdge>::new();
@@ -616,13 +583,7 @@ fn time_lock_reachable(
                      region: CheckerRegion,
                      states: &mut Vec<(ModelSimState, CheckerRegion)>|
      -> Result<usize, ProbabilityDocumentError> {
-        let key = system
-            .state_key(
-                discrete,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(ProbabilityDocumentError::KeyEncoding)?
-            .0;
+        let key = super::discrete_key(system, discrete, meter)?;
         let node = (key.to_vec(), format!("{:?}", region.places()));
         if let Some(found) = index.get(&node) {
             return Ok(*found);
@@ -640,22 +601,25 @@ fn time_lock_reachable(
         states.push((discrete.clone(), region));
         Ok(states.len() - 1)
     };
-    for initial in timed.initial()? {
-        let mut values = initial.clocks().values().to_vec();
-        values.push(zero.clone());
-        visit(initial.discrete(), grid.region_of(&values)?, &mut states)?;
+    for initial in timed.initial(&meter.ctx()).map_err(|stop| expansion_stop(meter, stop))? {
+        let mut values = copies(meter, initial.clocks().values())?;
+        values.push(meter.copy(&zero)?);
+        visit(initial.discrete(), grid.region_of(&values, meter)?, &mut states)?;
     }
-    let stopped = |_| ProbabilityDocumentError::Unsupported;
     let mut next = 0;
     while let Some((discrete, region)) = states.get(next).cloned() {
-        poll(exec)?;
+        poll(cancel)?;
         let from = next;
         next += 1;
-        let values = grid.representative(&region)?;
+        let values = grid.representative(&region, meter)?;
         let (tick, clocks) = values
             .split_last()
             .ok_or(ProbabilityDocumentError::Unsupported)?;
-        let state = TimedState::new(discrete.clone(), ClockValuation::new(clocks.to_vec()));
+        let state = TimedState::new(
+            discrete.clone(),
+            ClockValuation::new(copies(meter, clocks)?, meter.bounds(), meter.storage())
+                .map_err(|stop| meter.stop_error(stop))?,
+        );
         let mut push = |to: usize, tick: bool| {
             if edges.len() >= limits.edges {
                 return Err(exceeded(
@@ -670,14 +634,16 @@ fn time_lock_reachable(
             Ok(())
         };
         // The divergence clock has reached a unit: it is reset.
-        let unit = rational(BigInt::one(), BigInt::from(grid.scale))?;
-        if tick >= &unit {
+        if meter.ge(tick, &unit)? {
             let reset = region.reset(clocks.len(), 0);
             push(visit(&discrete, reset, &mut states)?, true)?;
         }
         if !region.is_unbounded() {
-            if let Some(delay) = grid.successor_delay(&region)? {
-                if let Some(delayed) = timed.delay(&state, &delay).map_err(stopped)? {
+            if let Some(delay) = grid.successor_delay(&region, meter)? {
+                if let Some(delayed) = timed
+                    .delay(&state, &delay, &mut meter.ctx_mut())
+                    .map_err(|stop| timed_stop_error(meter, stop))?
+                {
                     push(
                         visit(delayed.discrete(), region.successor(), &mut states)?,
                         false,
@@ -685,11 +651,14 @@ fn time_lock_reachable(
                 }
             }
         }
-        for (_, post) in timed.steps(&state).map_err(stopped)? {
-            let mut after = post.clocks().values().to_vec();
-            after.push(tick.clone());
+        for (_, post) in timed
+            .steps(&state, &mut meter.ctx_mut())
+            .map_err(|stop| timed_stop_error(meter, stop))?
+        {
+            let mut after = copies(meter, post.clocks().values())?;
+            after.push(meter.copy(tick)?);
             push(
-                visit(post.discrete(), grid.region_of(&after)?, &mut states)?,
+                visit(post.discrete(), grid.region_of(&after, meter)?, &mut states)?,
                 false,
             )?;
         }
@@ -702,7 +671,7 @@ fn time_lock_reachable(
     }
     let mut divergent = vec![true; states.len()];
     loop {
-        poll(exec)?;
+        poll(cancel)?;
         let mut kept = vec![false; states.len()];
         let mut queue = VecDeque::new();
         let ticking = edges
@@ -748,9 +717,11 @@ pub(crate) fn timed_certificate_route(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
-    let timed = TimedSystem::for_subject(system, claim.subject())
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    certificate_route(system, &timed, claim, limits, exec)
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let meter = ProbabilityCheck::start(&own_bounds);
+    let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx())
+        .map_err(|refusal| super::timed_refusal(&meter, refusal))?;
+    certificate_route(system, &timed, claim, limits, cancel)
 }

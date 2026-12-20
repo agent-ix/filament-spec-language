@@ -2,17 +2,18 @@
 //! The Environment stage of the checking pass: the scope, signatures and
 //! model tables that the later stages type against.
 
+use super::super::stage_exec::StageExec;
 use super::super::*;
 use super::admission::Admitted;
 use super::CheckRun;
 use crate::check::abstraction::ModelNames;
+use crate::check::check::StagedTypes;
 use crate::check::timed_model::TimedDrafts;
 use crate::library::extension::HeldExtensions;
 use crate::model::normalize::EffectiveView;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_exact::{EffectiveId, NodeKey};
-use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use filament_semantic_value::unit::UnitGraph;
 use fsl_forms::{
@@ -42,7 +43,7 @@ pub(in crate::check) struct Environment<S = Scope> {
     /// The selected version of each model, by identity.
     pub(in crate::check) model_versions: BTreeMap<String, String>,
     pub(in crate::check) dispatch_tables: Vec<DispatchTable>,
-    pub(in crate::check) pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'static>>>,
+    pub(in crate::check) staged_types: Option<StagedTypes>,
     pub(in crate::check) checked_syntheses: Vec<CheckedSynthesis>,
     /// The nodes the synthesis claim bodies used.
     pub(in crate::check) synthesis_nodes: u64,
@@ -91,7 +92,7 @@ impl<S> Environment<S> {
             model_inputs,
             model_versions,
             dispatch_tables,
-            pending_types,
+            staged_types,
             checked_syntheses,
             synthesis_nodes,
             operation_bodies,
@@ -128,7 +129,7 @@ impl<S> Environment<S> {
             model_inputs,
             model_versions,
             dispatch_tables,
-            pending_types,
+            staged_types,
             checked_syntheses,
             synthesis_nodes,
             operation_bodies,
@@ -203,11 +204,12 @@ pub(in crate::check) struct Declarations<T = Vec<ModelTimeSource>> {
 }
 
 /// What only the Functions stage takes: the functions it consumes and the
-/// budget it opens.
+/// admission context it opens the budget on.
 pub(in crate::check) struct FunctionInputs {
     pub(in crate::check) functions: Vec<FunctionDeclaration>,
     pub(in crate::check) function_modes: BTreeMap<String, CheckMode>,
     pub(in crate::check) function_selections: BTreeMap<usize, AuthoredProfileSelection>,
+    pub(in crate::check) exec: StageExec,
 }
 
 /// What only the Clauses stage takes.
@@ -394,16 +396,21 @@ pub(in crate::check) fn build(
 ) -> Result<BuiltEnvironment, Vec<SemanticCheckRefusal>> {
     let Admitted {
         mut declarations,
+        mut exec,
         timed_drafts,
         regions,
         checked_task_sets,
         task_sets_admitted,
     } = admitted;
     let package_unit_ids = declarations.model_spellings.package_unit_ids();
-    let scope = scope(&mut declarations);
+    let scope = scope(&mut declarations, &exec)?;
     let model_function_bodies = model_function_bodies(&declarations);
     let dispatch_tables = std::mem::take(&mut declarations.dispatch_tables);
-    let (scope, signatures) = signatures(scope, &declarations)?;
+    let (scope, signatures) = signatures(
+        scope,
+        &declarations,
+        crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+    )?;
     let (checked_syntheses, synthesis_nodes) = synthesis::check_forms(
         &declarations.synthesis_forms,
         synthesis::SynthesisCheckContext {
@@ -423,7 +430,7 @@ pub(in crate::check) fn build(
             time_sources: &declarations.time_sources,
             hybrids: &declarations.hybrids,
             dispatch_tables: &dispatch_tables,
-            exec: run.exec,
+            sealing_exec: &mut exec,
             limits: run.limits,
         },
     )?;
@@ -453,16 +460,18 @@ pub(in crate::check) fn build(
         .collect();
     let (extension_selections, extension_definitions) = extensions(&declarations.held_extensions);
     let models = std::mem::take(&mut declarations.models);
-    let operation_effects = operation_frame_facts(&models, &source);
+    let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
+    let stop_location = root(Origin::Expression);
+    let stopped = |stop: filament_exact::Stop| {
+        vec![crate::check::stage_exec::stop_refusal(&stop_location, &stop)]
+    };
+    let operation_effects = operation_frame_facts(&models, &source, exact).map_err(&stopped)?;
     let model_inputs = declarations.model_inputs.take();
     let model_versions = model_inputs
         .as_ref()
         .map(|(_, versions, _)| versions.clone())
         .unwrap_or_default();
-    let pending_types = declarations
-        .pending_types
-        .take()
-        .map(|staged| std::cell::RefCell::new(staged.0));
+    let staged_types = declarations.staged_types.take();
     // FSpec FR-490: the model alias of each temporal clause's subject, and
     // the unit's `predicate` declarations.
     let temporal_subject_aliases = declarations
@@ -481,8 +490,8 @@ pub(in crate::check) fn build(
         .filter(|function| function.kind() == fsl_forms::DeclarationKind::Predicate)
         .map(|function| function.name.clone())
         .collect();
-    let model_tables = model_tables(&models);
-    let model_roots = model_roots(&models)?;
+    let model_tables = model_tables(&models, exact).map_err(&stopped)?;
+    let model_roots = model_roots(&models, exact)?;
     if let Some((&index, _)) = declarations
         .model_clauses
         .range(declarations.functions.len()..)
@@ -494,9 +503,10 @@ pub(in crate::check) fn build(
         )]);
     }
     let model_clauses = std::mem::take(&mut declarations.model_clauses);
-    let operation_bodies = operation_body_facts(&models, &model_clauses, &source);
+    let operation_bodies =
+        operation_body_facts(&models, &model_clauses, &source, exact).map_err(&stopped)?;
     let (population_targets, result_population_targets) =
-        population_targets(&scope, &declarations.functions)?;
+        population_targets(&scope, &declarations.functions, exact)?;
     let environment = Environment {
         scope,
         signatures,
@@ -509,7 +519,7 @@ pub(in crate::check) fn build(
         model_inputs,
         model_versions,
         dispatch_tables,
-        pending_types,
+        staged_types,
         checked_syntheses,
         synthesis_nodes,
         operation_bodies,
@@ -537,7 +547,7 @@ pub(in crate::check) fn build(
         extension_definitions,
     };
     let (declarations, function_inputs, clause_inputs) =
-        later_declarations(declarations, timed_drafts);
+        later_declarations(declarations, exec, timed_drafts);
     let remaining = Remaining {
         declarations,
         regions,
@@ -561,11 +571,12 @@ pub(in crate::check) fn build(
 /// The pattern names every field, so a new one must be placed.
 fn later_declarations(
     declarations: PackageDeclarations,
+    exec: StageExec,
     timed_drafts: TimedDrafts,
 ) -> (Declarations, FunctionInputs, ClauseInputs) {
     let PackageDeclarations {
         authoring: _,
-        pending_types: _,
+        staged_types: _,
         model_inputs: _,
         selected_rows,
         source: _,
@@ -696,6 +707,7 @@ fn later_declarations(
         functions,
         function_modes,
         function_selections,
+        exec,
     };
     let clause_inputs = ClauseInputs {
         state_clauses,
@@ -708,7 +720,13 @@ fn later_declarations(
 
 /// The package scope the declarations resolve against, with the object
 /// types that are symmetric in it.
-fn scope(declarations: &mut PackageDeclarations) -> Scope {
+fn scope(
+    declarations: &mut PackageDeclarations,
+    exec: &crate::check::stage_exec::StageExec,
+) -> Result<Scope, Vec<SemanticCheckRefusal>> {
+    let (bounds, storage) = (exec.bounds(), exec.storage());
+    let location = root(Origin::Expression);
+    let stopped = |stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)];
     let complete_value = declarations
         .function_selections
         .values()
@@ -729,8 +747,16 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
         std::mem::take(&mut declarations.model_operations),
         std::mem::take(&mut declarations.ieee_profile),
         std::mem::take(&mut declarations.dispatch_operations),
+        bounds,
+        storage,
     )
-    .with_variant_types(std::mem::take(&mut declarations.variant_types))
+    .map_err(stopped)?
+    .with_variant_types(
+        std::mem::take(&mut declarations.variant_types),
+        bounds,
+        storage,
+    )
+    .map_err(stopped)?
     .with_untyped_members(std::mem::take(&mut declarations.untyped_members))
     .with_model_spellings(std::mem::take(&mut declarations.model_spellings))
     .with_source_owners(declarations.source_owners.clone())
@@ -740,7 +766,8 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
         declarations.model_type_aliases.clone(),
     )
     .with_model_records(std::mem::take(&mut declarations.model_records))
-    .with_unit_bounds(&declarations.models)
+    .with_unit_bounds(&declarations.models, bounds, storage)
+    .map_err(stopped)?
     .with_relationships(std::mem::take(&mut declarations.relationships))
     .with_imports(std::mem::take(&mut declarations.imports))
     .with_integer_division(std::mem::take(&mut declarations.integer_division))
@@ -752,7 +779,10 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
         &declarations.models,
         &declarations.time_sources,
         &declarations.package_name,
+        bounds,
+        storage,
     )
+    .map_err(stopped)?
     .with_clock_reading(
         declarations
             .clock_reading
@@ -769,7 +799,13 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
             .flat_map(AdmittedModel::port_roles)
             .collect(),
     )
-    .with_declared_units(&declarations.units)
+    .with_declared_units(&declarations.units, bounds, storage)
+    .map_err(|error| match error {
+        filament_semantic_value::declaration::EnvironmentError::Stopped(stop) => stopped(stop),
+        failure @ filament_semantic_value::declaration::EnvironmentError::Failure(_) => {
+            vec![crate::check::type_admission_refusal(failure)]
+        }
+    })?
     .with_protocols(
         declarations
             .protocols
@@ -777,12 +813,17 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
             .map(|protocol| protocol.name.name.as_str()),
     );
     scope.authoring = declarations.authoring.take();
-    let symmetric_objects = declarations
-        .models
-        .iter()
-        .flat_map(|model| model.symmetric_object_types(|sub, sup| scope.types().conforms(sub, sup)))
-        .collect();
-    scope.with_symmetric_objects(symmetric_objects)
+    let mut symmetric_objects = std::collections::BTreeMap::new();
+    for model in &declarations.models {
+        symmetric_objects.extend(
+            model
+                .symmetric_object_types(|sub, sup| {
+                    scope.types().conforms(sub, sup, bounds, storage)
+                })
+                .map_err(&stopped)?,
+        );
+    }
+    Ok(scope.with_symmetric_objects(symmetric_objects))
 }
 
 /// The functions each clause, claim and declaration outside the functions
@@ -957,6 +998,7 @@ fn model_function_bodies(declarations: &PackageDeclarations) -> Vec<bool> {
 fn signatures(
     scope: Scope,
     declarations: &PackageDeclarations,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(Scope, Signatures), Vec<SemanticCheckRefusal>> {
     if let Some(index) = declarations
         .resolved_signatures
@@ -975,8 +1017,16 @@ fn signatures(
             // `check::checked_dispatch`'s synthesized clauses: already
             // resolved from a model signature, never rendered back into
             // syntax (see that module's own doc).
-            Some((parameters, result)) => Ok((parameters.clone(), result.clone())),
-            None => resolve_signature(&scope, function, &location),
+            Some((parameters, result)) => crate::check::declaration_copy::parameters(
+                parameters,
+                exact.bounds(),
+                exact.storage(),
+            )
+            .and_then(|parameters| {
+                Ok((parameters, result.checked_copy(exact.bounds(), exact.storage())?))
+            })
+            .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)]),
+            None => resolve_signature(&scope, function, &location, exact),
         };
         match resolved {
             Ok((parameters, result)) => signatures.push(Signature {
@@ -1159,38 +1209,41 @@ fn extensions(
 }
 
 /// The tables read out of `models`.
-fn model_tables(models: &[AdmittedModel]) -> ModelTables {
-    let (model_objects, object_types) = model_object_tables(models);
-    let (model_owners, owner_types) = model_owner_tables(models);
-    let model_non_owners = model_non_owner_tables(models);
-    let model_names = abstraction::model_names(models);
-    let model_populations = model_population_tables(models);
-    let population_bounds = checked_population_bounds(models);
+fn model_tables(
+    models: &[AdmittedModel],
+    exact: super::super::exact_ops::Exact<'_>,
+) -> Result<ModelTables, filament_exact::Stop> {
+    let (model_objects, object_types) = model_object_tables(models, exact)?;
+    let (model_owners, owner_types) = model_owner_tables(models, exact)?;
+    let model_non_owners = model_non_owner_tables(models, exact)?;
+    let model_names = abstraction::model_names(models, exact)?;
+    let model_populations = model_population_tables(models, exact)?;
+    let population_bounds = checked_population_bounds(models, exact)?;
     let population_keys = population_key_table(models);
-    let protocol_population_types = models
-        .iter()
-        .flat_map(AdmittedModel::named_populations)
-        .filter_map(|population| {
-            let node = crate::model::key::population_node_key(population.key).ok()?;
-            Some((node, (population.key.clone(), population.members)))
-        })
-        .collect();
+    let mut protocol_population_types = BTreeMap::new();
+    for population in models.iter().flat_map(AdmittedModel::named_populations) {
+        let node = crate::model::key::population_node_key(
+            population.key,
+            exact.bounds(),
+            exact.storage(),
+        )?;
+        protocol_population_types.insert(node, (population.key.clone(), population.members));
+    }
     let declaration_keys = models
         .iter()
         .flat_map(AdmittedModel::record_keys)
         .cloned()
         .collect();
-    let object_nodes = object_types
-        .keys()
-        .chain(owner_types.keys())
-        .filter_map(|declaration| {
-            models
-                .iter()
-                .find_map(|model| model.model_node_key(declaration))
-                .map(|node| (declaration.clone(), node))
-        })
-        .collect();
-    ModelTables {
+    let mut object_nodes = BTreeMap::new();
+    for declaration in object_types.keys().chain(owner_types.keys()) {
+        for model in models {
+            if let Some(node) = model.model_node_key(declaration, exact)? {
+                object_nodes.insert(declaration.clone(), node);
+                break;
+            }
+        }
+    }
+    Ok(ModelTables {
         model_objects,
         object_types,
         model_owners,
@@ -1203,12 +1256,15 @@ fn model_tables(models: &[AdmittedModel]) -> ModelTables {
         protocol_population_types,
         declaration_keys,
         object_nodes,
-    }
+    })
 }
 
 /// One selection and root per model identity; refuses two different packages
 /// under one identity.
-fn model_roots(models: &[AdmittedModel]) -> Result<ModelRoots, Vec<SemanticCheckRefusal>> {
+fn model_roots(
+    models: &[AdmittedModel],
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<ModelRoots, Vec<SemanticCheckRefusal>> {
     // FR-094 (ADR-013 O-01): a selection is the identity alone, so aliases
     // that admit one package share its selection; two different admitted
     // packages under one identity refuse.
@@ -1242,17 +1298,13 @@ fn model_roots(models: &[AdmittedModel]) -> Result<ModelRoots, Vec<SemanticCheck
     // identity limits, shared by the refinement headers and the emitter.
     let mut model_roots = Vec::with_capacity(model_selections.len());
     for selection in &model_selections {
-        match model_root_key(selection) {
-            Ok(key) => model_roots.push(key),
-            Err(fault) => {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::ModelRootKey(
-                        fault.to_string(),
-                    )))),
-                }]);
-            }
-        }
+        let key = model_root_key(selection, exact.bounds(), exact.storage()).map_err(|stop| {
+            vec![crate::check::stage_exec::stop_refusal(
+                &root(Origin::Expression),
+                &stop,
+            )]
+        })?;
+        model_roots.push(key);
     }
     let model_root_locations = model_selections
         .iter()
@@ -1277,6 +1329,7 @@ fn model_roots(models: &[AdmittedModel]) -> Result<ModelRoots, Vec<SemanticCheck
 fn population_targets(
     scope: &Scope,
     functions: &[FunctionDeclaration],
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<PopulationTargets, Vec<SemanticCheckRefusal>> {
     let mut refusals = Vec::new();
     // FR-094: the object type `T` of each `Population<T>[N]` parameter,
@@ -1290,7 +1343,7 @@ fn population_targets(
         let mut targets = Vec::with_capacity(function.parameters.len());
         for (_, form) in &function.parameters {
             match type_form::population_target(
-                &scope.for_declaration(&function.name),
+                &scope.for_declaration(&function.name, exact),
                 form,
                 &location,
             ) {
@@ -1300,7 +1353,7 @@ fn population_targets(
         }
         population_targets.push(targets);
         match type_form::population_target(
-            &scope.for_declaration(&function.name),
+            &scope.for_declaration(&function.name, exact),
             &function.result,
             &location,
         ) {

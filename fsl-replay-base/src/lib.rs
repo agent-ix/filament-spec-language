@@ -243,6 +243,11 @@ pub mod model_check {
     pub mod subject_identity;
 }
 
+/// Test-only observations for resource accounting diagnostics.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod measurement_support;
+
 /// Typed reasons a model cannot use digital discretization.
 pub mod not_digitisable {
     pub mod vocabulary;

@@ -257,7 +257,7 @@ pub use call::{
 pub(crate) use call::{run_reading_with_policy, CallEmissionPolicy};
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
-    run_package, DomainPackages, EvaluationUsage, PackageCallResult, PackageRun,
+    run_package, DomainPackages, PackageCallResult, PackageRun,
     PackageSourceAttributionFailure, PackageViews,
 };
 pub use run_value::{

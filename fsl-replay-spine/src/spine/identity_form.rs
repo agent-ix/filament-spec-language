@@ -5,13 +5,14 @@
 //! to the identity it was written from.
 
 use filament_exact::{
-    EffectiveId, NodeKey, NodeKeyView, PathSegment, PathSegmentView, UniverseId, MAX_NODE_ORDINAL,
+    Bounds, EffectiveId, NodeKey, NodeKeyView, PathSegment, PathSegmentView, Stop, StorageBudget,
+    UniverseId, MAX_NODE_ORDINAL,
 };
 use fsl_foundation::diagnostic::Code;
 use serde_json::{json, Map, Value as Json};
 
 use super::run_value::{defect, defect_below, wrong_kind, wrong_kind_at, Path, ReadStop};
-use crate::identity::{exact_members, read_effective_chain, FormDefectKind};
+use crate::identity::{exact_members, read_effective_chain, EffectiveChainError, FormDefectKind};
 
 /// The universe as `{"package", "path", "ordinal"}`: the node id of the
 /// declaration of the universe's least root type (FSpec FR-181's
@@ -97,15 +98,38 @@ pub(crate) fn closed_object(
     exact_members(object, members).map_err(|kind| form_stop(kind, path))
 }
 
-/// The universe `form` spells, at `path`.
-pub(crate) fn read_universe(form: &Json, path: &mut Path) -> Result<UniverseId, ReadStop> {
-    read_node(form, path).map(UniverseId::new)
+/// The universe `form` spells, at `path`, built under the caller's bounds.
+/// The outer error is the stop of a bound, the cancel or storage; a
+/// spelling that names no node is the inner read stop.
+pub(crate) fn read_universe(
+    form: &Json,
+    path: &mut Path,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<UniverseId, ReadStop>, Stop> {
+    match read_node(form, path, bounds, storage)? {
+        Ok(root) => match UniverseId::construct(root, bounds, storage) {
+            Ok(universe) => Ok(Ok(universe)),
+            Err(Stop::Semantic(_)) => Ok(Err(defect(
+                Code::InvalidRuntimeInput,
+                "invalid-value",
+                path,
+            ))),
+            Err(stop) => Err(stop),
+        },
+        Err(read) => Ok(Err(read)),
+    }
 }
 
 /// The node id `form` spells, read from an explicit heap stack so an id of
 /// any depth runs on a small native stack. `path` is the same position the
 /// reader names in a refusal, and is restored on return.
-fn read_node(form: &Json, path: &mut Path) -> Result<NodeKey, ReadStop> {
+fn read_node(
+    form: &Json,
+    path: &mut Path,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<NodeKey, ReadStop>, Stop> {
     struct Frame<'a> {
         package: String,
         ordinal: u64,
@@ -143,6 +167,7 @@ fn read_node(form: &Json, path: &mut Path) -> Result<NodeKey, ReadStop> {
 
     // Segment positions pushed onto `path` and not yet popped, two names each.
     let mut pushed = 0usize;
+    let mut stopped = None;
     let outcome = 'walk: {
         let mut stack = match open(form, path) {
             Ok(frame) => vec![frame],
@@ -176,9 +201,23 @@ fn read_node(form: &Json, path: &mut Path) -> Result<NodeKey, ReadStop> {
                     let Some(frame) = stack.pop() else {
                         break 'walk Err(defect(Code::InvalidRuntimeInput, "invalid-value", path));
                     };
-                    let key = match NodeKey::new(frame.package, frame.built, frame.ordinal) {
+                    let key = match NodeKey::construct(
+                        frame.package,
+                        frame.built,
+                        frame.ordinal,
+                        bounds,
+                        storage,
+                    ) {
                         Ok(key) => key,
-                        Err(_) => {
+                        Err(
+                            stop @ (Stop::Cancelled { .. }
+                            | Stop::ValueLimit { .. }
+                            | Stop::Physical(_)),
+                        ) => {
+                            stopped = Some(stop);
+                            break 'walk Err(ReadStop::Fault("stopped"));
+                        }
+                        Err(Stop::Semantic(_)) => {
                             break 'walk Err(defect(
                                 Code::InvalidRuntimeInput,
                                 "invalid-value",
@@ -202,18 +241,31 @@ fn read_node(form: &Json, path: &mut Path) -> Result<NodeKey, ReadStop> {
     for _ in 0..pushed {
         path.pop();
     }
-    outcome
+    match stopped {
+        Some(stop) => Err(stop),
+        None => Ok(outcome),
+    }
 }
 
-/// The effective id `form` spells, at `path`.
-pub(crate) fn read_effective(form: &Json, path: &Path) -> Result<EffectiveId, ReadStop> {
-    read_effective_chain(form).map_err(|defect: fsl_replay_base::identity::FormDefect<'_>| {
-        let mut here = path.clone();
-        for member in defect.at {
-            here.push(member);
+/// The effective id `form` spells, at `path`, built under the caller's
+/// bounds. The outer error is the stop of a bound, the cancel or storage.
+pub(crate) fn read_effective(
+    form: &Json,
+    path: &Path,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<EffectiveId, ReadStop>, Stop> {
+    match read_effective_chain(form, bounds, storage) {
+        Ok(id) => Ok(Ok(id)),
+        Err(EffectiveChainError::Stopped(stop)) => Err(stop),
+        Err(EffectiveChainError::Defect(defect)) => {
+            let mut here = path.clone();
+            for member in defect.at {
+                here.push(member);
+            }
+            Ok(Err(form_stop(defect.kind, &here)))
         }
-        form_stop(defect.kind, &here)
-    })
+    }
 }
 
 /// The read stop of a form defect at `path`.

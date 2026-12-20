@@ -73,12 +73,13 @@ enum Failure {
 }
 
 fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPackage, Failure> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes: Vec<Vec<u8>> = documents
         .iter()
         .map(|document| serde_json::to_vec(document).expect("the fixture serializes"))
         .collect();
-    let packages = fsl_model_intake::package_input(bytes.iter().map(Vec::as_slice)).unwrap();
+    let packages = crate::emit::tests::model_input(bytes.iter().map(Vec::as_slice)).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:guarantee"),
@@ -96,10 +97,20 @@ fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPackage, Failu
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the models are admitted");
-    let assembled = PackageDeclarations::assemble(raw, "pkg".to_owned(), built, models, Vec::new())
-        .map_err(Failure::Assembly)?;
+    let assembled = PackageDeclarations::assemble(
+        raw,
+        "pkg".to_owned(),
+        built,
+        models,
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .map_err(Failure::Assembly)?;
     check_prepared(assembled, CheckMode::Linked, CheckingLimits::default())
         .map(|(graph, owner)| {
             crate::link_prepared(graph, owner).expect("the original source owner links")
@@ -171,12 +182,13 @@ fn text(unit: &str, span: fsl_foundation::Span) -> &str {
 #[trace("FR-529-AC-5", "FSpec-TC-984", "FSpec-FR-490-AC-1")]
 #[test]
 fn a_liveness_declaration_derives_its_slots_in_order() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = unit(&format!("{LIVENESS}{SAFETY}"), RELATION, CASE_ONE);
     let package = checked(&source);
     let guarantee = sole(&package);
     assert_eq!(guarantee.item_refusal(), None);
     assert_eq!(guarantee.form(), PropertyForm::Liveness);
-    let slots = guarantee.slots("pkg");
+    let slots = guarantee.slots("pkg", &bounds, &storage).unwrap();
     assert_eq!(
         roles(&slots),
         [
@@ -250,6 +262,7 @@ fn a_liveness_declaration_derives_its_slots_in_order() {
 #[trace("FR-529-AC-5", "FSpec-TC-984", "FSpec-FR-490-AC-2")]
 #[test]
 fn a_safety_declaration_derives_no_progress_slot() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = unit(
         &format!("{LIVENESS}{SAFETY}"),
         RELATION,
@@ -258,7 +271,7 @@ fn a_safety_declaration_derives_no_progress_slot() {
     let package = checked(&source);
     let guarantee = sole(&package);
     assert_eq!(guarantee.form(), PropertyForm::ReachableInvariant);
-    let slots = guarantee.slots("pkg");
+    let slots = guarantee.slots("pkg", &bounds, &storage).unwrap();
     assert_eq!(
         roles(&slots),
         [
@@ -586,13 +599,14 @@ fn a_relation_alone_derives_nothing() {
 #[trace("FR-529-AC-5", "FSpec-TC-984", "FSpec-FR-490-AC-9")]
 #[test]
 fn a_missing_progress_or_environment_member_leaves_an_unfilled_slot() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let no_progress = checked(&unit(
         LIVENESS,
         RELATION,
         "guarantee G of Eventually2 using A { initial to \"counter::Counter::new\"; \
          environment Sched by \"scheduler\" fair weak each Spec::Counter::inc; }\n",
     ));
-    let slots = sole(&no_progress).slots("pkg");
+    let slots = sole(&no_progress).slots("pkg", &bounds, &storage).unwrap();
     let divergence = slots
         .iter()
         .find(|slot| slot.role == SlotRole::NoDivergence)
@@ -606,7 +620,9 @@ fn a_missing_progress_or_environment_member_leaves_an_unfilled_slot() {
         "guarantee G of Eventually2 using A { initial to \"counter::Counter::new\"; \
          progress Spec::Counter::inc decreases \"counter::retries_left\"; }\n",
     ));
-    let slots = sole(&no_environment).slots("pkg");
+    let slots = sole(&no_environment)
+        .slots("pkg", &bounds, &storage)
+        .unwrap();
     let environment: Vec<&GuaranteeSlot> = slots
         .iter()
         .filter(|slot| slot.role == SlotRole::Environment)
@@ -650,6 +666,7 @@ const RELATION_WITHOUT_POPULATION: &str = "abstraction A using v {\n\
 /// The bindings of the relation `declared` writes, as a checked unit holds
 /// them.
 fn bindings_of(declared: &str) -> Vec<AuthoredBinding> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let key = |node: &str| DeclarationKey {
         package: "test/orders".to_owned(),
         node: format!("ix://test/orders/{node}"),
@@ -660,7 +677,8 @@ fn bindings_of(declared: &str) -> Vec<AuthoredBinding> {
             rust_type: RustPath::new("counter::Counter"),
             identity: None,
             fields: BTreeMap::from([(
-                Identifier::new("value").expect("an identifier"),
+                Identifier::construct("value".to_owned(), &bounds, &storage)
+                    .expect("an identifier"),
                 RustField::new("value"),
             )]),
         },
@@ -677,7 +695,8 @@ fn bindings_of(declared: &str) -> Vec<AuthoredBinding> {
         bindings.push(AuthoredBinding::Frame {
             key: OperationKey {
                 declaring: key("Counter"),
-                operation: Identifier::new("inc").expect("an identifier"),
+                operation: Identifier::construct("inc".to_owned(), &bounds, &storage)
+                    .expect("an identifier"),
             },
             value: FrameBinding {
                 function: RustPath::new("counter::Counter::inc_cas"),
@@ -691,10 +710,11 @@ fn bindings_of(declared: &str) -> Vec<AuthoredBinding> {
 
 /// A unit declaring `from`, rebound to the relation `to` writes.
 fn rebound(from: &str, to: &str) -> CheckedPackage {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut package = checked(&unit(LIVENESS, from, CASE_ONE));
     let sites = package.abstraction().expect("a relation").sites().to_vec();
     package
-        .bind_abstraction_at(&bindings_of(to), sites)
+        .bind_abstraction_at(&bindings_of(to), sites, &bounds, &storage)
         .expect("the relation binds");
     package
 }
@@ -705,11 +725,12 @@ fn rebound(from: &str, to: &str) -> CheckedPackage {
 #[trace("TC-804", "FR-306-AC-5", "FSpec-FR-490-AC-6")]
 #[test]
 fn a_rebind_that_drops_a_frame_refuses_the_guarantee_item() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut package = checked(&unit(LIVENESS, RELATION, CASE_ONE));
     let shared = package.shared_graph();
     let sites = package.abstraction().expect("a relation").sites().to_vec();
     package
-        .bind_abstraction_at(&bindings_of(RELATION_WITHOUT_INC), sites)
+        .bind_abstraction_at(&bindings_of(RELATION_WITHOUT_INC), sites, &bounds, &storage)
         .expect("the relation binds");
 
     let refusal = sole(&package).item_refusal().expect("the item refuses");
@@ -737,6 +758,7 @@ fn a_rebind_that_adds_the_frame_lifts_the_item_refusal() {
 #[trace("TC-804", "FR-306-AC-5")]
 #[test]
 fn a_rebind_that_changes_the_targets_rekeys_the_guarantees_relation() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let original = checked(&unit(LIVENESS, RELATION, CASE_ONE));
     let package = rebound(RELATION, RELATION_WITHOUT_POPULATION);
     assert_ne!(sole(&package).relation(), sole(&original).relation());
@@ -745,7 +767,12 @@ fn a_rebind_that_changes_the_targets_rekeys_the_guarantees_relation() {
     assert_eq!(sole(&package).item_refusal(), sole(&fresh).item_refusal());
     let relation = package
         .checker_record()
-        .abstraction_nodes(package.abstraction().expect("a relation"))
+        .abstraction_nodes(
+            package.abstraction().expect("a relation"),
+            &bounds,
+            &storage,
+        )
+        .unwrap()
         .expect("the relation keys")
         .relation()
         .key();
@@ -759,13 +786,15 @@ fn a_rebind_that_changes_the_targets_rekeys_the_guarantees_relation() {
 #[trace("TC-801", "FR-304-AC-6", "TC-804", "FR-306-AC-6")]
 #[test]
 fn a_path_the_guarantees_relation_cannot_hold_refuses_with_its_cause_on_both_routes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     const PATH: &str = "counter::Counter::";
     let inc = AbstractionKey::Frame(OperationKey {
         declaring: DeclarationKey {
             package: "test/orders".to_owned(),
             node: "ix://test/orders/Counter".to_owned(),
         },
-        operation: Identifier::new("inc").expect("an identifier"),
+        operation: Identifier::construct("inc".to_owned(), &bounds, &storage)
+            .expect("an identifier"),
     });
     let assert_empty_segment = |refusal: &AbstractionRefusal, at: Option<(usize, usize)>| {
         let AbstractionRefusal::InvalidRustSpelling { key, segment, span } = refusal else {
@@ -787,7 +816,7 @@ fn a_path_the_guarantees_relation_cannot_hold_refuses_with_its_cause_on_both_rou
         }
     }
     let refusals = package
-        .bind_abstraction(&bindings)
+        .bind_abstraction(&bindings, &bounds, &storage)
         .expect_err("the binding refuses");
     let [bound] = &refusals[..] else {
         panic!("one refusal: {refusals:?}");

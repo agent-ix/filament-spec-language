@@ -1,23 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bounded nominal quantities retain their exact magnitude interval.
 use super::*;
-use filament_exact::{BoundedQuantityType, PathSegment, Quantity, Rational};
+use filament_exact::{BoundedQuantityType, PathSegment, PathSegmentView, Quantity, Rational};
 use filament_semantic_value::checking::CheckMode;
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
+    exact()
+        .ratio(&Integer::from(numerator), &Integer::from(denominator))
         .expect("nonzero denominator")
 }
 
+/// A copy of `unit` built through the public constructors.
+fn unit_copy(unit: &UnitId) -> UnitId {
+    match (unit.declared_key(), unit.compound_terms()) {
+        (Some(key), _) => UnitId::Declared(key.clone()),
+        (None, Some(terms)) => UnitId::from_compound_terms(
+            terms
+                .iter()
+                .map(|(key, exponent)| {
+                    (
+                        key.clone(),
+                        exponent
+                            .checked_copy(bounds(), storage())
+                            .expect("within the fixture limits"),
+                    )
+                })
+                .collect(),
+            bounds(),
+            storage(),
+        )
+        .expect("within the fixture limits"),
+        (None, None) => unreachable!("a unit is declared or compound"),
+    }
+}
+
 fn bounded(unit: UnitId, min: Option<Rational>, max: Option<Rational>) -> ValueType {
-    ValueType::BoundedQuantity(std::sync::Arc::new(
-        BoundedQuantityType::new(
-            unit.clone(),
-            min.map(|value| Quantity::new(value, unit.clone())),
-            max.map(|value| Quantity::new(value, unit)),
+    let endpoint = |value: Rational| Quantity::new(value, unit_copy(&unit));
+    ValueType::bounded_quantity(
+        BoundedQuantityType::construct(
+            unit_copy(&unit),
+            min.map(endpoint),
+            max.map(endpoint),
+            bounds(),
+            storage(),
         )
         .expect("bounds use the declared unit"),
-    ))
+        bounds(),
+        storage(),
+    )
+    .expect("within the fixture limits")
+}
+
+/// The owned path segments of `key`.
+fn path_of(key: &NodeKey) -> Vec<PathSegment> {
+    key.view()
+        .path()
+        .map(|segment| match segment {
+            PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
+            PathSegmentView::Node(nested) => PathSegment::Node(
+                crate::check::lowering::owned_key(nested, exact())
+                    .expect("within the fixture limits"),
+            ),
+        })
+        .collect()
 }
 
 #[trace("TC-413", "FR-092-AC-30")]
@@ -28,11 +73,14 @@ fn bounded_quantity_identity_retains_both_exact_endpoints_and_unit() {
         vec!["Example".into(), "centimetre".into()],
         node_key(LENGTH),
         Some(node_key(METRE)),
-        &rational(1, 100),
-        &rational(0, 1),
+        (&rational(1, 100), &rational(0, 1)),
+        bounds(),
+        storage(),
     )
     .expect("centimetre targets metre in Length");
-    let centimetre_key = centimetre.key().expect("nominal centimetre identity");
+    let centimetre_key = centimetre
+        .key(bounds(), storage())
+        .expect("nominal centimetre identity");
     let graph = admit_unit_graph(
         [
             (dimension("Length"), node_key(LENGTH)),
@@ -44,28 +92,31 @@ fn bounded_quantity_identity_retains_both_exact_endpoints_and_unit() {
             (centimetre, centimetre_key.clone()),
         ],
         &OwnerSelection::new([owner()]),
+        bounds(),
+        storage(),
     )
     .expect("the shared-dimension unit graph admits");
-    let units = UnitTable::declared(&graph);
-    let centimetre = UnitId::declared(centimetre_key.clone());
-    let metre = UnitId::declared(node_key(METRE));
+    let units =
+        UnitTable::declared(&graph, bounds(), storage()).expect("within the fixture limits");
+    let centimetre = UnitId::Declared(centimetre_key.clone());
+    let metre = UnitId::Declared(node_key(METRE));
     assert!(units
-        .get(metre.clone())
+        .get(unit_copy(&metre))
         .expect("metre")
-        .has_dimension_of(units.get(centimetre.clone()).expect("centimetre")));
+        .has_dimension_of(units.get(unit_copy(&centimetre)).expect("centimetre")));
     let value_type = |unit, lo, hi| bounded(unit, Some(lo), Some(hi));
     let types = [
-        value_type(metre.clone(), rational(-3, 2), rational(7, 4)),
-        value_type(metre.clone(), rational(-6, 4), rational(14, 8)),
-        value_type(metre.clone(), rational(-1, 2), rational(7, 4)),
+        value_type(unit_copy(&metre), rational(-3, 2), rational(7, 4)),
+        value_type(unit_copy(&metre), rational(-6, 4), rational(14, 8)),
+        value_type(unit_copy(&metre), rational(-1, 2), rational(7, 4)),
         value_type(metre, rational(-3, 2), rational(8, 4)),
         value_type(
-            UnitId::declared(node_key(SECOND)),
+            UnitId::Declared(node_key(SECOND)),
             rational(-3, 2),
             rational(7, 4),
         ),
         value_type(
-            UnitId::declared(node_key(METRE)),
+            UnitId::Declared(node_key(METRE)),
             rational(0, 1),
             rational(20, 1),
         ),
@@ -103,7 +154,7 @@ fn bounded_quantity_identity_retains_both_exact_endpoints_and_unit() {
     ]});
     assert_eq!(preimage(node)["body"], expected);
     assert_eq!(
-        keys[0].path(),
+        path_of(&keys[0]),
         vec![
             PathSegment::Text("scalar_type".into()),
             PathSegment::Text("bounded_quantity".into()),
@@ -116,19 +167,19 @@ fn bounded_quantity_identity_retains_both_exact_endpoints_and_unit() {
             PathSegment::Text("7/4".into()),
         ]
     );
-    let integer_path = keys[5].path();
+    let integer_path = path_of(&keys[5]);
     assert_eq!(
         integer_path[4], integer_path[7],
         "both exact bounds retain their rational type"
     );
     assert_eq!(integer_path[5], PathSegment::Text("0".into()));
     assert_eq!(integer_path[8], PathSegment::Text("20".into()));
-    let mut centimetre_path = keys[6].path();
+    let mut centimetre_path = path_of(&keys[6]);
     assert_eq!(centimetre_path[2], PathSegment::Node(centimetre_key));
     centimetre_path[2] = PathSegment::Node(node_key(METRE));
     assert_eq!(
         centimetre_path,
-        keys[0].path(),
+        path_of(&keys[0]),
         "only the nominal unit changes between same-dimension bounded types"
     );
 }
@@ -136,13 +187,14 @@ fn bounded_quantity_identity_retains_both_exact_endpoints_and_unit() {
 #[trace("TC-413", "FR-092-AC-30")]
 #[test]
 fn bounded_quantity_missing_reversed_or_compound_endpoints_are_refused() {
-    let metre = UnitId::declared(node_key(METRE));
+    let metre = UnitId::Declared(node_key(METRE));
     let types = [
-        bounded(metre.clone(), None, Some(rational(2, 1))),
-        bounded(metre.clone(), Some(rational(0, 1)), None),
+        bounded(unit_copy(&metre), None, Some(rational(2, 1))),
+        bounded(unit_copy(&metre), Some(rational(0, 1)), None),
         bounded(metre, Some(rational(2, 1)), Some(rational(0, 1))),
         bounded(
-            UnitId::compound(vec![]),
+            UnitId::from_compound_terms(vec![], bounds(), storage())
+                .expect("within the fixture limits"),
             Some(rational(0, 1)),
             Some(rational(2, 1)),
         ),
@@ -167,14 +219,14 @@ fn bounded_quantity_missing_reversed_or_compound_endpoints_are_refused() {
 #[test]
 fn bounded_quantity_add_and_less_than_preserve_operand_types() {
     let ty = bounded(
-        UnitId::declared(node_key(METRE)),
+        UnitId::Declared(node_key(METRE)),
         Some(rational(0, 1)),
         Some(rational(2, 1)),
     );
     let package = check_declarations(PackageDeclarations {
         types: TypeEnvironment::default().with_units(units()),
         aliases: vec![
-            ("Bounded".into(), ty.clone()),
+            ("Bounded".into(), copied(&ty)),
             ("Alias".into(), ty),
             ("Length".into(), quantity(METRE)),
         ],
@@ -218,7 +270,7 @@ fn bounded_quantity_add_and_less_than_preserve_operand_types() {
 #[test]
 fn bounded_quantity_ordering_keeps_dimension_and_unit_refusals() {
     let length = bounded(
-        UnitId::declared(node_key(METRE)),
+        UnitId::Declared(node_key(METRE)),
         Some(rational(0, 1)),
         Some(rational(2, 1)),
     );
@@ -245,7 +297,6 @@ fn bounded_quantity_ordering_keeps_dimension_and_unit_refusals() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("distinct dimensions refuse");
     assert!(
@@ -265,7 +316,7 @@ fn bounded_quantity_ordering_keeps_dimension_and_unit_refusals() {
 #[test]
 fn bounded_quantity_negation_is_operator_ineligible() {
     let length = bounded(
-        UnitId::declared(node_key(METRE)),
+        UnitId::Declared(node_key(METRE)),
         Some(rational(0, 1)),
         Some(rational(2, 1)),
     );
@@ -292,7 +343,6 @@ fn bounded_quantity_negation_is_operator_ineligible() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a bounded operand refuses");
     assert_eq!(refusals.len(), 1, "{refusals:?}");

@@ -3,8 +3,10 @@
 
 use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
-use filament_exact::EffectiveId;
-use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
+use crate::check::test_exact::{
+    bounds, effective_id, option_of, storage, type_environment,
+};
+use filament_semantic_value::declaration::ObjectTypeDeclaration;
 
 fn ship() -> OperationDeclaration {
     filament_checked::construct::operation_declaration(
@@ -20,15 +22,14 @@ fn ship() -> OperationDeclaration {
 /// though `conforms` is reflexive.
 #[test]
 fn an_operation_of_an_unadmitted_type_resolves_missing() {
-    let unadmitted = EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("test", "n7"),
-    );
+    let unadmitted = effective_id(None, "test", "n7");
     let mut table = OperationTable::default();
     filament_checked::construct::declare_operations(&mut table, unadmitted.clone(), vec![ship()]);
-    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+    let types = type_environment([], []);
     assert_eq!(
-        table.resolve(&types, unadmitted.clone(), "ship"),
+        table
+            .resolve(&types, unadmitted.clone(), "ship", bounds(), storage())
+            .expect("within the fixture limits"),
         OperationLookup::Missing
     );
 }
@@ -37,19 +38,17 @@ fn an_operation_of_an_unadmitted_type_resolves_missing() {
 /// it, declared by that type.
 #[test]
 fn an_operation_of_an_admitted_type_resolves_declared() {
-    let admitted = EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("test", "n8"),
-    );
+    let admitted = effective_id(None, "test", "n8");
     let mut table = OperationTable::default();
     filament_checked::construct::declare_operations(&mut table, admitted.clone(), vec![ship()]);
-    let types = TypeEnvironment::new(
+    let types = type_environment(
         [],
         [ObjectTypeDeclaration::new(admitted.clone(), "M::A", vec![])],
-    )
-    .expect("one object type admits");
+    );
     assert_eq!(
-        table.resolve(&types, admitted.clone(), "ship"),
+        table
+            .resolve(&types, admitted.clone(), "ship", bounds(), storage())
+            .expect("within the fixture limits"),
         OperationLookup::Declared {
             declaring: admitted,
             operation: &ship(),
@@ -68,19 +67,19 @@ fn omitted_optional_parameter_is_the_same_value_as_explicit_absent() {
     let operation = construct::operation_declaration_with_optional_parameters(
         construct::operation_declaration(
             "sample",
-            vec![("maybe".to_owned(), ValueType::option(ValueType::Integer))],
+            vec![("maybe".to_owned(), option_of(ValueType::Integer))],
             None,
             OperationEffect::default(),
         ),
         &[true],
     );
-    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+    let types = type_environment([], []);
     let mut omitted_references =
-        References::over_for_test(&[], &types, &[]).expect("empty declared catalog");
+        References::over_for_test(&[], &types, &[], bounds(), storage()).expect("empty declared catalog");
     let omitted = admit_parameters_for_test(&mut omitted_references, &operation, &[])
         .expect("an optional argument may be omitted");
     let mut explicit_references =
-        References::over_for_test(&[], &types, &[]).expect("empty declared catalog");
+        References::over_for_test(&[], &types, &[], bounds(), storage()).expect("empty declared catalog");
     let explicit = admit_parameters_for_test(
         &mut explicit_references,
         &operation,

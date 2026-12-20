@@ -14,8 +14,11 @@ use fsl_replay_spine::admitted::{context_of, AdmittedContext, AdmittedRefusal};
 use fsl_replay_spine::spine::compile::{CompileRequest, CompileUnit};
 use fsl_replay_spine::spine::{DependencyInput, EmittedUnit};
 
+use filament_contract_model::NativeJoinBudget;
+use fsl_foundation::exec::Exec;
 use fsl_package::UseEmissionBudget;
 use fsl_replay_certificate_check::execute::{compilation, ReplayRefusal};
+use fsl_replay_spine::route::route_exec;
 
 mod frame_selection;
 pub use frame_selection::{
@@ -29,16 +32,20 @@ pub fn recompile(
     request: &fsl_replay_certificate_check::request::ReplayRequest,
     packages: &ModelPackageInput,
     limits: &fsl_replay_base::limits::CallerLimits,
-    exec: &fsl_foundation::exec::Exec<'_>,
+    exec: &Exec<'_>,
 ) -> Result<fsl_replay_certificate_check::execute::recompile::Recompiled, ReplayRefusal> {
     fsl_replay_certificate_check::execute::recompile::recompile::<UseEmissionBudget>(
         request, packages, limits, exec,
     )
 }
 
-/// Compile and emit a package under the supplied stage and replay limits.
-pub fn compile_package(request: CompileRequest<'_>) -> Result<EmittedUnit, ReplayRefusal> {
-    compilation::compile_package::<UseEmissionBudget>(request)
+/// Compile and emit a package under the supplied stage and replay limits,
+/// on the caller's route.
+pub fn compile_package(
+    request: CompileRequest<'_>,
+    exec: &Exec<'_>,
+) -> Result<EmittedUnit, ReplayRefusal> {
+    compilation::compile_package::<UseEmissionBudget>(request, exec)
 }
 
 /// Retain a checked closure from the same source compilation as replay.
@@ -48,15 +55,19 @@ pub fn acquire_checked_closure(
     dependencies: &DependencyInput,
     limits: StageLimits,
     replay_limits: ReplayLimits,
+    native: &NativeJoinBudget,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_request::<UseEmissionBudget>(CompileRequest::new(
-        unit,
-        packages,
-        dependencies,
-        limits,
-        replay_limits,
-    ))?;
-    retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package)
+    let exec = route_exec(native.bounds());
+    let compiled = recompile_request::<UseEmissionBudget>(
+        CompileRequest::new(unit, packages, dependencies, limits, replay_limits),
+        &exec,
+    )?;
+    retain_compiled_closure(
+        &compiled.checked,
+        compiled.emitted,
+        compiled.package,
+        native,
+    )
 }
 
 /// Compile the request as [`compile_package`] does and return the
@@ -72,14 +83,16 @@ pub fn acquire_checked_closure(
 /// a broken FSL invariant.
 pub fn compile_admitted(
     request: CompileRequest<'_>,
+    native: &NativeJoinBudget,
 ) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    let compiled = recompile_request::<UseEmissionBudget>(request)?;
+    let exec = route_exec(native.bounds());
+    let compiled = recompile_request::<UseEmissionBudget>(request, &exec)?;
     let context = context_of(
         compiled.checked.package(),
         &compiled.package,
         compiled.emitted.package(),
-    )
-    .map_err(AdmittedRefusal::Fault)?;
+        native,
+    )?;
     Ok(compiled.emitted.with_context(context))
 }
 
@@ -93,10 +106,20 @@ pub fn acquire_checked_closure_with_integer_division(
     integer_division: &filament_checked::integer_division::AdmittedIntegerDivision,
     limits: StageLimits,
     replay_limits: ReplayLimits,
+    native: &NativeJoinBudget,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_request::<UseEmissionBudget>(CompileRequest {
-        integer_division: Some(integer_division),
-        ..CompileRequest::new(unit, packages, dependencies, limits, replay_limits)
-    })?;
-    retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package)
+    let exec = route_exec(native.bounds());
+    let compiled = recompile_request::<UseEmissionBudget>(
+        CompileRequest {
+            integer_division: Some(integer_division),
+            ..CompileRequest::new(unit, packages, dependencies, limits, replay_limits)
+        },
+        &exec,
+    )?;
+    retain_compiled_closure(
+        &compiled.checked,
+        compiled.emitted,
+        compiled.package,
+        native,
+    )
 }

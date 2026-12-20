@@ -131,7 +131,7 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool> SourceWrite
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
-    ) -> Result<Emission, EmitRefusal> {
+    ) -> Result<std::sync::Arc<Emission>, EmitRefusal> {
         UseEmissionBudget::dependency(package, selections, limits, cancel)
     }
 

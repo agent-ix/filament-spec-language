@@ -17,9 +17,42 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Not;
 
-use filament_exact::Integer;
+use filament_exact::{Bounds, Integer, Stop, StorageBudget};
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
+
+/// An integer literal of the script as its canonical decimal text, rendered
+/// once under the encoder's bounds: a printed literal is all a script
+/// keeps of an integer.
+#[derive(Clone, Eq, PartialEq)]
+pub(super) struct IntLiteral(Box<str>);
+
+impl IntLiteral {
+    /// `value` as a literal.
+    ///
+    /// # Errors
+    /// The kernel stop of rendering `value` under `bounds` and `storage`.
+    pub(super) fn of(
+        value: &Integer,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self(
+            value.to_decimal_text(bounds, storage)?.as_str().into(),
+        ))
+    }
+
+    /// The literal `0`.
+    pub(super) fn zero() -> Self {
+        Self("0".into())
+    }
+}
+
+impl fmt::Debug for IntLiteral {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// An SMT sort the encoding declares.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -78,7 +111,7 @@ pub(super) enum Term {
     /// prints as it does.
     Cond(bool),
     /// An integer literal.
-    Int(Integer),
+    Int(IntLiteral),
     /// A declared constant, by its printed symbol.
     Const(String),
     /// `(not t)`.
@@ -100,9 +133,9 @@ pub(super) enum Term {
     /// `(- t)`.
     Negate(Box<Term>),
     /// `(* n t)` for a literal `n`.
-    Scale(Integer, Box<Term>),
+    Scale(IntLiteral, Box<Term>),
     /// `(mod t n)` for a literal `n` other than zero.
-    Modulo(Box<Term>, Integer),
+    Modulo(Box<Term>, IntLiteral),
     /// `(ite c t e)`.
     If(Box<Term>, Box<Term>, Box<Term>),
 }
@@ -204,11 +237,11 @@ impl Term {
     /// the product of two non-literals is not linear.
     pub(super) fn times(mut self, mut other: Self) -> Option<Self> {
         if let Self::Int(factor) = &mut self {
-            let factor = std::mem::replace(factor, Integer::zero());
+            let factor = std::mem::replace(factor, IntLiteral::zero());
             return Some(Self::Scale(factor, Box::new(other)));
         }
         if let Self::Int(factor) = &mut other {
-            let factor = std::mem::replace(factor, Integer::zero());
+            let factor = std::mem::replace(factor, IntLiteral::zero());
             return Some(Self::Scale(factor, Box::new(self)));
         }
         None
@@ -445,7 +478,7 @@ impl Term {
 enum Piece<'t> {
     Term(&'t Term),
     Text(&'static str),
-    Integer(&'t Integer),
+    Integer(&'t IntLiteral),
 }
 
 impl Drop for Term {
@@ -568,15 +601,15 @@ impl std::ops::Not for Term {
     }
 }
 
-fn print_integer(value: &Integer, out: &mut String) {
-    let text = value.to_string();
+fn print_integer(value: &IntLiteral, out: &mut String) {
+    let text = &value.0;
     match text.strip_prefix('-') {
         Some(magnitude) => {
             out.push_str("(- ");
             out.push_str(magnitude);
             out.push(')');
         }
-        None => out.push_str(&text),
+        None => out.push_str(text),
     }
 }
 

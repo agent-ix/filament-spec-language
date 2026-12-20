@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Graph evidence acquisition bound to the settlement's checked owner.
 
-use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::certificate::subject::vocabulary::{
@@ -60,7 +60,7 @@ impl GraphReplayData<'_> {
         self,
         selection: GraphReplaySelection<'_, '_, '_, '_, '_>,
         model_limits: ModelCheckLimits,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
         owner: &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let GraphReplaySelection {
@@ -69,9 +69,7 @@ impl GraphReplayData<'_> {
             claim,
             reading,
         } = selection;
-        let bounds = fsl_replay_spine::route::route_bounds(selected.limits.meter, cancel);
-        let exec = fsl_replay_spine::route::route_exec(&bounds);
-        fsl_replay_certificate_check::model_check::replay::poll_cancel(&exec)?;
+        fsl_replay_certificate_check::model_check::replay::poll_cancel(ctx)?;
         use crate::settlement_replay::TraceReplayRoute;
         if self.envelope.occurrence_key() != claim {
             return Err(ReplayRefusal::ModelGraphMismatch {
@@ -104,7 +102,7 @@ impl GraphReplayData<'_> {
                     package,
                     &emission_selections,
                     selected.limits.emit,
-                    cancel,
+                    ctx.bounds().cancel(),
                 )
                 .map_err(|error| ReplayRefusal::Provision(Box::new(error)))?;
                 (
@@ -155,12 +153,19 @@ impl GraphReplayData<'_> {
                 .map_err(ReplayRefusal::PackageWireRead)?,
             obligation_identity: envelope.claim_triple().clone(),
             profile_selections: envelope.profile_selections().to_vec(),
-            declared_domains: envelope.declared_domains().to_vec(),
+            declared_domains: envelope
+                .declared_domains()
+                .iter()
+                .map(|domain| domain.checked_copy(ctx.bounds(), ctx.builder()))
+                .collect::<Result<_, _>>()
+                .map_err(|stop| {
+                    fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+                })?,
             backend: envelope.backend().as_str().to_owned(),
             dependencies,
             byte_provision,
-            source: ReplaySource::ModelGraph(Box::new(envelope)),
-            accounting_limits: selected.limits.meter,
+            value_limits: envelope.run_limits(),
+            source: std::sync::Arc::new(ReplaySource::ModelGraph(Box::new(envelope))),
             stage_limits,
             documents: crate::settlement_replay::documents(selected, &[], owner)?,
             certificate: None,
@@ -183,7 +188,12 @@ impl GraphReplayData<'_> {
                 },
                 &emission_selections,
                 self.expected_over,
-                selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
+                fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
+                    reference_budget: selected.reference_budget.clone(),
+                    identity: model_limits.identity,
+                    replay_limits: self.limits,
+                    ctx,
+                },
             )?,
             Some((_, supply)) => fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_from_package(
                 fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
@@ -198,7 +208,7 @@ impl GraphReplayData<'_> {
                     reference_budget: selected.reference_budget.clone(),
                     identity: model_limits.identity,
                     replay_limits: self.limits,
-                    exec: &exec,
+                    ctx,
                 },
             )?,
         };
@@ -325,7 +335,7 @@ mod tests {
             normalization: Default::default(),
             observation: Default::default(),
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 97 },
-            meter: fsl_replay_spine::route::test_limits(),
+            meter: fsl_replay_base::limits::spine_limits::default_accounting(101),
             emit: fsl_package_base::EmitLimits::fixture(),
         }
     }
@@ -362,6 +372,7 @@ mod tests {
             fsl_replay_base::limits::spine_limits::StageLimits::decode(stage, true).unwrap();
         let caller = fsl_replay_certificate_check::execute::recompile::request_limits(
             &stage,
+            subject.meter,
             ReplayLimits::default(),
         )
         .unwrap();

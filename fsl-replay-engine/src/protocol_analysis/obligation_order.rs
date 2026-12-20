@@ -220,7 +220,12 @@ mod tests {
 
     fn subject(name: &str) -> NodeSubject {
         NodeSubject {
-            anchor: crate::protocol_analysis::fixture_node_key(name),
+            anchor: NodeKey::new(
+                "fixture",
+                vec![filament_exact::PathSegment::Text(name.to_owned())],
+                0,
+            )
+            .expect("fixture structural identity"),
             member: None,
         }
     }

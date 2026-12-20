@@ -1,46 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Private-consumer controls use the owner's thread-local allocator fixture.
 use super::*;
-use filament_semantic_value::declaration::{StorageRequest, StorageUnit, TypeCheckError};
+use crate::check::test_exact::{
+    bounds, collection_of, effective_id, node_key_of, option_of, scope_over, storage,
+    type_environment,
+};
+use filament_exact::{PhysicalStop, Stop};
+use filament_semantic_value::declaration::TypeCheckError;
 use ix_trace_rs::trace;
 
 fn scope() -> Scope {
-    scope_with_types(TypeEnvironment::new([], []).unwrap())
-}
-
-fn scope_with_types(types: TypeEnvironment) -> Scope {
-    Scope::new(
-        types,
-        OperationTable::default(),
-        vec![],
-        vec![],
-        vec![],
-        None,
-        vec![],
-    )
+    scope_over(type_environment([], []))
 }
 
 fn key(name: &str) -> NodeKey {
-    NodeKey::new(
-        "declared-type-test".to_owned(),
+    node_key_of(
+        "declared-type-test",
         vec![filament_exact::PathSegment::Text(name.to_owned())],
         0,
     )
-    .unwrap()
+    .expect("an admissible fixture key")
 }
 
 fn object(name: &str) -> EffectiveId {
-    EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("declared-type-test", name),
-    )
+    effective_id(None, "declared-type-test", name)
 }
 
 #[trace("TC-1339", "FR-534-AC-2", "FR-534-AC-4")]
 #[test]
 fn owner_traversal_denial_retains_request_and_allows_identical_retry() {
     let scope = scope();
-    let before = scope.types.clone();
+    let before = scope
+        .types
+        .checked_copy(bounds(), storage())
+        .expect("within the fixture limits");
     let signatures = Signatures::default();
     let mut nodes = 0;
     let typer = Typer::new(
@@ -49,32 +42,30 @@ fn owner_traversal_denial_retains_request_and_allows_identical_retry() {
         CheckingLimits::default(),
         &mut nodes,
         ClauseKind::Body,
-        crate::check::family::fixtures::leaked_exec(),
     );
-    let ty = ValueType::option(ValueType::Integer);
+    let ty = option_of(ValueType::Integer);
     let location = Location::at(Origin::Expression, &[2, 4]);
     let fresh = typer.check_declared_type(&ty, &location);
     assert!(fresh.is_ok());
     fsv_failing_allocator::arm(0);
-    let owner_failure = scope.types.try_check_type(&ty);
+    let owner_failure = scope.types.try_check_type(&ty, bounds(), storage());
     let owner_denied = fsv_failing_allocator::disarm();
-    let Err(TypeCheckError::Allocation(request)) = owner_failure else {
+    let Err(TypeCheckError::Stopped(Stop::Physical(request))) = owner_failure else {
         panic!("the owner must expose the denied traversal request");
     };
-    assert_eq!(
-        request,
-        StorageRequest::new(1, StorageUnit::AdditionalElements)
-    );
+    let PhysicalStop::Allocation { requested_bytes } = request else {
+        panic!("the denied request is an allocation");
+    };
+    assert_eq!(owner_denied, Some(requested_bytes));
     fsv_failing_allocator::arm(0);
     let failed = typer.check_declared_type(&ty, &location);
     let denied = fsv_failing_allocator::disarm();
-    assert_eq!(denied, Some(core::mem::size_of::<&ValueType>()));
     assert_eq!(denied, owner_denied);
     let failure = failed.expect_err("the real owner root-worklist reservation must fail");
     assert_eq!(failure.location, location);
     assert!(matches!(
         failure.cause.as_ref(),
-        CheckCause::TypeCheckAllocation(found) if *found == request
+        CheckCause::TypeCheckStorage(found) if *found == request
     ));
     assert_eq!(
         failure.cause.code(),
@@ -89,7 +80,7 @@ fn owner_traversal_denial_retains_request_and_allows_identical_retry() {
         failure.cause.type_check_fields(),
         Some(BTreeMap::from([(
             "requested",
-            "additional-elements:1".to_owned()
+            format!("bytes:{requested_bytes}")
         )]))
     );
     assert_eq!(scope.types, before);
@@ -108,10 +99,10 @@ fn local_clock_type_walk_denial_is_a_typed_refusal() {
         CheckingLimits::default(),
         &mut nodes,
         ClauseKind::Body,
-        crate::check::family::fixtures::leaked_exec(),
     );
-    let ty = ValueType::option(ValueType::Reference(
-        crate::model::clock_reference::clock_reference_target(),
+    let ty = option_of(ValueType::Reference(
+        crate::model::clock_reference::clock_reference_target(bounds(), storage())
+            .expect("within the fixture limits"),
     ));
     let location = Location::at(Origin::Expression, &[3, 2]);
 
@@ -120,7 +111,7 @@ fn local_clock_type_walk_denial_is_a_typed_refusal() {
     let owner_allocations = (0..32)
         .find(|successful| {
             fsv_failing_allocator::arm(*successful);
-            let owner = scope.types.try_check_type(&ty);
+            let owner = scope.types.try_check_type(&ty, bounds(), storage());
             let denied = fsv_failing_allocator::disarm();
             denied.is_none() && matches!(owner, Err(TypeCheckError::Refused(_)))
         })
@@ -134,47 +125,43 @@ fn local_clock_type_walk_denial_is_a_typed_refusal() {
     assert_eq!(refusal.location, location);
     assert!(matches!(
         refusal.cause.as_ref(),
-        CheckCause::TypeCheckAllocation(request)
-            if *request == StorageRequest::new(1, StorageUnit::AdditionalElements)
+        CheckCause::TypeCheckStorage(PhysicalStop::Allocation { requested_bytes })
+            if *requested_bytes == core::mem::size_of::<&ValueType>()
     ));
 }
 
 #[trace("TC-1339", "FR-534-AC-3")]
 #[test]
-fn owner_storage_classes_and_units_survive_conversion() {
+fn owner_storage_classes_survive_conversion() {
     let location = Location::at(Origin::Expression, &[3, 1]);
-    for (amount, unit, name) in [
-        (17, StorageUnit::Bytes, "bytes"),
-        (29, StorageUnit::AdditionalElements, "additional-elements"),
-    ] {
-        let request = StorageRequest::new(amount, unit);
-        for (error, expected, field, cause) in [
+    for (amount, name) in [(17_usize, "bytes"), (29, "bytes")] {
+        for (request, field, value, cause) in [
             (
-                TypeCheckError::Allocation(request),
-                CheckCause::TypeCheckAllocation(request),
+                PhysicalStop::Allocation {
+                    requested_bytes: amount,
+                },
                 "requested",
+                format!("{name}:{amount}"),
                 "allocation-failed",
             ),
             (
-                TypeCheckError::Capacity(request),
-                CheckCause::TypeCheckCapacity(request),
+                PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Exact(amount as u64),
+                },
                 "upstream",
+                format!("{:?}", filament_exact::Needed::Exact(amount as u64)),
                 "reservation-size-overflow",
             ),
         ] {
-            let refusal = SemanticCheckRefusal::from_type_check(&location, error);
+            let refusal = SemanticCheckRefusal::from_type_check(
+                &location,
+                TypeCheckError::Stopped(Stop::Physical(request.clone())),
+            );
             assert_eq!(refusal.location, location);
-            match expected {
-                CheckCause::TypeCheckAllocation(expected) => assert!(matches!(
-                    refusal.cause.as_ref(),
-                    CheckCause::TypeCheckAllocation(found) if *found == expected
-                )),
-                CheckCause::TypeCheckCapacity(expected) => assert!(matches!(
-                    refusal.cause.as_ref(),
-                    CheckCause::TypeCheckCapacity(found) if *found == expected
-                )),
-                _ => unreachable!("the expected type-check cause is a storage outcome"),
-            }
+            assert!(matches!(
+                refusal.cause.as_ref(),
+                CheckCause::TypeCheckStorage(found) if *found == request
+            ));
             assert_eq!(
                 refusal.cause.type_check_stage(),
                 Some(CheckingStage::Typing)
@@ -186,7 +173,7 @@ fn owner_storage_classes_and_units_survive_conversion() {
             assert_eq!(refusal.cause.cause(), Some(cause));
             assert_eq!(
                 refusal.cause.type_check_fields(),
-                Some(BTreeMap::from([(field, format!("{name}:{amount}"))]))
+                Some(BTreeMap::from([(field, value)]))
             );
         }
     }
@@ -198,7 +185,7 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
     use filament_semantic_value::declaration::{CompositeDeclaration, ObjectTypeDeclaration};
     let record = key("Record");
     let reference = object("Object");
-    let types = TypeEnvironment::new(
+    let types = type_environment(
         [CompositeDeclaration::new(
             record.clone(),
             "Record",
@@ -209,9 +196,8 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
             "Object",
             vec![],
         )],
-    )
-    .unwrap();
-    let scope = scope_with_types(types);
+    );
+    let scope = scope_over(types);
     let signatures = Signatures::default();
     let mut nodes = 0;
     let typer = Typer::new(
@@ -220,7 +206,6 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
         CheckingLimits::default(),
         &mut nodes,
         ClauseKind::Body,
-        crate::check::family::fixtures::leaked_exec(),
     );
     let location = Location::at(Origin::Expression, &[5, 2]);
     for ty in [
@@ -228,10 +213,10 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
         ValueType::Integer,
         ValueType::Composite(record),
         ValueType::Reference(reference),
-        ValueType::option(ValueType::option(ValueType::Integer)),
-        ValueType::collection(CollectionType::new(
+        option_of(option_of(ValueType::Integer)),
+        collection_of(CollectionType::new(
             CollectionKind::Sequence,
-            ValueType::collection(CollectionType::new(
+            collection_of(CollectionType::new(
                 CollectionKind::Set,
                 ValueType::Integer,
                 None,
@@ -247,9 +232,9 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
         ))
     };
     let collection =
-        |kind, element| ValueType::collection(CollectionType::new(kind, element, None));
+        |kind, element| collection_of(CollectionType::new(kind, element, None));
     let map_of = |values| {
-        ValueType::map(
+        crate::check::test_exact::map_of(
             filament_exact::MapType::new(ValueType::Integer, values, None).expect("a leaf key"),
         )
     };
@@ -261,7 +246,7 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
         collection(CollectionKind::OrderedSet, ieee()),
         collection(
             CollectionKind::Bag,
-            collection(CollectionKind::Set, ValueType::option(ieee())),
+            collection(CollectionKind::Set, option_of(ieee())),
         ),
         collection(CollectionKind::Sequence, map_of(ieee())),
     ] {
@@ -296,7 +281,7 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
     // refusal is reported.
     let competing = collection(
         CollectionKind::Bag,
-        collection(CollectionKind::Set, map_of(ValueType::option(ieee()))),
+        collection(CollectionKind::Set, map_of(option_of(ieee()))),
     );
     let refusal = typer
         .check_declared_type(&competing, &location)

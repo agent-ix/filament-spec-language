@@ -491,7 +491,7 @@ fn check_predicate<'a>(
         checking_limits: declarations.checking_limits,
         location: &location,
         nodes_used,
-        exec: declarations.exec,
+        cancel: declarations.cancel,
         staged: declarations.staged,
         preconditions: &[],
     };
@@ -503,6 +503,7 @@ fn check_predicate<'a>(
                 Some(&declaration.selection),
                 declarations.scope.types(),
                 Some(&operand.spans),
+                crate::check::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()),
             ) {
                 Some(refusal) => Err(refusal),
                 None => Ok(typed),
@@ -717,17 +718,20 @@ pub struct PackageStateGraphForm {
 /// # Errors
 ///
 /// [`super::PackageClauseRefusal`] when the predicates do not fit the
-/// form's roles or the `over` type does not classify.
+/// form's roles or the `over` type does not classify, which it does under
+/// `bounds` and `storage`.
 pub fn package_state_graph_claim(
     form: PackageStateGraphForm,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     position_limit: u64,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(CheckedStateGraphClaim, StateGraphClaimFacts), super::PackageClauseRefusal> {
     use super::PackageClauseRefusal::{Domains, Shape};
     use filament_checked::construct;
     if let Some((_, object)) = &form.over {
         let over = ValueType::Reference(object.clone());
-        crate::family::requirements::classify_domains(&[&over], types, position_limit)
+        crate::family::requirements::classify_domains(&[&over], types, position_limit, bounds, storage)
             .map_err(Domains)?;
     }
     let roles: Vec<PredicateRole> = form.predicates.iter().map(|p| p.role()).collect();

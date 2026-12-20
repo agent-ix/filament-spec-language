@@ -104,6 +104,7 @@ pub use vocabulary::{
 
 use filament_exact::NodeKey;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
@@ -113,20 +114,23 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::{Integer, Rational, ValueType};
+use filament_exact::{Integer, IntegerArithmetic, Rational, RationalArithmetic, ValueType};
+
+/// The zone-clock carries and scaled constant resets of one step.
+type ClockUpdates = (Vec<(usize, usize)>, Vec<(usize, Integer)>);
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
-    position_automaton, AutomatonError, ClockedEdge, Read, Stamp, WindowAtomStop, WindowClaim,
+    position_automaton, AutomatonError, ClockedEdge, Read, Stamp, TimedClaimError, WindowAtomStop, WindowClaim,
     WindowRefusal,
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
-    TimedStop, TimedSubjectRefusal, TimedSystem, TimedVacuity,
+    TimedStop, TimedState, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_package_base::{
     AnalysisEmission, CheckedPackage, EmitRefusal, EmittedPackage, PackageProvision,
@@ -144,6 +148,7 @@ use ix_trace_rs::implements;
 use super::closure::CertificateRejection;
 use super::simulation::{failed_step_of, position_matches};
 use super::subject::{own_clause, CheckedSubject};
+use super::exact_ops::{self, LentRoute, Route as _, Settle};
 use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::refinement::{
@@ -151,6 +156,10 @@ use crate::refinement::{
     StepVerdict, SubjectRefusal, Taken,
 };
 use crate::timed::{clock_constraints, follow_carries};
+use fsl_replay_base::certificate::task_product::vocabulary::{
+    TaskClockCeiling, TaskDiagonalConstraint, TaskProductCertificate, TaskQueueBound,
+    TaskSubtraction,
+};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
@@ -228,40 +237,133 @@ pub type ZoneCertificate<O, Z = Zone> = vocabulary::ZoneCertificate<O, Z>;
 /// # Errors
 ///
 /// [`ZoneError::MatrixShape`] when a node's matrix is not its dimension
-/// squared, which [`StoredZone::new`] never builds.
+/// squared, which [`StoredZone::new`] never builds, and [`ZoneError::Stopped`]
+/// when the route stops reading a matrix or copying a member.
+///
+/// The stored certificate stays its owner's: every exact member is copied
+/// under the route's bounds and storage.
 pub fn read_stored_certificate<O: Clone + ZoneObligation>(
     certificate: &StoredZoneCertificate<O>,
+    exec: &EvalContext<'_>,
 ) -> Result<ZoneCertificate<O>, ZoneError> {
-    let nodes = certificate
-        .nodes
-        .iter()
-        .map(|node| {
-            Ok(CertNode {
-                state_key: node.state_key.clone(),
-                automaton_state: node.automaton_state,
-                zone: Zone::from_stored_bounds(
-                    node.zone.dim(),
-                    node.zone.bounds().iter().cloned(),
-                )?,
-                locked: node.locked,
-                product: node.product,
-            })
-        })
-        .collect::<Result<Vec<_>, ZoneError>>()?;
+    let mut nodes = Vec::new();
+    exact_ops::growth(&mut nodes, certificate.nodes.len(), exec)?;
+    for node in &certificate.nodes {
+        let mut bounds = Vec::new();
+        exact_ops::growth(&mut bounds, node.zone.bounds().len(), exec)?;
+        for bound in node.zone.bounds() {
+            bounds.push(match bound {
+                Some((constant, strict)) => Some((exact_ops::copy_integer(constant, exec)?, *strict)),
+                None => None,
+            });
+        }
+        nodes.push(CertNode {
+            state_key: node.state_key.clone(),
+            automaton_state: node.automaton_state,
+            zone: Zone::from_stored_bounds(node.zone.dim(), bounds, exec)?,
+            locked: node.locked,
+            product: node.product,
+        });
+    }
+    let mut edges = Vec::new();
+    exact_ops::growth(&mut edges, certificate.edges.len(), exec)?;
+    for edge in &certificate.edges {
+        edges.push(CertEdge {
+            from: edge.from,
+            transition: edge.transition.clone(),
+            task_transition: edge.task_transition.clone(),
+            part: edge.part,
+            horizon: edge
+                .horizon
+                .as_deref()
+                .map(|horizon| exact_ops::copy_place_constraints(horizon, exec))
+                .transpose()?,
+            to: edge.to,
+            silent: edge.silent.clone(),
+        });
+    }
+    let mut initials = Vec::new();
+    exact_ops::growth(&mut initials, certificate.initials.len(), exec)?;
+    initials.extend_from_slice(&certificate.initials);
     Ok(ZoneCertificate {
         obligation: certificate.obligation.clone(),
-        scale: certificate.scale.clone(),
-        lu_bounds: certificate.lu_bounds.clone(),
+        scale: exact_ops::copy_integer(&certificate.scale, exec)?,
+        lu_bounds: exact_ops::copy_lu_bounds(&certificate.lu_bounds, exec)?,
         nodes,
-        edges: certificate.edges.clone(),
-        initials: certificate.initials.clone(),
+        edges,
+        initials,
         components: certificate.components.clone(),
         non_zeno: certificate.non_zeno,
         divergence: certificate.divergence.clone(),
         admitted: certificate.admitted.clone(),
         state_graph: certificate.state_graph.clone(),
         refinement: certificate.refinement.clone(),
-        task_product: certificate.task_product.clone(),
+        task_product: certificate
+            .task_product
+            .as_ref()
+            .map(|task_product| copy_task_product(task_product, exec))
+            .transpose()?,
+    })
+}
+
+/// A copy of `certificate`, each exact constant admitted against the route.
+fn copy_task_product(
+    certificate: &TaskProductCertificate,
+    exec: &EvalContext<'_>,
+) -> Result<TaskProductCertificate, filament_exact::Stop> {
+    let mut clock_ceilings = Vec::new();
+    exact_ops::growth(&mut clock_ceilings, certificate.clock_ceilings.len(), exec)?;
+    for ceiling in &certificate.clock_ceilings {
+        clock_ceilings.push(TaskClockCeiling {
+            clock: ceiling.clock.clone(),
+            maximum: exact_ops::copy_integer(&ceiling.maximum, exec)?,
+        });
+    }
+    let mut diagonal_constraints = Vec::new();
+    exact_ops::growth(
+        &mut diagonal_constraints,
+        certificate.diagonal_constraints.len(),
+        exec,
+    )?;
+    for constraint in &certificate.diagonal_constraints {
+        diagonal_constraints.push(TaskDiagonalConstraint {
+            left: constraint.left.clone(),
+            operator: constraint.operator,
+            right: constraint.right.clone(),
+            constant: exact_ops::copy_integer(&constraint.constant, exec)?,
+        });
+    }
+    let mut queue_bounds = Vec::new();
+    exact_ops::growth(&mut queue_bounds, certificate.queue_bounds.len(), exec)?;
+    for bound in &certificate.queue_bounds {
+        queue_bounds.push(TaskQueueBound {
+            task_set: bound.task_set.clone(),
+            task: bound.task.clone(),
+            arrival: bound.arrival,
+            interarrival: exact_ops::copy_rational(&bound.interarrival, exec)?,
+            relative_deadline: exact_ops::copy_rational(&bound.relative_deadline, exec)?,
+            max_jitter: exact_ops::copy_rational(&bound.max_jitter, exec)?,
+            work_lower: exact_ops::copy_rational(&bound.work_lower, exec)?,
+            work_upper: exact_ops::copy_rational(&bound.work_upper, exec)?,
+            max_jobs: bound.max_jobs,
+        });
+    }
+    let mut subtractions = Vec::new();
+    exact_ops::growth(&mut subtractions, certificate.subtractions.len(), exec)?;
+    for subtraction in &certificate.subtractions {
+        subtractions.push(TaskSubtraction {
+            transition: subtraction.transition.clone(),
+            clock: subtraction.clock.clone(),
+            constant: exact_ops::copy_integer(&subtraction.constant, exec)?,
+        });
+    }
+    Ok(TaskProductCertificate {
+        abstraction: certificate.abstraction,
+        clock_ceilings,
+        diagonal_constraints,
+        queue_bounds,
+        subtractions,
+        time_progress: certificate.time_progress,
     })
 }
 
@@ -277,7 +379,8 @@ pub struct ZoneCertificateRequest<'a> {
     /// Package-route subjects return `Ok(None)`. A typed producer refusal is
     /// retained and consulted only by the refinement path that reads this
     /// provision; other certificate items preserve their existing result.
-    pub package_provision: Result<Option<PackageProvision>, fsl_package_read::ImportViewRefusal>,
+    pub package_provision:
+        Result<Option<&'a PackageProvision>, &'a fsl_package_read::ImportViewRefusal>,
     /// The alias of the model whose time source and timed model the
     /// subject is read under (FR-230).
     pub model: &'a str,
@@ -423,13 +526,16 @@ mod obligation_identity {
 /// }
 /// impl Eq for Scope {}
 /// #[trace("FR-1051-AC-42")]
-/// fn read(stored: &StoredZoneCertificate<ItemObligation<Scope>>) {
-///     let _ = read_stored_certificate(stored);
+/// fn read(
+///     stored: &StoredZoneCertificate<ItemObligation<Scope>>,
+///     exec: &fsl_eval::context::EvalContext<'_>,
+/// ) {
+///     let _ = read_stored_certificate(stored, exec);
 /// }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_foundation::exec::Exec;
+/// use fsl_eval::context::EvalContext;
 /// use fsl_route::deadlock::ItemObligation;
 /// use fsl_replay_certificate_check::certificate::zone_certificate::{check_zone_certificate, ZoneCertificate, ZoneCertificateRequest};
 /// use fsl_replay_base::limits::CertificateCheckLimits;
@@ -443,7 +549,7 @@ mod obligation_identity {
 /// }
 /// impl Eq for Scope {}
 /// #[trace("FR-1051-AC-42")]
-/// fn check(request: ZoneCertificateRequest<'_>, item: &ItemObligation<Scope>, certificate: &ZoneCertificate<ItemObligation<Scope>>, exec: &Exec<'_>) {
+/// fn check(request: ZoneCertificateRequest<'_>, item: &ItemObligation<Scope>, certificate: &ZoneCertificate<ItemObligation<Scope>>, exec: &EvalContext<'_>) {
 ///     let _ = check_zone_certificate(request, item, certificate, CertificateCheckLimits::default(), exec);
 /// }
 /// ```
@@ -617,8 +723,8 @@ pub(super) fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError
     use fsl_semantics::model::object_environment::ReferenceOriginProjectionError as OriginError;
 
     match error {
-        ModelKeyError::Denied | ModelKeyError::SizeOverflow => Code::ResourceExhausted,
-        ModelKeyError::Cancelled(_) => Code::Cancelled,
+        ModelKeyError::Stopped(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
+        ModelKeyError::SizeOverflow => Code::ResourceExhausted,
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
         ModelKeyError::Fault(_) => Code::RuntimeInvariant,
         ModelKeyError::Encoding(error) => match error {
@@ -631,9 +737,10 @@ pub(super) fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError
             }
         },
         ModelKeyError::Origins(error) => match error {
-            OriginError::Denied | OriginError::Allocation { .. } | OriginError::SizeOverflow => {
-                Code::ResourceExhausted
+            OriginError::Stopped(stop) => {
+                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
             }
+            OriginError::Allocation { .. } | OriginError::SizeOverflow => Code::ResourceExhausted,
             OriginError::Unavailable { .. } => Code::WrongSnapshot,
             OriginError::InvalidPrefix { .. } => Code::RuntimeInvariant,
         },
@@ -692,6 +799,9 @@ impl<O> From<fsl_eval::simulation::ExpansionStop> for ZoneCertificateRefusal<O> 
 enum Halt<O> {
     Verdict(ZoneCertificateVerdict),
     Refusal(ZoneCertificateRefusal<O>),
+    /// A kernel stop from zone arithmetic, settled with the route by
+    /// [`kernel_settled`].
+    Kernel(filament_exact::Stop),
 }
 
 impl<O> From<fsl_eval::simulation::ExpansionStop> for Halt<O> {
@@ -700,9 +810,56 @@ impl<O> From<fsl_eval::simulation::ExpansionStop> for Halt<O> {
     }
 }
 
+impl<O> From<fsl_eval::simulation::StateKeyError> for Halt<O> {
+    fn from(error: fsl_eval::simulation::StateKeyError) -> Self {
+        match error {
+            fsl_eval::simulation::StateKeyError::Stopped(stop) => Self::Kernel(stop),
+            _ => Self::Refusal(ZoneCertificateRefusal::Undecided),
+        }
+    }
+}
+
+impl<O> From<filament_exact::Stop> for Halt<O> {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Kernel(stop)
+    }
+}
+
 impl<O> From<ZoneError> for Halt<O> {
-    fn from(_: ZoneError) -> Self {
-        fault(CheckerFault::ZoneShape)
+    fn from(error: ZoneError) -> Self {
+        match error {
+            ZoneError::Stopped(stop) => Self::Kernel(stop),
+            _ => fault(CheckerFault::ZoneShape),
+        }
+    }
+}
+
+/// A kernel stop's outcome: the route's stop record as a stopped verdict, or
+/// a stop with no record (a semantic refusal or a physical failure)
+/// carried unchanged in the native-construction refusal.
+fn kernel_settled<O>(
+    stop: filament_exact::Stop,
+    exec: &(impl Settle + ?Sized),
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
+    match exec.record(stop) {
+        Ok(record) => Ok(ZoneCertificateVerdict::Stopped(exact_ops::stopped_cause(
+            record,
+        ))),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => Err(
+            ZoneCertificateRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::from_stop(stop)),
+        ),
+    }
+}
+
+/// A halt as the check's outcome.
+fn settled<O>(
+    halt: Halt<O>,
+    exec: &(impl Settle + ?Sized),
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
+    match halt {
+        Halt::Verdict(verdict) => Ok(verdict),
+        Halt::Refusal(refusal) => Err(refusal),
+        Halt::Kernel(stop) => kernel_settled(stop, exec),
     }
 }
 
@@ -745,16 +902,28 @@ fn undecided<T, O, E>(_: E) -> Step<T, O> {
     Err(Halt::Refusal(ZoneCertificateRefusal::Undecided))
 }
 
+/// An atom, activation or capture that had no reading: its kernel stop as
+/// a stop, anything else undecided.
+fn atom_halt<T, O>(
+    exec: &(impl Settle + ?Sized),
+    error: fsl_eval::model_subject::AtomStop,
+) -> Step<T, O> {
+    match error {
+        fsl_eval::model_subject::AtomStop::Stopped(stop) => Err(Halt::Kernel(stop)),
+        error => undecided_at(exec, error),
+    }
+}
+
 /// An unreadable value is undecided, unless the read stopped: a stop is
 /// reported as stopped.
-fn undecided_at<T, O, E>(exec: &Exec<'_>, error: E) -> Step<T, O> {
+fn undecided_at<T, O, E>(exec: &(impl Settle + ?Sized), error: E) -> Step<T, O> {
     poll_checker(exec)?;
     undecided(error)
 }
 
 #[implements("FR-230-AC-78")]
-fn timed_halt<O>(stop: TimedStop, exec: &Exec<'_>) -> Halt<O> {
-    let stopped = |record| Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(record)));
+fn timed_halt<O>(stop: TimedStop, exec: &(impl Settle + ?Sized)) -> Halt<O> {
+    let stopped = |record| Halt::Verdict(ZoneCertificateVerdict::Stopped(exact_ops::stopped_cause(record)));
     match stop {
         TimedStop::MaxClocks { max_clocks } => Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::LimitReached {
@@ -763,14 +932,57 @@ fn timed_halt<O>(stop: TimedStop, exec: &Exec<'_>) -> Halt<O> {
                 required: None,
             },
         )),
-        TimedStop::Expansion(stop) => match exec.poll() {
+        TimedStop::Expansion(stop) => match exec.poll_route() {
             Err(record) => stopped(record),
-            Ok(()) => match &stop.stopped {
-                Some(record) => stopped(record.clone()),
-                None => stop.into(),
+            Ok(()) => match stop.into_kernel_stop() {
+                Ok(kernel) => Halt::Kernel(kernel),
+                Err(stop) => stop.into(),
             },
         },
+        TimedStop::PredicateStopped(stop) => Halt::Kernel(stop),
+        TimedStop::PredicateAllocation { requested, .. } => Halt::Kernel(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: requested,
+            },
+        )),
         _ => Halt::Refusal(ZoneCertificateRefusal::Undecided),
+    }
+}
+
+/// A claim automaton's state limit or kernel stop as the check's outcome;
+/// any other automaton refusal is the refusal `otherwise` gives it.
+/// A model that could not be read for a claim's instances: its kernel
+/// stop as a stop, anything else undecided.
+/// An expansion that stopped on a kernel stop is that stop; any other is
+/// undecided.
+fn undecided_expansion<O>(stop: fsl_eval::simulation::ExpansionStop) -> Halt<O> {
+    match stop.into_kernel_stop() {
+        Ok(kernel) => Halt::Kernel(kernel),
+        Err(_) => Halt::Refusal(ZoneCertificateRefusal::Undecided),
+    }
+}
+
+fn not_simulated<O>(refusal: fsl_eval::simulation::NotSimulated) -> Halt<O> {
+    match refusal {
+        fsl_eval::simulation::NotSimulated::Stopped(stop) => Halt::Kernel(stop),
+        _ => Halt::Refusal(ZoneCertificateRefusal::Undecided),
+    }
+}
+
+fn claim_settled<O>(
+    error: TimedClaimError,
+    exec: &(impl Settle + ?Sized),
+    otherwise: impl FnOnce(AutomatonError) -> ZoneCertificateRefusal<O>,
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
+    match error {
+        TimedClaimError::Automaton(AutomatonError::StateLimit { limit }) => {
+            Ok(automaton_stop(limit))
+        }
+        TimedClaimError::Automaton(AutomatonError::Cancelled(cause)) => {
+            kernel_settled(filament_exact::Stop::Cancelled { cause }, exec)
+        }
+        TimedClaimError::Stopped(stop) => kernel_settled(stop, exec),
+        TimedClaimError::Automaton(error) => Err(otherwise(error)),
     }
 }
 
@@ -828,7 +1040,7 @@ pub fn check_zone_certificate<O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     check_zone_certificate_accounted(request, item, certificate, limits, exec)
         .map(|(verdict, _)| verdict)
@@ -846,7 +1058,7 @@ pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<(ZoneCertificateVerdict, Option<TaskProductQuotient>), ZoneCertificateRefusal<O>> {
     let mut quotient = None;
     let verdict = check_zone_certificate_with_time_source(
@@ -871,25 +1083,34 @@ pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
 fn package_state_graph_identity(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     claim: &CheckedStateGraphClaim,
-) -> ItemIdentity {
+    exec: &EvalContext<'_>,
+) -> Result<ItemIdentity, filament_exact::Stop> {
     let Some(occurrence) = claim.occurrence() else {
-        return ItemIdentity::Other;
+        return Ok(ItemIdentity::Other);
     };
     let Some(admitted) = input.admitted_package() else {
-        return ItemIdentity::Other;
+        return Ok(ItemIdentity::Other);
     };
-    let Ok(Ok(root)) = resolve_state_graph_root(admitted, occurrence) else {
-        return ItemIdentity::Other;
+    let Ok(Ok(root)) = resolve_state_graph_root(admitted, occurrence, exec.bounds(), exec.builder())? else {
+        return Ok(ItemIdentity::Other);
     };
-    let Some(form) = input.evaluator.package_state_graph_form(root.occurrence()) else {
-        return ItemIdentity::Other;
+    let Some(form) = input.evaluator.package_state_graph_form(
+        root.occurrence(),
+        exec.bounds(),
+        exec.builder(),
+    )? else {
+        return Ok(ItemIdentity::Other);
     };
-    let Ok((own, _)) = fsl_semantics::source::package_state_graph_claim(
+    let own = match fsl_semantics::source::package_state_graph_claim(
         form,
         input.types,
         filament_semantic_value::checking::CheckingLimits::default().nodes(),
-    ) else {
-        return ItemIdentity::Other;
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        Ok((own, _)) => own,
+        Err(fsl_semantics::source::PackageClauseRefusal::Stopped(stop)) => return Err(stop),
+        Err(_) => return Ok(ItemIdentity::Other),
     };
     let same_predicate =
         |left: &filament_checked::model::state_graph::CheckedStatePredicate,
@@ -920,9 +1141,9 @@ fn package_state_graph_identity(
         || !same_from
         || !same_predicate(own_target, target)
     {
-        return ItemIdentity::Other;
+        return Ok(ItemIdentity::Other);
     }
-    ItemIdentity::StateGraph(root.occurrence().clone())
+    Ok(ItemIdentity::StateGraph(root.occurrence().clone()))
 }
 
 /// FR-245: check a refinement certificate whose concrete subject admits
@@ -934,7 +1155,7 @@ pub fn check_free_delay_zone_certificate<O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     check_zone_certificate_with_time_source(
         &mut request,
@@ -968,7 +1189,7 @@ pub fn check_state_graph_certificate<'a, O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<CheckedStateGraphCertificate<'a>, ZoneCertificateRefusal<O>> {
     let mut decision = None;
     let verdict = check_zone_certificate_with_time_source(
@@ -1053,22 +1274,32 @@ impl<'a> CheckedStateGraphCertificate<'a> {
 
 /// `item` with each record it borrows replaced by `package`'s own record of
 /// the same occurrence, or `None` when the package holds no such record.
-fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<CertifiedItem<'a>> {
-    Some(match item {
+fn own_item<'a>(
+    package: &'a CheckedPackage,
+    item: CertifiedItem<'a>,
+    exec: &EvalContext<'_>,
+) -> Result<Option<CertifiedItem<'a>>, filament_exact::Stop> {
+    let absent = || Ok(None);
+    Ok(Some(match item {
         CertifiedItem::Refinement {
             refinement,
             abstract_package,
             abstract_initial,
         } => {
             let graph = package.checker_record();
-            let occurrence = refinement.facts().requirement_occurrence()?;
+            let Some(occurrence) = refinement.facts().requirement_occurrence() else {
+                return absent();
+            };
             let refinement = graph
                 .checked()
                 .refinements()
                 .iter()
                 .zip(graph.refinement_facts())
                 .find(|(_, own)| own.requirement_occurrence() == Some(occurrence))
-                .map(|(own, facts)| fsl_semantics::source::SourceRefinement::new(own, facts))?;
+                .map(|(own, facts)| fsl_semantics::source::SourceRefinement::new(own, facts));
+            let Some(refinement) = refinement else {
+                return absent();
+            };
             CertifiedItem::Refinement {
                 refinement,
                 abstract_package,
@@ -1081,19 +1312,31 @@ fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<
                 .state_graph_claims()
                 .iter()
                 .find(|own| own.name() == claim.name())
-                .filter(|own| own.occurrence() == claim.occurrence())?;
+                .filter(|own| own.occurrence() == claim.occurrence());
+            let Some(claim) = claim else {
+                return absent();
+            };
             CertifiedItem::StateGraph { claim, over }
         }
         CertifiedItem::Schedulability { claim } => {
-            let claim = package.checked().task_sets().claims().iter().find(|own| {
-                own.name() == claim.name()
-                    && fsl_semantics::source::schedule_claim_occurrence(own)
-                        == fsl_semantics::source::schedule_claim_occurrence(claim)
-            })?;
+            let occurrence = |claim: &filament_checked::model::task::CheckedScheduleClaim| {
+                fsl_semantics::source::schedule_claim_occurrence(claim, exec.bounds(), exec.builder())
+            };
+            let wanted = occurrence(claim)?;
+            let mut own = None;
+            for candidate in package.checked().task_sets().claims() {
+                if candidate.name() == claim.name() && occurrence(candidate)? == wanted {
+                    own = Some(candidate);
+                    break;
+                }
+            }
+            let Some(claim) = own else {
+                return absent();
+            };
             CertifiedItem::Schedulability { claim }
         }
         item => item,
-    })
+    }))
 }
 
 /// A refinement's abstract candidate blocks have static clock coordinates.
@@ -1101,6 +1344,7 @@ fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<
 fn auxiliary_source<'c, 'a, O>(
     refined: Option<&Refined<'c, 'a>>,
     timed: &TimedSystem<'_, '_>,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<TimedSystem<'c, 'a>>, ZoneCertificateRefusal<O>> {
     let Some(refined) = refined else {
         return Ok(None);
@@ -1114,6 +1358,7 @@ fn auxiliary_source<'c, 'a, O>(
             refined.abstract_system,
             model.model(),
             model.model_node().package(),
+            exec,
         )
         .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
     })
@@ -1133,9 +1378,10 @@ fn certificate_timed_subject<'s, 'a>(
     system: &'s ModelSystem<'a>,
     request: &ZoneCertificateRequest<'a>,
     free_delay: bool,
+    exec: &EvalContext<'_>,
 ) -> Result<TimedSystem<'s, 'a>, TimedSubjectRefusal> {
     if free_delay {
-        return TimedSystem::free_delay(system, request.max_clocks);
+        return TimedSystem::free_delay(system, request.max_clocks, exec);
     }
     if matches!(request.item, CertifiedItem::TimeLockFreedom) {
         let read = fsl_eval::simulation::model::selected_model_identities(
@@ -1148,10 +1394,11 @@ fn certificate_timed_subject<'s, 'a>(
                 request.model,
                 &model.identity,
                 request.max_clocks,
+                exec,
             );
         }
     }
-    TimedSystem::with_max_clocks(system, request.model, request.max_clocks)
+    TimedSystem::with_max_clocks(system, request.model, request.max_clocks, exec)
 }
 
 #[implements("FR-125-AC-7")]
@@ -1165,7 +1412,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     (free_delay, decision, task_quotient): (
         bool,
         &mut Option<StateGraphCertificateDecision>,
@@ -1192,26 +1439,32 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     };
     let item = match request.subject.package {
         super::subject::SubjectPackage::Source { package, .. } => {
-            own_item(package, request.item.clone()).ok_or_else(absent)?
+            match own_item(package, request.item.clone(), exec) {
+                Ok(own) => own.ok_or_else(absent)?,
+                Err(stop) => return kernel_settled(stop, exec),
+            }
         }
         super::subject::SubjectPackage::Package(_) => request.item.clone(),
     };
     request.item = item;
     let own_clause = match &request.item {
-        CertifiedItem::Clause { claim } => own_clause(&request.subject.package, claim).ok(),
+        CertifiedItem::Clause { claim } => own_clause(&request.subject.package, claim, &*exec).ok(),
         _ => None,
     };
     let source = simulation.source_package();
     // The recompiled item's identity (FR-245): a clause's `claim`
     // occurrence in the package, or the derived item's kind.
     let named = obligation_identity::Read::identity(&certificate.obligation);
-    let recompiled = identity::recompiled_item_identity(
+    let recompiled = match identity::recompiled_item_identity(
         &request.item,
         own_clause.is_some(),
         source,
         &simulation.input,
-    )
-    .map_err(ZoneCertificateRefusal::Fault)?;
+        exec,
+    ) {
+        Ok(identity) => identity.map_err(ZoneCertificateRefusal::Fault)?,
+        Err(stop) => return kernel_settled(stop, exec),
+    };
     if named != recompiled || recompiled == ItemIdentity::Other {
         return Err(ZoneCertificateRefusal::IdentityMismatch {
             certificate: Box::new(named),
@@ -1240,7 +1493,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     recompiled: Box::new(recompiled),
                 });
             };
-            let source_provision = match request.package_provision.as_ref() {
+            let source_provision = match request.package_provision {
                 Ok(Some(provision)) => provision,
                 Ok(None) => return Err(ZoneCertificateRefusal::UnsupportedItem),
                 Err(_) => return Err(ZoneCertificateRefusal::UnsupportedItem),
@@ -1309,23 +1562,29 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
             .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
             let mut join_budget = simulation.limits.emit.read_limits().native_join_budget();
-            bare_from_abstract_model_join_supply(
+            if let Err(halt) = bare_from_abstract_model_join_supply(
                 abstract_checked,
                 &abstract_provision.join_supply,
                 &mut join_budget,
-            )?;
+            ) {
+                return settled(halt, &*exec);
+            }
             // The identities above establish that both roles name this same
             // package. Reuse the checker-owned source declarations for both.
             // A byte projection can omit the untimed side of a mixed model.
             let mut systems =
-                open_systems(&refinement, &simulation, source, abstract_initial.to_vec())
+                open_systems(
+                &refinement,
+                &simulation,
+                source,
+                abstract_initial.to_vec(),
+                exec,
+            )
                     .map_err(subject_refusal)?;
             systems.concrete = systems.concrete.with_identity_limits(request.identity);
             systems.abstract_system = systems
                 .abstract_system
                 .with_identity_limits(request.identity);
-            systems.concrete.cancel_plan_with(exec.bounds().cancel());
-            systems.abstract_system.cancel_plan_with(exec.bounds().cancel());
             opened = systems;
             (
                 &opened.concrete,
@@ -1337,40 +1596,46 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
         }
         _ => {
-            system = ModelSystem::new_with_cancel(simulation, exec.bounds().cancel())
+            system = ModelSystem::new(simulation, exec)
                 .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?
                 .with_identity_limits(request.identity);
-            system.cancel_plan_with(exec.bounds().cancel());
             (&system, None)
         }
     };
     if free_delay && refined.is_none() {
         return Err(ZoneCertificateRefusal::UnsupportedItem);
     }
-    let timed = certificate_timed_subject(concrete, &request, free_delay)
+    let timed = certificate_timed_subject(concrete, request, free_delay, exec)
         .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
-    let probe = || {
+    let probe = |exec: &EvalContext<'_>| {
         timed
-            .visit_initials(exec, |_| Err(()))
+            .visit_initials(|_| Err(()), exec)
             .map(|result| usize::from(result.is_err()))
             .map_err(|stop| timed_halt(stop, exec))
     };
     if let CertifiedItem::StateGraph { claim, .. } = &request.item {
-        let initial_count = match probe() {
+        let initial_count = match probe(exec) {
             Ok(count) => count,
-            Err(Halt::Verdict(verdict)) => return Ok(verdict),
-            Err(Halt::Refusal(refusal)) => return Err(refusal),
+            Err(halt) => return settled(halt, &*exec),
         };
         if let Some(parameter) = claim.over() {
             let instances =
-                concrete.claim_instances(&ValueType::Reference(parameter.object().clone()));
-            claim_start(initial_count, instances)
-                .map_err(|refusal| {
-                    ZoneCertificateRefusal::TimedSubject(Box::new(
+                concrete.claim_instances(
+                    &ValueType::Reference(parameter.object().clone()),
+                    exec.bounds(),
+                    exec.builder(),
+                );
+            match claim_start(initial_count, instances) {
+                Ok(start) => start.map_err(ZoneCertificateRefusal::Vacuous)?,
+                Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
+                    return kernel_settled(stop, &*exec)
+                }
+                Err(refusal) => {
+                    return Err(ZoneCertificateRefusal::TimedSubject(Box::new(
                         TimedSubjectRefusal::NotSimulated(refusal),
-                    ))
-                })?
-                .map_err(ZoneCertificateRefusal::Vacuous)?;
+                    )))
+                }
+            };
         } else if initial_count == 0 {
             return Err(ZoneCertificateRefusal::Vacuous(
                 TimedVacuity::NoInitialState,
@@ -1394,10 +1659,10 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             task_check::Route::NoRelease(operations) => release_ops = Some(operations),
         }
     }
-    let auxiliary_timed = auxiliary_source(refined.as_ref(), &timed)?;
+    let auxiliary_timed = auxiliary_source(refined.as_ref(), &timed, exec)?;
     let letters = own_clause
         .as_ref()
-        .map(|clause| clause.letters(concrete, concrete.identity_limits()))
+        .map(|clause| clause.letters(concrete, concrete.identity_limits(), &*exec))
         .transpose()
         .map_err(|_| ZoneCertificateRefusal::Undecided)?;
     let mut live = None;
@@ -1418,17 +1683,20 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             ) {
                 return Err(ZoneCertificateRefusal::UnsupportedItem);
             }
-            let over = concrete.claim_instances(&clause.over().1);
-            let initial_count = match probe() {
+            let over = concrete.claim_instances(&clause.over().1, exec.bounds(), exec.builder());
+            let initial_count = match probe(exec) {
                 Ok(count) => count,
-                Err(Halt::Verdict(verdict)) => return Ok(verdict),
-                Err(Halt::Refusal(refusal)) => return Err(refusal),
+                Err(halt) => return settled(halt, &*exec),
             };
-            let instances = claim_start(initial_count, over)
-                .map_err(|_| ZoneCertificateRefusal::Unbounded)?
-                .map_err(ZoneCertificateRefusal::Vacuous)?
-                .as_slice()
-                .to_vec();
+            let instances = match claim_start(initial_count, over) {
+                Ok(start) => start.map_err(ZoneCertificateRefusal::Vacuous)?,
+                Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
+                    return kernel_settled(stop, &*exec)
+                }
+                Err(_) => return Err(ZoneCertificateRefusal::Unbounded),
+            }
+            .as_slice()
+            .to_vec();
             // A clause declaring a fairness is read on the liveness
             // product, which alone reads one (FR-240).
             let fair = !clause.fairness().is_empty();
@@ -1442,14 +1710,29 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     clause.timed_form(),
                     Some(TimedPropertyForm::BoundedWindow { .. })
                 ) {
+                let period = match timed
+                    .tick_period()
+                    .map(|period| exact_ops::copy_rational(period, &*exec))
+                    .transpose()
+                {
+                    Ok(period) => period,
+                    Err(stop) => return kernel_settled(stop, &*exec),
+                };
                 match WindowClaim::new(
                     evaluator_clause.formula(),
                     instances.len(),
-                    timed.tick_period().cloned(),
+                    period,
                     limits.max_automaton_states,
+                    exec.bounds(),
+                    exec.builder(),
                 ) {
                     Ok(claim) => Some(claim),
                     Err(WindowRefusal::NestedWindow) => None,
+                    Err(WindowRefusal::Stopped(error)) => {
+                        return claim_settled(error, &*exec, |_| {
+                            ZoneCertificateRefusal::UnsupportedItem
+                        })
+                    }
                     Err(_) => return Err(ZoneCertificateRefusal::UnsupportedItem),
                 }
             } else {
@@ -1459,8 +1742,19 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 None
             } else if let Some(claim) = flat {
                 let pieces = match timed.tick_period() {
-                    None => claim.pieces(timed.places().len()),
-                    Some(_) => vec![(Vec::new(), Rational::from_integer(Integer::zero()))],
+                    None => match claim.pieces(timed.places().len(), exec.bounds(), exec.builder())
+                    {
+                        Ok(pieces) => pieces,
+                        Err(error) => {
+                            return claim_settled(error, &*exec, |_| {
+                                ZoneCertificateRefusal::Fault(CheckerFault::Automaton)
+                            })
+                        }
+                    },
+                    Some(_) => match exact_ops::whole(&Integer::zero(), &*exec) {
+                        Ok(zero) => vec![(Vec::new(), zero)],
+                        Err(stop) => return kernel_settled(stop, &*exec),
+                    },
                 };
                 Some(Window {
                     claim: RefCell::new(claim),
@@ -1471,31 +1765,28 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 let mut automaton = match position_automaton(
                     evaluator_clause,
                     limits.max_automaton_states,
-                    exec,
+                    exec.bounds(),
+                    exec.builder(),
                 ) {
                     Ok(automaton) => automaton,
-                    Err(AutomatonError::StateLimit { limit }) => return Ok(automaton_stop(limit)),
-                    Err(AutomatonError::Stopped(record)) => {
-                        return Ok(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(
-                            record,
-                        )))
+                    Err(error) => {
+                        return claim_settled(error, &*exec, |error| match error {
+                            AutomatonError::ProfileNotTranslated { .. }
+                            | AutomatonError::RepeatedPunctualInterval
+                            | AutomatonError::ClockLimit { .. } => {
+                                ZoneCertificateRefusal::UnsupportedItem
+                            }
+                            _ => ZoneCertificateRefusal::Fault(CheckerFault::Automaton),
+                        })
                     }
-                    Err(
-                        AutomatonError::ProfileNotTranslated { .. }
-                        | AutomatonError::RepeatedPunctualInterval
-                        | AutomatonError::ClockLimit { .. },
-                    ) => return Err(ZoneCertificateRefusal::UnsupportedItem),
-                    Err(_) => return Err(ZoneCertificateRefusal::Fault(CheckerFault::Automaton)),
                 };
-                let start = match automaton.initial() {
+                let start = match automaton.initial(exec.bounds(), exec.builder()) {
                     Ok(start) => start,
-                    Err(AutomatonError::StateLimit { limit }) => return Ok(automaton_stop(limit)),
-                    Err(AutomatonError::Stopped(record)) => {
-                        return Ok(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(
-                            record,
-                        )))
+                    Err(error) => {
+                        return claim_settled(error, &*exec, |_| {
+                            ZoneCertificateRefusal::Fault(CheckerFault::Automaton)
+                        })
                     }
-                    Err(_) => return Err(ZoneCertificateRefusal::Fault(CheckerFault::Automaton)),
                 };
                 let mut operations = Vec::new();
                 for constraint in clause.fairness() {
@@ -1532,6 +1823,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     };
     let time_lock = matches!(request.item, CertifiedItem::TimeLockFreedom);
     let count = certificate.nodes.len();
+    let cover = match exact_ops::copy_lu_bounds(&certificate.lu_bounds, &*exec) {
+        Ok(cover) => cover,
+        Err(stop) => return kernel_settled(stop, &*exec),
+    };
+    let route = LentRoute::new(exec);
     let mut checker = Checker {
         timed: &timed,
         auxiliary_timed: auxiliary_timed.as_ref(),
@@ -1546,8 +1842,8 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         },
         refined,
         certificate,
-        exec,
-        cover: certificate.lu_bounds.clone(),
+        exec: &route,
+        cover,
         leaving: vec![Vec::new(); count],
         states: vec![None; count],
         successors: (0..count).map(|_| None).collect(),
@@ -1566,8 +1862,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     };
     match checker.verify(limits, decision) {
         Ok(()) => Ok(ZoneCertificateVerdict::Accepted),
-        Err(Halt::Verdict(verdict)) => Ok(verdict),
-        Err(Halt::Refusal(refusal)) => Err(refusal),
+        Err(halt) => settled(halt, &route),
     }
 }
 
@@ -1576,7 +1871,7 @@ fn bare_from_abstract_model_join_supply<'p, O>(
     package: &'p filament_contract_model::CheckedPackageV2,
     supply: &'p AbstractModelJoinSupply,
     join_budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<BarePackage<'p>, ZoneCertificateRefusal<O>> {
+) -> Step<BarePackage<'p>, O> {
     let bare = BarePackage::new(package)
         .with_supply(
             BareSupply {
@@ -1585,9 +1880,16 @@ fn bare_from_abstract_model_join_supply<'p, O>(
             },
             join_budget,
         )
-        .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-    if !bare.has_refinement_supply(join_budget) {
-        return Err(ZoneCertificateRefusal::UnsupportedItem);
+        .map_err(|_| Halt::Refusal(ZoneCertificateRefusal::UnsupportedItem))?;
+    match bare.has_refinement_supply(join_budget) {
+        Ok(true) => {}
+        Ok(false) => return Err(Halt::Refusal(ZoneCertificateRefusal::UnsupportedItem)),
+        Err(error) => {
+            return Err(match error.stop() {
+                Some(stop) => Halt::Kernel(stop.clone()),
+                None => Halt::Refusal(ZoneCertificateRefusal::UnsupportedItem),
+            })
+        }
     }
     Ok(bare)
 }
@@ -1645,7 +1947,7 @@ struct Successor {
 /// keys of its alive candidates.
 #[derive(Clone)]
 struct Expected {
-    position: RefinementPosition,
+    position: Rc<RefinementPosition>,
     alive: Vec<Vec<u8>>,
     taken: Option<Taken>,
 }
@@ -1656,8 +1958,16 @@ fn project_blocks(
     abstract_clocks: usize,
     blocks: &[usize],
     horizon: bool,
+    exec: &(impl exact_ops::Route + ?Sized),
 ) -> Result<Zone, ZoneError> {
-    let mut coordinates: Vec<usize> = (0..=concrete_clocks).collect();
+    let mut coordinates: Vec<usize> = Vec::new();
+    let width = blocks.len().saturating_mul(abstract_clocks);
+    exact_ops::growth(
+        &mut coordinates,
+        concrete_clocks.saturating_add(width).saturating_add(2),
+        exec,
+    )?;
+    coordinates.extend(0..=concrete_clocks);
     for &block in blocks {
         let start = concrete_clocks + block * abstract_clocks + 1;
         coordinates.extend(start..start + abstract_clocks);
@@ -1665,7 +1975,7 @@ fn project_blocks(
     if horizon {
         coordinates.push(zone.dim() - 1);
     }
-    zone.reindex(&coordinates)
+    zone.reindex(&coordinates, exec)
 }
 
 /// Independently alias candidates only when their state keys and every
@@ -1687,8 +1997,8 @@ fn alias_equal_candidate_clocks(
             let equal = (0..abstract_clocks).all(|clock| {
                 let left = concrete_clocks + representative * abstract_clocks + clock + 1;
                 let right = concrete_clocks + ordinal * abstract_clocks + clock + 1;
-                zone.bound(left, right).ok() == Some(Some((Integer::zero(), false)))
-                    && zone.bound(right, left).ok() == Some(Some((Integer::zero(), false)))
+                matches!(zone.is_zero_bound(left, right), Ok(true))
+                    && matches!(zone.is_zero_bound(right, left), Ok(true))
             });
             if equal {
                 alias = Some(representative);
@@ -1727,9 +2037,8 @@ fn aliased_clock_blocks_are_equal(
             for clock in 0..abstract_clocks {
                 let left_clock = concrete_clocks + left * abstract_clocks + clock + 1;
                 let right_clock = concrete_clocks + right * abstract_clocks + clock + 1;
-                if zone.bound(left_clock, right_clock).ok() != Some(Some((Integer::zero(), false)))
-                    || zone.bound(right_clock, left_clock).ok()
-                        != Some(Some((Integer::zero(), false)))
+                if !matches!(zone.is_zero_bound(left_clock, right_clock), Ok(true))
+                    || !matches!(zone.is_zero_bound(right_clock, left_clock), Ok(true))
                 {
                     return false;
                 }
@@ -1768,52 +2077,109 @@ fn negated(op: ClockOp) -> Vec<ClockOp> {
     }
 }
 
-fn evaluator_clock_op_holds(op: ClockOp, value: &Rational, bound: &Rational) -> bool {
-    match op {
-        ClockOp::Less => value < bound,
-        ClockOp::LessOrEqual => value <= bound,
-        ClockOp::Equal => value == bound,
-        ClockOp::GreaterOrEqual => value >= bound,
-        ClockOp::Greater => value > bound,
-    }
+fn evaluator_clock_op_holds(
+    op: ClockOp,
+    value: &Rational,
+    bound: &Rational,
+    route: &(impl exact_ops::Route + ?Sized),
+) -> Result<bool, filament_exact::Stop> {
+    let order = exact_ops::order(value, bound, route)?;
+    Ok(match op {
+        ClockOp::Less => order.is_lt(),
+        ClockOp::LessOrEqual => order.is_le(),
+        ClockOp::Equal => order.is_eq(),
+        ClockOp::GreaterOrEqual => order.is_ge(),
+        ClockOp::Greater => order.is_gt(),
+    })
 }
 
 /// The convex branches whose union is the negation of the conjunction
 /// `constraints`: the first `k` constraints hold and the `k`-th fails.
-fn negation_branches(constraints: &[PlaceConstraint]) -> Vec<Vec<PlaceConstraint>> {
+fn negation_branches(
+    constraints: &[PlaceConstraint],
+    route: &(impl exact_ops::Route + ?Sized),
+) -> Result<Vec<Vec<PlaceConstraint>>, filament_exact::Stop> {
     let mut branches = Vec::new();
     for (index, constraint) in constraints.iter().enumerate() {
         for op in negated(constraint.op()) {
-            let mut branch = constraints[..index].to_vec();
+            let mut branch = exact_ops::copy_place_constraints(&constraints[..index], route)?;
+            exact_ops::growth(&mut branch, 1, route)?;
             branch.push(PlaceConstraint::new(
                 constraint.place(),
                 op,
-                constraint.bound().clone(),
+                exact_ops::copy_rational(constraint.bound(), route)?,
             ));
+            exact_ops::growth(&mut branches, 1, route)?;
             branches.push(branch);
         }
     }
-    branches
+    Ok(branches)
+}
+
+/// Whether two optional constraint lists are both absent, or list the same
+/// constraints.
+fn same_optional_constraints(
+    left: Option<&[PlaceConstraint]>,
+    right: Option<&[PlaceConstraint]>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => exact_ops::same_place_constraints(left, right),
+        _ => false,
+    }
+}
+
+/// Whether two optional guard-part lists are both absent, or list the same
+/// parts.
+fn same_covers(
+    left: Option<&[Vec<PlaceConstraint>]>,
+    right: Option<&[Vec<PlaceConstraint>]>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| exact_ops::same_place_constraints(left, right))
+        }
+        _ => false,
+    }
+}
+
+/// Whether two claim-automaton transitions have the same target, guard and
+/// resets.
+fn same_clocked_edge(left: Option<&ClockedEdge>, right: Option<&ClockedEdge>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.target == right.target
+                && exact_ops::same_place_constraints(&left.guard, &right.guard)
+                && *left.resets == *right.resets
+        }
+        _ => false,
+    }
 }
 
 fn equivalent_successor(left: &Successor, right: &Successor) -> bool {
     left.expect.as_ref().map(|expected| &expected.alive)
         == right.expect.as_ref().map(|expected| &expected.alive)
-        && left.cut == right.cut
+        && same_optional_constraints(left.cut.as_deref(), right.cut.as_deref())
         && left.step.as_ref().map(GuardedStep::transition)
             == right.step.as_ref().map(GuardedStep::transition)
         && left.part == right.part
-        && left.horizon == right.horizon
+        && same_optional_constraints(left.horizon.as_deref(), right.horizon.as_deref())
         && left.state_key == right.state_key
         && left.q == right.q
         && left.zone == right.zone
         && left.silent == right.silent
         && left.mark == right.mark
         && left.cell == right.cell
-        && left.read == right.read
+        && same_clocked_edge(left.read.as_ref(), right.read.as_ref())
 }
 
-struct Checker<'c, 'a, O> {
+struct Checker<'c, 'a, 'm, 'b, O> {
     timed: &'c TimedSystem<'c, 'a>,
     auxiliary_timed: Option<&'c TimedSystem<'c, 'a>>,
     claim: Option<Claim<'c>>,
@@ -1832,7 +2198,8 @@ struct Checker<'c, 'a, O> {
     /// A refinement form's check.
     refined: Option<Refined<'c, 'a>>,
     certificate: &'c ZoneCertificate<O>,
-    exec: &'c Exec<'c>,
+    /// The caller's route, lent for the check.
+    exec: &'c LentRoute<'m, 'b>,
     /// The bounds coverage is read under: the certificate's, or for the
     /// deadlock-freedom item `L = U = max(L, U)` per clock, the aM
     /// bisimulation, since the aLU simulation does not preserve deadlocks.
@@ -1851,7 +2218,7 @@ struct Checker<'c, 'a, O> {
     binds: BTreeMap<usize, usize>,
     /// A refinement form's position at each index of `positions`, once a
     /// passing initial state or step yields it.
-    known: Vec<Option<RefinementPosition>>,
+    known: Vec<Option<Rc<RefinementPosition>>>,
     /// A refinement form's first rejection out of each node, by node,
     /// reported in node order before the node's own checks.
     refinement_failures: BTreeMap<usize, CertificateRejection>,
@@ -1875,7 +2242,7 @@ struct LivenessWork {
 }
 
 impl LivenessWork {
-    fn count<O>(&self, count: u64, exec: &Exec<'_>) -> Step<(), O> {
+    fn count<O>(&self, count: u64, exec: &(impl Settle + ?Sized)) -> Step<(), O> {
         poll_checker(exec)?;
         let Some(work) = self
             .used
@@ -1898,25 +2265,25 @@ impl LivenessWork {
 
 /// Poll the route's cancellation and deadline; a stop is reported as
 /// stopped, never as a rejection.
-fn poll_checker<O>(exec: &Exec<'_>) -> Step<(), O> {
-    exec.poll().map_err(|record| {
-        Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(
+fn poll_checker<O>(exec: &(impl Settle + ?Sized)) -> Step<(), O> {
+    exec.poll_route().map_err(|record| {
+        Halt::Verdict(ZoneCertificateVerdict::Stopped(crate::certificate::exact_ops::stopped_cause(
             record,
         )))
     })
 }
 
-impl<O> Checker<'_, '_, O> {
+impl<O> Checker<'_, '_, '_, '_, O> {
     #[implements("FR-230-AC-78")]
     fn free_inactive_banks(&self, state: &ModelSimState, zone: &mut Zone) -> Step<(), O> {
         if self.timed.has_nested_banks() && !zone.is_empty() {
             let live = self
-                .timed
-                .live_mask(state, self.exec)
+                .exec
+                .read(|ctx| self.timed.live_mask(state, ctx))
                 .map_err(|stop| timed_halt(stop, self.exec))?;
             for (index, live) in live.into_iter().enumerate() {
                 if self.timed.bank_start(index).is_some() && !live {
-                    zone.free(index + 1)?;
+                    zone.free(index + 1, self.exec)?;
                 }
             }
         }
@@ -1941,7 +2308,7 @@ impl<O> Checker<'_, '_, O> {
         for (node, entry) in self.certificate.nodes.iter().enumerate() {
             self.poll()?;
             self.count_live_work(1)?;
-            if !entry.zone.is_canonical() {
+            if !entry.zone.is_canonical(self.exec)? {
                 return reject(CertificateRule::Malformed, at_node(node));
             }
         }
@@ -1950,9 +2317,7 @@ impl<O> Checker<'_, '_, O> {
             // FR-232's deadlocks are not preserved by the aLU simulation:
             // coverage is read under the aM bisimulation.
             for (lower, upper) in self.cover.lower.iter_mut().zip(self.cover.upper.iter_mut()) {
-                let most = lower.clone().max(upper.clone());
-                lower.clone_from(&most);
-                *upper = most;
+                widest(lower, upper, self.exec)?;
             }
         }
         for (index, edge) in self.certificate.edges.iter().enumerate() {
@@ -2049,7 +2414,7 @@ impl<O> Checker<'_, '_, O> {
                 limits.max_certificate_edges,
             );
         }
-        if certificate_bytes(self.certificate) > limits.max_certificate_bytes {
+        if certificate_bytes(self.certificate, self.exec)? > limits.max_certificate_bytes {
             return stop(
                 ModelCheckLimit::CertificateMaxBytes,
                 limits.max_certificate_bytes,
@@ -2081,7 +2446,7 @@ impl<O> Checker<'_, '_, O> {
 
     fn cover_for_zone(&self, dim: usize) -> Step<LuBounds, O> {
         let Some(auxiliary) = self.auxiliary_timed else {
-            return Ok(self.cover.clone());
+            return Ok(exact_ops::copy_lu_bounds(&self.cover, self.exec)?);
         };
         let clocks = dim.saturating_sub(1);
         let concrete = self.timed.places().len();
@@ -2091,14 +2456,29 @@ impl<O> Checker<'_, '_, O> {
             .saturating_sub(base)
             .checked_div(abstract_clocks)
             .unwrap_or(0);
-        let mut lower = self.cover.lower[..concrete].to_vec();
-        let mut upper = self.cover.upper[..concrete].to_vec();
+        let exec = self.exec;
+        let lower_of = |range: core::ops::Range<usize>, into: &mut Vec<Option<Integer>>| {
+            let mut copied = exact_ops::copy_bounds(&self.cover.lower[range], exec)?;
+            exact_ops::growth(into, copied.len(), exec)?;
+            into.append(&mut copied);
+            Ok::<(), filament_exact::Stop>(())
+        };
+        let upper_of = |range: core::ops::Range<usize>, into: &mut Vec<Option<Integer>>| {
+            let mut copied = exact_ops::copy_bounds(&self.cover.upper[range], exec)?;
+            exact_ops::growth(into, copied.len(), exec)?;
+            into.append(&mut copied);
+            Ok::<(), filament_exact::Stop>(())
+        };
+        let mut lower = Vec::new();
+        let mut upper = Vec::new();
+        lower_of(0..concrete, &mut lower)?;
+        upper_of(0..concrete, &mut upper)?;
         for _ in 0..blocks {
-            lower.extend_from_slice(&self.cover.lower[concrete..concrete + abstract_clocks]);
-            upper.extend_from_slice(&self.cover.upper[concrete..concrete + abstract_clocks]);
+            lower_of(concrete..concrete + abstract_clocks, &mut lower)?;
+            upper_of(concrete..concrete + abstract_clocks, &mut upper)?;
         }
-        lower.extend_from_slice(&self.cover.lower[concrete + abstract_clocks..]);
-        upper.extend_from_slice(&self.cover.upper[concrete + abstract_clocks..]);
+        lower_of(concrete + abstract_clocks..self.cover.lower.len(), &mut lower)?;
+        upper_of(concrete + abstract_clocks..self.cover.upper.len(), &mut upper)?;
         if lower.len() != clocks {
             return Err(fault(CheckerFault::ZoneShape));
         }
@@ -2125,28 +2505,27 @@ impl<O> Checker<'_, '_, O> {
         if certificate.scale <= Integer::zero() {
             return malformed(CertificateMember::Scale);
         }
-        let constants = self
-            .window
-            .as_ref()
-            .map(|window| window.claim.borrow().constants().to_vec());
+        let exec = self.exec;
+        let claim = self.window.as_ref().map(|window| window.claim.borrow());
+        let constants = claim.as_ref().map(|claim| claim.constants());
         let Some((mut lower, mut upper)) =
-            computed_bounds(self.timed, constants.as_deref(), &certificate.scale)
+            computed_bounds(self.timed, constants, &certificate.scale, exec)?
         else {
             return malformed(CertificateMember::Scale);
         };
         if let Some(auxiliary) = self.auxiliary_timed {
             let Some((mut auxiliary_lower, mut auxiliary_upper)) =
-                computed_bounds(auxiliary, None, &certificate.scale)
+                computed_bounds(auxiliary, None, &certificate.scale, exec)?
             else {
                 return malformed(CertificateMember::Scale);
             };
             // An abstract invariant's negation is a lower-bound comparison, so
             // each abstract clock keeps `L = U = max(L, U)`, as the producer's.
             for (low, high) in auxiliary_lower.iter_mut().zip(auxiliary_upper.iter_mut()) {
-                let most = low.clone().max(high.clone());
-                low.clone_from(&most);
-                *high = most;
+                widest(low, high, exec)?;
             }
+            exact_ops::growth(&mut lower, auxiliary_lower.len(), exec)?;
+            exact_ops::growth(&mut upper, auxiliary_upper.len(), exec)?;
             lower.append(&mut auxiliary_lower);
             upper.append(&mut auxiliary_upper);
         }
@@ -2155,26 +2534,32 @@ impl<O> Checker<'_, '_, O> {
             // constants from both sides, which the aLU simulation keeps
             // only under `L = U = max(L, U)`.
             for (low, high) in lower.iter_mut().zip(upper.iter_mut()) {
-                let most = low.clone().max(high.clone());
-                low.clone_from(&most);
-                *high = most;
+                widest(low, high, exec)?;
             }
             // Each claim-automaton clock is compared with its interval's
             // ends, which are exact at the scale (FR-242).
-            let (constants, every) = self.live.as_ref().map_or_else(Default::default, |live| {
-                let automaton = live.automaton.borrow();
-                (automaton.constants(), automaton.all_constants())
-            });
+            let (constants, every) = match self.live.as_ref() {
+                Some(live) => {
+                    let automaton = live.automaton.borrow();
+                    (
+                        product::automaton(automaton.constants(exec.bounds(), exec.storage()))?,
+                        product::automaton(automaton.all_constants(exec.bounds(), exec.storage()))?,
+                    )
+                }
+                None => (Vec::new(), Vec::new()),
+            };
             for value in &every {
-                if self.scaled(value).is_err() {
+                if scaled(value, &certificate.scale, exec)?.is_none() {
                     return malformed(CertificateMember::Scale);
                 }
             }
+            exact_ops::growth(&mut lower, constants.len(), exec)?;
+            exact_ops::growth(&mut upper, constants.len(), exec)?;
             for constant in &constants {
-                let Ok(bound) = self.scaled(constant) else {
+                let Some(bound) = scaled(constant, &certificate.scale, exec)? else {
                     return malformed(CertificateMember::Scale);
                 };
-                lower.push(Some(bound.clone()));
+                lower.push(Some(exact_ops::copy_integer(&bound, exec)?));
                 upper.push(Some(bound));
             }
             if self.timed.tick_period().is_none() {
@@ -2188,8 +2573,10 @@ impl<O> Checker<'_, '_, O> {
                 if bound < &certificate.scale {
                     return malformed(CertificateMember::Bounds);
                 }
-                lower.push(Some(bound.clone()));
-                upper.push(Some(bound.clone()));
+                exact_ops::growth(&mut lower, 1, exec)?;
+                exact_ops::growth(&mut upper, 1, exec)?;
+                lower.push(Some(exact_ops::copy_integer(bound, exec)?));
+                upper.push(Some(exact_ops::copy_integer(bound, exec)?));
             }
         }
         let at_least = |listed: &[Option<Integer>], computed: &[Option<Integer>]| {
@@ -2438,55 +2825,61 @@ impl<O> Checker<'_, '_, O> {
     /// The scaled integer of `value`; every constant of the model and the
     /// claim was checked integral under the scale in [`Self::members`].
     fn scaled(&self, value: &Rational) -> Step<Integer, O> {
-        match scaled(value, &self.certificate.scale) {
+        match scaled(value, &self.certificate.scale, self.exec)? {
             Some(value) => Ok(value),
             None => malformed(CertificateMember::Scale),
         }
     }
 
+    /// The zone-clock carries and scaled resets of `step`.
+    fn clock_updates(&self, step: &GuardedStep) -> Step<ClockUpdates, O> {
+        let exec = self.exec;
+        let mut carries = Vec::new();
+        exact_ops::growth(&mut carries, step.carries().len(), exec)?;
+        carries.extend(
+            step.carries()
+                .iter()
+                .map(|(target, source)| (target + 1, source + 1)),
+        );
+        let mut resets = Vec::new();
+        exact_ops::growth(&mut resets, step.resets().len(), exec)?;
+        for (place, value) in step.resets() {
+            resets.push((place + 1, self.scaled(value)?));
+        }
+        Ok((carries, resets))
+    }
+
     fn apply_clock_updates(&self, zone: &mut Zone, step: &GuardedStep) -> Step<(), O> {
-        let carries: Vec<_> = step
-            .carries()
-            .iter()
-            .map(|(target, source)| (target + 1, source + 1))
-            .collect();
-        let resets: Vec<_> = step
-            .resets()
-            .iter()
-            .map(|(place, value)| Ok((place + 1, self.scaled(value)?)))
-            .collect::<Step<_, O>>()?;
-        zone.assign_clocks(&carries, &resets)?;
+        let (carries, resets) = self.clock_updates(step)?;
+        zone.assign_clocks(&carries, &resets, self.exec)?;
         Ok(())
     }
 
     fn preimage_clock_updates(&self, zone: &Zone, step: &GuardedStep) -> Step<Zone, O> {
-        let carries: Vec<_> = step
-            .carries()
-            .iter()
-            .map(|(target, source)| (target + 1, source + 1))
-            .collect();
-        let resets: Vec<_> = step
-            .resets()
-            .iter()
-            .map(|(place, value)| Ok((place + 1, self.scaled(value)?)))
-            .collect::<Step<_, O>>()?;
-        Ok(zone.preimage_clocks(&carries, &resets)?)
+        let (carries, resets) = self.clock_updates(step)?;
+        Ok(zone.preimage_clocks(&carries, &resets, self.exec)?)
+    }
+
+    /// `-value`, admitted against the route.
+    fn negated(&self, value: &Integer) -> Step<Integer, O> {
+        Ok(exact_ops::integer(IntegerArithmetic::Negate(value), self.exec)?)
     }
 
     fn constrain(&self, zone: &mut Zone, constraints: &[PlaceConstraint]) -> Step<(), O> {
         for constraint in constraints {
             let clock = constraint.place() + 1;
             let bound = self.scaled(constraint.bound())?;
-            let below = bound.neg();
+            let below = exact_ops::integer(IntegerArithmetic::Negate(&bound), self.exec)?;
+            let exec = self.exec;
             match constraint.op() {
-                ClockOp::Less => zone.constrain(clock, 0, &bound, true)?,
-                ClockOp::LessOrEqual => zone.constrain(clock, 0, &bound, false)?,
+                ClockOp::Less => zone.constrain(clock, 0, &bound, true, exec)?,
+                ClockOp::LessOrEqual => zone.constrain(clock, 0, &bound, false, exec)?,
                 ClockOp::Equal => {
-                    zone.constrain(clock, 0, &bound, false)?;
-                    zone.constrain(0, clock, &below, false)?;
+                    zone.constrain(clock, 0, &bound, false, exec)?;
+                    zone.constrain(0, clock, &below, false, exec)?;
                 }
-                ClockOp::GreaterOrEqual => zone.constrain(0, clock, &below, false)?,
-                ClockOp::Greater => zone.constrain(0, clock, &below, true)?,
+                ClockOp::GreaterOrEqual => zone.constrain(0, clock, &below, false, exec)?,
+                ClockOp::Greater => zone.constrain(0, clock, &below, true, exec)?,
             }
         }
         Ok(())
@@ -2494,16 +2887,17 @@ impl<O> Checker<'_, '_, O> {
 
     #[implements("FR-230-AC-78")]
     fn invariants(&self, state: &ModelSimState) -> Step<Vec<PlaceConstraint>, O> {
-        self.timed
-            .invariants(state)
-            .map_err(|stop| timed_halt(stop, self.exec))
+        self.exec.eval(|ctx| self.timed.invariants(state, ctx)).map_err(|stop| timed_halt(stop, self.exec))
     }
 
     /// Whether time may elapse at `state`.
     fn elapses(&self, state: &ModelSimState) -> Step<bool, O> {
         Ok(
             self.timed.tick_period().is_none()
-                && !self.timed.is_urgent(state).or_else(undecided)?,
+                && !self
+                    .exec
+                    .eval(|ctx| self.timed.is_urgent(state, ctx))
+                    .map_err(|stop| timed_halt(stop, self.exec))?,
         )
     }
 
@@ -2530,7 +2924,7 @@ impl<O> Checker<'_, '_, O> {
         let clocks: Vec<_> = (1..zone.dim())
             .filter(|clock| *clock < abstract_start || *clock >= abstract_end)
             .collect();
-        zone.up_clocks(&clocks)?;
+        zone.up_clocks(&clocks, self.exec)?;
         Ok(())
     }
 
@@ -2548,14 +2942,16 @@ impl<O> Checker<'_, '_, O> {
     }
 
     fn state_key(&self, state: &ModelSimState) -> Step<fsl_eval::simulation::StateKey, O> {
-        self.timed
-            .system()
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map(|(_, state_key)| state_key)
-            .or_else(undecided)
+        Ok(self
+            .exec
+            .read(|ctx| {
+                self.timed.system().state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ctx,
+                )
+            })
+            .map(|(_, state_key)| state_key)?)
     }
 
     /// The automaton state a position at `state` reads: position 0 when
@@ -2574,18 +2970,26 @@ impl<O> Checker<'_, '_, O> {
         let mut atoms = |instance: usize, atom| {
             let instance = claim.instances.get(instance);
             let instance = instance.ok_or(WindowAtomStop::Instance)?;
-            claim
-                .letters
-                .atom(atom, instance, state, exec)
+            exec
+                .eval(|ctx| claim.letters.atom(atom, instance, state, ctx))
                 .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
         };
         let mut automaton = window.claim.borrow_mut();
         let read = match from {
-            None => automaton.initial(&mut atoms),
-            Some(q) => automaton.step(q, stamp, stutter, &mut atoms),
+            None => automaton.initial(&mut atoms, exec.bounds(), exec.storage()),
+            Some(q) => automaton.step(q, stamp, stutter, &mut atoms, exec.bounds(), exec.storage()),
         };
         match read {
             Read::State(q) => Ok(q),
+            Read::Stopped(error) => product::automaton(Err(error)),
+            Read::Atom(WindowAtomStop::Letter(stop))
+                if matches!(*stop, fsl_eval::model_subject::AtomStop::Stopped(_)) =>
+            {
+                let fsl_eval::model_subject::AtomStop::Stopped(stop) = *stop else {
+                    return Err(fault(CheckerFault::Automaton));
+                };
+                Err(Halt::Kernel(stop))
+            }
             Read::Atom(_) => {
                 // A stopped atom read is a stop, not an undecided reading.
                 poll_checker(self.exec)?;
@@ -2622,6 +3026,26 @@ impl<O> Checker<'_, '_, O> {
         }
     }
 
+    /// The initial timed states, collected before any is checked: the
+    /// visitor holds the route, which each state's check reenters.
+    #[implements("FR-230-AC-78")]
+    fn initial_starts(&self) -> Step<Vec<TimedState>, O> {
+        let mut starts = Vec::new();
+        self.exec
+            .read(|ctx| {
+                self.timed.visit_initials(
+                    |start| {
+                        exact_ops::growth(&mut starts, 1, ctx)?;
+                        starts.push(start);
+                        Ok::<(), filament_exact::Stop>(())
+                    },
+                    ctx,
+                )
+            })
+            .map_err(|stop| timed_halt(stop, self.exec))??;
+        Ok(starts)
+    }
+
     /// Each initial symbolic state is covered by a named initial node of
     /// its discrete state and claim-automaton state.
     #[implements("FR-230-AC-78")]
@@ -2633,39 +3057,41 @@ impl<O> Checker<'_, '_, O> {
             return self.refined_initial();
         }
         let certificate = self.certificate;
-        self.timed
-            .visit_initials(self.exec, |start| {
-                self.poll()?;
-                let state = start.discrete().clone();
-                let state_key = self.state_key(&state)?;
-                let zero = Rational::from_integer(Integer::zero());
-                let q = self.read(None, &state, Stamp::At(&zero), false)?;
-                let mut zone = Zone::zero(self.dim());
-                self.settle(&state, &mut zone)?;
-                if zone.is_empty() {
-                    return Ok(());
+        let zero = exact_ops::whole(&Integer::zero(), self.exec)?;
+        for start in self.initial_starts()? {
+            self.poll()?;
+            let state = start.discrete().clone();
+            let state_key = self.state_key(&state)?;
+            let q = self.read(None, &state, Stamp::At(&zero), false)?;
+            let mut zone = Zone::zero(self.dim(), self.exec)?;
+            self.settle(&state, &mut zone)?;
+            if zone.is_empty() {
+                continue;
+            }
+            let mut covered = None;
+            for &node in &certificate.initials {
+                let listed = &certificate.nodes[node];
+                if listed.state_key == state_key
+                    && zone.alu_covered_by(
+                        &listed.zone,
+                        &self.cover_for_zone(zone.dim())?,
+                        self.exec,
+                    )?
+                    && self.binds(listed.automaton_state, q)
+                {
+                    covered = Some(node);
+                    break;
                 }
-                let mut covered = None;
-                for &node in &certificate.initials {
-                    let listed = &certificate.nodes[node];
-                    if listed.state_key == state_key
-                        && zone.alu_covered_by(&listed.zone, &self.cover_for_zone(zone.dim())?)?
-                        && self.binds(listed.automaton_state, q)
-                    {
-                        covered = Some(node);
-                        break;
-                    }
-                }
-                let Some(node) = covered else {
-                    return reject(
-                        CertificateRule::InitialMissing,
-                        CertificateLocus::ModelState(state_key.clone()),
-                    );
-                };
-                self.states[node].get_or_insert(state);
-                Ok(())
-            })
-            .map_err(|stop| timed_halt(stop, self.exec))?
+            }
+            let Some(node) = covered else {
+                return reject(
+                    CertificateRule::InitialMissing,
+                    CertificateLocus::ModelState(state_key.clone()),
+                );
+            };
+            self.states[node].get_or_insert(state);
+        }
+        Ok(())
     }
 
     /// A refinement form's initial nodes (FR-245 "Refinement form"): each
@@ -2687,35 +3113,41 @@ impl<O> Checker<'_, '_, O> {
         let reserved = part.positions.len();
         self.known = vec![None; reserved];
         let mut listed = certificate.initials.iter();
-        for (index, start) in self.timed.initial()?.iter().enumerate() {
+        let initial = self.exec.read(|ctx| self.timed.initial(ctx))?;
+        for (index, start) in initial.iter().enumerate() {
             self.poll()?;
             let state = start.discrete().clone();
             let state_key = self.state_key(&state)?;
-            let verdict = check_initial(
-                &refinement,
-                self.timed.system(),
-                abstract_system,
-                index,
-                state.state(),
-            );
-            let block_count = match &verdict {
-                StepVerdict::Passes { post, .. } => post.candidate_clock_block_count(),
-                _ => 0,
+            let verdict = match self.exec.eval(|ctx| {
+                check_initial(
+                    &refinement,
+                    self.timed.system(),
+                    abstract_system,
+                    index,
+                    state.state(),
+                    ctx,
+                )
+            }) {
+                StepVerdict::Passes { post, .. } => Ok(*post),
+                failed => Err(failed),
             };
-            let mut zone = Zone::zero(self.dim_for_candidate_blocks(block_count));
+            let block_count = verdict
+                .as_ref()
+                .map_or(0, RefinementPosition::candidate_clock_block_count);
+            let mut zone = Zone::zero(self.dim_for_candidate_blocks(block_count), self.exec)?;
             self.settle(&state, &mut zone)?;
             if zone.is_empty() {
                 continue;
             }
-            let mut expected: Option<RefinementPosition> = None;
-            let settled = zone.clone();
+            let mut verdict = verdict;
+            let settled = zone.copy(self.exec)?;
             let mut dead = false;
-            if let StepVerdict::Passes { post, .. } = &verdict {
+            if let Ok(pruned) = &mut verdict {
                 // A candidate whose invariant fails at the initial valuation is
                 // not alive while another is. With none alive at zero the
                 // position keeps every candidate: the initial invariant failure
                 // is the producer's to refute, as for one candidate.
-                let mut pruned = (**post).clone();
+                let candidates = pruned.abstract_states.len();
                 let alive = self.alive_at_zero(&pruned.abstract_states)?;
                 if !alive.is_empty() {
                     pruned.abstract_states = alive
@@ -2723,17 +3155,18 @@ impl<O> Checker<'_, '_, O> {
                         .map(|&candidate| pruned.abstract_states[candidate].clone())
                         .collect();
                     pruned.candidate_clock_blocks = pruned.candidate_clock_blocks_for(&alive);
-                    if alive.len() != post.abstract_states.len() {
+                    if alive.len() != candidates {
                         zone = project_blocks(
                             &zone,
                             self.timed.places().len(),
                             self.auxiliary_timed.map_or(0, |timed| timed.places().len()),
                             &alive,
                             self.window.is_some(),
+                self.exec,
                         )?;
                     }
                 }
-                self.auxiliary_invariants(&pruned, &mut zone)?;
+                self.auxiliary_invariants(pruned, &mut zone)?;
                 // No alive candidate holds anywhere on the initial zone: a
                 // `locked` entry node covers the zone, as for a failing
                 // initial state.
@@ -2741,7 +3174,6 @@ impl<O> Checker<'_, '_, O> {
                     zone = settled;
                     dead = true;
                 }
-                expected = Some(pruned);
             }
             if zone.is_empty() {
                 continue;
@@ -2750,7 +3182,7 @@ impl<O> Checker<'_, '_, O> {
                 Some(&node) => {
                     let entry = &certificate.nodes[node];
                     (entry.state_key == state_key
-                        && zone.alu_covered_by(&entry.zone, &self.cover_for_zone(zone.dim())?)?)
+                        && zone.alu_covered_by(&entry.zone, &self.cover_for_zone(zone.dim())?, self.exec)?)
                     .then_some(node)
                 }
                 None => None,
@@ -2763,22 +3195,17 @@ impl<O> Checker<'_, '_, O> {
             };
             let entry = &certificate.nodes[node];
             let holds = match verdict {
-                StepVerdict::Passes { .. } if dead => {
-                    entry.locked && entry.automaton_state == reserved
-                }
-                StepVerdict::Passes { post, .. } => {
+                Ok(_) if dead => entry.locked && entry.automaton_state == reserved,
+                Ok(expected) => {
                     let holds = !entry.locked
                         && entry.automaton_state < reserved
-                        && self.position_is(
-                            entry.automaton_state,
-                            expected.as_ref().unwrap_or(&*post),
-                        )?;
+                        && self.position_is(entry.automaton_state, &expected)?;
                     if holds {
-                        self.know(entry.automaton_state, expected.unwrap_or(*post));
+                        self.know(entry.automaton_state, Rc::new(expected));
                     }
                     holds
                 }
-                failed => {
+                Err(failed) => {
                     self.unsound(&failed)?;
                     entry.locked && entry.automaton_state == reserved
                 }
@@ -2821,18 +3248,15 @@ impl<O> Checker<'_, '_, O> {
         let state = timed
             .system()
             .pre_state(candidate.clone(), timed.system().declared_anchor());
-        let mut invariants = timed.invariants(&state).or_else(undecided)?;
-        invariants.sort();
-        Ok(invariants
-            .iter()
-            .map(|constraint| {
-                PlaceConstraint::new(
-                    offset + constraint.place(),
-                    constraint.op(),
-                    constraint.bound().clone(),
-                )
-            })
-            .collect())
+        let invariants = self
+            .exec
+            .eval(|ctx| timed.invariants(&state, ctx))
+            .map_err(|stop| timed_halt(stop, self.exec))?;
+        Ok(exact_ops::sorted_place_constraints(
+            &invariants,
+            offset,
+            self.exec,
+        )?)
     }
 
     /// The candidates whose own time invariant holds at the zero valuation.
@@ -2846,13 +3270,35 @@ impl<O> Checker<'_, '_, O> {
                     .len()
                     .saturating_mul(candidates.len().saturating_sub(1))
             });
-            let mut point = Zone::zero(self.dim() + extra);
+            let mut point = Zone::zero(self.dim() + extra, self.exec)?;
             self.constrain(&mut point, &invariants)?;
             if !point.is_empty() {
                 alive.push(block);
             }
         }
         Ok(alive)
+    }
+
+    /// The state key of an abstract candidate.
+    fn abstract_key(&self, system: &ModelSystem<'_>, state: &ModelState) -> Step<Vec<u8>, O> {
+        Ok(self
+            .exec
+            .read(|ctx| system.state_key_of(state, ctx))
+            .map(|(bytes, _)| bytes)?)
+    }
+
+    /// The state key of an abstract candidate, or `None` when it has no
+    /// encoding; a kernel stop stops.
+    fn abstract_key_read(
+        &self,
+        system: &ModelSystem<'_>,
+        state: &ModelState,
+    ) -> Step<Option<Vec<u8>>, O> {
+        match self.exec.read(|ctx| system.state_key_of(state, ctx)) {
+            Ok((bytes, _)) => Ok(Some(bytes)),
+            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(Halt::Kernel(stop)),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The state keys of a position's abstract candidates.
@@ -2866,10 +3312,10 @@ impl<O> Checker<'_, '_, O> {
         states
             .iter()
             .map(|state| {
-                abstract_system
-                    .state_key_of(state)
-                    .map(|(bytes, _)| bytes)
-                    .or_else(undecided)
+                Ok(self
+                    .exec
+                    .read(|ctx| abstract_system.state_key_of(state, ctx))
+                    .map(|(bytes, _)| bytes)?)
             })
             .collect()
     }
@@ -2878,13 +3324,14 @@ impl<O> Checker<'_, '_, O> {
     /// hold and the disjoint convex branches where they fail, in the order
     /// of [`negation_branches`]. The producer splits the same way.
     fn split(&self, zone: &Zone, constraints: &[PlaceConstraint]) -> Step<(Zone, Vec<Zone>), O> {
-        let mut inside = zone.clone();
+        let mut inside = zone.copy(self.exec)?;
         self.constrain(&mut inside, constraints)?;
         let mut outside = Vec::new();
-        for branch in negation_branches(constraints) {
-            let mut piece = zone.clone();
+        for branch in negation_branches(constraints, self.exec)? {
+            let mut piece = zone.copy(self.exec)?;
             self.constrain(&mut piece, &branch)?;
             if !piece.is_empty() {
+                exact_ops::growth(&mut outside, 1, self.exec)?;
                 outside.push(piece);
             }
         }
@@ -2915,25 +3362,28 @@ impl<O> Checker<'_, '_, O> {
             }
             let mut next = Vec::new();
             for piece in pieces {
-                let mut inside = piece.zone.clone();
+                let mut inside = piece.zone.copy(self.exec)?;
                 self.constrain(&mut inside, own)?;
                 if !inside.is_empty() {
                     let mut alive = piece.alive.clone();
                     alive.push(index);
-                    let mut cut = piece.cut.clone();
-                    cut.extend(own.iter().cloned());
+                    let mut cut = exact_ops::copy_place_constraints(&piece.cut, self.exec)?;
+                    let mut own = exact_ops::copy_place_constraints(own, self.exec)?;
+                    exact_ops::growth(&mut cut, own.len(), self.exec)?;
+                    cut.append(&mut own);
                     next.push(PatternPiece {
                         zone: inside,
                         alive,
                         cut,
                     });
                 }
-                for branch in negation_branches(own) {
-                    let mut zone = piece.zone.clone();
+                for mut branch in negation_branches(own, self.exec)? {
+                    let mut zone = piece.zone.copy(self.exec)?;
                     self.constrain(&mut zone, &branch)?;
                     if !zone.is_empty() {
-                        let mut cut = piece.cut.clone();
-                        cut.extend(branch);
+                        let mut cut = exact_ops::copy_place_constraints(&piece.cut, self.exec)?;
+                        exact_ops::growth(&mut cut, branch.len(), self.exec)?;
+                        cut.append(&mut branch);
                         next.push(PatternPiece {
                             zone,
                             alive: piece.alive.clone(),
@@ -2999,22 +3449,27 @@ impl<O> Checker<'_, '_, O> {
         let Some(pre) = self.known.get(q).cloned().flatten() else {
             return unchanged(zone);
         };
-        let verdict = check_step(
-            &refinement,
-            self.timed.system(),
-            abstract_system,
-            &pre,
-            &ConcreteStep {
-                position: 1,
-                transition: Some(
-                    &crate::certificate::simulation::vocabulary::ConcreteTransition::Model(
-                        concrete_step.transition().clone(),
-                    ),
-                ),
-                post: concrete_step.post(),
-            },
-        )
-        .verdict;
+        let verdict = self
+            .exec
+            .eval(|ctx| {
+                check_step(
+                    &refinement,
+                    self.timed.system(),
+                    abstract_system,
+                    &pre,
+                    &ConcreteStep {
+                        position: 1,
+                        transition: Some(
+                            &crate::certificate::simulation::vocabulary::ConcreteTransition::Model(
+                                concrete_step.transition().clone(),
+                            ),
+                        ),
+                        post: concrete_step.post(),
+                    },
+                    ctx,
+                )
+            })
+            .verdict;
         let StepVerdict::Passes { post, taken } = verdict else {
             return unchanged(zone);
         };
@@ -3028,9 +3483,7 @@ impl<O> Checker<'_, '_, O> {
                     let state = timed
                         .system()
                         .pre_state(candidate.clone(), timed.system().declared_anchor());
-                    if let Some(step) = timed
-                        .guarded_steps(&state)
-                        .or_else(undecided)?
+                    if let Some(step) = self.exec.eval(|ctx| timed.guarded_steps(&state, ctx)).map_err(|stop| timed_halt(stop, self.exec))?
                         .into_iter()
                         .find(|step| transitions.contains(step.transition()))
                     {
@@ -3050,17 +3503,14 @@ impl<O> Checker<'_, '_, O> {
                         return reject(CertificateRule::PostDiffers, at_node(node));
                     };
                     let block = row.pre_candidate;
-                    let key = abstract_system
-                        .state_key_of(candidate)
-                        .map(|(bytes, _)| bytes)
-                        .or_else(undecided)?;
+                    let key = self.abstract_key(abstract_system, candidate)?;
                     if key != row.pre_state {
                         return reject(CertificateRule::PostDiffers, at_node(node));
                     }
                     let state = timed
                         .system()
                         .pre_state(candidate.clone(), timed.system().declared_anchor());
-                    let possible = timed.guarded_steps(&state).or_else(undecided)?;
+                    let possible = self.exec.eval(|ctx| timed.guarded_steps(&state, ctx)).map_err(|stop| timed_halt(stop, self.exec))?;
                     let step = match &row.transition {
                         Some(transition) => possible
                             .into_iter()
@@ -3075,10 +3525,7 @@ impl<O> Checker<'_, '_, O> {
             }
             Taken::Stutter => {
                 for (block, candidate) in pre.abstract_states.iter().enumerate() {
-                    let key = abstract_system
-                        .state_key_of(candidate)
-                        .map(|(bytes, _)| bytes)
-                        .or_else(undecided)?;
+                    let key = self.abstract_key(abstract_system, candidate)?;
                     rows.push((block, None, Some(key), None));
                 }
             }
@@ -3098,25 +3545,17 @@ impl<O> Checker<'_, '_, O> {
                         .candidate_clock_block(*block)
                         .ok_or_else(|| fault(CheckerFault::ZoneShape))?;
                     let offset = self.timed.places().len() + physical * timed.places().len();
-                    Some(
-                        step.parts()
-                            .iter()
-                            .map(|part| {
-                                part.iter()
-                                    .map(|constraint| {
-                                        PlaceConstraint::new(
-                                            offset + constraint.place(),
-                                            constraint.op(),
-                                            constraint.bound().clone(),
-                                        )
-                                    })
-                                    .collect()
-                            })
-                            .collect::<Vec<_>>(),
-                    )
+                    let mut covers = Vec::new();
+                    exact_ops::growth(&mut covers, step.parts().len(), self.exec)?;
+                    for part in step.parts() {
+                        covers.push(exact_ops::shifted_place_constraints(part, offset, self.exec)?);
+                    }
+                    Some(covers)
                 }
             };
-            if let Some((members, _)) = groups.iter_mut().find(|(_, existing)| existing == &covers)
+            if let Some((members, _)) = groups
+                .iter_mut()
+                .find(|(_, existing)| same_covers(existing.as_deref(), covers.as_deref()))
             {
                 members.push(ordinal);
             } else {
@@ -3149,6 +3588,7 @@ impl<O> Checker<'_, '_, O> {
                                     }
                                     next.push((hit, held));
                                 }
+                                exact_ops::growth(&mut rest, others.len(), self.exec)?;
                                 rest.extend(others);
                             }
                             outside = rest;
@@ -3194,17 +3634,20 @@ impl<O> Checker<'_, '_, O> {
                 timed.places().len(),
                 &physical_blocks,
                 self.window.is_some(),
+                self.exec,
             )?;
             for (output, (_, step, _, _)) in ordered_holding.iter().enumerate() {
                 let Some(step) = step else { continue };
                 let offset = self.timed.places().len() + output * timed.places().len();
-                let period = timed.tick_of(step.operation());
-                if period > Rational::from_integer(Integer::zero()) {
-                    let amount = self.scaled(&period)?;
+                if let Some(period) = timed
+                    .tick_of(step.operation())
+                    .filter(|period| exact_ops::is_positive(period))
+                {
+                    let amount = self.scaled(period)?;
                     let clocks: Vec<_> = (0..timed.places().len())
                         .map(|place| offset + place + 1)
                         .collect();
-                    piece.translate_clocks(&clocks, &amount)?;
+                    piece.translate_clocks(&clocks, &amount, self.exec)?;
                 }
                 let carries: Vec<_> = step
                     .carries()
@@ -3216,24 +3659,23 @@ impl<O> Checker<'_, '_, O> {
                     .iter()
                     .map(|(place, value)| Ok((offset + place + 1, self.scaled(value)?)))
                     .collect::<Step<Vec<_>, O>>()?;
-                piece.assign_clocks(&carries, &resets)?;
+                piece.assign_clocks(&carries, &resets, self.exec)?;
             }
             // The post candidates of the holding rows, retaining two rows
             // that reach the same abstract state as separate clock blocks.
             let mut candidates = Vec::with_capacity(ordered_holding.len());
             for (index, (_, _, wanted, row)) in ordered_holding.iter().enumerate() {
-                let candidate = row
-                    .as_ref()
-                    .and_then(|row| post.abstract_states.get(row.post_candidate))
-                    .or_else(|| {
-                        wanted.as_ref().and_then(|wanted| {
-                            post.abstract_states.iter().find(|candidate| {
-                                abstract_system
-                                    .state_key_of(candidate)
-                                    .is_ok_and(|(key, _)| key == *wanted)
-                            })
-                        })
-                    })
+                let mut candidate =
+                    row.as_ref().and_then(|row| post.abstract_states.get(row.post_candidate));
+                if let (None, Some(wanted)) = (candidate, wanted) {
+                    for held in &post.abstract_states {
+                        if self.abstract_key_read(abstract_system, held)?.as_ref() == Some(wanted) {
+                            candidate = Some(held);
+                            break;
+                        }
+                    }
+                }
+                let candidate = candidate
                     .or_else(|| {
                         post.abstract_states
                             .get(index.min(post.abstract_states.len().saturating_sub(1)))
@@ -3258,6 +3700,7 @@ impl<O> Checker<'_, '_, O> {
                     timed.places().len(),
                     &part.alive,
                     self.window.is_some(),
+                self.exec,
                 )?;
                 let survivors: Vec<ModelState> = part
                     .alive
@@ -3278,6 +3721,7 @@ impl<O> Checker<'_, '_, O> {
                         timed.places().len(),
                         &representatives,
                         self.window.is_some(),
+                self.exec,
                     )?;
                 }
                 let mut row_targets = vec![None; ordered_holding.len()];
@@ -3308,11 +3752,17 @@ impl<O> Checker<'_, '_, O> {
                         timed.places().len(),
                         &unique_physical,
                         self.window.is_some(),
+                self.exec,
                     )?;
                 }
-                let mut position = (*post).clone();
-                position.abstract_states = unique_states;
-                position.candidate_clock_blocks = (0..position.abstract_states.len()).collect();
+                let position = RefinementPosition {
+                    concrete: post.concrete.clone(),
+                    concrete_protocol: post.concrete_protocol.clone(),
+                    history: exact_ops::copy_history(&post.history, self.exec)?,
+                    candidate_clock_blocks: (0..unique_states.len()).collect(),
+                    abstract_states: unique_states,
+                    abstract_protocol_states: post.abstract_protocol_states.clone(),
+                };
                 let expected_taken = match &yielded_taken {
                     Taken::CandidateSteps(steps) => {
                         let mut expected = Vec::new();
@@ -3338,7 +3788,7 @@ impl<O> Checker<'_, '_, O> {
                 pieces.push(Piece {
                     zone,
                     position: Some(Expected {
-                        position,
+                        position: Rc::new(position),
                         alive: unique_keys,
                         taken: expected_taken,
                     }),
@@ -3381,7 +3831,7 @@ impl<O> Checker<'_, '_, O> {
         }
         let concrete = self.invariants(state)?;
         let state_key = self.state_key(state)?;
-        let mut base = zone.clone();
+        let mut base = zone.copy(self.exec)?;
         self.up_zone(&mut base)?;
         self.constrain(&mut base, &concrete)?;
         if base.is_empty() {
@@ -3399,6 +3849,7 @@ impl<O> Checker<'_, '_, O> {
                     self.auxiliary_timed.map_or(0, |timed| timed.places().len()),
                     &[],
                     self.window.is_some(),
+                self.exec,
                 )?
             } else {
                 project_blocks(
@@ -3407,6 +3858,7 @@ impl<O> Checker<'_, '_, O> {
                     self.auxiliary_timed.map_or(0, |timed| timed.places().len()),
                     &position.candidate_clock_source_blocks_for(&piece.alive),
                     self.window.is_some(),
+                self.exec,
                 )?
             };
             let mut successor = Successor {
@@ -3426,17 +3878,21 @@ impl<O> Checker<'_, '_, O> {
                 locks: piece.alive.is_empty(),
             };
             if !successor.locks {
-                let mut survivors = position.clone();
-                survivors.abstract_states = piece
-                    .alive
-                    .iter()
-                    .map(|&at| position.abstract_states[at].clone())
-                    .collect();
-                survivors.candidate_clock_blocks =
-                    position.candidate_clock_blocks_for(&piece.alive);
+                let survivors = RefinementPosition {
+                    concrete: position.concrete.clone(),
+                    concrete_protocol: position.concrete_protocol.clone(),
+                    history: exact_ops::copy_history(&position.history, self.exec)?,
+                    abstract_states: piece
+                        .alive
+                        .iter()
+                        .map(|&at| position.abstract_states[at].clone())
+                        .collect(),
+                    candidate_clock_blocks: position.candidate_clock_blocks_for(&piece.alive),
+                    abstract_protocol_states: position.abstract_protocol_states.clone(),
+                };
                 let alive = self.candidate_keys(&survivors.abstract_states)?;
                 successor.expect = Some(Expected {
-                    position: survivors,
+                    position: Rc::new(survivors),
                     alive,
                     taken: None,
                 });
@@ -3486,22 +3942,27 @@ impl<O> Checker<'_, '_, O> {
                 // edge's rejection decides the check.
                 return Ok(());
             };
-            let verdict = check_step(
-                &refinement,
-                self.timed.system(),
-                abstract_system,
-                &pre,
-                &ConcreteStep {
-                    position: u64::try_from(index).unwrap_or(u64::MAX),
-                    transition: Some(
-                        &crate::certificate::simulation::vocabulary::ConcreteTransition::Model(
-                            step.transition().clone(),
-                        ),
-                    ),
-                    post: step.post(),
-                },
-            )
-            .verdict;
+            let verdict = self
+                .exec
+                .eval(|ctx| {
+                    check_step(
+                        &refinement,
+                        self.timed.system(),
+                        abstract_system,
+                        &pre,
+                        &ConcreteStep {
+                            position: u64::try_from(index).unwrap_or(u64::MAX),
+                            transition: Some(
+                                &crate::certificate::simulation::vocabulary::ConcreteTransition::Model(
+                                    step.transition().clone(),
+                                ),
+                            ),
+                            post: step.post(),
+                        },
+                        ctx,
+                    )
+                })
+                .verdict;
             match verdict {
                 StepVerdict::Passes {
                     post,
@@ -3510,10 +3971,12 @@ impl<O> Checker<'_, '_, O> {
                     let expected_taken = expect
                         .and_then(|expected| expected.taken.as_ref())
                         .unwrap_or(&yielded);
-                    let expected_position =
-                        expect.map(|expected| &expected.position).unwrap_or(&*post);
+                    let expected_position = match expect {
+                        Some(expected) => Rc::clone(&expected.position),
+                        None => Rc::new(*post),
+                    };
                     let position_holds =
-                        self.position_is(target.automaton_state, expected_position)?;
+                        self.position_is(target.automaton_state, &expected_position)?;
                     let taken_holds = match (taken, expected_taken, yielded.as_ref()) {
                         (
                             Some(Taken::CandidateSteps(listed)),
@@ -3530,7 +3993,7 @@ impl<O> Checker<'_, '_, O> {
                         && taken_holds
                         && position_holds;
                     if holds {
-                        self.know(target.automaton_state, expected_position.clone());
+                        self.know(target.automaton_state, expected_position);
                     }
                     (!holds).then_some((CertificateRule::PostDiffers, None))
                 }
@@ -3576,7 +4039,7 @@ impl<O> Checker<'_, '_, O> {
         &mut self,
         node: usize,
         index: usize,
-        expect: Option<&RefinementPosition>,
+        expect: Option<&Rc<RefinementPosition>>,
     ) -> Step<(), O> {
         let Some(Refined { part, .. }) = self.refined else {
             return Ok(());
@@ -3594,7 +4057,7 @@ impl<O> Checker<'_, '_, O> {
             };
         if holds {
             if let Some(position) = expect {
-                self.know(target.automaton_state, position.clone());
+                self.know(target.automaton_state, Rc::clone(position));
             }
         } else {
             self.refinement_failures
@@ -3676,12 +4139,16 @@ impl<O> Checker<'_, '_, O> {
             }
             None => {}
         }
-        position_matches(self.timed.system(), abstract_system, None, listed, position)
-            .or_else(undecided)
+        match self.exec.read(|ctx| {
+            position_matches(self.timed.system(), abstract_system, None, listed, position, ctx)
+        }) {
+            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(Halt::Kernel(stop)),
+            matched => matched.or_else(undecided),
+        }
     }
 
     /// Record the position `at` holds, once.
-    fn know(&mut self, at: usize, position: RefinementPosition) {
+    fn know(&mut self, at: usize, position: Rc<RefinementPosition>) {
         if let Some(slot) = self.known.get_mut(at) {
             slot.get_or_insert(position);
         }
@@ -3691,13 +4158,24 @@ impl<O> Checker<'_, '_, O> {
     /// stop or a fault, which stops the check (V-7), never rejects it.
     fn unsound(&self, verdict: &StepVerdict) -> Step<(), O> {
         match verdict {
-            StepVerdict::NativeConstruction(stop) => Err(Halt::Refusal(
-                ZoneCertificateRefusal::NativeConstruction(stop.clone()),
-            )),
-            StepVerdict::Stopped(record) => Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::Stopped(record.clone()),
+            StepVerdict::NativeConstruction(stop) => Err(match stop.clone().into_kernel_stop() {
+                Ok(kernel) => Halt::Kernel(kernel),
+                Err(stop) => stop.into(),
+            }),
+            StepVerdict::Stopped(reached) => Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                IncompleteCause::LimitReached {
+                    limit: reached.limit,
+                    value: reached.value,
+                    required: None,
+                },
             ))),
             StepVerdict::Fault(_) => Err(fault(CheckerFault::RefinementStep)),
+            StepVerdict::Undetermined(undetermined) => {
+                match crate::certificate::simulation::stop_of_undetermined(undetermined) {
+                    Some(stop) => Err(Halt::Kernel(stop)),
+                    None => Ok(()),
+                }
+            }
             _ => Ok(()),
         }
     }
@@ -3708,8 +4186,7 @@ impl<O> Checker<'_, '_, O> {
     #[implements("FR-230-AC-78")]
     fn live_initial_nodes(&mut self) -> Step<(), O> {
         let certificate = self.certificate;
-        self.timed
-            .visit_initials(self.exec, |start| {
+        for start in self.initial_starts()? {
                 self.poll()?;
                 let state = start.discrete().clone();
                 let state_key = self.state_key(&state)?;
@@ -3728,7 +4205,7 @@ impl<O> Checker<'_, '_, O> {
                         if listed.state_key == state_key
                             && listed.product == Some(mark)
                             && zone
-                                .alu_covered_by(&listed.zone, &self.cover_for_zone(zone.dim())?)?
+                                .alu_covered_by(&listed.zone, &self.cover_for_zone(zone.dim())?, self.exec)?
                             && cell.includes(&listed.zone)?
                             && self.binds(listed.automaton_state, q)
                         {
@@ -3741,9 +4218,8 @@ impl<O> Checker<'_, '_, O> {
                     };
                     self.states[node].get_or_insert(state.clone());
                 }
-                Ok(())
-            })
-            .map_err(|stop| timed_halt(stop, self.exec))?
+        }
+        Ok(())
     }
 
     /// The model state of every node an edge reaches from an initial node,
@@ -3769,7 +4245,7 @@ impl<O> Checker<'_, '_, O> {
             };
             let listed = &certificate.nodes[node];
             if self.timed.has_nested_banks() {
-                let mut masked = listed.zone.clone();
+                let mut masked = listed.zone.copy(self.exec)?;
                 self.free_inactive_banks(&state, &mut masked)?;
                 if masked != listed.zone {
                     return reject(CertificateRule::Malformed, at_node(node));
@@ -3820,14 +4296,16 @@ impl<O> Checker<'_, '_, O> {
                         };
                         let same = identity_matches
                             && successor.part == edge.part
-                            && successor.horizon == edge.horizon
+                            && same_optional_constraints(
+                                successor.horizon.as_deref(),
+                                edge.horizon.as_deref(),
+                            )
                             && successor.state_key == target.state_key
                             && successor.silent == edge.silent
                             && successor.mark == target.product
                             && successor.zone.alu_covered_by(
                                 &target.zone,
-                                &self.cover_for_zone(successor.zone.dim())?,
-                            )?
+                                &self.cover_for_zone(successor.zone.dim())?, self.exec)?
                             && match &successor.cell {
                                 Some(cell) => cell.includes(&target.zone)?,
                                 None => true,
@@ -3900,7 +4378,7 @@ impl<O> Checker<'_, '_, O> {
         q: usize,
         zone: &Zone,
     ) -> Step<Vec<Successor>, O> {
-        let mut zone = zone.clone();
+        let mut zone = zone.copy(self.exec)?;
         let invariants = self.invariants(state)?;
         self.constrain(&mut zone, &invariants)?;
         let mut found = Vec::new();
@@ -3918,7 +4396,11 @@ impl<O> Checker<'_, '_, O> {
                 .state(q)
                 .is_some_and(|state| state.tail)
         });
-        let period = self.timed.tick_period().cloned();
+        let period = self
+            .timed
+            .tick_period()
+            .map(|period| exact_ops::copy_rational(period, self.exec))
+            .transpose()?;
         let mut positions = 0_usize;
         if !tail || decided {
             let checker_steps = self.steps_at(state)?;
@@ -3926,9 +4408,9 @@ impl<O> Checker<'_, '_, O> {
                 let target = self.invariants(step.post())?;
                 let state_key = self.state_key(step.post())?;
                 let tick =
-                    self.timed.tick_of(step.operation()) > Rational::from_integer(Integer::zero());
+                    self.timed.tick_of(step.operation()).is_some_and(exact_ops::is_positive);
                 for (part, constraints) in step.parts().iter().enumerate() {
-                    let mut next = zone.clone();
+                    let mut next = zone.copy(self.exec)?;
                     self.constrain(&mut next, constraints)?;
                     if next.is_empty() {
                         continue;
@@ -3974,7 +4456,7 @@ impl<O> Checker<'_, '_, O> {
                         }
                         if decided {
                             if self.window.is_some() {
-                                next.free(self.horizon_clock())?;
+                                next.free(self.horizon_clock(), self.exec)?;
                             }
                             self.settle(step.post(), &mut next)?;
                             if let Some(expected) = &piece.position {
@@ -4001,18 +4483,18 @@ impl<O> Checker<'_, '_, O> {
                             continue;
                         }
                         let advance = match (&period, tick) {
-                            (Some(period), true) => period.clone(),
-                            _ => Rational::from_integer(Integer::zero()),
+                            (Some(period), true) => exact_ops::copy_rational(period, self.exec)?,
+                            _ => exact_ops::whole(&Integer::zero(), self.exec)?,
                         };
                         for (constraints, stamp) in self.pieces() {
-                            let mut at = next.clone();
-                            self.constrain(&mut at, &constraints)?;
+                            let mut at = next.copy(self.exec)?;
+                            self.constrain(&mut at, constraints)?;
                             if at.is_empty() {
                                 continue;
                             }
                             let stamp_of = match period {
                                 Some(_) => Stamp::After(&advance),
-                                None => Stamp::At(&stamp),
+                                None => Stamp::At(stamp),
                             };
                             let read = self.read(Some(q), step.post(), stamp_of, false)?;
                             self.settle(step.post(), &mut at)?;
@@ -4022,7 +4504,13 @@ impl<O> Checker<'_, '_, O> {
                             found.push(Successor {
                                 step: Some(step.clone()),
                                 part: Some(part),
-                                horizon: period.is_none().then_some(constraints),
+                                horizon: match period {
+                                    None => Some(exact_ops::copy_place_constraints(
+                                        constraints,
+                                        self.exec,
+                                    )?),
+                                    Some(_) => None,
+                                },
                                 frees: false,
                                 state_key: state_key.clone(),
                                 q: read,
@@ -4048,19 +4536,19 @@ impl<O> Checker<'_, '_, O> {
         // quiescent state, under a tick source at a terminal one (FR-231).
         let idles = match &period {
             Some(_) => tail || positions == 0,
-            None => self.timed.is_quiescent(state).or_else(undecided)? && self.elapses(state)?,
+            None => self.exec.eval(|ctx| self.timed.is_quiescent(state, ctx)).map_err(|stop| timed_halt(stop, self.exec))? && self.elapses(state)?,
         };
         if idles {
             let state_key = self.state_key(state)?;
             for (constraints, stamp) in self.pieces() {
-                let mut at = zone.clone();
-                self.constrain(&mut at, &constraints)?;
+                let mut at = zone.copy(self.exec)?;
+                self.constrain(&mut at, constraints)?;
                 if at.is_empty() {
                     continue;
                 }
                 let stamp_of = match &period {
                     Some(period) => Stamp::After(period),
-                    None => Stamp::At(&stamp),
+                    None => Stamp::At(stamp),
                 };
                 let read = self.read(Some(q), state, stamp_of, true)?;
                 self.settle(state, &mut at)?;
@@ -4070,7 +4558,13 @@ impl<O> Checker<'_, '_, O> {
                 found.push(Successor {
                     step: None,
                     part: None,
-                    horizon: period.is_none().then_some(constraints),
+                    horizon: match period {
+                                    None => Some(exact_ops::copy_place_constraints(
+                                        constraints,
+                                        self.exec,
+                                    )?),
+                                    Some(_) => None,
+                                },
                     frees: false,
                     state_key: state_key.clone(),
                     q: read,
@@ -4089,11 +4583,10 @@ impl<O> Checker<'_, '_, O> {
     }
 
     /// The pieces of a TT-2 claim's horizon axis.
-    fn pieces(&self) -> Vec<(Vec<PlaceConstraint>, Rational)> {
+    fn pieces(&self) -> &[(Vec<PlaceConstraint>, Rational)] {
         self.window
             .as_ref()
-            .map(|window| window.pieces.clone())
-            .unwrap_or_default()
+            .map_or(&[], |window| window.pieces.as_slice())
     }
 
     /// Node `node`'s successors are each covered by an edge, and it is bad
@@ -4186,8 +4679,8 @@ impl<O> Checker<'_, '_, O> {
     #[implements("FR-230-AC-78")]
     pub(super) fn steps_at(&self, state: &ModelSimState) -> Step<Vec<GuardedStep>, O> {
         let expanded = self
-            .timed
-            .guarded_expansion(state)
+            .exec
+            .eval(|ctx| self.timed.guarded_expansion(state, ctx))
             .map_err(|stop| timed_halt(stop, self.exec))?;
         if expanded.undefined.is_some() && !self.refutes_undefined_guards() {
             return undecided(());
@@ -4217,8 +4710,8 @@ impl<O> Checker<'_, '_, O> {
         // ADR-018 UE-6: a step guard with no value at the node's state is
         // a violation, whatever the claim reads there.
         let expanded = self
-            .timed
-            .guarded_expansion(state)
+            .exec
+            .eval(|ctx| self.timed.guarded_expansion(state, ctx))
             .map_err(|stop| timed_halt(stop, self.exec))?;
         if expanded.undefined.is_some() {
             return Ok(true);
@@ -4243,17 +4736,19 @@ impl<O> Checker<'_, '_, O> {
         }
         let atom = claim.atom.ok_or(fault(CheckerFault::Automaton))?;
         for instance in &claim.instances {
-            match claim
-                .letters
-                .atom(
+            match self
+                .exec
+                .eval(|ctx| {
+                    claim.letters.atom(
                     filament_checked::model::temporal::FormulaNodeId::from_arena_index(
                         atom.index(),
                     ),
                     instance,
                     state,
-                    self.exec,
+                    ctx,
                 )
-                .or_else(|error| undecided_at(self.exec, error))?
+                })
+                .or_else(|error| atom_halt(self.exec, error))?
             {
                 AtomReading::True => {}
                 AtomReading::False | AtomReading::Undefined(_) => return Ok(true),
@@ -4269,7 +4764,7 @@ impl<O> Checker<'_, '_, O> {
     #[implements("FR-245-AC-17")]
     fn deadlocked(&self, node: usize) -> Step<bool, O> {
         let state = self.state(node)?;
-        if !self.timed.is_quiescent(state).or_else(undecided)? {
+        if !self.exec.eval(|ctx| self.timed.is_quiescent(state, ctx)).map_err(|stop| timed_halt(stop, self.exec))? {
             return Ok(false);
         }
         let mut enabling = Vec::new();
@@ -4285,7 +4780,7 @@ impl<O> Checker<'_, '_, O> {
                     .iter()
                     .find(|(place, _)| *place == bound.place())
                 {
-                    if !evaluator_clock_op_holds(bound.op(), value, bound.bound()) {
+                    if !evaluator_clock_op_holds(bound.op(), value, bound.bound(), self.exec)? {
                         impossible = true;
                         break;
                     }
@@ -4299,36 +4794,41 @@ impl<O> Checker<'_, '_, O> {
                 pulled_back.push(PlaceConstraint::new(
                     place,
                     bound.op(),
-                    bound.bound().clone(),
+                    exact_ops::copy_rational(bound.bound(), self.exec)?,
                 ));
             }
             if impossible {
                 continue;
             }
             for part in step.parts() {
-                let mut zone = Zone::universe(self.dim());
+                let mut zone = Zone::universe(self.dim(), self.exec)?;
                 self.constrain(&mut zone, part)?;
                 self.constrain(&mut zone, &pulled_back)?;
                 if !zone.is_empty() {
-                    zone.down();
+                    zone.down(self.exec)?;
                     enabling.push(zone);
                 }
             }
         }
-        let mut zone = self.certificate.nodes[node].zone.clone();
+        let mut zone = self.certificate.nodes[node].zone.copy(self.exec)?;
         self.constrain(&mut zone, &self.invariants(state)?)?;
         let mut uncovered = vec![zone];
         for cover in &enabling {
             let mut rest = Vec::new();
             for piece in &uncovered {
-                rest.extend(piece.minus(cover)?);
+                let pieces = piece.minus(cover, self.exec)?;
+                exact_ops::growth(&mut rest, pieces.len(), self.exec)?;
+                rest.extend(pieces);
             }
             uncovered = rest;
             if uncovered.is_empty() {
                 return Ok(false);
             }
         }
-        match self.timed.system().terminal_class(state, false)? {
+        match self
+            .exec
+            .eval(|ctx| self.timed.system().terminal_class(state, false, ctx))?
+        {
             TerminalClass::Deadlocked | TerminalClass::Undefined { .. } => Ok(true),
             TerminalClass::Intended | TerminalClass::NotTerminal => Ok(false),
             TerminalClass::Undecided { .. } => undecided(()),
@@ -4460,7 +4960,7 @@ impl<O> Checker<'_, '_, O> {
         let state = self.state(node)?;
         self.count_live_work(1)?;
         if self.timed.tick_period().is_none() {
-            return Ok(self.timed.is_quiescent(state).or_else(undecided)? && self.elapses(state)?);
+            return Ok(self.exec.eval(|ctx| self.timed.is_quiescent(state, ctx)).map_err(|stop| timed_halt(stop, self.exec))? && self.elapses(state)?);
         }
         if let Some(successors) = &self.successors[node] {
             for successor in successors {
@@ -4478,7 +4978,7 @@ impl<O> Checker<'_, '_, O> {
     fn ticks(&self, index: usize) -> Step<bool, O> {
         Ok(match &self.covered(index)?.step {
             Some(step) => {
-                self.timed.tick_of(step.operation()) > Rational::from_integer(Integer::zero())
+                self.timed.tick_of(step.operation()).is_some_and(exact_ops::is_positive)
             }
             None => true,
         })
@@ -4544,15 +5044,18 @@ impl<O> Checker<'_, '_, O> {
                 self.poll()?;
                 let system = self.timed.system();
                 let readings = if let Some(body) = predicate.predicate_body() {
-                    system.state_predicates_with_cancel(state, &[(body, over)], self.exec.bounds().cancel())
+                    self.exec
+                        .eval(|ctx| system.state_predicates(state, &[(body, over)], ctx))
                 } else {
                     let claim = self
                         .state_graph
                         .as_ref()
                         .ok_or(Halt::Refusal(ZoneCertificateRefusal::Undecided))?;
-                    system.state_graph_predicates(state, &[(claim.claim, role, over)])
+                    self.exec.eval(|ctx| {
+                        system.state_graph_predicates(state, &[(claim.claim, role, over)], ctx)
+                    })
                 }
-                .map_err(|_| Halt::Refusal(ZoneCertificateRefusal::Undecided))?;
+                .map_err(undecided_expansion)?;
                 match readings.as_slice() {
                     [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
                     [fsl_eval::simulation::model::PredicateReading::False] => Ok(false),
@@ -4628,16 +5131,12 @@ impl<O> Checker<'_, '_, O> {
     #[implements("FR-230-AC-78")]
     fn initial_zone(&self, node: usize) -> Step<Option<Zone>, O> {
         let listed = &self.certificate.nodes[node];
-        let result = self
-            .timed
-            .visit_initials(self.exec, |start| {
-                match self.initial_match(listed, start.discrete()) {
-                    Ok(None) => Ok(()),
-                    found => Err(found),
-                }
-            })
-            .map_err(|stop| timed_halt(stop, self.exec))?;
-        result.err().unwrap_or(Ok(None))
+        for start in self.initial_starts()? {
+            if let Some(zone) = self.initial_match(listed, start.discrete())? {
+                return Ok(Some(zone));
+            }
+        }
+        Ok(None)
     }
 
     #[implements("FR-230-AC-78")]
@@ -4645,7 +5144,7 @@ impl<O> Checker<'_, '_, O> {
         if self.state_key(state)? != listed.state_key {
             return Ok(None);
         }
-        let mut zone = Zone::zero(self.dim());
+        let mut zone = Zone::zero(self.dim(), self.exec)?;
         if self.live.is_some() {
             let cell = self.cell_zone_of(state, &zone)?;
             self.settle_within(state, &mut zone, Some(&cell))?;
@@ -4654,7 +5153,7 @@ impl<O> Checker<'_, '_, O> {
             }
             return Ok(None);
         }
-        let zero = Rational::from_integer(Integer::zero());
+        let zero = exact_ops::whole(&Integer::zero(), self.exec)?;
         let q = self.read(None, state, Stamp::At(&zero), false)?;
         if self.bound.get(&listed.automaton_state) != Some(&q) && self.window.is_some() {
             return Ok(None);
@@ -4669,7 +5168,7 @@ impl<O> Checker<'_, '_, O> {
         let edge = &self.certificate.edges[index];
         let source = self.state(edge.from)?;
         let successor = self.covered(index)?;
-        let mut next = zone.clone();
+        let mut next = zone.copy(self.exec)?;
         if let Some(cell) = &successor.cell {
             // A liveness product's move, within the target's cell.
             let post = successor.step.as_ref().map_or(source, GuardedStep::post);
@@ -4689,9 +5188,9 @@ impl<O> Checker<'_, '_, O> {
                 }
                 (None, Some(SilentMove::Diverge)) => {
                     let z = self.z_clock();
-                    next.constrain(0, z, &self.divergence_bound()?.neg(), false)?;
+                    next.constrain(0, z, &self.negated(self.divergence_bound()?)?, false, self.exec)?;
                     if !next.is_empty() {
-                        next.reset(z, &Integer::zero())?;
+                        next.reset(z, &Integer::zero(), self.exec)?;
                     }
                 }
                 (None, Some(SilentMove::Dies { .. })) => {}
@@ -4732,7 +5231,7 @@ impl<O> Checker<'_, '_, O> {
             self.constrain(&mut next, horizon)?;
         }
         if successor.frees {
-            next.free(self.horizon_clock())?;
+            next.free(self.horizon_clock(), self.exec)?;
         }
         if settle_after {
             self.settle(post, &mut next)?;
@@ -4749,7 +5248,7 @@ impl<O> Checker<'_, '_, O> {
         let successor = self.covered(index)?;
         let post = successor.step.as_ref().map_or(source, GuardedStep::post);
         let invariants = self.invariants(post)?;
-        let mut zone = target.clone();
+        let mut zone = target.copy(self.exec)?;
         if let (None, Some(SilentMove::Dies { .. }), Some(cut)) =
             (&successor.step, successor.silent.as_ref(), &successor.cut)
         {
@@ -4758,26 +5257,26 @@ impl<O> Checker<'_, '_, O> {
         let hold = |zone: &mut Zone| -> Step<(), O> {
             self.constrain(zone, &invariants)?;
             if let Some(cell) = &successor.cell {
-                intersect(zone, cell)?;
+                intersect(zone, cell, self.exec)?;
             }
             Ok(())
         };
         hold(&mut zone)?;
         if self.elapses(post)? && !zone.is_empty() {
-            zone.down();
+            zone.down(self.exec)?;
             hold(&mut zone)?;
         }
         match successor.silent.as_ref() {
             Some(SilentMove::Wait) => {
                 if !zone.is_empty() {
-                    zone.down();
+                    zone.down(self.exec)?;
                 }
             }
             Some(SilentMove::Diverge) => {
                 let z = self.z_clock();
-                zone.constrain(z, 0, &Integer::zero(), false)?;
-                zone.free(z)?;
-                zone.constrain(0, z, &self.divergence_bound()?.neg(), false)?;
+                zone.constrain(z, 0, &Integer::zero(), false, self.exec)?;
+                zone.free(z, self.exec)?;
+                zone.constrain(0, z, &self.negated(self.divergence_bound()?)?, false, self.exec)?;
             }
             Some(SilentMove::Dies { .. }) | None => {}
         }
@@ -4788,7 +5287,7 @@ impl<O> Checker<'_, '_, O> {
             self.constrain(&mut zone, horizon)?;
         }
         if successor.frees {
-            zone.free(self.horizon_clock())?;
+            zone.free(self.horizon_clock(), self.exec)?;
         }
         if let Some(step) = &successor.step {
             zone = self.preimage_clock_updates(&zone, step)?;
@@ -4820,12 +5319,12 @@ impl<O> Checker<'_, '_, O> {
         }
         let start = self.state(self.certificate.edges[cycle[0]].from)?;
         let invariants = self.invariants(start)?;
-        let mut held = Zone::universe(self.dim());
+        let mut held = Zone::universe(self.dim(), self.exec)?;
         self.constrain(&mut held, &invariants)?;
         let length = u64::try_from(cycle.len()).unwrap_or(u64::MAX);
         loop {
             self.read_edges(length)?;
-            let mut back = held.clone();
+            let mut back = held.copy(self.exec)?;
             for &index in cycle.iter().rev() {
                 back = self.pre(index, &back)?;
                 if back.is_empty() {
@@ -4836,17 +5335,17 @@ impl<O> Checker<'_, '_, O> {
             // first step.
             self.constrain(&mut back, &invariants)?;
             if self.elapses(start)? && !back.is_empty() {
-                back.down();
+                back.down(self.exec)?;
                 self.constrain(&mut back, &invariants)?;
             }
-            let mut next = held.clone();
-            intersect(&mut next, &back)?;
+            let mut next = held.copy(self.exec)?;
+            intersect(&mut next, &back, self.exec)?;
             if next.is_empty() {
                 return Ok(false);
             }
             if next.includes(&held)? {
                 let mut met = next;
-                intersect(&mut met, zone)?;
+                intersect(&mut met, zone, self.exec)?;
                 if met.is_empty() {
                     return Ok(false);
                 }
@@ -4954,11 +5453,15 @@ fn dense_zeno<O, I: IntoIterator<Item = Option<usize>>>(
 }
 
 /// `zone` intersected with `other`, cell by cell.
-fn intersect(zone: &mut Zone, other: &Zone) -> Result<(), ZoneError> {
+fn intersect(
+    zone: &mut Zone,
+    other: &Zone,
+    route: &(impl exact_ops::Route + ?Sized),
+) -> Result<(), ZoneError> {
     for i in 0..zone.dim().min(other.dim()) {
         for j in 0..zone.dim().min(other.dim()) {
-            if let Some((value, strict)) = other.bound(i, j)? {
-                zone.constrain(i, j, &value, strict)?;
+            if let Some((value, strict)) = other.bound(i, j, route)? {
+                zone.constrain(i, j, &value, strict, route)?;
             }
         }
     }
@@ -4967,28 +5470,39 @@ fn intersect(zone: &mut Zone, other: &Zone) -> Result<(), ZoneError> {
 
 /// `zone` with one new clock fixed at zero, used to measure elapsed time
 /// without changing any of the certificate's clock updates.
-fn extend_with_zero_observer(zone: &Zone) -> Result<Zone, ZoneError> {
+fn extend_with_zero_observer(
+    zone: &Zone,
+    route: &(impl exact_ops::Route + ?Sized),
+) -> Result<Zone, ZoneError> {
     let observer = zone.dim();
-    let mut extended = Zone::universe(observer + 1);
+    let mut extended = Zone::universe(observer + 1, route)?;
     for i in 0..observer {
         for j in 0..observer {
-            if let Some((bound, strict)) = zone.bound(i, j)? {
-                extended.constrain(i, j, &bound, strict)?;
+            if let Some((bound, strict)) = zone.bound(i, j, route)? {
+                extended.constrain(i, j, &bound, strict, route)?;
             }
         }
     }
     let zero = Integer::zero();
-    extended.constrain(observer, 0, &zero, false)?;
-    extended.constrain(0, observer, &zero, false)?;
+    extended.constrain(observer, 0, &zero, false, route)?;
+    extended.constrain(0, observer, &zero, false, route)?;
     Ok(extended)
 }
 
 /// `value` in units of `1 / scale`; `None` when the scale does not make it
 /// an integer.
-fn scaled(value: &Rational, scale: &Integer) -> Option<Integer> {
-    let product = value.mul(&Rational::from_integer(scale.clone()));
-    (product.denominator().as_big() == &num_bigint::BigInt::from(1))
-        .then(|| Integer::from_big(product.numerator().as_big().clone()))
+fn scaled(
+    value: &Rational,
+    scale: &Integer,
+    route: &(impl exact_ops::Route + ?Sized),
+) -> Result<Option<Integer>, filament_exact::Stop> {
+    let scale = exact_ops::whole(scale, route)?;
+    let product = exact_ops::rational(RationalArithmetic::Multiply(value, &scale), route)?;
+    if *product.denominator() == Integer::one() {
+        Ok(Some(exact_ops::copy_integer(product.numerator(), route)?))
+    } else {
+        Ok(None)
+    }
 }
 
 /// The LU bounds the checker computes from the model and, for a TT-2
@@ -4998,86 +5512,132 @@ fn scaled(value: &Rational, scale: &Integer) -> Option<Integer> {
 /// above, scaled; `None` when the scale makes any constant
 /// not an integer.
 #[implements("FR-245-AC-2")]
-#[allow(
-    clippy::type_complexity,
-    reason = "one list of lower and one of upper bounds"
-)]
 fn computed_bounds(
     timed: &TimedSystem<'_, '_>,
     constants: Option<&[Rational]>,
     scale: &Integer,
-) -> Option<(Vec<Option<Integer>>, Vec<Option<Integer>>)> {
+    route: &(impl exact_ops::Route + ?Sized),
+) -> Result<Option<LuLists>, filament_exact::Stop> {
     let Some(model) = timed.timed_model() else {
-        return Some((Vec::new(), Vec::new()));
+        return Ok(Some((Vec::new(), Vec::new())));
     };
     let fields = model.clocks().len();
-    let mut lower: Vec<Vec<Rational>> = vec![Vec::new(); fields];
-    let mut upper: Vec<Vec<Rational>> = vec![Vec::new(); fields];
-    let mut record = |clock: usize, op: ClockOp, bound: &Rational| {
+    // Each constant is scaled first: the scale is positive, so the largest
+    // scaled constant is the scaled largest constant.
+    let mut lower: Vec<Vec<Integer>> = Vec::new();
+    let mut upper: Vec<Vec<Integer>> = Vec::new();
+    exact_ops::growth(&mut lower, fields, route)?;
+    exact_ops::growth(&mut upper, fields, route)?;
+    lower.resize_with(fields, Vec::new);
+    upper.resize_with(fields, Vec::new);
+    let mut record = |clock: usize,
+                      op: ClockOp,
+                      bound: &Rational|
+     -> Result<bool, filament_exact::Stop> {
         if clock >= fields {
-            return;
+            return Ok(true);
         }
-        if matches!(
+        let Some(value) = scaled(bound, scale, route)? else {
+            return Ok(false);
+        };
+        let from_below = matches!(
             op,
             ClockOp::Greater | ClockOp::GreaterOrEqual | ClockOp::Equal
-        ) {
-            lower[clock].push(bound.clone());
+        );
+        let from_above = matches!(op, ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal);
+        if from_below {
+            exact_ops::growth(&mut lower[clock], 1, route)?;
+            lower[clock].push(exact_ops::copy_integer(&value, route)?);
         }
-        if matches!(op, ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal) {
-            upper[clock].push(bound.clone());
+        if from_above {
+            exact_ops::growth(&mut upper[clock], 1, route)?;
+            upper[clock].push(value);
         }
+        Ok(true)
     };
     for constraint in clock_constraints(timed) {
-        record(
+        if !record(
             constraint.clock().index(),
             constraint.op(),
             constraint.bound(),
-        );
+        )? {
+            return Ok(None);
+        }
     }
     for resets in model.resets() {
         for reset in resets.resets() {
-            record(reset.clock().index(), ClockOp::Equal, reset.value());
+            if !record(reset.clock().index(), ClockOp::Equal, reset.value())? {
+                return Ok(None);
+            }
         }
     }
     // Every constant, not only the largest, must be exact at the scale: a
     // checker zone reads each one.
-    let all = lower
-        .iter()
-        .chain(&upper)
-        .flatten()
-        .chain(constants.into_iter().flatten());
-    for value in all {
-        scaled(value, scale)?;
-    }
-    let max = |values: &[Rational]| -> Option<Option<Integer>> {
-        match values.iter().max() {
-            Some(value) => scaled(value, scale).map(Some),
-            None => Some(None),
-        }
-    };
-    let of_places = |fields: &[Vec<Rational>]| -> Option<Vec<Option<Integer>>> {
-        let mut largest: Vec<Option<&Rational>> =
-            fields.iter().map(|values| values.iter().max()).collect();
-        follow_carries(timed, &mut largest);
-        timed
-            .places()
-            .iter()
-            .map(|place| match largest.get(place.clock().index())? {
-                Some(value) => scaled(value, scale).map(Some),
-                None => Some(None),
-            })
-            .collect()
-    };
-    let mut lows = of_places(&lower)?;
-    let mut highs = of_places(&upper)?;
+    let mut horizon = Vec::new();
     if let Some(constants) = constants {
+        exact_ops::growth(&mut horizon, constants.len(), route)?;
+        for constant in constants {
+            let Some(value) = scaled(constant, scale, route)? else {
+                return Ok(None);
+            };
+            horizon.push(value);
+        }
+    }
+    let of_places = |fields: &[Vec<Integer>]| -> Result<Option<Vec<Option<Integer>>>, filament_exact::Stop> {
+        let mut largest: Vec<Option<&Integer>> = Vec::new();
+        exact_ops::growth(&mut largest, fields.len(), route)?;
+        largest.extend(fields.iter().map(|values| values.iter().max()));
+        follow_carries(timed, &mut largest);
+        let mut bounds = Vec::new();
+        exact_ops::growth(&mut bounds, timed.places().len(), route)?;
+        for place in timed.places() {
+            let Some(value) = largest.get(place.clock().index()) else {
+                return Ok(None);
+            };
+            bounds.push(value.map(|value| exact_ops::copy_integer(value, route)).transpose()?);
+        }
+        Ok(Some(bounds))
+    };
+    let Some(mut lows) = of_places(&lower)? else {
+        return Ok(None);
+    };
+    let Some(mut highs) = of_places(&upper)? else {
+        return Ok(None);
+    };
+    if constants.is_some() {
         // The horizon clock is compared with every interval end, from both
         // sides.
-        lows.push(max(constants)?);
-        highs.push(max(constants)?);
+        let most = horizon.iter().max();
+        exact_ops::growth(&mut lows, 1, route)?;
+        exact_ops::growth(&mut highs, 1, route)?;
+        lows.push(most.map(|value| exact_ops::copy_integer(value, route)).transpose()?);
+        highs.push(most.map(|value| exact_ops::copy_integer(value, route)).transpose()?);
     }
-    Some((lows, highs))
+    Ok(Some((lows, highs)))
 }
+
+/// `L = U = max(L, U)` for one clock.
+fn widest(
+    low: &mut Option<Integer>,
+    high: &mut Option<Integer>,
+    route: &(impl exact_ops::Route + ?Sized),
+) -> Result<(), filament_exact::Stop> {
+    if *high > *low {
+        *low = high
+            .as_ref()
+            .map(|value| exact_ops::copy_integer(value, route))
+            .transpose()?;
+    } else {
+        *high = low
+            .as_ref()
+            .map(|value| exact_ops::copy_integer(value, route))
+            .transpose()?;
+    }
+    Ok(())
+}
+
+/// Each clock's lower and upper LU bound.
+type LuLists = (Vec<Option<Integer>>, Vec<Option<Integer>>);
 
 #[implements("FR-230-AC-78")]
 fn uniform_banks(timed: &TimedSystem<'_, '_>, bounds: &LuBounds) -> bool {
@@ -5094,7 +5654,10 @@ fn uniform_banks(timed: &TimedSystem<'_, '_>, bounds: &LuBounds) -> bool {
 /// component numbering, at their integers' magnitudes. It bounds the certificate's in-memory reading,
 /// not an encoding: FR-418's byte encoding of the certificate does not
 /// exist yet (spec gap STD-493).
-fn certificate_bytes<O>(certificate: &ZoneCertificate<O>) -> u64 {
+fn certificate_bytes<O>(
+    certificate: &ZoneCertificate<O>,
+    exec: &(impl exact_ops::Route + ?Sized),
+) -> Result<u64, filament_exact::Stop> {
     let integer = |value: &Integer| value.magnitude_bits() / 8 + 1;
     let mut bytes = integer(&certificate.scale);
     for bound in certificate
@@ -5111,9 +5674,10 @@ fn certificate_bytes<O>(certificate: &ZoneCertificate<O>) -> u64 {
         let dim = node.zone.dim();
         for i in 0..dim {
             for j in 0..dim {
-                let cell = match node.zone.bound(i, j) {
+                let cell = match node.zone.bound(i, j, exec) {
                     Ok(Some((value, _))) => integer(&value) + 1,
-                    _ => 1,
+                    Err(ZoneError::Stopped(stop)) => return Err(stop),
+                    Ok(None) | Err(_) => 1,
                 };
                 bytes = bytes.saturating_add(cell);
             }
@@ -5161,9 +5725,9 @@ fn certificate_bytes<O>(certificate: &ZoneCertificate<O>) -> u64 {
             .saturating_add(constraints.saturating_mul(64))
             .saturating_add(subtractions.saturating_mul(96));
     }
-    bytes
+    Ok(bytes
         .saturating_add(edges.saturating_mul(48))
-        .saturating_add(parts)
+        .saturating_add(parts))
 }
 
 /// [`certificate_bytes`] of a divergence witness: its edges, each 8.

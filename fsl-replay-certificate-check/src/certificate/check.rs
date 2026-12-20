@@ -13,7 +13,8 @@ use fsl_eval::simulation::model::{check_model_bounds, ModelSimulationRequest, Mo
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::EncodingRefusal;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
+use crate::certificate::exact_ops::Settle;
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
@@ -69,8 +70,10 @@ impl Budgets {
 pub(super) fn admit<'a>(
     simulation: ModelSimulationRequest<'a>,
     proof_bounds: &[ProofBound],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, ClosureRefusal> {
-    bounded(ModelSystem::new(simulation).map(|system| system.with_proof_bounds(proof_bounds)))
+    let system = ModelSystem::new(simulation, ctx);
+    bounded(system, proof_bounds, ctx)
 }
 
 /// [`admit`] for the derived deadlock-freedom item, which reads the
@@ -78,18 +81,24 @@ pub(super) fn admit<'a>(
 pub(super) fn admit_read_identities<'a>(
     simulation: ModelSimulationRequest<'a>,
     proof_bounds: &[ProofBound],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, ClosureRefusal> {
-    bounded(
-        ModelSystem::new_over_read_identities(simulation)
-            .map(|system| system.with_proof_bounds(proof_bounds)),
-    )
+    let system = ModelSystem::new_over_read_identities(simulation, ctx);
+    bounded(system, proof_bounds, ctx)
 }
 
-fn bounded(
-    system: Result<ModelSystem<'_>, fsl_semantics::model::observation::AdmissionFailure>,
-) -> Result<ModelSystem<'_>, ClosureRefusal> {
-    let system = system.map_err(|failure| ClosureRefusal::Admission(Box::new(failure)))?;
-    check_model_bounds(&system, BOUND_POSITIONS).map_err(ClosureRefusal::from_not_simulated)?;
+fn bounded<'a>(
+    system: Result<ModelSystem<'a>, fsl_semantics::model::observation::AdmissionFailure>,
+    proof_bounds: &[ProofBound],
+    ctx: &EvalContext<'_>,
+) -> Result<ModelSystem<'a>, ClosureRefusal> {
+    let system = system
+        .map_err(|failure| ClosureRefusal::Admission(Box::new(failure)))?
+        .with_proof_bounds(proof_bounds, ctx.bounds(), ctx.builder())
+        .map_err(|stop| {
+            ClosureRefusal::from_not_simulated(fsl_eval::simulation::NotSimulated::Stopped(stop))
+        })?;
+    check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(ClosureRefusal::from_not_simulated)?;
     Ok(system)
 }
 /// A finished check: a rejection or a stop, or a refusal.
@@ -98,6 +107,15 @@ pub(super) enum Halt {
     Check(Box<TemporalCertificateCheck>),
     /// The request, not the certificate, is at fault.
     Refusal(Box<ClosureRefusal>),
+    /// A kernel stop the route settles at the end: its record stops the
+    /// check, a stop with no record refuses it as not simulated.
+    Kernel(filament_exact::Stop),
+}
+
+impl From<filament_exact::Stop> for Halt {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Kernel(stop)
+    }
 }
 
 impl From<ClosureRefusal> for Halt {
@@ -115,12 +133,24 @@ impl From<EncodingRefusal> for Halt {
 /// One step of a check.
 pub(super) type Step<T> = Result<T, Halt>;
 
-/// The checker's result from a finished run.
-pub(super) fn finish(run: Step<()>) -> Result<TemporalCertificateCheck, ClosureRefusal> {
+/// The checker's result from a finished run; a kernel stop is settled by
+/// the route `exec` the run was under.
+pub(super) fn finish(
+    run: Step<()>,
+    exec: &(impl Settle + ?Sized),
+) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     match run {
         Ok(()) => Ok(TemporalCertificateCheck::Accepted),
         Err(Halt::Check(result)) => Ok(*result),
         Err(Halt::Refusal(refusal)) => Err(*refusal),
+        Err(Halt::Kernel(stop)) => match exec.record(stop) {
+            Ok(record) => Ok(TemporalCertificateCheck::Stopped(
+                crate::certificate::exact_ops::stopped_cause(record),
+            )),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => Err(
+                ClosureRefusal::from_not_simulated(fsl_eval::simulation::NotSimulated::Stopped(stop)),
+            ),
+        },
     }
 }
 
@@ -150,7 +180,7 @@ pub(super) fn family_incomplete(
 /// never with a verdict.
 pub(super) fn stopped_record(record: Box<StopRecord>) -> Halt {
     Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
-        IncompleteCause::Stopped(record),
+        crate::certificate::exact_ops::stopped_cause(record),
     )))
 }
 
@@ -161,7 +191,7 @@ impl From<Box<StopRecord>> for Halt {
 }
 
 /// Stop when the route is cancelled or past its deadline.
-pub(super) fn poll(exec: &Exec<'_>) -> Step<()> {
+pub(super) fn poll(exec: &EvalContext<'_>) -> Step<()> {
     exec.poll()?;
     Ok(())
 }
@@ -175,13 +205,18 @@ pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Ch
             fsl_eval::simulation::NotSimulated::native_construction(stop.clone()),
         )));
     }
-    if let Some(record) = &stop.stopped {
-        return stopped_record(record.clone());
+    if let Some(kernel) = &stop.kernel {
+        return Halt::Kernel((**kernel).clone());
     }
     match stop.limit {
         Some(ExpansionLimit::MaxCandidates) => {
             stopped(ModelCheckLimit::MaxCandidates, budgets.max_candidates)
         }
+        // A value or storage limit with no kernel stop beside it names no
+        // budget of this check.
+        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => Halt::Check(Box::new(
+            TemporalCertificateCheck::Stopped(IncompleteCause::ResourceExhausted),
+        )),
         None if stop.is_internal_failure() => {
             Halt::Refusal(Box::new(checker.fault("model-expansion-invariant")))
         }

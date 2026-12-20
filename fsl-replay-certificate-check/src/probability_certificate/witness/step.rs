@@ -8,9 +8,9 @@ pub(super) fn same_model_state(
     right: &ProbabilityProductKey,
     limits: &ExactProbLimits,
     storage: &mut u64,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
-    document::same_model_state_key(left, right, limits.document, exec, storage)
+    document::same_model_state_key(left, right, limits.document, cancel, storage)
         .map_err(bounded::document_error)
 }
 
@@ -22,10 +22,10 @@ pub(super) fn same_product_key(
     left: &ProbabilityProductKey,
     right: &ProbabilityProductKey,
     limits: &ExactProbLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityWitnessError> {
-    document::same_product_key(left, right, limits.document, exec, storage)
+    document::same_product_key(left, right, limits.document, cancel, storage)
         .map_err(bounded::document_error)
 }
 
@@ -54,8 +54,9 @@ impl ActionRefusal {
 pub(super) fn scheduler<'a>(
     rows: &'a [(ProbabilityProductKey, ProductAction)],
     limits: &ExactProbLimits,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
 ) -> Result<BTreeMap<&'a ProbabilityProductKey, &'a ProductAction>, ProbabilityWitnessError> {
     if rows.len() > limits.model.limits.max_states {
         return Err(ExactProbabilityGraphError::LimitReached.into());
@@ -63,7 +64,7 @@ pub(super) fn scheduler<'a>(
     let mut parsed = BTreeMap::new();
     let mut previous = None;
     for (key, action) in rows {
-        bounded::visit(exec)?;
+        bounded::visit(meter, cancel)?;
         if previous.is_some_and(|previous| previous >= key) {
             return Err(ProbabilityWitnessError::Refused);
         }
@@ -83,6 +84,26 @@ pub(super) fn scheduler<'a>(
     Ok(parsed)
 }
 
+/// A model state's key bytes, `None` when the state has no key encoding; a
+/// kernel stop is the error.
+fn model_bytes(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Option<Vec<u8>>, ProbabilityWitnessError> {
+    match system.state_key(
+        state,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &meter.ctx(),
+    ) {
+        Ok((bytes, _)) => Ok(Some(bytes)),
+        Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => Ok(None),
+        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
+            Err(meter.stop_error(stop).into())
+        }
+    }
+}
+
 #[implements("FR-202-AC-5")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn replay<T>(
@@ -91,13 +112,15 @@ pub(super) fn replay<T>(
     workload: Option<&Workload>,
     step: &ProbabilityWitnessStep,
     limits: &ExactProbLimits,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     edges: &mut usize,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     action_refusal: ActionRefusal,
     mut project: impl FnMut(
         &ModelSimState,
         &[(filament_exact::Identifier, SemanticValue)],
+        &ProbabilityCheck<'_>,
         &mut u64,
     ) -> Result<Option<T>, ProbabilityWitnessError>,
 ) -> Result<(Rational, ModelSimState, T), ProbabilityWitnessError> {
@@ -112,39 +135,29 @@ pub(super) fn replay<T>(
         if step.action.is_some()
             || step.transition.is_some()
             || step.draw.is_some()
-            || step.elapsed != rational(0)
+            || !step.elapsed.is_zero()
         {
             return Err(ProbabilityWitnessError::Refused);
         }
         let mut issue = None;
-        let distributions = model_distributions(system, state, workload, exec, &mut |failure| {
-            issue = Some(failure)
-        })
-        .map_err(|error| {
-            issue.map_or(ProbabilityWitnessError::Graph(error), |issue| {
-                ProbabilityWitnessError::Build(Box::new(issue))
+        let distributions =
+            model_distributions(system, state, workload, cancel, meter, &mut |failure| {
+                issue = Some(failure)
             })
-        })?;
+            .map_err(|error| {
+                issue.map_or(ProbabilityWitnessError::Graph(error), |issue| {
+                    ProbabilityWitnessError::Build(Box::new(issue))
+                })
+            })?;
         if !distributions.is_empty()
-            || system
-                .state_key(
-                    state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .ok()
-                .map(|(bytes, _)| bytes)
-                != system
-                    .state_key(
-                        &step.post,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
-                    .ok()
-                    .map(|(bytes, _)| bytes)
+            || model_bytes(system, state, meter)? != model_bytes(system, &step.post, meter)?
         {
             return Err(ProbabilityWitnessError::Refused);
         }
-        let rewards = system.zero_rewards();
-        let Some(projected) = project(state, &rewards, storage)? else {
+        let rewards = system
+            .zero_rewards(&meter.ctx())
+            .map_err(|stop| ProbabilityWitnessError::from(meter.stop_error(stop)))?;
+        let Some(projected) = project(state, &rewards, meter, storage)? else {
             return Err(ProbabilityWitnessError::Refused);
         };
         *edges = edges
@@ -153,7 +166,15 @@ pub(super) fn replay<T>(
         if *edges > limits.model.limits.max_transitions {
             return Err(ExactProbabilityGraphError::EdgeLimitReached.into());
         }
-        return Ok((rational(1), state.clone(), projected));
+        let state = system
+            .clone_state_within(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                meter.bounds(),
+                meter.storage(),
+            )
+            .map_err(|error| ProbabilityWitnessError::from(meter.key_refusal(error)))?;
+        return Ok((meter.integer(1)?, state, projected));
     }
     let ProductAction::Identity(schedule) = &step.choice else {
         return Err(ProbabilityWitnessError::Refused);
@@ -162,7 +183,7 @@ pub(super) fn replay<T>(
     else {
         return Err(ProbabilityWitnessError::Refused);
     };
-    if step.elapsed != rational(0)
+    if !step.elapsed.is_zero()
         || (!matches!(action_refusal, ActionRefusal::TimedDueEpisode)
             && crate::Schedule::of(system, action).as_ref() != Ok(schedule))
     {
@@ -174,7 +195,7 @@ pub(super) fn replay<T>(
     // matches the selected candidate against its complete product key.
     if !matches!(action_refusal, ActionRefusal::CheckedResidual) && step.resolved.is_none() {
         let mut issue = None;
-        model_distributions(system, state, workload, exec, &mut |failure| {
+        model_distributions(system, state, workload, cancel, meter, &mut |failure| {
             issue = Some(failure)
         })
         .map_err(|error| {
@@ -186,8 +207,8 @@ pub(super) fn replay<T>(
     let mut candidates = Vec::new();
     if let Some(workload) = workload {
         for candidate in system
-            .weighted_steps_with_cancel(state, workload, exec.bounds().cancel())
-            .map_err(|stop| cancelled_expansion(stop, exec))?
+            .weighted_steps(state, workload, &mut meter.ctx_mut())
+            .map_err(|stop| cancelled_expansion(stop, cancel))?
             .map_err(|_| ExactProbabilityGraphError::UnsupportedDraw)?
         {
             if candidate.identity.as_ref() == Some(action)
@@ -199,8 +220,8 @@ pub(super) fn replay<T>(
         }
     } else {
         for candidate in system
-            .actions_with_cancel(state, exec.bounds().cancel())
-            .map_err(|stop| cancelled_expansion(stop, exec))?
+            .actions(state, &mut meter.ctx_mut())
+            .map_err(|stop| cancelled_expansion(stop, cancel))?
             .map_err(|_| action_refusal.error())?
         {
             if candidate.identity != *action {
@@ -213,9 +234,12 @@ pub(super) fn replay<T>(
                 for (candidate_transition, post) in candidate_draw.successors {
                     if candidate_transition == *transition {
                         candidates.push((
-                            candidate_draw.probability.clone(),
+                            meter.copy(&candidate_draw.probability)?,
                             post,
-                            candidate_draw.rewards.clone(),
+                            crate::probability_certificate::copy_rewards(
+                                &candidate_draw.rewards,
+                                meter,
+                            )?,
                         ));
                     }
                 }
@@ -224,11 +248,11 @@ pub(super) fn replay<T>(
     }
     let mut matched = None;
     for (probability, post, rewards) in candidates {
-        bounded::visit(exec)?;
+        bounded::visit(meter, cancel)?;
         if post.anchor() != step.post.anchor() || post.reached_by() != step.post.reached_by() {
             continue;
         }
-        if let Some(projected) = project(&post, &rewards, storage)? {
+        if let Some(projected) = project(&post, &rewards, meter, storage)? {
             if matched.is_some() {
                 if step.resolved.is_none() {
                     return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
@@ -241,7 +265,7 @@ pub(super) fn replay<T>(
     let Some((probability, post, projected)) = matched else {
         return Err(ProbabilityWitnessError::Refused);
     };
-    if probability <= rational(0) {
+    if meter.le(&probability, &meter.integer(0)?)? {
         return Err(ProbabilityWitnessError::Refused);
     }
     check_bits(&probability, limits.max_rational_bits)?;
@@ -253,7 +277,7 @@ pub(super) fn replay<T>(
     }
     let action_bytes = system
         .scheduled_identity_key(action)
-        .map_err(|stop| cancelled_expansion(stop, exec))?;
+        .map_err(|stop| cancelled_expansion(stop, cancel))?;
     let transition_bytes = system
         .transition_key(transition)
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;

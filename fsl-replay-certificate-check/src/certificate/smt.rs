@@ -37,25 +37,29 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_foundation::exec::Exec;
 use fsl_eval::smt::{
     RefinementCertificateRequest, RefinementQueryKind, SmtEncodingRefusal, SmtItem, SmtQueryKind,
 };
 use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
-use super::alethe::{read_proof, read_query, Proof, ProofOutcome, Query, Reading};
+use super::alethe::{
+    read_proof, read_query, Interrupt, Meter, Proof, ProofOutcome, Query, Reading,
+};
 use super::closure::CertificateRejection;
+use super::exact_ops::{self, LentRoute, Settle as _};
 use super::zone_certificate::CertificateCheckLimits;
 use super::{CertificateLocus, CertificateRule, QueryPart};
 use crate::certificate::closure::CertificateRequest;
 use crate::certificate::subject::{
     own_item_clause, CheckedSubject, OwnClause, SubjectBinding, SubjectPackage, SubjectRunLimits,
 };
-use fsl_replay_base::model_check::item::CheckItem;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::NotAStop;
+use fsl_replay_base::model_check::item::{CheckItem, ItemRefusal};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// The bases an SMT backend may report for a temporal proof (FR-127).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -166,6 +170,9 @@ pub enum SmtProofCheck {
     },
     /// A limit was reached or the check was cancelled.
     Stopped(IncompleteCause),
+    /// A semantic or physical kernel stop, which has no portable record,
+    /// carried unchanged.
+    Kernel(filament_exact::Stop),
     /// FR-315 faulted rebuilding a query, or the checker broke an
     /// invariant of its own.
     Fault(InternalFault),
@@ -187,18 +194,45 @@ fn reject(rule: CertificateRule, at: CertificateLocus) -> Halt {
     Halt::Rejected(CertificateRejection { rule, at })
 }
 
-/// The two certificate budgets and the route's execution context.
-struct Budget<'c> {
+/// The two certificate budgets and the route's execution context, lent
+/// for the encoder's model calls.
+struct Budget<'m, 'b> {
     limits: CertificateCheckLimits,
     bytes: Cell<u64>,
     edges: Cell<u64>,
-    exec: &'c Exec<'c>,
+    exec: LentRoute<'m, 'b>,
 }
 
-impl Budget<'_> {
+impl Budget<'_, '_> {
+    /// A kernel stop: the route's record of a limit, cancellation or
+    /// deadline stops the check; a semantic or physical stop is carried
+    /// unchanged.
+    fn kernel(&self, stop: filament_exact::Stop) -> Halt {
+        Halt::Check(match self.exec.record(stop) {
+            Ok(record) => SmtProofCheck::Stopped(exact_ops::stopped_cause(record)),
+            Err(NotAStop(stop)) => SmtProofCheck::Kernel(stop),
+        })
+    }
+
+    /// The kernel stop an interrupted proof check names: a refused count
+    /// already recorded its halt in `recorded`.
+    fn interrupted(
+        &self,
+        interrupt: Interrupt,
+        recorded: Option<Halt>,
+        fault: &'static str,
+    ) -> Halt {
+        match interrupt {
+            Interrupt::Stopped(stop) => self.kernel(stop),
+            Interrupt::Refused => recorded.unwrap_or_else(|| proof_fault(fault)),
+        }
+    }
+
     fn poll(&self) -> Result<(), Halt> {
-        self.exec.poll().map_err(|record| {
-            Halt::Check(SmtProofCheck::Stopped(IncompleteCause::Stopped(record)))
+        self.exec.poll_route().map_err(|record| {
+            Halt::Check(SmtProofCheck::Stopped(
+                crate::certificate::exact_ops::stopped_cause(record),
+            ))
         })
     }
 
@@ -281,16 +315,19 @@ impl<'a> RefinementSmtRequest<'a> {
     ) -> T {
         let subject =
             |binding: &SubjectBinding<'a>, limits: SubjectRunLimits| -> ModelSubject<'a> {
-                crate::certificate::subject::subject_model(&CheckedSubject {
-                    package: SubjectPackage::Source {
-                        package: self.package,
-                        read: None,
-                    },
-                    binding: binding.clone(),
-                    limits,
+                ModelSubject {
+                    simulation: crate::certificate::subject::subject_simulation(&CheckedSubject {
+                        package: SubjectPackage::Source {
+                            package: self.package,
+                            read: None,
+                        },
+                        binding: binding.clone(),
+                        limits,
+                        proof_bounds: Vec::new(),
+                        reference_budget: None,
+                    }),
                     proof_bounds: Vec::new(),
-                    reference_budget: None,
-                })
+                }
             };
         let concrete = subject(&self.concrete, self.concrete_limits);
         let abstract_ = subject(&self.abstract_, self.abstract_limits);
@@ -315,13 +352,13 @@ pub fn check_refinement_smt_proof(
     request: &RefinementSmtRequest<'_>,
     certificate: &RefinementSmtCertificate,
     limits: &CertificateCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<SmtProofCheck, CertificateRejection> {
     let budget = Budget {
         limits: *limits,
         bytes: Cell::new(0),
         edges: Cell::new(0),
-        exec,
+        exec: LentRoute::new(exec),
     };
     match request.with_certificate_request(|inner| check(inner, certificate, &budget)) {
         Ok(check) => Ok(check),
@@ -340,13 +377,13 @@ pub fn check_smt_proof(
     basis: &SmtProofBasis,
     certificate: &SmtProofCertificate,
     limits: &CertificateCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<SmtProofCheck, CertificateRejection> {
     let budget = Budget {
         limits: *limits,
         bytes: Cell::new(0),
         edges: Cell::new(0),
-        exec,
+        exec: LentRoute::new(exec),
     };
     match check_temporal(request, basis, certificate, &budget) {
         Ok(check) => Ok(check),
@@ -358,18 +395,29 @@ pub fn check_smt_proof(
 /// Validate the bounded-complete basis before any certificate work. FR-127
 /// uses this for outcomes without a certificate as well, so an inadequate
 /// horizon cannot become an uncertified proof.
+///
+/// # Errors
+///
+/// The route's stop reading the item's clause, unchanged; inside it, the
+/// [`CertificateRejection`] of an inadequate basis.
 #[doc(hidden)]
 pub fn validate_smt_proof_basis(
     request: &CertificateRequest<'_>,
     basis: &SmtProofBasis,
-) -> Result<(), CertificateRejection> {
+    ctx: &EvalContext<'_>,
+) -> Result<Result<(), CertificateRejection>, filament_exact::Stop> {
     let SmtProofBasis::BoundedComplete { .. } = basis else {
-        return Ok(());
+        return Ok(Ok(()));
     };
-    let clause = own_item_clause(&request.subject.package, &request.item)
-        .ok()
-        .flatten();
-    validate_basis(clause.as_ref().map(OwnClause::clause), basis)
+    let clause = match own_item_clause(&request.subject.package, &request.item, ctx) {
+        Ok(clause) => clause,
+        Err(ItemRefusal::Stopped(stop)) => return Err(stop),
+        Err(_) => None,
+    };
+    Ok(validate_basis(
+        clause.as_ref().map(OwnClause::clause),
+        basis,
+    ))
 }
 
 /// [`validate_smt_proof_basis`] over the checker's own `clause`, `None` for an
@@ -410,15 +458,18 @@ fn check_temporal(
     request: &CertificateRequest<'_>,
     basis: &SmtProofBasis,
     certificate: &SmtProofCertificate,
-    budget: &Budget<'_>,
+    budget: &Budget<'_, '_>,
 ) -> Result<SmtProofCheck, Halt> {
     // FR-1051 "No producer objects": the subject and the clause are the
     // checker's own, read from the checked package; a clause the package
     // does not list is no clause item of it, so its shape mismatches.
-    let subject = crate::certificate::subject::subject_model(&request.subject);
-    let clause = own_item_clause(&request.subject.package, &request.item)
-        .ok()
-        .flatten();
+    let subject = crate::certificate::subject::subject_model(&request.subject, &budget.exec)
+        .map_err(|stop| budget.kernel(stop))?;
+    let clause = match own_item_clause(&request.subject.package, &request.item, &budget.exec) {
+        Ok(clause) => clause,
+        Err(ItemRefusal::Stopped(stop)) => return Err(budget.kernel(stop)),
+        Err(_) => None,
+    };
     let (format, carried): (ProofFormat, Vec<(QueryPart, SmtQueryKind, &RefutedQuery)>) =
         match (basis, certificate) {
             (
@@ -484,7 +535,10 @@ fn check_temporal(
     };
     let mut parts = Vec::with_capacity(carried.len());
     for (part, kind, carried) in carried {
-        let expected = match encode_smt_query(&subject, item, kind, &request.smt_encoding) {
+        let encoded = budget
+            .exec
+            .eval(|ctx| encode_smt_query(&subject, item, kind, &request.smt_encoding, ctx));
+        let expected = match encoded {
             Ok(expected) => expected,
             Err(SmtEncodingRefusal::Refused(_)) => {
                 return Err(reject(
@@ -500,6 +554,7 @@ fn check_temporal(
             Err(SmtEncodingRefusal::Fault(fault)) => {
                 return Err(Halt::Check(SmtProofCheck::Fault(fault)));
             }
+            Err(SmtEncodingRefusal::Stopped(stop)) => return Err(budget.kernel(stop)),
         };
         budget.bytes(expected.len())?;
         budget.bytes(carried.query.len())?;
@@ -509,8 +564,9 @@ fn check_temporal(
                 CertificateLocus::Query { part },
             ));
         }
-        let query =
-            read_query(&expected).ok_or_else(|| proof_fault("a printed query reads back"))?;
+        let query = read_query(&expected, &budget.exec)
+            .map_err(|stop| budget.kernel(stop))?
+            .ok_or_else(|| proof_fault("a printed query reads back"))?;
         parts.push(Part {
             part,
             carried,
@@ -523,7 +579,7 @@ fn check_temporal(
 fn check(
     request: &RefinementCertificateRequest<'_>,
     certificate: &RefinementSmtCertificate,
-    budget: &Budget<'_>,
+    budget: &Budget<'_, '_>,
 ) -> Result<SmtProofCheck, Halt> {
     let ProofFormat::Alethe = certificate.format;
     // Rule 1: the shape.
@@ -551,7 +607,10 @@ fn check(
     let carried = std::iter::once(&certificate.base).chain(&certificate.steps);
     let mut parts = Vec::with_capacity(certificate.steps.len() + 1);
     for ((part, kind), carried) in kinds.zip(carried) {
-        let query = match encode_refinement_query(request, kind) {
+        let encoded = budget
+            .exec
+            .eval(|ctx| encode_refinement_query(request, kind, ctx));
+        let query = match encoded {
             Ok(expected) => {
                 budget.bytes(expected.len())?;
                 budget.bytes(carried.query.len())?;
@@ -562,7 +621,8 @@ fn check(
                     ));
                 }
                 Some(
-                    read_query(&expected)
+                    read_query(&expected, &budget.exec)
+                        .map_err(|stop| budget.kernel(stop))?
                         .ok_or_else(|| proof_fault("a printed query reads back"))?,
                 )
             }
@@ -585,6 +645,7 @@ fn check(
             Err(SmtEncodingRefusal::Fault(fault)) => {
                 return Err(Halt::Check(SmtProofCheck::Fault(fault)));
             }
+            Err(SmtEncodingRefusal::Stopped(stop)) => return Err(budget.kernel(stop)),
         };
         parts.push(Part {
             part,
@@ -595,31 +656,34 @@ fn check(
     check_proofs(&parts, budget)
 }
 
-fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck, Halt> {
+fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_, '_>) -> Result<SmtProofCheck, Halt> {
     // Rule 3: the proofs, rule by rule across the parts.
     let mut proofs: Vec<(QueryPart, &Query, Proof)> = Vec::new();
     for part in parts {
         let Some(query) = &part.query else { continue };
         budget.bytes(part.carried.proof.len())?;
         let mut stop = None;
+        let mut count = |count| match budget.edges(count) {
+            Ok(()) => true,
+            Err(halt) => {
+                stop = Some(halt);
+                false
+            }
+        };
         let read = read_proof(
             &part.carried.proof,
             query,
-            &mut |count| match budget.edges(count) {
-                Ok(()) => true,
-                Err(halt) => {
-                    stop = Some(halt);
-                    false
-                }
-            },
+            &mut Meter::new(&budget.exec, &mut count),
         );
         let read = match read {
             Reading::Read(proof) => Some(proof),
             Reading::Malformed => None,
-            Reading::Stopped => {
-                return Err(
-                    stop.unwrap_or_else(|| proof_fault("a stopped proof read names its stop"))
-                );
+            Reading::Interrupted(interrupt) => {
+                return Err(budget.interrupted(
+                    interrupt,
+                    stop,
+                    "a stopped proof read names its stop",
+                ));
             }
         };
         let Some(proof) = read else {
@@ -638,18 +702,22 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
     }
     for (part, query, proof) in &proofs {
         let mut stop = None;
-        let invalid = proof.invalid_step(query, &mut |count| match budget.edges(count) {
+        let mut count = |count| match budget.edges(count) {
             Ok(()) => true,
             Err(halt) => {
                 stop = Some(halt);
                 false
             }
-        });
+        };
+        let invalid = proof.invalid_step(query, &mut Meter::new(&budget.exec, &mut count));
         let invalid = match invalid {
             Ok(invalid) => invalid,
-            Err(()) => {
-                return Err(stop
-                    .unwrap_or_else(|| proof_fault("a stopped polynomial check names its stop")));
+            Err(interrupt) => {
+                return Err(budget.interrupted(
+                    interrupt,
+                    stop,
+                    "a stopped polynomial check names its stop",
+                ));
             }
         };
         if let Some(index) = invalid {
@@ -677,18 +745,22 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
             return Err(proof_fault("every encodable part has a proof"));
         };
         let mut stop = None;
-        let outcome = proof.outcome(query, &mut |count| match budget.edges(count) {
+        let mut count = |count| match budget.edges(count) {
             Ok(()) => true,
             Err(halt) => {
                 stop = Some(halt);
                 false
             }
-        });
+        };
+        let outcome = proof.outcome(query, &mut Meter::new(&budget.exec, &mut count));
         let outcome = match outcome {
             Ok(outcome) => outcome,
-            Err(()) => {
-                return Err(stop
-                    .unwrap_or_else(|| proof_fault("a stopped polynomial check names its stop")));
+            Err(interrupt) => {
+                return Err(budget.interrupted(
+                    interrupt,
+                    stop,
+                    "a stopped polynomial check names its stop",
+                ));
             }
         };
         if let ProofOutcome::Unverifiable { step } = outcome {

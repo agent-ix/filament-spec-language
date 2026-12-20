@@ -8,12 +8,13 @@
 //! `fsl_package_read` readers, so a defect in the producer's resolution cannot
 //! make a forged envelope agree with itself.
 
+use crate::certificate::exact_ops::Route;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::Stop;
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package_base::CheckedPackage;
 use fsl_package_base::{
@@ -39,11 +40,14 @@ use fsl_replay_base::model_check::identity::{ClauseRootRefusal, PackageProvision
 /// # Errors
 ///
 /// [`ClauseRootRefusal::Undeclared`] when no single name row names the
-/// clause; as the I2 lookup when it does not find the clause's root.
+/// clause; as the I2 lookup when it does not find the clause's root;
+/// [`ClauseRootRefusal::Stopped`] when the route stops the read.
 pub(crate) fn admitted_clause_occurrence(
     package: &BarePackage<'_>,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    route: &(impl Route + ?Sized),
 ) -> Result<OccurrenceKey, ClauseRootRefusal> {
+    let (bounds, storage) = (route.bounds(), route.storage());
     let package = package.package();
     let undeclared = || ClauseRootRefusal::Undeclared {
         name: clause.name().to_owned(),
@@ -57,15 +61,19 @@ pub(crate) fn admitted_clause_occurrence(
     if rows.next().is_some() {
         return Err(undeclared());
     }
-    let key = checked_views::temporal_subject(package, &row.declaration)
+    let key = checked_views::temporal_subject(package, &row.declaration, bounds, storage)?
         .ok()
-        .and_then(|view| view.declaration_key())
+        .map(|view| view.declaration_key(bounds, storage))
+        .transpose()?
+        .flatten()
         .ok_or_else(undeclared)?;
+    let role = filament_exact::Role::construct("claim".to_owned(), bounds, storage)?;
     let triple = OccurrenceKey::new(
         key,
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+        filament_exact::Origin::construct(role, row.occurrence, bounds, storage)?,
     );
-    Ok(resolve_clause_root(package, &triple)?.occurrence().clone())
+    let root = resolve_clause_root(package, &triple, bounds, storage)??;
+    Ok(root.occurrence().clone())
 }
 
 /// Whether the package's emitted `filament.checked-package/v2` bytes carry the
@@ -87,7 +95,7 @@ pub(crate) fn confirms_state_graph(
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     claim: &CheckedStateGraphClaim,
     expected: &OccurrenceKey,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     read_limits: V2ReadLimits,
 ) -> Result<bool, ClauseRootRefusal> {
     claim
@@ -99,7 +107,7 @@ pub(crate) fn confirms_state_graph(
     match read.lookup(EmissionIdentityKind::StateGraph, expected)? {
         Lookup::Retained => Ok(true),
         Lookup::Admitted(admitted) => {
-            let root = resolve_state_graph_root(admitted, expected)
+            let root = resolve_state_graph_root(admitted, expected, exec.bounds(), exec.builder())?
                 .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??;
             Ok(root.occurrence() == expected)
         }
@@ -121,7 +129,7 @@ pub(crate) fn confirms_hyper(
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     clause: &CheckedHyperClause,
     expected: &OccurrenceKey,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     read_limits: V2ReadLimits,
 ) -> Result<bool, ClauseRootRefusal> {
     let undeclared = || ClauseRootRefusal::Undeclared {
@@ -145,7 +153,7 @@ pub(crate) fn confirms_hyper(
     match read.lookup(EmissionIdentityKind::Hyper, expected)? {
         Lookup::Retained => Ok(true),
         Lookup::Admitted(admitted) => {
-            let root = resolve_hyper_root(admitted, expected)
+            let root = resolve_hyper_root(admitted, expected, exec.bounds(), exec.builder())?
                 .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))?;
             Ok(root.occurrence() == expected)
         }
@@ -196,21 +204,20 @@ impl Read {
 fn read_back(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     read_limits: V2ReadLimits,
     provision: &PackageProvision,
 ) -> Result<Read, ClauseRootRefusal> {
-    exec.poll().map_err(ClauseRootRefusal::Stopped)?;
+    exec.bounds().poll()?;
     let emission = match &provision.emission {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
             return Ok(Read::Retained(Box::new(graph.clone())))
         }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
-            return Err(match exec.stop_record(Stop::Cancelled { cause: *cause }) {
-                Ok(record) => ClauseRootRefusal::Stopped(record),
-                Err(refusal) => ClauseRootRefusal::Package(format!("{refusal:?}")),
-            })
+            return Err(ClauseRootRefusal::Stopped(Stop::Cancelled {
+                cause: *cause,
+            }))
         }
         AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()))

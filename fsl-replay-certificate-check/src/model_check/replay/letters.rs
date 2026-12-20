@@ -7,8 +7,8 @@ use super::ModelTraceRefusal;
 use super::Position;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedLocus};
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::SubjectSystem;
 use fsl_eval::temporal::{
@@ -82,7 +82,7 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
     /// the letters read it.
     pub(super) fn trace_of(
         &self,
-        lasso: Lasso,
+        lasso: &Lasso,
         closure: bool,
         positions: usize,
     ) -> fsl_eval::temporal::TemporalTrace {
@@ -100,9 +100,14 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
 }
 
 impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
-    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+    fn begin_position(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), LetterStop> {
         let state = self.state_at(position)?;
-        self.letters.begin_temporal_position(&self.system.atom_state(&state.state), position)
+        self.letters
+            .begin_temporal_position(&self.system.atom_state(&state.state), position, ctx)
     }
 
     fn counts_step(&self, position: TemporalPosition) -> bool {
@@ -121,14 +126,14 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
         position: TemporalPosition,
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let state = self.state_at(position)?;
         let reading = self.letters.atom(
             atom,
             self.instance,
             &self.system.atom_state(&state.state),
-            exec,
+            ctx,
         )?;
         if matches!(&reading, AtomReading::Undefined(cause) if !matches!(cause, UndefinedCause::InsufficientData(_)))
         {
@@ -146,12 +151,12 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
     fn activation(
         &mut self,
         position: TemporalPosition,
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let state = self.state_at(position)?;
         let reading =
             self.letters
-                .activation(self.instance, &self.system.atom_state(&state.state), exec)?;
+                .activation(self.instance, &self.system.atom_state(&state.state), ctx)?;
         if matches!(reading, AtomReading::Undefined(_)) {
             self.note(position, || UndefinedLocus::Activation);
         }
@@ -161,12 +166,12 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
     fn captures(
         &mut self,
         position: TemporalPosition,
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
         let state = self.state_at(position)?;
         let reading =
             self.letters
-                .captures(self.instance, &self.system.atom_state(&state.state), exec)?;
+                .captures(self.instance, &self.system.atom_state(&state.state), ctx)?;
         if let CaptureReading::Undefined { capture, .. } = &reading {
             self.note(position, || UndefinedLocus::Capture(capture.clone()));
         }

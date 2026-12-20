@@ -14,9 +14,7 @@ use fsl_semantics::model::domain_package::{
     RelationshipEnd, RelationshipRecord,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
-use fsl_semantics::model::normalize::{
-    normalize, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
-};
+use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause, NormalizeOutcome};
 use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
 use ix_trace_rs::trace;
 
@@ -65,7 +63,7 @@ fn package(records: Vec<DomainPackageRecord>) -> DomainPackage {
 }
 
 fn refusals_of(package: &DomainPackage) -> Vec<ModelRefusal> {
-    match normalize(package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
         other => panic!("expected a refusal, got {other:?}"),
     }
@@ -103,7 +101,7 @@ fn a_dangling_target_end_refuses_missing_name_naming_the_target_end() {
         places("ix://test/orders/Customer", "ix://test/orders/Order"),
     ]);
     assert!(matches!(
-        normalize(&resolved, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&resolved, ModelNormalizationLimits::UNLIMITED),
         NormalizeOutcome::Completed(_)
     ));
 }

@@ -10,14 +10,14 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{compare_keys, Value, ValueLimits, ValueType};
+use filament_exact::{compare_keys, ScalarLimits, Value, ValueType};
 use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedLimitKind, SuppliedPhase};
 use fsl_semantics::check::union_fixture as fixture;
 use ix_trace_rs::trace;
 
 use super::{
     default_run, name, parameter, refused_parameter, replay, request, spine, typed_input,
-    EvaluatedValue, ReplayLimits, ReplayResult, WitnessValue, unlimited,
+    EvaluatedValue, ReplayLimits, ReplayResult, WitnessValue, UNLIMITED,
 };
 use crate::execute::argument::{convert_arguments_in, ReferenceModel, Stopped};
 
@@ -50,17 +50,15 @@ fn tree(depth: usize) -> WitnessValue {
 fn convert(
     declared: &ValueType,
     value: &WitnessValue,
-    limits: &ValueLimits,
+    limits: &ScalarLimits,
 ) -> Result<Value, Stopped> {
-    let bounds = fsl_replay_spine::route::route_bounds(*limits, &filament_exact::Cancel::new());
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let types = fixture::types(fsl_replay_base::test_support::fixture_effective(9));
     convert_arguments_in(
         &types,
         Vec::new(),
         std::slice::from_ref(declared),
         std::slice::from_ref(value),
-        &exec,
+        limits,
         &mut default_run(),
         &ReferenceModel::unselected(),
     )
@@ -102,12 +100,12 @@ fn union_values_round_trip_through_their_witness_spelling() {
     ];
     for (name, witness, expected) in cases {
         let declared = fixture::union_type(name);
-        let kernel = convert(&declared, &witness, &unlimited()).expect("a member of its union");
+        let kernel = convert(&declared, &witness, &UNLIMITED).expect("a member of its union");
         assert!(equal(&kernel, &expected), "{witness:?}");
         let text = witness.to_value_text().expect("a union has a value text");
         let again = WitnessValue::from_value_text(&text).expect("the text reads back");
         assert_eq!(again, witness);
-        let kernel_again = convert(&declared, &again, &unlimited()).expect("converts again");
+        let kernel_again = convert(&declared, &again, &UNLIMITED).expect("converts again");
         assert!(equal(&kernel_again, &expected));
     }
 }
@@ -134,7 +132,7 @@ fn a_witness_union_that_is_not_a_member_of_its_slots_union_is_refused() {
         ),
     ];
     for (case, witness) in refused {
-        let result = convert(&shape, &witness, &unlimited());
+        let result = convert(&shape, &witness, &UNLIMITED);
         assert_eq!(
             result.as_ref().err().and_then(refused_parameter),
             Some(0),
@@ -153,13 +151,13 @@ fn a_ten_thousand_level_witness_tree_converts_and_is_bounded_by_occurrences() {
     on_small_stack(|| {
         let declared = fixture::union_type("Tree");
         let witness = tree(10_000);
-        let kernel = convert(&declared, &witness, &unlimited()).expect("any depth converts");
+        let kernel = convert(&declared, &witness, &UNLIMITED).expect("any depth converts");
         assert!(equal(&kernel, &fixture::tree(10_000)));
         assert!(equal(&kernel, &kernel.clone()));
 
-        let limits = |value_occurrences| ValueLimits {
+        let limits = |value_occurrences| ScalarLimits {
             value_occurrences,
-            ..unlimited()
+            ..UNLIMITED
         };
         assert!(convert(&declared, &witness, &limits(29_999)).is_ok());
         let Err(Stopped::Supplied(SuppliedFailure::Stop(stop))) =

@@ -27,8 +27,8 @@ use ix_trace_rs::implements;
 
 use super::reading::free_occurrences;
 use super::{
-    self_path, timed, ClockConstraintDraft, Clocks, DataLiteral, Dnf, ClockElementBinding, FamilyDraft,
-    Located, PartBudget, ResetDraft, ClockSlotRef,
+    self_path, timed, ClockConstraintDraft, ClockElementBinding, ClockSlotRef, Clocks, DataLiteral,
+    Dnf, FamilyDraft, Located, PartBudget, ResetDraft,
 };
 use crate::check::check::reserved_slot_cause;
 use crate::check::refusal::{CheckCause, TemporalCause};
@@ -222,7 +222,7 @@ pub(super) fn read(
     };
     // `size(self.f) = s` conjoined with `pick(j)` of each slot below `s`.
     let each =
-        |pick: &dyn Fn(&(Dnf, Dnf)) -> Dnf, budget: &mut PartBudget| -> Result<Dnf, CheckCause> {
+        |pick: fn(&(Dnf, Dnf)) -> &Dnf, budget: &mut PartBudget| -> Result<Dnf, CheckCause> {
             let mut parts = Vec::new();
             for count in quantifier.shape.min()..=max {
                 let mut entry: Dnf = vec![(
@@ -233,28 +233,28 @@ pub(super) fn read(
                     .iter()
                     .take(usize::try_from(count).unwrap_or(usize::MAX))
                 {
-                    entry = budget.product(&entry, &pick(read))?;
+                    entry = budget.product(&entry, pick(read))?;
                 }
                 parts.extend(entry);
             }
             Ok(parts)
         };
     // `size(self.f) > j` conjoined with `pick(j)`, for each slot `j`.
-    let some = |pick: &dyn Fn(&(Dnf, Dnf)) -> Dnf,
+    let some = |pick: fn(&(Dnf, Dnf)) -> &Dnf,
                 budget: &mut PartBudget|
      -> Result<Dnf, CheckCause> {
         let mut parts = Vec::new();
         for (at, read) in (0_u64..).zip(&slots) {
             let held: Dnf = vec![(vec![(size(BinaryOperator::Greater, at)?, true)], Vec::new())];
-            parts.extend(budget.product(&held, &pick(read))?);
+            parts.extend(budget.product(&held, pick(read))?);
         }
         Ok(parts)
     };
-    let positive = |read: &(Dnf, Dnf)| read.0.clone();
-    let negative = |read: &(Dnf, Dnf)| read.1.clone();
+    let positive: fn(&(Dnf, Dnf)) -> &Dnf = |read| &read.0;
+    let negative: fn(&(Dnf, Dnf)) -> &Dnf = |read| &read.1;
     Ok(Some(match quantifier.query {
-        BinderQuery::Forall => (each(&positive, budget)?, some(&negative, budget)?),
-        _ => (some(&positive, budget)?, each(&negative, budget)?),
+        BinderQuery::Forall => (each(positive, budget)?, some(negative, budget)?),
+        _ => (some(positive, budget)?, each(negative, budget)?),
     }))
 }
 
@@ -299,10 +299,10 @@ pub(super) fn invariant_bound(
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| timed(TemporalCause::TimeInvariantShape { span: form.span }))?;
     let binding = filament_checked::construct::clock_element_binding(
-            form.binder.name.clone(),
-            path.clone(),
-            ClockSlotRef::Family,
-        );
+        form.binder.name.clone(),
+        path.clone(),
+        ClockSlotRef::Family,
+    );
     let quantifier = Quantifier {
         query: BinderQuery::Forall,
         binder: &form.binder.name,
@@ -538,24 +538,25 @@ impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
                     return Err(timed(TemporalCause::ClockComparison { span }));
                 }
                 let bound = located.constant(constant, clocks).map_err(timed)?;
-                let constraint = |op: ClockOp| {
-                    ClockConstraintDraft::from_parts(
-                        clock,
-                        Vec::new(),
-                        vec![binding.slot()],
-                        Some(binding.clone()),
-                        op,
-                        bound.clone(),
-                        span,
-                        None,
-                    )
-                };
+                let constraint = ClockConstraintDraft::from_parts(
+                    clock,
+                    Vec::new(),
+                    vec![binding.slot()],
+                    Some(binding.clone()),
+                    op,
+                    bound,
+                    span,
+                    None,
+                );
+                let exact = self.budget.exact;
+                let negative = crate::check::timed_model::clock_op_negated(op)
+                    .into_iter()
+                    .map(|negated| Ok((Vec::new(), vec![constraint.with_op(negated, exact)?])))
+                    .collect::<Result<_, _>>()
+                    .map_err(CheckCause::Stopped)?;
                 Ok(Entered::Done((
-                    vec![(Vec::new(), vec![constraint(op)])],
-                    crate::check::timed_model::clock_op_negated(op)
-                        .into_iter()
-                        .map(|negated| (Vec::new(), vec![constraint(negated)]))
-                        .collect(),
+                    vec![(Vec::new(), vec![constraint])],
+                    negative,
                 )))
             }
             _ => Err(timed(located.outside(id))),
@@ -575,7 +576,7 @@ impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
             SlotFrame::Guarded(present, absent) => {
                 let (positive, negative) = std::mem::take(&mut kids[0]);
                 Ok((
-                    [absent, self.budget.product(&present, &positive)?].concat(),
+                    super::union(absent, self.budget.product(&present, &positive)?),
                     self.budget.product(&present, &negative)?,
                 ))
             }
@@ -583,9 +584,9 @@ impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
                 let (lp, ln) = std::mem::take(&mut kids[0]);
                 let (rp, rn) = std::mem::take(&mut kids[1]);
                 Ok(match operator {
-                    BinaryOperator::And => (self.budget.product(&lp, &rp)?, [ln, rn].concat()),
-                    BinaryOperator::Or => ([lp, rp].concat(), self.budget.product(&ln, &rn)?),
-                    _ => ([ln, rp].concat(), self.budget.product(&lp, &rn)?),
+                    BinaryOperator::And => (self.budget.product(&lp, &rp)?, super::union(ln, rn)),
+                    BinaryOperator::Or => (super::union(lp, rp), self.budget.product(&ln, &rn)?),
+                    _ => (super::union(ln, rp), self.budget.product(&lp, &rn)?),
                 })
             }
         }
@@ -881,6 +882,12 @@ mod tests {
     use crate::small_stack::on_small_stack;
     use ix_trace_rs::trace;
 
+    /// `left` then `right`, in one list.
+    fn joined<T>(mut left: Vec<T>, right: Vec<T>) -> Vec<T> {
+        left.extend(right);
+        left
+    }
+
     /// How deep the deep test nests: a native frame per level overflows the
     /// 512 KiB stack long before it.
     const DEEP: usize = 100_000;
@@ -1001,7 +1008,7 @@ mod tests {
                 let side = |side: &Side, tree: &mut Tree| match side {
                     Side::Clock => tree.name("e"),
                     Side::Constant => {
-                        tree.push(ExprNode::Integer(filament_exact::Integer::from(5_i64)))
+                        tree.push(ExprNode::Integer(fsl_forms::IntegerLiteral::from(5_i64)))
                     }
                     Side::Other => tree.push(ExprNode::Boolean(true)),
                 };
@@ -1065,15 +1072,18 @@ mod tests {
             body: form.expression.root_id(),
             span: Span { start: 0, end: 0 },
         };
-        let binding = filament_checked::construct::clock_element_binding("e".to_owned(), vec!["g".to_owned()], ClockSlotRef::Held(0));
+        let binding = filament_checked::construct::clock_element_binding(
+            "e".to_owned(),
+            vec!["g".to_owned()],
+            ClockSlotRef::Held(0),
+        );
         fixture.with_clocks(&[], vec![place], |clocks| {
-            let route = crate::check::TestRoute::new();
-            let exec = route.exec();
+            let exec = crate::check::stage_exec::StageExec::roomy();
             let locate = |_: Span| None;
             let mut budget = PartBudget {
                 limit,
                 used: 0,
-                exec: &exec,
+                exact: crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
                 locate: &locate,
             };
             body(&located, &quantifier, &binding, clocks, &mut budget)
@@ -1104,7 +1114,7 @@ mod tests {
                 let (positive, negative) =
                     slot_recursive(located, *right, quantifier, binding, clocks, budget)?;
                 return Ok((
-                    [absent, budget.product(&present, &positive)?].concat(),
+                    joined(absent, budget.product(&present, &positive)?),
                     budget.product(&present, &negative)?,
                 ));
             }
@@ -1132,9 +1142,9 @@ mod tests {
                 let (rp, rn) =
                     slot_recursive(located, *right, quantifier, binding, clocks, budget)?;
                 Ok(match operator {
-                    BinaryOperator::And => (budget.product(&lp, &rp)?, [ln, rn].concat()),
-                    BinaryOperator::Or => ([lp, rp].concat(), budget.product(&ln, &rn)?),
-                    _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
+                    BinaryOperator::And => (budget.product(&lp, &rp)?, joined(ln, rn)),
+                    BinaryOperator::Or => (joined(lp, rp), budget.product(&ln, &rn)?),
+                    _ => (joined(ln, rp), budget.product(&lp, &rn)?),
                 })
             }
             Some(ExprNode::Binary {
@@ -1177,7 +1187,9 @@ mod tests {
                         vec![binding.slot()],
                         Some(binding.clone()),
                         op,
-                        bound.clone(),
+                        crate::check::test_exact::exact()
+                            .copy_rational(&bound)
+                            .expect("within the fixture limits"),
                         span,
                         None,
                     )

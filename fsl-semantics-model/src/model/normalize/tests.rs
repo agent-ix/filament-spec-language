@@ -13,6 +13,10 @@ use filament_checked::model::domain_package::OperationEffect;
 
 use super::*;
 
+fn ctx() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+    fsl_semantics_value::test_context::context()
+}
+
 #[trace("FSpec-FR-154-AC-40")]
 #[test]
 fn option_validation_refuses_double_wrapping_and_optional_presence() {
@@ -129,10 +133,19 @@ fn option_validation_refuses_double_wrapping_and_optional_presence() {
 /// by an integration test simulating an external caller.
 fn entry(byte: u8) -> ViewEntry {
     ViewEntry {
-        effective_id: EffectiveId::new(
+        effective_id: EffectiveId::construct(
             None,
-            filament_exact::OriginalDeclarationKey::new("test", format!("n{byte}")),
-        ),
+            filament_exact::OriginalDeclarationKey::construct(
+                "test".to_owned(),
+                format!("n{byte}"),
+                &ctx().0,
+                &ctx().1,
+            )
+            .expect("a fixture identity"),
+            &ctx().0,
+            &ctx().1,
+        )
+        .expect("a fixture identity"),
         preimage: EffectiveDeclarationPreimage {
             owner_effective_type: None,
             original: DeclarationKey::fixture("model.A"),
@@ -168,9 +181,9 @@ fn n10_unsorted_view_refuses_by_the_semantic_check() {
             limits: ModelNormalizationLimits::UNLIMITED,
         },
     };
-    let refusal = view
-        .validate_order()
-        .expect_err("a view whose declarations are no longer ascending must be refused");
+    let Err(ViewOrderFailure::Refused(refusal)) = view.validate_order(&ctx().0, &ctx().1) else {
+        panic!("a view whose declarations are no longer ascending must be refused");
+    };
     assert_eq!(
         refusal.cause,
         ModelRefusalCause::UnsortedView {
@@ -178,7 +191,8 @@ fn n10_unsorted_view_refuses_by_the_semantic_check() {
                 .declarations()
                 .get(1)
                 .expect("two entries")
-                .effective_id(),
+                .effective_id(&ctx().0, &ctx().1)
+                .expect("a held identity"),
         }
     );
     assert_eq!(refusal.code, Code::InvalidModelBinding);
@@ -203,13 +217,13 @@ fn normalize_shared_keeps_the_callers_package_without_copying() {
     ));
     let NormalizeOutcome::Completed(shared) = normalize_shared(
         Arc::clone(&domain_package),
-        ModelNormalizationLimits::UNLIMITED,
-    ) else {
+        ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1,
+) else {
         panic!("the one-type package normalizes");
     };
     assert!(std::ptr::eq(shared.domain_package(), &*domain_package));
     let NormalizeOutcome::Completed(borrowed) =
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
     else {
         panic!("the one-type package normalizes");
     };
@@ -228,14 +242,21 @@ fn resolving_source_member_types_leaves_every_original_and_identity() {
         field("model.A.f", "model.A"),
     ]);
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
     else {
         panic!("one type and one field normalize");
     };
     let read = |view: &EffectiveView| -> Vec<(DeclarationKey, EffectiveId)> {
         view.declarations()
             .iter()
-            .map(|declaration| (declaration.original().clone(), declaration.effective_id()))
+            .map(|declaration| {
+                (
+                    declaration.original().clone(),
+                    declaration
+                        .effective_id(&ctx().0, &ctx().1)
+                        .expect("an identity within the test bounds"),
+                )
+            })
             .collect()
     };
     let before = read(&view);
@@ -321,7 +342,7 @@ fn distinct_directed_cycles_with_the_same_nodes_are_not_deduplicated() {
         ],
     );
     let NormalizeOutcome::Refused(refusals) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
     else {
         panic!("the directed cycle graph must be refused");
     };
@@ -376,7 +397,7 @@ fn public_normalization_refuses_invalid_clause_languages_before_classification()
                     member_name: Some("Invalid".to_owned()),
                 });
             let (outcome, meter) =
-                normalize_with_meter(&input, ModelNormalizationLimits::UNLIMITED);
+                normalize_with_meter(&input, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1);
             let NormalizeOutcome::Refused(refusals) = outcome else {
                 panic!("invalid language {language:?}, mixed={mixed} must refuse");
             };
@@ -426,7 +447,7 @@ fn public_normalization_refuses_invalid_clause_languages_before_classification()
             }),
         ]);
         let NormalizeOutcome::Completed(view) =
-            normalize(&input, ModelNormalizationLimits::UNLIMITED)
+            normalize(&input, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
         else {
             panic!("admitted language {language:?} must complete");
         };
@@ -448,7 +469,7 @@ fn public_normalization_refuses_invalid_clause_languages_before_classification()
     });
     let input = package(vec![invalid.clone(), invalid]);
     let NormalizeOutcome::Refused(refusals) =
-        normalize(&input, ModelNormalizationLimits::UNLIMITED)
+        normalize(&input, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
     else {
         panic!("invalid owners, languages and a duplicate must all refuse");
     };
@@ -541,7 +562,7 @@ fn public_normalization_admits_operation_clause_languages_in_both_lists() {
                     }),
                 ]);
                 let (outcome, meter) =
-                    normalize_with_meter(&input, ModelNormalizationLimits::UNLIMITED);
+                    normalize_with_meter(&input, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1);
                 if matches!(
                     language,
                     "filament" | "ocl" | "sysml" | "fretish" | "acme:tla" | "ix:native"
@@ -654,7 +675,7 @@ fn invalid_clause_owner_and_nested_namespace_are_refused() {
             }),
         ]);
         let NormalizeOutcome::Refused(clause_refusals) =
-            normalize(&clause_package, ModelNormalizationLimits::UNLIMITED)
+            normalize(&clause_package, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
         else {
             panic!("clause owner {owner_name} must be refused");
         };
@@ -683,7 +704,7 @@ fn invalid_clause_owner_and_nested_namespace_are_refused() {
         }),
     ]);
     let NormalizeOutcome::Refused(namespace_refusals) =
-        normalize(&nested_namespaces, ModelNormalizationLimits::UNLIMITED)
+        normalize(&nested_namespaces, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
     else {
         panic!("a namespace containing a namespace must be refused");
     };
@@ -739,7 +760,7 @@ fn a_refused_relationship_names_its_declared_slot() {
         relationship("model.Number/second", 7),
     ]);
     let NormalizeOutcome::Refused(refusals) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
     else {
         panic!("a relationship owned by a scalar must be refused");
     };
@@ -790,7 +811,7 @@ fn a_refused_clause_names_its_position_among_the_owners_clauses() {
         }),
     ]);
     let NormalizeOutcome::Refused(refusals) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
     else {
         panic!("a Filament clause on a namespace must be refused");
     };
@@ -838,7 +859,7 @@ fn operation_clause_owner_is_admitted() {
         }),
     ]);
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
     else {
         panic!("the declared operation may own its contract clause");
     };
@@ -882,7 +903,7 @@ fn business_container_quire_clause_normalization_is_unsupported() {
             }),
         ]);
         let NormalizeOutcome::Refused(refusals) =
-            normalize(&package, ModelNormalizationLimits::UNLIMITED)
+            normalize(&package, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
         else {
             panic!("Filament clause on {owner_name} must refuse");
         };
@@ -977,7 +998,7 @@ fn operation_signature_admits_records_and_refuses_non_type_names() {
                 redefines: None,
             }),
         ]);
-        let outcome = normalize(&package, ModelNormalizationLimits::UNLIMITED);
+        let outcome = normalize(&package, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1);
         if type_name == "model.Amount" {
             let NormalizeOutcome::Completed(view) = outcome else {
                 panic!("record-valued parameter and result must normalize: {outcome:?}");
@@ -1044,7 +1065,7 @@ fn persistence_interface_owns_its_declared_operations() {
         operation(interface),
     ]);
     assert!(matches!(
-        normalize(&valid, ModelNormalizationLimits::UNLIMITED),
+        normalize(&valid, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1),
         NormalizeOutcome::Completed(_)
     ));
 
@@ -1057,7 +1078,7 @@ fn persistence_interface_owns_its_declared_operations() {
             language: language.to_owned(),
             text: "true".to_owned(),
         }));
-        let outcome = normalize(&package(records), ModelNormalizationLimits::UNLIMITED);
+        let outcome = normalize(&package(records), ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1);
         if language == "filament" {
             let NormalizeOutcome::Refused(refusals) = outcome else {
                 panic!("a persistence operation declares no Filament contract");
@@ -1081,7 +1102,7 @@ fn persistence_interface_owns_its_declared_operations() {
 
     let unknown_owner = package(vec![operation(DeclarationKey::fixture("model.Missing"))]);
     let NormalizeOutcome::Refused(refusals) =
-        normalize(&unknown_owner, ModelNormalizationLimits::UNLIMITED)
+        normalize(&unknown_owner, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1)
     else {
         panic!("an undeclared operation owner must be refused");
     };
@@ -1130,7 +1151,7 @@ fn incomplete_with_steps(
     limits: ModelNormalizationLimits,
 ) -> (NormalizationIncomplete, u64) {
     let before = work_steps();
-    let outcome = normalize(domain_package, limits);
+    let outcome = normalize(domain_package, limits, &ctx().0, &ctx().1);
     let steps = work_steps() - before;
     match outcome {
         NormalizeOutcome::Incomplete(incomplete) => (incomplete, steps),
@@ -1192,12 +1213,12 @@ fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
     };
     let retained = |levels: usize, limits: ModelNormalizationLimits| match normalize(
         &diamond_lattice(levels - 1),
-        limits,
-    ) {
+        limits, &ctx().0, &ctx().1,
+) {
         NormalizeOutcome::Completed(view) => view
             .declarations()
             .iter()
-            .map(|entry| entry.derivation().len())
+            .map(|entry| entry.facts().count())
             .sum::<usize>(),
         other => panic!("the lattice completes within its facts, got {other:?}"),
     };
@@ -1235,24 +1256,38 @@ fn every_inherited_member_links_to_the_same_member_of_the_preceding_type() {
     let fields = 20;
     let NormalizeOutcome::Completed(view) = normalize(
         &deep_chain_with_wide_root(depth, fields),
-        ModelNormalizationLimits::default(),
-    ) else {
+        ModelNormalizationLimits::default(), &ctx().0, &ctx().1,
+) else {
         panic!("a 120-deep chain over 20 root fields normalizes at the defaults");
     };
     let facts: usize = view
         .declarations()
         .iter()
-        .map(|entry| entry.derivation().len())
+        .map(|entry| entry.facts().count())
         .sum();
     assert_eq!(facts, 2_661);
     let by_id: HashMap<EffectiveId, ViewEntry> = view
         .declarations()
         .iter()
-        .map(|entry| (entry.effective_id(), entry.to_entry()))
+        .map(|entry| {
+            let (bounds, storage) = ctx();
+            (
+                entry
+                    .effective_id(&bounds, &storage)
+                    .expect("an identity within the test bounds"),
+                entry
+                    .to_entry(&bounds, &storage)
+                    .expect("an entry within the test bounds"),
+            )
+        })
         .collect();
     let root = DeclarationKey::fixture("model.C000");
     let mut inherited = 0;
-    for entry in view.declarations().to_vec() {
+    for entry in view
+        .declarations()
+        .to_vec(&ctx().0, &ctx().1)
+        .expect("entries within the test bounds")
+    {
         let Some(owner) = entry.preimage.owner_effective_type.as_ref() else {
             continue;
         };
@@ -1294,7 +1329,7 @@ fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
         ancestor_steps: 5,
         ..ModelNormalizationLimits::UNLIMITED
     };
-    match normalize(&chain, short) {
+    match normalize(&chain, short, &ctx().0, &ctx().1) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete.limit_kind,
@@ -1312,7 +1347,7 @@ fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
         declaration_records: u64::MAX,
         ..short
     };
-    match normalize(&chain, records_unlimited) {
+    match normalize(&chain, records_unlimited, &ctx().0, &ctx().1) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
@@ -1349,7 +1384,7 @@ fn the_default_limits_are_finite_and_recorded_with_the_view() {
         }
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&wide(3), ModelNormalizationLimits::default())
+        normalize(&wide(3), ModelNormalizationLimits::default(), &ctx().0, &ctx().1)
     else {
         panic!("a small package normalizes at the defaults");
     };
@@ -1361,7 +1396,7 @@ fn the_default_limits_are_finite_and_recorded_with_the_view() {
         work_units: u64::MAX,
         ..ModelNormalizationLimits::default()
     };
-    let NormalizeOutcome::Completed(view) = normalize(&wide(3), raised) else {
+    let NormalizeOutcome::Completed(view) = normalize(&wide(3), raised, &ctx().0, &ctx().1) else {
         panic!("a small package normalizes under raised limits");
     };
     assert_eq!(view.effective_limits(), &raised);

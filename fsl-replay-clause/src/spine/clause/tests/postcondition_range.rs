@@ -1083,7 +1083,19 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: fsl_replay_spine::route::test_limits(),
+            meter: filament_exact::ScalarLimits {
+                integer_bits: 1 << 20,
+                decimal_digits: 1 << 20,
+                scale_expansion: 1 << 20,
+                text_input_bytes: 1 << 20,
+                text_scalars: 1 << 20,
+                normalized_scalars: 1 << 20,
+                unit_edges: 1 << 20,
+                value_occurrences: 1 << 20,
+                work_units: 1 << 30,
+                result_units: 1 << 30,
+                projection_bytes: 1 << 30,
+            },
             emit: fsl_package_base::EmitLimits::fixture(),
         },
     };

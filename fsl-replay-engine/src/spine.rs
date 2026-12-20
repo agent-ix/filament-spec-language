@@ -15,8 +15,8 @@ use fsl_replay_spine::spine::{
     self,
     call_requirements::{CallRequirements, RunWithRequirements},
     call_site::{CallSite, CallSiteRefusal, CallSiteSelection, CallSiteUnit},
-    AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, CompileRefusal, DependencyInput,
-    EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParsedUnitSource, ProfileCatalogInput,
+    AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, CompileRefusal, EmittedUnit,
+    FrontEndFailure, PackageEmissionLimits, ParsedUnitSource, ProfileCatalogInput,
     ProfileCheckFailure, RequestClocks, RunRefusal, RunRequest, UnitCheckOptions,
 };
 #[cfg(feature = "filament-extraction")]
@@ -24,7 +24,6 @@ use fsl_replay_spine::spine::{
     CheckLimits, FenceCheckCause, FenceCheckRequest, FenceReport, FilamentFenceCheckCause,
     NativeFenceReport, NativeFenceRequest,
 };
-use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 /// Run [`spine::check`] with the package writer.
@@ -44,7 +43,7 @@ pub fn bind_scalar_operands(
     call: &spine::Call,
     occurrence: &spine::ScalarOccurrence,
     environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
-    cancel: &Cancel,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<spine::BindOutcome, Box<RunRefusal>> {
     spine::bind_scalar_operands::<UseEmissionBudget>(
         admitted,
@@ -53,7 +52,7 @@ pub fn bind_scalar_operands(
         call,
         occurrence,
         environment,
-        cancel,
+        exec,
     )
 }
 
@@ -169,9 +168,10 @@ pub fn run(request: RunRequest<'_>) -> Result<spine::CallExecution, Box<RunRefus
 #[implements("FR-100-AC-27")]
 pub fn run_with_requirements<T>(
     request: RunRequest<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
     read: impl FnOnce(&CheckedUnit, &CallRequirements) -> T,
 ) -> Result<(RunWithRequirements, T), Box<RunRefusal>> {
-    spine::call_requirements::run_with_requirements::<UseEmissionBudget, _>(request, read)
+    spine::call_requirements::run_with_requirements::<UseEmissionBudget, _>(request, exec, read)
 }
 
 /// Run [`spine::call_site::call_site`] with the package writer.
@@ -179,19 +179,12 @@ pub fn call_site<S: CallSiteSelection>(
     parser: &fsl_cst::ParserContext,
     source: SourceIdentity,
     unit: CallSiteUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    clocks: &spine::RequestClocks,
+    inputs: spine::call_site::CallSiteInputs<'_>,
     selection: &S,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
     spine::call_site::call_site::<UseEmissionBudget, _>(
-        parser,
-        source,
-        unit,
-        packages,
-        dependencies,
-        clocks,
-        selection,
+        parser, source, unit, inputs, selection, exec,
     )
 }
 

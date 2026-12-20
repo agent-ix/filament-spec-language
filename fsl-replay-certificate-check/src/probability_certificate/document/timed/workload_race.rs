@@ -7,18 +7,18 @@ use ix_trace_rs::implements;
 use std::mem::size_of;
 
 type Order<T> = (Vec<T>, Rational);
-type Weighted = (ScheduledIdentity, Rational);
+type Weighted<'a> = (&'a ScheduledIdentity, Rational);
 
 /// Admit a branch before cloning the source or building its successor.
 /// Only the direct Given MeanTime product supplies the caller's accounts.
 #[implements("FR-921-AC-29")]
 pub(super) fn push_branch<S>(
     into: &mut Vec<(Rational, S)>,
-    work: Option<&mut window::Arithmetic<'_>>,
+    work: Option<&mut window::Arithmetic<'_, '_>>,
     build: impl FnOnce() -> Result<(Rational, S), ProbabilityDocumentError>,
 ) -> Result<(), ProbabilityDocumentError> {
     if let Some(work) = work {
-        poll(work.exec)?;
+        charge_work(work.meter, work.cancel, 1)?;
         reserve_storage(work.storage, size_of::<(Rational, S)>(), work.limits)?;
         let branch = build()?;
         check_scalar(&branch.0, work.limits)?;
@@ -29,28 +29,38 @@ pub(super) fn push_branch<S>(
     Ok(())
 }
 
-pub(super) fn tied_given(
-    racing: &[&ScheduledIdentity],
+/// The racing identities whose draw is the least, in racing order.
+///
+/// # Errors
+///
+/// `Malformed` when the list cannot be reserved.
+pub(super) fn tied_given<'a>(
+    racing: &[&'a ScheduledIdentity],
     least: u64,
     draws: &[u64],
-) -> Vec<ScheduledIdentity> {
-    racing
-        .iter()
-        .zip(draws)
-        .filter(|(_, draw)| **draw == least)
-        .map(|(identity, _)| (*identity).clone())
-        .collect()
+) -> Result<Vec<&'a ScheduledIdentity>, ProbabilityDocumentError> {
+    let mut tied = Vec::new();
+    tied.try_reserve_exact(racing.len().min(draws.len()))
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    tied.extend(
+        racing
+            .iter()
+            .zip(draws)
+            .filter(|(_, draw)| **draw == least)
+            .map(|(identity, _)| *identity),
+    );
+    Ok(tied)
 }
 
 /// Fund the tied identities and their weighted copies once per draw.
 /// Each retained permutation then holds only positions in this table.
 #[implements("FR-921-AC-29")]
 pub(super) fn admit_tie(
-    work: &mut window::Arithmetic<'_>,
+    work: &mut window::Arithmetic<'_, '_>,
     draws: &[u64],
     least: u64,
 ) -> Result<(), ProbabilityDocumentError> {
-    poll(work.exec)?;
+    charge_work(work.meter, work.cancel, 1)?;
     let width = draws.iter().filter(|&&delay| delay == least).count();
     reserve_storage(
         work.storage,
@@ -60,27 +70,25 @@ pub(super) fn admit_tie(
 }
 
 /// The other timed products use their existing edge limit.
-pub(super) fn weighted_orderings(
-    tied: &[Weighted],
+pub(super) fn weighted_orderings<'a>(
+    tied: &[Weighted<'a>],
     probability: &Rational,
-    prefix: &mut Vec<ScheduledIdentity>,
-    out: &mut Vec<Order<ScheduledIdentity>>,
+    out: &mut Vec<Order<&'a ScheduledIdentity>>,
     limit: usize,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    orders(tied, probability, prefix, out, limit, None, |i| {
-        tied[i].0.clone()
-    })
+    orders(tied, probability, out, limit, None, meter, |i| tied[i].0)
 }
 
 /// Fund the next draw before constructing its remaining indices, operation
 /// counts, shares and stack frame. A completed order retains its own prefix.
 #[implements("FR-921-AC-29")]
 fn admit_draw<T>(
-    work: &mut window::Arithmetic<'_>,
+    work: &mut window::Arithmetic<'_, '_>,
     remaining: usize,
     width: usize,
 ) -> Result<(), ProbabilityDocumentError> {
-    poll(work.exec)?;
+    charge_work(work.meter, work.cancel, 1)?;
     let bytes = if remaining == 0 {
         size_of::<Order<T>>().saturating_add(width.saturating_mul(size_of::<T>()))
     } else {
@@ -102,23 +110,26 @@ struct Frame {
 /// `probability`: drawn without replacement by the operations' weights, and
 /// uniformly within an operation (ADR-026 SD-3).
 #[implements("FR-921-AC-29")]
-pub(super) fn orders<T: Clone>(
-    tied: &[Weighted],
+pub(super) fn orders<T: Copy>(
+    tied: &[Weighted<'_>],
     probability: &Rational,
-    prefix: &mut Vec<T>,
     out: &mut Vec<Order<T>>,
     limit: usize,
-    mut work: Option<&mut window::Arithmetic<'_>>,
+    mut work: Option<&mut window::Arithmetic<'_, '_>>,
+    meter: &ProbabilityCheck<'_>,
     member: impl Fn(usize) -> T,
 ) -> Result<(), ProbabilityDocumentError> {
+    let mut prefix: Vec<T> = Vec::new();
+    let prefix = &mut prefix;
     /// A frame for `tied`, or the ordering `tied` completes.
-    fn enter<T: Clone>(
-        all: &[Weighted],
+    fn enter<T: Copy>(
+        all: &[Weighted<'_>],
         tied: Vec<usize>,
         probability: Rational,
         prefix: &[T],
         out: &mut Vec<Order<T>>,
         limit: usize,
+        meter: &ProbabilityCheck<'_>,
     ) -> Result<Option<Frame>, ProbabilityDocumentError> {
         if tied.is_empty() {
             if out.len() >= limit {
@@ -128,10 +139,17 @@ pub(super) fn orders<T: Clone>(
                     actual: u64::try_from(out.len().saturating_add(1)).unwrap_or(u64::MAX),
                 });
             }
-            out.push((prefix.to_vec(), probability));
+            let mut order = Vec::new();
+            order
+                .try_reserve_exact(prefix.len())
+                .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            order.extend_from_slice(prefix);
+            out.try_reserve(1)
+                .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            out.push((order, probability));
             return Ok(None);
         }
-        let shares = operation_shares_of(tied.iter().map(|&position| &all[position]))?;
+        let shares = operation_shares_of(tied.iter().map(|&position| &all[position]), meter)?;
         Ok(Some(Frame {
             tied,
             probability,
@@ -149,13 +167,18 @@ pub(super) fn orders<T: Clone>(
         )?;
     }
     let mut stack: Vec<Frame> = Vec::new();
+    let mut all = Vec::new();
+    all.try_reserve_exact(tied.len())
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    all.extend(0..tied.len());
     stack.extend(enter(
         tied,
-        (0..tied.len()).collect(),
-        probability.clone(),
+        all,
+        meter.copy(probability)?,
         prefix,
         out,
         limit,
+        meter,
     )?);
     while let Some(top) = stack.last_mut() {
         let index = top.next;
@@ -178,12 +201,12 @@ pub(super) fn orders<T: Clone>(
             .filter(|(position, _)| *position != index)
             .map(|(_, &position)| position)
             .collect();
-        let child_probability = top.probability.mul(&top.shares[index]);
+        let child_probability = meter.mul(&top.probability, &top.shares[index])?;
         if let Some(work) = work.as_deref() {
             check_scalar(&child_probability, work.limits)?;
         }
         prefix.push(member(top.tied[index]));
-        match enter(tied, rest, child_probability, prefix, out, limit)? {
+        match enter(tied, rest, child_probability, prefix, out, limit, meter)? {
             Some(frame) => stack.push(frame),
             None => {
                 prefix.pop();
@@ -198,7 +221,7 @@ pub(super) fn orders<T: Clone>(
 #[implements("FR-921-AC-29")]
 pub(super) fn joint_draws(
     racers: &[(usize, Vec<(u64, Rational)>)],
-    work: &mut window::Arithmetic<'_>,
+    work: &mut window::Arithmetic<'_, '_>,
     given_mean: bool,
 ) -> Result<Vec<(Vec<u64>, Rational)>, ProbabilityDocumentError> {
     // The given vectors: the product of every racer's conditioned support,
@@ -216,13 +239,13 @@ pub(super) fn joint_draws(
             actual: rows,
         });
     }
-    let mut joint = vec![(Vec::<u64>::new(), one())];
+    let mut joint = vec![(Vec::<u64>::new(), work.meter.integer(1)?)];
     for (_, support) in racers {
         let mut next = Vec::new();
         for (prefix, weight) in &joint {
             for (delay, share) in support {
                 if given_mean {
-                    poll(work.exec)?;
+                    charge_work(work.meter, work.cancel, 1)?;
                     let bytes = size_of::<(Vec<u64>, Rational)>().saturating_add(
                         prefix
                             .len()
@@ -231,10 +254,12 @@ pub(super) fn joint_draws(
                     );
                     reserve_storage(work.storage, bytes, work.limits)?;
                     check_scalar(share, work.limits)?;
+                } else {
+                    poll(work.cancel)?;
                 }
                 let mut draws = prefix.clone();
                 draws.push(*delay);
-                let probability = weight.mul(share);
+                let probability = work.meter.mul(weight, share)?;
                 if given_mean {
                     check_scalar(&probability, work.limits)?;
                 }
@@ -250,7 +275,6 @@ pub(super) fn joint_draws(
 mod tests {
     use super::*;
     use crate::probability_certificate::document::tests::limits;
-    use crate::exec_fixture::Root;
     use ix_trace_rs::trace;
 
     fn equal_weights(width: usize) -> Vec<Weighted> {
@@ -265,31 +289,34 @@ mod tests {
                     ),
                     arguments: Vec::new(),
                 };
-                (identity, one())
+                (identity, meter.integer(1)?)
             })
             .collect()
     }
 
     #[trace("FR-921-AC-29")]
     #[test]
-    fn a_reserved_tie_cannot_build_an_unreserved_fourth_post() {
+    fn a_funded_tie_cannot_build_an_unpaid_fourth_post() {
         let tied = equal_weights(2);
         let run = |bytes| {
             let mut limits = limits();
             limits.storage_bytes = bytes;
-            let root = Root::new();
-            let exec = root.exec();
+            let cancel = Cancel::new();
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 37;
             let mut work = window::Arithmetic {
-                exec: &exec,
+                meter,
                 storage: &mut storage,
                 limits,
+                cancel: &cancel,
             };
             admit_tie(&mut work, &[1, 1], 1).expect("fund the tied identities");
             let mut out = Vec::new();
             orders(
                 &tied,
-                &one(),
+                &meter.integer(1)?,
                 &mut Vec::new(),
                 &mut out,
                 limits.edges,
@@ -302,7 +329,7 @@ mod tests {
             // Each identity independently sets its own flag to either value.
             let half = &out[0].1;
             let mut branches = Vec::new();
-            push_branch(&mut branches, Some(&mut work), || Ok((one(), [false; 2])))
+            push_branch(&mut branches, Some(&mut work), || Ok((meter.integer(1)?, [false; 2])))
                 .expect("start fits");
             let mut built = 0;
             for &index in &out[0].0 {
@@ -340,26 +367,31 @@ mod tests {
 
     #[trace("FR-921-AC-29")]
     #[test]
-    fn eight_way_tie_reserves_each_order_before_retaining_it() {
+    fn eight_way_tie_funds_each_order_before_retaining_it() {
         let tied = equal_weights(8);
-        let run = |edges, bytes| {
+        let run = |units, bytes| {
             let mut limits = limits();
-            limits.edges = edges;
+            limits.edges = 40_320;
+            limits.state_edge_visits = units;
             limits.storage_bytes = bytes;
-            let root = Root::new();
-            let exec = root.exec();
+            let cancel = Cancel::new();
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
+            charge_work(meter, &cancel, 1).expect("caller work prefix");
             let mut storage = 37;
             let mut out = Vec::new();
             let stop = orders(
                 &tied,
-                &one(),
+                &meter.integer(1)?,
                 &mut Vec::new(),
                 &mut out,
                 limits.edges,
                 Some(&mut window::Arithmetic {
-                    exec: &exec,
+                    meter,
                     storage: &mut storage,
                     limits,
+                    cancel: &cancel,
                 }),
                 |i| i,
             )
@@ -367,25 +399,27 @@ mod tests {
             (stop, storage, out.len())
         };
 
-        // Every retained order was reserved first: the storage held when the
-        // bound refuses the next reservation covers each retained order, and a
-        // larger bound retains more.
-        let order = u64::try_from(size_of::<Order<usize>>() + size_of::<[usize; 8]>())
-            .expect("small order");
-        let mut previous = 0;
-        for bound in [10_000_u64, 100_000, 1_000_000] {
-            let (stop, held, retained) = run(40_320, bound);
-            assert!(matches!(stop, ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::StorageBytes, bound: offered, actual
-            } if offered == bound && actual > bound));
-            assert!(held <= bound);
-            assert!(retained >= previous);
-            assert!(
-                u64::try_from(retained).expect("small count") * order <= held - 37,
-                "a retained order is paid before it is kept"
-            );
-            previous = retained;
-        }
-        assert!(previous > 0);
+        // The caller and eight frames fit. The first complete permutation
+        // needs one more unit, before even one output prefix can be copied.
+        let (stop, frames, retained) = run(9, limits().storage_bytes);
+        assert_eq!(retained, 0);
+        let ProbabilityDocumentError::Stopped(record) = stop else {
+            panic!("expected an unpaid order, got {stop:?}");
+        };
+        assert_eq!(
+            record.setting,
+            Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+        );
+        assert_eq!(record.bound, Some(9));
+        let first = frames
+            + u64::try_from(size_of::<Order<usize>>() + size_of::<[usize; 8]>())
+                .expect("small order");
+        let (stop, consumed, retained) = run(10, first - 1);
+        assert_eq!((consumed, retained), (frames, 0));
+        assert!(matches!(stop, ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual
+        } if bound == first - 1 && actual == first));
+        let (_, consumed, retained) = run(10, first);
+        assert_eq!((consumed, retained), (first, 1));
     }
 }

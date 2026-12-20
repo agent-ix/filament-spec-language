@@ -54,7 +54,7 @@ fn checked(
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
 {
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -71,7 +71,7 @@ fn prepared(
     crate::UseEmissionBudget,
 ) {
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     let mut owner =
@@ -123,6 +123,8 @@ pub(super) fn emitted(unit: &str) -> (Emission, Value) {
     let emission = crate::original_source_operation(&package)
         .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(ceiling())))
         .expect("the package emits");
+    let emission =
+        std::sync::Arc::into_inner(emission).expect("an unremembered emission has one owner");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     (emission, wire)

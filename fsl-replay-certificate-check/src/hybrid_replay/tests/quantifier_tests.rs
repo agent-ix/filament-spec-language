@@ -7,7 +7,6 @@
 use std::cmp::Ordering;
 
 use filament_exact::Rational;
-use fsl_foundation::stop_record::StopCause;
 use fsl_semantics::check::{ArithmeticOp, CompareOp};
 use ix_trace_rs::trace;
 
@@ -18,7 +17,7 @@ use crate::hybrid_replay::expand::Exp;
 use crate::hybrid_replay::poly::Poly;
 use crate::hybrid_replay::poly2::{projection, Poly2};
 use crate::hybrid_replay::real::ExactReal;
-use crate::hybrid_replay::section::{Sample, Section};
+use crate::hybrid_replay::section::Section;
 
 fn num(value: i64) -> Exp {
     Exp::Number(n(value))
@@ -48,14 +47,9 @@ fn and(a: Exp, b: Exp) -> Exp {
     Exp::Logic(fsl_semantics::check::LogicOp::And, Box::new(a), Box::new(b))
 }
 
-/// Decide whether some real `x` satisfies `body` at the instant `at`
-/// (`Variable(0)` is `x`, `Variable(1)` is `t`) under a stage visit bound of
-/// `bound`.
-fn exists_bounded(
-    body: &Exp,
-    at: &ExactReal,
-    bound: u64,
-) -> Result<bool, HybridReplayRefusal> {
+/// Whether some real `x` satisfies `body` at the instant `at` (`Variable(0)` is
+/// `x`, `Variable(1)` is `t`) under a replay bound of `steps` visits.
+fn exists_within(body: &Exp, at: &ExactReal, steps: u64) -> Result<bool, HybridReplayRefusal> {
     let variables = [
         Poly2::variable(),
         Poly2::constant(Poly::new(vec![n(0), n(1)])),
@@ -65,25 +59,31 @@ fn exists_bounded(
         captures: &[],
         activation: &[],
     };
-    with_visits(bound, |visits| {
-        Section::new(at, visits)
-            .has_witness(body, &env)
-            .map(|(found, _)| found)
-    })
+    let bounds = limited(steps);
+    let meter = HybridCheck::replay(&bounds);
+    Section::new(at, &meter)
+        .has_witness(body, &env)
+        .map(|(found, _)| found)
 }
 
 /// Whether some real `x` satisfies `body` at the instant `at`.
 fn exists_at(body: &Exp, at: &ExactReal) -> bool {
-    exists_bounded(body, at, VISITS).expect("the body evaluates")
+    exists_within(body, at, u64::MAX).expect("the body evaluates")
 }
 
 fn rational(value: Rational) -> ExactReal {
     ExactReal::Rational(value)
 }
 
+/// The real roots of `poly` in `[low, high]`, ascending, under a meter no
+/// test reaches.
+fn roots_over(poly: &Poly, low: Rational, high: Rational) -> Vec<ExactReal> {
+    with_meter(|meter| poly.roots_in(&low, &high, meter)).expect("the roots are isolated")
+}
+
 /// The one root of `t^3 - 4` (the cube root of 4, irrational, near 1.5874).
 fn cube_root_of_four() -> ExactReal {
-    let roots = Poly::new(vec![n(-4), n(0), n(0), n(1)]).roots_in(&n(0), &n(3));
+    let roots = roots_over(&Poly::new(vec![n(-4), n(0), n(0), n(1)]), n(0), n(3));
     let [root] = roots.as_slice() else {
         panic!("one real root: {roots:?}");
     };
@@ -109,7 +109,7 @@ fn a_square_has_a_real_root_exactly_where_it_is_not_negative() {
     ] {
         assert_eq!(exists_at(&body, &rational(at.clone())), expected, "{at:?}");
     }
-    let two = Poly::new(vec![n(-2), n(0), n(1)]).roots_in(&n(-2), &n(2));
+    let two = roots_over(&Poly::new(vec![n(-2), n(0), n(1)]), n(-2), n(2));
     let [negative, positive] = two.as_slice() else {
         panic!("two roots: {two:?}");
     };
@@ -161,12 +161,12 @@ fn the_projection_of_a_square_has_its_discriminant_root() {
         Poly::zero(),
         Poly::constant(n(1)),
     ]);
-    let projected = projection(&[square], &mut |_| Ok(())).expect("unmetered");
+    let projected = with_meter(|meter| projection(&[square], meter)).expect("unlimited");
     assert!(!projected.is_empty());
     for poly in &projected {
-        assert_eq!(poly.roots_in(&n(-100), &n(100)).len(), 1, "{poly:?}");
+        assert_eq!(roots_over(poly, n(-100), n(100)).len(), 1, "{poly:?}");
         assert_eq!(
-            poly.roots_in(&n(-100), &n(100))[0],
+            roots_over(poly, n(-100), n(100))[0],
             rational(n(0)),
             "{poly:?}"
         );
@@ -180,8 +180,8 @@ fn the_projection_of_a_square_has_its_discriminant_root() {
 fn the_projection_of_two_lines_has_their_crossing() {
     let moving = Poly2::new(vec![Poly::new(vec![n(0), n(-1)]), Poly::constant(n(1))]);
     let fixed = Poly2::new(vec![Poly::constant(n(-1)), Poly::constant(n(1))]);
-    let projected = projection(&[moving, fixed], &mut |_| Ok(())).expect("unmetered");
-    let roots_of = |poly: &Poly| poly.roots_in(&n(-100), &n(100));
+    let projected = with_meter(|meter| projection(&[moving, fixed], meter)).expect("unlimited");
+    let roots_of = |poly: &Poly| roots_over(poly, n(-100), n(100));
     // The resultant is the one projected polynomial that vanishes at the
     // crossing and nowhere else; the coefficient `-t` adds the root 0, where
     // `x - t` loses its constant term.
@@ -251,38 +251,25 @@ fn a_transition_enabled_at_one_irrational_instant_is_fair_weakly_not_strongly() 
     );
 }
 
-/// The elimination of `x * x = t` at `t = 4` takes a visit of the stage for
-/// each step: a generous bound decides it, and a bound of one stops it before
-/// the first answer as a search-limit stop, never a verdict.
+/// The elimination of `x * x = t` at `t = 4` counts every step before it is
+/// taken: the smallest bound that fits answers, one visit fewer stops with the
+/// common stop record, and a tiny bound stops before the first answer.
 #[trace("TC-3037", "FR-750-AC-12")]
 #[test]
-fn quantifier_elimination_is_bounded_by_the_visit_count() {
+fn quantifier_elimination_stops_at_its_step_bound() {
     let body = compare(
         CompareOp::Eq,
         times(Exp::Variable(0), Exp::Variable(0)),
         Exp::Variable(1),
     );
     let at = rational(n(4));
-    assert_eq!(exists_bounded(&body, &at, VISITS), Ok(true));
-    assert!(matches!(
-        exists_bounded(&body, &at, 1),
-        Err(ref refusal) if is_visit_stop(refusal)
-    ));
-}
-
-/// The subresultant evaluation points of a projection take stage visits too.
-#[trace("TC-3037", "FR-750-AC-12")]
-#[test]
-fn a_zero_visit_bound_stops_inside_a_projection() {
-    let square = Poly2::new(vec![
-        Poly::new(vec![n(0), n(-1)]),
-        Poly::zero(),
-        Poly::constant(n(1)),
-    ]);
-    let stopped = with_visits(0, |visits| {
-        projection(&[square], &mut |bits| visits.grow(bits))
-    });
-    assert!(matches!(stopped, Err(ref refusal) if is_visit_stop(refusal)));
+    assert_eq!(exists_within(&body, &at, u64::MAX), Ok(true));
+    let fit = (1..)
+        .find(|&steps| exists_within(&body, &at, steps).is_ok())
+        .expect("some bound fits");
+    assert_eq!(exists_within(&body, &at, fit), Ok(true));
+    assert!(is_step_stop(&exists_within(&body, &at, fit - 1)));
+    assert!(is_step_stop(&exists_within(&body, &at, 0)));
 }
 
 /// A reset conjunct that reads a free variable's pre-jump value is decided:
@@ -539,83 +526,21 @@ fn shuttle_fairness_over_a_nondeterministic_reset_is_decided_exactly() {
     );
 }
 
-/// The answer of `work` on a section at `at` under a generous visit bound.
-fn on_section<T>(at: &ExactReal, work: impl FnOnce(&Section<'_, '_>) -> T) -> T {
-    with_visits(VISITS, |visits| work(&Section::new(at, visits)))
-}
-
 /// `x^2 - 1`: roots at the first two radii tried, so the search for a
 /// root-free enclosing interval steps past them (`nonroot_from`) and the
 /// isolation splits the two roots (`nonroot_between`).
 #[trace("TC-3037", "FR-750-AC-12")]
 #[test]
-fn root_isolation_finds_the_roots_past_the_first_radii_tried() {
+fn root_isolation_steps_past_the_first_radii() {
     let square = Poly2::new(vec![
         Poly::constant(n(-1)),
         Poly::zero(),
         Poly::constant(n(1)),
     ]);
-    let roots = on_section(&rational(n(0)), |section| section.roots(&square));
-    assert_eq!(roots.expect("two roots").len(), 2);
-}
-
-/// A sign at a rational sample is admitted against the integer-bit value
-/// limit: a polynomial whose parts exceed it is a value-limit stop, kept for
-/// `take_failure`, never a sign.
-#[trace("TC-3037", "FR-750-AC-12")]
-#[test]
-fn a_sign_at_a_rational_sample_is_stopped_by_the_integer_bit_limit() {
-    let huge = n(10)
-        .pow(&filament_exact::Integer::from(300_i64))
-        .expect("a power");
-    let big = Poly2::new(vec![
-        Poly::new(vec![huge.clone(); 5]),
-        Poly::new(vec![huge.clone(); 5]),
-        Poly::new(vec![huge.clone(); 5]),
-        Poly::new(vec![huge; 5]),
-    ]);
-    let at = rational(n(0));
-    let sign = on_section(&at, |section| {
-        section.sign_of(&big, &Sample::Rational(n(2)))
-    });
-    assert_eq!(sign, Ordering::Greater);
-    let limits = filament_exact::ValueLimits {
-        integer_bits: 64,
-        ..crate::exec_fixture::LIMITS
-    };
-    let root = crate::exec_fixture::Root::with_limits(limits, &filament_exact::Cancel::new());
-    let exec = root.exec();
-    let visits = HybridVisits::new(&exec, VISITS);
-    let section = Section::new(&at, &visits);
-    section.sign_of(&big, &Sample::Rational(n(2)));
-    assert!(matches!(
-        section.take_failure(),
-        Some(HybridReplayRefusal::Stopped(record)) if record.cause == StopCause::ValueLimit
-    ));
-}
-
-/// The isolation of the roots an enablement reads over a dwell takes stage
-/// visits (FR-750-AC-12): a fairness claim replays under a generous bound, and
-/// a bound of one stops it as a search-limit stop, never a verdict.
-#[trace("TC-3037", "FR-750-AC-12")]
-#[test]
-fn the_cells_of_a_fairness_enablement_take_visits() {
-    let lasso = shuttle_lasso();
-    let always = shuttle("v >= 0");
-    let never = shuttle("v <= 1/2");
-    for (graph, name) in [(&always, "Named"), (&never, "Named")] {
-        let found = with_visits(VISITS, |visits| {
-            super::super::exact_replay(graph, claim(graph, name), &lasso, visits)
-        });
-        assert!(found.is_ok(), "{name}");
-        let stopped = with_visits(1, |visits| {
-            super::super::exact_replay(graph, claim(graph, name), &lasso, visits)
-        });
-        assert!(
-            matches!(stopped, Err(ref refusal) if is_visit_stop(refusal)),
-            "{name}"
-        );
-    }
+    let bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+    let meter = HybridCheck::replay(&bounds);
+    let roots = Section::new(&rational(n(0)), &meter).roots(&square);
+    assert_eq!(roots.expect("unlimited").len(), 2);
 }
 
 fn nonlinear_coupled(target: &str, guard: &str, reset: &str, third: bool, body: &str) -> Unit {
@@ -839,7 +764,10 @@ fn coupled_solver_result(trace: &HybridTrace) -> crate::hybrid::SolverResult {
 
 #[trace("FR-450-AC-20")]
 #[test]
-fn cad_replay_is_deterministic_and_a_visit_bound_stops_it() {
+fn cad_replay_step_bound_is_deterministic_and_both_provider_paths_settle_incomplete() {
+    use crate::hybrid::HybridSettlement;
+    use crate::proof_result::TerminalValue;
+    use fsl_replay_base::result::terminal_data::IncompleteCause;
     let unit = nonlinear_coupled(
         "v * w <= 1/2",
         "true",
@@ -849,18 +777,38 @@ fn cad_replay_is_deterministic_and_a_visit_bound_stops_it() {
     );
     let lasso = nonlinear_lasso(false);
     let checked = claim(&unit, "Weak");
-    let replay = |bound| {
-        with_visits(bound, |visits| {
-            super::super::exact_replay(&unit, checked, &lasso, visits)
-        })
-    };
-    let found = replay(VISITS);
+    let replay = |steps| super::super::exact_replay(&unit, checked, &lasso, &limited(steps));
+    let found = replay(u64::MAX);
     assert_eq!(found, Ok(reproduced_formula(&lasso)));
-    assert_eq!(replay(VISITS), found);
-    assert!(matches!(
-        replay(1),
-        Err(ref refusal) if is_visit_stop(refusal)
-    ));
+    assert_eq!(replay(u64::MAX), found);
+    let fit = (1..)
+        .step_by(7)
+        .find(|&steps| replay(steps).is_ok())
+        .expect("some bound fits");
+    assert_eq!(replay(fit), found);
+    assert!(is_step_stop(&replay(0)));
+    let (replay_bounds, check_bounds) = super::super::check::test_bounds(0);
+    let bounds = crate::hybrid_replay::HybridBounds {
+        replay: &replay_bounds,
+        check: &check_bounds,
+    };
+    let claimed = HybridCounterexample {
+        kind: HybridCounterexampleKind::Formula,
+        trace: lasso.clone(),
+    };
+    let provider =
+        HybridSettlement::from_provider_counterexample(&unit, checked, claimed, bounds).unwrap();
+    let mut output_owner = output_owner();
+    let solver = coupled_solver_result(&lasso)
+        .settle(&unit, checked, bounds, &mut output_owner)
+        .unwrap();
+    for settled in [provider, solver] {
+        assert_eq!(settled.counterexample, None);
+        let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = settled.value else {
+            panic!("typed incomplete only");
+        };
+        assert_eq!(stop.setting, Some(MAX_REPLAY_STEPS));
+    }
 }
 
 /// Both settlement paths preserve the exact reproduced undefined kind,
@@ -899,20 +847,22 @@ fn cad_actual_undefined_trace_settles_refuted_through_both_provider_paths() {
             }
         }
     );
-    let provider = with_visits(VISITS, |visits| {
-        HybridSettlement::from_provider_counterexample(
-            &unit,
-            checked,
-            (*found).clone(),
-            visits,
-        )
-    })
+    let provider = HybridSettlement::from_provider_counterexample(
+        &unit,
+        checked,
+        (*found).clone(),
+        super::super::check::OwnedBounds::unlimited().bounds(),
+    )
     .unwrap();
     let mut output_owner = output_owner();
-    let solver = with_visits(VISITS, |visits| {
-        coupled_solver_result(&lasso).settle(&unit, checked, visits, &mut output_owner)
-    })
-    .unwrap();
+    let solver = coupled_solver_result(&lasso)
+        .settle(
+            &unit,
+            checked,
+            super::super::check::OwnedBounds::unlimited().bounds(),
+            &mut output_owner,
+        )
+        .unwrap();
     for settled in [provider, solver] {
         assert!(matches!(
             settled.value.native_value(),

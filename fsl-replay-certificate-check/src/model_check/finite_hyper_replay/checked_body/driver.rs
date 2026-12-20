@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned explicit continuations for checked finite bodies and calls.
 
+use filament_exact::SemanticStop;
 use ix_trace_rs::implements;
 
 use super::bare_cursor::{Cursor, World};
@@ -12,7 +13,9 @@ use super::{collections, frames::Frame, ordering, scalar::Scalar, union, values:
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{Connective, NodeKind, Visit};
 use filament_checked::CheckedNode;
+use filament_eval::Exec;
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult, LiveContext};
+use filament_exact::Stop;
 use filament_exact::Undefined;
 use filament_exact::{
     evaluate_ieee, IeeeFlags, IeeeOperation, IeeeValue, IeeeWidth, Integer, IntegerInterval,
@@ -23,11 +26,10 @@ use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::quantity::{evaluate_quantity_unit, QuantityOperation};
-use filament_semantic_value::stop::outcome_from_stop;
-use filament_semantic_value::stop::{outcome_into_stop, Stop};
 use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
-use fsl_foundation::exec::Exec;
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
+use fsl_eval::value::stop::from_stop as outcome_from_stop;
+use fsl_eval::value::stop::into_stop as outcome_into_stop;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use std::mem;
@@ -146,7 +148,20 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
         arguments: Vec<Value>,
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         if let Some(formed) = formed {
-            formed.seed(&mut self.units);
+            let unseeded =
+                mem::replace(&mut self.units, UnitScope::new(self.world.types().units()));
+            match unseeded.seed(formed.units(), self.exec.bounds(), self.exec.builder()) {
+                Ok(units) => self.units = units,
+                Err(stop) => {
+                    return Ok(Evaluation {
+                        outcome: FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
+                        location: None,
+                        losses: Vec::new(),
+                        stop: None,
+                        peak_live_occurrences: 0,
+                    })
+                }
+            }
         }
         let flags = self.context.map_or_else(
             || vec![false; slots.max(arguments.len())],
@@ -200,9 +215,9 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                         FamilyOutcome::FamilyEvaluated(result),
                         site.location().cloned(),
                     ),
-                    Halt::Stop(Stop::Refused(filament_exact::Refusal::CheckedInvariant {
-                        cause,
-                    })) => {
+                    Halt::Stop(Stop::Semantic(SemanticStop::Refused(
+                        filament_exact::Refusal::CheckedInvariant { cause },
+                    ))) => {
                         return Err(InternalFault::from_kernel(
                             "S6a",
                             "checked-program-invariant",
@@ -216,7 +231,9 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                     ),
                     Halt::Located { stop, location } => {
                         let stop = match *stop {
-                            Stop::Refused(filament_exact::Refusal::CheckedInvariant { cause }) => {
+                            Stop::Semantic(SemanticStop::Refused(
+                                filament_exact::Refusal::CheckedInvariant { cause },
+                            )) => {
                                 return Err(InternalFault::from_kernel(
                                     "S6a",
                                     "checked-program-invariant",
@@ -241,8 +258,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                     outcome,
                     location,
                     losses: Vec::new(),
-                    frame_depth: u32::try_from(self.frames.len().saturating_sub(1))
-                        .unwrap_or(u32::MAX),
+                    stop: None,
                     peak_live_occurrences: self.live.peak(),
                 });
             }
@@ -258,7 +274,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
             location: None,
             losses: mem::take(&mut self.losses),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: self.live.peak(),
         })
     }
@@ -320,7 +336,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                     Connective::Implies => (!left).then_some(true),
                 };
                 if let Some(value) = stopped {
-                    let value = filament_exact::retain_boolean(value, self.exec.bounds(), self.exec.storage().budget())?;
+                    self.exec.bounds().poll()?;
                     self.push(Value::Boolean(value));
                 } else {
                     self.tasks.push(Task::Retain);
@@ -331,14 +347,15 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             }
             Task::Retain => {
                 let value = self.boolean()?;
-                let value = filament_exact::retain_boolean(value, self.exec.bounds(), self.exec.storage().budget())?;
+                self.exec.bounds().poll()?;
                 self.push(Value::Boolean(value));
                 Ok(())
             }
             Task::Select(node) => {
                 let value = self.pop()?;
                 let types = self.world.types();
-                let body = union::select(types, node, value, self.frame()?)?;
+                let exec = self.exec;
+                let body = union::select(types, node, value, self.frame()?, exec)?;
                 self.tasks.push(Task::Eval(body));
                 Ok(())
             }
@@ -372,7 +389,6 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 let frame = match Frame::call(slots, arguments, self.exec, self.live) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Stopped(stop) => return Err(stop.into()),
-                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
                 };
                 self.frames.push(frame);
                 self.tasks.push(Task::Return);
@@ -405,11 +421,19 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
     fn eval_at(&mut self, node: N, position: Option<Position>) -> Result<(), Halt> {
         match node.kind() {
             NodeKind::Literal(literal) => {
-                self.push(literal.0.clone());
+                let value = literal
+                    .0
+                    .checked_copy(self.exec.bounds(), self.exec.builder())?;
+                self.push(value);
                 return Ok(());
             }
             NodeKind::Local(slot) => {
-                let value = self.frame()?.read(*slot).map_err(Halt::from)?.clone();
+                let exec = self.exec;
+                let value = self
+                    .frame()?
+                    .read(*slot)
+                    .map_err(Halt::from)?
+                    .checked_copy(exec.bounds(), exec.builder())?;
                 let absent = self.frame()?.is_absent(*slot).map_err(Halt::from)?;
                 self.push_forwarded(value, absent);
                 return Ok(());
@@ -421,7 +445,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 let value = self
                     .context
                     .ok_or_else(|| fault("reference-literal-subject-binding-exists"))?
-                    .reference(node, self.world, object_type, identity)?;
+                    .reference(node, self.world, object_type, identity, self.exec)?;
                 self.push(value);
                 return Ok(());
             }
@@ -450,7 +474,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 self.tasks.push(Task::Apply(
                     inner,
                     Application::Standalone,
-                    Some(domain.clone()),
+                    Some(domain.checked_copy(self.exec.bounds(), self.exec.builder())?),
                 ));
                 for child in inner.children_iter().rev() {
                     self.tasks.push(Task::Eval(child));
@@ -593,7 +617,6 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 let frame = match Frame::call(slots, arguments, self.exec, self.live) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Stopped(stop) => return Err(stop.into()),
-                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
                 };
                 self.frames.push(frame.with_provenance(flags));
                 self.tasks.push(Task::Return);
@@ -616,7 +639,6 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 let frame = match Frame::call(slots, arguments, self.exec, self.live) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Stopped(stop) => return Err(stop.into()),
-                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
                 };
                 self.frames.push(frame.with_provenance(flags));
                 let old = Package {
@@ -740,12 +762,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             NodeKind::Fold { .. } => Shape::Fold,
             _ => return Err(fault("iteration-node-invalid")),
         };
-        let only_over_filter = matches!(node.kind(),NodeKind::Query{visit:Visit::Only,source,..} if matches!(node.at(*source).kind(),NodeKind::Query{visit:Visit::Filter,..}));
-        Ok(Spec {
-            shape,
-            value_type: node.value_type(),
-            only_over_filter,
-        })
+        Ok(Spec::new(shape, node.value_type()))
     }
 
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
@@ -810,15 +827,18 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 }
             }
         }
-        match collections::iteration_next(&mut state, &spec, self.exec)? {
+        match collections::iteration_next(&mut state, self.exec)? {
             Flow::Exhausted => {
                 if spec.shape == Shape::Query(Visit::Sum)
                     && state.accumulator.is_none()
                     && !collections::is_exact_sum(spec.value_type)
                 {
-                    let zero = sum_zero(spec.value_type)?;
-                    if !sum_admits(spec.value_type, &zero) {
-                        return Err(Stop::Undefined(Undefined::SumOutOfDomain).into());
+                    let zero = sum_zero(spec.value_type, self.exec)?;
+                    if !sum_admits(spec.value_type, &zero, self.exec)? {
+                        return Err(Stop::Semantic(SemanticStop::Undefined(
+                            Undefined::SumOutOfDomain,
+                        ))
+                        .into());
                     }
                     state.accumulator = Some(zero);
                 }
@@ -838,8 +858,8 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                         ..
                     } => {
                         let total = collections::iteration_accumulator(&state)
-                            .cloned()
-                            .ok_or_else(|| fault("fold-accumulator-missing"))?;
+                            .ok_or_else(|| fault("fold-accumulator-missing"))?
+                            .checked_copy(self.exec.bounds(), self.exec.builder())?;
                         self.frame()?
                             .bind(*accumulator, total)
                             .map_err(Halt::from)?;
@@ -937,10 +957,14 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                     body_name.to_owned(),
                     receiver,
                 );
-                let frame = match Frame::guard(slots, full.clone(), self.live) {
+                let frame = match Frame::guard(
+                    slots,
+                    collections::copy_values(&full, self.exec)?,
+                    self.exec,
+                    self.live,
+                ) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Stopped(stop) => return Err(stop.into()),
-                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
                 };
                 self.frames.push(frame);
                 self.tasks.push(Task::Guard {
@@ -957,7 +981,6 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 let frame = match Frame::call(slots, full, self.exec, self.live) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Stopped(stop) => return Err(stop.into()),
-                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
                 };
                 self.frames.push(frame);
                 self.tasks.push(Task::Return);
@@ -1011,7 +1034,9 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 .ok_or_else(|| invariant("sum-family-invalid"))?;
             let (value, loss) = stepped.map_err(|halt| match halt {
                 CollectionHalt::SumSeedOutOfDomain => Halt::Located {
-                    stop: Box::new(Stop::Undefined(Undefined::SumOutOfDomain)),
+                    stop: Box::new(Stop::Semantic(SemanticStop::Undefined(
+                        Undefined::SumOutOfDomain,
+                    ))),
                     location: body.location().cloned(),
                 },
                 other => other.into(),
@@ -1022,9 +1047,11 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             return Ok(value);
         }
         let Some(total) = total else {
-            if !sum_admits(value_type, &summand) {
+            if !sum_admits(value_type, &summand, self.exec)? {
                 return Err(Halt::Located {
-                    stop: Box::new(Stop::Undefined(Undefined::SumOutOfDomain)),
+                    stop: Box::new(Stop::Semantic(SemanticStop::Undefined(
+                        Undefined::SumOutOfDomain,
+                    ))),
                     location: body.location().cloned(),
                 });
             }
@@ -1040,7 +1067,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                         IeeeOperation::Add(total, summand),
                         float.rounding(),
                         self.exec.bounds(),
-                        self.exec.storage().budget(),
+                        self.exec.builder(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -1055,11 +1082,18 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 else {
                     return Err(unresolved_unit());
                 };
-                let (outcome, unit) =
-                    evaluate_quantity_unit(QuantityOperation::Add(left, right), self.exec.bounds(), self.exec.storage().budget())
-                        .map_err(|_| invariant("quantity-operation-rejected"))?;
-                let quantity = outcome_into_stop(outcome)?;
-                self.units.form(unit);
+                let (quantity, unit) = outcome_into_stop(
+                    evaluate_quantity_unit(
+                        QuantityOperation::Add(left, right),
+                        filament_semantic_value::semantic_node::IDENTITY_LIMITS,
+                        self.exec.bounds(),
+                        self.exec.builder(),
+                    )
+                    .map_err(|_| invariant("quantity-operation-rejected"))?,
+                )?;
+                self.units
+                    .form(unit, self.exec.bounds(), self.exec.builder())
+                    .map_err(Halt::Stop)?;
                 Ok(Value::Quantity(quantity))
             }
             (
@@ -1070,7 +1104,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 // FR-142: no unit edge, no rounding and no loss record; the
                 // bound is decided after every addition.
                 let quantity =
-                    carried_sum::add(carried, &total, &summand, self.exec).map_err(Halt::from)?;
+                    carried_sum::add(carried, &total, &summand, self.exec)?;
                 Ok(Value::Quantity(quantity))
             }
             _ => Err(invariant("sum-accumulator-value-invalid")),
@@ -1111,13 +1145,12 @@ fn reads_objects<C, L>(kind: &NodeKind<C, L>) -> bool {
     )
 }
 
-fn sum_admits(value_type: &ValueType, value: &Value) -> bool {
+fn sum_admits(value_type: &ValueType, value: &Value, exec: &Exec<'_>) -> Result<bool, Stop> {
     match (value_type, value) {
-        (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => {
-            quantity.unit() == carried.unit()
-                && carried_sum::carrier_admits(carried, quantity.magnitude())
-        }
-        _ => value_type.admits(value),
+        (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => Ok(quantity.unit()
+            == carried.unit()
+            && carried_sum::carrier_admits(carried, quantity.magnitude(), exec)?),
+        _ => value_type.admits(value, exec.bounds(), exec.builder()),
     }
 }
 
@@ -1155,22 +1188,29 @@ fn unresolved_unit() -> Halt {
     fault("quantity-unit-unresolved-past-admission")
 }
 
-fn sum_zero(value_type: &ValueType) -> Result<Value, Halt> {
-    if let Some(zero) = collections::exact_zero(value_type) {
+fn sum_zero(value_type: &ValueType, exec: &Exec<'_>) -> Result<Value, Halt> {
+    if let Some(zero) = collections::exact_zero(value_type, exec)? {
         return Ok(zero);
     }
+    let zero = || {
+        Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            exec.bounds(),
+            exec.builder(),
+        )
+    };
     Ok(match value_type {
         ValueType::Float(float) => Value::Float(match float.width() {
             IeeeWidth::Binary32 => IeeeValue::binary32(0),
             IeeeWidth::Binary64 => IeeeValue::binary64(0),
         }),
-        ValueType::Quantity(unit) => Value::Quantity(filament_exact::Quantity::new(
-            Rational::from_integer(Integer::zero()),
-            unit.clone(),
-        )),
+        ValueType::Quantity(unit) => {
+            Value::Quantity(filament_exact::Quantity::new(zero()?, unit.clone()))
+        }
         // Zero is not a member of every carrier; the caller decides that.
         ValueType::CarriedQuantity(carried) => Value::Quantity(filament_exact::Quantity::new(
-            Rational::from_integer(Integer::zero()),
+            zero()?,
             carried.unit().clone(),
         )),
         _ => return Err(invariant("sum-family-invalid")),

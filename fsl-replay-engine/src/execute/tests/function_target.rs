@@ -4,6 +4,7 @@ use crate::request_fixture::wire;
 use fsl_replay_certificate_check::request::decoder::{decode, to_wire};
 use fsl_replay_base::request::ReplayRequestRefusal;
 use fsl_replay_base::target::{ReplayTarget, ReplayTargetMembers, RequestTargetWire};
+use filament_exact::Identifier;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
@@ -14,7 +15,7 @@ use ix_trace_rs::trace;
 #[trace("FSpec-TC-1484", "FSpec-FR-323-AC-36", "FSpec-FR-323-AC-37")]
 #[test]
 fn a_function_target_round_trips_its_owner() {
-    let function = QualifiedName::new(vec![super::super::identifier("f")]).unwrap();
+    let function = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
     let owner = LibraryName::new("test/units".to_owned()).unwrap();
     let key = fsl_replay_base::target::test_key();
     let mut owned = wire(1);

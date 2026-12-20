@@ -70,7 +70,8 @@ fn assemble_with(header: &str, declarations: &str) -> (String, PackageDeclaratio
         unit,
         vec![m_actor_model()],
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
     (text, assembled)
@@ -82,15 +83,7 @@ fn assemble_with(header: &str, declarations: &str) -> (String, PackageDeclaratio
 /// algorithm alone would.
 fn empty_scope_and_signatures() -> (Scope, Signatures) {
     (
-        Scope::new(
-            TypeEnvironment::default(),
-            filament_checked::model::operation::OperationTable::default(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-            Vec::new(),
-        ),
+        crate::check::test_exact::scope_over(TypeEnvironment::default()),
         Signatures::new(Vec::new()),
     )
 }
@@ -129,6 +122,7 @@ fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, Che
             )],
             profiles: &[],
         },
+        crate::check::test_exact::exact(),
     );
     (text, protocol, result)
 }
@@ -152,7 +146,6 @@ fn check_refusals(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     ) {
         Ok(graph) => {
             let has_refusal = graph
@@ -219,7 +212,8 @@ fn assembly_errors(declarations: &str) -> Vec<crate::check::AssemblyError> {
         unit,
         vec![m_actor_model()],
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .map(|_| ())
     .expect_err("the assembler refuses")

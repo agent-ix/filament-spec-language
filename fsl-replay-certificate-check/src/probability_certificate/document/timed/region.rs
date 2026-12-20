@@ -8,12 +8,9 @@
 //! thing shared with the producer is the wire type [`ClockPlace`].
 
 use crate::ClockPlace;
+use crate::probability_certificate::{ProbabilityCheck, ProbabilityDocumentError};
 use filament_exact::{Integer, Rational};
-use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
-use num_bigint::BigInt;
-use num_integer::Integer as _;
-use num_traits::ToPrimitive;
 
 /// One clock's cell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,14 +59,13 @@ impl CheckerRegion {
         &self,
         caps: &[u64],
         append_zero: bool,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        exec: &Exec<'_>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
         use crate::probability_certificate::ModelKeyScope;
         let scope = ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget,
-            exec,
+            ctx.bounds(),
+            ctx.builder(),
         );
         scope.work(caps.len())?;
         if caps.len() > self.cells.len()
@@ -150,13 +146,12 @@ impl CheckerRegion {
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
     pub(super) fn zero_with_budget(
         caps: &[u64],
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        exec: &Exec<'_>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget,
-            exec,
+            ctx.bounds(),
+            ctx.builder(),
         );
         scope.work(caps.len())?;
         if caps.contains(&0) {
@@ -182,13 +177,12 @@ impl CheckerRegion {
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
     pub(super) fn clone_with_budget(
         &self,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        exec: &Exec<'_>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget,
-            exec,
+            ctx.bounds(),
+            ctx.builder(),
         );
         scope.work(self.cells.len())?;
         let mut caps = scope.vector(self.caps.len())?;
@@ -201,13 +195,12 @@ impl CheckerRegion {
     #[implements("FR-204-AC-45", "FR-922-AC-1")]
     pub(super) fn successor_with_budget(
         &self,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        exec: &Exec<'_>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget,
-            exec,
+            ctx.bounds(),
+            ctx.builder(),
         );
         scope.work(self.cells.len())?;
         scope.reserve(
@@ -230,13 +223,12 @@ impl CheckerRegion {
         &self,
         clock: usize,
         value: u64,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        exec: &Exec<'_>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget,
-            exec,
+            ctx.bounds(),
+            ctx.builder(),
         );
         scope.work(self.cells.len())?;
         if clock >= self.cells.len() {
@@ -263,13 +255,12 @@ impl CheckerRegion {
     pub(super) fn representative_with_budget(
         &self,
         scale: u64,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        exec: &Exec<'_>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Option<Vec<Rational>>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget,
-            exec,
+            ctx.bounds(),
+            ctx.builder(),
         );
         scope.work(self.cells.len().saturating_add(1))?;
         if scale == 0 {
@@ -295,9 +286,8 @@ impl CheckerRegion {
             let denominator = Integer::from(denominator);
             scope.integer(&numerator)?;
             scope.integer(&denominator)?;
-            let Ok(value) = Rational::new(numerator, denominator) else {
-                return Ok(None);
-            };
+            let value = Rational::from_parts(&numerator, &denominator, ctx.bounds(), ctx.builder())
+                .map_err(fsl_eval::simulation::model::ModelKeyError::Stopped)?;
             values.push(value);
         }
         Ok(Some(values))
@@ -310,13 +300,12 @@ impl CheckerRegion {
     pub(super) fn representative_delay_with_budget(
         &self,
         scale: u64,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        exec: &Exec<'_>,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Option<Rational>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget,
-            exec,
+            ctx.bounds(),
+            ctx.builder(),
         );
         scope.work(self.cells.len().saturating_add(1))?;
         if scale == 0 || self.live().next().is_none() {
@@ -336,75 +325,136 @@ impl CheckerRegion {
         let denominator = Integer::from(denominator);
         scope.integer(&numerator)?;
         scope.integer(&denominator)?;
-        Ok(Rational::new(numerator, denominator).ok())
+        Rational::from_parts(&numerator, &denominator, ctx.bounds(), ctx.builder())
+            .map(Some)
+            .map_err(fsl_eval::simulation::model::ModelKeyError::Stopped)
     }
 
     /// Project exact current LIVE coordinates on the original LCD grid.
+    /// `None` when a coordinate has no place under its cap.
+    ///
+    /// # Errors
+    ///
+    /// The check's stop record when exact arithmetic reaches a bound.
     #[implements("FR-920-AC-2", "FR-877-AC-10", "FR-921-AC-33")]
-    pub(super) fn from_valuation(values: &[Rational], caps: &[u64], scale: u64) -> Option<Self> {
+    pub(super) fn from_valuation(
+        values: &[Rational],
+        caps: &[u64],
+        scale: u64,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Option<Self>, ProbabilityDocumentError> {
         if values.len() != caps.len() || scale == 0 || caps.contains(&0) {
-            return None;
+            return Ok(None);
         }
-        let mut parts = Vec::with_capacity(values.len());
-        let mut ranks = Vec::new();
+        let unit = meter.from_integer(&Integer::from(scale))?;
+        let mut parts = Vec::new();
+        parts
+            .try_reserve_exact(values.len())
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        let mut ranks: Vec<Rational> = Vec::new();
         for (value, cap) in values.iter().zip(caps) {
-            let scaled = value.mul(&Rational::from_integer(Integer::from(scale)));
-            let (whole, rest) = scaled
-                .numerator()
-                .as_big()
-                .div_mod_floor(scaled.denominator().as_big());
-            let saturated = scaled > Rational::from_integer(Integer::from(cap - 1));
-            let fraction =
-                Rational::new(Integer::from_big(rest), scaled.denominator().clone()).ok()?;
+            let scaled = meter.mul(value, &unit)?;
+            let (whole, rest) = crate::certificate::exact_ops::floor_div_mod(
+                scaled.numerator(),
+                scaled.denominator(),
+                meter,
+            )
+            .map_err(|stop| meter.stop_error(stop))?;
+            let saturated = meter.gt(&scaled, &meter.from_integer(&Integer::from(cap - 1))?)?;
+            let fraction = meter.ratio(&rest, scaled.denominator())?;
             if !saturated && !fraction.is_zero() {
-                ranks.push(fraction.clone());
+                // Ranks stay sorted and distinct as they are inserted.
+                let mut at = ranks.len();
+                let mut present = false;
+                for (index, held) in ranks.iter().enumerate() {
+                    match meter.cmp(&fraction, held)? {
+                        std::cmp::Ordering::Less => {
+                            at = index;
+                            break;
+                        }
+                        std::cmp::Ordering::Equal => {
+                            present = true;
+                            break;
+                        }
+                        std::cmp::Ordering::Greater => {}
+                    }
+                }
+                if !present {
+                    ranks
+                        .try_reserve(1)
+                        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                    ranks.insert(at, meter.copy(&fraction)?);
+                }
             }
             parts.push((whole, fraction, saturated));
         }
-        ranks.sort();
-        ranks.dedup();
-        let mut places = Vec::with_capacity(values.len());
+        let mut places = Vec::new();
+        places
+            .try_reserve_exact(values.len())
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
         for (whole, fraction, saturated) in parts {
-            places.push(if saturated {
+            let place = if saturated {
                 ClockPlace::Saturated
             } else if fraction.is_zero() {
-                ClockPlace::Integer(whole.to_u64()?)
+                let Some(whole) = whole.to_u64() else {
+                    return Ok(None);
+                };
+                ClockPlace::Integer(whole)
             } else {
-                ClockPlace::Open {
-                    integer: whole.to_u64()?,
-                    class: u32::try_from(ranks.binary_search(&fraction).ok()?.checked_add(1)?)
-                        .ok()?,
-                }
-            });
+                let (Some(integer), Some(class)) = (
+                    whole.to_u64(),
+                    ranks
+                        .iter()
+                        .position(|held| *held == fraction)
+                        .and_then(|rank| rank.checked_add(1))
+                        .and_then(|rank| u32::try_from(rank).ok()),
+                ) else {
+                    return Ok(None);
+                };
+                ClockPlace::Open { integer, class }
+            };
+            places.push(place);
         }
-        Self::from_places(caps, &places)
+        Ok(Self::from_places(caps, &places))
     }
 
     /// One exact point in the actual region; source guards are read here,
     /// never at a closure corner. SAT uses its cap, strictly above M.
+    ///
+    /// # Errors
+    ///
+    /// The check's stop record when a value reaches a bound.
     #[implements("FR-877-AC-10", "FR-921-AC-33")]
-    pub(super) fn representative(&self, scale: u64) -> Option<Vec<Rational>> {
+    pub(super) fn representative(
+        &self,
+        scale: u64,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Option<Vec<Rational>>, ProbabilityDocumentError> {
         if scale == 0 {
-            return None;
+            return Ok(None);
         }
-        let classes = self.cells.iter().map(|cell| cell.rank).max().unwrap_or(0);
-        let parts = BigInt::from(classes) + BigInt::from(1_u8);
-        self.cells
-            .iter()
-            .zip(&self.caps)
-            .map(|(cell, cap)| {
-                let numerator = if cell.saturated {
-                    BigInt::from(*cap) * &parts
-                } else {
-                    BigInt::from(cell.whole) * &parts + BigInt::from(cell.rank)
-                };
-                Rational::new(
-                    Integer::from_big(numerator),
-                    Integer::from_big(&parts * BigInt::from(scale)),
-                )
-                .ok()
-            })
-            .collect()
+        // u64 clock bounds times at most u32::MAX+1 fraction parts fit i128.
+        let parts = u128::from(self.cells.iter().map(|cell| cell.rank).max().unwrap_or(0)) + 1;
+        let Ok(denominator) = i128::try_from(parts * u128::from(scale)) else {
+            return Ok(None);
+        };
+        let denominator = Integer::from(denominator);
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(self.cells.len())
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        for (cell, cap) in self.cells.iter().zip(&self.caps) {
+            let numerator = if cell.saturated {
+                u128::from(*cap) * parts
+            } else {
+                u128::from(cell.whole) * parts + u128::from(cell.rank)
+            };
+            let Ok(numerator) = i128::try_from(numerator) else {
+                return Ok(None);
+            };
+            values.push(meter.ratio(&Integer::from(numerator), &denominator)?);
+        }
+        Ok(Some(values))
     }
 
     /// The region of the given places, or `None` when a place is outside its
@@ -536,65 +586,88 @@ impl CheckerRegion {
 
     /// Choose a concrete common delay from `before` into this symbolic
     /// class. The bounds come from every clock, including the race clock.
+    ///
+    /// # Errors
+    ///
+    /// The check's stop record when exact arithmetic reaches a bound.
     #[implements("FR-202-AC-8", "FR-204-AC-9")]
-    pub(super) fn delay_from(&self, before: &[Rational], scale: u64) -> Option<Rational> {
+    pub(super) fn delay_from(
+        &self,
+        before: &[Rational],
+        scale: u64,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Option<Rational>, ProbabilityDocumentError> {
         if before.len() != self.cells.len() || scale == 0 {
-            return None;
+            return Ok(None);
         }
-        let unit = Rational::from_integer(Integer::from(scale));
-        let mut lower = Rational::from_integer(Integer::from(0_u64));
+        let unit = meter.from_integer(&Integer::from(scale))?;
+        let mut lower = meter.integer(0)?;
         let mut lower_open = false;
         let mut upper: Option<(Rational, bool)> = None;
         for ((cell, cap), value) in self.cells.iter().zip(&self.caps).zip(before) {
             let (left, left_open, right) = if cell.saturated {
-                (cap.checked_sub(1)?, true, None)
+                let Some(left) = cap.checked_sub(1) else {
+                    return Ok(None);
+                };
+                (left, true, None)
             } else if cell.rank == 0 {
                 (cell.whole, false, Some((cell.whole, false)))
             } else {
-                (cell.whole, true, Some((cell.whole.checked_add(1)?, true)))
+                let Some(next) = cell.whole.checked_add(1) else {
+                    return Ok(None);
+                };
+                (cell.whole, true, Some((next, true)))
             };
-            let left = Rational::from_integer(Integer::from(left))
-                .div(&unit)?
-                .sub(value);
-            if left > lower {
-                lower = left;
-                lower_open = left_open;
-            } else if left == lower {
-                lower_open |= left_open;
+            let left = meter.div(&meter.from_integer(&Integer::from(left))?, &unit)?;
+            let left = meter.sub(&left, value)?;
+            match meter.cmp(&left, &lower)? {
+                std::cmp::Ordering::Greater => {
+                    lower = left;
+                    lower_open = left_open;
+                }
+                std::cmp::Ordering::Equal => lower_open |= left_open,
+                std::cmp::Ordering::Less => {}
             }
             if let Some((right, open)) = right {
-                let right = Rational::from_integer(Integer::from(right))
-                    .div(&unit)?
-                    .sub(value);
+                let right = meter.div(&meter.from_integer(&Integer::from(right))?, &unit)?;
+                let right = meter.sub(&right, value)?;
                 match &mut upper {
-                    Some((current, current_open)) if *current == right => *current_open |= open,
-                    Some((current, current_open)) if right < *current => {
-                        *current = right;
-                        *current_open = open;
-                    }
+                    Some((current, current_open)) => match meter.cmp(&right, current)? {
+                        std::cmp::Ordering::Equal => *current_open |= open,
+                        std::cmp::Ordering::Less => {
+                            *current = right;
+                            *current_open = open;
+                        }
+                        std::cmp::Ordering::Greater => {}
+                    },
                     None => upper = Some((right, open)),
-                    _ => {}
                 }
             }
         }
         let delay = match upper {
-            Some((upper, upper_open))
-                if upper < lower || upper == lower && (lower_open || upper_open) =>
-            {
-                return None
+            Some((upper, upper_open)) => {
+                if meter.lt(&upper, &lower)? || upper == lower && (lower_open || upper_open) {
+                    return Ok(None);
+                }
+                if lower_open {
+                    let sum = meter.add(&lower, &upper)?;
+                    meter.div(&sum, &meter.integer(2)?)?
+                } else {
+                    lower
+                }
             }
-            Some((upper, _)) if lower_open => lower
-                .add(&upper)
-                .div(&Rational::from_integer(2_u64.into()))?,
-            _ if !lower_open => lower,
-            None => lower.add(&Rational::from_integer(1_u64.into())),
-            Some(_) => return None,
+            None if !lower_open => lower,
+            None => meter.add(&lower, &meter.integer(1)?)?,
         };
-        let values = before
-            .iter()
-            .map(|value| value.add(&delay))
-            .collect::<Vec<_>>();
-        (Self::from_valuation(&values, &self.caps, scale)? == *self).then_some(delay)
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(before.len())
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        for value in before {
+            values.push(meter.add(value, &delay)?);
+        }
+        let landed = Self::from_valuation(&values, &self.caps, scale, meter)?;
+        Ok((landed.as_ref() == Some(self)).then_some(delay))
     }
 
     /// The integer vertices of the closure, derived from this checker's
@@ -834,7 +907,6 @@ impl CheckerRegion {
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -1270,9 +1342,8 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
     #[trace("FR-204-AC-45")]
     #[test]
     fn source_geometry_uses_original_integer_representation_quota() {
-        use crate::exec_fixture::{Root, LIMITS};
         use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
-        use filament_exact::{Cancel, ValueLimits};
+        use filament_exact::Cancel;
         let region = CheckerRegion::from_places(
             &[2],
             &[ClockPlace::Open {
@@ -1284,31 +1355,32 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         for bits in [1, 2] {
             for delay in [false, true] {
                 let cancel = Cancel::new();
-                let limits = crate::probability_certificate::document::tests::limits();
-                let root = Root::with_limits(
-                    ValueLimits {
-                        integer_bits: bits,
-                        ..LIMITS
-                    },
+                let mut limits = crate::probability_certificate::document::tests::limits();
+                limits.scalar_bits = bits;
+                let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+                let own_check = ProbabilityCheck::start(&own_bounds);
+                let meter = &own_check;
+                let mut storage = 0;
+                let mut admission = ProbabilityKeyAdmission::new(
+                    meter,
+                    &mut storage,
+                    limits.storage_bytes,
                     &cancel,
                 );
-                let exec = root.exec();
-                let mut storage = 0;
-                let mut admission =
-                    ProbabilityKeyAdmission::new(&exec, &mut storage, limits.storage_bytes);
                 let result = if delay {
-                    region.representative_delay_with_budget(1, &mut admission, &exec)
+                    region.representative_delay_with_budget(1, &admission.meter().ctx())
                 } else {
                     region
-                        .representative_with_budget(1, &mut admission, &exec)
+                        .representative_with_budget(1, &admission.meter().ctx())
                         .map(|values| values.and_then(|values| values.into_iter().next()))
                 };
                 if bits == 1 {
                     let error = result
-                        .expect_err("the original one-bit integer limit rejects denominator 2");
+                        .expect_err("the original one-bit integer quota rejects denominator 2");
                     assert!(matches!(
                         admission.refusal(error),
-                        ProbabilityDocumentError::Stopped(_)
+                        ProbabilityDocumentError::Limit { .. }
+                            | ProbabilityDocumentError::Stopped(_)
                     ));
                 } else {
                     assert_eq!(
@@ -1318,5 +1390,34 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 }
             }
         }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn source_representative_charges_input_walk_before_output_allocation() {
+        use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
+        use filament_exact::Cancel;
+        let region = CheckerRegion::from_places(&[2], &[ClockPlace::Integer(0)]).unwrap();
+        let cancel = Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.state_edge_visits = 0;
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
+        let mut storage = 0;
+        let mut admission =
+            ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
+        let error = region
+            .representative_with_budget(1, &admission.meter().ctx())
+            .expect_err("the caller has no work left for the input scan");
+        assert!(matches!(
+            admission.refusal(error),
+            ProbabilityDocumentError::Stopped(record)
+                if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+        ));
+        assert_eq!(
+            storage, 0,
+            "input admission precedes the representative vector reservation"
+        );
     }
 }

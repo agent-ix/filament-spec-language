@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Retained configuration indices for the joint diagnostic history relation.
 
-use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::DiagnosticBudget;
 
 use super::admission::ProjectionStop;
@@ -52,7 +51,9 @@ impl<'a> Frontier<'a> {
             return Ok(None);
         }
         self.owner
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1u64)))
+            .bounds()
+            .poll()
+            .map_err(fsl_foundation::budget::BudgetStop::from)
             .map_err(ProjectionStop::Owned)?;
         Ok(self.pending.pop())
     }

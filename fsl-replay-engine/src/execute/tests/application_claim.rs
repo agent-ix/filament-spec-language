@@ -68,7 +68,7 @@ fn declaration(compiled: &ComposedUnit, function: &str) -> OccurrenceKey {
         .callable(function)
         .expect("declared")
         .identity();
-    OccurrenceKey::new(identity.clone(), super::origin("declaration", 0))
+    OccurrenceKey::new(identity.clone(), Origin::new(Role::new("declaration"), 0))
 }
 
 /// A request for `function` at `key` carrying `source`.
@@ -427,7 +427,7 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
     let r_application = record(&compiled, &source, "r", "10 mod x", 0);
     let no_node = OccurrenceKey::new(
         fsl_replay_base::test_support::fixture_node(0x11),
-        super::origin("expression", 0),
+        Origin::new(Role::new("expression"), 0),
     );
     // The narrow that wraps `inc`'s `x + 1` is located with the application
     // but holds no record.
@@ -436,7 +436,7 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
     let narrows: Vec<OccurrenceKey> = graph
         .occurrences()
         .filter(|(_, origin, location)| {
-            origin.role() == &super::role("expression")
+            origin.role() == &Role::new("expression")
                 && graph.region(location).is_some_and(|region| {
                     let (start, end) = (region.start() as usize, region.end() as usize);
                     source.get(start..end) == Some("x + 1")
@@ -473,10 +473,10 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
                 value: int(0),
             }]),
         );
-        // No call runs before the key resolves: even no budget refuses alike.
-        limited.accounting_limits = ValueLimits {
-            value_occurrences: 0,
-            ..unlimited()
+        // No charge is possible before a call: even no budget refuses alike.
+        limited.accounting_limits = ScalarLimits {
+            work_units: 0,
+            ..UNLIMITED
         };
         let refused = replay_function_control(limited, ReplayLimits::default()).unwrap_err();
         let ReplayRefusal::ClaimOccurrence {

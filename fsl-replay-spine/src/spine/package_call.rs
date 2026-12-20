@@ -14,7 +14,6 @@
 use fsl_replay_base::reference_codec::ReferenceCodecExt as _;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Outcome, Value, ValueType};
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::SuppliedBackends;
@@ -161,7 +160,10 @@ fn run_package_resolving(
         return Err(Box::new(RunRefusal::Cancelled(cause)));
     }
     let bounds = crate::route::route_bounds(call.accounting, cancel);
-    let exec = crate::route::route_exec(&bounds);
+    let mut ctx = crate::route::route_ctx(&bounds, call.storage);
+    let storage = ctx.builder().clone();
+    let route = super::call::route_view(&ctx);
+    let stopped = |stop| super::call::stop_refusal(&route, stop);
     let missing = || {
         Box::new(RunRefusal::MissingDeclaration {
             function: call.function.clone(),
@@ -171,8 +173,11 @@ fn run_package_resolving(
     if segment.is_empty() || segment.contains('.') || !is_identifier(segment) {
         return Err(missing());
     }
-    let name = QualifiedName::unqualified(segment).map_err(|_| missing())?;
-    let projection = match package.project_function(segment) {
+    let name = QualifiedName::unqualified(segment, &bounds, &storage).map_err(|error| match error {
+        fsl_foundation::QualifiedNameError::Stopped(stop) => stopped(stop),
+        fsl_foundation::QualifiedNameError::Invalid(_) => missing(),
+    })?;
+    let projection = match package.project_function(segment, &bounds, &storage) {
         Ok(Some(projection)) => projection,
         Ok(None) => return Err(missing()),
         Err(BareSelectionFailure::FunctionParameterType { position, .. }) => {
@@ -201,7 +206,7 @@ fn run_package_resolving(
         }
         // Any other projection failure is the call's own refusal, as the
         // bare package's evaluation entry reports it.
-        Err(_) => return Err(call_failure(package, &name, objects, &exec)),
+        Err(_) => return Err(call_failure(package, &name, objects, &mut ctx)),
     };
     let selected = projection.selected_function().ok_or_else(|| {
         Box::new(RunRefusal::Fault(InternalFault::new(
@@ -212,11 +217,17 @@ fn run_package_resolving(
     let parameters: Vec<(String, ValueType)> = selected
         .parameters
         .iter()
-        .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-        .collect();
-    let world = match package.world() {
+        .map(|parameter| {
+            Ok((
+                parameter.name.clone(),
+                parameter.value_type.checked_copy(&bounds, &storage)?,
+            ))
+        })
+        .collect::<Result<_, filament_exact::Stop>>()
+        .map_err(stopped)?;
+    let world = match package.world(&bounds, &storage) {
         Ok(world) => world,
-        Err(_) => return Err(call_failure(package, &name, objects, &exec)),
+        Err(_) => return Err(call_failure(package, &name, objects, &mut ctx)),
     };
     let bound_objects;
     let objects = match (call.snapshot.as_ref(), views) {
@@ -226,6 +237,7 @@ fn run_package_resolving(
                 views.iter().map(|model| model.view()),
                 &parameters,
                 call,
+                &route,
             )?;
             &bound_objects
         }
@@ -237,12 +249,9 @@ fn run_package_resolving(
     let catalog = match (call.canonical_values, views, joins.as_deref_mut()) {
         (true, Some(models), Some(joins)) => Some(
             fsl_package_read::reference_catalog::ReferenceCatalog::from_admitted_call(package.package(), models, joins)
-                .map_err(|cause| {
-                    cancel.poll();
-                    match cancel.tripped() {
-                        Some(cause) => Box::new(RunRefusal::Cancelled(cause)),
-                        None => super::run_value::catalog_refusal(cause),
-                    }
+                .map_err(|cause| match bounds.poll() {
+                    Err(stop) => stopped(stop),
+                    Ok(()) => super::run_value::catalog_refusal(cause),
                 })?,
         ),
         _ => None,
@@ -260,31 +269,37 @@ fn run_package_resolving(
         _ => None,
     };
     let supplied_run = std::sync::Mutex::new(
-        SuppliedRun::new(call.supplied, cancel.clone())
+        SuppliedRun::new(call.supplied, bounds.clone(), storage.clone())
             .map_err(|stop| Box::new(RunRefusal::Supplied(stop)))?,
     );
     let restore = |value: &serde_json::Value, argument: usize, node: u64| {
         let mut run = supplied_run.lock().expect("conversion does not unwind");
-        let mut admission =
-            super::run_value::SuppliedReferenceAdmission::new(&mut run, argument, node);
+        let admission = super::run_value::SuppliedReferenceAdmission::new(&mut run, argument, node);
+        let charge = |units| admission.charge(units);
         let restored = references
             .as_ref()
             .ok_or(super::run_value::ReadStop::Fault(
                 "admitted-call-has-reference-catalog",
             ))?
-            .restore_reference(value, &mut admission, cancel, usize::MAX)
+            .restore_reference(
+                value,
+                crate::reference_budget::ReferenceResources::new(&bounds, &storage)
+                    .with_work(&charge),
+                usize::MAX,
+            )
             .map_err(|cause| {
                 super::run_value::ReadStop::Refusal(Box::new(RunRefusal::Reference(Box::new(
                     cause,
                 ))))
             });
-        match admission.stopped {
+        match admission.into_stopped() {
             Some(stop) => Err(super::run_value::ReadStop::Refusal(Box::new(
                 RunRefusal::Supplied(stop),
             ))),
             None => restored,
         }
     };
+    let call_ctx = std::cell::RefCell::new(&mut ctx);
     let encode = |value: &Value| {
         let admission = catalog.as_ref().map(super::run_value::NormalizationReferenceBudget::snapshot);
         super::run_value::write_run_value(
@@ -292,7 +307,7 @@ fn run_package_resolving(
             (world.types(), &[], &[], Some(world.enum_members())),
             references.as_ref(),
             admission,
-            cancel,
+            &call_ctx.borrow(),
         )
     };
     let object_world = call.snapshot.as_ref().map(|_| super::run_value::World {
@@ -308,8 +323,7 @@ fn run_package_resolving(
                     -> Result<filament_exact::ObjectReference, super::run_value::ReadStop>
         }),
     });
-    let enum_budget = std::cell::RefCell::new(joins);
-    let forms = Forms::from_admitted(world.types(), world.source_enums(), &enum_budget, &exec)
+    let forms = Forms::from_admitted(world.types(), world.source_enums(), joins.is_some(), &route)
         .with_canonical_writer(&encode)
         .in_world(package.package().name(), object_world.as_ref());
     // Enum scope is admitted before arguments. Existing form and argument
@@ -318,8 +332,8 @@ fn run_package_resolving(
         forms.has_form_scoped(value_type)?;
     }
     forms.has_form_scoped(selected.result_type)?;
-    let read = admit_wire_arguments(&forms, &parameters, call, &supplied_run)?;
-    let arguments = bind_arguments(&parameters, &read.arguments)?;
+    let mut read = admit_wire_arguments(&forms, &parameters, call, &supplied_run, &route)?;
+    let arguments = bind_arguments(&parameters, std::mem::take(&mut read.arguments))?;
     // A unit bound sits on a slot of a model composite, so only an argument
     // that holds a container reads the models.
     let holds_container = arguments.iter().any(|argument| {
@@ -334,7 +348,7 @@ fn run_package_resolving(
     });
     if holds_container {
         super::call::admit_unit_bounds(
-            &unit_bounds(package, source)?,
+            &unit_bounds(package, source, &route)?,
             world.types(),
             &parameters,
             &arguments,
@@ -343,26 +357,26 @@ fn run_package_resolving(
                 wire: &call.wire_arguments,
                 canonical: &read.canonical,
             }),
+            &route,
         )?;
     }
     // One run for the whole invocation: both helper budgets and the caller's
     // original handle (FR-277).
+    let mut ctx = call_ctx.borrow_mut();
     let evaluation = package.call_supplied(
         &name,
         arguments,
         objects,
-        &exec,
+        &mut ctx,
         &mut supplied_run
             .lock()
             .expect("conversion and execution do not unwind"),
     );
+    drop(ctx);
     if let Some(cause) = cancel.tripped() {
         return Err(Box::new(RunRefusal::Cancelled(cause)));
     }
-    let evaluation = evaluation.map_err(|failure| match failure {
-        filament_eval::CallFailure::Cancelled(cause) => Box::new(RunRefusal::Cancelled(cause)),
-        other => convert_call_failure(other),
-    })?;
+    let evaluation = evaluation.map_err(|failure| convert_call_failure(failure, &route))?;
     let outcome = match &evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value))
             if call.canonical_values
@@ -389,7 +403,7 @@ fn run_package_resolving(
         }
         _ => convert_outcome_resolving(
             evaluation,
-            |location| match projection.source_at_location(package, location) {
+            |location| match projection.source_at_location(package, location, &bounds, &storage) {
                 Ok(region) => region,
                 Err(reason) => {
                     *attribution.borrow_mut() = Some(PackageSourceAttributionFailure {
@@ -401,7 +415,7 @@ fn run_package_resolving(
                 }
             },
             sources,
-            &exec,
+            &route,
         ),
     };
     outcome
@@ -413,11 +427,10 @@ fn call_failure(
     package: &BarePackage<'_>,
     name: &QualifiedName,
     objects: &ObjectEnvironment,
-    exec: &Exec,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Box<RunRefusal> {
-    match package.call(name, Vec::new(), objects, exec) {
-        Err(filament_eval::CallFailure::Cancelled(cause)) => Box::new(RunRefusal::Cancelled(cause)),
-        Err(failure) => convert_call_failure(failure),
+    match package.call(name, Vec::new(), objects, ctx) {
+        Err(failure) => convert_call_failure(failure, ctx.route()),
         Ok(_) => Box::new(RunRefusal::Fault(InternalFault::new(
             "FR-945",
             "a-refused-projection-refuses-the-call",
@@ -440,21 +453,27 @@ pub enum PackageViews<'a> {
 fn unit_bounds(
     package: &BarePackage<'_>,
     source: PackageViews<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<CompositeBounds, Box<RunRefusal>> {
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
     match source {
-        PackageViews::Snapshot(views) => Ok(CompositeBounds::of(views.iter().map(|m| m.view()))),
+        PackageViews::Snapshot(views) => {
+            CompositeBounds::of(views.iter().map(|m| m.view()), bounds, storage)
+                .map_err(|stop| super::call::stop_refusal(exec, stop))
+        }
         PackageViews::Domain(models) => composite_bounds(
             package.model_selections().as_slice(),
             models.packages,
             models.limits,
+            bounds,
+            storage,
         )
-        .map_err(|failure| {
-            Box::new(match failure {
-                AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
-                    RunRefusal::ObjectEnvironment(record)
-                }
-                AdmissionFailure::Fault(fault) => RunRefusal::Fault(fault),
-            })
+        .map_err(|failure| match failure {
+            AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
+                Box::new(RunRefusal::ObjectEnvironment(record))
+            }
+            AdmissionFailure::Fault(fault) => Box::new(RunRefusal::Fault(fault)),
+            AdmissionFailure::Stopped(stop) => super::call::stop_refusal(exec, stop),
         }),
     }
 }

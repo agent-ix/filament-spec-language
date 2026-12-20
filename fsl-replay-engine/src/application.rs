@@ -22,20 +22,19 @@ use std::sync::Arc;
 
 use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::CheckedNode;
+use filament_contract_model::NativeJoinBudget;
 use filament_eval::{
-    Admission, BodyFactory, CallFailure, Evaluation, Progress, Registry, Session, SessionLimits,
-    Signature,
+    Admission, BodyFactory, CallFailure, Evaluation, Exec, Progress, Registry, Session,
+    SessionLimits, Signature,
 };
 use filament_exact::{
-    Identifier, NodeKey, Origin as OccurrenceOrigin, Presence, Role, Stop, UnionMember, Value,
-    ValueType, VariantId,
+    Bounds, Identifier, NodeKey, Origin as OccurrenceOrigin, Presence, Role, SemanticStop, Stop,
+    StorageBudget, UnionMember, Value, ValueType, VariantId,
 };
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::PackageClosure;
-use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::StopRecord;
 use fsl_package_base::{CheckedPackage, EmittedPackage};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -55,7 +54,7 @@ pub enum NominalDeclarationForm {
 }
 
 /// One checked member of a nominal declaration, in source order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum NominalDeclarationMember {
     /// A record field, its exact admitted type and its presence.
     RecordField {
@@ -86,7 +85,7 @@ pub enum NominalDeclarationMember {
 }
 
 /// An immutable view of one owner-authored checked nominal declaration.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct NominalDeclaration {
     package: LibraryName,
     node: NodeKey,
@@ -143,12 +142,12 @@ pub enum NominalDeclarationRefusal {
     /// The selected package owns the node, but it is not a composite declaration.
     #[error("node is not a nominal composite declaration")]
     WrongKind,
-    /// A bound, storage, deadline or cancellation stop ended the read.
-    #[error("the read stopped")]
-    Stopped(Box<StopRecord>),
     /// Checked node metadata and the owner's admitted declaration disagree.
     #[error("checked nominal declaration data is inconsistent")]
     Inconsistent,
+    /// The caller's bounds stopped reading or copying the declaration.
+    #[error("nominal declaration read stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 /// Why no imported-owner package bytes were returned (FR-485-AC-17).
@@ -246,10 +245,15 @@ impl CheckedClosureHandle {
     }
 
     /// Look up a check-minted callable in the selected owner of this closure.
+    ///
+    /// The selection's signature types are copied under the caller's
+    /// `bounds` and `storage`; a stop there is [`CallableLookupRefusal::Stopped`].
     pub fn lookup_callable(
         &self,
         owner: &LibraryName,
         node: &NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<CallableSelection, CallableLookupRefusal> {
         let mut packages = vec![(self.package_name.clone(), self.package.as_ref())];
         let mut visited = BTreeSet::new();
@@ -288,17 +292,20 @@ impl CheckedClosureHandle {
                     .functions()
                     .callable_by_identity(&key.clone())
                 {
+                    let parameters = function
+                        .parameters()
+                        .iter()
+                        .map(|(_, ty)| ty.checked_copy(bounds, storage))
+                        .collect::<Result<Vec<_>, Stop>>()
+                        .map_err(CallableLookupRefusal::Stopped)?;
+                    let result = function
+                        .result()
+                        .checked_copy(bounds, storage)
+                        .map_err(CallableLookupRefusal::Stopped)?;
                     return Ok(CallableSelection {
                         owner: owner.clone(),
                         key,
-                        signature: Signature::new(
-                            function
-                                .parameters()
-                                .iter()
-                                .map(|(_, ty)| ty.clone())
-                                .collect::<Vec<_>>(),
-                            function.result().clone(),
-                        ),
+                        signature: Signature::new(parameters, result),
                         acquisition: Arc::clone(&self.acquisition),
                     });
                 }
@@ -315,12 +322,17 @@ impl CheckedClosureHandle {
     /// signature, from the exact package that owns that callable. The view
     /// retains the check-minted node, declaration and union-member identities;
     /// it exposes no checked graph and carries no application authority.
+    ///
+    /// Member types and identifiers are copied under the caller's `bounds`
+    /// and `storage`; a stop there is [`NominalDeclarationRefusal::Stopped`].
     pub fn nominal_declaration(
         &self,
         selection: &CallableSelection,
         declaration: &NodeKey,
-        exec: &Exec,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<NominalDeclaration, NominalDeclarationRefusal> {
+        let stopped = NominalDeclarationRefusal::Stopped;
         if !Arc::ptr_eq(&self.acquisition, &selection.acquisition) {
             return Err(NominalDeclarationRefusal::WrongAcquisition);
         }
@@ -373,11 +385,16 @@ impl CheckedClosureHandle {
         let Some(qualified_name) = node.declaration() else {
             return Err(NominalDeclarationRefusal::Inconsistent);
         };
-        let Some(composite) = graph.scope().types().composite(key.clone()) else {
+        let Some(composite) = graph
+            .scope()
+            .types()
+            .composite(key, bounds, storage)
+            .map_err(stopped)?
+        else {
             return Err(NominalDeclarationRefusal::Inconsistent);
         };
         let declaration_form = nominal_declaration_form(*form, composite.shape())?;
-        let reachable = reachable_composites(graph, &selection.signature)?;
+        let reachable = reachable_composites(graph, &selection.signature, bounds, storage)?;
         if !reachable.contains(key) {
             return Err(NominalDeclarationRefusal::Unknown);
         }
@@ -385,21 +402,21 @@ impl CheckedClosureHandle {
             CompositeShape::Record(fields) => fields
                 .iter()
                 .map(|field| {
-                    let identifier = Identifier::construct(
-                        field.name().to_owned(),
-                        exec.bounds(),
-                        exec.storage().budget(),
-                    )
-                    .map_err(|stop| match stop {
-                        Stop::Semantic(_) => NominalDeclarationRefusal::Inconsistent,
-                        stop => match exec.stop_record(stop) {
-                            Ok(record) => NominalDeclarationRefusal::Stopped(record),
-                            Err(_) => NominalDeclarationRefusal::Inconsistent,
-                        },
-                    })?;
+                    let identifier =
+                        Identifier::construct(field.name().to_owned(), bounds, storage).map_err(
+                            |stop| match stop {
+                                Stop::Semantic(SemanticStop::InvalidIdentifier) => {
+                                    NominalDeclarationRefusal::Inconsistent
+                                }
+                                stop => NominalDeclarationRefusal::Stopped(stop),
+                            },
+                        )?;
                     Ok(NominalDeclarationMember::RecordField {
                         identifier,
-                        value_type: field.value_type().clone(),
+                        value_type: field
+                            .value_type()
+                            .checked_copy(bounds, storage)
+                            .map_err(stopped)?,
                         presence: field.presence(),
                     })
                 })
@@ -407,13 +424,13 @@ impl CheckedClosureHandle {
             CompositeShape::Tuple(positions) => positions
                 .iter()
                 .enumerate()
-                .map(
-                    |(position, value_type)| NominalDeclarationMember::TuplePosition {
+                .map(|(position, value_type)| {
+                    Ok(NominalDeclarationMember::TuplePosition {
                         position,
-                        value_type: value_type.clone(),
-                    },
-                )
-                .collect(),
+                        value_type: value_type.checked_copy(bounds, storage).map_err(stopped)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, NominalDeclarationRefusal>>()?,
             CompositeShape::Union(members) => members
                 .iter()
                 .map(|member| {
@@ -428,7 +445,12 @@ impl CheckedClosureHandle {
                     Ok(NominalDeclarationMember::UnionMember {
                         member: binding.clone(),
                         variant: binding.variant().clone(),
-                        payload: member.positions().to_vec(),
+                        payload: member
+                            .positions()
+                            .iter()
+                            .map(|position| position.checked_copy(bounds, storage))
+                            .collect::<Result<Vec<_>, Stop>>()
+                            .map_err(stopped)?,
                     })
                 })
                 .collect::<Result<Vec<_>, NominalDeclarationRefusal>>()?,
@@ -452,7 +474,8 @@ impl CheckedClosureHandle {
         &self,
         caller: &CallableSelection,
         call: NestedCallOccurrence,
-        exec: &Exec,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<NestedCallSite, NestedCallSiteRefusal> {
         if !Arc::ptr_eq(&self.acquisition, &caller.acquisition) {
             return Err(NestedCallSiteRefusal::WrongAcquisition);
@@ -483,23 +506,9 @@ impl CheckedClosureHandle {
         if !is_call_form(node.semantic_form()) {
             return Err(NestedCallSiteRefusal::WrongKind);
         }
-        let stopped = |stop: Stop| match exec.stop_record(stop) {
-            Ok(record) => NestedCallSiteRefusal::Stopped(record),
-            Err(_) => NestedCallSiteRefusal::Unreachable,
-        };
-        let role = Role::construct(
-            "expression".to_owned(),
-            exec.bounds(),
-            exec.storage().budget(),
-        )
-        .map_err(stopped)?;
-        let origin = OccurrenceOrigin::construct(
-            role,
-            call.ordinal,
-            exec.bounds(),
-            exec.storage().budget(),
-        )
-        .map_err(stopped)?;
+        let origin = Role::construct(String::from("expression"), bounds, storage)
+            .and_then(|role| OccurrenceOrigin::construct(role, call.ordinal, bounds, storage))
+            .map_err(NestedCallSiteRefusal::Stopped)?;
         let Some(site) = graph.checked().occurrences().resolve(&node.key(), &origin) else {
             return Err(NestedCallSiteRefusal::UnknownOccurrence);
         };
@@ -572,21 +581,22 @@ test_support_public!(pub(crate),
 fn reachable_composites(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     signature: &Signature,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<BTreeSet<NodeKey>, NominalDeclarationRefusal> {
     let mut pending = signature
         .parameters()
         .iter()
         .chain(std::iter::once(signature.result()))
-        .cloned()
-        .collect::<Vec<_>>();
+        .collect::<Vec<&ValueType>>();
     let mut reachable = BTreeSet::new();
     while let Some(value_type) = pending.pop() {
-        match &value_type {
-            ValueType::Option(payload) => pending.push((**payload).clone()),
-            ValueType::Collection(collection) => pending.push(collection.element().clone()),
+        match value_type {
+            ValueType::Option(payload) => pending.push(payload),
+            ValueType::Collection(collection) => pending.push(collection.element()),
             // A map is type-only (it admits no value) but its value type can
             // still name a composite declaration, so the walk follows it.
-            ValueType::Map(map) => pending.push(map.values().clone()),
+            ValueType::Map(map) => pending.push(map.values()),
             ValueType::Composite(key) => {
                 if !reachable.insert(key.clone()) {
                     continue;
@@ -616,16 +626,17 @@ fn reachable_composites(
                 let composite = graph
                     .scope()
                     .types()
-                    .composite(key.clone())
+                    .composite(key, bounds, storage)
+                    .map_err(NominalDeclarationRefusal::Stopped)?
                     .ok_or(NominalDeclarationRefusal::Inconsistent)?;
                 if nominal_declaration_form(*form, composite.shape()).is_err() {
                     return Err(NominalDeclarationRefusal::Inconsistent);
                 }
                 match composite.shape() {
                     CompositeShape::Record(fields) => {
-                        pending.extend(fields.iter().map(|field| field.value_type().clone()));
+                        pending.extend(fields.iter().map(|field| field.value_type()));
                     }
-                    CompositeShape::Tuple(positions) => pending.extend(positions.iter().cloned()),
+                    CompositeShape::Tuple(positions) => pending.extend(positions.iter()),
                     CompositeShape::Union(members) => {
                         for member in members {
                             if member.member().is_none_or(|binding| {
@@ -634,7 +645,7 @@ fn reachable_composites(
                             }) {
                                 return Err(NominalDeclarationRefusal::Inconsistent);
                             }
-                            pending.extend(member.positions().iter().cloned());
+                            pending.extend(member.positions().iter());
                         }
                     }
                 }
@@ -724,7 +735,6 @@ fn is_call_form(form: &str) -> bool {
 );
 
 /// A checker-issued callable bound to one acquisition, with no public constructor.
-#[derive(Clone)]
 pub struct CallableSelection {
     owner: LibraryName,
     key: NodeKey,
@@ -759,6 +769,9 @@ pub enum CallableLookupRefusal {
     /// The selected package owns the node but it is not callable by name.
     #[error("node is not callable by name")]
     WrongKind,
+    /// The caller's bounds stopped copying the admitted signature.
+    #[error("callable lookup stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 /// The identity a CG consumer holds for one nested call: the checked `call`
@@ -820,18 +833,18 @@ pub enum NestedCallSiteRefusal {
     /// (including a caller body the closure does not hold).
     #[error("call occurrence is not reachable from the caller body")]
     Unreachable,
-    /// A bound, storage, deadline or cancellation stop ended the read.
-    #[error("the read stopped")]
-    Stopped(Box<StopRecord>),
+    /// The caller's bounds stopped naming the occurrence.
+    #[error("nested call site lookup stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 pub(crate) fn retain_compiled_closure(
     checked: &CheckedUnit,
     emitted: EmittedUnit,
     package_name: LibraryName,
+    native: &NativeJoinBudget,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let context = context_of(checked.package(), &package_name, emitted.package())
-        .map_err(AdmittedRefusal::Fault)?;
+    let context = context_of(checked.package(), &package_name, emitted.package(), native)?;
     Ok(CheckedClosureCompilation {
         package: emitted,
         context,
@@ -863,7 +876,7 @@ pub enum SelectionRefusal {
 }
 
 /// A leaf Begin failure or an acquisition-identity refusal.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ApplicationBeginRefusal {
     /// The selection was issued by another acquisition.
     #[error("selection belongs to another acquisition")]
@@ -907,7 +920,7 @@ impl ApplicationRegistry {
         arguments: Vec<Value>,
         limits: SessionLimits,
         environment: &'a ApplicationEnvironment,
-        exec: &'a mut filament_eval::exec::Exec<'e>,
+        exec: &'a mut Exec<'e>,
     ) -> Result<CheckedApplicationSession<'a, 'e>, ApplicationBeginRefusal> {
         if !Arc::ptr_eq(&self.acquisition, &selection.acquisition) {
             return Err(ApplicationBeginRefusal::WrongAcquisition);
@@ -934,7 +947,7 @@ impl ApplicationRegistry {
         selection: &CallableSelection,
         arguments: Vec<Value>,
         environment: &'a ApplicationEnvironment,
-        exec: &'a mut filament_eval::exec::Exec<'e>,
+        exec: &'a mut Exec<'e>,
     ) -> Result<CheckedApplicationSession<'a, 'e>, ApplicationBeginRefusal> {
         self.begin_call(
             selection,
@@ -1058,15 +1071,21 @@ impl CheckedClosureHandle {
 #[cfg(feature = "test-support")]
 impl CheckedClosureHandle {
     /// Borrow the original checked package retained by this fixture handle.
-    pub fn fixture_package(&self) -> &Arc<CheckedPackage> { &self.package }
+    pub fn fixture_package(&self) -> &Arc<CheckedPackage> {
+        &self.package
+    }
 }
 #[cfg(feature = "test-support")]
 impl CallableSelection {
     /// Replace this fixture selection\'s callable key.
-    pub fn replace_fixture_key(&mut self, key: NodeKey) { self.key = key; }
+    pub fn replace_fixture_key(&mut self, key: NodeKey) {
+        self.key = key;
+    }
 }
 #[cfg(feature = "test-support")]
 impl NestedCallOccurrence {
     /// Borrow the call node key retained by this fixture occurrence.
-    pub fn fixture_node(&self) -> &NodeKey { &self.call_node }
+    pub fn fixture_node(&self) -> &NodeKey {
+        &self.call_node
+    }
 }

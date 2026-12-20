@@ -11,10 +11,10 @@
 
 use filament_checked::model::capability::Capability;
 use filament_exact::{planned_equality, Outcome, Stop, Value};
-use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::RequestIndex;
 use fsl_semantics::check::RequirementMap;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -56,7 +56,7 @@ impl CallRequirement {
 /// The requirement items of the selected call (FR-395 Outputs): the call as
 /// received and its members in ascending occurrence-key order. The pairing key
 /// of a member and its item is its request index.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CallRequirements {
     function: String,
     arguments: Vec<CallArgument>,
@@ -122,8 +122,12 @@ impl CallRequirements {
 /// Internal operations on [`CallRequirements`] used by higher replay layers.
 #[doc(hidden)]
 pub trait CallRequirementsExt: Sized {
-    /// The requirement items `members` of `call`.
-    fn new(call: &Call, members: Vec<CallRequirement>) -> Self;
+    /// The requirement items `members` of `call`, its argument values
+    /// copied under the route's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying an argument value.
+    fn new(call: &Call, members: Vec<CallRequirement>, exec: &Exec) -> Result<Self, Stop>;
     fn with_temporal_selections(
         self,
         selections: Arc<[fsl_package_base::TemporalClockSelection]>,
@@ -131,13 +135,31 @@ pub trait CallRequirementsExt: Sized {
 }
 
 impl CallRequirementsExt for CallRequirements {
-    fn new(call: &Call, members: Vec<CallRequirement>) -> Self {
-        Self {
+    fn new(call: &Call, members: Vec<CallRequirement>, exec: &Exec) -> Result<Self, Stop> {
+        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+        let mut arguments = Vec::new();
+        arguments
+            .try_reserve_exact(call.arguments.len())
+            .map_err(|_| {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: call
+                        .arguments
+                        .len()
+                        .saturating_mul(std::mem::size_of::<CallArgument>()),
+                })
+            })?;
+        for argument in &call.arguments {
+            arguments.push(CallArgument {
+                parameter: argument.parameter.clone(),
+                value: argument.value.checked_copy(bounds, storage)?,
+            });
+        }
+        Ok(Self {
             function: call.function.clone(),
-            arguments: call.arguments.clone(),
+            arguments,
             members,
             temporal_selections: Arc::default(),
-        }
+        })
     }
     #[implements("FR-621-AC-31")]
     fn with_temporal_selections(
@@ -225,6 +247,7 @@ impl RunWithRequirements {
 #[implements("FR-621-AC-31", "FR-100-AC-27")]
 pub fn run_with_requirements<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
+    exec: &Exec,
     read: impl FnOnce(&crate::spine::CheckedUnit, &CallRequirements) -> T,
 ) -> Result<(RunWithRequirements, T), Box<RunRefusal>> {
     let library_name = package_name_of(&request.unit.package_name)?;
@@ -236,7 +259,8 @@ pub fn run_with_requirements<W: super::SourceWriter, T>(
             let graph = checked.package().checker_record();
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
-            let requirements = CallRequirements::new(call, members)
+            let requirements = CallRequirements::new(call, members, exec)
+                .map_err(|stop| requirements_stop(exec, stop))?
                 .with_temporal_selections(Arc::from(selections));
             let read = read(checked, &requirements);
             Ok((requirements, read))
@@ -259,11 +283,28 @@ pub fn run_with_requirements<W: super::SourceWriter, T>(
 pub fn call_requirements_for(
     checked: &crate::spine::CheckedUnit,
     call: &crate::spine::Call,
+    exec: &Exec,
 ) -> Result<CallRequirements, Box<RunRefusal>> {
     let graph = checked.package().checker_record();
     let members = associate(graph.requirements(), graph, &call.function)
         .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
-    Ok(CallRequirements::new(call, members))
+    CallRequirements::new(call, members, exec).map_err(|stop| requirements_stop(exec, stop))
+}
+
+/// A kernel stop copying the selected call's arguments: a cancellation is
+/// carried as one, every other stop as its record. A semantic stop copying an
+/// admitted value breaks an established invariant.
+fn requirements_stop(exec: &Exec, stop: Stop) -> Box<RunRefusal> {
+    Box::new(match stop {
+        Stop::Cancelled { cause } => RunRefusal::Cancelled(cause),
+        other => match exec.stop_record(other) {
+            Ok(record) => RunRefusal::Stopped(record),
+            Err(_) => RunRefusal::Fault(InternalFault::new(
+                "call-requirements",
+                "an-admitted-argument-copies",
+            )),
+        },
+    })
 }
 
 /// The library name the manifest's package name spells.

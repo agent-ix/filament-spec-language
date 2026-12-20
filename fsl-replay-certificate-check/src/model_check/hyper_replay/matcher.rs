@@ -7,8 +7,8 @@ use crate::certificate::subject::SubjectPackage;
 use crate::model_check::finite_hyper_replay::checked_body;
 use filament_checked::model::hyper::{CheckedHyperClause, QuantifierKind, StepRead};
 use filament_eval::CallFailure;
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{
     MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,
 };
@@ -21,14 +21,8 @@ pub(crate) struct MatchReader<'r, 'p> {
 }
 
 impl<'r, 'p> MatchReader<'r, 'p> {
-    pub(crate) fn new(
-        package: &'r SubjectPackage<'p>,
-        clause: &'r CheckedHyperClause,
-    ) -> Self {
-        Self {
-            package,
-            clause,
-        }
+    pub(crate) fn new(package: &'r SubjectPackage<'p>, clause: &'r CheckedHyperClause) -> Self {
+        Self { package, clause }
     }
 
     #[implements("FR-487-AC-4", "FR-487-AC-5", "FR-487-AC-11")]
@@ -36,7 +30,7 @@ impl<'r, 'p> MatchReader<'r, 'p> {
         &self,
         part: MatchPart,
         labels: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
         // A clause holds its conjuncts either source-checked or read from a
         // package, never both: each is evaluated by its own index.
@@ -131,7 +125,9 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                         "step-predicate-label-of-a-trace",
                     )));
                 };
-                let Ok(value) = step_value::slot_value(read, label) else {
+                let decoded = step_value::slot_value(read, label, ctx.bounds(), ctx.builder())
+                    .map_err(|stop| MatchIncomplete { conjunct, stop })?;
+                let Some(value) = decoded else {
                     return Ok(MatchReading::Fault(InternalFault::new(
                         "S6a",
                         "step-label-decodes-at-its-type",
@@ -145,7 +141,7 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                 part,
                 conjunct,
                 arguments,
-                exec,
+                ctx.exec_mut(),
             ) {
                 Ok(evaluation) => evaluation,
                 Err(CallFailure::Fault(fault)) => return Ok(MatchReading::Fault(fault)),
@@ -170,7 +166,9 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                         return Ok(MatchReading::Undefined { conjunct, cause });
                     }
                     return match outcome {
-                        ClauseOutcome::Stopped(record) => Err(MatchIncomplete { conjunct, record }),
+                        ClauseOutcome::KernelStopped(stop) => {
+                            Err(MatchIncomplete { conjunct, stop })
+                        }
                         outcome => Ok(MatchReading::Refused { conjunct, outcome }),
                     };
                 }
@@ -184,9 +182,9 @@ impl<'r, 'p> MatchReader<'r, 'p> {
         &self,
         _instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        self.read(MatchPart::Universal, steps, exec)
+        self.read(MatchPart::Universal, steps, ctx)
     }
 
     #[implements("FR-487-AC-4", "FR-487-AC-5", "FR-487-AC-11")]
@@ -194,9 +192,9 @@ impl<'r, 'p> MatchReader<'r, 'p> {
         &self,
         _instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        self.read(MatchPart::Existential, steps, exec)
+        self.read(MatchPart::Existential, steps, ctx)
     }
 }
 
@@ -205,18 +203,18 @@ impl StepMatch for MatchReader<'_, '_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        MatchReader::universal(self, instance, steps, exec)
+        MatchReader::universal(self, instance, steps, ctx)
     }
 
     fn existential(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        exec: &Exec<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        MatchReader::existential(self, instance, steps, exec)
+        MatchReader::existential(self, instance, steps, ctx)
     }
 }
 
@@ -227,10 +225,9 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn fixture(condition: &str) -> ComposedUnit {
-        let packages = fsl_model_intake::package_input([
-            crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
-        ])
-        .expect("the original ConfigVersion domain admits");
+        let packages =
+            fsl_model_intake::package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+                .expect("the original ConfigVersion domain admits");
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -261,23 +258,23 @@ mod tests {
             read: None,
         };
         let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
+        let ctx = root.ctx();
         let reader = MatchReader::new(&package, clause);
         assert!(matches!(
             reader
-                .universal(&[], &[StepLabel::Stutter, StepLabel::Stutter], &exec)
+                .universal(&[], &[StepLabel::Stutter, StepLabel::Stutter], &ctx)
                 .expect("the source equality completes"),
             MatchReading::Holds
         ));
         assert!(matches!(
             reader
-                .universal(&[], &[StepLabel::Ended, StepLabel::Stutter], &exec)
+                .universal(&[], &[StepLabel::Ended, StepLabel::Stutter], &ctx)
                 .expect("the ended trace skips its conjunct"),
             MatchReading::Holds
         ));
         assert!(matches!(
             reader
-                .universal(&[], &[StepLabel::Stutter], &exec)
+                .universal(&[], &[StepLabel::Stutter], &ctx)
                 .expect("the label arity fault is typed"),
             MatchReading::Fault(fault)
                 if fault == InternalFault::new(
@@ -302,11 +299,11 @@ mod tests {
                 read: None,
             };
             let root = crate::exec_fixture::Root::new();
-            let exec = root.exec();
+            let ctx = root.ctx();
             let reader = MatchReader::new(&package, clause);
             assert!(matches!(
                 reader
-                    .universal(&[], &labels, &exec)
+                    .universal(&[], &labels, &ctx)
                     .expect("inequality completes"),
                 MatchReading::Fails
             ));
@@ -318,30 +315,38 @@ mod tests {
     fn own_package_match_evaluates_its_conjunct_and_refuses_malformed_label_arity() {
         let unit = fixture("a.step.op = b.step.op");
         let clause = &unit.package.checked().hyper_clauses()[0];
-        let packages = fsl_model_intake::package_input([
-            crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
-        ])
-        .expect("the original domain admits");
+        let packages =
+            fsl_model_intake::package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+                .expect("the original domain admits");
         let read_limits =
             fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
         let mut joins = read_limits.native_join_budget();
-        let evidence =
-            fsl_package_read::internal::package_admission::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
-                .expect("the actual domain supplies admission evidence");
-        let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
-            unit.emitted.bytes(),
-            &evidence,
-            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-            read_limits,
+        let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
+            &packages,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("the actual domain supplies admission evidence");
+        let admitted =
+            fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
+                unit.emitted.bytes(),
+                &evidence,
+                &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                read_limits,
+                &mut joins,
+            )
+            .expect("the genuine emission admits");
+        let identities = fsl_package_read::source_read::identity_rows(
+            unit.emitted_unit.emission(),
+            &admitted,
             &mut joins,
         )
-        .expect("the genuine emission admits");
-        let identities =
-            fsl_package_read::source_read::identity_rows(unit.emitted_unit.emission(), &admitted, &mut joins)
-                .expect("the emission identity rows join");
-        let equality =
-            fsl_package_read::source_read::equality_witness(unit.emitted_unit.emission(), &admitted, &mut joins)
-                .expect("the emission equality witness joins");
+        .expect("the emission identity rows join");
+        let equality = fsl_package_read::source_read::equality_witness(
+            unit.emitted_unit.emission(),
+            &admitted,
+            &mut joins,
+        )
+        .expect("the emission equality witness joins");
         let bare = fsl_package_read::bare::BarePackage::new(&admitted)
             .with_canonical_bytes(unit.emitted.bytes())
             .with_supply(
@@ -366,13 +371,13 @@ mod tests {
             .expect("the package reader reads the match conjunct");
         assert_eq!(package_clause.package_steps().mu_universal().len(), 1);
         let root = crate::exec_fixture::Root::new();
-        let exec = root.exec();
+        let ctx = root.ctx();
         let package = SubjectPackage::Package(&input);
         let reader = MatchReader::new(&package, &package_clause);
         // A malformed label arity is refused before any expression is evaluated.
         assert!(matches!(
             reader
-                .universal(&[], &[], &exec)
+                .universal(&[], &[], &ctx)
                 .expect("the arity refusal is a reading"),
             MatchReading::Fault(fault)
                 if fault == InternalFault::new(
@@ -389,12 +394,12 @@ mod tests {
         };
         let source_reader = MatchReader::new(&source, clause);
         let expected = source_reader
-            .universal(&[], &labels, &exec)
+            .universal(&[], &labels, &ctx)
             .expect("the source conjunct completes");
         assert!(matches!(expected, MatchReading::Holds));
         assert!(matches!(
             reader
-                .universal(&[], &labels, &exec)
+                .universal(&[], &labels, &ctx)
                 .expect("the package conjunct completes"),
             MatchReading::Holds
         ));
@@ -413,14 +418,14 @@ mod tests {
         for (first, second, holds) in [(&inc, &dec, false), (&inc, &inc, true)] {
             let labels = [StepLabel::Operation(first), StepLabel::Operation(second)];
             let source_reading = source_reader
-                .universal(&[], &labels, &exec)
+                .universal(&[], &labels, &ctx)
                 .expect("the source conjunct completes");
             match (source_reading, holds) {
                 (MatchReading::Holds, true) | (MatchReading::Fails, false) => {}
                 (reading, _) => panic!("source conjunct returned {reading:?}"),
             }
             let package_reading = reader
-                .universal(&[], &labels, &exec)
+                .universal(&[], &labels, &ctx)
                 .expect("the package conjunct completes");
             match (package_reading, holds) {
                 (MatchReading::Holds, true) | (MatchReading::Fails, false) => {}

@@ -29,6 +29,7 @@ pub use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 
 mod alethe;
 pub(crate) mod automaton;
+pub(crate) mod exact_ops;
 mod check;
 pub mod closed_form;
 pub mod closure;

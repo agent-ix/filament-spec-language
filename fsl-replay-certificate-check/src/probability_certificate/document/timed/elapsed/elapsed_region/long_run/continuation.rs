@@ -3,7 +3,6 @@
 
 use super::{unavailable, Budget, Error, SourceGraph};
 use crate::ProbabilityProductKey;
-use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -25,11 +24,11 @@ pub(super) fn predecessors_where(
     graph: &SourceGraph,
     targets: BTreeSet<ProbabilityProductKey>,
     keep: impl Fn(&ProbabilityProductKey, &ProbabilityProductKey) -> bool,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
     let mut borrowed = BTreeSet::new();
     for target in &targets {
-        budget.work()?;
+        budget.work(1)?;
         let (key, _) = graph.nodes.get_key_value(target).ok_or_else(unavailable)?;
         budget.retain(128)?;
         borrowed.insert(key);
@@ -53,15 +52,15 @@ pub(super) fn predecessors_borrowed_where<'a>(
     graph: &'a SourceGraph,
     targets: BTreeSet<&'a ProbabilityProductKey>,
     keep: impl Fn(&ProbabilityProductKey, &ProbabilityProductKey) -> bool,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<BTreeSet<&'a ProbabilityProductKey>, Error> {
     let mut reverse = BTreeMap::<&ProbabilityProductKey, Vec<&ProbabilityProductKey>>::new();
-    let zero = Rational::from_integer(Integer::from(0_u64));
+    let zero = budget.meter.integer(0)?;
     for (source, node) in &graph.nodes {
         for action in &node.actions {
             for (target, probability) in &action.successors {
-                budget.work()?;
-                if probability > &zero && keep(source, target) {
+                budget.work(1)?;
+                if budget.meter.gt(probability, &zero)? && keep(source, target) {
                     if !reverse.contains_key(target) {
                         budget.retain(128)?;
                     }
@@ -79,10 +78,10 @@ pub(super) fn predecessors_borrowed_where<'a>(
     )?;
     let mut pending = reached.iter().copied().collect::<VecDeque<_>>();
     while let Some(target) = pending.pop_front() {
-        budget.work()?;
+        budget.work(1)?;
         if let Some(sources) = reverse.get(target) {
             for source in sources {
-                budget.work()?;
+                budget.work(1)?;
                 if !reached.contains(source) {
                     budget.retain(
                         128_usize.saturating_add(std::mem::size_of::<&ProbabilityProductKey>()),
@@ -102,7 +101,7 @@ pub(super) fn predecessors_borrowed_where<'a>(
 #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 pub(super) fn classify<'a>(
     graph: &'a SourceGraph,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Continuations<'a>, Error> {
     let keys = graph.nodes.keys().collect::<Vec<_>>();
     budget.retain(
@@ -118,14 +117,14 @@ pub(super) fn classify<'a>(
     let mut actions = Vec::with_capacity(keys.len());
     let mut reverse = vec![Vec::new(); keys.len()];
     for (source, key) in keys.iter().enumerate() {
-        budget.work()?;
+        budget.work(1)?;
         let node = graph.nodes.get(*key).ok_or_else(unavailable)?;
         let mut row = Vec::new();
         for action in &node.actions {
             let mut successors = Vec::new();
             for (target, probability) in &action.successors {
-                budget.work()?;
-                if probability <= &Rational::from_integer(Integer::from(0_u64)) {
+                budget.work(1)?;
+                if budget.meter.le(probability, &budget.meter.integer(0)?)? {
                     continue;
                 }
                 let target = *positions.get(target).ok_or_else(unavailable)?;
@@ -145,7 +144,11 @@ pub(super) fn classify<'a>(
             crate::probability_certificate::document::long_run::reconstructed_end_components(
                 &actions,
                 &mut || {
-                    budget.work()
+                    crate::probability_certificate::document::timed::charge_work(
+                        budget.meter,
+                        budget.cancel,
+                        1,
+                    )
                 },
             )?;
         // Numerical closed-stay availability uses MECs. Its complement never
@@ -156,7 +159,12 @@ pub(super) fn classify<'a>(
             let mut observed = false;
             for state in &component {
                 for (index, successors) in actions[*state].iter().enumerate() {
-                    budget.work()?;
+                    budget.work(
+                        successors
+                            .len()
+                            .saturating_mul(component.len())
+                            .saturating_add(1),
+                    )?;
                     if successors.iter().all(|target| component.contains(target)) {
                         let source = &graph.nodes[keys[*state]].actions[index];
                         elapsed |= source.elapsed > Rational::from_integer(Integer::from(0_u64));
@@ -180,7 +188,11 @@ pub(super) fn classify<'a>(
         .collect::<Vec<_>>();
     let (which, supports, _) =
         crate::probability_certificate::bottom_components(&adjacency, &reverse, &mut |_| {
-            budget.work()
+            crate::probability_certificate::document::timed::charge_work(
+                budget.meter,
+                budget.cancel,
+                1,
+            )
         })?;
     let mut reached = BTreeSet::new();
     for (index, support) in supports.into_iter().enumerate() {
@@ -188,10 +200,12 @@ pub(super) fn classify<'a>(
         let mut observed = false;
         for state in &support {
             for (action, successors) in actions[*state].iter().enumerate() {
-                budget.work()?;
+                budget.work(successors.len().saturating_add(1))?;
                 if successors.iter().any(|target| which[*target] == index) {
                     let source = &graph.nodes[keys[*state]].actions[action];
-                    elapsed |= source.elapsed > Rational::from_integer(Integer::from(0_u64));
+                    elapsed |= budget
+                        .meter
+                        .gt(&source.elapsed, &budget.meter.integer(0)?)?;
                     observed |= source.observed;
                 }
             }
@@ -202,9 +216,9 @@ pub(super) fn classify<'a>(
     }
     let mut pending = reached.iter().copied().collect::<VecDeque<_>>();
     while let Some(state) = pending.pop_front() {
-        budget.work()?;
+        budget.work(1)?;
         for source in &reverse[state] {
-            budget.work()?;
+            budget.work(1)?;
             if reached.insert(*source) {
                 pending.push_back(*source);
             }

@@ -263,7 +263,8 @@ fn the_configversion_state_clauses_check() {
         attribute_types.contains(&&version_number_type),
         "self.versionNumber: Int[0, 1000]: {attribute_types:?}"
     );
-    let parent_type = ValueType::option(ValueType::Reference(parent_order.context().clone()));
+    let parent_type =
+        crate::kernel::option_type(ValueType::Reference(parent_order.context().clone()));
     assert!(
         attribute_types.contains(&&parent_type),
         "self.parent: Option<Reference<Config::ConfigVersion>>: {attribute_types:?}"
@@ -362,7 +363,7 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
         "the dereferenced and the self versionNumber reads: {attributes:?}"
     );
     assert!(
-        attributes.contains(&&ValueType::option(ValueType::Reference(
+        attributes.contains(&&crate::kernel::option_type(ValueType::Reference(
             parent.context().clone()
         )))
     );
@@ -1785,7 +1786,7 @@ fn run_frame_clause_labeled(
         operation: clause.operation().map(|operation| {
             fsl_semantics::model::observation::OperationFacts {
                 declaring: operation.declaring().clone(),
-                declaration: operation.declaration().clone(),
+                declaration: crate::operation_copy(operation.declaration()),
             }
         }),
         operations: Default::default(),
@@ -1800,6 +1801,8 @@ fn run_frame_clause_labeled(
         &provisions,
         &selection,
         limits,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
 }
 
@@ -2073,6 +2076,30 @@ fn attempt_update_refuses_a_declared_delta_mismatch() {
 // healthy-parent/changed-version fixtures (defined below in this file).
 // ---------------------------------------------------------------------------
 
+/// Each admitted object's `versionNumber` as `object=value`, sorted.
+fn version_numbers(
+    environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+) -> Vec<String> {
+    let mut found: Vec<String> = environment
+        .objects()
+        .iter()
+        .filter_map(
+            |(reference, attributes)| match attributes.get("versionNumber")? {
+                filament_exact::FieldValue::Present(filament_exact::Value::Integer(value)) => {
+                    Some(format!(
+                        "{}={}",
+                        reference.object().as_str(),
+                        crate::kernel::integer_text(value)
+                    ))
+                }
+                _ => None,
+            },
+        )
+        .collect();
+    found.sort();
+    found
+}
+
 /// Step 1 (FR-106-AC-1): the healthy-parent snapshot admits one current
 /// observation: `config_history` complete, `root.versionNumber` 1,
 /// `root.parent` absent, `child.versionNumber` 2, `child.parent` present
@@ -2096,11 +2123,12 @@ fn tc464_step1_healthy_parent_admits_one_current_observation() {
         "config_history is admitted complete"
     );
     assert_eq!(observations.self_object.object().as_str(), "child");
-    let rendered = format!("{:?}", current.environment);
-    assert!(
-        rendered.contains(r#"Integer(1)"#) && rendered.contains(r#"Integer(2)"#),
-        "root's and child's versionNumber (1, 2) are both admitted: {rendered}"
+    assert_eq!(
+        version_numbers(&current.environment),
+        ["child=2", "root=1"],
+        "root's and child's versionNumber are both admitted"
     );
+    let rendered = format!("{:?}", current.environment);
     assert!(
         rendered.contains("Absent"),
         "root.parent is admitted absent: {rendered}"
@@ -2221,15 +2249,13 @@ fn tc464_step3_changed_version_invocation_admits_a_full_observation_set() {
         "result is true: {:?}",
         observations.result
     );
-    let pre_rendered = format!("{:?}", pre.environment);
-    let post_rendered = format!("{:?}", post.environment);
     assert!(
-        pre_rendered.contains("Integer(2)"),
-        "pre's child.versionNumber is 2: {pre_rendered}"
+        version_numbers(&pre.environment).contains(&"child=2".to_owned()),
+        "pre's child.versionNumber is 2"
     );
     assert!(
-        post_rendered.contains("Integer(3)"),
-        "post's child.versionNumber is 3: {post_rendered}"
+        version_numbers(&post.environment).contains(&"child=3".to_owned()),
+        "post's child.versionNumber is 3"
     );
 }
 
@@ -2391,7 +2417,7 @@ fn run_tc464_pre_call(
             }),
             parameters: parameters
                 .into_iter()
-                .map(|(name, value)| (filament_exact::Identifier::new(name).unwrap(), value))
+                .map(|(name, value)| (crate::kernel::identifier(name).unwrap(), value))
                 .collect(),
         },
         snapshots,
@@ -2608,7 +2634,7 @@ fn tc464_step5_a_non_reference_parameter_requires_no_population() {
                 key: "a".to_owned(),
             }),
             parameters: BTreeMap::from([(
-                filament_exact::Identifier::new("b").unwrap(),
+                crate::kernel::identifier("b").unwrap(),
                 tc464_reference(archive, "a1"),
             )]),
         },
@@ -2734,7 +2760,7 @@ fn a_supertype_object_refuses_a_subtype_parameter_with_wrong_value_kind() {
                 key: "a".to_owned(),
             }),
             parameters: BTreeMap::from([(
-                filament_exact::Identifier::new("target").unwrap(),
+                crate::kernel::identifier("target").unwrap(),
                 tc464_reference(TC464_CONFIG_HISTORY, "a"),
             )]),
         },
@@ -3141,7 +3167,7 @@ fn run_tc465_with_clauses_under(
         operation: clause.operation().map(|operation| {
             fsl_semantics::model::observation::OperationFacts {
                 declaring: operation.declaring().clone(),
-                declaration: operation.declaration().clone(),
+                declaration: crate::operation_copy(operation.declaration()),
             }
         }),
         operations: Default::default(),
@@ -3166,6 +3192,8 @@ fn run_tc465_with_clauses_under(
                     &provisions,
                     &selection,
                     limits,
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
                 )
             })
             .expect("spawn the admission thread")
@@ -4223,9 +4251,16 @@ fn pre_and_post_snapshots_admitted_under_two_reference_pairs_keep_each_identity(
         format!("{:?}", post_one.environment),
         format!("{:?}", post_two.environment)
     );
-    assert_ne!(
-        format!("{:?}", pre_one.environment),
-        format!("{:?}", post_one.environment),
+    assert!(
+        !pre_one
+            .environment
+            .objects()
+            .same(
+                post_one.environment.objects(),
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )
+            .expect("the closures compare"),
         "pre and post hold different contents, so the equalities above are not vacuous"
     );
     assert_eq!(first.self_object.universe(), second.self_object.universe());
@@ -5705,9 +5740,9 @@ fn a_witnessed_post_state_value_is_admitted_and_reported_exactly() {
     assert_eq!(violation.object.object().as_str(), "child");
     assert_eq!(violation.field.name, "versionNumber");
     assert_eq!(violation.index, None);
-    assert_eq!(violation.range.lower().to_string(), "0");
-    assert_eq!(violation.range.upper().to_string(), "1000");
-    assert_eq!(violation.observed.to_string(), "-1");
+    assert_eq!(crate::kernel::integer_text(violation.range.lower()), "0");
+    assert_eq!(crate::kernel::integer_text(violation.range.upper()), "1000");
+    assert_eq!(crate::kernel::integer_text(&violation.observed), "-1");
     let pre = admitted.pre.expect("a postcondition admits a pre snapshot");
     assert!(pre.out_of_range.is_empty());
 }
@@ -5775,7 +5810,7 @@ fn an_out_of_range_argument_refuses_whatever_the_limits() {
                     key: "a".to_owned(),
                 }),
                 parameters: BTreeMap::from([(
-                    filament_exact::Identifier::new("amount").unwrap(),
+                    crate::kernel::identifier("amount").unwrap(),
                     fsl_semantics::model::observation::SnapshotValue::integer(amount),
                 )]),
             },
@@ -5843,7 +5878,7 @@ fn tc465_check_frame(
     use fsl_semantics::model::observation::{
         admit_frame_invocation, FrameFacts, ObservationLimits, OperationFacts, Provisions,
     };
-    let identifier = |text: &str| filament_exact::Identifier::new(text).expect("an identifier");
+    let identifier = |text: &str| crate::kernel::identifier(text).expect("an identifier");
     let documents =
         tc465_invocation_documents(mutate_pre, mutate_post, |value: &mut serde_json::Value| {
             value["operation"] = json!(operation);
@@ -5867,14 +5902,19 @@ fn tc465_check_frame(
         )
         .expect("the operation resolves");
     let (context, operation_frame) = graph
-        .operation_frame(&selection)
-        .expect("a clause names the operation, so the package holds its frame");
+        .operation_frame(
+            &selection,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
+        .expect("a clause names the operation, so the package holds its frame")
+        .expect("a frame");
     let facts = FrameFacts {
         context,
         frame: operation_frame.frame(),
         operation: OperationFacts {
             declaring: operation_frame.operation().declaring().clone(),
-            declaration: operation_frame.operation().declaration().clone(),
+            declaration: crate::operation_copy(operation_frame.operation().declaration()),
         },
     };
     let provisions = Provisions {
@@ -5890,10 +5930,12 @@ fn tc465_check_frame(
         &provisions,
         &documents.invocation,
         ObservationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .unwrap_or_else(|failure| panic!("expected admission, got {failure:?}"));
     admitted
-        .check_frame(effect)
+        .check_frame(effect, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("check 11 does not fault")
 }
 

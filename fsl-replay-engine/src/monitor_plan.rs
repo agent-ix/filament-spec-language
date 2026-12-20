@@ -9,7 +9,7 @@ use filament_checked::model::temporal::{
     UnaryTemporal,
 };
 use filament_checked::CheckedBody;
-use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
+use filament_exact::{Bounds, NodeKey, Rational, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::library::LibraryName;
 
@@ -57,7 +57,7 @@ impl MonitorSubject {
 }
 
 /// The target's exact counter binding, including the counter unit's scale.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub struct ClockBindingKey {
     counter: String,
     unit: String,
@@ -129,7 +129,7 @@ impl AtomId {
 }
 
 /// An exact rational interval expressed in counter ticks.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub struct TickInterval {
     lower: Rational,
     lower_closed: bool,
@@ -175,7 +175,7 @@ impl TickInterval {
 }
 
 /// A checked atom body and its admitted slot count.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct MonitorAtom {
     id: AtomId,
     body: CheckedBody,
@@ -199,10 +199,26 @@ impl MonitorAtom {
     pub fn slots(&self) -> usize {
         self.slots
     }
+    /// Whether both atoms read the same checked body through the same slots.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the body comparison.
+    pub fn same(
+        &self,
+        other: &Self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        if self.id != other.id || self.slots != other.slots {
+            return Ok(false);
+        }
+        same_body(&self.body, &other.body, bounds, storage)
+    }
 }
 
 /// The checked formula closure and its atom/activation bodies.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct MonitorProgram {
     root: SubformulaId,
     formula: CheckedFormula,
@@ -353,36 +369,139 @@ impl FormulaToken {
 /// AC-39), and the checked body of every helper function in the call
 /// closure of the atoms and the guard (FR-251-AC-38): the clause key names a
 /// callee by its declaration, not its body. No new digest is minted.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlanId {
-    subject: MonitorSubject,
-    binding: ClockBindingKey,
-    uncertainty: Rational,
+#[derive(Debug)]
+pub struct PlanId<'p> {
+    subject: &'p MonitorSubject,
+    binding: &'p ClockBindingKey,
+    uncertainty: &'p Rational,
     max_reading_gap: u64,
-    rate_limit: Rational,
+    rate_limit: &'p Rational,
     root: SubformulaId,
     topology: Vec<FormulaToken>,
     activation: ActivationToken,
-    atoms: Vec<MonitorAtom>,
-    guard: Option<(CheckedBody, usize)>,
-    helpers: BTreeMap<NodeKey, CheckedBody>,
-    intervals: Vec<(SubformulaId, TickInterval)>,
-    buffers: Vec<(SubformulaId, u64)>,
+    atoms: &'p [MonitorAtom],
+    guard: Option<(&'p CheckedBody, usize)>,
+    helpers: &'p BTreeMap<NodeKey, CheckedBody>,
+    intervals: &'p [(SubformulaId, TickInterval)],
+    buffers: &'p [(SubformulaId, u64)],
     activation_capacity: u64,
     exact_positions: bool,
-    step_reads: fsl_eval::simulation::protocol::StepReads,
+    step_reads: &'p fsl_eval::simulation::protocol::StepReads,
 }
 
-/// `Eq` rests on reflexivity of `CheckedBody` equality, which is not total
-/// for every literal: `CheckedLiteral::eq` compares a union value through
-/// `filament_exact::compare_keys`, which yields no order for a float or
-/// population payload, so a union literal carrying one is not equal to
-/// itself. Every other literal compares by key, a float by its IEEE bits.
-/// A `PlanId` whose bodies hold such a union literal is therefore not equal
-/// to itself, and admission refuses that plan rather than admitting it
-/// under a mismatched identity: the failure is a refusal, never a false
-/// match.
-impl Eq for PlanId {}
+impl PlanId<'_> {
+    /// Whether both identities name the same plan, under the caller's
+    /// bounds and storage owner.
+    ///
+    /// Checked bodies compare node by node: operation, type and location,
+    /// literals through [`filament_checked::node::CheckedLiteral::equals`].
+    /// A literal comparison that yields no order (a union holding a float or
+    /// population payload) is not equal, even to itself, so a plan whose
+    /// bodies hold such a literal is refused rather than admitted under a
+    /// mismatched identity.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a literal comparison, a domain copy or a poll.
+    pub fn same(
+        &self,
+        other: &PlanId<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        let plain = self.subject == other.subject
+            && self.binding == other.binding
+            && self.uncertainty == other.uncertainty
+            && self.max_reading_gap == other.max_reading_gap
+            && self.rate_limit == other.rate_limit
+            && self.root == other.root
+            && self.topology == other.topology
+            && self.activation == other.activation
+            && self.intervals == other.intervals
+            && self.buffers == other.buffers
+            && self.activation_capacity == other.activation_capacity
+            && self.exact_positions == other.exact_positions
+            && self.step_reads == other.step_reads
+            && self.atoms.len() == other.atoms.len()
+            && self.helpers.len() == other.helpers.len();
+        if !plain {
+            return Ok(false);
+        }
+        for (left, right) in self.atoms.iter().zip(other.atoms) {
+            if !left.same(right, bounds, storage)? {
+                return Ok(false);
+            }
+        }
+        match (self.guard, other.guard) {
+            (None, None) => {}
+            (Some((left, left_slots)), Some((right, right_slots))) => {
+                if left_slots != right_slots || !same_body(left, right, bounds, storage)? {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+        for ((left_key, left), (right_key, right)) in self.helpers.iter().zip(other.helpers) {
+            if left_key != right_key || !same_body(left, right, bounds, storage)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Whether two checked bodies hold the same nodes in the same order.
+fn same_body(
+    left: &CheckedBody,
+    right: &CheckedBody,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    let mut same = true;
+    left.try_for_each_node_with_work(&mut |_| bounds.poll(), &mut |a| {
+        if same {
+            same = same_node(a, right.node(a.id()), bounds, storage)?;
+        }
+        Ok(())
+    })?;
+    Ok(same)
+}
+
+/// Whether two checked nodes have the same operation, type and location.
+fn same_node(
+    a: filament_checked::node::CheckedNode<'_>,
+    b: filament_checked::node::CheckedNode<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    if a.value_type() != b.value_type() || a.location() != b.location() {
+        return Ok(false);
+    }
+    let mut left_literal = None;
+    let left = a.kind().map_ref(
+        |child| *child,
+        |literal| left_literal = Some(literal),
+        bounds,
+        storage,
+    )?;
+    let mut right_literal = None;
+    let right = b.kind().map_ref(
+        |child| *child,
+        |literal| right_literal = Some(literal),
+        bounds,
+        storage,
+    )?;
+    if left != right {
+        return Ok(false);
+    }
+    match (left_literal, right_literal) {
+        (Some(x), Some(y)) => x.equals(y, bounds, storage),
+        _ => Ok(true),
+    }
+}
 
 /// The clause activation as part of a plan identity.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -397,7 +516,7 @@ pub enum ActivationToken {
 }
 
 /// FR-251: a tick-based monitor plan derived from a checked timed clause.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct TimedMonitorPlan {
     subject: MonitorSubject,
     binding: ClockBindingKey,
@@ -500,14 +619,14 @@ impl TimedMonitorPlan {
     }
     /// The identity of the complete immutable plan, used by FR-252
     /// obligations and by driver admission.
-    pub fn id(&self) -> PlanId {
+    pub fn id(&self) -> PlanId<'_> {
         let program = &self.program;
         PlanId {
-            subject: self.subject.clone(),
-            binding: self.binding.clone(),
-            uncertainty: self.uncertainty.clone(),
+            subject: &self.subject,
+            binding: &self.binding,
+            uncertainty: &self.uncertainty,
             max_reading_gap: self.max_reading_gap,
-            rate_limit: self.rate_limit.clone(),
+            rate_limit: &self.rate_limit,
             root: program.root(),
             topology: program
                 .evaluator_formula()
@@ -520,14 +639,14 @@ impl TimedMonitorPlan {
                 Activation::Origin => ActivationToken::Origin,
                 Activation::Each { guarded } => ActivationToken::Each { guarded },
             },
-            atoms: program.atoms().to_vec(),
-            guard: program.guard.clone(),
-            helpers: program.helpers.clone(),
-            intervals: self.intervals.clone(),
-            buffers: self.buffers.clone(),
+            atoms: program.atoms(),
+            guard: program.guard(),
+            helpers: &program.helpers,
+            intervals: &self.intervals,
+            buffers: &self.buffers,
             activation_capacity: self.activation_capacity,
             exact_positions: self.exact_positions,
-            step_reads: self.step_reads.clone(),
+            step_reads: &self.step_reads,
         }
     }
 }
@@ -551,25 +670,25 @@ impl Default for TimingObligationSettings {
 }
 
 /// One FR-252 obligation handed to code generation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum TimingObligation {
+#[derive(Debug)]
+pub enum TimingObligation<'p> {
     /// The plan agrees with the reference evaluator for traces up to events.
     MonitorAgreement {
         /// The immutable plan being compared.
-        plan: PlanId,
+        plan: PlanId<'p>,
         /// The finite event horizon being proved.
         events: u64,
     },
     /// Tick and event-buffer arithmetic properties for the plan.
     TickArithmetic {
         /// The immutable plan being checked.
-        plan: PlanId,
+        plan: PlanId<'p>,
         /// Counter width in bits.
         width_bits: u32,
         /// Buffer capacities by formula node.
-        buffers: Vec<(SubformulaId, u64)>,
+        buffers: &'p [(SubformulaId, u64)],
         /// Maximum event rate in events per counter unit.
-        rate: Rational,
+        rate: &'p Rational,
     },
     /// A checked contract relates declared timestamp parameters.
     TimestampContract {
@@ -678,7 +797,7 @@ pub enum MonitorPlanRefusal {
 }
 
 /// FR-251's target input, before unit scales are resolved from the package.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct MonitorTarget {
     /// Counter name.
     pub counter: String,
@@ -698,21 +817,20 @@ pub struct MonitorTarget {
 }
 
 /// Generate FR-252's two per-plan obligations.
-pub fn plan_obligations(
-    plan: &TimedMonitorPlan,
+pub fn plan_obligations<'p>(
+    plan: &'p TimedMonitorPlan,
     settings: &TimingObligationSettings,
-) -> [TimingObligation; 2] {
-    let id = plan.id();
+) -> [TimingObligation<'p>; 2] {
     [
         TimingObligation::MonitorAgreement {
-            plan: id.clone(),
+            plan: plan.id(),
             events: settings.agreement_horizon,
         },
         TimingObligation::TickArithmetic {
-            plan: id,
+            plan: plan.id(),
             width_bits: plan.binding.width_bits,
-            buffers: plan.buffers.clone(),
-            rate: plan.rate_limit.clone(),
+            buffers: &plan.buffers,
+            rate: &plan.rate_limit,
         },
     ]
 }
@@ -741,18 +859,27 @@ pub const PLAN_ROOT_BINDINGS: [&str; 17] = [
 
 /// `value` in the canonical rational spelling of FSpec FR-322-AC-114:
 /// reduced, the denominator omitted when it is 1.
-pub fn canonical_rational(value: &Rational) -> String {
+///
+/// # Errors
+///
+/// The kernel stop of rendering either part under the caller's bounds.
+pub fn canonical_rational(
+    value: &Rational,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    let numerator = value.numerator().to_decimal_text(bounds, storage)?;
     if value.is_integer() {
-        value.numerator().to_string()
-    } else {
-        format!("{}/{}", value.numerator(), value.denominator())
+        return Ok(numerator.as_str().to_owned());
     }
+    let denominator = value.denominator().to_decimal_text(bounds, storage)?;
+    Ok(format!("{}/{}", numerator.as_str(), denominator.as_str()))
 }
 
 /// The identity-bearing premises of a plan, as the plan-root node carries
 /// them (FSpec FR-487 "body": `counter_width_bits` to `uncertainty`).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PlanRootPremises {
+pub struct PlanRootPremises<'p> {
     /// `counter`: the counter's name.
     pub counter: String,
     /// `counter_width_bits`.
@@ -760,11 +887,11 @@ pub struct PlanRootPremises {
     /// `max_reading_gap`.
     pub max_reading_gap: u64,
     /// `max_event_rate`, events per tick.
-    pub max_event_rate: Rational,
+    pub max_event_rate: &'p Rational,
     /// `uncertainty`, in ticks.
-    pub uncertainty: Rational,
+    pub uncertainty: &'p Rational,
     /// `buffers`: capacity per buffered subformula, ascending by subformula.
-    pub buffers: Vec<(SubformulaId, u64)>,
+    pub buffers: &'p [(SubformulaId, u64)],
     /// `activation_capacity` (member 16), at least 0.
     pub activation_capacity: u64,
 }
@@ -796,17 +923,16 @@ pub enum PremiseDefect {
     BufferOrder,
 }
 
-impl PlanRootPremises {
+impl PlanRootPremises<'_> {
     /// Check the premises in the reader's order.
     pub fn validate(&self) -> Result<(), PremiseDefect> {
-        let zero = Rational::from_integer(ExactInteger::from(0_i64));
         if !(1..=64).contains(&self.counter_width_bits) {
             return Err(PremiseDefect::CounterWidth);
         }
         if u128::from(self.max_reading_gap) >= (1_u128 << self.counter_width_bits) {
             return Err(PremiseDefect::MaxReadingGap);
         }
-        if self.max_event_rate <= zero {
+        if self.max_event_rate.is_zero() || self.max_event_rate.numerator().is_negative() {
             return Err(PremiseDefect::MaxEventRate);
         }
         if self.buffers.iter().any(|(_, capacity)| *capacity < 1) {
@@ -815,7 +941,7 @@ impl PlanRootPremises {
         if self.counter.is_empty() {
             return Err(PremiseDefect::Counter);
         }
-        if self.uncertainty < zero {
+        if self.uncertainty.numerator().is_negative() {
             return Err(PremiseDefect::Uncertainty);
         }
         if self.buffers.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
@@ -827,14 +953,14 @@ impl PlanRootPremises {
 
 impl TimedMonitorPlan {
     /// The premises the plan-root node carries.
-    pub fn root_premises(&self) -> PlanRootPremises {
+    pub fn root_premises(&self) -> PlanRootPremises<'_> {
         PlanRootPremises {
             counter: self.binding.counter().to_owned(),
             counter_width_bits: self.binding.width_bits(),
             max_reading_gap: self.max_reading_gap,
-            max_event_rate: self.rate_limit.clone(),
-            uncertainty: self.uncertainty.clone(),
-            buffers: self.buffers.clone(),
+            max_event_rate: &self.rate_limit,
+            uncertainty: &self.uncertainty,
+            buffers: &self.buffers,
             activation_capacity: self.activation_capacity,
         }
     }

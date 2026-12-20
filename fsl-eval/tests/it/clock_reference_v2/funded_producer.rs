@@ -1,109 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Admission of the original Clock identity writer with genuine native DATA.
+//! Admission of the original Clock identity writer with genuine native DATA,
+//! under the caller's bounds and storage owner.
 
-use std::cell::{Cell, RefCell};
-
-use filament_exact::{
-    Cancel, Charge, ChargePoint, EffectiveId, Integer, IntegerDecimalBudget, NodeKey,
-    NodeKeyConstructionError, ObjectReference, Reservation, ReservationDenied, UnitId, Value,
-    ValueType,
-};
-use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticPreparationBudget};
+use filament_exact::{CancelCause, Stop, StorageBudget, Value};
 use fsl_semantics::model::clock_reference::identity::{IdentityError, PlaceIdentity};
 use fsl_semantics::model::clock_reference::{encode_identity, encode_identity_text_with};
 use ix_trace_rs::trace;
 
 use super::{
     capture, clock_reference_admission_fixture, expected_place, identity, owner, snapshot,
-    CheckedPackage, ModelNormalizationLimits, ObservationLimits, QSlots, StateModel, LIMITS,
+    CheckedPackage, ModelNormalizationLimits, ObservationLimits, QSlots, StateModel,
 };
+use crate::support::route;
 
-struct Admission<'a> {
-    owner: &'a DiagnosticBudget,
-    denied: &'a RefCell<Option<BudgetStop>>,
-    capacity_calls: &'a Cell<usize>,
-}
-impl Admission<'_> {
-    fn finish(&self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
-        result.map_err(|cause| {
-            if self.denied.borrow().is_none() {
-                *self.denied.borrow_mut() = Some(cause);
-            }
-            ReservationDenied
-        })
-    }
-}
-impl Reservation for Admission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        if self.denied.borrow().is_some() {
-            return Err(ReservationDenied);
-        }
-        self.finish(
-            self.owner
-                .retain(u64::try_from(bytes).expect("native fixture size")),
-        )
-    }
-}
-impl IntegerDecimalBudget for Admission<'_> {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        if self.denied.borrow().is_some() {
-            return Err(ReservationDenied);
-        }
-        self.finish(
-            self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-        )
-    }
-}
+const LIMITS: u64 = 1_000_000;
 
-impl DiagnosticPreparationBudget for Admission<'_> {
-    fn construct_type_input(
-        &mut self,
-        _: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        )
-            -> Result<filament_exact::ValueType, filament_exact::ReservationDenied>,
-    ) -> Result<filament_exact::ValueType, filament_exact::ReservationDenied> {
-        unreachable!("this fixture never invokes an original fresh descriptor factory")
-    }
-    fn retain_value_input(&mut self, _: &Value) -> Result<(), ReservationDenied> {
-        unreachable!("the original text encoder copies no native Value")
-    }
-    fn retain_reference_input(&mut self, _: &ObjectReference) -> Result<(), ReservationDenied> {
-        unreachable!("the original text encoder borrows its actual owner")
-    }
-    fn retain_enum_members_input(
-        &mut self,
-        _: &filament_semantic_value::enumeration::EnumMemberIndex,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        unreachable!("this exact native component does not copy an equality enum index")
-    }
-
-    fn retain_type_input(&mut self, _: &ValueType) -> Result<(), ReservationDenied> {
-        unreachable!("no descriptor copy in the original text encoder")
-    }
-    fn retain_node_input(&mut self, _: &NodeKey) -> Result<(), ReservationDenied> {
-        unreachable!("no node copy in the original text encoder")
-    }
-    fn retain_effective_input(&mut self, _: &EffectiveId) -> Result<(), ReservationDenied> {
-        unreachable!("no effective identity copy in the original text encoder")
-    }
-    fn retain_unit_input(&mut self, _: &UnitId) -> Result<(), ReservationDenied> {
-        unreachable!("no unit copy in the original text encoder")
-    }
-    fn construct_node_input(
-        &mut self,
-        _: &mut dyn FnMut(
-            &mut dyn FnMut(usize) -> Result<(), ReservationDenied>,
-        ) -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>>,
-    ) -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>> {
-        unreachable!("no node construction in the original text encoder")
-    }
-    fn permit_allocation(&mut self, _: usize) -> Result<(), ReservationDenied> {
-        self.work(0)?;
-        self.capacity_calls.set(self.capacity_calls.get() + 1);
-        Ok(())
-    }
+fn encode(
+    native_owner: &filament_exact::ObjectReference,
+    identity: &PlaceIdentity,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> Result<String, IdentityError> {
+    encode_identity_text_with(
+        native_owner,
+        identity,
+        filament_canonical::Limits::new(LIMITS),
+        bounds,
+        storage,
+    )
 }
 
 fn with_native_data(run: impl FnOnce(&filament_exact::ObjectReference, &PlaceIdentity, &str)) {
@@ -111,17 +35,36 @@ fn with_native_data(run: impl FnOnce(&filament_exact::ObjectReference, &PlaceIde
     let package = CheckedPackage::link(checked.graph);
     let model = StateModel::new(
         package.model_inputs(),
-        package.checked().scope().types(),
+        crate::kernel::built(
+            package
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &checked.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("original checked model");
     let seed = snapshot(&expected_place("c1", "x"), &expected_place("c2", "x"), true);
     let (state, _) = model
-        .admit_initial(&seed, &identity(), ObservationLimits::default())
+        .admit_initial(
+            &seed,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("actual v2 initial state");
     let observation = model
-        .observation(&state, identity())
+        .observation(
+            &state,
+            identity(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("original actual observation");
     let owner = owner(&observation.environment, "c1");
     let Value::ClockReference(reference) = capture(&package, &checked.packages, &seed, 0, "c1")
@@ -138,289 +81,111 @@ fn with_native_data(run: impl FnOnce(&filament_exact::ObjectReference, &PlaceIde
 #[test]
 fn funded_native_clock_text_equals_the_original_retained_conversion() {
     with_native_data(|native_owner, identity, actual_text| {
-        let limits = filament_canonical::Limits::new(1_000_000);
-        let original =
-            encode_identity(native_owner, identity, limits).expect("original native conversion");
-        let cancel = Cancel::new();
-        let owner = DiagnosticBudget::new(1_000_000, LIMITS, &cancel);
-        let denied = RefCell::new(None);
-        let text = encode_identity_text_with(
+        let bounds = route::bounds();
+        let storage = route::builder(route::STORAGE_BYTES);
+        let original = encode_identity(
             native_owner,
             identity,
-            limits,
-            &mut Admission {
-                owner: &owner,
-                denied: &denied,
-                capacity_calls: &Cell::new(0),
-            },
+            filament_canonical::Limits::new(LIMITS),
+            &bounds,
+            &storage,
         )
-        .expect("the funded original codec completes");
+        .expect("original native conversion");
+        let text = encode(native_owner, identity, &bounds, &storage)
+            .expect("the bounded original codec completes");
         assert_eq!(text, original.object().as_str());
         assert_eq!(text, actual_text, "same actual place/owner/population data");
         assert_eq!(original.universe(), native_owner.universe());
-        assert!(denied.borrow().is_none());
-        assert!(owner.usage().retained_bytes > 0);
-        assert!(owner.usage().work_units > 0);
-    });
-}
-
-#[trace("FR-106-AC-80", "FR-226-AC-13")]
-#[test]
-fn denied_native_clock_writer_growth_keeps_its_actual_owner_and_prefix() {
-    with_native_data(|native_owner, identity, actual_text| {
-        let cancel = Cancel::new();
-        let owner = DiagnosticBudget::new(0, LIMITS, &cancel);
-        let denied = RefCell::new(None);
-        let result = encode_identity_text_with(
-            native_owner,
-            identity,
-            filament_canonical::Limits::new(1_000_000),
-            &mut Admission {
-                owner: &owner,
-                denied: &denied,
-                capacity_calls: &Cell::new(0),
-            },
-        );
-        assert!(
-            matches!(result, Err(IdentityError::Canonical(filament_canonical::Error::AdmissionDenied {
-                request: filament_canonical::ReservationRequest::Initialized { bytes, .. },
-            })) if bytes > 0)
-        );
-        assert!(
-            matches!(denied.into_inner(), Some(BudgetStop::Limit(limit)) if limit.setting() == fsl_foundation::setting::Setting::AnalysisRetainedBytes && limit.configured_bound() == 0 && limit.actual() > 0)
-        );
         assert_eq!(
-            owner.usage().retained_bytes,
+            storage.live(),
             0,
-            "the denied initialized data did not consume its charge"
-        );
-        assert!(
-            owner.usage().work_units > 0,
-            "already admitted validation work remains accounted"
-        );
-        assert_eq!(
-            encode_identity(
-                native_owner,
-                identity,
-                filament_canonical::Limits::new(1_000_000)
-            )
-            .expect("original admitted input remains intact")
-            .object()
-            .as_str(),
-            actual_text
+            "the writer holds no byte after it returns"
         );
     });
 }
 
+/// The smallest builder bound the writer completes under admits it; one byte
+/// less refuses with the storage stop, and neither leaves a live byte.
 #[trace("FR-106-AC-80", "FR-226-AC-13")]
 #[test]
-fn native_clock_encoder_exact_initialized_cost_keeps_original_data_and_first_stop() {
+fn a_short_storage_bound_refuses_the_native_clock_writer() {
     with_native_data(|native_owner, identity, actual_text| {
-        let request = Cancel::new();
-        let _polls = request.count_charges();
-        let probe = DiagnosticBudget::new(1_000_000, LIMITS, &request);
-        let denied = RefCell::new(None);
-        let capacity_calls = Cell::new(0);
-        assert_eq!(
-            encode_identity_text_with(
-                native_owner,
-                identity,
-                filament_canonical::Limits::new(1_000_000),
-                &mut Admission {
-                    owner: &probe,
-                    denied: &denied,
-                    capacity_calls: &capacity_calls
-                }
-            )
-            .unwrap(),
-            actual_text,
-        );
-        let exact = probe.usage().retained_bytes;
-        assert!(
-            exact > u64::try_from(actual_text.len()).unwrap(),
-            "the real native temporary and output buffers also have initialized ownership"
-        );
-        assert!(capacity_calls.get() > 0);
-        for bound in [0, exact - 1, exact, exact + 1] {
-            let owner = DiagnosticBudget::new(bound, LIMITS, &request);
-            let denied = RefCell::new(None);
-            let calls = Cell::new(0);
-            let mut admission = Admission {
-                owner: &owner,
-                denied: &denied,
-                capacity_calls: &calls,
-            };
-            let result = encode_identity_text_with(
-                native_owner,
-                identity,
-                filament_canonical::Limits::new(1_000_000),
-                &mut admission,
-            );
-            if bound >= exact {
-                assert_eq!(result.unwrap(), actual_text);
-                assert_eq!(owner.usage().retained_bytes, exact);
-                assert!(denied.borrow().is_none());
+        let bounds = route::bounds();
+        let admits = |bytes: u64| {
+            let storage = route::builder(bytes);
+            let result = encode(native_owner, identity, &bounds, &storage);
+            assert_eq!(storage.live(), 0, "no byte stays held at bound {bytes}");
+            result
+        };
+        let (mut low, mut high) = (0_u64, LIMITS);
+        assert_eq!(admits(high).expect("the roomy bound admits"), actual_text);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if admits(middle).is_ok() {
+                high = middle;
             } else {
-                assert!(matches!(
-                    result,
-                    Err(IdentityError::Canonical(
-                        filament_canonical::Error::ReservationDenied { .. }
-                            | filament_canonical::Error::AdmissionDenied {
-                                request: filament_canonical::ReservationRequest::Initialized { .. },
-                            }
-                    ))
-                ));
-                assert!(
-                    matches!(&*denied.borrow(), Some(BudgetStop::Limit(original))
-                    if original.setting() == fsl_foundation::setting::Setting::AnalysisRetainedBytes
-                        && original.configured_bound() == bound)
-                );
-                assert!(owner.usage().retained_bytes <= bound);
-                let first = denied.borrow().clone();
-                owner.cancel(filament_exact::CancelCause::Requested);
-                assert!(encode_identity_text_with(
-                    native_owner,
-                    identity,
-                    filament_canonical::Limits::new(1_000_000),
-                    &mut admission
-                )
-                .is_err());
-                assert_eq!(*denied.borrow(), first);
+                low = middle + 1;
             }
         }
-        assert_eq!(request.charges(), 0);
-        assert_eq!(request.tripped(), None);
+        assert!(high > 0, "the writer holds bytes while it encodes");
+        assert_eq!(admits(high).expect("the held bytes admit"), actual_text);
+        assert!(matches!(
+            admits(high - 1),
+            Err(IdentityError::Stopped(Stop::Physical(_)))
+        ));
     });
 }
 
 #[trace("FR-226-AC-13")]
 #[test]
-fn native_clock_encoder_keeps_original_work_cancel_and_owner_mismatch_prefixes() {
+fn a_cancelled_native_clock_writer_reports_the_cause_and_an_owner_mismatch_is_malformed() {
     with_native_data(|native_owner, identity, actual_text| {
-        let request = Cancel::new();
-        let _polls = request.count_charges();
-        for cancelled in [false, true] {
-            let mut limits = LIMITS;
-            if !cancelled {
-                limits.work_units = 0;
-            }
-            let owner = DiagnosticBudget::new(1_000_000, limits, &request);
-            if cancelled {
-                owner.cancel(filament_exact::CancelCause::Requested);
-            }
-            let denied = RefCell::new(None);
-            let calls = Cell::new(0);
-            let result = encode_identity_text_with(
-                native_owner,
-                identity,
-                filament_canonical::Limits::new(1_000_000),
-                &mut Admission {
-                    owner: &owner,
-                    denied: &denied,
-                    capacity_calls: &calls,
-                },
-            );
-            assert!(matches!(
-                result,
-                Err(IdentityError::Canonical(
-                    filament_canonical::Error::ReservationDenied { requested: 0 }
-                ))
-            ));
-            if cancelled {
-                assert_eq!(
-                    *denied.borrow(),
-                    Some(BudgetStop::Cancelled(
-                        filament_exact::CancelCause::Requested
-                    ))
-                );
-            } else {
-                assert!(
-                    matches!(&*denied.borrow(), Some(BudgetStop::Accounting(original))
-                    if original.limit_kind == filament_exact::LimitKind::WorkUnits
-                        && original.limit == 0 && original.consumed == 0)
-                );
-            }
-            assert_eq!(owner.usage().retained_bytes, 0);
-            assert_eq!(calls.get(), 0);
-        }
+        let storage = route::builder(route::STORAGE_BYTES);
+        let cancelled = route::cancelled(CancelCause::Requested);
+        assert!(matches!(
+            encode(native_owner, identity, &cancelled, &storage),
+            Err(IdentityError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
+        ));
+        assert_eq!(storage.live(), 0);
         let mut mismatched = identity.clone();
         mismatched.owner.push('x');
-        let owner = DiagnosticBudget::new(1_000_000, LIMITS, &request);
-        let denied = RefCell::new(None);
-        let calls = Cell::new(0);
         assert!(matches!(
-            encode_identity_text_with(
-                native_owner,
-                &mismatched,
-                filament_canonical::Limits::new(1_000_000),
-                &mut Admission {
-                    owner: &owner,
-                    denied: &denied,
-                    capacity_calls: &calls
-                }
-            ),
+            encode(native_owner, &mismatched, &route::bounds(), &storage),
             Err(IdentityError::Malformed)
         ));
-        assert!(matches!(
-            encode_identity(
-                native_owner,
-                &mismatched,
-                filament_canonical::Limits::new(1_000_000)
-            ),
-            Err(IdentityError::Malformed)
-        ));
-        assert_eq!(owner.usage().retained_bytes, 0);
-        assert_eq!(calls.get(), 0);
-        assert!(denied.borrow().is_none());
         assert_eq!(
-            identity
-                .encode(filament_canonical::Limits::new(1_000_000))
-                .unwrap(),
+            encode(native_owner, identity, &route::bounds(), &storage)
+                .expect("the admitted input remains intact"),
             actual_text
         );
-        assert_eq!(request.charges(), 0);
-        assert_eq!(request.tripped(), None);
     });
 }
 
 #[trace("FR-106-AC-80", "FR-226-AC-13")]
 #[test]
-fn native_clock_encoder_original_identity_limit_precedes_later_local_cancel() {
+fn native_clock_encoder_identity_byte_limit_is_not_a_storage_stop() {
     with_native_data(|native_owner, identity, actual_text| {
-        let request = Cancel::new();
-        let _polls = request.count_charges();
-        let owner = DiagnosticBudget::new(1_000_000, LIMITS, &request);
-        let denied = RefCell::new(None);
-        let calls = Cell::new(0);
+        let bounds = route::bounds();
+        let storage = route::builder(route::STORAGE_BYTES);
         let result = encode_identity_text_with(
             native_owner,
             identity,
             filament_canonical::Limits::new(0),
-            &mut Admission {
-                owner: &owner,
-                denied: &denied,
-                capacity_calls: &calls,
-            },
+            &bounds,
+            &storage,
         );
-        owner.cancel(filament_exact::CancelCause::Requested);
         assert!(
-            matches!(result, Err(IdentityError::Canonical(filament_canonical::Error::Limit(original)))
+            matches!(&result, Err(IdentityError::Canonical(filament_canonical::Error::Limit(original)))
             if original.kind == filament_canonical::LimitKind::CanonicalBytes
-                && original.bound == 0 && original.required == 1)
+                && original.bound == 0 && original.required == 1),
+            "{result:?}"
         );
-        assert!(
-            denied.borrow().is_none(),
-            "native byte ceiling is not an owner denial"
-        );
-        assert_eq!(owner.usage().retained_bytes, 0);
-        assert_eq!(calls.get(), 0);
+        assert_eq!(storage.live(), 0);
         assert_eq!(
-            identity
-                .encode(filament_canonical::Limits::new(1_000_000))
-                .unwrap(),
+            encode(native_owner, identity, &bounds, &storage).expect("roomy limits admit"),
             actual_text
         );
-        assert_eq!(request.charges(), 0);
-        assert_eq!(request.tripped(), None);
     });
 }

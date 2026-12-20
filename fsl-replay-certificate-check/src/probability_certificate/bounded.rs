@@ -99,11 +99,12 @@ pub(super) fn enumerate(
     binding: Option<&ObjectReference>,
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(CheckerGraph, BTreeMap<ProbabilityProductKey, u64>), ProbabilityDocumentError> {
     enumerate_controlled(
-        system, formula, context, binding, workload, limits, exec, failure, None,
+        system, formula, context, binding, workload, limits, cancel, failure, meter, None,
     )
 }
 
@@ -115,8 +116,9 @@ pub(super) fn enumerate_with_budget(
     binding: Option<&ObjectReference>,
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<(CheckerGraph, BTreeMap<ProbabilityProductKey, u64>), ProbabilityDocumentError> {
     enumerate_controlled(
@@ -126,8 +128,9 @@ pub(super) fn enumerate_with_budget(
         binding,
         workload,
         limits,
-        exec,
+        cancel,
         failure,
+        meter,
         Some(storage),
     )
 }
@@ -141,11 +144,13 @@ fn enumerate_controlled(
     binding: Option<&ObjectReference>,
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    exec: &Exec<'_>,
+    cancel: &Cancel,
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
-    scope: Option<&mut u64>,
+    meter: &ProbabilityCheck<'_>,
+    storage: Option<&mut u64>,
 ) -> Result<(CheckerGraph, BTreeMap<ProbabilityProductKey, u64>), ProbabilityDocumentError> {
-    let budgeted = scope.is_some();
+    let budgeted = storage.is_some();
+    let scope = storage.map(|storage| (meter, storage));
     let scope = std::cell::RefCell::new(scope);
     fn grow<T>(
         rows: &mut Vec<T>,
@@ -164,15 +169,15 @@ fn enumerate_controlled(
         Ok(())
     }
     let reserve = |bytes: usize| -> Result<(), ProbabilityDocumentError> {
-        if let Some(storage) = scope.borrow_mut().as_mut() {
-            let mut admission = ProbabilityKeyAdmission::new(exec, storage, limits.storage_bytes);
-            filament_canonical::Reservation::reserve(&mut admission, bytes).map_err(|_| {
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
-            })?;
+        if let Some((meter, storage)) = scope.borrow_mut().as_mut() {
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+            crate::ProbabilityKeyAdmission::reserve(&mut admission, bytes)
+                .map_err(|_| admission.denied())?;
         }
         Ok(())
     };
-    poll_cancel(exec)?;
+    poll_cancel(cancel)?;
     if limits.states == 0 {
         return Err(state_limit(0, 1));
     }
@@ -191,12 +196,15 @@ fn enumerate_controlled(
     let read = |state: &ModelSimState,
                 failure: &mut dyn FnMut(crate::ExactProbBuildIssue)|
      -> Result<bool, ProbabilityDocumentError> {
-        poll_cancel(exec)?;
+        poll_cancel(cancel)?;
         let reading = system
-            .state_predicates(state, &[(predicate, binding)])
-            .map_err(|stop| {
-                failure(crate::ExactProbBuildIssue::Expansion(stop));
-                ExactProbabilityGraphError::ExpansionRefused
+            .state_predicates(state, &[(predicate, binding)], &mut meter.ctx_mut())
+            .map_err(|mut stop| match stop.kernel.take() {
+                Some(kernel) => meter.stop_error(*kernel),
+                None => {
+                    failure(crate::ExactProbBuildIssue::Expansion(stop));
+                    ExactProbabilityGraphError::ExpansionRefused.into()
+                }
             })?
             .into_iter()
             .next()
@@ -217,7 +225,7 @@ fn enumerate_controlled(
             }
         }
     };
-    let initial = system.try_initial()?;
+    let initial = system.try_initial(&mut meter.ctx_mut())?;
     let [first] = initial.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
@@ -226,15 +234,15 @@ fn enumerate_controlled(
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let first_control = Control::read(&monitor, first_control)?;
     let key_of = |model: &ModelSimState, control: Control, monitor: &BoundedMonitor| {
-        if let Some(storage) = scope.borrow_mut().as_mut() {
-            let mut admission = ProbabilityKeyAdmission::new(exec, storage, limits.storage_bytes);
+        if let Some((meter, storage)) = scope.borrow_mut().as_mut() {
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
             let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
             let encoded = (|| {
                 let bytes = system.state_key_bytes_with_budget(
                     model,
                     identity,
-                    &mut admission,
-                    exec.bounds().cancel(),
+                    &admission.meter().ctx(),
                 )?;
                 let monitor = control.key(monitor).map_err(|_| {
                     fsl_eval::simulation::model::ModelKeyError::Unsupported(
@@ -246,8 +254,7 @@ fn enumerate_controlled(
                     &bytes,
                     Some(&monitor),
                     identity,
-                    &mut admission,
-                    exec,
+                    &admission.meter().ctx(),
                 )
             })();
             return encoded.map_err(|error| admission.refusal(error));
@@ -256,8 +263,9 @@ fn enumerate_controlled(
             .state_key(
                 model,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &meter.ctx(),
             )
-            .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            .map_err(state_key_error)?;
         model_product_key(
             binding,
             &bytes,
@@ -266,7 +274,7 @@ fn enumerate_controlled(
                 bytes: limits.bytes,
                 storage_bytes: limits.storage_bytes,
             },
-            exec,
+            cancel,
         )
     };
     let root = key_of(first, first_control, &monitor)?;
@@ -280,13 +288,21 @@ fn enumerate_controlled(
                 Control,
             )>()),
     )?;
-    let mut queue = VecDeque::from([(root.clone(), first.clone(), first_control)]);
+    let first = system
+        .clone_state_within(
+            first,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            meter.bounds(),
+            meter.storage(),
+        )
+        .map_err(|error| meter.key_refusal(error))?;
+    let mut queue = VecDeque::from([(root.clone(), first, first_control)]);
     let mut seen = BTreeSet::from([root.clone()]);
     let mut states = BTreeMap::new();
     let mut ranks = BTreeMap::new();
     let mut edge_count = 0usize;
     while let Some((key, model, control)) = queue.pop_front() {
-        poll_cancel(exec)?;
+        poll_cancel(cancel)?;
         reserve(
             key.as_bytes()
                 .len()
@@ -307,18 +323,19 @@ fn enumerate_controlled(
         let Control::Running(running) = control else {
             return Err(ExactProbabilityGraphError::ExpansionRefused.into());
         };
-        let distributions = if let Some(storage) = scope.borrow_mut().as_mut() {
-            let mut admission = ProbabilityKeyAdmission::new(exec, storage, limits.storage_bytes);
+        let distributions = if let Some((meter, storage)) = scope.borrow_mut().as_mut() {
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
             model_distributions_with_budget(
                 system,
                 &model,
                 workload,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                exec,
+                cancel,
             )?
         } else {
-            model_distributions(system, &model, workload, exec, failure)?
+            model_distributions(system, &model, workload, cancel, meter, failure)?
         };
         let mut choices = Vec::new();
         let mut successors = Vec::new();
@@ -333,13 +350,13 @@ fn enumerate_controlled(
                     return Err(ExactProbabilityGraphError::ExpansionRefused.into())
                 }
             };
-            successors.push(vec![(rational(1), model, Control::Decided(closed))]);
+            successors.push(vec![(meter.integer(1)?, model, Control::Decided(closed))]);
         } else {
             for (_, distribution) in distributions {
                 let mut next = Vec::new();
                 for (probability, post) in distribution {
-                    poll_cancel(exec)?;
-                    if probability == rational(0) {
+                    poll_cancel(cancel)?;
+                    if probability.is_zero() {
                         continue;
                     }
                     let state = monitor
@@ -353,7 +370,7 @@ fn enumerate_controlled(
         for distribution in successors {
             let mut choice = Vec::new();
             for (probability, post, control) in distribution {
-                poll_cancel(exec)?;
+                poll_cancel(cancel)?;
                 let target = key_of(&post, control, &monitor)?;
                 edge_count = edge_count
                     .checked_add(1)

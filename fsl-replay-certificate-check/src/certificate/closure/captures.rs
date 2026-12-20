@@ -18,12 +18,31 @@ pub(super) fn keyable(ty: &ValueType) -> bool {
     }
 }
 
-#[derive(Clone)]
 struct Lane {
     monitor: StateId,
     values: Vec<Value>,
     bound: Option<CaptureBound>,
     armed: bool,
+}
+
+impl Lane {
+    /// A copy of this lane, each captured value admitted against the route.
+    fn copy(
+        &self,
+        route: &(impl crate::certificate::exact_ops::Route + ?Sized),
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut values = Vec::new();
+        growth(&mut values, self.values.len(), route)?;
+        for value in &self.values {
+            values.push(value.checked_copy(route.bounds(), route.storage())?);
+        }
+        Ok(Self {
+            monitor: self.monitor,
+            values,
+            bound: self.bound,
+            armed: self.armed,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -65,7 +84,7 @@ struct Pending<S: SubjectSystem> {
     lanes: Vec<Lane>,
 }
 
-impl<S: ClauseConstraints> Check<'_, S> {
+impl<S: ClauseConstraints> Check<'_, '_, S> {
     /// Explore the independently rebuilt monitor for every activation.
     /// Capture initializers run once at its own activation; no supplied key
     /// or producer monitor state is used to evaluate a letter.
@@ -259,7 +278,13 @@ impl<S: ClauseConstraints> Check<'_, S> {
     }
 
     fn capture_bad_state(&self, keys: &SafetyStates, state: &S::State) -> Step<Halt> {
-        let model = self.system.encoded_state_key(state, self.limits.identity)?;
+        let model = self
+            .exec
+            .read(|ctx| {
+                self.system
+                    .encoded_state_key(state, self.limits.identity, ctx)
+            })
+            .map_err(key_halt)?;
         let automaton = keys.key(&[]).map_err(ClosureRefusal::from)?;
         Ok(Self::reject(
             CertificateRule::BadState,
@@ -272,7 +297,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
 
     fn capture_stop(&self, stop: AtomStop) -> Halt {
         match stop {
-            AtomStop::Stopped(record) => record_halt(record),
+            AtomStop::Stopped(stop) => Halt::Kernel(stop),
             AtomStop::FamilyIncomplete(cause) => family_incomplete(*cause),
             AtomStop::Encoding(error) => ClosureRefusal::Canonical(error).into(),
             AtomStop::Fault(internal) => ClosureRefusal::Fault(internal).into(),
@@ -306,8 +331,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
         }
         let atom_state = self.system.atom_state(state);
         let active = if matches!(clause.activation(), Activation::Each { guarded: true }) {
-            match letters
-                .activation(binding, &atom_state, self.exec)
+            match self
+                .exec
+                .eval(|ctx| letters.activation(binding, &atom_state, ctx))
                 .map_err(|stop| self.capture_stop(stop))?
             {
                 AtomReading::True => true,
@@ -321,7 +347,8 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut armed = Vec::new();
         for lane in previous {
             if lane.armed {
-                armed.push(lane.clone());
+                growth(&mut armed, 1, &self.exec)?;
+                armed.push(lane.copy(&self.exec)?);
             } else {
                 next.push(self.read_capture_lane(
                     keys,
@@ -352,8 +379,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let owner = position.and_then(StepPosition::instance);
         let mut forks = Vec::new();
         if activates {
-            let (reading, values) = letters
-                .capture_values(binding, &atom_state, self.exec)
+            let (reading, values) = self
+                .exec
+                .eval(|ctx| letters.capture_values(binding, &atom_state, ctx))
                 .map_err(|stop| self.capture_stop(stop))?;
             if !matches!(reading, CaptureReading::Fixed) {
                 return Err(self.capture_bad_state(keys, state)?);
@@ -386,7 +414,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         if scoped {
             if let Some(position) = position.filter(|position| position.starts()) {
                 for origin in &armed {
-                    let mut fork = origin.clone();
+                    let mut fork = origin.copy(&self.exec)?;
                     fork.bound = position.instance().map(|instance| CaptureBound {
                         instance,
                         removed: false,
@@ -453,14 +481,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut letter = Letter::default();
         for (index, atom) in automaton.atoms().iter().enumerate() {
             self.poll()?;
-            match letters
-                .atom_under(
-                    *atom,
-                    binding,
-                    &self.system.atom_state(state),
-                    &lane.values,
-                    self.exec,
-                )
+            let atom_state = self.system.atom_state(state);
+            match self
+                .exec
+                .eval(|ctx| letters.atom_under(*atom, binding, &atom_state, &lane.values, ctx))
                 .map_err(|stop| self.capture_stop(stop))?
             {
                 AtomReading::True => {
@@ -486,7 +510,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         {
             letter = letter.with(uncounted);
         }
-        let mut next = lane.clone();
+        let mut next = lane.copy(&self.exec)?;
         next.monitor = monitor
             .step(lane.monitor, letter)
             .map_err(|error| self.automaton_error(error))?;

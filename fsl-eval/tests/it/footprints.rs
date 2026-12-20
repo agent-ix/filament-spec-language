@@ -3,6 +3,7 @@
 //! of model transitions, derived from checked clauses and frames, decided
 //! independent or dependent, and enforced against what a step reads.
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +11,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::FormulaNode;
-use filament_exact::{ObjectId, ObjectReference, ScalarLimits, Value, ValueType};
+use filament_exact::{ObjectReference, StorageBox, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -211,7 +212,12 @@ struct Subject {
 /// The fixture `document` checked with `clauses` as its unit.
 fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
          profile t0 = \"filament.temporal.infinite-trace/v1\";\n\
@@ -233,6 +239,8 @@ fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -250,6 +258,8 @@ fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
         built,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the unit assembles");
     let graph = declarations
@@ -334,9 +344,16 @@ impl Subject {
     fn model(&self) -> fsl_semantics::model::state::StateModel {
         fsl_semantics::model::state::StateModel::new(
             self.package.checked().model_selections(),
-            self.package.checked().scope().types(),
+            self.package
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route admits the type environment copy"),
             &self.packages,
             ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("model views")
     }
@@ -349,10 +366,12 @@ impl Subject {
             &self.packages,
             ModelNormalizationLimits::default(),
             &key(object_type),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("universe derives")
         .expect("the type is declared");
-        ObjectReference::new(universe, effective, ObjectId::new(object).expect("an id"))
+        crate::object_reference(universe, effective, crate::object_id(object))
     }
 
     fn system<'s>(
@@ -360,28 +379,30 @@ impl Subject {
         initial: DocumentRef,
         universes: &[(&str, &[&str])],
     ) -> ModelSystem<'s> {
-        ModelSystem::new(ModelSimulationRequest {
-            input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
-            packages: &self.packages,
-            snapshots: &self.snapshots,
-            initial: vec![initial],
-            universes: universes
-                .iter()
-                .map(|(population, keys)| PopulationUniverse {
-                    population: key(population),
-                    keys: keys.iter().map(|key| (*key).to_owned()).collect(),
-                })
-                .collect(),
-            limits: fsl_eval::simulation::model::SubjectRunLimits {
-                normalization: ModelNormalizationLimits::default(),
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+        ModelSystem::new(
+            ModelSimulationRequest {
+                input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
+                packages: &self.packages,
+                snapshots: &self.snapshots,
+                initial: vec![initial],
+                universes: universes
+                    .iter()
+                    .map(|(population, keys)| PopulationUniverse {
+                        population: key(population),
+                        keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+                    })
+                    .collect(),
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: UNLIMITED,
-                emit: fsl_package::EmitLimits::fixture(),
             },
-        })
+            &mut route::root(&route::bounds()),
+        )
         .expect("the system admits")
     }
 
@@ -405,13 +426,16 @@ impl Subject {
         let identity = model
             .type_identity(&key(object_type))
             .expect("the type is declared");
-        let OperationLookup::Declared {
+        let Ok(OperationLookup::Declared {
             declaring,
             operation,
-        } = graph
-            .scope()
-            .operations()
-            .resolve(graph.scope().types(), identity.clone(), operation)
+        }) = graph.scope().operations().resolve(
+            graph.scope().types(),
+            identity.clone(),
+            operation,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         else {
             panic!("{object_type} declares no operation {operation}");
         };
@@ -441,24 +465,12 @@ impl Subject {
             declaring,
             operation,
             &arguments,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("a footprint derives")
     }
 }
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 // ---------------------------------------------------------------------------
 // Transitions and their canonical texts
@@ -653,7 +665,10 @@ fn footprint_of(
         .map(|argument| reference_text(argument))
         .collect();
     system
-        .footprint(&transition("Counter", operation, receiver, arguments))
+        .footprint(
+            &transition("Counter", operation, receiver, arguments),
+            &route::root(&route::bounds()),
+        )
         .expect("a footprint instantiates")
 }
 
@@ -786,14 +801,20 @@ fn a_read_outside_the_footprint_stops_the_expansion_naming_it() {
     let start = counters_start(&mut subject);
     let system = subject.system(start, &COUNTER_KEYS);
     let state = &system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")[0];
     let a = subject.reference("Counter", "a");
     let bump_a = transition("Counter", "bump", &a, Vec::new());
 
-    let unenforced = system.successors(state).expect("the state expands");
+    let unenforced = system
+        .successors(state, &mut route::root(&route::bounds()))
+        .expect("the state expands");
     let derived = system
-        .successors_within(state, &|_| BTreeSet::new())
+        .successors_within(
+            state,
+            &|_| BTreeSet::new(),
+            &mut route::root(&route::bounds()),
+        )
         .expect("the derived footprint admits every read");
     let transitions = |successors: &[(ModelTransition, ModelSimState)]| {
         successors
@@ -813,7 +834,9 @@ fn a_read_outside_the_footprint_stops_the_expansion_naming_it() {
             BTreeSet::new()
         }
     };
-    let Err(WithinStop::Violation(violation)) = system.successors_within(state, &narrowed) else {
+    let Err(WithinStop::Violation(violation)) =
+        system.successors_within(state, &narrowed, &mut route::root(&route::bounds()))
+    else {
         panic!("the narrowed footprint must stop the expansion");
     };
     assert_eq!(violation.transition, bump_a);
@@ -833,7 +856,7 @@ fn a_post_state_read_outside_the_footprint_stops_the_expansion() {
     let start = counters_start(&mut subject);
     let system = subject.system(start, &COUNTER_KEYS);
     let state = &system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs")[0];
     let (a, b) = (
         subject.reference("Counter", "a"),
@@ -849,7 +872,9 @@ fn a_post_state_read_outside_the_footprint_stops_the_expansion() {
             BTreeSet::new()
         }
     };
-    let Err(WithinStop::Violation(violation)) = system.successors_within(state, &narrowed) else {
+    let Err(WithinStop::Violation(violation)) =
+        system.successors_within(state, &narrowed, &mut route::root(&route::bounds()))
+    else {
         panic!("the narrowed footprint must stop the expansion");
     };
     assert_eq!(violation.transition, copy_a);
@@ -858,7 +883,7 @@ fn a_post_state_read_outside_the_footprint_stops_the_expansion() {
     assert_eq!(violation.cause().code(), "runtime_invariant");
 }
 
-fn frame_objects(objects: &StateObjects) -> Vec<FrameObject<'_, Value>> {
+fn frame_objects(objects: &StateObjects) -> Vec<FrameObject<'_, StorageBox<Value>>> {
     objects
         .iter()
         .map(|(key, object)| FrameObject {
@@ -882,7 +907,7 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     let a = subject.reference("Counter", "a");
 
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
 
     // Every step of every reachable state, with no free key to create under,
@@ -894,7 +919,7 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     };
     let mut seen = BTreeSet::new();
     let mut pending = closed
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");
     let mut steps = 0_usize;
     while let Some(state) = pending.pop() {
@@ -902,7 +927,11 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
             continue;
         }
         let expansion = closed
-            .successors_within(&state, &|_| BTreeSet::new())
+            .successors_within(
+                &state,
+                &|_| BTreeSet::new(),
+                &mut route::root(&route::bounds()),
+            )
             .expect("every step is admitted");
         steps += expansion.successors.len();
         pending.extend(expansion.successors.into_iter().map(|(_, state)| state));
@@ -915,12 +944,13 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     let identity = model
         .type_identity(&key("Counter"))
         .expect("Counter is declared");
-    let OperationLookup::Declared { operation, .. } =
-        graph
-            .scope()
-            .operations()
-            .resolve(graph.scope().types(), identity, "bump")
-    else {
+    let Ok(OperationLookup::Declared { operation, .. }) = graph.scope().operations().resolve(
+        graph.scope().types(),
+        identity,
+        "bump",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    ) else {
         panic!("Counter declares bump");
     };
     let before = &initial[0].state().populations[&key("counters")];
@@ -935,7 +965,12 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
             .fields
             .insert(
                 key("Counter/v"),
-                Value::Integer(filament_exact::Integer::from(1_i64)),
+                StorageBox::admitted(
+                    Value::Integer(filament_exact::Integer::from(1_i64)),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("the route admits the field value"),
             );
         }
         after
@@ -956,12 +991,16 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
             &frame_objects(before),
             &frame_objects(post),
             |_, left, right| {
-                Ok(match (left, right) {
-                    (Some(Value::Integer(left)), Some(Value::Integer(right))) => left == right,
-                    (Some(Value::Reference(left)), Some(Value::Reference(right))) => left == right,
-                    (None, None) => true,
-                    _ => false,
-                })
+                Ok(
+                    match (left.map(|value| &**value), right.map(|value| &**value)) {
+                        (Some(Value::Integer(left)), Some(Value::Integer(right))) => left == right,
+                        (Some(Value::Reference(left)), Some(Value::Reference(right))) => {
+                            left == right
+                        }
+                        (None, None) => true,
+                        _ => false,
+                    },
+                )
             },
             &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
         )
@@ -1154,12 +1193,20 @@ fn a_reference_literal_in_a_clause_reads_related_population_membership() {
             .expect("the checked literal clause exists")
     };
     let created_reads = system
-        .atom_reads(&over, clause("LiteralIsCreated").body().root())
+        .atom_reads(
+            &over,
+            clause("LiteralIsCreated").body().root(),
+            &route::root(&route::bounds()),
+        )
         .expect("created literal has an atom footprint");
     assert!(created_reads.contains(&any_membership("cells")));
     assert!(created_reads.contains(&any_membership("spares")));
     let fixed_reads = system
-        .atom_reads(&over, clause("LiteralIsFixed").body().root())
+        .atom_reads(
+            &over,
+            clause("LiteralIsFixed").body().root(),
+            &route::root(&route::bounds()),
+        )
         .expect("fixed literal has an atom footprint");
     assert!(!fixed_reads.contains(&any_membership("cells")));
     assert!(!fixed_reads.contains(&any_membership("spares")));
@@ -1211,6 +1258,8 @@ fn atom_reads_expand_nested_pure_calls_to_the_symbolic_over_object() {
         &subject.model(),
         temporal.clause().over(),
         condition,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("nested local calls have a derivable atom footprint");
     assert_eq!(
@@ -1258,7 +1307,10 @@ fn footprint_on(
     receiver: &ObjectReference,
 ) -> Footprint {
     system
-        .footprint(&transition(object_type, operation, receiver, Vec::new()))
+        .footprint(
+            &transition(object_type, operation, receiver, Vec::new()),
+            &route::root(&route::bounds()),
+        )
         .expect("a footprint instantiates")
 }
 
@@ -1605,11 +1657,15 @@ fn the_footprint_hook_takes_no_state_and_covers_absent_objects() {
     for receiver in [&a, &d] {
         let transition = bump(receiver);
         assert_eq!(
-            TransitionSystem::footprint(&system, &transition),
-            Some(Ok(system.footprint(&transition).expect("a footprint"))),
+            TransitionSystem::footprint(&system, &transition, &route::root(&route::bounds())),
+            Some(Ok(system
+                .footprint(&transition, &route::root(&route::bounds()))
+                .expect("a footprint"))),
         );
     }
-    let Some(Ok(bump_d)) = TransitionSystem::footprint(&system, &bump(&d)) else {
+    let Some(Ok(bump_d)) =
+        TransitionSystem::footprint(&system, &bump(&d), &route::root(&route::bounds()))
+    else {
         panic!("bump(d) has a footprint");
     };
     assert_eq!(
@@ -1641,13 +1697,21 @@ fn a_miscounted_transition_has_no_footprint() {
         .expect("a transition")
     };
     assert!(system
-        .footprint(&with_receiver(canonical, Vec::new()))
+        .footprint(
+            &with_receiver(canonical, Vec::new()),
+            &route::root(&route::bounds())
+        )
         .is_ok());
     assert_eq!(
-        system.footprint(&with_receiver(reference_text(&a), vec![reference_text(&a)])),
+        system.footprint(
+            &with_receiver(reference_text(&a), vec![reference_text(&a)]),
+            &route::root(&route::bounds())
+        ),
         Err(fsl_eval::simulation::model::FootprintError::UnknownTransition)
     );
-    assert!(system.footprint(&operation).is_ok());
+    assert!(system
+        .footprint(&operation, &route::root(&route::bounds()))
+        .is_ok());
 }
 
 /// A receiver whose type has two direct supertypes: `C` extends `A` and `B`,
@@ -1868,7 +1932,10 @@ fn footprints_follow_the_object_types_of_the_identitys_triples() {
             .map(|argument| reference_text(argument))
             .collect();
         system
-            .footprint(&transition(owner, operation, receiver, arguments))
+            .footprint(
+                &transition(owner, operation, receiver, arguments),
+                &route::root(&route::bounds()),
+            )
             .expect("a footprint")
     };
     let (sub_s, base_s, c, k, x) = (

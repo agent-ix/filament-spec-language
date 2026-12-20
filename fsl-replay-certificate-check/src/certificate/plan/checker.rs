@@ -3,9 +3,9 @@
 
 use crate::certificate::subject::{subject_simulation, SubjectPackage};
 use filament_exact::{Rational, ValueType};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, SharedClauseOutcome};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
-use fsl_foundation::exec::Exec;
+use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
 use fsl_foundation::setting::Setting;
 use ix_trace_rs::implements;
 
@@ -50,6 +50,27 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
     PlanStopCause::NativeFailure(Box::new(failure))
 }
 
+/// The check's stop for a kernel stop: a cancel or deadline keeps its cause,
+/// any other stop is carried unchanged.
+pub(super) fn kernel_cause(stop: filament_exact::Stop) -> PlanStopCause {
+    match stop {
+        filament_exact::Stop::Cancelled { cause } => PlanStopCause::Cancelled(cause),
+        other => PlanStopCause::Stopped(other),
+    }
+}
+
+/// The check's stop for a model admission that stopped, or the refusal it
+/// reports.
+fn admission_failure(
+    failure: fsl_semantics::model::observation::AdmissionFailure,
+    refused: impl FnOnce(fsl_semantics::model::observation::AdmissionFailure) -> PlanStopCause,
+) -> PlanStopCause {
+    match failure {
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => kernel_cause(stop),
+        other => refused(other),
+    }
+}
+
 #[implements("FR-755-AC-2")]
 #[implements("FR-1012-AC-19")]
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
@@ -74,7 +95,7 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
             ))
         }
         RuleStop::NativeTimed(original) => native_failure(PlanSearchError::NativeTimed(original)),
-        RuleStop::NativeCopy(original) => native_failure(PlanSearchError::NativeCopy(original)),
+        RuleStop::Kernel(stop) => kernel_cause(stop),
         RuleStop::NativeEvaluation(original) => {
             native_failure(PlanSearchError::NativeEvaluation(original))
         }
@@ -89,7 +110,9 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
         }
         RuleStop::Fault(fault) => native_failure(PlanSearchError::Fault(fault)),
         RuleStop::NativeConstruction(stop) => native_failure(PlanSearchError::Expansion(stop)),
-        RuleStop::Stopped(record) => PlanStopCause::Stopped(record),
+        RuleStop::Stopped(record) => native_failure(PlanSearchError::Temporal(
+            fsl_eval::temporal::TemporalRefusal::Stopped(record),
+        )),
         RuleStop::IdentityLimit { value } => PlanStopCause::LimitReached {
             limit: "input_bytes",
             value,
@@ -100,10 +123,15 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     }
 }
 
+/// A carried kernel stop is the check's stop; any other expansion stop is
+/// the native failure it reports.
 pub(super) fn expansion_stop(stop: ExpansionStop) -> Stop {
-    match stop.limit {
-        Some(ExpansionLimit::Stopped(record)) => Stop::Cause(PlanStopCause::Stopped(record)),
-        Some(ExpansionLimit::MaxCandidates) | None => Stop::Error(PlanSearchError::Expansion(stop)),
+    match stop.into_kernel_stop() {
+        Ok(filament_exact::Stop::Cancelled { cause }) => {
+            Stop::Cause(PlanStopCause::Cancelled(cause))
+        }
+        Ok(kernel) => Stop::Cause(PlanStopCause::Stopped(kernel)),
+        Err(stop) => Stop::Error(PlanSearchError::Expansion(stop)),
     }
 }
 
@@ -123,24 +151,29 @@ pub(super) fn retained_family_incomplete_stop(
 pub(super) fn admission(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Admission, ExpansionStop> {
     let mut undetermined = None;
-    for finding in system.invariant_findings_at(state)? {
+    for finding in system.invariant_findings_at(state, exec)? {
         match finding {
             fsl_eval::simulation::model::ModelFinding::InvariantUndetermined {
                 clause,
                 evaluation,
                 ..
             } => {
-                if let ClauseOutcome::Stopped(record) = evaluation.as_ref() {
-                    return Err(ExpansionStop {
-                        allocation_requested: None,
-                        cause: filament_semantic_value::catalog::CatalogCode::new(
-                            "resource_exhausted",
-                            "insufficient-next-charge",
-                        ),
-                        limit: Some(ExpansionLimit::Stopped(record.clone())),
-                    });
+                match evaluation.as_ref() {
+                    ClauseOutcome::KernelStopped(stop) => {
+                        return Err(ExpansionStop::from_stop(stop.clone()));
+                    }
+                    ClauseOutcome::Stopped(cause) => {
+                        return Err(ExpansionStop {
+                            cause: *cause,
+                            limit: None,
+                            allocation_requested: None,
+                            kernel: None,
+                        });
+                    }
+                    _ => {}
                 }
                 undetermined.get_or_insert(clause);
             }
@@ -151,7 +184,7 @@ pub(super) fn admission(
 }
 
 /// Checker-local identity reconstructed from the data-only certificate.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct NodeKey {
     pub(super) state: Vec<u8>,
     pub(super) monitors: Vec<Vec<u8>>,
@@ -161,7 +194,7 @@ pub(super) struct NodeKey {
 }
 
 /// One checker-local certificate entry.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Entry {
     pub(super) key: NodeKey,
     pub(super) state: ModelSimState,
@@ -175,7 +208,7 @@ pub(super) struct Entry {
 }
 
 /// Checker-local certificate reconstructed from its base representation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Certificate {
     pub(super) kind: Kind,
     pub(super) objective: ObjectiveKind,
@@ -261,6 +294,7 @@ impl Certificate {
 #[implements("FR-1051-AC-4", "FR-1051-AC-16", "FR-755-AC-2")]
 pub fn check_plan_certificate(
     request: PlanCertificateCheckRequest<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
     if let (
         SubjectPackage::Package(owner),
@@ -271,14 +305,14 @@ pub fn check_plan_certificate(
         },
     ) = (request.subject.package, request.selection)
     {
-        return check_package_plan(request, owner, package, declaration, policies);
+        return check_package_plan(request, owner, package, declaration, policies, exec);
     }
     let PlanCertificateCheckRequest {
         subject,
         selection,
         transport,
-        exec,
         plan_value,
+        ..
     } = request;
     let invalid = |reason: &str| native_failure(PlanSearchError::CheckerInput(reason.to_owned()));
     let (SubjectPackage::Source { package, .. }, PlanCertificateSelection::Source(selection)) =
@@ -307,8 +341,11 @@ pub fn check_plan_certificate(
         .and_then(|(min, max)| PlanLengths::new(min, max))
         .ok_or_else(|| invalid("checked plan length domain is out of range"))?;
     let input = subject_simulation(subject);
-    let system = ModelSystem::over_model(input, model, exec)
-        .map_err(|failure| invalid(&format!("checker model admission failed: {failure}")))?;
+    let system = ModelSystem::over_model(input, model, exec).map_err(|failure| {
+        admission_failure(failure, |refused| {
+            invalid(&format!("checker model admission failed: {refused}"))
+        })
+    })?;
     let mut rules = super::reader::CheckedPlanReader::new(
         package,
         synthesis,
@@ -319,6 +356,11 @@ pub fn check_plan_certificate(
     )
     .map_err(|error| match error {
         super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
+        super::reader::PlanReaderError::Stopped(stop) => kernel_cause(stop),
+        super::reader::PlanReaderError::Native(original) => match expansion_stop(original) {
+            Stop::Cause(cause) => cause,
+            Stop::Error(original) => native_failure(original),
+        },
         other => native_failure(PlanSearchError::CheckerInput(other.to_string())),
     })?;
     check_with_rules(&system, &mut rules, lengths, transport, exec, plan_value)
@@ -328,7 +370,7 @@ pub fn check_plan_certificate(
 fn checked_source_selection<'a>(
     package: &'a fsl_package_base::CheckedPackage,
     selection: &SourcePlanSelection<'_>,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     check_work: u64,
 ) -> Result<
     (
@@ -389,7 +431,7 @@ fn checked_source_selection<'a>(
 
 #[implements("FR-1051-AC-4", "FR-1011-AC-2")]
 fn source_selection_visit(
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     check_work: u64,
 ) -> Result<(), PlanCertificateCheckStop> {
     super::reader::admit_visit(exec, check_work).map_err(|record| stop_cause(record.into()))
@@ -407,17 +449,15 @@ fn check_package_plan<'a>(
         &filament_contract_model::CheckedNodeId,
         filament_semantic_value::provenance::OccurrenceKey,
     )],
+    exec: &mut EvalContext<'_>,
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
     use crate::certificate::subject::OwnClause;
-    use fsl_eval::simulation::model::{
-        ClauseSource, FiniteReplayAdmissionError, PendingPackageForm,
-    };
+    use fsl_eval::simulation::model::{ClauseSource, PendingPackageForm};
     let invalid = |reason: &str| native_failure(PlanSearchError::CheckerInput(reason.to_owned()));
     let pending = |original| native_failure(PlanSearchError::PackageInput(Box::new(original)));
     let PlanCertificateCheckRequest {
         subject,
         transport,
-        exec,
         plan_value,
         ..
     } = request;
@@ -434,7 +474,9 @@ fn check_package_plan<'a>(
     let projected = owner
         .project_plan(declaring, declaration, exec)
         .map_err(pending)?;
-    let view = owner.plan_view(&projected).map_err(pending)?;
+    let view = owner
+        .plan_view(&projected, exec.bounds(), exec.builder())
+        .map_err(pending)?;
     let lengths = projected
         .domain()
         .lower()
@@ -442,28 +484,30 @@ fn check_package_plan<'a>(
         .zip(projected.domain().upper().to_u64())
         .and_then(|(min, max)| PlanLengths::new(min, max))
         .ok_or_else(|| invalid("checked package plan length domain is out of range"))?;
-    let time = owner.plan_time_source(&projected);
-    let system = ModelSystem::over_plan_model(
+    let time = owner
+        .plan_time_source(&projected, exec.bounds(), exec.builder())
+        .map_err(kernel_cause)?;
+    let system = ModelSystem::over_model(
         input,
         &view.domain_package().model_selection.identity,
         exec,
     )
-    .map_err(|original| match original {
-        FiniteReplayAdmissionError::Setup(original) => stop_cause(original.into()),
-        FiniteReplayAdmissionError::Admission(original) => {
-            pending(PendingPackageForm::Model(original))
-        }
+    .map_err(|original| {
+        admission_failure(original, |refused| pending(PendingPackageForm::Model(refused)))
     })?;
     let shape = owner
-        .admit_plan_shape(&projected, view, &system, time)
+        .admit_plan_shape(&projected, view, &system, time, exec.bounds(), exec.builder())
         .map_err(pending)?;
     let bounds = projected.population_bounds();
     if !bounds.is_empty() {
         let initial = system
-            .try_initial()
-            .map_err(|original| native_failure(PlanSearchError::Expansion(original)))?;
+            .try_initial(exec)
+            .map_err(|original| match expansion_stop(original) {
+                Stop::Cause(cause) => cause,
+                Stop::Error(original) => native_failure(original),
+            })?;
         if let Some((population, count, maximum)) = system
-            .violated_plan_population_bound(shape.shape(), bounds, &initial)
+            .violated_plan_population_bound(shape.shape(), bounds, &initial, exec)
             .map_err(|original| stop_cause(original.into()))?
         {
             use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
@@ -493,19 +537,19 @@ fn check_package_plan<'a>(
     .map_err(|original| stop_cause(original.into()))?;
     for (declaration, claim) in policies {
         let identity = owner
-            .prepare_node_key(declaring, declaration)
+            .prepare_node_key(declaring, declaration, exec.bounds(), exec.builder())
             .map_err(pending)?;
         if &identity != claim.node() {
             return Err(pending(PendingPackageForm::InvalidBinding));
         }
         let positions = filament_semantic_value::checking::CheckingLimits::default().nodes();
         let (clause, _) = owner
-            .temporal_run_clause_with_source(claim, positions)
+            .temporal_run_clause_with_source(claim, positions, exec.bounds(), exec.builder())
             .map_err(|original| {
                 native_failure(PlanSearchError::PackagePolicy(Box::new(original)))
             })?;
         if !owner
-            .plan_policy_matches_model(view, &clause.over().1)
+            .plan_policy_matches_model(view, &clause.over().1, exec.bounds(), exec.builder())
             .map_err(pending)?
         {
             return Err(pending(PendingPackageForm::InvalidBinding));
@@ -522,7 +566,9 @@ fn check_package_plan<'a>(
         ));
     }
     for (policy, _) in &resolved {
-        if let Some(population) = system.unlisted_population_overlapping(&policy.clause().over().1)
+        if let Some(population) = system
+            .unlisted_population_overlapping(&policy.clause().over().1, exec.bounds(), exec.builder())
+            .map_err(kernel_cause)?
         {
             use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
             let identity = fsl_eval::simulation::model::declaration_identity_text(&population.key)
@@ -576,6 +622,11 @@ fn check_package_plan<'a>(
     )
     .map_err(|error| match error {
         super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
+        super::reader::PlanReaderError::Stopped(stop) => kernel_cause(stop),
+        super::reader::PlanReaderError::Native(original) => match expansion_stop(original) {
+            Stop::Cause(cause) => cause,
+            Stop::Error(original) => native_failure(original),
+        },
         super::reader::PlanReaderError::PackageInput(original) => {
             native_failure(PlanSearchError::PackageInput(original))
         }
@@ -595,7 +646,7 @@ fn check_with_rules<R: PlanRules>(
     rules: &mut R,
     lengths: PlanLengths,
     transport: PlanCertificateTransport,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     plan_value: Option<&Rational>,
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
     if PlanLengths::new(transport.config.min_length, transport.config.max_length) != Some(lengths) {
@@ -774,10 +825,7 @@ mod tests {
 
             let root = Root::new();
             let exec = root.exec();
-            assert_eq!(
-                tick_endpoint(&endpoint, &period, true, &exec).unwrap(),
-                2
-            );
+            assert_eq!(tick_endpoint(&endpoint, &period, true, &exec).unwrap(), 2);
 
             let cancel = Cancel::new();
             let root = Root::with_cancel(&cancel);
@@ -1058,7 +1106,7 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                 let subject = checked_subject(request, Vec::new()).expect("the source subject");
                 let direct = |selection: &PlanCertificateSelection<'_>,
                               check_work: u64,
-                              exec: &Exec<'_>| {
+                              exec: &EvalContext<'_>| {
                     let mut transport = transport(Vec::new());
                     transport.config.max_check_work = check_work;
                     check_plan_certificate(PlanCertificateCheckRequest {

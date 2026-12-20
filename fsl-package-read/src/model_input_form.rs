@@ -113,18 +113,13 @@ impl BarePackage<'_> {
             &crate::BareWorld,
             &crate::wire_id::WireGraph,
         )>,
-        budget: &mut crate::NativeJoinBudget,
-        cancel: &filament_exact::Cancel,
+        budget: &crate::NativeJoinBudget,
         item_scope: bool,
     ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, ImportedClauseFailure> {
         let locus = transition_locus();
-        crate::native_row::start(budget, locus.form).map_err(|original| {
-            crate::BareSelectionFailure::NativeJoin(
-                fsl_package_base::NativeJoinFailure::Rows(original).with_budget(budget),
-            )
-        })?;
-        let mut preparation = InputPreparation::new(Some(budget), cancel, locus);
+        let mut preparation = InputPreparation::of(budget, locus);
         let budget = &mut preparation;
+        crate::native_row::start(budget, locus.form)?;
         budget.work(0)?;
         let mut selected = Vec::new();
         for refinement in refinements {
@@ -420,7 +415,9 @@ fn transition_is_covered<'p>(
     let Some(anchor) = argument(node, "anchor").and_then(reference) else {
         return Ok(false);
     };
-    let Some((context, operation_name)) = package.operation_anchor(anchor) else {
+    let Some((context, operation_name)) =
+        package.operation_anchor_ref(anchor, budget.bounds(), budget.storage_owner())?
+    else {
         return Ok(false);
     };
     let mut covered = false;
@@ -488,7 +485,7 @@ fn transition_is_covered<'p>(
         let Some(owner) = package.object_declaration_key(context) else {
             return Ok(false);
         };
-        let Some(operation) = model.operation_declaration(&owner, &operation_name) else {
+        let Some(operation) = model.operation_declaration(&owner, operation_name) else {
             return Ok(false);
         };
         if operation.parameters.len() != inputs.len() {

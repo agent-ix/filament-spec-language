@@ -92,7 +92,8 @@ fn assembled(text: &str) -> PackageDeclarations {
         unit,
         vec![obligation_model()],
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
 }
@@ -102,7 +103,6 @@ fn check(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     )
 }
 
@@ -115,7 +115,6 @@ fn checks(text: &str) -> SourceCheckedGraph {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
     let refusals: Vec<&SemanticCheckRefusal> = graph
@@ -267,14 +266,14 @@ fn visible_entries_are_expressions_for_choices_and_repeats() {
 #[trace("TC-656")]
 #[test]
 fn a_terminal_predicate_reads_the_model_observation_and_the_captures() {
-    assert_eq!(
+    assert!(matches!(
         terminal(&checks(&fill(ORIGIN, ""))),
-        &CheckedTerminalMember::None
-    );
-    assert_eq!(
+        CheckedTerminalMember::None
+    ));
+    assert!(matches!(
         terminal(&checks(&fill(ORIGIN, "terminal any;"))),
-        &CheckedTerminalMember::Any
-    );
+        CheckedTerminalMember::Any
+    ));
     let graph = checks(&fill(
         ORIGIN,
         "terminal when { k.total = 1 and start >= 0 };",
@@ -368,7 +367,8 @@ fn node_id(text: &str, name: &str) -> ProtocolNodeId {
         unit,
         vec![obligation_model()],
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .expect("the assembler admits the unit");
     let index = assembled.protocols[0]
@@ -407,7 +407,7 @@ fn a_replicated_role_records_its_population_maximum_and_lifetime() {
     };
     assert_eq!(until.root().value_type(), &ValueType::Boolean);
     let graph = checks(&workers("workflow"));
-    assert_eq!(
+    assert!(matches!(
         graph
             .checked()
             .protocol("Workers")
@@ -415,8 +415,8 @@ fn a_replicated_role_records_its_population_maximum_and_lifetime() {
             .slots()
             .replicated_roles()[0]
             .lifetime(),
-        &CheckedLifetime::Workflow
-    );
+        CheckedLifetime::Workflow
+    ));
 
     let text = workers("until(worked.ready)");
     let (cause, pair, at) = only(&text);
@@ -487,32 +487,32 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
 
     let text = workers("scope");
     let graph = checks(&text);
-    assert_eq!(
-        graph
+    let CheckedLifetime::Scope(held) = graph
             .checked()
             .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
-            .lifetime(),
-        &CheckedLifetime::Scope(Some(node_id(&text, "S")))
-    );
+            .lifetime() else {
+        panic!("a scope lifetime");
+    };
+    assert_eq!(held, &Some(node_id(&text, "S")));
     let text = workers("scope").replacen(
         "check After using v { true };",
         "event Again by r as (again: M::Flag) { true };",
         1,
     );
     let graph = checks(&text);
-    assert_eq!(
-        graph
+    let CheckedLifetime::Scope(held) = graph
             .checked()
             .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
-            .lifetime(),
-        &CheckedLifetime::Scope(Some(node_id(&text, "Main")))
-    );
+            .lifetime() else {
+        panic!("a scope lifetime");
+    };
+    assert_eq!(held, &Some(node_id(&text, "Main")));
 }
 
 /// FR-218-AC-28 (TC-663): `role w each M::Worker from workers` checks when
@@ -623,16 +623,16 @@ fn send_and_receive_are_owned_by_their_channel_roles_and_count_in_the_region() {
             1,
         );
     let graph = checks(&scoped);
-    assert_eq!(
-        graph
+    let CheckedLifetime::Scope(held) = graph
             .checked()
             .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
-            .lifetime(),
-        &CheckedLifetime::Scope(Some(node_id(&scoped, "Main")))
-    );
+            .lifetime() else {
+        panic!("a scope lifetime");
+    };
+    assert_eq!(held, &Some(node_id(&scoped, "Main")));
 }
 
 /// FR-218-AC-17: a receive record belongs to the channel's `to` role and
@@ -788,16 +788,16 @@ fn a_commit_by_a_scope_role_counts_in_its_region() {
         1,
     );
     let graph = checks(&text);
-    assert_eq!(
-        graph
+    let CheckedLifetime::Scope(held) = graph
             .checked()
             .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
-            .lifetime(),
-        &CheckedLifetime::Scope(Some(node_id(&text, "Main")))
-    );
+            .lifetime() else {
+        panic!("a scope lifetime");
+    };
+    assert_eq!(held, &Some(node_id(&text, "Main")));
 }
 
 /// ADR-027 RR-2, RR-4: the checked protocol records the role that owns each

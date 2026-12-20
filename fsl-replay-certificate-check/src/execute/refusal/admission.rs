@@ -49,7 +49,6 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::PackageWireRead(_)
             | ReplayRefusal::CatalogPackage(_)
             | ReplayRefusal::CatalogUnavailable(_)
-            | ReplayRefusal::HostAllocationFailed(_)
             | ReplayRefusal::DependencySources { .. }
             | ReplayRefusal::DependencySelections(_)
             | ReplayRefusal::InvalidPackageName(_)

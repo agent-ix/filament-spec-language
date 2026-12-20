@@ -11,7 +11,7 @@ mod family_incomplete_call_wire_tests {
     use fsl_replay_spine::spine::{
         CallIncomplete, CallOutcome, CallRefusal,
     };
-    use fsl_foundation::stop_record::{StopCause, StopRecord};
+    use filament_exact::{ChargePoint, Incomplete, LimitKind};
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use ix_trace_rs::trace;
@@ -143,7 +143,7 @@ mod family_incomplete_call_wire_tests {
         let before = refused(9, 10);
         let mut usage_only = refused(9, 10);
         usage_only.usage.trace_positions = 3;
-        usage_only.usage.temporal_visits = 7;
+        usage_only.usage.evaluation_admissions = 7;
         assert!(
             fsl_replay_spine::spine::same_clause_run_disposition(&before, &usage_only, None)
                 .expect("valid public reports")
@@ -250,31 +250,28 @@ mod family_incomplete_call_wire_tests {
 
     #[test]
     #[trace("FR-090-AC-27")]
-    fn family_incomplete_keeps_stopped_and_refusal_siblings_distinct() {
+    fn family_incomplete_keeps_meter_incomplete_and_refusal_siblings_distinct() {
         let incomplete = CallOutcome::Incomplete(CallIncomplete {
-            record: Box::new(StopRecord {
-                cause: StopCause::ValueLimit,
-                setting: Some("value.integer_bits"),
-                bound: Some(1),
-                needed: None,
-                location: None,
-                call_stack: Vec::new(),
-                position: None,
-                steps: None,
-            }),
+            record: Incomplete {
+                limit_kind: LimitKind::WorkUnits,
+                limit: 1,
+                consumed: 1,
+                next_charge: filament_exact::Integer::from(1_u64),
+                charge_point: ChargePoint::FunctionCall,
+            },
             location: None,
         });
         let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(incomplete)))
-            .expect("the stopped writer remains available");
+            .expect("the meter-incomplete writer remains available");
         let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
             panic!("a clause result")
         };
         assert!(matches!(
             record.outcome(),
             Some(NativeRunOutcome::Incomplete {
-                limit: "integer_bits",
+                limit: "work_units",
                 value: Some("1"),
-                setting: Some("value.integer_bits"),
+                setting: Some("accounting.work_units"),
             })
         ));
 

@@ -3,6 +3,8 @@
 
 use ix_trace_rs::implements;
 
+use crate::certificate::exact_ops::Route;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{TaskAutomatonRefusal, TaskProductPlanRefusal};
 
 use super::super::super::super::task_product::TaskProductKeyRefusal;
@@ -13,6 +15,25 @@ pub(in super::super) trait Funding {
     fn visit(&self) -> bool;
     fn retain(&self, bytes: usize) -> bool;
     fn poll(&self) -> bool;
+    /// The caller's route bounds and storage, for exact arithmetic.
+    fn route(&self) -> &dyn Route;
+    /// Run one model evaluation `body` over the caller's context.
+    fn with_context(&self, body: &mut dyn FnMut(&mut EvalContext<'_>));
+}
+
+/// Run one model evaluation over the caller's context and return its result.
+pub(in super::super) fn eval<R>(
+    funding: &dyn Funding,
+    body: impl FnOnce(&mut EvalContext<'_>) -> R,
+) -> R {
+    let mut body = Some(body);
+    let mut result = None;
+    funding.with_context(&mut |ctx| {
+        if let Some(body) = body.take() {
+            result = Some(body(ctx));
+        }
+    });
+    result.expect("the caller's context runs the evaluation once")
 }
 
 /// Semantic preparation stopped before producing an authoritative result.
@@ -20,9 +41,37 @@ pub(in super::super) trait Funding {
 pub(in super::super) enum Stop {
     Work,
     Allocation,
+    /// The route stopped an exact operation or a model evaluation.
+    Kernel(filament_exact::Stop),
+    /// A source key primitive refused.
+    SourceKey(fsl_eval::simulation::model::ModelKeyError),
     Automaton(TaskAutomatonRefusal),
     Plan(TaskProductPlanRefusal),
     Key(TaskProductKeyRefusal),
+}
+
+impl From<filament_exact::Stop> for Stop {
+    fn from(value: filament_exact::Stop) -> Self {
+        Self::Kernel(value)
+    }
+}
+
+impl From<fsl_eval::simulation::model::ModelKeyError> for Stop {
+    fn from(value: fsl_eval::simulation::model::ModelKeyError) -> Self {
+        match value {
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => Self::Kernel(stop),
+            other => Self::SourceKey(other),
+        }
+    }
+}
+
+impl From<fsl_eval::simulation::StateKeyError> for Stop {
+    fn from(value: fsl_eval::simulation::StateKeyError) -> Self {
+        match value {
+            fsl_eval::simulation::StateKeyError::Encoding(error) => error.into(),
+            fsl_eval::simulation::StateKeyError::Stopped(stop) => Self::Kernel(stop),
+        }
+    }
 }
 
 impl From<TaskAutomatonRefusal> for Stop {
@@ -98,6 +147,20 @@ pub(in super::super) fn push<T>(
     reserve(funding, values, 1)?;
     values.push(value);
     Ok(())
+}
+
+pub(in super::super) fn filled_with<T>(
+    funding: &dyn Funding,
+    count: usize,
+    mut value: impl FnMut() -> T,
+) -> Checked<Vec<T>> {
+    let mut result = Vec::new();
+    reserve(funding, &mut result, count)?;
+    for _ in 0..count {
+        spend(funding, 1)?;
+        result.push(value());
+    }
+    Ok(result)
 }
 
 pub(in super::super) fn filled<T: Clone>(
@@ -475,3 +538,6 @@ pub(in super::super) fn same_key(
     }
     Ok(left == right)
 }
+
+#[cfg(test)]
+mod key_tests;

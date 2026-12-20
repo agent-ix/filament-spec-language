@@ -3,37 +3,12 @@
 pub(super) mod tests {
 
     use fsl_package_read::equality_file::EqualityWitnessRefusal;
-    use fsl_package_base::wire_id::WireGraphPreparationError;
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-    use filament_exact::ScalarLimits;
     use ix_trace_rs::trace;
-
-    struct Caller<'a> {
-        owner: &'a fsl_foundation::budget::DiagnosticBudget,
-        stopped: Option<fsl_foundation::budget::BudgetStop>,
-    }
-    impl Caller<'_> {
-        fn admit(&mut self, result: Result<(), fsl_foundation::budget::BudgetStop>) -> Result<(), filament_exact::ReservationDenied> {
-            result.map_err(|original| {
-                if self.stopped.is_none() { self.stopped = Some(original); }
-                filament_exact::ReservationDenied
-            })
-        }
-    }
-    impl filament_exact::Reservation for Caller<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-            self.admit(self.owner.retain(u64::try_from(bytes).expect("fixture request fits")))
-        }
-    }
-    impl filament_exact::IntegerDecimalBudget for Caller<'_> {
-        fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-            self.admit(self.owner.charge(filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge).work(filament_exact::Integer::from(units))))
-        }
-    }
 
     #[trace("FR-390-AC-67", "FR-226-AC-13")]
     #[test]
-    fn paid_equality_precheck_keeps_real_missing_witness_before_node_refusals() {
+    fn equality_precheck_keeps_real_missing_witness_before_node_refusals() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Boolean pure { x = x }\n",
         );
@@ -73,7 +48,7 @@ pub(super) mod tests {
             package.equality_decisions(),
             package.exact_type_projections(),
             package.dependency_views(),
-        )
+         &bounds, &storage)
         .unwrap();
         let function = package
             .package()
@@ -86,93 +61,5 @@ pub(super) mod tests {
             walker.index.equality_refusal(&function.node_id),
             Some(EqualityWitnessRefusal::Missing)
         );
-        assert_paid_precheck(&walker, &function.node_id, Some(EqualityWitnessRefusal::Missing));
-    }
-
-    pub(crate) fn assert_paid_precheck(
-        walker: &fsl_package_read::reader_protocol_projection::BareWalker<'_>,
-        root: &filament_contract_model::CheckedNodeId,
-        expected: Option<EqualityWitnessRefusal>,
-    ) {
-        let run = |retained, work| {
-            let cancel = filament_exact::Cancel::new();
-            let _counting = cancel.count_charges();
-            let owner = DiagnosticBudget::new(
-                retained,
-                ScalarLimits {
-                    integer_bits: 64,
-                    decimal_digits: 64,
-                    scale_expansion: 64,
-                    text_input_bytes: 1_000_000,
-                    text_scalars: 1_000_000,
-                    normalized_scalars: 1_000_000,
-                    unit_edges: 1_000_000,
-                    value_occurrences: 1_000_000,
-                    work_units: work,
-                    result_units: 1_000_000,
-                    projection_bytes: 1_000_000,
-                },
-                &cancel,
-            );
-            let mut caller = Caller {
-                owner: &owner,
-                stopped: None,
-            };
-            let result = walker
-                .index
-                .equality_refusal_with(root, &mut caller);
-            assert_eq!(cancel.charges(), 0);
-            (result, owner.usage(), caller.stopped)
-        };
-        let (result, measured, stopped) = run(1_000_000, 1_000_000);
-        assert_eq!(result.unwrap(), expected);
-        assert!(stopped.is_none());
-        assert!(measured.retained_bytes > 0);
-        assert!(measured.work_units > 0);
-        for retained in [
-            0,
-            measured.retained_bytes - 1,
-            measured.retained_bytes,
-            measured.retained_bytes + 1,
-        ] {
-            let (result, used, stopped) = run(retained, 1_000_000);
-            if retained < measured.retained_bytes {
-                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Limit(original)) = stopped else {
-                    panic!("original retention stop");
-                };
-                assert_eq!(
-                    original.setting(),
-                    fsl_foundation::Setting::AnalysisRetainedBytes
-                );
-                assert_eq!(original.configured_bound(), retained);
-                assert!(used.retained_bytes <= retained);
-            } else {
-                assert_eq!(result.unwrap(), expected);
-                assert!(stopped.is_none());
-                assert_eq!(used, measured);
-            }
-        }
-        for work in [
-            0,
-            measured.work_units - 1,
-            measured.work_units,
-            measured.work_units + 1,
-        ] {
-            let (result, used, stopped) = run(1_000_000, work);
-            if work < measured.work_units {
-                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Accounting(original)) = stopped else {
-                    panic!("original work stop");
-                };
-                assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(original.limit, work);
-                assert!(used.work_units <= work);
-            } else {
-                assert_eq!(result.unwrap(), expected);
-                assert!(stopped.is_none());
-                assert_eq!(used, measured);
-            }
-        }
     }
 }

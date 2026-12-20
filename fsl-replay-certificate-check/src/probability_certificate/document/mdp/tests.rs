@@ -28,19 +28,18 @@ fn probability_proof_document_round_trips() {
         fairness: Vec::new(),
         positive_infinity_values: Vec::new(),
     };
-    let cancel_root = crate::exec_fixture::Root::new();
-    let exec = cancel_root.exec();
-    let bytes = write_probability_proof_document(&proof, limits, &exec).unwrap();
+    let cancel = Cancel::new();
+    let bytes = write_probability_proof_document(&proof, limits, &cancel).unwrap();
     super::super::tests::assert_backend_provider_schema(&bytes);
-    let read = read_probability_proof_document(&bytes, limits, &exec).unwrap();
+    let read = read_probability_proof_document(&bytes, limits, &cancel).unwrap();
     assert_eq!(read, proof);
     assert!(read.is_cyclic_mdp_reward());
     assert_eq!(
-        write_probability_proof_document(&read, limits, &exec).unwrap(),
+        write_probability_proof_document(&read, limits, &cancel).unwrap(),
         bytes
     );
     assert!(matches!(
-        read_probability_certificate(&bytes, limits, &exec),
+        read_probability_certificate(&bytes, limits, &cancel),
         Err(ProbabilityDocumentError::Unsupported)
     ));
 }
@@ -70,8 +69,7 @@ fn value_bounds_probability_proof_round_trips_with_expected_side_policy_and_docu
     };
     let mut expected = proof.clone();
     expected.document.ranking.clear();
-    let cancel_root = crate::exec_fixture::Root::new();
-    let exec = cancel_root.exec();
+    let cancel = Cancel::new();
     let bytes = write_value_bounds_proof_document(
         &proof,
         crate::probability_certificate::SubsystemBoundKind::Upper,
@@ -80,12 +78,12 @@ fn value_bounds_probability_proof_round_trips_with_expected_side_policy_and_docu
             policy: true,
         },
         limits,
-        &exec,
+        &cancel,
         None,
     )
     .unwrap();
     super::super::tests::assert_backend_provider_schema(&bytes);
-    let decoded = read_value_bounds_probability_proof_document(&bytes, limits, &exec).unwrap();
+    let decoded = read_value_bounds_probability_proof_document(&bytes, limits, &cancel).unwrap();
     assert_eq!(
         decoded,
         ValueBoundsProbabilityProofDocument {
@@ -100,8 +98,7 @@ fn value_bounds_probability_proof_round_trips_with_expected_side_policy_and_docu
 #[test]
 fn value_bounds_probability_proof_reader_refuses_unknown_and_missing_members_at_wire_locus() {
     let limits = super::super::tests::limits();
-    let cancel_root = crate::exec_fixture::Root::new();
-    let exec = cancel_root.exec();
+    let cancel = Cancel::new();
     let mut base = super::super::tests::document();
     base.identity = crate::ObligationIdentity::new(
         crate::fixture_node(1),
@@ -123,7 +120,7 @@ fn value_bounds_probability_proof_reader_refuses_unknown_and_missing_members_at_
             policy: true,
         },
         limits,
-        &exec,
+        &cancel,
         None,
     )
     .unwrap();
@@ -131,14 +128,14 @@ fn value_bounds_probability_proof_reader_refuses_unknown_and_missing_members_at_
     unknown["unexpected"] = serde_json::json!(true);
     let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
     assert!(
-        matches!(read_value_bounds_probability_proof_document(&unknown, limits, &exec), Err(ProbabilityDocumentError::UnknownMember { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("unexpected".into())])
+        matches!(read_value_bounds_probability_proof_document(&unknown, limits, &cancel), Err(ProbabilityDocumentError::UnknownMember { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("unexpected".into())])
     );
 
     let mut missing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     missing.as_object_mut().unwrap().remove("objective");
     let missing = super::super::canonical(&missing, limits.bytes).unwrap();
     assert!(
-        matches!(read_value_bounds_probability_proof_document(&missing, limits, &exec), Err(ProbabilityDocumentError::MissingMemberAt { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("objective".into())])
+        matches!(read_value_bounds_probability_proof_document(&missing, limits, &cancel), Err(ProbabilityDocumentError::MissingMemberAt { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("objective".into())])
     );
 }
 
@@ -217,9 +214,10 @@ fn check_minimum_reward_rows(
     finite_rows: &[ExactProbabilityValue],
     infinity_rows: &[ProbabilityProductKey],
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let cancel_root = crate::exec_fixture::Root::new();
-    let exec = cancel_root.exec();
-    let mut cx = Context::new(super::super::tests::limits(), &exec, None);
+    let cancel = Cancel::new();
+    let cx_bounds = ProbabilityBounds::new(&super::super::tests::limits(), &cancel);
+    let cx_check = ProbabilityCheck::start(&cx_bounds);
+    let mut cx = Context::new(super::super::tests::limits(), &cancel, &cx_check, None);
     check_expected_reward_exact(ExpectedRewardInput {
         graph,
         objective: ProbabilityObjective::Minimum,
@@ -303,9 +301,10 @@ fn maximum_expected_reward_zero_reward_self_loop_breaks_progress_rank() {
         state: key.clone(),
         value: rational(0),
     }];
-    let cancel_root = crate::exec_fixture::Root::new();
-    let exec = cancel_root.exec();
-    let mut cx = Context::new(super::super::tests::limits(), &exec, None);
+    let cancel = Cancel::new();
+    let cx_bounds = ProbabilityBounds::new(&super::super::tests::limits(), &cancel);
+    let cx_check = ProbabilityCheck::start(&cx_bounds);
+    let mut cx = Context::new(super::super::tests::limits(), &cancel, &cx_check, None);
     assert!(matches!(
         check_expected_reward_exact(
             ExpectedRewardInput {
@@ -330,8 +329,8 @@ fn maximum_expected_reward_zero_reward_self_loop_breaks_progress_rank() {
 /// admission of the named rows, and stops before retaining another key.
 #[trace("TC-3151", "FR-1042-AC-8", "FSpec-FR-412-AC-5")]
 #[test]
-fn partial_boundary_rank_completion_obeys_storage_and_cancellation() {
-    use filament_exact::{Cancel, CancelCause};
+fn partial_boundary_rank_completion_obeys_work_storage_and_cancellation() {
+    use filament_exact::CancelCause;
 
     let named = CheckerGraph {
         initial_states: vec![key(0)],
@@ -361,9 +360,10 @@ fn partial_boundary_rank_completion_obeys_storage_and_cancellation() {
     let ranking = vec![(key(0), 1), (key(1), 0)];
     let expanded = BTreeSet::from([key(0), key(1)]);
     let limits = super::super::tests::limits();
-    let cancel_root = crate::exec_fixture::Root::new();
-    let exec = cancel_root.exec();
-    let mut prefix = Context::new(limits, &exec, None);
+    let cancel = Cancel::new();
+    let prefix_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let prefix_check = ProbabilityCheck::start(&prefix_bounds);
+    let mut prefix = Context::new(limits, &cancel, &prefix_check, None);
     prefix.expanded = Some(expanded.clone());
     assert_eq!(
         offered_ranks(&named, ranking.clone(), &mut prefix).unwrap(),
@@ -389,7 +389,9 @@ fn partial_boundary_rank_completion_obeys_storage_and_cancellation() {
             choices: Vec::new(),
         },
     );
-    let mut complete = Context::new(limits, &exec, None);
+    let complete_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let complete_check = ProbabilityCheck::start(&complete_bounds);
+    let mut complete = Context::new(limits, &cancel, &complete_check, None);
     complete.expanded = Some(expanded.clone());
     assert_eq!(
         offered_ranks(&frontier, ranking.clone(), &mut complete).unwrap(),
@@ -402,7 +404,9 @@ fn partial_boundary_rank_completion_obeys_storage_and_cancellation() {
 
     let mut storage_limits = limits;
     storage_limits.storage_bytes = prefix_storage;
-    let mut bounded = Context::new(storage_limits, &exec, None);
+    let bounded_bounds = ProbabilityBounds::new(&storage_limits, &cancel);
+    let bounded_check = ProbabilityCheck::start(&bounded_bounds);
+    let mut bounded = Context::new(storage_limits, &cancel, &bounded_check, None);
     bounded.expanded = Some(expanded.clone());
     assert!(
         matches!(offered_ranks(&frontier, ranking.clone(), &mut bounded), Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, .. }) if bound == prefix_storage)
@@ -413,8 +417,6 @@ fn partial_boundary_rank_completion_obeys_storage_and_cancellation() {
     );
 
     let cancel = Cancel::new();
-    let cancel_root = crate::exec_fixture::Root::with_cancel(&cancel);
-    let exec = cancel_root.exec();
     let requested = cancel.clone();
     let mut visits = 0;
     let first_boundary_visit = ranking.len() + named.states.len() + 1;
@@ -426,11 +428,13 @@ fn partial_boundary_rank_completion_obeys_storage_and_cancellation() {
             }
         }
     };
-    let mut interrupted = Context::new(limits, &exec, Some(&mut observe));
+    let interrupted_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let interrupted_check = ProbabilityCheck::start(&interrupted_bounds);
+    let mut interrupted = Context::new(limits, &cancel, &interrupted_check, Some(&mut observe));
     interrupted.expanded = Some(expanded);
     assert!(matches!(
         offered_ranks(&frontier, ranking, &mut interrupted),
-        Err(ProbabilityDocumentError::Stopped(_))
+        Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
     ));
     assert_eq!(
         visits, first_boundary_visit,
@@ -504,9 +508,10 @@ fn fixture(objective: ProbabilityObjective) -> (CheckerGraph, Values) {
 fn equal_positive_ranks_progress_through_zero_and_attractor_witnesses_hold() {
     for objective in [ProbabilityObjective::Minimum, ProbabilityObjective::Maximum] {
         let (graph, values) = fixture(objective);
-        let cancel_root = crate::exec_fixture::Root::new();
-        let exec = cancel_root.exec();
-        let mut cx = Context::new(super::super::tests::limits(), &exec, None);
+        let cancel = Cancel::new();
+        let cx_bounds = ProbabilityBounds::new(&super::super::tests::limits(), &cancel);
+        let cx_check = ProbabilityCheck::start(&cx_bounds);
+        let mut cx = Context::new(super::super::tests::limits(), &cancel, &cx_check, None);
         let sums = sums(&graph, &values, None, &mut cx).unwrap();
         assert_eq!(
             equality_failure(&graph, &values, &sums, objective, &mut cx).unwrap(),
@@ -533,9 +538,10 @@ fn equal_positive_ranks_progress_through_zero_and_attractor_witnesses_hold() {
 #[trace("TC-1404", "FR-201-AC-40", "FR-201-AC-41")]
 #[test]
 fn probability_zero_edges_do_not_progress_and_non_target_one_needs_positive_rank() {
-    let cancel_root = crate::exec_fixture::Root::new();
-    let exec = cancel_root.exec();
-    let mut cx = Context::new(super::super::tests::limits(), &exec, None);
+    let cancel = Cancel::new();
+    let cx_bounds = ProbabilityBounds::new(&super::super::tests::limits(), &cancel);
+    let cx_check = ProbabilityCheck::start(&cx_bounds);
+    let mut cx = Context::new(super::super::tests::limits(), &cancel, &cx_check, None);
     let graph = CheckerGraph {
         initial_states: vec![key(0)],
         initial: key(0),

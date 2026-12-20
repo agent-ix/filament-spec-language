@@ -13,6 +13,7 @@ use filament_checked::CheckedNode;
 use fsl_semantics::check::FrameWrite;
 use fsl_semantics::check::SourceCheckedGraph;
 
+use crate::exact::{copy_values, exact};
 use crate::{ReferenceRefusal, TinyMdp};
 
 const MAX_EXPRESSION_NODES: usize = 100_000;
@@ -20,7 +21,7 @@ const MAX_EXPRESSION_DEPTH: usize = 256;
 const MAX_FINITE_STATES: usize = 1 << 16;
 
 /// One exact measure value and its literal rational path mass.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct ReferenceMeasureOutcome {
     /// The outcome's exact measure, such as elapsed time or path length.
     pub measure: Rational,
@@ -36,20 +37,20 @@ pub fn measure_mass_at_most(
     if outcomes.is_empty() {
         return Err(unsupported("empty finite measure support"));
     }
-    let zero = Rational::from_integer(filament_exact::Integer::zero());
-    let one = Rational::from_integer(filament_exact::Integer::one());
-    let mut total = zero.clone();
-    let mut cumulative = zero;
+    let exact = exact();
+    let zero = exact.zero()?;
+    let mut total = exact.zero()?;
+    let mut cumulative = exact.zero()?;
     for outcome in outcomes {
-        if outcome.probability < Rational::from_integer(filament_exact::Integer::zero()) {
+        if exact.lt(&outcome.probability, &zero)? {
             return Err(unsupported("negative path probability"));
         }
-        total = total.add(&outcome.probability);
-        if outcome.measure <= *bound {
-            cumulative = cumulative.add(&outcome.probability);
+        total = exact.add(&total, &outcome.probability)?;
+        if exact.le(&outcome.measure, bound)? {
+            cumulative = exact.add(&cumulative, &outcome.probability)?;
         }
     }
-    if total != one {
+    if total != exact.one()? {
         return Err(unsupported("finite measure support does not sum to one"));
     }
     Ok(cumulative)
@@ -69,12 +70,13 @@ pub fn checked_support_probability(
     if parameter_slot >= locals.len() {
         return Err(unsupported("random parameter slot outside checked frame"));
     }
-    let mut probability = Rational::from_integer(filament_exact::Integer::zero());
+    let exact = exact();
+    let mut probability = exact.zero()?;
     for support in random.support() {
-        let mut bound = locals.to_vec();
-        bound[parameter_slot] = support.value().0.clone();
+        let mut bound = copy_values(locals)?;
+        bound[parameter_slot] = exact.copy_value(&support.value().0)?;
         if evaluate_boolean(graph, predicate, &bound, pre_state, current_state)? {
-            probability = probability.add(support.probability());
+            probability = exact.add(&probability, support.probability())?;
         }
     }
     Ok(probability)
@@ -94,16 +96,17 @@ pub fn checked_support_expected_reward(
     if parameter_slot >= locals.len() {
         return Err(unsupported("random parameter slot outside checked frame"));
     }
-    let mut expected = Rational::from_integer(filament_exact::Integer::zero());
+    let exact = exact();
+    let mut expected = exact.zero()?;
     for support in random.support() {
-        let mut bound = locals.to_vec();
-        bound[parameter_slot] = support.value().0.clone();
+        let mut bound = copy_values(locals)?;
+        bound[parameter_slot] = exact.copy_value(&support.value().0)?;
         let reward = match evaluate_finite_value(graph, reward, &bound, pre_state, current_state)? {
-            Value::Integer(value) => Rational::from_integer(value),
+            Value::Integer(value) => exact.of_integer(&value)?,
             Value::Rational(value) => value,
             _ => return Err(unsupported("reward outside integer or rational values")),
         };
-        expected = expected.add(&support.probability().mul(&reward));
+        expected = exact.add(&expected, &exact.mul(support.probability(), &reward)?)?;
     }
     Ok(expected)
 }
@@ -166,8 +169,8 @@ pub fn checked_random_operation_mdp(
     for source in &states {
         let mut distribution = BTreeMap::<usize, Rational>::new();
         for support in random.support() {
-            let mut bound = locals.to_vec();
-            bound[slot] = support.value().0.clone();
+            let mut bound = copy_values(locals)?;
+            bound[slot] = exact().copy_value(&support.value().0)?;
             let mut enabled = true;
             for clause in &preconditions {
                 enabled &= evaluate_boolean(graph, clause.body().root(), &bound, source, source)?;
@@ -196,10 +199,12 @@ pub fn checked_random_operation_mdp(
                 }));
             }
             let destination = destinations[0];
-            let mass = distribution
-                .entry(destination)
-                .or_insert_with(|| Rational::from_integer(filament_exact::Integer::zero()));
-            *mass = mass.add(support.probability());
+            let exact = exact();
+            let held = match distribution.remove(&destination) {
+                Some(held) => held,
+                None => exact.zero()?,
+            };
+            distribution.insert(destination, exact.add(&held, support.probability())?);
         }
         if distribution.is_empty() {
             return Err(unsupported("random operation disabled at a finite state"));
@@ -210,14 +215,14 @@ pub fn checked_random_operation_mdp(
 }
 
 /// One concrete finite state, indexed by object identity and field name.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ReferenceFiniteState {
     fields: BTreeMap<(String, String), Value>,
 }
 
 /// A finite transition graph derived from one operation's checked pre/post
 /// clauses over an explicitly enumerated state space.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReferenceTransitionGraph {
     states: Vec<ReferenceFiniteState>,
     successors: Vec<Vec<usize>>,
@@ -389,14 +394,14 @@ pub(crate) fn operation_frame_allows_transition(
 }
 
 /// A finite prefix followed by a nonempty loop, representing an infinite trace.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReferenceLasso {
     states: Vec<ReferenceFiniteState>,
     loop_start: usize,
 }
 
 /// A finite sequence of state observations at exact rational times.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReferenceTimedTrace {
     observations: Vec<(Rational, ReferenceFiniteState)>,
 }
@@ -406,13 +411,16 @@ impl ReferenceTimedTrace {
     pub fn new(
         observations: Vec<(Rational, ReferenceFiniteState)>,
     ) -> Result<Self, ReferenceRefusal> {
-        let zero = Rational::from_integer(filament_exact::Integer::zero());
-        if observations.is_empty()
-            || observations.iter().any(|(time, _)| time < &zero)
-            || observations
-                .windows(2)
-                .any(|window| window[0].0 > window[1].0)
-        {
+        let exact = exact();
+        let zero = exact.zero()?;
+        let mut invalid = observations.is_empty();
+        for (time, _) in &observations {
+            invalid = invalid || exact.lt(time, &zero)?;
+        }
+        for window in observations.windows(2) {
+            invalid = invalid || exact.gt(&window[0].0, &window[1].0)?;
+        }
+        if invalid {
             return Err(unsupported("invalid timed trace observations"));
         }
         Ok(Self { observations })
@@ -430,13 +438,14 @@ impl ReferenceTimedTrace {
         lower: &Rational,
         upper: &Rational,
     ) -> Result<bool, ReferenceRefusal> {
-        if lower > upper {
+        let exact = exact();
+        if exact.gt(lower, upper)? {
             return Err(unsupported("inverted timed observation window"));
         }
         for (time, state) in &self.observations {
-            let elapsed = time.sub(origin);
-            if elapsed >= *lower
-                && elapsed <= *upper
+            let elapsed = exact.sub(time, origin)?;
+            if exact.ge(&elapsed, lower)?
+                && exact.le(&elapsed, upper)?
                 && evaluate_boolean(graph, predicate, locals, state, state)?
             {
                 return Ok(true);
@@ -501,9 +510,14 @@ impl ReferenceLasso {
     }
 }
 
+/// A clock valuation's region: each clock's integer part and whether it is
+/// whole, and the order of the fractional parts.
+#[cfg(any(test, feature = "test-support"))]
+type Region = (Vec<(u32, bool)>, Vec<usize>);
+
 /// One exact clock valuation in a checked timed model's clock order.
 #[cfg(any(test, feature = "test-support"))]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct ReferenceClockState {
     clocks: Vec<Rational>,
 }
@@ -512,13 +526,25 @@ pub struct ReferenceClockState {
 impl ReferenceClockState {
     /// Creates a nonnegative rational valuation with one value per clock.
     pub fn new(model: &CheckedTimedModel, clocks: Vec<Rational>) -> Result<Self, ReferenceRefusal> {
-        let zero = Rational::from_integer(filament_exact::Integer::zero());
-        if clocks.len() != model.clocks().len() || clocks.iter().any(|value| value < &zero) {
+        let exact = exact();
+        let zero = exact.zero()?;
+        let mut negative = false;
+        for value in &clocks {
+            negative = negative || exact.lt(value, &zero)?;
+        }
+        if clocks.len() != model.clocks().len() || negative {
             return Err(unsupported(
                 "clock valuation has wrong dimension or negative value",
             ));
         }
         Ok(Self { clocks })
+    }
+
+    /// A copy of this valuation under the reference's bounded context.
+    pub fn try_copy(&self) -> Result<Self, ReferenceRefusal> {
+        Ok(Self {
+            clocks: crate::exact::copy_all(&self.clocks)?,
+        })
     }
 
     /// Returns this state's exact clock values in checked clock order.
@@ -614,7 +640,7 @@ impl ReferenceClockState {
             .resets()
             .get(reset_index)
             .ok_or_else(|| unsupported("missing checked clock reset"))?;
-        let mut clocks = self.clocks.clone();
+        let mut clocks = crate::exact::copy_all(&self.clocks)?;
         for reset in resets.resets() {
             if !reset.value().is_zero()
                 || reset.parameter().is_some()
@@ -625,18 +651,23 @@ impl ReferenceClockState {
             let value = clocks
                 .get_mut(reset.clock().index())
                 .ok_or_else(|| unsupported("clock reset outside valuation"))?;
-            *value = Rational::from_integer(filament_exact::Integer::zero());
+            *value = exact().zero()?;
         }
         Ok(Self { clocks })
     }
 
     /// Advances every clock by the same exact nonnegative dense-time delay.
     pub fn delay(&self, delta: &Rational) -> Result<Self, ReferenceRefusal> {
-        if delta < &Rational::from_integer(filament_exact::Integer::zero()) {
+        let exact = exact();
+        if exact.lt(delta, &exact.zero()?)? {
             return Err(unsupported("negative clock delay"));
         }
         Ok(Self {
-            clocks: self.clocks.iter().map(|clock| clock.add(delta)).collect(),
+            clocks: self
+                .clocks
+                .iter()
+                .map(|clock| exact.add(clock, delta))
+                .collect::<Result<_, _>>()?,
         })
     }
 }
@@ -703,8 +734,8 @@ impl ReferenceClockState {
         targets: &[&str],
         max_constant: u32,
     ) -> Result<bool, ReferenceRefusal> {
-        let ceiling =
-            Rational::from_integer(filament_exact::Integer::from(i64::from(max_constant)));
+        let exact = exact();
+        let ceiling = exact.of_i64(i64::from(max_constant))?;
         let bounds = model
             .guards()
             .iter()
@@ -718,16 +749,16 @@ impl ReferenceClockState {
             )
             .map(|constraint| constraint.bound());
         for bound in bounds {
-            if *bound > ceiling {
+            if exact.gt(bound, &ceiling)? {
                 return Err(unsupported(
                     "clock bound above the maximum constant of the region quotient",
                 ));
             }
         }
         let mut seen = std::collections::BTreeSet::new();
-        let mut pending = vec![self.clone()];
+        let mut pending = vec![self.try_copy()?];
         while let Some(state) = pending.pop() {
-            if !seen.insert(state.region(max_constant)) {
+            if !seen.insert(state.region(max_constant)?) {
                 continue;
             }
             if seen.len() > MAX_FINITE_STATES {
@@ -754,48 +785,53 @@ impl ReferenceClockState {
     /// integer up to `max_constant`, the midpoint of each two consecutive
     /// ones, and one more than the last.
     fn critical_delays(&self, max_constant: u32) -> Result<Vec<Rational>, ReferenceRefusal> {
-        let zero = Rational::from_integer(filament_exact::Integer::zero());
-        let mut points = vec![zero.clone()];
+        let exact = exact();
+        let zero = exact.zero()?;
+        let mut candidates = vec![exact.zero()?];
         for clock in &self.clocks {
             for constant in 0..=max_constant {
-                let at = Rational::from_integer(filament_exact::Integer::from(i64::from(constant)))
-                    .sub(clock);
-                if at >= zero {
-                    points.push(at);
+                let at = exact.sub(&exact.of_i64(i64::from(constant))?, clock)?;
+                if exact.ge(&at, &zero)? {
+                    candidates.push(at);
                 }
             }
         }
-        points.sort();
-        points.dedup();
-        let two = Rational::from_integer(filament_exact::Integer::from(2_i64));
+        let points = exact.sorted_unique(candidates)?;
+        let two = exact.of_i64(2)?;
         let mut delays = Vec::new();
         for pair in points.windows(2) {
-            delays.push(pair[0].clone());
-            delays.push(
-                pair[0]
-                    .add(&pair[1])
-                    .div(&two)
-                    .ok_or_else(|| unsupported("division by two"))?,
-            );
+            delays.push(exact.copy(&pair[0])?);
+            delays.push(exact.div(&exact.add(&pair[0], &pair[1])?, &two)?);
         }
-        let last = points.last().cloned().unwrap_or(zero);
-        delays.push(last.clone());
-        delays.push(last.add(&Rational::from_integer(filament_exact::Integer::one())));
+        let last = match points.last() {
+            Some(last) => exact.copy(last)?,
+            None => zero,
+        };
+        let beyond = exact.add(&last, &exact.one()?)?;
+        delays.push(last);
+        delays.push(beyond);
         Ok(delays)
     }
 
     /// The region of this valuation under constants up to `max_constant`.
-    fn region(&self, max_constant: u32) -> (Vec<(u32, bool)>, Vec<usize>) {
-        let constant = |k: u32| Rational::from_integer(filament_exact::Integer::from(i64::from(k)));
+    fn region(&self, max_constant: u32) -> Result<Region, ReferenceRefusal> {
+        let exact = exact();
+        let constant = |k: u32| exact.of_i64(i64::from(k));
         let mut parts = Vec::new();
         let mut fractions: Vec<Option<Rational>> = Vec::new();
         for clock in &self.clocks {
-            let floor = (0..=max_constant).rev().find(|k| constant(*k) <= *clock);
+            let mut floor = None;
+            for k in (0..=max_constant).rev() {
+                if exact.le(&constant(k)?, clock)? {
+                    floor = Some(k);
+                    break;
+                }
+            }
             match floor {
-                Some(k) if *clock <= constant(max_constant) => {
-                    let whole = *clock == constant(k);
+                Some(k) if exact.le(clock, &constant(max_constant)?)? => {
+                    let whole = *clock == constant(k)?;
                     parts.push((k, whole));
-                    fractions.push(Some(clock.sub(&constant(k))));
+                    fractions.push(Some(exact.sub(clock, &constant(k)?)?));
                 }
                 _ => {
                     parts.push((max_constant + 1, false));
@@ -803,18 +839,22 @@ impl ReferenceClockState {
                 }
             }
         }
-        let ranks = fractions
-            .iter()
-            .map(|fraction| match fraction {
-                Some(own) => fractions
-                    .iter()
-                    .flatten()
-                    .filter(|other| *other < own)
-                    .count(),
+        let mut ranks = Vec::with_capacity(fractions.len());
+        for fraction in &fractions {
+            ranks.push(match fraction {
+                Some(own) => {
+                    let mut below = 0;
+                    for other in fractions.iter().flatten() {
+                        if exact.lt(other, own)? {
+                            below += 1;
+                        }
+                    }
+                    below
+                }
                 None => usize::MAX,
-            })
-            .collect();
-        (parts, ranks)
+            });
+        }
+        Ok((parts, ranks))
     }
 
     fn holds_every_invariant(&self, model: &CheckedTimedModel) -> Result<bool, ReferenceRefusal> {
@@ -837,12 +877,13 @@ fn clock_comparison(
         return Err(unsupported("clock compared with a non-integer constant"));
     }
     use filament_checked::model::task::ClockOp;
+    let exact = exact();
     Ok(match operator {
-        ClockOp::Less => value < bound,
-        ClockOp::LessOrEqual => value <= bound,
+        ClockOp::Less => exact.lt(value, bound)?,
+        ClockOp::LessOrEqual => exact.le(value, bound)?,
         ClockOp::Equal => value == bound,
-        ClockOp::GreaterOrEqual => value >= bound,
-        ClockOp::Greater => value > bound,
+        ClockOp::GreaterOrEqual => exact.ge(value, bound)?,
+        ClockOp::Greater => exact.gt(value, bound)?,
     })
 }
 
@@ -866,6 +907,16 @@ impl ReferenceFiniteState {
         Ok(state)
     }
 
+    /// A copy of this state under the reference's bounded context.
+    pub fn try_copy(&self) -> Result<Self, ReferenceRefusal> {
+        let exact = exact();
+        let mut fields = BTreeMap::new();
+        for (key, value) in &self.fields {
+            fields.insert(key.clone(), exact.copy_value(value)?);
+        }
+        Ok(Self { fields })
+    }
+
     /// Whether both states carry the same value for every field.
     pub(crate) fn same_valuation(&self, other: &Self) -> bool {
         self.fields.len() == other.fields.len()
@@ -877,9 +928,19 @@ impl ReferenceFiniteState {
             })
     }
 
-    /// Every `(object, field)` entry with its value, in that order.
-    pub(crate) fn entries(&self) -> impl Iterator<Item = (&(String, String), &Value)> {
-        self.fields.iter()
+    /// The `object.field=value` text of every entry, space separated; a
+    /// value outside Boolean and Integer reads `?`.
+    pub(crate) fn valuation_text(&self) -> Result<String, ReferenceRefusal> {
+        let mut fields = Vec::with_capacity(self.fields.len());
+        for ((object, field), value) in &self.fields {
+            let value = match value {
+                Value::Boolean(value) => value.to_string(),
+                Value::Integer(value) => exact().text(value)?,
+                _ => "?".to_owned(),
+            };
+            fields.push(format!("{object}.{field}={value}"));
+        }
+        Ok(fields.join(" "))
     }
 
     /// Reads a field value from this state.
@@ -911,9 +972,11 @@ impl ReferenceFiniteState {
             let mut expanded = Vec::with_capacity(valuation_count);
             for state in states {
                 for value in &values {
-                    let mut next = state.clone();
-                    next.fields
-                        .insert((object.clone(), field.clone()), value.clone());
+                    let mut next = state.try_copy()?;
+                    next.fields.insert(
+                        (object.clone(), field.clone()),
+                        exact().copy_value(value)?,
+                    );
                     expanded.push(next);
                 }
             }
@@ -992,7 +1055,7 @@ fn evaluate_value(
     match expression.kind() {
         NodeKind::Literal(literal) => match &literal.0 {
             Value::Boolean(_) | Value::Integer(_) | Value::Rational(_) | Value::Enum(_) => {
-                Ok(literal.0.clone())
+                exact().copy_value(&literal.0)
             }
             _ => Err(unsupported("non-finite literal value")),
         },
@@ -1006,10 +1069,11 @@ fn evaluate_value(
             }
             Ok(value)
         }
-        NodeKind::Local(slot) => locals
-            .get(*slot)
-            .cloned()
-            .ok_or_else(|| unsupported("local slot outside checked frame")),
+        NodeKind::Local(slot) => exact().copy_value(
+            locals
+                .get(*slot)
+                .ok_or_else(|| unsupported("local slot outside checked frame"))?,
+        ),
         NodeKind::Attribute {
             reference, field, ..
         } => {
@@ -1017,10 +1081,11 @@ fn evaluate_value(
             let Value::Reference(reference) = reference else {
                 return Err(unsupported("attribute read without an object reference"));
             };
-            active_state
-                .field(reference.object().as_str(), &field.name)
-                .cloned()
-                .ok_or_else(|| unsupported("field absent from finite state"))
+            exact().copy_value(
+                active_state
+                    .field(reference.object().as_str(), &field.name)
+                    .ok_or_else(|| unsupported("field absent from finite state"))?,
+            )
         }
         NodeKind::Order(operator, kind, left, right) => {
             let left = child(*left, active_state, budget)?;
@@ -1030,7 +1095,7 @@ fn evaluate_value(
                     left.cmp(right)
                 }
                 (OrderedKind::Rationals, Value::Rational(left), Value::Rational(right)) => {
-                    left.cmp(right)
+                    exact().cmp(left, right)?
                 }
                 (OrderedKind::Enums, Value::Enum(left), Value::Enum(right)) => {
                     left.rank().cmp(&right.rank())
@@ -1104,9 +1169,9 @@ fn evaluate_value(
             match (left_value, right_value) {
                 (Value::Integer(left), Value::Integer(right)) => {
                     Ok(Value::Integer(if is_subtract {
-                        left.sub(&right)
+                        exact().int_sub(&left, &right)?
                     } else {
-                        left.add(&right)
+                        exact().int_add(&left, &right)?
                     }))
                 }
                 _ => Err(unsupported("integer arithmetic on non-integer values")),
@@ -1225,7 +1290,8 @@ fn unsupported(construct: impl Into<String>) -> ReferenceRefusal {
 #[cfg(test)]
 mod tests {
     use super::ReferenceFiniteState;
-    use filament_exact::{Integer, Rational, Value};
+    use crate::exact::exact;
+    use filament_exact::{Integer, Value};
     use ix_trace_rs::trace;
 
     #[test]
@@ -1258,7 +1324,9 @@ mod tests {
         assert!(ReferenceFiniteState::enumerate(vec![(
             "a".to_owned(),
             "rational".to_owned(),
-            vec![Value::Rational(Rational::from_integer(Integer::one()))],
+            vec![Value::Rational(
+                exact().of_integer(&Integer::one()).expect("within the reference limits"),
+            )],
         )])
         .is_err());
     }
@@ -1266,8 +1334,8 @@ mod tests {
     #[trace("FR-1051-AC-19")]
     #[test]
     fn refuses_a_non_integer_clock_comparison_constant() {
-        let half = Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
-        let value = Rational::from_integer(Integer::zero());
+        let half = exact().ratio(1, 2).expect("a nonzero denominator");
+        let value = exact().zero().expect("within the reference limits");
         let refusal =
             super::clock_comparison(&value, filament_checked::model::task::ClockOp::Less, &half)
                 .expect_err("the reference fragment admits only integer clock constants");

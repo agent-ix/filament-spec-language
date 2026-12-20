@@ -2,7 +2,7 @@
 //! Independent symbolic projection of divergent policy-counterexample tails.
 
 use filament_exact::Integer;
-use fsl_eval::automaton::{fund_plan_matrix, AutomatonError, PolicyStateError};
+use fsl_eval::automaton::{AutomatonError, PolicyStateError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
 
 use super::PlanZones;
@@ -83,17 +83,13 @@ fn broken() -> Stop {
 }
 
 fn universe(owner: &PlanZones<'_, '_, '_>, dim: usize) -> Result<Cell, Stop> {
-    fund_plan_matrix(owner.exec, |admission, cancel| {
-        Zone::universe_with_budget(dim, admission, cancel)
-    })?
-    .map_err(|original| PolicyStateError::NativeKey(original).into())
+    Zone::universe_with_budget(dim, &owner.exec).map_err(|original| PolicyStateError::NativeKey(original).into())
 }
 
 fn reindex(owner: &PlanZones<'_, '_, '_>, zone: &Cell, clocks: &[usize]) -> Result<Cell, Stop> {
-    fund_plan_matrix(owner.exec, |admission, cancel| {
-        zone.reindex_with_budget(clocks, admission, cancel)
-    })?
-    .map_err(PolicyStateError::NativeKey)?
+    zone
+        .reindex_with_budget(clocks, &owner.exec)
+        .map_err(PolicyStateError::NativeKey)?
     .map_err(|_| broken())
 }
 
@@ -318,9 +314,9 @@ fn accepting<S: Eq>(
                     for (existing, node) in nodes.iter().enumerate() {
                         owner.visit()?;
                         if node.state == edge.target
-                            && fund_plan_matrix(owner.exec, |admission, cancel| {
-                                node.zone.same_dense_zone(&region, admission, cancel)
-                            })?
+                            && node
+                                .zone
+                                .same_dense_zone(&region, &owner.exec)
                             .map_err(PolicyStateError::NativeKey)?
                         {
                             recorded = Some(existing);

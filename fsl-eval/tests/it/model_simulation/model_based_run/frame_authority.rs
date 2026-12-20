@@ -9,14 +9,26 @@ use std::cell::Cell;
 struct CountAdmission(Cell<u64>);
 
 impl RootAdmission for CountAdmission {
-    fn parameter(&self, ty: &filament_exact::ValueType, value: &Value) -> bool {
+    fn parameter(
+        &self,
+        ty: &filament_exact::ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         self.0.set(self.0.get() + 1);
-        NativeAdmission.parameter(ty, value)
+        NativeAdmission.parameter(ty, value, bounds, storage)
     }
 
-    fn value(&self, ty: &filament_exact::ValueType, value: &Value) -> bool {
+    fn value(
+        &self,
+        ty: &filament_exact::ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         self.0.set(self.0.get() + 1);
-        NativeAdmission.value(ty, value)
+        NativeAdmission.value(ty, value, bounds, storage)
     }
 }
 
@@ -42,7 +54,6 @@ fn request<'a>(
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        accounting: UNLIMITED,
         normalization: ModelNormalizationLimits::default(),
         observation: ObservationLimits::default(),
         emit: fsl_package::EmitLimits::fixture(),
@@ -81,10 +92,10 @@ fn generated_frame_selections_authenticate_owned_source_flags_before_caseless_us
     let frame_request = request(&world, &initial, frame_node.clone());
     let admission = CountAdmission::default();
     let intact = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(genuine.clone()),
+        ModelBasedTestInput::Source(Box::new(genuine.clone())),
         &frame_request,
         &admission,
-        &Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
     .expect("the genuine frame retains its ordinary caseless contract settlement");
     assert_eq!(intact.clause_node, Some(frame_node.clone()));
@@ -104,10 +115,10 @@ fn generated_frame_selections_authenticate_owned_source_flags_before_caseless_us
         .clone();
     let invariant_request = request(&world, &initial, invariant_node);
     let intact_invariant = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(genuine.clone()),
+        ModelBasedTestInput::Source(Box::new(genuine.clone())),
         &invariant_request,
         &NativeAdmission,
-        &Cancel::new(),
+        &mut route::root(&route::bounds()),
     )
     .expect("the intact ordinary claim still reaches the genuine generator");
     assert_eq!(intact_invariant.evidence, ModelBasedTestEvidence::Tested);
@@ -130,10 +141,10 @@ fn generated_frame_selections_authenticate_owned_source_flags_before_caseless_us
         assert!(changed.reference_source_owner().is_some());
         let admission = CountAdmission::default();
         let refusal = fsl_eval::simulation::model::run_model_based_test(
-            ModelBasedTestInput::Source(changed),
+            ModelBasedTestInput::Source(Box::new(changed)),
             selected,
             &admission,
-            &Cancel::new(),
+            &mut route::root(&route::bounds()),
         )
         .map_err(expect_model_request_refusal)
         .expect_err("altered owned facts refuse before the frame shortcut or invariant generation");

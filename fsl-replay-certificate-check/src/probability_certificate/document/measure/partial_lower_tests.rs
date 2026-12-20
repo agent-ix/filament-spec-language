@@ -8,6 +8,7 @@ fn limits() -> ProbabilityDocumentLimits {
         states: 100,
         edges: 100,
         scalar_bits: 128,
+        state_edge_visits: 10_000_000,
     }
 }
 
@@ -104,21 +105,29 @@ fn unnamed_shifted_successor_uses_negative_level() {
         conditional: None,
     };
     let floor = document.objective.level.as_ref().unwrap().neg();
+    let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let result = checked_values(
         &document,
         &graph,
         limits(),
-        &crate::exec_fixture::Root::new().exec(),
+        &Cancel::new(),
+        meter,
         Some(&floor),
     )
     .unwrap();
     assert!(matches!(result, Ok(values) if values.get(&root) == Some(&document.values[0].value)));
     document.values[0].value = Rational::from_integer(Integer::zero());
+    let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let result = checked_values(
         &document,
         &graph,
         limits(),
-        &crate::exec_fixture::Root::new().exec(),
+        &Cancel::new(),
+        meter,
         Some(&floor),
     )
     .unwrap();
@@ -131,11 +140,15 @@ fn unnamed_shifted_successor_uses_negative_level() {
     document.values.truncate(1);
     document.ranking.truncate(1);
     document.values[0].value = Rational::new(Integer::from(-1_i64), Integer::from(5_i64)).unwrap();
+    let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let result = checked_values(
         &document,
         &graph,
         limits(),
-        &crate::exec_fixture::Root::new().exec(),
+        &Cancel::new(),
+        meter,
         Some(&floor),
     )
     .unwrap();

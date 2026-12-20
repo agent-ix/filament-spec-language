@@ -16,7 +16,7 @@ pub(super) fn free_ordinal(
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<u64, Stop> {
     crate::simulation::protocol::roles::free_instance_ordinal_using(|candidate| {
-        driver::work(owner, configuration.lifecycle.len().saturating_add(1))?;
+        driver::work(owner)?;
         Ok::<_, Stop>(configuration.lifecycle.contains_key(&candidate))
     })
 }
@@ -35,7 +35,7 @@ pub(super) fn extend(
     if native.program.activation.is_none() {
         return Ok(false);
     }
-    driver::work(native.owner, 1)?;
+    driver::work(native.owner)?;
     let at_bound = crate::simulation::protocol::roles::live_instance_bound_reached(
         configuration.lifecycle.len(),
         native.max_live_instances,
@@ -43,7 +43,7 @@ pub(super) fn extend(
     let ordinal = free_ordinal(configuration, native.owner)?;
     let mut extended = false;
     for input in inputs {
-        driver::work(native.owner, 1)?;
+        driver::work(native.owner)?;
         if at_bound {
             // SAME original AE-4 policy: enabled activation stays unexpanded.
             // This is not an unexplored payload/dependency or a private cap.
@@ -54,7 +54,7 @@ pub(super) fn extend(
             continue;
         };
         candidates
-            .charge()
+            .charge(&mut super::admission::diagnostic_context(native.owner))
             .map_err(super::native::Stop::Expansion)?;
         let mut next = configuration.copy(native.owner)?;
         let thread = started.append_to(
@@ -82,7 +82,7 @@ mod tests {
     use crate::simulation::protocol::program::Program;
     use crate::simulation::protocol::Capacities;
     use crate::simulation::sampled::world::{Model, World};
-    use filament_exact::{Cancel, EffectiveId, OriginalDeclarationKey, Value, ValueType};
+    use filament_exact::{Cancel, Value, ValueType};
     use fsl_foundation::budget::{DiagnosticBudget, DiagnosticUsage};
     use fsl_semantics::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
     use ix_trace_rs::trace;
@@ -119,7 +119,13 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
             .protocol("Concurrent")
             .expect("checked on-each protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original native capacities");
-        let program = Program::new(&model, protocol, &capacities).expect("original Program");
+        let program = Program::new(
+            &model,
+            protocol,
+            &capacities,
+            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+        )
+        .expect("original Program");
         assert!(program.activation.is_some());
         run(&model, &program, &world.package)
     }
@@ -134,20 +140,19 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
         producers: &mut Producers<'_>,
         trigger: bool,
     ) -> Result<start::Started, ProjectionStop> {
-        let declared = EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new(
-                "test/history-joint-start",
-                "ix://test/history-joint-start/Cell",
-            ),
+        let declared = super::super::test_kit::effective_id(
+            "test/history-joint-start",
+            "ix://test/history-joint-start/Cell",
         );
+        let (bounds, storage) = super::super::test_kit::kit();
         let instances = model
-            .instances(&ValueType::Reference(declared.clone()))
+            .instances(&ValueType::Reference(declared.clone()), &bounds, &storage)
             .expect("original admitted input instances");
         let instance = instances.first().expect("actual input c");
         let over_value = Value::Reference(
             model
-                .bound_reference(declared, instance)
+                .bound_reference(declared, instance, &bounds, &storage)
+                .expect("the reference fits the fixture bounds")
                 .expect("actual native reference"),
         );
         let protocol = package
@@ -155,12 +160,17 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
             .protocol("Concurrent")
             .expect("original protocol");
         let body = &protocol.obligations().captures()[0].initializer();
+        let bounds = crate::simulation::test_route::bounds();
+        let mut ctx = crate::simulation::test_route::root(&bounds);
         let evaluation = package
             .evaluate_protocol_slot(
                 body,
-                vec![Some(over_value.clone()), Some(Value::Boolean(trigger))],
+                vec![
+                    Some(crate::test_support::copy(&over_value)),
+                    Some(Value::Boolean(trigger)),
+                ],
                 &ObjectEnvironment::default(),
-                &mut model.fresh_meter(),
+                &mut ctx,
             )
             .expect("original source capture runner");
         let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(captured)) =
@@ -282,11 +292,9 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
     #[test]
     fn joint_start_append_keeps_actual_owner_zero_exact_bound_and_cancel_prefixes() {
         with_program(|model, program, package| {
-            let run = |retained: u64, work: u64, cancelled: bool| {
+            let run = |retained: u64, cancelled: bool| {
                 let request = Cancel::new();
-                let mut limits = LIMITS;
-                limits.work_units = work;
-                let owner = DiagnosticBudget::new(retained, limits, &request);
+                let owner = DiagnosticBudget::new(retained, LIMITS, &request);
                 if cancelled {
                     owner.cancel(filament_exact::CancelCause::Requested);
                 }
@@ -305,24 +313,19 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
                 })();
                 (result, owner.usage())
             };
-            let (result, measured): (_, DiagnosticUsage) = run(100_000_000, 1_000_000, false);
+            let (result, measured): (_, DiagnosticUsage) = run(100_000_000, false);
             assert!(result.is_ok());
             for retained in [measured.retained_bytes, measured.retained_bytes + 1] {
-                assert!(run(retained, 1_000_000, false).0.is_ok());
+                assert!(run(retained, false).0.is_ok());
             }
             for retained in [0, measured.retained_bytes - 1] {
-                let result = run(retained, 1_000_000, false).0;
+                let result = run(retained, false).0;
                 assert!(
                     matches!(&result, Err(Stop::Projection(ProjectionStop::Owned(_))))
                         || matches!(&result, Err(Stop::Native(native)) if matches!(native.as_ref(), super::super::native::Stop::Projection(ProjectionStop::Owned(_))))
                 );
             }
-            for work in [measured.work_units, measured.work_units + 1] {
-                assert!(run(100_000_000, work, false).0.is_ok());
-            }
-            assert!(run(100_000_000, 0, false).0.is_err());
-            assert!(run(100_000_000, measured.work_units - 1, false).0.is_err());
-            assert!(run(100_000_000, 1_000_000, true).0.is_err());
+            assert!(run(100_000_000, true).0.is_err());
         });
     }
 }

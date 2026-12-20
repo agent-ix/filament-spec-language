@@ -35,6 +35,23 @@ pub fn route_exec(bounds: &Bounds) -> Exec<'_> {
     )
 }
 
+/// The `storage.*` settings a route's evaluator storage owners name.
+pub const STORAGE_SETTINGS: fsl_eval::context::StorageSettings = fsl_eval::context::StorageSettings {
+    builder: BUILDER_BYTES_SETTING,
+    pending: "storage.pending_bytes",
+};
+
+/// The evaluator context of one route, over `bounds`, with builder and
+/// pending storage of the request's `storage` limits: a route root takes
+/// its storage limits from the caller, never from a local default.
+#[must_use]
+pub fn route_ctx(
+    bounds: &Bounds,
+    storage: filament_eval::StorageLimits,
+) -> fsl_eval::context::EvalContext<'_> {
+    fsl_eval::context::EvalContext::route_root(bounds, storage, STORAGE_SETTINGS)
+}
+
 /// Finite value limits that fit every fixture, for tests that build values.
 #[cfg(any(test, feature = "test-support"))]
 #[must_use]

@@ -18,8 +18,8 @@ fn selection_failure(
     error: PackageSelectionNotRead,
     cancel: &filament_exact::Cancel,
 ) -> RecordingRefusal {
-    if let PackageSelectionNotRead::Stopped(record) = &error {
-        return super::stopped(record);
+    if let PackageSelectionNotRead::Stopped(stop) = error {
+        return super::stopped(stop);
     }
     if let Some(cause) = cancel.cause() {
         return super::cancelled(cause);
@@ -37,10 +37,13 @@ fn refusal_text(refusal: RunRefusal) -> String {
     }
 }
 
-fn call_failure_text(failure: filament_eval::CallFailure) -> String {
+fn call_failure_text(
+    failure: filament_eval::CallFailure,
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> String {
     match failure {
         filament_eval::CallFailure::Admission(failure) => format!("PackageAdmission({failure:?})"),
-        other => refusal_text(*convert_call_failure(other)),
+        other => refusal_text(*convert_call_failure(other, exec)),
     }
 }
 
@@ -53,11 +56,10 @@ pub(super) fn package_requirement(
     ),
     records: &[String],
     budget: Option<std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>>,
-    name: &str,
-    closed: bool,
-    cancel: &filament_exact::Cancel,
-    accounting: filament_exact::ValueLimits,
+    (name, closed): (&str, bool),
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
+    let cancel = ctx.bounds().cancel();
     use fsl_eval::temporal::HoldsStop;
     use PackageFiniteSubjectRefusal as Refusal;
 
@@ -68,8 +70,6 @@ pub(super) fn package_requirement(
             .map(|record| sample_position(record))
             .collect(),
     );
-    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let request = PackageSampledRequest {
         package: bare,
         sources: &[],
@@ -84,12 +84,11 @@ pub(super) fn package_requirement(
         trace: &trace,
         authenticated: None,
         native_join_budget: budget,
-        cancel,
-        accounting,
     };
     let mut retained_counterexample = None;
-    let candidate = match run_package_finite_subject(&request, &exec) {
+    let candidate = match run_package_finite_subject(&request, ctx) {
         Err(Refusal::Selection(error)) => return Err(selection_failure(name, error, cancel)),
+        Err(Refusal::Stopped(stop)) => Err(super::stopped(stop)),
         Err(Refusal::Trace(refusal)) => Err(RecordingRefusal::new(
             "invalid-value",
             format!("requirement `{name}`: {}", refusal.message),
@@ -112,11 +111,12 @@ pub(super) fn package_requirement(
             context,
             observed,
             samples: _samples,
+            ..
         }) => {
             let candidate = match observed.stopped {
                 Some(HoldsStop::Refused { evaluation, .. }) => {
                     let outcome = context
-                        .refused(evaluation, &exec)
+                        .refused(evaluation, ctx)
                         .map_err(|error| selection_failure(name, error, cancel))?;
                     Err(super::non_temporal(name, format!("Evaluate({outcome:?})")))
                 }
@@ -124,7 +124,7 @@ pub(super) fn package_requirement(
                     evaluation, slot, ..
                 }) => {
                     let outcome = context
-                        .refused_at_slot(evaluation, &slot, &exec)
+                        .refused_at_slot(evaluation, &slot, ctx)
                         .map_err(|error| selection_failure(name, error, cancel))?;
                     Err(super::non_temporal(name, format!("Evaluate({outcome:?})")))
                 }
@@ -142,11 +142,12 @@ pub(super) fn package_requirement(
                         cancel,
                     ));
                 }
-                Some(HoldsStop::Failed(failure)) => {
-                    Err(super::non_temporal(name, call_failure_text(failure)))
-                }
+                Some(HoldsStop::Failed(failure)) => Err(super::non_temporal(
+                    name,
+                    call_failure_text(failure, ctx.route()),
+                )),
                 Some(HoldsStop::FailedUse { failure, slot }) => {
-                    let original = call_failure_text(failure);
+                    let original = call_failure_text(failure, ctx.route());
                     Err(super::non_temporal(
                         name,
                         format!("ConsumingSlot {{ original: {original}, slot: {slot:?} }}"),
@@ -195,7 +196,7 @@ pub(super) fn package_requirement(
         }
     };
     // The original report binds even an early admission refusal before interpretation.
-    let _binding = admitted_binding(bare.package(), name, Some(key), &exec)
+    let _binding = admitted_binding(bare.package(), name, Some(key), ctx.bounds(), ctx.builder())
         .map_err(|error| selection_failure(name, error, cancel))?;
     let _retained = retained_counterexample;
     super::temporal_verdict(name, &candidate?, closed, cancel)

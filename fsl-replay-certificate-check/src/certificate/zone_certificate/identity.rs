@@ -4,6 +4,16 @@
 use super::*;
 use ix_trace_rs::implements;
 
+/// The schedulability claim occurrence of `claim`, read under the route.
+fn schedule_occurrence(
+    claim: &filament_checked::model::task::CheckedScheduleClaim,
+    exec: &EvalContext<'_>,
+) -> Result<Option<filament_semantic_value::provenance::OccurrenceKey>, filament_exact::Stop> {
+    fsl_semantics::source::schedule_claim_occurrence(claim, exec.bounds(), exec.builder())
+}
+
+/// The recompiled identity, a checker fault, or the kernel stop that ended
+/// the reading.
 #[implements("FR-245-AC-1", "FR-1051-AC-4", "FR-940-AC-76")]
 #[implements("FR-245-AC-19")]
 pub(super) fn recompiled_item_identity(
@@ -11,7 +21,8 @@ pub(super) fn recompiled_item_identity(
     owns_clause: bool,
     source: Option<&CheckedPackage>,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-) -> Result<ItemIdentity, CheckerFault> {
+    exec: &EvalContext<'_>,
+) -> Result<Result<ItemIdentity, CheckerFault>, filament_exact::Stop> {
     let identity = if let Some(source) = source {
         match item.clone() {
             CertifiedItem::Clause { claim } => {
@@ -44,18 +55,23 @@ pub(super) fn recompiled_item_identity(
                 .map_or(ItemIdentity::Other, |occurrence| {
                     ItemIdentity::StateGraph(occurrence.clone())
                 }),
-            CertifiedItem::Schedulability { claim } => source
-                .checked()
-                .task_sets()
-                .claims()
-                .iter()
-                .find(|own| {
-                    own.name() == claim.name()
-                        && fsl_semantics::source::schedule_claim_occurrence(own)
-                            == fsl_semantics::source::schedule_claim_occurrence(claim)
-                })
-                .and_then(fsl_semantics::source::schedule_claim_occurrence)
-                .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
+            CertifiedItem::Schedulability { claim } => {
+                let wanted = schedule_occurrence(claim, exec)?;
+                let mut found = ItemIdentity::Other;
+                for own in source.checked().task_sets().claims() {
+                    if own.name() != claim.name() {
+                        continue;
+                    }
+                    let occurrence = schedule_occurrence(own, exec)?;
+                    if occurrence == wanted {
+                        if let Some(occurrence) = occurrence {
+                            found = ItemIdentity::Schedulability(occurrence);
+                        }
+                        break;
+                    }
+                }
+                found
+            }
         }
     } else if let CertifiedItem::DeadlockFreedom = item {
         ItemIdentity::DeadlockFreedom
@@ -68,20 +84,23 @@ pub(super) fn recompiled_item_identity(
             ItemIdentity::UnlistedClause
         }
     } else if let CertifiedItem::StateGraph { claim, .. } = item {
-        package_state_graph_identity(input, claim)
+        package_state_graph_identity(input, claim, exec)?
     } else if let CertifiedItem::Schedulability { claim } = item {
-        input
-            .task_sets_for(
-                &fsl_semantics::source::schedule_claim_occurrence(claim)
-                    .ok_or(CheckerFault::SourceForms)?,
-            )
+        let Some(occurrence) = schedule_occurrence(claim, exec)? else {
+            return Ok(Err(CheckerFault::SourceForms));
+        };
+        let own = input
+            .task_sets_for(&occurrence)
             .into_iter()
             .flat_map(|sets| sets.claims())
-            .find(|own| *own == *claim)
-            .and_then(fsl_semantics::source::schedule_claim_occurrence)
-            .map_or(ItemIdentity::Other, ItemIdentity::Schedulability)
+            .find(|own| *own == *claim);
+        match own {
+            Some(own) => schedule_occurrence(own, exec)?
+                .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
+            None => ItemIdentity::Other,
+        }
     } else {
-        return Err(CheckerFault::SourceForms);
+        return Ok(Err(CheckerFault::SourceForms));
     };
-    Ok(identity)
+    Ok(Ok(identity))
 }

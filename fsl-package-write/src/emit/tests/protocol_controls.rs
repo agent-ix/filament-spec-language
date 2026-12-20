@@ -24,6 +24,7 @@ use filament_semantic_value::location::{
 };
 
 fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_foundation::Span;
@@ -122,7 +123,7 @@ fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
         ],
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, &bounds, &storage)
     else {
         panic!("the connection fixture normalizes");
     };
@@ -141,6 +142,7 @@ fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
 #[ix_trace_rs::trace("FR-897-AC-1", "TC-2533")]
 #[test]
 fn a_channel_emits_only_its_declared_connection_reference() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = "language \"ix:native\" edition \"1-draft\";\n\
         profile p = \"filament.protocol.finite-global/v1\";\n\
@@ -170,7 +172,7 @@ fn a_channel_emits_only_its_declared_connection_reference() {
         unit,
         vec![channel_connection_model()],
         Vec::new(),
-    )
+     &bounds, &storage)
     .expect("I1 admits the model")
     .check(
         CheckMode::Linked,
@@ -374,11 +376,12 @@ fn pair(name: &str, level: &str) -> (String, String) {
 /// Sets `node`'s dependencies to the reference targets of its body, once each
 /// in ascending structural-key order (a control depends on what it names).
 fn redepend(envelope: &mut Value, position: usize) {
-    let graph = crate::wire_id::WireGraph::of_package_value(envelope).unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let graph = crate::wire_id::WireGraph::of_package_value(envelope, &bounds, &storage).unwrap();
     let node = &mut envelope["semantic_graph"]["nodes"][position];
     let mut found = Vec::new();
     targets(&node["body"], &mut found);
-    found.sort_by_key(|value| graph.key_of_value(value).unwrap());
+    found.sort_by_key(|value| graph.key_of_value(value, &bounds, &storage).unwrap());
     found.dedup();
     node["dependencies"] = Value::Array(found);
 }
@@ -412,7 +415,7 @@ fn bound_value_mut<'a>(term: &'a mut Value, name: &str) -> &'a mut Value {
 
 fn compensation_wire(source: &str) -> (Value, Vec<u8>) {
     let document = crate::emit::tests::wire_bytes(&tc1070::document()).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("the compensation fixture assembles")
         .check(
@@ -694,6 +697,7 @@ fn a_misordered_or_repeated_role_is_refused_by_i2_at_its_normative_locus() {
 #[trace("FR-383-AC-20", "TC-1063")]
 #[test]
 fn a_missing_or_second_queue_is_refused_by_i2() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let lowered = emitted(&flow_with(
         &format!(
             "{MEMBERS}\nchannel Other from Seller to Buyer carries Boolean ordering unordered delivery unknown capacity 2 overflow block;"
@@ -736,7 +740,7 @@ fn a_missing_or_second_queue_is_refused_by_i2() {
                 .filter(|node| node["semantic_form"] == "channel")
                 .collect::<Vec<_>>();
             channels.sort_by_key(|node| {
-                fsl_foundation::node_wire::node_key_from_json(&node["node_id"]).unwrap()
+                fsl_foundation::node_wire::node_key_from_json(&node["node_id"], &bounds, &storage).unwrap()
             });
             channels[0]
         } else {
@@ -1343,6 +1347,7 @@ fn protocol_correlation_missing_member_is_typed_unavailable_only_when_needed() {
 #[trace("FR-218-AC-15")]
 #[test]
 fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
@@ -1394,7 +1399,7 @@ fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
             )),
         ],
     );
-    let NormalizeOutcome::Completed(view) = normalize(&model, ModelNormalizationLimits::UNLIMITED)
+    let NormalizeOutcome::Completed(view) = normalize(&model, ModelNormalizationLimits::UNLIMITED, &bounds, &storage)
     else {
         panic!("the related-by model normalizes");
     };
@@ -1430,7 +1435,7 @@ fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
             type_invariants: Vec::new(),
         }],
         Vec::new(),
-    )
+     &bounds, &storage)
     .expect("I1 admits the model")
     .check(
         CheckMode::Linked,
@@ -1687,7 +1692,7 @@ fn domain_document() -> &'static [u8] {
 /// `declarations` over the ConfigVersion model (one operation,
 /// `attemptUpdate`), emitted and read back by IR; returns the wire.
 fn admitted_config(declarations: &str) -> Value {
-    let packages = fsl_model_intake::package_input([domain_document()]).unwrap();
+    let packages = crate::emit::tests::model_input([domain_document()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1976,7 +1981,7 @@ fn a_fence_emits_each_of_its_orderings() {
 #[trace("FR-383-AC-7", "TC-1061")]
 #[test]
 fn an_attempt_ordering_outside_a_parallel_is_refused_so_the_group_is_empty() {
-    let packages = fsl_model_intake::package_input([domain_document()]).unwrap();
+    let packages = crate::emit::tests::model_input([domain_document()]).unwrap();
     let unit = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -2019,6 +2024,7 @@ fn an_attempt_ordering_outside_a_parallel_is_refused_so_the_group_is_empty() {
 #[trace("FR-383-AC-12", "TC-1061")]
 #[test]
 fn two_contracts_are_listed_in_digest_order_whatever_the_source_order() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let contracts = |listed: &str| -> Vec<NodeKey> {
         let wire = admitted_config(&format!(
             "post Alpha using v on Config::ConfigVersion::attemptUpdate {{ 1 < 2 }}\n\
@@ -2029,12 +2035,12 @@ fn two_contracts_are_listed_in_digest_order_whatever_the_source_order() {
              contracts [{listed}] as (tried: Boolean) {{ true }};\n\
              finish End as (outcome: Boolean) {{ true }};\n}}\n"
         ));
-        let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
+        let graph = crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage).unwrap();
         control(&wire, &["Flow", "run", "Update"])["body"]["arguments"][3]["value"]["members"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|member| graph.key_of_value(&member["target"]).unwrap())
+            .map(|member| graph.key_of_value(&member["target"], &bounds, &storage).unwrap())
             .collect::<Vec<NodeKey>>()
     };
     let forward = contracts("Alpha, Beta");
@@ -2339,7 +2345,7 @@ fn expression_with_operation<'a>(
 #[trace("TC-1074", "FR-390-AC-12")]
 fn activation_capture_self_and_foreign_reads_are_refused_by_the_reader() {
     let document = crate::emit::tests::wire_bytes(&tc1070::document()).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(tc1070::SOURCE.as_bytes(), &packages)
         .expect("E assembles")
         .check(
@@ -2421,9 +2427,11 @@ pub(super) fn expression_occurrences_of_node_at(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     at: &Location,
 ) -> Vec<(u64, Location)> {
+    let (bounds, storage) = crate::emit::tests::execution();
     let expression = |origin: &filament_exact::Origin| origin.role().as_str() == "expression";
     let mut nodes = graph
-        .occurrences()
+        .occurrences(&bounds, &storage)
+        .expect("the generous fixture allowance admits")
         .filter(|(_, origin, location)| expression(origin) && *location == at)
         .map(|(key, _, _)| key);
     let node = nodes.next().expect("one node has an occurrence there");
@@ -2433,7 +2441,8 @@ pub(super) fn expression_occurrences_of_node_at(
         "exactly one node has an occurrence there"
     );
     graph
-        .occurrences()
+        .occurrences(&bounds, &storage)
+        .expect("the generous fixture allowance admits")
         .filter(|(key, origin, _)| *key == node && expression(origin))
         .map(|(_, origin, location)| (origin.ordinal(), location.clone()))
         .collect()
@@ -2448,7 +2457,7 @@ pub(super) fn expression_occurrences_of_node_at(
 #[test]
 fn each_position_of_an_application_has_its_own_occurrence_in_document_order() {
     let document = crate::emit::tests::wire_bytes(&tc1070::document()).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(tc1070::SOURCE.as_bytes(), &packages)
         .expect("E assembles")
         .check(
@@ -2517,7 +2526,7 @@ protocol Composed using P over (view: M::Node) on origin {
 #[test]
 fn e_c_shared_constraint_has_occurrence_zero_at_tried_and_one_at_picked() {
     let document = crate::emit::tests::wire_bytes(&tc1070::document()).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(E_C_TRIED_PICKED.as_bytes(), &packages)
         .expect("E-C fragment assembles")
         .check(

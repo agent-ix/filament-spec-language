@@ -3,10 +3,10 @@
 
 use ix_trace_rs::implements;
 
+use filament_eval::Exec;
 use filament_eval::LiveContext;
-use filament_exact::{Integer, Outcome, Value};
+use filament_exact::{evaluate_integer_arithmetic, Integer, IntegerArithmetic, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::exec::Exec;
 
 use super::stop::poll_kernel;
 
@@ -26,7 +26,7 @@ impl Frame {
     /// It opens no call of its own.
     pub(super) fn expression(slots: usize, arguments: Vec<Value>) -> Self {
         let mut locals: Vec<_> = arguments.into_iter().map(Some).collect();
-        locals.resize(slots.max(locals.len()), None);
+        locals.resize_with(slots.max(locals.len()), || None);
         Self {
             provenance: vec![false; locals.len()],
             locals,
@@ -46,7 +46,7 @@ impl Frame {
         if let Err(stop) = poll_kernel(exec) {
             return Outcome::Stopped(stop);
         }
-        Self::guard(slots, arguments, live)
+        Self::guard(slots, arguments, exec, live)
     }
 
     /// A selected dispatch precondition opens a frame without making the
@@ -54,11 +54,26 @@ impl Frame {
     pub(super) fn guard(
         slots: usize,
         arguments: Vec<Value>,
+        exec: &Exec<'_>,
         live: &mut LiveContext,
     ) -> Outcome<Self> {
-        let occurrences = arguments
-            .iter()
-            .fold(Integer::one(), |sum, value| sum.add(&value.occ()));
+        let (bounds, storage) = (exec.bounds(), exec.builder());
+        let mut occurrences = Integer::one();
+        for value in &arguments {
+            let held = match value.occ(bounds, storage) {
+                Ok(held) => held,
+                Err(stop) => return Outcome::Stopped(stop),
+            };
+            occurrences = match evaluate_integer_arithmetic(
+                IntegerArithmetic::Add(&occurrences, &held),
+                None,
+                bounds,
+                storage,
+            ) {
+                Outcome::Completed(total) => total,
+                Outcome::Stopped(stop) => return Outcome::Stopped(stop),
+            };
+        }
         let opened = match live.open(&occurrences) {
             Ok(opened) => opened,
             Err(stop) => return Outcome::Stopped(stop),

@@ -16,6 +16,7 @@ use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
+use crate::exact::exact;
 use crate::interpreter::{evaluate_boolean, ReferenceFiniteState};
 use crate::model::{ReferenceObject, ReferenceOperation};
 use crate::weighted::ReferenceWeightedModel;
@@ -112,27 +113,17 @@ fn quantity(
     }
 }
 
-fn number(value: &Rational) -> String {
-    if *value.denominator() == Integer::one() {
-        value.numerator().to_string()
+fn number(value: &Rational) -> Result<String, ReferenceRefusal> {
+    let exact = exact();
+    Ok(if *value.denominator() == Integer::one() {
+        exact.text(value.numerator())?
     } else {
-        format!("{}/{}", value.numerator(), value.denominator())
-    }
-}
-
-fn valuation(state: &ReferenceFiniteState) -> String {
-    let fields: Vec<String> = state
-        .entries()
-        .map(|((object, field), value)| {
-            let value = match value {
-                Value::Boolean(value) => value.to_string(),
-                Value::Integer(value) => value.to_string(),
-                _ => "?".to_owned(),
-            };
-            format!("{object}.{field}={value}")
-        })
-        .collect();
-    fields.join(" ")
+        format!(
+            "{}/{}",
+            exact.text(value.numerator())?,
+            exact.text(value.denominator())?
+        )
+    })
 }
 
 /// Exports `claim` over the model explored from `initial`. `instance` is the
@@ -189,7 +180,7 @@ pub fn export_prism(
     // Writing to a `String` cannot fail.
     let _ = writeln!(model, "{}\n", if decides { "mdp" } else { "dtmc" });
     for (index, state) in states.iter().enumerate() {
-        let _ = writeln!(model, "// s={index}: {}", valuation(state));
+        let _ = writeln!(model, "// s={index}: {}", state.valuation_text()?);
     }
     let _ = writeln!(
         model,
@@ -206,18 +197,20 @@ pub fn export_prism(
             } else {
                 String::new()
             };
-            let row: Vec<String> = action
+            let row = action
                 .successors
                 .iter()
-                .map(|(target, probability)| format!("{} : (s'={target})", number(probability)))
-                .collect();
+                .map(|(target, probability)| {
+                    Ok(format!("{} : (s'={target})", number(probability)?))
+                })
+                .collect::<Result<Vec<String>, ReferenceRefusal>>()?;
             let _ = writeln!(model, "  [{label}] s={index} -> {};", row.join(" + "));
             let guard = if decides {
                 format!("[{label}] s={index}")
             } else {
                 format!("s={index}")
             };
-            rewards.push(format!("  {guard} : {};", number(&action.reward)));
+            rewards.push(format!("  {guard} : {};", number(&action.reward)?));
             choices += 1;
             transitions += action.successors.len();
         }

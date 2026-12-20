@@ -78,7 +78,8 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
         unit,
         vec![m_actor_model()],
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
     (text, assembled)
@@ -91,7 +92,6 @@ fn checks(declarations: &str) -> SourceCheckedGraph {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
 }
@@ -104,7 +104,6 @@ fn only_refusal(declarations: &str) -> (String, ProtocolAnchorCause, &'static st
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     ) {
         Err(refusals) => refusals,
         Ok(_) => panic!("{declarations}: checking refuses"),
@@ -296,7 +295,6 @@ fn a_weak_join_with_no_outstanding_rule_reports_both_refusals() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("checking refuses");
     let mut seen: Vec<(&str, String)> = found
@@ -472,7 +470,12 @@ fn store_buffering_model() -> SelectedModel {
         ],
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
     else {
         panic!("the store-buffering model normalizes");
     };
@@ -534,7 +537,6 @@ fn classes(source: &str) -> Vec<(String, Option<AccessClass>, Option<AccessOrder
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
     let checked = graph
@@ -574,7 +576,8 @@ fn assemble_model(declarations: &str, model: SelectedModel) -> (String, PackageD
         unit,
         vec![model],
         Vec::new(),
-        &crate::check::TestRoute::new().exec(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
     (text, assembled)
@@ -586,7 +589,6 @@ fn refused(source: &str) -> (String, Vec<ProtocolAnchorCause>) {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
-        &crate::check::TestRoute::new().exec(),
     ) else {
         panic!("{source}: checking refuses");
     };
@@ -672,7 +674,6 @@ fn store_buffering_checks_under_every_memory_model() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .expect("checks");
         assert!(
@@ -878,7 +879,6 @@ fn atomicity_follows_the_written_ordering() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
         let checked = graph
@@ -953,7 +953,6 @@ fn a_refused_protocol_leaves_later_protocols_access_records() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
-                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
         let checked = graph.checked().protocol(name).expect("the checked protocol");

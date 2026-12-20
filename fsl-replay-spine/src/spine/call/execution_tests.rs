@@ -10,7 +10,6 @@ use filament_eval::{
     UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
 use filament_exact::{Cancel, CancelCause, Integer, Value};
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{Category, InternalFault};
@@ -23,6 +22,7 @@ use fsl_eval::execution::{
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_replay_base::limits::CallerLimitsExt as _;
@@ -571,8 +571,9 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
         )
         .map(|executed| executed.evaluation)
         .expect("the interpreter completes or reports incomplete");
-        let rendered = convert_outcome(evaluation, unit.package().checker_record(), &sources, &exec)
-            .expect("the evaluation renders");
+        let rendered =
+            convert_outcome(evaluation, unit.package().checker_record(), &sources, &exec)
+                .expect("the evaluation renders");
         assert_eq!(
             document_outcome(&ran),
             document_outcome(&rendered),

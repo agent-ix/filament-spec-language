@@ -3,7 +3,7 @@
 
 use ix_trace_rs::implements;
 
-use filament_exact::{EffectiveId, NodeKey, PopulationId, Value};
+use filament_exact::{Bounds, EffectiveId, NodeKey, PopulationId, Stop, StorageBudget, Value};
 use fsl_semantics::model::object_environment::{
     visit_reference_origin_writes, ContextOriginIndex, FieldOriginIndex, ReferenceOriginBuilder,
     ReferenceOriginIndexStorageSink, ReferenceOriginIndices, ReferenceOriginLocus,
@@ -17,80 +17,120 @@ use std::sync::Arc;
 /// tails are fresh original copies on those paths (NATIVE-TAIL-PROOF.txt),
 /// not arbitrary public identity values with unknown spare capacity.
 /// This is separate from FR255 H logical LEN admission.
+///
+/// `None` when the custody cannot be measured, so it is not retained.
+///
+/// # Errors
+/// The stop of measuring a held identity.
 #[implements("FR-277-AC-1")]
 pub(in crate::simulation::model) fn origin_custody(
     indices: &ReferenceOriginIndices,
     writes: Option<&Arc<ReferenceOriginWrites>>,
-) -> Option<usize> {
-    let mut storage = Storage { bytes: 0 };
-    indices.visit_retained_storage(&mut storage).ok()?;
-    if let Some(writes) = writes {
-        visit_reference_origin_writes(writes, &mut storage).ok()?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<usize>, Stop> {
+    let mut measured = Storage {
+        bytes: 0,
+        bounds,
+        storage,
+    };
+    let visited = indices
+        .visit_retained_storage(&mut measured)
+        .and_then(|()| match writes {
+            Some(writes) => visit_reference_origin_writes(writes, &mut measured),
+            None => Ok(()),
+        });
+    match visited {
+        Ok(()) => Ok(Some(measured.bytes)),
+        Err(Declined::Unmeasurable) => Ok(None),
+        Err(Declined::Stopped(stop)) => Err(stop),
     }
-    Some(storage.bytes)
 }
 
-struct Storage {
-    bytes: usize,
+/// Why a custody was not measured.
+enum Declined {
+    Unmeasurable,
+    Stopped(Stop),
 }
-impl Storage {
+
+struct Storage<'a> {
+    bytes: usize,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+}
+impl Storage<'_> {
     #[implements("FR-277-AC-1")]
-    fn add(&mut self, bytes: usize) -> Result<(), ()> {
-        self.bytes = self.bytes.checked_add(bytes).ok_or(())?;
-        (self.bytes != usize::MAX).then_some(()).ok_or(())
+    fn add(&mut self, bytes: usize) -> Result<(), Declined> {
+        self.bytes = self
+            .bytes
+            .checked_add(bytes)
+            .ok_or(Declined::Unmeasurable)?;
+        (self.bytes != usize::MAX)
+            .then_some(())
+            .ok_or(Declined::Unmeasurable)
     }
     #[implements("FR-277-AC-1")]
-    fn arc<T>(&mut self, value: &Arc<T>) -> Result<bool, ()> {
+    fn arc<T>(&mut self, value: &Arc<T>) -> Result<bool, Declined> {
         self.add(super::arc_allocation(value.as_ref()))?;
         Ok(true)
     }
 }
-impl ReferenceOriginStorageSink for Storage {
-    type Error = ();
+impl ReferenceOriginStorageSink for Storage<'_> {
+    type Error = Declined;
     #[implements("FR-277-AC-1")]
-    fn enter_backing(&mut self, value: &Arc<ReferenceOriginBuilder>) -> Result<bool, ()> {
+    fn enter_backing(&mut self, value: &Arc<ReferenceOriginBuilder>) -> Result<bool, Declined> {
         self.arc(value)
     }
     #[implements("FR-277-AC-1")]
-    fn enter_locus(&mut self, value: &Arc<ReferenceOriginLocus>) -> Result<bool, ()> {
+    fn enter_locus(&mut self, value: &Arc<ReferenceOriginLocus>) -> Result<bool, Declined> {
         self.arc(value)
     }
     #[implements("FR-277-AC-1")]
-    fn entries(&mut self, _: usize, _: usize) -> Result<(), ()> {
+    fn entries(&mut self, _: usize, _: usize) -> Result<(), Declined> {
         // An unknown future entry kind cannot be relabelled as capacity.
         // The original optional memo simply declines an unmeasurable result.
-        Err(())
+        Err(Declined::Unmeasurable)
     }
     #[implements("FR-277-AC-1")]
-    fn owned_text(&mut self, value: &String) -> Result<(), ()> {
+    fn owned_text(&mut self, value: &String) -> Result<(), Declined> {
         self.add(value.capacity())
     }
     #[implements("FR-277-AC-1")]
-    fn sequence(&mut self, len: usize, capacity: usize, bytes: usize) -> Result<(), ()> {
+    fn sequence(&mut self, len: usize, capacity: usize, bytes: usize) -> Result<(), Declined> {
         if capacity < len {
-            return Err(());
+            return Err(Declined::Unmeasurable);
         }
-        self.add(capacity.checked_mul(bytes).ok_or(())?)
+        self.add(capacity.checked_mul(bytes).ok_or(Declined::Unmeasurable)?)
     }
     #[implements("FR-277-AC-1")]
-    fn tree_entries(&mut self, len: usize, _: usize, layout: std::alloc::Layout) -> Result<(), ()> {
+    fn tree_entries(
+        &mut self,
+        len: usize,
+        _: usize,
+        layout: std::alloc::Layout,
+    ) -> Result<(), Declined> {
         self.add(super::map_entries(len, layout.size()))
     }
     #[implements("FR-277-AC-1")]
-    fn text(&mut self, value: &str) -> Result<(), ()> {
+    fn text(&mut self, value: &str) -> Result<(), Declined> {
         // Current original owner uses this borrowed-only arm for native
         // ObjectId strings. Those stored references were copied by the
         // authenticated mint, with exact native String copy capacity.
         self.add(value.len())
     }
     #[implements("FR-277-AC-1")]
-    fn node(&mut self, value: &NodeKey) -> Result<(), ()> {
+    fn node(&mut self, value: &NodeKey) -> Result<(), Declined> {
         // Only the native structural Arc is shallow-cloned. The public native
         // Value storage owner sees the SAME backing and private capacities.
-        self.add(Value::Population(PopulationId::new(value.clone())).retained_bytes())
+        let measured = PopulationId::construct(value.clone(), self.bounds, self.storage)
+            .and_then(|population| {
+                Value::Population(population).checked_retained_bytes(self.bounds, self.storage)
+            })
+            .map_err(Declined::Stopped)?;
+        self.add(measured)
     }
     #[implements("FR-277-AC-1")]
-    fn effective(&mut self, value: &EffectiveId) -> Result<(), ()> {
+    fn effective(&mut self, value: &EffectiveId) -> Result<(), Declined> {
         // The original native clone starts an empty chain, reserves its exact
         // length and copies each actual string through that same native owner.
         // Parent/entry layouts already include the inline identity header.
@@ -99,7 +139,7 @@ impl ReferenceOriginStorageSink for Storage {
                 .owner_chain()
                 .len()
                 .checked_mul(size_of::<filament_exact::OriginalDeclarationKey>())
-                .ok_or(())?,
+                .ok_or(Declined::Unmeasurable)?,
         )?;
         for key in value.owner_chain() {
             self.add(key.package().len())?;
@@ -108,17 +148,17 @@ impl ReferenceOriginStorageSink for Storage {
         Ok(())
     }
     #[implements("FR-277-AC-1")]
-    fn visit(&mut self) -> Result<(), ()> {
+    fn visit(&mut self) -> Result<(), Declined> {
         Ok(())
     }
 }
-impl ReferenceOriginIndexStorageSink for Storage {
+impl ReferenceOriginIndexStorageSink for Storage<'_> {
     #[implements("FR-277-AC-1")]
-    fn enter_field_index(&mut self, value: &Arc<FieldOriginIndex>) -> Result<bool, ()> {
+    fn enter_field_index(&mut self, value: &Arc<FieldOriginIndex>) -> Result<bool, Declined> {
         self.arc(value)
     }
     #[implements("FR-277-AC-1")]
-    fn enter_context_index(&mut self, value: &Arc<ContextOriginIndex>) -> Result<bool, ()> {
+    fn enter_context_index(&mut self, value: &Arc<ContextOriginIndex>) -> Result<bool, Declined> {
         self.arc(value)
     }
     #[implements("FR-277-AC-1")]
@@ -130,11 +170,11 @@ impl ReferenceOriginIndexStorageSink for Storage {
                 fsl_semantics::model::object_environment::PopulationProvenance,
             >,
         >,
-    ) -> Result<bool, ()> {
+    ) -> Result<bool, Declined> {
         self.arc(value)
     }
     #[implements("FR-277-AC-1")]
-    fn enter_write_mask(&mut self, value: &Arc<ReferenceOriginWrites>) -> Result<bool, ()> {
+    fn enter_write_mask(&mut self, value: &Arc<ReferenceOriginWrites>) -> Result<bool, Declined> {
         self.arc(value)
     }
 }

@@ -155,6 +155,15 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     #[implements("FR-895-AC-66", "FR-644-AC-27")]
     #[implements("FR-289-AC-3")]
     pub fn step(&mut self, record: ProtocolRecord) -> Result<Vec<ProtocolEvent>, RecordingRefusal> {
+        self.step_with_checkpoint(record, &|| {})
+    }
+
+    /// Take a record and sample the caller's clock before committing it.
+    pub fn step_with_checkpoint(
+        &mut self,
+        record: ProtocolRecord,
+        checkpoint: &dyn Fn(),
+    ) -> Result<Vec<ProtocolEvent>, RecordingRefusal> {
         let record = match record {
             ProtocolRecord::Observation {
                 observation,
@@ -168,7 +177,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
             }
             ProtocolRecord::End => SessionRecord::End,
         };
-        let events = self.session.step(record)?;
+        let events = self.session.step_with_checkpoint(record, checkpoint)?;
         if let Some(completion) = self.session.take_native_completion() {
             self.terminal =
                 fsl_replay::settle::protocol_analysis::settle_recording_native(completion, None)

@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use filament_checked::model::hyper::HyperForm;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     check_model_bounds, ModelRelationDescriptor, ModelRelationTuple, ModelSimState, ModelSystem,
 };
@@ -18,6 +18,7 @@ use super::{
     HyperTransitionEdge, HyperTransitionTuple, ProductClosure, ProductClosureCertificate,
     ProductClosureCheck, ProductClosureRefusal, RelationOriginals,
 };
+use crate::certificate::exact_ops::growth;
 use crate::{
     CertificateLocus, CertificateRejection, CertificateRule, IncompleteCause, ModelCheckLimit,
     ModelCheckLimits,
@@ -54,9 +55,43 @@ fn stopped(limit: ModelCheckLimit, value: u64) -> ProductClosureRefusal {
     })
 }
 
-fn poll(exec: &Exec<'_>) -> Result<(), ProductClosureRefusal> {
-    exec.poll()
-        .map_err(|record| ProductClosureRefusal::Stopped(IncompleteCause::Stopped(record)))
+fn poll(exec: &EvalContext<'_>) -> Result<(), ProductClosureRefusal> {
+    exec.poll().map_err(|record| {
+        ProductClosureRefusal::Stopped(crate::certificate::exact_ops::stopped_cause(record))
+    })
+}
+
+/// `stop`'s kernel stop as its refusal, else `otherwise`.
+fn expansion_refusal(
+    exec: &EvalContext<'_>,
+    stop: fsl_eval::simulation::ExpansionStop,
+    otherwise: impl FnOnce(fsl_eval::simulation::ExpansionStop) -> ProductClosureRefusal,
+) -> ProductClosureRefusal {
+    match stop.into_kernel_stop() {
+        Ok(kernel) => super::kernel_refusal(exec, kernel),
+        Err(stop) => otherwise(stop),
+    }
+}
+
+/// A state key's refusal: its encoding refusal, or its kernel stop.
+fn key_refusal(
+    exec: &EvalContext<'_>,
+    error: fsl_eval::simulation::StateKeyError,
+) -> ProductClosureRefusal {
+    match error {
+        fsl_eval::simulation::StateKeyError::Encoding(refusal) => {
+            successor_identity_refusal(refusal)
+        }
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => super::kernel_refusal(exec, stop),
+    }
+}
+
+/// The route's stop as this check's refusal.
+fn grown(
+    exec: &EvalContext<'_>,
+    result: Result<(), filament_exact::Stop>,
+) -> Result<(), ProductClosureRefusal> {
+    result.map_err(|stop| super::kernel_refusal(exec, stop))
 }
 
 #[derive(Default)]
@@ -104,7 +139,7 @@ fn reconstruct(
     alias_index: usize,
     limits: &ModelCheckLimits,
     counts: &mut Counts,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Graph, ProductClosureRefusal> {
     let mut graph = Graph {
         initial: StateKeySet::default(),
@@ -114,13 +149,13 @@ fn reconstruct(
     };
     let mut queue = VecDeque::new();
     let mut initials = StateKeyMap::default();
-    for state in system
-        .try_initial()
-        .map_err(ProductClosureRefusal::NativeConstruction)?
-    {
+    let starts = system
+        .try_initial(exec)
+        .map_err(|stop| expansion_refusal(exec, stop, ProductClosureRefusal::NativeConstruction))?;
+    for state in starts {
         let (_, key) = system
-            .state_key(&state, limits.identity)
-            .map_err(ProductClosureRefusal::Identity)?;
+            .state_key(&state, limits.identity, exec)
+            .map_err(|error| key_refusal(exec, error))?;
         if !initials.contains_key(&key) {
             initials.insert(key, state);
         }
@@ -141,15 +176,18 @@ fn reconstruct(
             .states
             .get(&key)
             .ok_or(ProductClosureRefusal::Recompute("queued-state"))?;
-        let expansion = system.relation_successors(state, exec.bounds().cancel()).map_err(|stop| {
+        let expansion = system.relation_successors(state, exec).map_err(|stop| {
+            if let Err(record) = exec.poll() {
+                return ProductClosureRefusal::Stopped(
+                    crate::certificate::exact_ops::stopped_cause(record),
+                );
+            }
+            let stop = match stop.into_kernel_stop() {
+                Ok(kernel) => return super::kernel_refusal(exec, kernel),
+                Err(stop) => stop,
+            };
             if stop.allocation_requested.is_some() {
                 return ProductClosureRefusal::NativeConstruction(stop);
-            }
-            if let Err(record) = exec.poll() {
-                return ProductClosureRefusal::Stopped(IncompleteCause::Stopped(record));
-            }
-            if let Some(record) = &stop.stopped {
-                return ProductClosureRefusal::Stopped(IncompleteCause::Stopped(record.clone()));
             }
             match stop.limit {
                 Some(ExpansionLimit::MaxCandidates) => stopped(
@@ -160,6 +198,11 @@ fn reconstruct(
                         .expansion
                         .max_candidates,
                 ),
+                // A value or storage limit with no kernel stop beside it
+                // names no budget of this check.
+                Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
+                    ProductClosureRefusal::Stopped(IncompleteCause::ResourceExhausted)
+                }
                 None if stop.is_internal_failure() => {
                     ProductClosureRefusal::Recompute("model-expansion")
                 }
@@ -173,13 +216,14 @@ fn reconstruct(
         for (labelled, next) in expansion.successors {
             poll(exec)?;
             let (_, target) = system
-                .state_key(&next, limits.identity)
-                .map_err(successor_identity_refusal)?;
+                .state_key(&next, limits.identity, exec)
+                .map_err(|error| key_refusal(exec, error))?;
             let order = filament_canonical::to_vec(
                 &labelled,
                 filament_canonical::Limits::new(limits.identity.input_bytes),
             )
             .map_err(|error| transition_identity_refusal(&error, limits.identity))?;
+            grown(exec, growth(&mut ordered, 1, &*exec))?;
             ordered.push((order, target, labelled, next));
         }
         ordered.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -190,6 +234,7 @@ fn reconstruct(
                 graph.states.insert(target.clone(), next);
                 queue.push_back(target.clone());
             }
+            grown(exec, growth(&mut graph.edges, 1, &*exec))?;
             graph.edges.push(HyperTransitionEdge {
                 pre_state: key.clone(),
                 transition: labelled.transition,
@@ -213,7 +258,9 @@ fn transition_identity_refusal(
     error: &filament_canonical::Error,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> ProductClosureRefusal {
-    ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(error, identity))
+    ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(
+        error, identity,
+    ))
 }
 
 pub(super) fn check(
@@ -221,7 +268,7 @@ pub(super) fn check(
     relation: &ModelRelationDescriptor,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let ProductClosure::Relation(subjects) = &certificate.closure else {
         return Err(ProductClosureRefusal::Input("relation-closure"));
@@ -268,21 +315,36 @@ pub(super) fn check(
         let expected = relation
             .model_package_identity(alias)
             .ok_or(ProductClosureRefusal::Input("model-alias"))?;
-        let system = ModelSystem::for_model_identity(subject.simulation.clone(), expected)
-            .map_err(|_| ProductClosureRefusal::Input("model-subject"))?;
+        let system = ModelSystem::for_model_identity(subject.simulation.clone(), expected, exec)
+            .map_err(|failure| match failure {
+                stopped @ fsl_semantics::model::observation::AdmissionFailure::Stopped(_) => {
+                    ProductClosureRefusal::Admission(Box::new(stopped))
+                }
+                _ => ProductClosureRefusal::Input("model-subject"),
+            })?;
         if system.model() != Some(expected) {
             return Err(ProductClosureRefusal::Input("model-alias"));
         }
-        check_model_bounds(&system, BOUND_POSITIONS)
-            .map_err(|_| ProductClosureRefusal::Input("model-bounds"))?;
+        check_model_bounds(&system, BOUND_POSITIONS, exec).map_err(|refusal| match refusal {
+            fsl_eval::simulation::NotSimulated::Stopped(stop) => super::kernel_refusal(exec, stop),
+            _ => ProductClosureRefusal::Input("model-bounds"),
+        })?;
+        grown(exec, growth(&mut systems, 1, &*exec))?;
         systems.push(system);
     }
     let mut counts = Counts::default();
-    let graphs: Vec<_> = systems
-        .iter()
-        .enumerate()
-        .map(|(index, system)| reconstruct(system, request, index, limits, &mut counts, exec))
-        .collect::<Result<_, _>>()?;
+    let mut graphs = Vec::new();
+    grown(exec, growth(&mut graphs, systems.len(), &*exec))?;
+    for (index, system) in systems.iter().enumerate() {
+        graphs.push(reconstruct(
+            system,
+            request,
+            index,
+            limits,
+            &mut counts,
+            exec,
+        )?);
+    }
     for (subject, graph) in subjects.iter().zip(&graphs) {
         if let Some(key) = graph
             .initial
@@ -399,8 +461,12 @@ pub(super) fn check(
                         .get(key)
                         .ok_or(ProductClosureRefusal::Recompute("tuple-state"))?;
                     systems[*owner]
-                        .observe(state.state())
-                        .map_err(|_| ProductClosureRefusal::Recompute("tuple-observation"))
+                        .observe(state.state(), exec)
+                        .map_err(|stop| {
+                            expansion_refusal(exec, stop, |_| {
+                                ProductClosureRefusal::Recompute("tuple-observation")
+                            })
+                        })
                 })
                 .collect()
         };
@@ -524,7 +590,8 @@ mod identity_conversion_tests {
         let error = filament_canonical::to_vec(
             &"abcdefgh",
             filament_canonical::Limits::new(identity.input_bytes),
-        ).expect_err("the transition spelling cannot fit seven bytes");
+        )
+        .expect_err("the transition spelling cannot fit seven bytes");
         let ProductClosureRefusal::Identity(EncodingRefusal::Limit(carried)) =
             transition_identity_refusal(&error, identity)
         else {
@@ -533,9 +600,8 @@ mod identity_conversion_tests {
         assert_eq!(carried.setting(), Setting::IdentityInputBytes);
         assert_eq!(carried.configured_bound(), 7);
         assert!(carried.actual() > 7);
-        assert!(filament_canonical::to_vec(
-            &"abcdefgh",
-            filament_canonical::Limits::new(10),
-        ).is_ok());
+        assert!(
+            filament_canonical::to_vec(&"abcdefgh", filament_canonical::Limits::new(10),).is_ok()
+        );
     }
 }

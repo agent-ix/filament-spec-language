@@ -609,7 +609,7 @@ fn an_abstraction_declaration_needs_the_model_profile() {
         package: CONFIG_VERSION_PACKAGE_IDENTITY.to_owned(),
         node: config_version_population_identity(),
     };
-    let ident = |name: &str| crate::kernel_fixture::identifier(name);
+    let ident = |name: &str| filament_exact::Identifier::new(name).expect("an identifier");
     let authored = [
         AuthoredBinding::Object {
             key: object.clone(),

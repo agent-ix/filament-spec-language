@@ -8,6 +8,14 @@
 //! feature; `cargo test --all-features` turns it on. Gating the `mod` line
 //! keeps a default-feature build from compiling them at all.
 
+#[path = "../support/kernel.rs"]
+mod kernel_core;
+#[path = "../support/kernel_model.rs"]
+mod kernel_model;
+mod kernel {
+    pub(crate) use super::kernel_core::*;
+    pub(crate) use super::kernel_model::*;
+}
 #[path = "../support/reward_evaluator.rs"]
 mod reward_evaluator;
 #[cfg(feature = "test-support")]
@@ -19,10 +27,6 @@ pub(crate) mod ring_queue;
 const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
 
 #[cfg(feature = "test-support")]
-#[path = "../../../tests/support/admitted_charge.rs"]
-mod admitted_charge;
-#[cfg(feature = "test-support")]
-pub(crate) use admitted_charge::admitted_charge_points;
 #[path = "../support/package_input.rs"]
 mod package_input;
 pub(crate) use package_input::package_input;
@@ -93,3 +97,15 @@ mod source_objects;
 mod tc235_business_meanings;
 #[cfg(feature = "test-support")]
 mod type_environment_model;
+
+/// A checked copy of a value type under the roomy limits.
+pub(crate) fn type_copy(value: &filament_exact::ValueType) -> filament_exact::ValueType {
+    kernel::built(value.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+/// A checked copy of an operation declaration under the roomy limits.
+pub(crate) fn operation_copy(
+    declaration: &filament_checked::model::operation::OperationDeclaration,
+) -> filament_checked::model::operation::OperationDeclaration {
+    kernel::built(declaration.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
