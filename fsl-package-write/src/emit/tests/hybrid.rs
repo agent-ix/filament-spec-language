@@ -629,11 +629,10 @@ fn braking2_restored_nodes_match_fspec_vectors() {
     let emitted = WireGraph::of_package_value(&wire, &execution().0, &execution().1)
         .expect("the emitted graph");
     let key_text = |graph: &WireGraph, id: &Value| {
-        format!(
-            "{:?}",
-            graph
+        super::key_text(
+            &graph
                 .key_of_value(id, &execution().0, &execution().1)
-                .unwrap()
+                .unwrap(),
         )
     };
     let expected_ids: BTreeSet<String> = expected

@@ -107,9 +107,12 @@ mod tests {
                 &mut input_budget,
             )
             .unwrap();
+        // The projection runs under its own funded context; only the root walk
+        // takes the caller budget under test.
+        let (project_bounds, project_storage) = crate::emit::tests::execution();
         let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
             let mut projection = package
-                .project_function("f", bounds, storage)
+                .project_function("f", &project_bounds, &project_storage)
                 .unwrap()
                 .expect("actual native function body");
             let selected = projection

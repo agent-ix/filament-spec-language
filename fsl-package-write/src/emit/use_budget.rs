@@ -354,8 +354,7 @@ mod tests {
     fn stopped_by(refusal: EmitRefusal, cause: filament_exact::CancelCause) -> bool {
         matches!(
             refusal,
-            EmitRefusal::Stopped(stop)
-                if *stop == filament_exact::Stop::Cancelled { cause }
+            EmitRefusal::Cancelled { cause: stopped } if stopped == cause
         )
     }
 

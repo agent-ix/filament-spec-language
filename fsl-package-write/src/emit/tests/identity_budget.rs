@@ -537,17 +537,21 @@ fn sparse_producer_input_selection_keeps_its_retained_field_index() {
         Vec::new(),
         vec![original_index],
     );
+    let complete = ample();
+    let mut held = ledger(&complete);
     let (declarations, fields) =
-        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&ample()))
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut held)
             .expect("the original retained field copies");
     assert!(declarations.is_empty());
     assert_eq!(fields, vec![expected]);
+    // The exact storage the copy holds, one byte short: the denial is the
+    // selected row's own charge.
+    let need = complete.storage().live();
+    drop(held);
+    let short = NativeJoinBudget::new(u64::MAX, need - 1);
     let refusal = adapter_error(
-        crate::emit::identity_rows::identity_input_rows(
-            &emission,
-            &mut ledger(&crate::emit::tests::no_storage()),
-        )
-        .expect_err("no storage admits no field row"),
+        crate::emit::identity_rows::identity_input_rows(&emission, &mut ledger(&short))
+            .expect_err("one byte short admits no field row"),
     );
     assert_eq!(
         refusal.locus(),

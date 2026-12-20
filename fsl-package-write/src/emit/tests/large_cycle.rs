@@ -70,7 +70,14 @@ fn a_100000_node_cycle_emits_and_reads_back_under_supplied_limits() {
     assert_eq!(group_size, 100_000, "the graph holds the full cyclic group");
 
     let package = CheckedPackage::link(checked);
-    let emission = emit_under(&package, package.checker_record().source());
+    let source = package.checker_record().source().clone();
+    let regions =
+        move |_: &Location| Some(SourceRegion::new(source.clone(), 0, TEXT.len() as u64).unwrap());
+    let emission = crate::emit(
+        &package,
+        &crate::EmitRequest::new(derived_ceiling(&package, 1 << 32)).regions(&regions),
+    )
+    .expect("the package emits under its derived ceilings");
     assert!(emission.omitted().is_empty());
     let wire = wire(&emission);
     let limits = V2ReadLimits::fixture()

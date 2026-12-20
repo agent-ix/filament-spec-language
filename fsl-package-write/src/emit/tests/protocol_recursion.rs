@@ -608,10 +608,8 @@ fn emitted_100000_member_cycle() -> (Emission, String) {
         .iter()
         .any(|node| node.semantic_form() == "protocol_reference"));
 
-    let emission = emit_checked_with_limits(
-        &CheckedPackage::link(graph),
-        crate::EmitLimits::new(4_300_000_000),
-    )
+    let package = CheckedPackage::link(graph);
+    let emission = emit_checked_with_limits(&package, derived_ceiling(&package, 4_300_000_000))
     .expect("package emits within its measured output limit");
     assert!(emission.omitted().is_empty());
     let wire = wire(&emission);

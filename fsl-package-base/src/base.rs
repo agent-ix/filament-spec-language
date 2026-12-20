@@ -608,9 +608,14 @@ pub enum EmitRefusal {
     },
 }
 
+/// A cancellation is reported as the caller's own cancellation (FR-276);
+/// every other stop is carried whole.
 impl From<filament_exact::Stop> for EmitRefusal {
     fn from(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(Box::new(stop))
+        match stop {
+            filament_exact::Stop::Cancelled { cause } => Self::Cancelled { cause },
+            stop => Self::Stopped(Box::new(stop)),
+        }
     }
 }
 

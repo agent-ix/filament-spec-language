@@ -814,8 +814,12 @@ fn a_map_row_pairs_the_key_and_value_nodes_and_refuses_disagreement() {
         join(&keyless, Some(vec![value.clone()]), &emitted_ids),
         fault
     );
+    // A sequence collection given a key node.
     let keyed = fsl_semantics::check::SourceCollection {
-        value_type: map_type(),
+        value_type: collection
+            .value_type
+            .checked_copy(&bounds, &storage)
+            .expect("the generous fixture allowance admits"),
         base: collection.base.clone(),
         element: collection.element.clone(),
         key: Some(key.clone()),

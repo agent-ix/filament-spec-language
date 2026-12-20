@@ -411,13 +411,10 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                     )
                     .unwrap_or_else(|refusals| panic!("{label}: checks: {refusals:?}"));
                 let package = CheckedPackage::link(graph);
+                let output_bytes = if label == "sum" { 1 << 27 } else { 1 << 32 };
                 let emitted = crate::emit(
                     &package,
-                    &crate::EmitRequest::new(crate::EmitLimits::new(if label == "sum" {
-                        1 << 27
-                    } else {
-                        1 << 32
-                    })),
+                    &crate::EmitRequest::new(derived_ceiling(&package, output_bytes)),
                 );
                 if label == "sum" {
                     // Compact deltas remove the quadratic path payload. The

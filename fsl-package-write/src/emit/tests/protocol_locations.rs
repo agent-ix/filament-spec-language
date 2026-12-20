@@ -1145,7 +1145,10 @@ fn deep_projection(
                 )
                 .expect("the deep unit checks");
             let package = CheckedPackage::link(graph);
-            let emission = std::sync::Arc::new(emit_checked(&package).expect("the deep unit emits"));
+            let emission = std::sync::Arc::new(
+                emit_checked_with_limits(&package, derived_ceiling(&package, 1 << 32))
+                    .expect("the deep unit emits"),
+            );
             let name = emission.package().name().to_owned();
             let limits = V2ReadLimits {
                 artifact_bytes: emission.package().bytes().len(),

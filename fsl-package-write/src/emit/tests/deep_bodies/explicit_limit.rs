@@ -204,7 +204,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         &package,
         &crate::EmitRequest::new(crate::EmitLimits::new(limits.bytes)),
     )
-    .unwrap_or_else(|failure| panic!("{family:?}: emission failed with code {:?}", failure.code()));
+    .unwrap_or_else(|failure| panic!("{family:?}: emission failed with code {:?}: {failure:?}", failure.code()));
     let actual_bytes = emission.package().bytes().len();
     assert!(u64::try_from(actual_bytes).unwrap() <= limits.bytes);
     eprintln!("EMITTED family={family:?} bytes={actual_bytes}");
@@ -484,7 +484,7 @@ fn emit_heap(family: Family, count: usize) -> EmitHeap {
                         &crate::EmitRequest::new(crate::EmitLimits::new(1 << 32)),
                     )
                     .unwrap_or_else(|failure| {
-                        panic!("{family:?}: emission failed with code {:?}", failure.code())
+                        panic!("{family:?}: emission failed with code {:?}: {failure:?}", failure.code())
                     }),
                 );
             });
@@ -534,7 +534,7 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
                 &crate::EmitRequest::new(crate::EmitLimits::new(limits.bytes)),
             )
             .unwrap_or_else(|failure| {
-                panic!("{family:?}: emission failed with code {:?}", failure.code())
+                panic!("{family:?}: emission failed with code {:?}: {failure:?}", failure.code())
             });
             let wire = emission.package().clone();
             let evidence = emission.evidence().clone();

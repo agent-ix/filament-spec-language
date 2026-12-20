@@ -8660,6 +8660,7 @@ fn emit_package_nodes_in(
         &bounds,
         &storage,
     )
+    .inspect(|_| eprintln!("DBGUSE live={} bound={}", storage.live(), storage.bound()))
     .map_err(|refusal| {
         if injected.get() && !operation {
             refusal

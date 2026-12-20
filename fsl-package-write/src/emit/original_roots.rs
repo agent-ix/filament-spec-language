@@ -317,7 +317,7 @@ mod tests {
         let stopped = |refusal: EmitRefusal| {
             matches!(
                 refusal,
-                EmitRefusal::Stopped(stop) if *stop == filament_exact::Stop::Cancelled {
+                EmitRefusal::Cancelled {
                     cause: filament_exact::CancelCause::Deadline
                 }
             )

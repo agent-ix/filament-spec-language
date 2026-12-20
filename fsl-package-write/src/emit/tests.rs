@@ -433,6 +433,24 @@ fn ceiling() -> crate::EmitLimits {
     crate::EmitLimits::fixture()
 }
 
+/// Use-location bytes a large fixture grants per checked semantic node: the
+/// fixed linear coefficient its explicit caller ceiling is derived from.
+const USE_LOCATION_BYTES_PER_NODE: u64 = 1 << 20;
+
+/// Explicit caller emit ceilings chosen before emission from `package`'s
+/// checked input (FR-531-AC-41, FR-264-AC-8): `output_bytes` as given, and the
+/// FR-531 use-location storage, which funds the emitter's rows, scratch and
+/// copies, at a fixed coefficient per checked semantic node.
+pub(crate) fn derived_ceiling(package: &CheckedPackage, output_bytes: u64) -> crate::EmitLimits {
+    let nodes = package.checker_record().semantic_graph().nodes().count();
+    eprintln!("DBGNODES {nodes}");
+    let storage = u64::try_from(nodes)
+        .expect("a node count fits")
+        .saturating_mul(USE_LOCATION_BYTES_PER_NODE);
+    let limits = crate::EmitLimits::new(output_bytes);
+    limits.with_use_location_limits(limits.use_location_work_units, storage)
+}
+
 /// The fixture route for a source check: the checked graph and the original
 /// source-use owner that prepared it (FSpec FR-322-AC-666). A package linked
 /// from them emits through its explicit original operation.
