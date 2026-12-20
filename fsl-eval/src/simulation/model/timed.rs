@@ -514,20 +514,34 @@ impl GuardedStep {
     }
 
     /// `clocks` with the carries, then the resets, applied: every carry
-    /// reads `clocks` as they were before the step.
-    pub fn reset(&self, clocks: &ClockValuation) -> ClockValuation {
-        let mut values = clocks.0.clone();
-        for (to, from) in &self.carries {
-            if let (Some(value), Some(slot)) = (clocks.0.get(*from), values.get_mut(*to)) {
-                slot.clone_from(value);
-            }
+    /// reads `clocks` as they were before the step. Each value is a copy made
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The stop of a copy that exceeded the bounds or the storage bound, or a
+    /// cancellation observed while copying.
+    pub fn reset(
+        &self,
+        clocks: &ClockValuation,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<ClockValuation, filament_exact::Stop> {
+        let mut values = Vec::new();
+        for (place, value) in clocks.0.iter().enumerate() {
+            bounds.poll()?;
+            let reset = self.resets.iter().rev().find(|(to, _)| *to == place);
+            let carried = || {
+                self.carries
+                    .iter()
+                    .rev()
+                    .filter(|(to, _)| *to == place)
+                    .find_map(|(_, from)| clocks.0.get(*from))
+            };
+            let value = reset.map(|(_, value)| value).or_else(carried).unwrap_or(value);
+            values.push(value.checked_copy(bounds, storage)?);
         }
-        for (place, value) in &self.resets {
-            if let Some(slot) = values.get_mut(*place) {
-                slot.clone_from(value);
-            }
-        }
-        ClockValuation(values)
+        Ok(ClockValuation(values))
     }
 }
 
@@ -817,30 +831,35 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<GuardedStep, super::ModelKeyError> {
         use super::key_budget::{
-            admit_declaration_clone, admit_rational_clone, admit_reference_clone,
-            admit_state_clone, admit_text_clone, admit_transition_clone, KeyPolicy,
+            admit_declaration_clone, admit_reference_copy, admit_state_clone, admit_text_clone,
+            admit_transition_clone, copy_rational, KeyPolicy,
         };
         let scope = super::key_budget::KeyScope::new(identity, ctx);
         let result = (|| {
             let policy = Some(&scope as &dyn KeyPolicy);
             visit(policy)?;
             admit_transition_clone(&step.transition, policy)?;
-            admit_reference_clone(&step.receiver, policy)?;
+            admit_reference_copy(&step.receiver, policy)?;
             admit_text_clone(&step.operation, policy)?;
             admit_state_clone(&step.post, policy)?;
-            scope.admit(std::mem::size_of_val(step.parts.as_slice()))?;
+            let mut parts = Vec::new();
+            reserve(policy, &mut parts, step.parts.len())?;
             for part in &step.parts {
                 visit(policy)?;
-                scope.admit(std::mem::size_of_val(part.as_slice()))?;
+                let mut copied = Vec::new();
+                reserve(policy, &mut copied, part.len())?;
                 for constraint in part {
                     visit(policy)?;
-                    admit_rational_clone(constraint.bound(), policy)?;
+                    let bound = copy_rational(constraint.bound(), policy)?;
+                    copied.push(PlaceConstraint::new(constraint.place(), constraint.op(), bound));
                 }
+                parts.push(copied);
             }
-            scope.admit(std::mem::size_of_val(step.resets.as_slice()))?;
-            for (_, value) in &step.resets {
+            let mut resets = Vec::new();
+            reserve(policy, &mut resets, step.resets.len())?;
+            for (place, value) in &step.resets {
                 visit(policy)?;
-                admit_rational_clone(value, policy)?;
+                resets.push((*place, copy_rational(value, policy)?));
             }
             scope.admit(std::mem::size_of_val(step.carries.as_slice()))?;
             visit(policy)?;
@@ -856,7 +875,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 admit_text_clone(&release.task, policy)?;
                 admit_declaration_clone(&release.operation, policy)?;
             }
-            Ok(step.clone())
+            Ok(GuardedStep {
+                transition: step.transition.clone(),
+                receiver: step.receiver.clone(),
+                operation: step.operation.clone(),
+                post: step.post.clone(),
+                parts,
+                resets,
+                carries: step.carries.clone(),
+                guards: step.guards.clone(),
+                task_releases: step.task_releases.clone(),
+            })
         })();
         scope.finish_key(result)
     }
@@ -1627,7 +1656,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 visit(policy)?;
                 present.push(matches!(bit, filament_exact::Value::Boolean(true)));
             }
-            super::key_budget::admit_reference_clone(&holder.object, policy)?;
+            super::key_budget::admit_reference_copy(&holder.object, policy)?;
             let name = text_copy(name, policy)?;
             map_entry::<ClockSlotKey, ClockSlotObservation>(policy, slots.len())?;
             slots.insert(
@@ -1655,7 +1684,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let Some((name, case)) = key else {
                 continue;
             };
-            super::key_budget::admit_reference_clone(&place.object, policy)?;
+            super::key_budget::admit_reference_copy(&place.object, policy)?;
             map_entry::<(ObjectReference, String, Option<String>), bool>(policy, places.len())?;
             places.insert(
                 (place.object.clone(), name, case),
@@ -2186,7 +2215,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             PredicateReading::Undefined { cause, .. } if absent(&cause) => Ok(false),
             PredicateReading::Undefined { cause, location } => {
                 if let Some(object) = object {
-                    super::key_budget::admit_reference_clone(object, policy)?;
+                    super::key_budget::admit_reference_copy(object, policy)?;
                 }
                 local_admission::admit(policy, size_of::<UndecidedReading>())?;
                 Err(TimedStop::undecided_at(
@@ -2201,7 +2230,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
             PredicateReading::Refused(_) => {
                 if let Some(object) = object {
-                    super::key_budget::admit_reference_clone(object, policy)?;
+                    super::key_budget::admit_reference_copy(object, policy)?;
                 }
                 local_admission::admit(policy, size_of::<UndecidedReading>())?;
                 Err(TimedStop::undecided(site()?, object.cloned(), None))
@@ -2277,7 +2306,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             visit(policy)?;
             // Preserve predicate refusal precedence over the retained result copy.
             let holds = self.truth(reading, Some(object), site, policy)?;
-            super::key_budget::admit_reference_clone(object, policy)?;
+            super::key_budget::admit_reference_copy(object, policy)?;
             result.push((object.clone(), holds));
         }
         Ok(result)
@@ -2442,7 +2471,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             reserve(policy, &mut result, objects.len())?;
             for object in objects {
                 visit(policy)?;
-                super::key_budget::admit_reference_clone(object, policy)?;
+                super::key_budget::admit_reference_copy(object, policy)?;
                 result.push(object.clone());
             }
             return Ok(result);
@@ -2568,12 +2597,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     && (held.is_nested_bank()
                         || self.live_in_policy(held, state.state(), policy)?)
                 {
-                    super::key_budget::admit_rational_clone(constraint.bound(), policy)?;
-                    if !receive(PlaceConstraint::new(
-                        place,
-                        constraint.op(),
-                        constraint.bound().clone(),
-                    ))? {
+                    let bound = super::key_budget::copy_rational(constraint.bound(), policy)?;
+                    if !receive(PlaceConstraint::new(place, constraint.op(), bound))? {
                         return Ok(false);
                     }
                 }
@@ -3321,8 +3346,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     Some(predicate) => {
                         let mut values = Vec::new();
                         reserve(policy, &mut values, 1)?;
-                        super::key_budget::admit_value_clone(element, policy)?;
-                        values.push(element.clone());
+                        values.push(super::key_budget::copy_value(element, policy)?);
                         self.about_one(
                             post,
                             predicate,
@@ -4110,8 +4134,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     break value;
                 }
             };
-            super::key_budget::admit_value_clone(value, policy)?;
-            values.push(value.clone());
+            values.push(super::key_budget::copy_value(value, policy)?);
         }
         for element in part.elements() {
             visit(policy)?;
@@ -4122,8 +4145,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let Some(value) = self.element(state, &vector.receiver, element.path(), slot) else {
                 return Ok(false);
             };
-            super::key_budget::admit_value_clone(value, policy)?;
-            values.push(value.clone());
+            values.push(super::key_budget::copy_value(value, policy)?);
         }
         self.about_one(
             state,
@@ -4417,31 +4439,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }) {
             return Ok(None);
         }
-        if let Some(policy) = policy {
-            // reset clones the complete valuation, then applies carries and
-            // resets. Reuse the existing exact shallow scalar-copy owner.
-            let bytes = state
-                .clocks
-                .values()
-                .len()
-                .checked_mul(size_of::<Rational>())
-                .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
-            policy.admit(bytes)?;
-            for value in state
-                .clocks
-                .values()
-                .iter()
-                .chain(
-                    step.carries()
-                        .iter()
-                        .filter_map(|(_, from)| state.clocks.values().get(*from)),
-                )
-                .chain(step.resets().iter().map(|(_, value)| value))
-            {
-                super::key_budget::admit_rational_clone(value, Some(policy))?;
-            }
-        }
-        let clocks = step.reset(&state.clocks);
+        let clocks = step
+            .reset(&state.clocks, ctx.bounds(), ctx.builder())
+            .map_err(super::walk::stopped)?;
         if !self
             .invariants_in(&step.post, policy, ctx)?
             .iter()

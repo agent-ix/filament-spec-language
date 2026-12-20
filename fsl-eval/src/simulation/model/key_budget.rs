@@ -21,7 +21,8 @@ use crate::context::EvalContext;
 mod copy;
 pub(super) use copy::{
     admit_object_mut, admit_state_clone, admit_transition_clone,
-    declaration as admit_declaration_clone, text as admit_text_clone,
+    declaration as admit_declaration_clone, rational as copy_rational,
+    reference as admit_reference_copy, text as admit_text_clone, value as copy_value,
 };
 
 /// The use a model key construction's output is put to. Both purposes reserve
@@ -347,6 +348,8 @@ pub(super) trait KeyPolicy {
     /// Observe cancellation between steps.
     fn poll(&self) -> Result<(), crate::simulation::ExpansionStop>;
     fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionStop;
+    /// The bounds and storage a copy made under this policy reserves from.
+    fn kernel(&self) -> (&Bounds, &StorageBudget);
     fn compare(
         &self,
         left: &[u8],
@@ -418,6 +421,9 @@ impl<'a> KeyScope<'a> {
     }
 }
 impl KeyPolicy for KeyScope<'_> {
+    fn kernel(&self) -> (&Bounds, &StorageBudget) {
+        (self.admission.bounds(), self.admission.storage())
+    }
     #[implements("FR-230-AC-78")]
     fn row_key(
         &self,
