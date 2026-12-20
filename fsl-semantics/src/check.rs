@@ -23,7 +23,7 @@ pub use fsl_semantics_check::check::{
     imported_source_location, integer_division_role, interval_key, invariant_site,
     is_clock_unit_node, kind_spelling, mint_union_member_key, model_operation_table,
     model_root_key, model_time_binding, named_populations, node_keys_within, node_predicates,
-    object_type_supertypes, observation, operation_clause_origin, owned_node_key,
+    object_type_supertypes, observation, operation_clause_origin,
     package_aggregate, package_alternative, package_atom_slot, package_claim, package_clause,
     package_clause_operation, package_clock_collection_shape,
     package_clocked_probabilistic_predicate, package_constraint, package_copy_generator,
