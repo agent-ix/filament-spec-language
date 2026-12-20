@@ -3,11 +3,10 @@
 //! admitted against the route's bounds and builder storage. The kernel values
 //! have no `Clone`.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_eval::automaton::{PolicyStateError, StepPolicy};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 
 use crate::plan_search::{PlanOutcome, PlanScenario};
 
@@ -22,27 +21,6 @@ pub(crate) fn optional_rational(
     ctx: &EvalContext<'_>,
 ) -> Result<Option<Rational>, PolicyStateError> {
     value.map(|value| rational(value, ctx)).transpose()
-}
-
-/// A copy of one dense cell's bounds.
-pub(crate) fn cell(
-    cell: &TimedCertificateCell,
-    ctx: &EvalContext<'_>,
-) -> Result<TimedCertificateCell, PolicyStateError> {
-    let mut bounds = Vec::new();
-    crate::route::growth(&mut bounds, cell.0.len(), &crate::route::RouteParts::of(ctx))?;
-    for bound in &cell.0 {
-        bounds.push(match bound {
-            Some((value, strict)) => Some((integer(value, ctx)?, *strict)),
-            None => None,
-        });
-    }
-    Ok((bounds, cell.1))
-}
-
-/// A copy of `value`.
-pub(crate) fn integer(value: &Integer, ctx: &EvalContext<'_>) -> Result<Integer, PolicyStateError> {
-    Ok(value.checked_copy(ctx.bounds(), ctx.builder())?)
 }
 
 /// A copy of one weighted outcome: its state, mass and monitors.

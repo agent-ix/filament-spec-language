@@ -2,7 +2,7 @@
 //! The producer's original DBM algebra for one dense native plan word.
 
 use filament_exact::{
-    Bounds, Cancel, Integer, IntegerArithmetic, LimitKind, Needed, ObjectReference, Rational,
+    Bounds, Cancel, Integer, LimitKind, Needed, ObjectReference, Rational,
     Stop, StorageBudget, Value,
 };
 use filament_semantic_value::model_transition::ModelTransition;
@@ -20,8 +20,7 @@ use ix_trace_rs::implements;
 
 use crate::route::{self, RouteParts};
 
-pub(super) struct PlanZones<'s, 'a> {
-    pub(super) system: &'s ModelSystem<'a>,
+pub(super) struct PlanZones<'s> {
     /// The route's bounds and builder budget; the evaluation context itself
     /// is lent to the native region relation while this owner is borrowed.
     pub(super) exec: RouteParts<'s>,
@@ -29,12 +28,19 @@ pub(super) struct PlanZones<'s, 'a> {
     pub(super) cut: usize,
 }
 
+/// The boundary schedules of one cut: each schedule's delays, elapsed total
+/// and whether the total is attained, and the dense cells that back them.
+pub(super) type Schedules = (
+    Vec<(Vec<Rational>, Rational, bool)>,
+    Vec<TimedCertificateCell>,
+);
+
 /// The plan-region failure of a kernel stop: the stop itself, unchanged.
 pub(super) fn kernel_stop(stop: Stop) -> PlanRegionFailure {
     PolicyStateError::from(stop).into()
 }
 
-impl PlanZones<'_, '_> {
+impl PlanZones<'_> {
     fn matrix_storage(&mut self, dim: usize) -> Result<Vec<Bound>, PlanRegionFailure> {
         let count = dim.checked_mul(dim).ok_or_else(capacity)?;
         let mut bounds = Vec::new();
@@ -378,7 +384,7 @@ fn limb_bytes(bits: u64) -> Option<usize> {
     usize::try_from(bits.div_ceil(32)).ok()?.checked_mul(4)
 }
 
-impl JointClockZone for PlanZones<'_, '_> {
+impl JointClockZone for PlanZones<'_> {
     type Zone = Dbm;
     type Stop = PlanRegionFailure;
 
@@ -449,12 +455,12 @@ fn broken() -> PlanRegionFailure {
 }
 
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
-pub(super) fn partition_goal_comparisons<'system, 'model>(
-    owner: &mut PlanZones<'system, 'model>,
+pub(super) fn partition_goal_comparisons<'system>(
+    owner: &mut PlanZones<'system>,
     zone: Dbm,
     cut: usize,
     goals: &[(bool, Rational)],
-    mut emit: impl FnMut(&mut PlanZones<'system, 'model>, Dbm) -> Result<(), PlanRegionFailure>,
+    mut emit: impl FnMut(&mut PlanZones<'system>, Dbm) -> Result<(), PlanRegionFailure>,
 ) -> Result<(), PlanRegionFailure> {
     let mut cells = Vec::new();
     owner.reserve(&mut cells, 1)?;
@@ -476,7 +482,7 @@ pub(super) fn partition_goal_comparisons<'system, 'model>(
 
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 fn refine_goal(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     cells: Vec<Dbm>,
     position: usize,
     start: usize,
@@ -538,7 +544,6 @@ pub(super) fn native_regions<'a, 'state, 'policy>(
     )?;
     let cut = invocations.len();
     let mut owner = PlanZones {
-        system,
         exec: RouteParts::of(ctx),
         scale: &scale,
         cut,
@@ -572,18 +577,11 @@ pub(super) fn native_regions<'a, 'state, 'policy>(
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
 pub(super) fn schedules(
-    system: &ModelSystem<'_>,
     ctx: &EvalContext<'_>,
     regions: Regions,
 
     minimize_elapsed: bool,
-) -> Result<
-    (
-        Vec<(Vec<Rational>, Rational, bool)>,
-        Vec<TimedCertificateCell>,
-    ),
-    PlanRegionFailure,
-> {
+) -> Result<Schedules, PlanRegionFailure> {
     let Regions {
         scale,
         cut,
@@ -591,7 +589,6 @@ pub(super) fn schedules(
         phases,
     } = regions;
     let mut owner = PlanZones {
-        system,
         exec: RouteParts::of(ctx),
         scale: &scale,
         cut,

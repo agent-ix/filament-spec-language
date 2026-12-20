@@ -16,6 +16,15 @@ use super::{PlanOutcome, PlanScenario};
 use crate::plan_source::PlanOperations;
 use crate::route::{self, RouteParts};
 
+/// The native operations a walk visits and, for a timed system, their guards.
+pub(crate) type NativeOperations<'a> = (
+    &'a [(filament_exact::EffectiveId, String)],
+    Option<&'a [(filament_exact::EffectiveId, String, String)]>,
+);
+
+/// Every combination of one successor per draw, each with its probability.
+type WeightedSupport<T> = Vec<Vec<(T, Rational)>>;
+
 #[derive(Debug)]
 pub(crate) enum DistributionKeyError {
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
@@ -171,10 +180,7 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
     ops: &O,
     state: &ModelSimState,
-    (operations, guards): (
-        &[(filament_exact::EffectiveId, String)],
-        Option<&[(filament_exact::EffectiveId, String, String)]>,
-    ),
+    (operations, guards): NativeOperations<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<Action>, AdvanceError<O::Retained>> {
     use fsl_eval::simulation::model::{
@@ -424,8 +430,8 @@ fn weighted_successors<T: Clone>(
     prior_probability: &Rational,
     draws: impl IntoIterator<Item = (Rational, Vec<T>)>,
     route: &RouteParts<'_>,
-) -> Result<Option<Vec<Vec<(T, Rational)>>>, Stop> {
-    let mut scenarios: Vec<Vec<(T, Rational)>> = vec![Vec::new()];
+) -> Result<Option<WeightedSupport<T>>, Stop> {
+    let mut scenarios: WeightedSupport<T> = vec![Vec::new()];
     for (draw_probability, successors) in draws {
         if successors.is_empty() {
             return Ok(None);

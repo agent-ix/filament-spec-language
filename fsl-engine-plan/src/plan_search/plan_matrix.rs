@@ -29,7 +29,7 @@ impl PlanClockBound {
         }
     }
 
-    pub(super) fn owned(&self, owner: &PlanZones<'_, '_>) -> Result<Self, Stop> {
+    pub(super) fn owned(&self, owner: &PlanZones<'_>) -> Result<Self, Stop> {
         Ok(match self {
             Self::Infinite => Self::Infinite,
             Self::Finite { value, strict } => Self::Finite {
@@ -39,7 +39,7 @@ impl PlanClockBound {
         })
     }
 
-    fn order(&self, owner: &PlanZones<'_, '_>, right: &Self) -> Result<Ordering, Stop> {
+    fn order(&self, owner: &PlanZones<'_>, right: &Self) -> Result<Ordering, Stop> {
         owner.poll()?;
         Ok(match (self, right) {
             (Self::Infinite, Self::Infinite) => Ordering::Equal,
@@ -58,7 +58,7 @@ impl PlanClockBound {
         })
     }
 
-    fn plus(&self, owner: &PlanZones<'_, '_>, other: &Self) -> Result<Self, Stop> {
+    fn plus(&self, owner: &PlanZones<'_>, other: &Self) -> Result<Self, Stop> {
         owner.poll()?;
         Ok(match (self, other) {
             (
@@ -100,7 +100,7 @@ fn invalid() -> Stop {
 }
 
 impl Matrix {
-    pub(super) fn universe(owner: &mut PlanZones<'_, '_>, size: usize) -> Result<Self, Stop> {
+    pub(super) fn universe(owner: &mut PlanZones<'_>, size: usize) -> Result<Self, Stop> {
         let mut bounds = Vec::new();
         let entries = size.checked_mul(size).ok_or_else(invalid)?;
         owner.reserve(&mut bounds, entries)?;
@@ -133,7 +133,7 @@ impl Matrix {
         Ok(&self.bounds[row * self.size + column])
     }
 
-    pub(super) fn copied(&self, owner: &mut PlanZones<'_, '_>) -> Result<Self, Stop> {
+    pub(super) fn copied(&self, owner: &mut PlanZones<'_>) -> Result<Self, Stop> {
         let mut bounds = Vec::new();
         owner.reserve(&mut bounds, self.bounds.len())?;
         for bound in &self.bounds {
@@ -147,7 +147,7 @@ impl Matrix {
         })
     }
 
-    pub(super) fn agrees(&self, owner: &PlanZones<'_, '_>, other: &Self) -> Result<bool, Stop> {
+    pub(super) fn agrees(&self, owner: &PlanZones<'_>, other: &Self) -> Result<bool, Stop> {
         if self.size != other.size || self.empty != other.empty {
             return Ok(false);
         }
@@ -159,7 +159,7 @@ impl Matrix {
         Ok(true)
     }
 
-    pub(super) fn from_schedule(owner: &mut PlanZones<'_, '_>, zone: &Dbm) -> Result<Self, Stop> {
+    pub(super) fn from_schedule(owner: &mut PlanZones<'_>, zone: &Dbm) -> Result<Self, Stop> {
         let size = zone.dim();
         let mut bounds = Vec::new();
         owner.reserve(&mut bounds, size.checked_mul(size).ok_or_else(invalid)?)?;
@@ -178,7 +178,7 @@ impl Matrix {
         })
     }
 
-    pub(super) fn elapse(&mut self, owner: &PlanZones<'_, '_>) -> Result<(), Stop> {
+    pub(super) fn elapse(&mut self, owner: &PlanZones<'_>) -> Result<(), Stop> {
         for index in 1..self.size {
             owner.poll()?;
             self.bounds[index * self.size] = PlanClockBound::Infinite;
@@ -188,7 +188,7 @@ impl Matrix {
 
     pub(super) fn narrow(
         &mut self,
-        owner: &PlanZones<'_, '_>,
+        owner: &PlanZones<'_>,
         row: usize,
         column: usize,
         bound: &PlanClockBound,
@@ -205,7 +205,7 @@ impl Matrix {
 
     pub(super) fn restricted(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_>,
         row: usize,
         column: usize,
         bound: &PlanClockBound,
@@ -223,7 +223,7 @@ impl Matrix {
 
     fn classify(
         &self,
-        owner: &PlanZones<'_, '_>,
+        owner: &PlanZones<'_>,
         row: usize,
         column: usize,
         bound: &PlanClockBound,
@@ -244,7 +244,7 @@ impl Matrix {
 
     fn close_at(
         &mut self,
-        owner: &PlanZones<'_, '_>,
+        owner: &PlanZones<'_>,
         row: usize,
         column: usize,
         bound: &PlanClockBound,
@@ -265,7 +265,7 @@ impl Matrix {
         Ok(())
     }
 
-    pub(super) fn double(&mut self, owner: &PlanZones<'_, '_>) -> Result<(), Stop> {
+    pub(super) fn double(&mut self, owner: &PlanZones<'_>) -> Result<(), Stop> {
         for bound in &mut self.bounds {
             owner.poll()?;
             if let PlanClockBound::Finite { value, .. } = bound {
@@ -276,7 +276,7 @@ impl Matrix {
     }
 }
 
-impl PlanZones<'_, '_> {
+impl PlanZones<'_> {
     pub(super) fn sum(&self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
         route::integer(IntegerArithmetic::Add(left, right), &self.exec).map_err(kernel_stop)
     }
@@ -328,7 +328,7 @@ impl PlanZones<'_, '_> {
     }
 }
 
-impl PlanZones<'_, '_> {
+impl PlanZones<'_> {
     #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
     pub(super) fn retain_dense_cell(
         &mut self,

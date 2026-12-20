@@ -8,12 +8,12 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, ModelSimState, PlanRegionFailure};
 
 use super::dense_tail;
-use super::timed_regions::{kernel_stop, PlanZones};
+use super::timed_regions::{PlanZones, Schedules};
 use crate::plan_source::PlanOperations;
 use crate::route::RouteParts;
 
 pub(super) fn partition<R, O: PlanOperations<R>>(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     ops: &O,
     (rules, ctx): (&mut R, &mut EvalContext<'_>),
     mut undecided: Vec<Matrix>,
@@ -49,8 +49,7 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
                 let (machine, words) = ops.dense_policy_words(
                     rules,
                     ctx,
-                    policy,
-                    instance,
+                    (policy, instance),
                     history,
                     state_limit,
                     prefix_policy.is_some(),
@@ -101,8 +100,7 @@ fn quiescent<R, O: PlanOperations<R>>(
 }
 
 use fsl_eval::automaton::grow_policy_storage;
-use fsl_eval::simulation::model::{ModelSystem, NativeWeightedPlanHistory, NativeWeightedPlanScenario};
-use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
+use fsl_eval::simulation::model::{NativeWeightedPlanHistory, NativeWeightedPlanScenario};
 
 use super::timed_regions::Regions;
 
@@ -136,7 +134,6 @@ pub(super) fn weighted_histories<'s>(
 }
 
 pub(super) fn schedules<R, O: PlanOperations<R>>(
-    system: &ModelSystem<'_>,
     ctx: &mut EvalContext<'_>,
     ops: &O,
     rules: &mut R,
@@ -144,20 +141,9 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
     histories: &[Vec<&ModelSimState>],
     state_limit: u64,
     minimize: bool,
-) -> Result<
-    (
-        Vec<(
-            Vec<filament_exact::Rational>,
-            filament_exact::Rational,
-            bool,
-        )>,
-        Vec<TimedCertificateCell>,
-    ),
-    O::Stop,
-> {
+) -> Result<Schedules, O::Stop> {
     let Regions { scale, cut, phases } = regions;
     let mut owner = PlanZones {
-        system,
         exec: RouteParts::of(ctx),
         scale: &scale,
         cut,
@@ -192,7 +178,6 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
 }
 
 pub(super) fn accepts_at<R, O: PlanOperations<R>>(
-    system: &ModelSystem<'_>,
     ctx: &mut EvalContext<'_>,
     ops: &O,
     rules: &mut R,
@@ -214,7 +199,6 @@ pub(super) fn accepts_at<R, O: PlanOperations<R>>(
         .checked_sub(1)
         .ok_or_else(|| O::Stop::from(PolicyStateError::Invalid))?;
     let mut owner = PlanZones {
-        system,
         exec: RouteParts::of(ctx),
         scale: &scale,
         cut,
@@ -239,7 +223,7 @@ pub(super) fn accepts_at<R, O: PlanOperations<R>>(
 }
 
 pub(super) fn viable_prefix<R, O: PlanOperations<R>>(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     ops: &O,
     (rules, ctx): (&mut R, &mut EvalContext<'_>),
     phases: &[fsl_engine_kernel::zone_check::dbm::Dbm],
@@ -261,7 +245,7 @@ pub(super) fn viable_prefix<R, O: PlanOperations<R>>(
 }
 
 pub(super) fn prefix_cells(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     phases: &[fsl_engine_kernel::zone_check::dbm::Dbm],
 ) -> Result<Vec<Matrix>, PlanRegionFailure> {
     let mut cells = Vec::new();

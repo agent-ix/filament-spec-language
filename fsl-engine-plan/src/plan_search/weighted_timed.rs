@@ -11,7 +11,7 @@ use fsl_eval::automaton::{
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 use fsl_eval::simulation::model::{
-    native_plan_regions, weighted_plan_regions, Action, ModelSimState, ModelSystem,
+    native_plan_regions, weighted_plan_regions, Action, ModelSimState,
     NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure, TimedState,
     TimedStop, TimedSystem,
 };
@@ -41,13 +41,11 @@ pub(super) struct Cell {
 impl Timing {
     pub(super) fn goal_regions(
         &self,
-        system: &ModelSystem<'_>,
         ctx: &EvalContext<'_>,
         cell: &Cell,
     ) -> Result<super::timed_regions::Regions, PlanRegionFailure> {
         let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
         let mut owner = PlanZones {
-            system,
             exec: RouteParts::of(ctx),
             scale: &self.scale,
             cut,
@@ -80,16 +78,18 @@ impl Timing {
             }
         }
         let initial = matched.ok_or_else(broken)?;
+        // The identity map shortens the recorded delays' lifetime to the
+        // goals' borrow so one iterator chains both.
+        #[allow(clippy::map_identity)]
         let scale = plan_clock_scale(
             timed,
             goals
                 .iter()
                 .map(|(_, bound)| bound)
-                .chain(recorded_delays.map(|delay| &*delay)),
+                .chain(recorded_delays.map(|delay| delay)),
             ctx,
         )?;
         let mut owner = PlanZones {
-            system,
             exec: RouteParts::of(ctx),
             scale: &scale,
             cut: 0,
@@ -140,7 +140,6 @@ impl Timing {
         recorded: Option<&Rational>,
     ) -> Result<Vec<Cell>, PlanRegionFailure> {
         let mut owner = PlanZones {
-            system: timed.system(),
             exec: RouteParts::of(ctx),
             scale: &self.scale,
             cut: position,
@@ -164,10 +163,10 @@ impl Timing {
             position,
             (&mut owner, domain),
             (
-                |owner: &mut PlanZones<'_, '_>, zone: &Dbm, left, right| {
+                |owner: &mut PlanZones<'_>, zone: &Dbm, left, right| {
                     owner.membership_bound(zone, left, right)
                 },
-                |owner: &mut PlanZones<'_, '_>, zone, support| {
+                |owner: &mut PlanZones<'_>, zone, support| {
                     owner.reserve(&mut cells, 1)?;
                     cells.push(Cell { zone, support });
                     Ok(())
@@ -181,12 +180,10 @@ impl Timing {
     #[implements("FSpec-FR-809-AC-2", "FR-1012-AC-19")]
     pub(super) fn evidence(
         &self,
-        timed: &TimedSystem<'_, '_>,
         ctx: &EvalContext<'_>,
         cell: &Cell,
     ) -> Result<TimedCertificateCell, PlanRegionFailure> {
         PlanZones {
-            system: timed.system(),
             exec: RouteParts::of(ctx),
             scale: &self.scale,
             cut: cell.zone.dim() - 1,
@@ -197,21 +194,13 @@ impl Timing {
     #[implements("FSpec-FR-809-AC-2", "FR-1012-AC-19")]
     pub(super) fn schedules(
         &self,
-        system: &fsl_eval::simulation::model::ModelSystem<'_>,
         ctx: &EvalContext<'_>,
         cell: &Cell,
 
         minimize_elapsed: bool,
-    ) -> Result<
-        (
-            Vec<(Vec<Rational>, Rational, bool)>,
-            Vec<TimedCertificateCell>,
-        ),
-        PlanRegionFailure,
-    > {
+    ) -> Result<super::timed_regions::Schedules, PlanRegionFailure> {
         let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
         let mut owner = PlanZones {
-            system,
             exec: RouteParts::of(ctx),
             scale: &self.scale,
             cut,
@@ -238,6 +227,10 @@ fn broken() -> AutomatonError {
     }
 }
 
+/// The dense cell a probabilistic search starts in and its certificate
+/// evidence; neither when the search has no dense timing.
+type WeightedBegin = (Option<Arc<Cell>>, Option<TimedCertificateCell>);
+
 impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     Search<'_, '_, '_, R, O, C>
 {
@@ -245,7 +238,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     pub(super) fn begin_weighted_timing(
         &mut self,
         start: &ModelSimState,
-    ) -> Result<(Option<Arc<Cell>>, Option<TimedCertificateCell>), Stop<O::Stop, O::Retained>> {
+    ) -> Result<WeightedBegin, Stop<O::Stop, O::Retained>> {
         if !self.ops.probabilistic(self.rules) {
             return Ok((None, None));
         }
@@ -265,7 +258,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             self.ops.dense_policy_bounds(self.rules),
         )
         .map_err(translate)?;
-        let evidence = timing.evidence(timed, self.ctx, &cell).map_err(translate)?;
+        let evidence = timing.evidence(self.ctx, &cell).map_err(translate)?;
         self.weighted_timing = Some(timing);
         Ok((Some(Arc::new(cell)), Some(evidence)))
     }
@@ -349,7 +342,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             for cell in variants {
                 if self.has_dense_policies() {
                     let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
-                    let regions = timing.goal_regions(system, self.ctx, &cell).map_err(translated)?;
+                    let regions = timing.goal_regions(self.ctx, &cell).map_err(translated)?;
                     let words = super::dense_policies::weighted_histories(&cell.support, self.ctx)
                         .map_err(translated)?;
                     let mut parents = words;
@@ -361,8 +354,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     }
                 }
                 let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
-                let timed = self.ops.dense_timed_system(self.rules).ok_or_else(|| translated(broken().into()))?;
-                let claim = timing.evidence(timed, self.ctx, &cell).map_err(translated)?;
+                self.ops.dense_timed_system(self.rules).ok_or_else(|| translated(broken().into()))?;
+                let claim = timing.evidence(self.ctx, &cell).map_err(translated)?;
                 self.charge(super::PlanLimit::MaxWork)?;
                 let scenarios =
                     project_support(system, &self.nodes[parent].scenarios, &cell.support, self.ctx)
@@ -373,8 +366,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     (key.clone(), None),
                     step.clone(),
                     scenarios,
-                    Some((cell, claim)),
-                    None,
+                    (Some((cell, claim)), None),
                 )?;
             }
         }

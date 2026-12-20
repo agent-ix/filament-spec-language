@@ -15,7 +15,7 @@ use super::timed_regions::PlanZones;
 type Stop = PlanRegionFailure;
 
 fn native_edges(
-    owner: &PlanZones<'_, '_>,
+    owner: &PlanZones<'_>,
     native: &mut TimedClaim,
     state: StateId,
     letter: Letter,
@@ -50,7 +50,7 @@ fn broken() -> Stop {
 }
 
 fn limit(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     zone: &mut Matrix,
     left: usize,
     right: usize,
@@ -61,7 +61,7 @@ fn limit(
 }
 
 /// Carry exact constraints in both directions of the affine reset-origin map.
-fn at_cut(owner: &mut PlanZones<'_, '_>, prefix: &Prefix<'_>) -> Result<Matrix, Stop> {
+fn at_cut(owner: &mut PlanZones<'_>, prefix: &Prefix<'_>) -> Result<Matrix, Stop> {
     let dim = prefix.resets.len().checked_add(3).ok_or_else(broken)?;
     let mut ages = Matrix::universe(owner, dim)?;
     for left in 0..dim {
@@ -77,7 +77,7 @@ fn at_cut(owner: &mut PlanZones<'_, '_>, prefix: &Prefix<'_>) -> Result<Matrix, 
 }
 
 fn on_prefix(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     prefix: &Prefix<'_>,
     ages: &Matrix,
 ) -> Result<Option<Matrix>, Stop> {
@@ -108,7 +108,7 @@ struct Bin<'a> {
 impl Bin<'_> {
     fn restrict(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_>,
         zone: &mut Matrix,
         left: usize,
         right: usize,
@@ -126,7 +126,7 @@ impl Bin<'_> {
 
     fn include(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_>,
         piece: &Piece,
         left: usize,
         right: usize,
@@ -151,7 +151,7 @@ impl Bin<'_> {
 /// The producer uses the complete capped integer grid of clock differences.
 /// The grid classifies exact rational valuations. It supplies no tail delay.
 fn grid(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     original: Matrix,
     max: &Integer,
 ) -> Result<Vec<Matrix>, Stop> {
@@ -218,7 +218,7 @@ fn grid(
 }
 
 fn clock_guard(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     zone: &mut Matrix,
     guard: &PlaceConstraint,
     later: usize,
@@ -249,7 +249,7 @@ fn clock_guard(
 
 /// Reindex the already closed result to the exact image of zero resets.
 fn reset(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     zone: &Matrix,
     resets: &[usize],
     pulse: usize,
@@ -287,7 +287,7 @@ struct Entry {
 }
 
 fn divergent_run(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     native: &mut TimedClaim,
     final_letter: Letter,
     state: StateId,
@@ -372,7 +372,7 @@ fn divergent_run(
 /// Return the exact prefix pieces that give this native branch an admitted
 /// divergent violating continuation. Callers union these pieces across branches.
 pub(super) fn bad_prefixes(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     native: &mut TimedClaim,
     final_letter: Letter,
     state: StateId,
@@ -417,7 +417,7 @@ struct LivePrefix {
 /// order. Substitute original timestamp coordinates for its clock guards.
 #[implements("FR-1012-AC-19", "FR-1012-AC-24")]
 pub(super) fn word_violations(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     native: &mut TimedClaim,
     letters: &[Letter],
     schedules: &Matrix,
@@ -502,7 +502,7 @@ pub(super) fn word_violations(
 /// cell. Return the matching parts as they are removed so all labels are
 /// disjoint even when several counterexamples share schedules.
 pub(super) fn partition(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     mut undecided: Vec<Matrix>,
     violations: &[Matrix],
     rejected: &mut Vec<Matrix>,
@@ -551,7 +551,7 @@ struct Tarjan {
 }
 
 fn accepting_component(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     native: &TimedClaim,
     graph: &[Entry],
 ) -> Result<bool, Stop> {
@@ -636,7 +636,7 @@ fn open_node(
 }
 
 fn accepting_marks(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_>,
     native: &TimedClaim,
     graph: &[Entry],
     group: &[usize],

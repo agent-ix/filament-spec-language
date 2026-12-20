@@ -52,7 +52,7 @@ pub fn replay<R, O: PlanOperations<R>>(
     kind: ObjectiveKind,
 ) -> Result<Rational, PlanSearchError<O::Stop>> {
     let limit = super::PlanSearchLimits::default().get(super::PlanLimit::MaxStates);
-    replay_with_state_limit(system, ctx, ops, rules, plan, lengths, kind, limit)
+    replay_with_state_limit(system, ctx, ops, rules, plan, (lengths, kind), limit)
 }
 
 pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
@@ -61,12 +61,11 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
     ops: &O,
     rules: &mut R,
     plan: &ReportedPlan<O::Step>,
-    lengths: PlanLengths,
-    kind: ObjectiveKind,
+    (lengths, kind): (PlanLengths, ObjectiveKind),
     state_limit: u64,
 ) -> Result<Rational, PlanSearchError<O::Stop>> {
     if ops.probabilistic(rules) {
-        return replay_probabilistic(system, ctx, ops, rules, plan, lengths, kind, state_limit);
+        return replay_probabilistic(system, ctx, ops, rules, plan, (lengths, kind), state_limit);
     }
     let Some(start) = system
         .try_initial(ctx)
@@ -96,8 +95,7 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
                 ctx,
                 ops,
                 &plan.states[index],
-                &operations,
-                ops.native_timed_guards(rules).as_deref(),
+                (&operations, ops.native_timed_guards(rules).as_deref()),
                 |candidate| candidate == ops.invocation(step),
                 |ordinal, state, ctx| {
                     Ok(ordinal == ops.outcome_ordinal(step)
@@ -212,7 +210,7 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
         let history = super::dense_policies::history(ctx, validated.states.iter()).map_err(convert)?;
         let stamps = fsl_eval::automaton::plan_stamps(ctx, validated.steps.iter().map(|step| ops.delay(step)))
             .map_err(|error| convert(error.into()))?;
-        if !super::dense_policies::accepts_at(system, ctx, ops, rules, &[history], &stamps, state_limit)
+        if !super::dense_policies::accepts_at(ctx, ops, rules, &[history], &stamps, state_limit)
             .map_err(PlanSearchError::rule_stopped)?
         {
             return Err(rejected());
@@ -241,8 +239,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
     ops: &O,
     rules: &mut R,
     plan: &ReportedPlan<O::Step>,
-    lengths: PlanLengths,
-    kind: ObjectiveKind,
+    (lengths, kind): (PlanLengths, ObjectiveKind),
     state_limit: u64,
 ) -> Result<Rational, PlanSearchError<O::Stop>> {
     use super::distribution;
@@ -500,7 +497,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
         let (_, cell, stamps) = weighted.as_ref().ok_or_else(rejected)?;
         let histories =
             super::dense_policies::weighted_histories(&cell.support, ctx).map_err(translate)?;
-        if !super::dense_policies::accepts_at(system, ctx, ops, rules, &histories, stamps, state_limit)
+        if !super::dense_policies::accepts_at(ctx, ops, rules, &histories, stamps, state_limit)
             .map_err(PlanSearchError::rule_stopped)?
         {
             return Err(rejected());
@@ -589,8 +586,7 @@ pub fn substitute<R, O: PlanOperations<R>>(
                 ctx,
                 ops,
                 current,
-                &operations,
-                ops.native_timed_guards(rules).as_deref(),
+                (&operations, ops.native_timed_guards(rules).as_deref()),
                 |candidate| operation_name(system, candidate) == Some(name.as_str()),
                 |_, _, _| Ok(true),
             )?
@@ -643,7 +639,7 @@ enum Seen {
         transition: ModelTransition,
         receiver: filament_exact::ObjectReference,
         arguments: Vec<filament_exact::Value>,
-        state: ModelSimState,
+        state: Box<ModelSimState>,
         ordinal: Option<u64>,
     },
     Undetermined(fsl_eval::simulation::model::SharedClauseOutcome),
@@ -660,8 +656,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
     ctx: &mut EvalContext<'_>,
     ops: &O,
     state: &ModelSimState,
-    operations: &[(filament_exact::EffectiveId, String)],
-    timed_guards: Option<&[(filament_exact::EffectiveId, String, String)]>,
+    (operations, timed_guards): super::distribution::NativeOperations<'_>,
     mut invocation: impl FnMut(&ModelTransition) -> bool,
     mut outcome: impl FnMut(
         Option<u64>,
@@ -706,7 +701,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
                             transition: transition.clone(),
                             receiver: receiver.clone(),
                             arguments,
-                            state: copied,
+                            state: Box::new(copied),
                             ordinal,
                         });
                         Control::Continue
@@ -760,7 +755,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
                     let step = ops
                         .retain_native_step(transition, ordinal, &receiver, &arguments, system, ctx)
                         .map_err(PlanSearchError::rule_stopped)?;
-                    return Ok(Some((step, post)));
+                    return Ok(Some((step, *post)));
                 }
             }
             Seen::Undetermined(result) => match &*result {
