@@ -107,7 +107,7 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
     )
     .run_protocol_frame_diagnostic(
         body.root(),
-        vec![None; body.frame_slots(1)],
+        (0..body.frame_slots(1)).map(|_| None).collect(),
         std::collections::BTreeMap::new(),
     )
     .expect("same original VM and private result boundary");

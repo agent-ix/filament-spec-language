@@ -9,7 +9,14 @@ pub mod route;
 pub mod type_form;
 
 #[path = "../../../../fsl-semantics/tests/support/kernel.rs"]
-pub(crate) mod kernel;
+pub(crate) mod kernel_core;
+#[path = "../../../../fsl-semantics/tests/support/kernel_model.rs"]
+pub(crate) mod kernel_model;
+/// The shared kernel wrappers: the core ones and the model ones.
+pub(crate) mod kernel {
+    pub(crate) use super::kernel_core::*;
+    pub(crate) use super::kernel_model::*;
+}
 
 #[path = "../../../../tests/support/cargo_artifacts.rs"]
 pub(crate) mod cargo_artifacts;

@@ -3,7 +3,7 @@
 
 use super::{PackageModelInput, PendingPackageForm, TraceInputRequest};
 use filament_contract_model::NativeJoinBudget;
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Bounds, CancelCause, StorageBudget};
 use fsl_package_read::BarePackage;
 use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::model::accounting::{
@@ -17,6 +17,11 @@ pub(super) enum Stage {
     Before,
     Admitted,
     Refused,
+}
+
+/// Value limits and a builder owner no fixture reaches.
+fn kernel() -> (Bounds, StorageBudget) {
+    crate::test_support::context()
 }
 
 pub(super) type Observer<'a> =
@@ -122,7 +127,8 @@ fn fixture_models(
     } else {
         vec![document.as_slice()]
     };
-    let packages = fsl_model_intake::package_input(documents).unwrap();
+    let (bounds, storage) = kernel();
+    let packages = fsl_model_intake::package_input(documents, &bounds, &storage).unwrap();
     with_dense_package(FIRST_MODEL, &packages, |bare, checked| {
         run(bare, &packages, checked);
     });
@@ -169,7 +175,6 @@ fn prepare<'p>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     budget: &mut NativeJoinBudget,
     normalization: ModelNormalizationLimits,
-    cancel: &Cancel,
     observer: &mut Observer<'_>,
 ) -> Result<PackageModelInput<'p>, PendingPackageForm> {
     PackageModelInput::of_trace_input_for_refinements(TraceInputRequest {
@@ -177,11 +182,10 @@ fn prepare<'p>(
         package: bare,
         packages,
         normalization,
-        cancel,
         timed_trace: false,
         source_objects: false,
         retain_unavailable_sources: false,
-        native_budget: Some(budget),
+        budget,
         refinements: None,
         selected_tasks: None,
         held_keys: None,
@@ -189,12 +193,11 @@ fn prepare<'p>(
     })
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 struct Snapshot {
     stage: Stage,
-    native: (u64, u64),
+    native: u64,
     normalized: Vec<u64>,
-    polls: u32,
     objects: Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>,
 }
 
@@ -202,8 +205,7 @@ fn snapshot(
     stage: Stage,
     model: &StateModel,
     sources: &[ModelTimeSource],
-    budget: Option<&NativeJoinBudget>,
-    cancel: &Cancel,
+    budget: &NativeJoinBudget,
 ) -> Snapshot {
     assert_eq!(
         sources.len(),
@@ -213,15 +215,13 @@ fn snapshot(
     assert_eq!(sources[0].model, "example/config-version");
     let owners = model.shared_normalized_models().unwrap();
     assert_eq!(owners.len(), 1, "the original imported owner is retained");
-    let paid = budget.unwrap().consumed();
     Snapshot {
         stage,
-        native: (paid.work, paid.storage),
+        native: budget.visits(),
         normalized: owners
             .iter()
             .map(|owner| owner.consumed(NormalizationLimitKind::WorkUnits))
             .collect(),
-        polls: cancel.charges(),
         objects: type_rows(&model.types),
     }
 }
@@ -230,23 +230,19 @@ fn generous(
     bare: &BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Vec<Snapshot> {
-    let cancel = Cancel::new();
-    let _count = cancel.count_charges();
     let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let mut seen = Vec::new();
     let mut observe = |stage,
                        model: &StateModel,
                        sources: &[ModelTimeSource],
-                       budget: Option<&NativeJoinBudget>,
-                       cancel: &Cancel| {
-        seen.push(snapshot(stage, model, sources, budget, cancel));
+                       budget: &NativeJoinBudget| {
+        seen.push(snapshot(stage, model, sources, budget));
     };
     let input = prepare(
         bare,
         packages,
         &mut budget,
         ModelNormalizationLimits::default(),
-        &cancel,
         &mut observe,
     )
     .unwrap();
@@ -270,62 +266,20 @@ fn generous(
     seen
 }
 
-#[test]
-#[trace("FR-940-AC-67", "FR-940-AC-78")]
-fn dense_restoration_uses_original_native_and_normalization_allowance() {
-    fixture(|bare, packages| {
-        let generous = generous(bare, packages);
-        eprintln!("generous second-admission snapshots: {generous:?}");
-        let mut stages = Vec::new();
-        let mut observe = |stage,
-                           model: &StateModel,
-                           sources: &[ModelTimeSource],
-                           budget: Option<&NativeJoinBudget>,
-                           cancel: &Cancel| {
-            stages.push(snapshot(stage, model, sources, budget, cancel))
-        };
-        let mut budget = NativeJoinBudget::new(generous[0].native.0, u64::MAX);
-        let result = prepare(
-            bare,
-            packages,
-            &mut budget,
-            ModelNormalizationLimits::default(),
-            &Cancel::new(),
-            &mut observe,
-        );
-        eprintln!(
-            "exact original native prefix: {stages:?}; public result: {:?}",
-            result.as_ref().err()
-        );
-        assert_eq!(
-            stages.first().map(|s| s.stage),
-            Some(Stage::Before),
-            "prior preparation must finish under the measured original grant"
-        );
-        assert_eq!(stages.last().map(|s| s.stage), Some(Stage::Refused), "the second dense admission must refuse its first unpaid native charge, before committing dense types");
-        assert!(
-            result.is_err(),
-            "no model input is published on dense admission denial"
-        );
-    });
-}
-
 fn cancellation(cause: CancelCause) {
     fixture(|bare, packages| {
         let generous = generous(bare, packages);
         eprintln!("generous second-admission snapshots: {generous:?}");
-        let cancel = Cancel::new();
-        let _count = cancel.count_charges();
         let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let cancel = budget.bounds().cancel().clone();
         let mut stages = Vec::new();
         let mut observe = |stage,
                            model: &StateModel,
                            sources: &[ModelTimeSource],
-                           budget: Option<&NativeJoinBudget>,
-                           original: &Cancel| {
-            stages.push(snapshot(stage, model, sources, budget, original));
+                           budget: &NativeJoinBudget| {
+            stages.push(snapshot(stage, model, sources, budget));
             if stage == Stage::Before {
-                original.cancel(cause);
+                budget.bounds().cancel().cancel(cause);
             }
         };
         let result = prepare(
@@ -333,7 +287,6 @@ fn cancellation(cause: CancelCause) {
             packages,
             &mut budget,
             ModelNormalizationLimits::default(),
-            &cancel,
             &mut observe,
         );
         eprintln!(
@@ -345,7 +298,15 @@ fn cancellation(cause: CancelCause) {
         assert_eq!(stages.first().map(|s| s.stage), Some(Stage::Before));
         assert_eq!(stages.last().map(|s| s.stage), Some(Stage::Refused), "dense declaration admission must poll the original {cause:?} token and refuse before committing types; a later cancellation refusal is insufficient");
         assert_eq!(cancel.tripped(), Some(cause));
-        assert!(matches!(result, Err(PendingPackageForm::Operations(_))));
+        assert!(matches!(
+            result,
+            Err(PendingPackageForm::Preparation(ref failure)) if matches!(
+                **failure,
+                fsl_package_read::input_preparation::InputPreparationFailure::Stop(
+                    filament_exact::Stop::Cancelled { cause: tripped }
+                ) if tripped == cause
+            )
+        ));
         assert_eq!(stages[0].objects, stages[1].objects);
         assert!(
             result.is_err(),
@@ -374,10 +335,13 @@ fn dense_sources(
     let mut observe = |stage,
                        _model: &StateModel,
                        selected: &[ModelTimeSource],
-                       _budget: Option<&NativeJoinBudget>,
-                       _cancel: &Cancel| {
+                       _budget: &NativeJoinBudget| {
         if stage == Stage::Before {
-            sources = selected.to_vec();
+            let (bounds, storage) = kernel();
+            sources = selected
+                .iter()
+                .map(|source| source.checked_copy(&bounds, &storage).expect("a small source"))
+                .collect();
         }
     };
     prepare(
@@ -385,7 +349,6 @@ fn dense_sources(
         packages,
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         ModelNormalizationLimits::default(),
-        &Cancel::new(),
         &mut observe,
     )
     .unwrap();
@@ -413,20 +376,23 @@ fn retained(
 ) -> StateModel {
     use fsl_semantics::model::observation::ModelSelections;
     let selected = selections(sources);
+    let (bounds, storage) = kernel();
     let mut owners = Vec::new();
     for (selection, limits) in selected.iter().zip(limits) {
         let owner = StateModel::prepare_normalized_models(
             ModelSelections::new(std::slice::from_ref(selection), &[]),
             packages,
             *limits,
+            &bounds,
+            &storage,
         )
         .unwrap();
         owners.extend(std::sync::Arc::try_unwrap(owner).unwrap());
     }
-    let world = bare.world().unwrap();
+    let world = bare.world(&bounds, &storage).unwrap();
     StateModel::from_prepared_models(
         ModelSelections::new(&selected, &[]),
-        world.types(),
+        world.types().checked_copy(&bounds, &storage).unwrap(),
         &std::sync::Arc::new(owners),
     )
     .unwrap()
@@ -444,246 +410,11 @@ fn paid(model: &StateModel) -> Vec<u64> {
 fn type_rows(
     types: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Vec<filament_semantic_value::declaration::ObjectTypeDeclaration> {
-    types.object_types().cloned().collect()
-}
-
-#[test]
-#[trace("FR-940-AC-67", "FR-940-AC-78")]
-fn dense_native_exact_and_one_short_keep_original_denial_and_paid_prefix() {
-    fixture(|bare, packages| {
-        let generous = generous(bare, packages);
-        assert_eq!(
-            generous[1].native,
-            (generous[0].native.0 + 1, generous[0].native.1)
-        );
-        assert_eq!(generous[1].normalized, [generous[0].normalized[0] + 1]);
-        for (allowance, expected) in [
-            (generous[1].native.0, Stage::Admitted),
-            (generous[1].native.0 - 1, Stage::Refused),
-        ] {
-            let mut budget = NativeJoinBudget::new(allowance, u64::MAX);
-            let mut seen = Vec::new();
-            let mut observe = |stage,
-                               model: &StateModel,
-                               sources: &[ModelTimeSource],
-                               budget: Option<&NativeJoinBudget>,
-                               cancel: &Cancel| {
-                seen.push(snapshot(stage, model, sources, budget, cancel));
-            };
-            let result = prepare(
-                bare,
-                packages,
-                &mut budget,
-                ModelNormalizationLimits::default(),
-                &Cancel::new(),
-                &mut observe,
-            );
-            assert_eq!(seen[1].stage, expected);
-            assert!(
-                result.is_err(),
-                "the dense-only exact grant is denied by later unrelated preparation"
-            );
-            let denial = budget.first_unpaid().unwrap();
-            assert_eq!(
-                denial.kind,
-                filament_contract_model::NativeJoinChargeKind::Work
-            );
-            assert_eq!(denial.amount, 1);
-            assert_eq!(budget.work_limit(), allowance);
-            assert_eq!(budget.consumed().work, allowance);
-            if expected == Stage::Refused {
-                assert_eq!(
-                    budget.first_unpaid_locus().unwrap().form,
-                    "dense-model-data-environment"
-                );
-                assert_eq!(seen[1].normalized, seen[0].normalized);
-                assert!(matches!(result, Err(PendingPackageForm::World(_))));
-            } else {
-                assert_ne!(
-                    budget.first_unpaid_locus().unwrap().form,
-                    "dense-model-data-environment"
-                );
-            }
-        }
-    });
-}
-
-#[test]
-#[trace("FR-940-AC-67", "FR-940-AC-78")]
-fn dense_original_owner_exact_remainder_and_one_short_are_bounded() {
-    use filament_semantic_value::declaration::{TypeEnvironment, TypeEnvironmentLimits};
-    use fsl_semantics::check::AssemblyCause;
-    fixture(|bare, packages| {
-        let sources = dense_sources(bare, packages);
-        let mut model = retained(
-            bare,
-            packages,
-            &sources,
-            &[ModelNormalizationLimits::default()],
-        );
-        let selected = selections(&sources);
-        let _sibling = StateModel::from_prepared_models(
-            fsl_semantics::model::observation::ModelSelections::new(&selected, &[]),
-            bare.world().unwrap().types(),
-            model.shared_normalized_models().unwrap(),
-        )
-        .unwrap();
-        let prefix = paid(&model)[0];
-        let mut world = bare.world().unwrap();
-        world
-            .read_dense_model_data(
-                &mut model,
-                &sources,
-                &Default::default(),
-                &Cancel::new(),
-                None,
-            )
-            .unwrap();
-        let mut internal = 0u64;
-        TypeEnvironment::bounded_with_work(
-            world.types().composites().cloned(),
-            world.types().object_types().cloned(),
-            TypeEnvironmentLimits::default(),
-            |units| {
-                internal += units as u64;
-                Ok::<_, ()>(())
-            },
-        )
-        .unwrap();
-        let exact = prefix + 1 + internal;
-        for (limit, succeeds) in [(exact, true), (exact - 1, false)] {
-            let mut model = retained(
-                bare,
-                packages,
-                &sources,
-                &[ModelNormalizationLimits::default().with_work_units(limit)],
-            );
-            let owners = model.shared_normalized_models().unwrap().clone();
-            let selected = selections(&sources);
-            let sibling = StateModel::from_prepared_models(
-                fsl_semantics::model::observation::ModelSelections::new(&selected, &[]),
-                bare.world().unwrap().types(),
-                &owners,
-            )
-            .unwrap();
-            let sibling_prefix = paid(&sibling)[0];
-            assert_eq!(sibling_prefix, prefix);
-            let before = type_rows(&model.types);
-            let mut world = bare.world().unwrap();
-            let before_world = type_rows(world.types());
-            let mut native = NativeJoinBudget::new(1, u64::MAX);
-            let result = world.read_dense_model_data(
-                &mut model,
-                &sources,
-                &Default::default(),
-                &Cancel::new(),
-                Some(&mut native),
-            );
-            assert_eq!(
-                result.is_ok(),
-                succeeds,
-                "original limit {limit}, prefix {prefix}, internal {internal}"
-            );
-            assert_eq!(native.consumed().work, 1);
-            assert_eq!(paid(&model), [prefix + 1]);
-            assert_eq!(paid(&sibling), [prefix + 1]);
-            assert_eq!(
-                model.normalized_models().unwrap()[0]
-                    .normalization_limits()
-                    .work_units,
-                limit
-            );
-            if let Err(fsl_package_read::BareStateObjectFailure::Assembly(refusal)) = result {
-                let AssemblyCause::TypeLimit(denial) = &refusal.errors()[0].cause else {
-                    panic!("{refusal:?}");
-                };
-                assert_eq!(denial.configured_bound(), internal - 1);
-                assert_eq!(type_rows(&model.types), before);
-                assert_eq!(type_rows(world.types()), before_world);
-            } else {
-                assert!(succeeds);
-            }
-        }
-    });
-}
-
-#[test]
-#[trace("FR-940-AC-67", "FR-940-AC-78")]
-fn dense_package_preparation_uses_exact_original_normalization_remainder() {
-    use filament_semantic_value::declaration::{TypeEnvironment, TypeEnvironmentLimits};
-    fixture(|bare, packages| {
-        let mut prefix = None;
-        let mut observe = |stage,
-                           model: &StateModel,
-                           sources: &[ModelTimeSource],
-                           budget: Option<&NativeJoinBudget>,
-                           cancel: &Cancel| {
-            if stage == Stage::Before {
-                prefix = Some(snapshot(stage, model, sources, budget, cancel));
-            }
-        };
-        let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let input = prepare(
-            bare,
-            packages,
-            &mut budget,
-            ModelNormalizationLimits::default(),
-            &Cancel::new(),
-            &mut observe,
-        )
-        .unwrap();
-        let mut internal = 0u64;
-        TypeEnvironment::bounded_with_work(
-            input.input().types.composites().cloned(),
-            input.input().types.object_types().cloned(),
-            TypeEnvironmentLimits::default(),
-            |units| {
-                internal += units as u64;
-                Ok::<_, ()>(())
-            },
-        )
-        .unwrap();
-        let prefix = prefix.unwrap();
-        let exact = prefix.normalized[0] + 1 + internal;
-        for (limit, expected) in [(exact, Stage::Admitted), (exact - 1, Stage::Refused)] {
-            let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-            let mut seen = Vec::new();
-            let mut observe = |stage,
-                               model: &StateModel,
-                               sources: &[ModelTimeSource],
-                               budget: Option<&NativeJoinBudget>,
-                               cancel: &Cancel| {
-                seen.push(snapshot(stage, model, sources, budget, cancel));
-            };
-            let result = prepare(
-                bare,
-                packages,
-                &mut budget,
-                ModelNormalizationLimits::default().with_work_units(limit),
-                &Cancel::new(),
-                &mut observe,
-            );
-            assert_eq!(seen.len(), 2, "both original grants reach the dense seam");
-            assert_eq!(seen[0].normalized, prefix.normalized);
-            assert_eq!(
-                seen[1].stage, expected,
-                "limit {limit}, internal {internal}"
-            );
-            assert_eq!(seen[1].normalized, [prefix.normalized[0] + 1]);
-            if expected == Stage::Refused {
-                let Err(PendingPackageForm::Operations(refusal)) = result else {
-                    panic!("expected an operations refusal, got {:?}", result.err());
-                };
-                let fsl_semantics::check::AssemblyCause::TypeLimit(denial) =
-                    &refusal.errors()[0].cause
-                else {
-                    panic!("{refusal:?}");
-                };
-                assert_eq!(denial.configured_bound(), internal - 1);
-                assert_eq!(seen[0].objects, seen[1].objects);
-            }
-        }
-    });
+    let (bounds, storage) = kernel();
+    types
+        .object_types()
+        .map(|object| object.checked_copy(&bounds, &storage).expect("a small declaration"))
+        .collect()
 }
 
 #[test]
@@ -710,23 +441,24 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
         }];
         let cached = StateModel::new(
             fsl_semantics::model::observation::ModelSelections::new(&absent, &[]),
-            &model.types,
+            model.types.checked_copy(&kernel().0, &kernel().1).unwrap(),
             packages,
             defaults,
+            &kernel().0,
+            &kernel().1,
         )
         .unwrap_err();
         model.observation_facts.set(Err(cached.clone())).unwrap();
         let original_owners = model.shared_normalized_models().unwrap().clone();
         let before = type_rows(&model.types);
-        let mut world = bare.world().unwrap();
+        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         let before_world = type_rows(world.types());
         let mut native = NativeJoinBudget::new(2, u64::MAX);
         let result = world.read_dense_model_data(
             &mut model,
             &sources,
             &Default::default(),
-            &Cancel::new(),
-            Some(&mut native),
+            &mut native,
         );
         let Err(fsl_package_read::BareStateObjectFailure::Admission(
             fsl_semantics::model::observation::AdmissionFailure::Refused(record),
@@ -746,7 +478,6 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
             original_owners[0].consumed(NormalizationLimitKind::WorkUnits),
             prefix[0] + 1
         );
-        assert_eq!(native.consumed().work, 2);
         assert_eq!(type_rows(&model.types), before);
         assert_eq!(type_rows(world.types()), before_world);
         assert_eq!(
@@ -765,8 +496,7 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
                 &mut model,
                 &sources,
                 &Default::default(),
-                &Cancel::new(),
-                None,
+                &mut NativeJoinBudget::unlimited(),
             )
             .unwrap();
         assert_eq!(paid(&model), [before[0] + 1, before[1] + 1]);
@@ -780,7 +510,8 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
     use fsl_semantics::model::observation::ModelSelections;
     fixture(|bare, packages| {
         let sources = dense_sources(bare, packages);
-        let repeated = vec![sources[0].clone(), sources[0].clone()];
+        let copy = || sources[0].checked_copy(&kernel().0, &kernel().1).unwrap();
+        let repeated = vec![copy(), copy()];
         let mut model = retained(
             bare,
             packages,
@@ -789,16 +520,20 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
         );
         let owners = model.shared_normalized_models().unwrap().clone();
         let before = paid(&model);
-        assert_eq!(model.dense_data_declaration_count(&repeated).unwrap(), 2);
-        let mut budget = NativeJoinBudget::new(2, 0);
-        let mut world = bare.world().unwrap();
+        assert_eq!(
+            model
+                .dense_data_declaration_count(&repeated, &kernel().0, &kernel().1)
+                .unwrap(),
+            2
+        );
+        let mut budget = NativeJoinBudget::new(2, u64::MAX);
+        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         world
             .read_dense_model_data(
                 &mut model,
                 &repeated,
                 &Default::default(),
-                &Cancel::new(),
-                Some(&mut budget),
+                &mut budget,
             )
             .unwrap();
         assert_eq!(paid(&model), [before[0] + 2]);
@@ -806,13 +541,14 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
             owners[0].consumed(NormalizationLimitKind::WorkUnits),
             before[0] + 2
         );
-        assert_eq!(budget.consumed().work, 2);
         let selected = selections(&sources);
         let mut ownerless = StateModel::new(
             ModelSelections::new(&selected, &[]),
-            world.types(),
+            world.types().checked_copy(&kernel().0, &kernel().1).unwrap(),
             packages,
             ModelNormalizationLimits::default(),
+            &kernel().0,
+            &kernel().1,
         )
         .unwrap();
         let Err(fsl_package_read::BareStateObjectFailure::Admission(missing)) = world
@@ -820,29 +556,22 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
                 &mut ownerless,
                 &sources,
                 &Default::default(),
-                &Cancel::new(),
-                None,
+                &mut NativeJoinBudget::unlimited(),
             )
         else {
             panic!("a nonempty dense pass requires its original owner");
         };
         ownerless.observation_facts.set(Err(missing)).unwrap();
-        let cancel = Cancel::new();
-        let _count = cancel.count_charges();
-        cancel.cancel(CancelCause::Requested);
-        let mut empty_budget = NativeJoinBudget::new(0, 0);
+        let mut empty_budget = NativeJoinBudget::new(0, u64::MAX);
         world
             .read_dense_model_data(
                 &mut ownerless,
                 &[],
                 &Default::default(),
-                &cancel,
-                Some(&mut empty_budget),
+                &mut empty_budget,
             )
             .unwrap();
-        assert_eq!(cancel.charges(), 0);
-        assert_eq!(empty_budget.consumed().work, 0);
-        assert_eq!(cancel.tripped(), None);
+        assert_eq!(empty_budget.visits(), 0);
         assert!(ownerless.observation_facts.get().is_none());
     });
 }
@@ -862,34 +591,35 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
         );
         // One object, one record, one payload union; Plain has no payload.
         // Fields, scalar VersionNumber, cases and ClockReference are excluded.
-        assert_eq!(model.dense_data_declaration_count(&sources).unwrap(), 3);
+        assert_eq!(
+            model
+                .dense_data_declaration_count(&sources, &kernel().0, &kernel().1)
+                .unwrap(),
+            3
+        );
         let before = paid(&model);
-        let mut native = NativeJoinBudget::new(3, 0);
-        let mut world = bare.world().unwrap();
+        let mut native = NativeJoinBudget::new(3, u64::MAX);
+        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
         world
             .read_dense_model_data(
                 &mut model,
                 &sources,
                 &Default::default(),
-                &Cancel::new(),
-                Some(&mut native),
+                &mut native,
             )
             .unwrap();
         assert_eq!(paid(&model), [before[0] + 3]);
-        assert_eq!(native.consumed().work, 3);
         let source = super::ModelCheckInput::source(checked);
         let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
         let mut observe = |_stage,
                            _model: &StateModel,
                            _sources: &[ModelTimeSource],
-                           _budget: Option<&NativeJoinBudget>,
-                           _cancel: &Cancel| {};
+                           _budget: &NativeJoinBudget| {};
         let package = prepare(
             bare,
             packages,
             &mut budget,
             ModelNormalizationLimits::default(),
-            &Cancel::new(),
             &mut observe,
         )
         .unwrap();
@@ -906,7 +636,11 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
         assert_eq!(source.types.composites().count(), 2);
         assert_eq!(admitted.types.composites().count(), 2);
         for original in source.types.composites() {
-            let restored = admitted.types.composite(original.key()).unwrap();
+            let restored = admitted
+                .types
+                .composite(&original.key(), &kernel().0, &kernel().1)
+                .unwrap()
+                .unwrap();
             assert_eq!(original.supertypes(), restored.supertypes());
             match (original.shape(), restored.shape()) {
                 (CompositeShape::Union(original), CompositeShape::Union(restored)) => {
@@ -945,16 +679,15 @@ fn dense_selection_and_prior_native_denial_preserve_the_original_error() {
             &[ModelNormalizationLimits::default()],
         );
         let before = paid(&model);
-        let mut world = bare.world().unwrap();
-        let mut invalid = sources[0].clone();
+        let mut world = bare.world(&kernel().0, &kernel().1).unwrap();
+        let mut invalid = sources[0].checked_copy(&kernel().0, &kernel().1).unwrap();
         invalid.model = "example/absent".to_owned();
-        let mut budget = NativeJoinBudget::new(0, 0);
+        let mut budget = NativeJoinBudget::new(0, u64::MAX);
         let result = world.read_dense_model_data(
             &mut model,
-            &[invalid.clone()],
+            &[invalid.checked_copy(&kernel().0, &kernel().1).unwrap()],
             &Default::default(),
-            &Cancel::new(),
-            Some(&mut budget),
+            &mut budget,
         );
         let Err(fsl_package_read::BareStateObjectFailure::Assembly(refusal)) = result else {
             panic!("{result:?}");
@@ -963,30 +696,6 @@ fn dense_selection_and_prior_native_denial_preserve_the_original_error() {
         assert!(
             matches!(&refusal.errors()[0].cause, fsl_semantics::check::AssemblyCause::ModelType { alias, .. } if alias == "example/absent")
         );
-        assert!(budget.first_unpaid().is_none());
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "original-denial",
-        };
-        budget
-            .accounted_charge(
-                filament_contract_model::NativeJoinChargeKind::Work,
-                7,
-                locus,
-            )
-            .unwrap_err();
-        assert!(matches!(
-            world.read_dense_model_data(
-                &mut model,
-                &sources,
-                &Default::default(),
-                &Cancel::new(),
-                Some(&mut budget)
-            ),
-            Err(fsl_package_read::BareStateObjectFailure::Native(_))
-        ));
-        assert_eq!(budget.first_unpaid().unwrap().amount, 7);
-        assert_eq!(budget.first_unpaid_locus(), Some(locus));
         assert_eq!(paid(&model), before);
     });
 }

@@ -141,11 +141,21 @@ fn scheduled_fixture() -> (
 ) {
     let scheduled = super::super::super::ScheduledIdentity {
         operation: r#"{"node":"Cell/choose","package":"fixture"}"#.into(),
-        receiver: filament_exact::ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            crate::test_ids::effective_id([2]),
-            filament_exact::ObjectId::new("cell").unwrap(),
-        ),
+        receiver: {
+            let (bounds, storage) = crate::test_support::context();
+            let object = crate::test_support::built(filament_exact::ObjectId::construct(
+                "cell".to_owned(),
+                &bounds,
+                &storage,
+            ));
+            crate::test_support::built(filament_exact::ObjectReference::construct(
+                crate::test_ids::universe_id([1]),
+                crate::test_ids::effective_id([2]),
+                object,
+                &bounds,
+                &storage,
+            ))
+        },
         arguments: vec![Value::Integer(Integer::from(7_i64))],
     };
     let receiver = super::super::reference_enc(&scheduled.receiver)
@@ -323,9 +333,19 @@ fn a_refused_model_projection_growth_leaves_actual_buffers_empty() {
 fn borrowed_node_comparison_cancels_inside_the_actual_path_traversal() {
     use filament_exact::{NodeKey, PathSegment};
     let node = |tail: &str| {
-        let mut key = NodeKey::new("fixture", vec![PathSegment::Text(tail.to_owned())], 0).unwrap();
+        let (bounds, storage) = crate::test_support::context();
+        let new = |path| {
+            crate::test_support::built(NodeKey::construct(
+                "fixture".to_owned(),
+                path,
+                0,
+                &bounds,
+                &storage,
+            ))
+        };
+        let mut key = new(vec![PathSegment::Text(tail.to_owned())]);
         for _ in 0..128 {
-            key = NodeKey::new("fixture", vec![PathSegment::Node(key)], 0).unwrap();
+            key = new(vec![PathSegment::Node(key)]);
         }
         key
     };
@@ -349,28 +369,36 @@ fn borrowed_node_comparison_cancels_inside_the_actual_path_traversal() {
 #[trace("TC-729", "FR-259-AC-3")]
 fn real_deep_value_projection_uses_heap_frames_and_the_complete_writer() {
     const DEPTH: usize = 100_000;
+    // A union chain: each level's member names its declaration by key, so
+    // the fixture is linear in DEPTH (an owned option payload type is not).
+    let shape = crate::test_ids::node_key([0x33]);
     let mut value = Value::Integer(Integer::from(42_i64));
-    let mut value_type = filament_exact::ValueType::Integer;
     for _ in 0..DEPTH {
-        value = filament_exact::OptionValue::from_admitted(value_type.clone(), Some(value));
-        value_type = filament_exact::ValueType::option(value_type);
+        let member = crate::test_support::union_member(shape.clone(), "wrap");
+        value = crate::test_support::union(member, vec![value]);
     }
-    // Kernel construction and the final owned-handle drops stay here.
-    // Each worker only drops a shallow clone while this root remains held.
+    // Kernel construction and the final owned-handle drops stay here; each
+    // worker only borrows the root.
     let encode = |stack| {
-        let source = value.clone();
-        std::thread::Builder::new()
-            .stack_size(stack)
-            .spawn(move || value_for_test(&source, Typing::none()).expect("real value encodes"))
-            .unwrap()
-            .join()
-            .unwrap()
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(stack)
+                .spawn_scoped(scope, || {
+                    value_for_test(&value, Typing::none()).expect("real value encodes")
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        })
     };
     let constrained = encode(512 * 1024);
     let control = encode(8 * 1024 * 1024);
-    let mut expected = r#"{"type":"option","value":"#.repeat(DEPTH);
+    let name = serde_json::to_string(r#"{"node":"[51]","package":"fixture"}"#)
+        .expect("declaration text serializes");
+    let mut expected = r#"{"components":["#.repeat(DEPTH);
     expected.push_str(r#"{"type":"integer","value":"42"}"#);
-    expected.push_str(&"}".repeat(DEPTH));
+    expected
+        .push_str(&format!(r#"],"member":"wrap","name":{name},"type":"union"}}"#).repeat(DEPTH));
     assert_eq!(
         constrained,
         expected.as_bytes(),
@@ -381,22 +409,22 @@ fn real_deep_value_projection_uses_heap_frames_and_the_complete_writer() {
         "thread stack size must not change the actual Value projection"
     );
 
-    let source = value.clone();
-    let error = std::thread::Builder::new()
-        .stack_size(512 * 1024)
-        .spawn(move || {
-            let cancel = Cancel::new();
-            cancel.cancel(CancelCause::Deadline);
-            let bounds = test_route::bounds(cancel);
-            let ctx = test_route::context(&bounds, 1 << 30);
-            value_bytes(&source, Typing::none(), IdentityLimits::default(), &ctx)
-        })
-        .unwrap()
-        .join()
-        .unwrap();
+    let error = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn_scoped(scope, || {
+                let cancel = Cancel::new();
+                cancel.cancel(CancelCause::Deadline);
+                let bounds = test_route::bounds(cancel);
+                let ctx = test_route::context(&bounds, 1 << 30);
+                value_bytes(&value, Typing::none(), IdentityLimits::default(), &ctx)
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    });
     assert_eq!(error, Err(cancelled(CancelCause::Deadline)));
     drop(value);
-    drop(value_type);
 }
 
 /// Component control of the original native read/restore bridge, not full B6 activation.

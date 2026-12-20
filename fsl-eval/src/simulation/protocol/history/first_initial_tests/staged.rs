@@ -6,11 +6,11 @@ use super::*;
 use crate::simulation::protocol::history::admission::ProjectionStop;
 use crate::simulation::protocol::history::native::{self, Stop};
 use crate::simulation::protocol::history::values::BaselineRoots;
+use crate::simulation::protocol::LoadBufferingDiagnostics;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
 use filament_semantic_value::admission::PathStep;
 use fsl_semantics::model::observation::{AdmissionFailure, Observation};
-use crate::simulation::protocol::LoadBufferingDiagnostics;
 
 mod fixture;
 
@@ -28,9 +28,10 @@ fn parent_origins<'o>(
 ) -> &'o fsl_semantics::model::object_environment::ReferenceOrigins {
     let population = &model.populations().first().expect("native population").key;
     let object = &state.state().populations[population]["c1"];
+    let kit = crate::simulation::protocol::history::test_kit::kit();
     let fields = model
         .reference_model()
-        .fields_shared(&object.type_identity)
+        .fields_shared(&object.type_identity, &kit.0, &kit.1)
         .expect("original declaring fields")
         .expect("native type");
     let parent = fields
@@ -64,13 +65,7 @@ fn parent_origins<'o>(
     origins
 }
 
-fn attempt(
-    model: ModelSystem<'_>,
-    retained: u64,
-    work: u64,
-    cancelled: bool,
-    gc: bool,
-) -> ClockAttempt {
+fn attempt(model: ModelSystem<'_>, retained: u64, cancelled: bool, gc: bool) -> ClockAttempt {
     assert_eq!(
         model.clock_bits.len(),
         1,
@@ -79,22 +74,26 @@ fn attempt(
     let clock = model.clock_bits[0].1.key.clone();
     let mut ordinary = model.generated_initial();
     let expected = ordinary
-        .next()
+        .pull(&crate::simulation::test_route::root(
+            &crate::simulation::test_route::bounds(),
+        ))
         .expect("original staged FIRST")
         .expect("staged state generation succeeds");
     let second = ordinary
-        .next()
+        .pull(&crate::simulation::test_route::root(
+            &crate::simulation::test_route::bounds(),
+        ))
         .expect("actual multi-member Clock-bit range")
         .expect("second state generation succeeds");
     drop(ordinary);
     let population = model.populations()[0].key.clone();
     assert!(matches!(
-        expected.state().populations[&population]["c2"].fields[&clock],
+        &*expected.state().populations[&population]["c2"].fields[&clock],
         Value::Boolean(false)
     ));
     assert!(
         matches!(
-            second.state().populations[&population]["c2"].fields[&clock],
+            &*second.state().populations[&population]["c2"].fields[&clock],
             Value::Boolean(true)
         ),
         "last native holder varies fastest"
@@ -104,15 +103,7 @@ fn attempt(
         "ordinary oracle did not warm the FIRST cache"
     );
     let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
-    let owner = DiagnosticBudget::new(
-        retained,
-        filament_exact::ScalarLimits {
-            work_units: work,
-            ..LIMITS
-        },
-        &cancel,
-    );
+    let owner = DiagnosticBudget::new(retained, LIMITS, &cancel);
     if cancelled {
         owner.cancel(CancelCause::Requested);
     }
@@ -152,14 +143,19 @@ fn attempt(
                 "only the actual Clock field was written"
             );
             assert!(matches!(
-                state.state().populations[&population][key].fields[&clock],
+                &*state.state().populations[&population][key].fields[&clock],
                 Value::Boolean(false)
             ));
         }
         let origins = parent_origins(&model, state, observation);
+        let kit = crate::simulation::protocol::history::test_kit::kit();
         let fields = model
             .reference_model()
-            .fields_shared(&state.state().populations[&population]["c1"].type_identity)
+            .fields_shared(
+                &state.state().populations[&population]["c1"].type_identity,
+                &kit.0,
+                &kit.1,
+            )
             .expect("declared native data")
             .expect("native fields");
         if let Some(field) = fields.iter().find(|field| field.key == clock) {
@@ -192,10 +188,7 @@ fn attempt(
             );
             drop(copy);
             let first = owner.usage();
-            let delta = (
-                first.retained_bytes - before.retained_bytes,
-                first.work_units - before.work_units,
-            );
+            let delta = first.retained_bytes - before.retained_bytes;
             let facts = model
                 .prepared_precheck_observation_facts()
                 .expect("paired native facts")
@@ -237,10 +230,7 @@ fn attempt(
             );
             let after = owner.usage();
             assert_eq!(
-                (
-                    after.retained_bytes - before.retained_bytes,
-                    after.work_units - before.work_units
-                ),
+                after.retained_bytes - before.retained_bytes,
                 delta,
                 "copy after GC must not repay authentic payload that should still be pinned"
             );
@@ -256,7 +246,6 @@ fn attempt(
     }
     let exhausted = matches!(model.prepared_precheck_state(), Some(None));
     let native = model.take_diagnostic_stop();
-    assert_eq!(cancel.charges(), 0);
     assert_eq!(cancel.tripped(), None);
     ClockAttempt {
         result,
@@ -273,12 +262,12 @@ fn assert_owner_stop(actual: &ClockAttempt) {
         matches!(
             &actual.result,
             Err(Stop::Projection(ProjectionStop::Owned(
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::Cancelled(_)
+                BudgetStop::Limit(_) | BudgetStop::Kernel(_) | BudgetStop::Cancelled(_)
             )))
         ) || matches!(
             &actual.native,
             Some(DiagnosticStop::Budget(
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::Cancelled(_)
+                BudgetStop::Limit(_) | BudgetStop::Kernel(_) | BudgetStop::Cancelled(_)
             ))
         ),
         "original native owner stop must survive: {:?}",
@@ -297,7 +286,7 @@ fn assert_owner_stop(actual: &ClockAttempt) {
 fn checked_source_and_strict_bare_clock_first_keeps_actual_write_mask_and_reference_custody_through_gc(
 ) {
     fixture::with_models(|route, model| {
-        let actual = attempt(model, 100_000_000, 10_000_000, false, true);
+        let actual = attempt(model, 100_000_000, false, true);
         assert!(actual.result.is_ok(), "{route}: {:?}", actual.native);
         assert!(actual.native.is_none());
         assert!(!actual.exhausted);
@@ -309,50 +298,32 @@ fn checked_source_and_strict_bare_clock_first_keeps_actual_write_mask_and_refere
 fn authenticated_clock_first_and_o_bounds_preserve_native_denial_and_cancellation() {
     let mut costs = BTreeMap::new();
     fixture::with_models(|route, model| {
-        let actual = attempt(model, 100_000_000, 10_000_000, false, false);
+        let actual = attempt(model, 100_000_000, false, false);
         assert!(actual.result.is_ok(), "{:?}", actual.native);
         costs.insert(route.to_owned(), actual.usage);
     });
     for extra in [0, 1] {
         fixture::with_models(|route, model| {
             let n = costs[route];
-            let actual = attempt(
-                model,
-                n.retained_bytes + extra,
-                n.work_units + extra,
-                false,
-                false,
-            );
+            let actual = attempt(model, n.retained_bytes + extra, false, false);
             assert!(actual.result.is_ok(), "{route}: {:?}", actual.native);
             assert_eq!(actual.usage, n);
         });
     }
-    for dimension in [false, true] {
-        fixture::with_models(|route, model| {
-            let n = costs[route];
-            let actual = attempt(
-                model,
-                n.retained_bytes - u64::from(!dimension),
-                n.work_units - u64::from(dimension),
-                false,
-                false,
-            );
-            assert_owner_stop(&actual);
-        });
-    }
-    for (retained, work) in [(0, 10_000_000), (100_000_000, 0)] {
-        fixture::with_models(|_, model| {
-            let actual = attempt(model, retained, work, false, false);
-            assert_owner_stop(&actual);
-            assert!(actual.usage.retained_bytes <= retained);
-            assert!(actual.usage.work_units <= work);
-        });
-    }
+    fixture::with_models(|route, model| {
+        let n = costs[route];
+        let actual = attempt(model, n.retained_bytes - 1, false, false);
+        assert_owner_stop(&actual);
+    });
     fixture::with_models(|_, model| {
-        let actual = attempt(model, 0, 0, true, false);
+        let actual = attempt(model, 0, false, false);
         assert_owner_stop(&actual);
         assert_eq!(actual.usage.retained_bytes, 0);
-        assert_eq!(actual.usage.work_units, 0);
+    });
+    fixture::with_models(|_, model| {
+        let actual = attempt(model, 0, true, false);
+        assert_owner_stop(&actual);
+        assert_eq!(actual.usage.retained_bytes, 0);
     });
 }
 
@@ -363,7 +334,9 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
         super::with_models(Input::Snapshot, |route, model| {
             let original = model
                 .generated_initial()
-                .next()
+                .pull(&crate::simulation::test_route::root(
+                    &crate::simulation::test_route::bounds(),
+                ))
                 .expect("original reader state")
                 .expect("fixture native state generation succeeds");
             let anchor = original.anchor().expect("original admitted anchor").clone();
@@ -375,30 +348,37 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                     .expect("actual population"),
             );
             let object = std::sync::Arc::make_mut(objects.get_mut("c1").expect("actual object"));
+            let kit = crate::simulation::protocol::history::test_kit::kit();
             let fields = model
                 .reference_model()
-                .fields_shared(&object.type_identity)
+                .fields_shared(&object.type_identity, &kit.0, &kit.1)
                 .expect("native fields")
                 .expect("type");
             let field = fields
                 .iter()
                 .find(|field| field.name == "versionNumber")
                 .expect("actual required Integer field");
-            object
-                .fields
-                .insert(field.key.clone(), Value::Boolean(true));
+            object.fields.insert(
+                field.key.clone(),
+                crate::simulation::protocol::history::test_kit::boxed(Value::Boolean(true)),
+            );
             // Original public refinement-image route; explicitly unauthenticated.
             // The ORIGINAL observer must detect the genuine wrong-typed field.
             let model = model
-                .with_initial_states([(raw, anchor)])
+                .with_initial_states(
+                    [(raw, anchor)],
+                    &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                )
                 .expect("native image owner accepts state types");
+            let bounds = crate::simulation::test_route::bounds();
+            let mut ctx = crate::simulation::test_route::root(&bounds);
             let state = model
-                .precheck_observation()
+                .precheck_observation(&ctx)
                 .expect("original first-state generation succeeds")
                 .expect("original retained image state");
             assert!(state.origin_custody().is_none());
             assert!(
-                model.observation_of(state).is_err(),
+                model.observation_of(state, &mut ctx).is_err(),
                 "actual native observer rejects invalid field data"
             );
             let expected = model
@@ -407,13 +387,9 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                 .expect_err("native error is cached, not an empty O")
                 .clone();
             let cancel = Cancel::new();
-            let _polls = cancel.count_charges();
             let grant = fsl_foundation::budget::DiagnosticGrant {
                 retained_bytes: 0,
-                scalar_limits: filament_exact::ScalarLimits {
-                    work_units: 0,
-                    ..LIMITS
-                },
+                scalar_limits: LIMITS,
                 max_candidates: 10_000,
             };
             let owner = grant.budget(&cancel);
@@ -429,10 +405,10 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
             let stream: crate::simulation::protocol::OwnedDiagnosticStream<()> = diagnostics
                 .produce_unprepared_model_context(
-                diagnostic,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                SESSION,
-            );
+                    diagnostic,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    SESSION,
+                );
             let projected = stream.try_into_projected().unwrap_or_else(|_| {
                 panic!("{route}: the production codec preserves the cached native O failure")
             });
@@ -446,7 +422,6 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
             };
             assert!(warnings.is_empty());
             assert_eq!(usage.retained_bytes, 0);
-            assert_eq!(usage.work_units, 0);
             match (&expected, cause.native_stop()) {
                 (
                     AdmissionFailure::Refused(expected),
@@ -464,8 +439,6 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                 }
             }
             assert_eq!(owner.usage().retained_bytes, 0);
-            assert_eq!(owner.usage().work_units, 0);
-            assert_eq!(cancel.charges(), 0);
             assert_eq!(cancel.tripped(), None);
         });
     }

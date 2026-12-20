@@ -15,6 +15,7 @@
 //! expansion here.
 
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,6 +32,7 @@ use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::frontier::Limit;
 use crate::simulation::key::{StateKey, StateKeyMap};
 use crate::simulation::subject::{InitialStateRefusal, SubjectSystem};
+use filament_exact::{StorageBox, StorageLease, Value};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 
@@ -215,6 +217,7 @@ where
         });
         Some(state.and_then(|state| Ok((system.canonical_state_key(&state, ctx)?, state))))
     };
+    let mut records = Records::new();
     let (nodes, workers) = search_with_reconstruction(
         initial,
         |state, ctx| expand(system, state, ctx),
@@ -223,6 +226,7 @@ where
                 .reconstruction(state)
                 .map_err(|error| ReachRefusal::Reconstruction(error.to_string()))
         },
+        |transition, ctx| share_equal_record(system, &mut records, transition, ctx),
         worker_limit,
         max_states,
         route,
@@ -238,6 +242,51 @@ where
         })
         .collect();
     Ok(Reachable { states, workers })
+}
+
+/// The binder records the graph's edges retain, one per distinct value by its
+/// typed canonical bytes, each with the reservation of its table entry.
+type Records = BTreeMap<Vec<u8>, (StorageBox<Value>, StorageLease)>;
+
+/// Keep one retained binder record per distinct value across the graph's
+/// edges. A step builds a fresh record for every successor, and the edge keeps
+/// it as diagnostic data even when its target is an equal state already
+/// retained, so without sharing each edge charges its own copy of one of few
+/// values. An equal record already retained replaces the edge's copy, which
+/// the dropped successor then releases; a new record's table entry is reserved
+/// under `ctx` before the table grows.
+///
+/// # Errors
+/// [`ReachRefusal::Expansion`] when the record has no typed canonical bytes
+/// or its entry's reservation stops.
+#[implements("FR-126-AC-32")]
+fn share_equal_record<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    records: &mut Records,
+    transition: &mut ProtocolTransition,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(), ReachRefusal> {
+    let Some(bytes) = system.binder_record_bytes(transition)? else {
+        return Ok(());
+    };
+    let Some(record) = transition.binder_record_box_mut() else {
+        return Ok(());
+    };
+    if let Some((shared, _)) = records.get(&bytes) {
+        *record = shared.clone();
+        return Ok(());
+    }
+    let entry = bytes.len().saturating_add(std::mem::size_of::<(
+        Vec<u8>,
+        StorageBox<Value>,
+        StorageLease,
+    )>());
+    let lease = ctx
+        .builder()
+        .reserve(u64::try_from(entry).unwrap_or(u64::MAX))
+        .map_err(ExpansionStop::from_stop)?;
+    records.insert(bytes, (record.clone(), lease));
+    Ok(())
 }
 
 /// One expanded state's successors, each with its canonical state key, in
@@ -278,15 +327,19 @@ type Searched<S, T, R> = Result<(Vec<Node<S, T, R>>, usize), ReachRefusal>;
 /// keys and `expand` a state's successors in admission order. Returns the
 /// reached states and the greatest number of workers one chunk used.
 ///
+/// Every edge passes through `retain` under the admitting context before the
+/// graph keeps it, as its step and as its target's first-discovery parent.
+///
 /// The workers are spawned once for the whole search. Each chunk is claimed
 /// position by position and finished before admission takes the nodes for
 /// writing, so a chunk costs two channel hand-offs per worker, not a thread
 /// spawn.
 #[implements("FR-126-AC-25", "FR-126-AC-26", "FR-126-AC-32")]
-fn search_with_reconstruction<S, T, W, I, F, C, R>(
+fn search_with_reconstruction<S, T, W, I, F, C, D, R>(
     mut initial: I,
     expand: F,
     capture: C,
+    mut retain: D,
     worker_limit: NonZeroUsize,
     max_states: usize,
     route: &(dyn Fn() -> W + Sync),
@@ -297,6 +350,7 @@ where
     I: FnMut(&mut W) -> Option<Result<(StateKey, S), ReachRefusal>>,
     F: Fn(&S, &mut W) -> Expanded<T, S> + Sync,
     C: Fn(&S) -> Result<R, ReachRefusal> + Sync,
+    D: FnMut(&mut T, &mut W) -> Result<(), ReachRefusal>,
     R: Send + Sync,
 {
     // State identity is the full canonical key. The identity map owns the
@@ -434,7 +488,8 @@ where
                 let mut guard = nodes.write().unwrap_or_else(PoisonError::into_inner);
                 for (&at, successors) in positions.iter().zip(expanded) {
                     guard[at].state.take();
-                    for (transition, state, key) in successors? {
+                    for (mut transition, state, key) in successors? {
+                        retain(&mut transition, &mut ctx)?;
                         let next = admit(
                             state,
                             key,
@@ -472,6 +527,7 @@ where
         move |_: &mut ()| initial.next(),
         |state: &S, _: &mut ()| expand(state),
         |state| Ok(state.clone()),
+        |_: &mut T, _: &mut ()| Ok(()),
         worker_limit,
         max_states,
         &|| (),
@@ -541,6 +597,61 @@ mod tests {
         }
     }
 
+    /// FR-126-AC-32: every edge the graph keeps, as a step and as its
+    /// target's first-discovery parent, passed through `retain` first, and a
+    /// stop of `retain` is the search's refusal.
+    #[trace("FR-126-AC-32")]
+    #[test]
+    fn every_kept_edge_passes_through_retain_and_its_stop_refuses() {
+        let expand = |state: &u64, _: &mut ()| {
+            successors(*state).map(|steps| {
+                steps
+                    .into_iter()
+                    .map(|(target, next, key)| ((target, false), next, key))
+                    .collect()
+            })
+        };
+        let mut roots = initial().into_iter();
+        let (nodes, _) = search_with_reconstruction(
+            move |_: &mut ()| roots.next(),
+            expand,
+            |state: &u64| Ok(*state),
+            |transition: &mut (u64, bool), _: &mut ()| {
+                transition.1 = true;
+                Ok(())
+            },
+            workers(1),
+            64,
+            &|| (),
+        )
+        .expect("the finite search completes");
+        assert_eq!(nodes.len(), usize::try_from(STATES).expect("a small count"));
+        assert!(nodes
+            .iter()
+            .flat_map(|node| node.steps.iter().map(|(transition, _)| transition))
+            .chain(
+                nodes
+                    .iter()
+                    .filter_map(|node| node.parent.as_ref().map(|(_, t)| t))
+            )
+            .all(|(_, retained)| *retained));
+
+        let mut roots = initial().into_iter();
+        let refused = search_with_reconstruction(
+            move |_: &mut ()| roots.next(),
+            expand,
+            |state: &u64| Ok(*state),
+            |_: &mut (u64, bool), _: &mut ()| Err(broken()),
+            workers(1),
+            64,
+            &|| (),
+        );
+        assert!(
+            matches!(&refused, Err(refusal) if *refusal == broken()),
+            "a stopped edge refuses the search"
+        );
+    }
+
     /// FR-126-AC-32: a completed reach search releases expanded state
     /// payloads while retaining metadata that restores their states.
     #[trace("FR-126-AC-32")]
@@ -576,11 +687,12 @@ mod tests {
             move |_: &mut ()| initial.next(),
             |state: &DropState, _: &mut ()| expand(state),
             |state| Ok(state.value),
+            |_: &mut u8, _: &mut ()| Ok(()),
             workers(1),
             2,
             &|| (),
         )
-                .expect("the two-state chain fits its limit");
+        .expect("the two-state chain fits its limit");
 
         assert_eq!(nodes.len(), 2);
         assert_eq!(nodes[0].reconstruction, 0);
@@ -729,7 +841,7 @@ mod tests {
     #[trace("TC-668")]
     #[test]
     fn the_first_refusal_in_breadth_first_order_is_the_result() {
-        let stop = ExpansionStop {
+        let stop = || ExpansionStop {
             allocation_requested: None,
             cause: EXHAUSTED,
             limit: Some(ExpansionLimit::MaxCandidates),
@@ -738,7 +850,7 @@ mod tests {
         let refusing = |state: &u64| match *state {
             4 => {
                 std::thread::sleep(Duration::from_millis(50));
-                Err(ReachRefusal::Expansion(stop))
+                Err(ReachRefusal::Expansion(stop()))
             }
             5 => Err(EncodingRefusal::NoEncoding("state 5".to_owned()).into()),
             9 => Err(EncodingRefusal::NoEncoding("state 9".to_owned()).into()),
@@ -748,7 +860,7 @@ mod tests {
             let refusal = search(initial(), refusing, workers(limit), 15)
                 .err()
                 .expect("the search refuses");
-            assert_eq!(refusal, ReachRefusal::Expansion(stop), "{limit} workers");
+            assert_eq!(refusal, ReachRefusal::Expansion(stop()), "{limit} workers");
         }
         let encoding = |state: &u64| match *state {
             5 => Err(EncodingRefusal::NoEncoding("state 5".to_owned()).into()),

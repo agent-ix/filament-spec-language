@@ -384,6 +384,36 @@ fn prepared_source_emission_preserves_original_owner_context() {
     ));
 }
 
+/// Opening the original operation reads the owner's handles under the one
+/// lock it takes: the opening thread returns, twice in a row, instead of
+/// waiting on a lock it already holds, which no deadline or cancellation
+/// could reach.
+#[test]
+#[trace("FSpec-TC-2090", "FSpec-FR-322-AC-666")]
+fn the_original_operation_opens_without_waiting_on_its_own_owner_lock() {
+    let fixture = fixture(
+        "eventually[2 ms, 2 ms] holds(c.versionNumber = 2)",
+        1,
+        false,
+        false,
+        "interval-reopen",
+    );
+    let (opened, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            let open = crate::original_source_operation(&fixture.package).is_ok();
+            opened.send(open).expect("the test thread is listening");
+        }
+    });
+    for pass in 0..2 {
+        assert_eq!(
+            received.recv_timeout(std::time::Duration::from_secs(60)),
+            Ok(true),
+            "opening the original operation (pass {pass}) returns an operation"
+        );
+    }
+}
+
 #[test]
 #[trace(
     "FSpec-TC-2090",

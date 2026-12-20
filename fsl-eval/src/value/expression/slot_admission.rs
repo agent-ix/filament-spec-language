@@ -438,11 +438,10 @@ enum Layer<'t> {
 mod tests {
     use super::*;
     use crate::test_ids;
-    use filament_exact::{Identifier, ObjectId, UnionMember, UnionValue};
+    use filament_exact::UnionMember;
     use filament_semantic_value::declaration::{
         CompositeDeclaration, ObjectTypeDeclaration, UnionMemberDeclaration,
     };
-    use filament_semantic_value::object_closure::ObjectClosure;
     use ix_trace_rs::trace;
 
     fn record_key() -> filament_exact::NodeKey {
@@ -462,10 +461,10 @@ mod tests {
     }
 
     fn reference() -> ObjectReference {
-        ObjectReference::new(
+        crate::value::expression::native_allocation_tests::fixture_reference(
             test_ids::universe_id(b"u"),
             object_type(),
-            ObjectId::new("e").expect("a fixture key"),
+            "e",
         )
     }
 
@@ -476,7 +475,7 @@ mod tests {
     /// `P { b: member }`, the sealed union `U { M(P) }`, and the model object
     /// type `E { u: U, m: map }`.
     fn types(member: ValueType, map: ValueType) -> TypeEnvironment {
-        let mut types = TypeEnvironment::new(
+        let mut types = crate::value::expression::native_allocation_tests::type_environment(
             [
                 CompositeDeclaration::new(
                     record_key(),
@@ -487,7 +486,7 @@ mod tests {
                     union_handle(),
                     "U",
                     CompositeShape::Union(vec![UnionMemberDeclaration::resolved(
-                        Identifier::new("M").expect("a fixture member name"),
+                        crate::value::expression::native_allocation_tests::fixture_identifier("M"),
                         vec![ValueType::Composite(record_key())],
                     )]),
                 ),
@@ -502,14 +501,21 @@ mod tests {
             )],
         )
         .expect("the fixture declarations admit");
+        let (bounds, storage) = crate::test_support::context();
         types
-            .seal_union_verified(union_handle(), union_settled(), vec![member_m()])
+            .seal_union_verified(
+                union_handle(),
+                union_settled(),
+                vec![member_m()],
+                &bounds,
+                &storage,
+            )
             .expect("the fixture union seals");
         types
     }
 
     fn member_m() -> UnionMember {
-        UnionMember::from_admitted(union_settled(), "M").expect("a fixture member key")
+        crate::test_support::union_member(union_settled(), "M")
     }
 
     fn map_type() -> ValueType {
@@ -526,12 +532,18 @@ mod tests {
     /// An environment built under `caller` whose `E.u` holds `M(P { b })`
     /// and whose `E.m` holds `m`.
     fn environment(caller: &TypeEnvironment, b: Value, m: Value) -> ObjectEnvironment {
+        let (bounds, storage) = crate::test_support::context();
         let record = caller
-            .record(record_key(), vec![("b", FieldValue::Present(b))])
+            .record(
+                record_key(),
+                vec![("b", FieldValue::Present(b))],
+                &bounds,
+                &storage,
+            )
             .expect("the caller's record admits");
-        let union = UnionValue::from_admitted(member_m(), vec![record]);
+        let union = crate::test_support::union(member_m(), vec![record]);
         ObjectEnvironment::new(
-            ObjectClosure::new(
+            crate::value::expression::native_allocation_tests::fixture_closure(
                 caller,
                 [(
                     reference(),
@@ -610,9 +622,11 @@ mod tests {
     }
 
     fn run() -> SuppliedRun {
+        let (bounds, storage) = crate::test_support::context();
         SuppliedRun::new(
             filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-            filament_exact::Cancel::new(),
+            bounds,
+            storage,
         )
         .expect("a run has a path arena")
     }
@@ -686,13 +700,7 @@ mod tests {
     }
 
     fn ranged() -> ValueType {
-        ValueType::Int(
-            filament_exact::IntegerInterval::new(
-                filament_exact::Integer::from(-2_i64),
-                filament_exact::Integer::from(9_i64),
-            )
-            .expect("a non-empty interval"),
-        )
+        ValueType::Int(crate::value::expression::native_allocation_tests::fixture_interval(-2, 9))
     }
 
     /// The layer loop widens every random stack of option, collection and
@@ -735,7 +743,10 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let (bounds, storage) = crate::test_support::context();
+                // Two 100,000-layer stacks and the widened copy are held at once,
+                // well past the shared one-mebibyte fixture owner.
+                let (bounds, _) = crate::test_support::context();
+                let storage = StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 28);
                 let route = (&bounds, &storage);
                 let mut value_type = ranged();
                 let mut expected = ValueType::Integer;

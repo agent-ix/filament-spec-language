@@ -616,7 +616,10 @@ mod walk_tests {
         value_type: &ValueType,
         visited: &mut BTreeSet<NodeKey>,
     ) -> bool {
-        if !coverage.contains(&coverage_type(graph, value_type)) {
+        let (bounds, storage) = crate::test_support::context();
+        if !coverage
+            .contains(&coverage_type(graph, value_type, &bounds, &storage).expect("classifies"))
+        {
             return false;
         }
         match value_type {
@@ -627,7 +630,12 @@ mod walk_tests {
                 if !visited.insert(key.clone()) {
                     return true;
                 }
-                let Some(declaration) = graph.scope().types().composite(key.clone()) else {
+                let Some(declaration) = graph
+                    .scope()
+                    .types()
+                    .composite(key, &bounds, &storage)
+                    .expect("looks up")
+                else {
                     return false;
                 };
                 let members = match declaration.shape() {
@@ -665,12 +673,15 @@ mod walk_tests {
         .expect("source parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("forms build");
+        let (bounds, storage) = crate::test_support::context();
         fsl_semantics::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "coverage-walk".to_owned(),
             unit,
             Vec::new(),
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .expect("declarations assemble")
         .check(
@@ -702,20 +713,26 @@ mod walk_tests {
         } else {
             rng.below(7)
         };
+        let (bounds, storage) = crate::test_support::context();
         match choice {
             0 => ValueType::Integer,
             1 => ValueType::Boolean,
             2 => ValueType::Composite(composites[rng.below(composites.len())].clone()),
-            3 => ValueType::option(ValueType::Integer),
-            _ => ValueType::collection(CollectionType::new(
-                [
-                    CollectionKind::Sequence,
-                    CollectionKind::Set,
-                    CollectionKind::Bag,
-                ][rng.below(3)],
-                random_type(rng, composites, depth - 1),
-                None,
-            )),
+            3 => ValueType::option(ValueType::Integer, &bounds, &storage).expect("an option type"),
+            _ => ValueType::collection(
+                CollectionType::new(
+                    [
+                        CollectionKind::Sequence,
+                        CollectionKind::Set,
+                        CollectionKind::Bag,
+                    ][rng.below(3)],
+                    random_type(rng, composites, depth - 1),
+                    None,
+                ),
+                &bounds,
+                &storage,
+            )
+            .expect("a collection type"),
         }
     }
 
@@ -755,7 +772,11 @@ mod walk_tests {
             let value_type = random_type(&mut rng, &composites, depth);
             let expected =
                 lists_type_recursive(&graph, &coverage, &value_type, &mut BTreeSet::new());
-            assert_eq!(lists_type_inner(&graph, &coverage, &value_type), expected);
+            let (bounds, storage) = crate::test_support::context();
+            assert_eq!(
+                lists_type_inner(&graph, &coverage, &value_type, &bounds, &storage).expect("lists"),
+                expected
+            );
             if expected {
                 listed += 1;
             } else {

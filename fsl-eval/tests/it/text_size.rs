@@ -74,15 +74,11 @@ fn refused(declarations: &str) -> (IllTypedCause, usize) {
 /// The integer `n` returns for the payload `text`, admitted as `Text[0, 8; nfc]`.
 fn size_of(package: &CheckedPackage, text: &str) -> Integer {
     let text_type = TextType::new(0, 8, TextProfile::Nfc).unwrap();
+    let payload = kernel::built(TextPayload::construct(text, None, &bounds(), &storage()));
     let argument = Value::Text(
-        admit_text(
-            &kernel::built(TextPayload::construct(text, None, &bounds(), &storage())),
-            &text_type,
-            &bounds(),
-            &storage(),
-        )
-        .completed()
-        .unwrap(),
+        admit_text(&payload, &text_type, &bounds(), &storage())
+            .completed()
+            .unwrap(),
     );
     let name = QualifiedName::unqualified("n", &bounds(), &storage()).expect("an identifier");
     let evaluation = route::with_ctx(|ctx| {

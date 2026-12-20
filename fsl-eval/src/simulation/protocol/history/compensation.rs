@@ -579,7 +579,13 @@ protocol Undoable using p over (c: M::Cell) on origin {
             .protocol("Undoable")
             .expect("checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("native capacities");
-        let program = Program::new(&model, protocol, &capacities).expect("native program");
+        let program = Program::new(
+            &model,
+            protocol,
+            &capacities,
+            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+        )
+        .expect("native program");
         let [template] = program.templates.as_slice() else {
             panic!("authored template");
         };
@@ -630,14 +636,20 @@ protocol Undoable using p over (c: M::Cell) on origin {
             .protocol("Undoable")
             .expect("checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("native capacities");
-        let program = Program::new(&model, protocol, &capacities).expect("native program");
+        let program = Program::new(
+            &model,
+            protocol,
+            &capacities,
+            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+        )
+        .expect("native program");
         let [template] = program.templates.as_slice() else {
             panic!("authored template");
         };
         assert!(template.keeps_attempt);
         assert_eq!(template.attempts, 2);
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(1_000_000, model.meter_limits(), &request);
+        let owner = DiagnosticBudget::new(1_000_000, super::super::source_tests::LIMITS, &request);
         let mut producers = Producers::new(&owner);
         let first = producers
             .promote(
@@ -755,10 +767,16 @@ protocol Undoable using p over (c: M::Cell) on origin {
             .protocol("Undoable")
             .expect("actual checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original capacities");
-        let program = Program::new(&model, protocol, &capacities).expect("actual native program");
+        let program = Program::new(
+            &model,
+            protocol,
+            &capacities,
+            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+        )
+        .expect("actual native program");
         let template = program.templates.first().expect("authored native template");
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(10_000_000, model.meter_limits(), &request);
+        let owner = DiagnosticBudget::new(10_000_000, super::super::source_tests::LIMITS, &request);
         let mut producers = Producers::new(&owner);
         let first = producers
             .promote(

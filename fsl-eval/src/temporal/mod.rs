@@ -133,8 +133,8 @@ pub use tuple::{
 };
 pub use window::{
     AggregateAtom, AggregateSample, AggregateTerm, InsufficientData, PastWindow, SampledWindow,
-    TermRefusal, WindowLimitReached, WindowRead, WindowRefusal, WindowSource, WindowTrace,
-    DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
+    TermError, TermRefusal, WindowLimitReached, WindowRead, WindowRefusal, WindowSource,
+    WindowTrace, DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
 };
 
 use crate::context::EvalContext;

@@ -7,8 +7,8 @@ use crate::cause_assertions;
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    FloatType, IeeeFlag, IeeeFlags, IeeeValue, IeeeWidth, LimitKind, Meter, OptionValue, Outcome,
-    RoundingMode, ScalarLimits, Value, ValueType,
+    FloatType, IeeeFlag, IeeeFlags, IeeeValue, IeeeWidth, OptionValue, Outcome, RoundingMode,
+    Value, ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -16,24 +16,13 @@ use filament_semantic_value::loss::ValueLoss;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::{emit, CheckedPackage, EmitLimits};
-use fsl_semantics::check::{CheckCause, PackageDeclarations};
+use fsl_semantics::check::CheckCause;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, storage};
+use crate::support::route;
 
 const IEEE: &str = "filament::value::ieee::";
 
@@ -55,7 +44,7 @@ fn run(result: &str, body: &str) -> (Outcome<Value>, Vec<ValueLoss>) {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -76,10 +65,10 @@ fn run(result: &str, body: &str) -> (Outcome<Value>, Vec<ValueLoss>) {
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the call runs");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -173,7 +162,7 @@ fn checked_module(items: &str) -> CheckedPackage {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fr397-bit-literal".to_owned(),
         unit,
@@ -280,10 +269,11 @@ fn evaluate_named_with_args(
 ) -> (Outcome<Value>, Vec<ValueLoss>) {
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(name).expect("function name is valid"),
+            &QualifiedName::unqualified(name, &bounds(), &storage())
+                .expect("function name is valid"),
             arguments,
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the checked function runs");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -438,7 +428,7 @@ fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
         .expect("S1 runs");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-        let declarations = PackageDeclarations::assemble(
+        let declarations = kernel::assemble(
             parsed.source().reference().clone(),
             "fr397-bit-literal".to_owned(),
             unit,
@@ -632,14 +622,18 @@ function tuple_zero using v(): Boolean pure { T(float32(bits: 0x80000000), 1) = 
             "{name} must be {expected}"
         );
     }
-    let float_type = ValueType::Float(FloatType::new(
-        IeeeWidth::Binary64,
-        RoundingMode::NearestEven,
-    ));
-    let nan = Value::Float(IeeeValue::binary64(0x7ff8_0000_0000_0000));
-    let option = OptionValue::present(float_type, nan).expect("the NaN is a present float value");
+    let option = || {
+        let float_type = ValueType::Float(FloatType::new(
+            IeeeWidth::Binary64,
+            RoundingMode::NearestEven,
+        ));
+        let nan = Value::Float(IeeeValue::binary64(0x7ff8_0000_0000_0000));
+        OptionValue::construct_admitted(float_type, Some(nan), &bounds(), &storage())
+            .completed()
+            .expect("the NaN is a present float value")
+    };
     assert!(matches!(
-        evaluate_named_with_args(&vectors, "eq_option", vec![option.clone(), option]).0,
+        evaluate_named_with_args(&vectors, "eq_option", vec![option(), option()]).0,
         Outcome::Completed(Value::Boolean(false))
     ));
 }
@@ -983,9 +977,14 @@ fn each_ordering_operand_is_evaluated_exactly_once() {
 }
 
 /// Compiles `function f using v(p: Float64[nearest-even], q: ..): <result>
-/// pure { <body> }` and evaluates it at `p` and `q` under `limits`, returning
-/// the outcome and the work and value-occurrence units it spent.
-fn spend(result: &str, body: &str, p: u64, q: u64, limits: ScalarLimits) -> (Outcome<Value>, u64) {
+/// pure { <body> }` and evaluates it at `p` and `q` under the roomy fixture
+/// bounds, cancelled before dispatch `stop_at` when given, returning the outcome and the IEEE flags it recorded.
+fn at_operands(
+    result: &str,
+    body: &str,
+    (p, q): (u64, u64),
+    stop_at: Option<std::num::NonZeroU64>,
+) -> (Outcome<Value>, Vec<IeeeFlag>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -1002,7 +1001,7 @@ fn spend(result: &str, body: &str, p: u64, q: u64, limits: ScalarLimits) -> (Out
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -1021,106 +1020,84 @@ fn spend(result: &str, body: &str, p: u64, q: u64, limits: ScalarLimits) -> (Out
             )
             .unwrap_or_else(|refusal| panic!("{body}: {refusal:?}")),
     );
-    let mut meter = Meter::new(limits);
+    let call_bounds = route::bounds();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
             vec![
                 Value::Float(IeeeValue::binary64(p)),
                 Value::Float(IeeeValue::binary64(q)),
             ],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut match stop_at {
+                Some(step) => route::root(&call_bounds).stopping_at(filament_eval::StopAtStep {
+                    step,
+                    cause: filament_exact::CancelCause::Requested,
+                }),
+                None => route::root(&call_bounds),
+            },
         )
         .expect("the call runs");
+    let losses: Vec<ValueLoss> = evaluation
+        .losses
+        .into_iter()
+        .map(|each| each.loss)
+        .collect();
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };
-    let spent = meter.consumed(LimitKind::WorkUnits);
-    (outcome, spent)
+    (outcome, flags(&losses))
 }
 
-/// Trace: FR-397-AC-26
+/// FR-397-AC-26: each ordering over parameters and over computed square
+/// roots returns the IEEE ordering, and a NaN operand makes it false. A
+/// square root of a negative operand records one `invalid` flag per
+// evaluation, so the flags count how often each operand is computed. A
+/// caller cancellation before the first dispatch stops the ordering with it.
 #[trace("TC-1091", "FR-397-AC-26")]
 #[test]
-fn an_ordering_spends_each_operand_once_and_stops_at_its_limit() {
+fn an_ordering_computes_each_operand_once_and_stops_when_cancelled() {
     const FOUR: u64 = 0x4010_0000_0000_0000;
     const NINE: u64 = 0x4022_0000_0000_0000;
+    const NEGATIVE_FOUR: u64 = 0xc010_0000_0000_0000;
     const QNAN: u64 = 0x7ff8_0000_0000_0000;
     let root = |operand: &str| format!("{IEEE}sqrt({operand})");
-    let at = |result, body: &str, p, q| spend(result, body, p, q, UNLIMITED);
-    let float = "Float64[nearest-even]";
-    let (_, p_alone) = at(float, "p", FOUR, NINE);
-    let (_, q_alone) = at(float, "q", FOUR, NINE);
-    let (_, sqrt_p) = at(float, &root("p"), FOUR, NINE);
-    let (_, sqrt_q) = at(float, &root("q"), FOUR, NINE);
+    let at = |body: &str, p, q| at_operands("Boolean", body, (p, q), None);
     for (operator, expected) in [("<", true), ("<=", true), (">", false), (">=", false)] {
         let parameters = format!("p {operator} q");
         let roots = format!("{} {operator} {}", root("p"), root("q"));
-        let (plain, plain_spend) = at("Boolean", &parameters, FOUR, NINE);
-        let (sqrt, sqrt_spend) = at("Boolean", &roots, FOUR, NINE);
+        let (plain, _) = at(&parameters, FOUR, NINE);
+        let (sqrt, sqrt_flags) = at(&roots, FOUR, NINE);
         assert!(matches!(plain, Outcome::Completed(Value::Boolean(value)) if value == expected));
         assert!(matches!(sqrt, Outcome::Completed(Value::Boolean(value)) if value == expected));
-        assert_eq!(
-            sqrt_spend,
-            plain_spend + (sqrt_p - p_alone) + (sqrt_q - q_alone),
-            "{roots}: each operand is evaluated once"
-        );
-        let limited = |units: u64| {
-            let mut limits = UNLIMITED;
-            limits.work_units = units;
-            spend("Boolean", &roots, FOUR, NINE, limits).0
-        };
-        assert!(
-            matches!(limited(sqrt_spend), Outcome::Completed(Value::Boolean(value)) if value == expected),
-            "{roots}: completes at its spend"
-        );
-        assert!(
-            matches!(limited(sqrt_spend - 1), Outcome::Incomplete(..)),
-            "{roots}: incomplete one unit below its spend"
-        );
-        // A NaN operand: false, each operand once, no more spend than the
-        // ordered operands.
-        let (nan, nan_spend) = at("Boolean", &roots, QNAN, NINE);
+        assert!(sqrt_flags.is_empty(), "{roots}: {sqrt_flags:?}");
+        let (nan, _) = at(&roots, QNAN, NINE);
         assert!(
             matches!(nan, Outcome::Completed(Value::Boolean(false))),
             "{roots}: {nan:?}"
         );
-        assert!(
-            nan_spend <= sqrt_spend,
-            "{roots}: {nan_spend} > {sqrt_spend}"
+        for (p, q) in [(NEGATIVE_FOUR, NINE), (FOUR, NEGATIVE_FOUR)] {
+            let (invalid, invalid_flags) = at(&roots, p, q);
+            assert!(
+                matches!(invalid, Outcome::Completed(Value::Boolean(false))),
+                "{roots}: {invalid:?}"
+            );
+            assert_eq!(invalid_flags, [IeeeFlag::Invalid], "{roots}: computed once");
+        }
+        let (stopped, _) = at_operands(
+            "Boolean",
+            &roots,
+            (FOUR, NINE),
+            Some(std::num::NonZeroU64::MIN),
         );
-    }
-}
-
-/// FR-397-AC-26 and FR-148: a standalone `=`, `!=` and `numericEqual` charge
-/// the operands and the result as one owned comparison core (the same spend
-/// as `totalOrder`), while the numeric-equality parts of an ordering's
-/// composition add no charge, so an ordering costs far less than the three
-/// comparisons its parts would charge on top of its one `totalOrder`.
-#[trace("TC-1091", "FR-397-AC-26")]
-#[test]
-fn a_standalone_numeric_equality_charges_and_an_orderings_parts_do_not() {
-    const FOUR: u64 = 0x4010_0000_0000_0000;
-    const NINE: u64 = 0x4022_0000_0000_0000;
-    let at = |body: &str| spend("Boolean", body, FOUR, NINE, UNLIMITED).1;
-    let nothing = at("true");
-    let compare = at(&format!("{IEEE}totalOrder(p, q)")) - nothing;
-    assert!(compare > 0, "a comparison charges its operands and result");
-    assert_eq!(at("p = q") - nothing, compare, "standalone `=`");
-    assert_eq!(
-        at(&format!("{IEEE}numericEqual(p, q)")) - nothing,
-        compare,
-        "standalone numericEqual"
-    );
-    assert!(at("p != q") - nothing >= compare, "standalone `!=`");
-    for operator in ["<", "<=", ">", ">="] {
-        let ordering = at(&format!("p {operator} q")) - nothing;
-        // One totalOrder plus the connectives costs 3 comparisons; charging
-        // the three numeric-equality parts would make it 6.
         assert!(
-            ordering < 5 * compare,
-            "p {operator} q spends {ordering}; a comparison is {compare}"
+            matches!(
+                stopped,
+                Outcome::Stopped(filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested
+                })
+            ),
+            "{roots}: {stopped:?}"
         );
     }
 }

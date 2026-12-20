@@ -249,32 +249,40 @@ pub use expression::{
     ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
 
+pub use expression::{plan_is_step_sum, plan_reads_field};
+
+pub use expression::plan_nodes;
+
+pub use expression::PlanTerms;
+
 #[cfg(test)]
 mod map_order_tests {
     use super::{map_entry, ordered_map_entries};
-    use filament_exact::{from_admitted_map, Integer, MapType, Value, ValueType};
+    use crate::test_support::{built, context};
+    use filament_exact::{Integer, MapType, Value, ValueType};
     use ix_trace_rs::trace;
 
     fn integer(value: i64) -> Value {
         Value::Integer(Integer::from(value))
     }
 
-    fn map(entries: &[(i64, i64)]) -> filament_exact::MapValue {
+    fn map(entries: &[(i64, i64)]) -> filament_exact::ValueArc<filament_exact::MapValue> {
         let map_type = MapType::new(ValueType::Integer, ValueType::Integer, None)
             .expect("an integer key is scalar");
         let entries = entries
             .iter()
             .map(|(key, value)| (integer(*key), integer(*value)))
             .collect();
-        match from_admitted_map(map_type, entries).expect("distinct keys") {
-            Value::Map(map) => (*map).clone(),
+        match crate::test_support::map(map_type, entries).expect("distinct keys") {
+            Value::Map(map) => map,
             other => panic!("a map value, not {other:?}"),
         }
     }
 
     fn whole(value: &Value) -> Integer {
+        let (bounds, storage) = context();
         match value {
-            Value::Integer(value) => value.clone(),
+            Value::Integer(value) => built(value.checked_copy(&bounds, &storage)),
             other => panic!("an Integer, not {other:?}"),
         }
     }
@@ -285,23 +293,20 @@ mod map_order_tests {
     #[trace("TC-2950", "FR-650-AC-17")]
     #[test]
     fn a_map_walk_visits_values_in_mathematical_key_order() {
+        let (bounds, storage) = context();
         let held = map(&[(10, 100), (9, 90)]);
-        let walked: Vec<Integer> = ordered_map_entries(&held)
+        let walked: Vec<Integer> = built(ordered_map_entries(&held, &bounds, &storage))
             .expect("integer keys are ordered")
             .into_iter()
             .map(|(_, value)| whole(value))
             .collect();
         assert_eq!(walked, vec![Integer::from(90_i64), Integer::from(100_i64)]);
         assert_eq!(
-            whole(map_entry(&held, &integer(10)).expect("key 10 is held")),
+            whole(
+                built(map_entry(&held, &integer(10), &bounds, &storage)).expect("key 10 is held")
+            ),
             Integer::from(100_i64)
         );
-        assert!(map_entry(&held, &integer(11)).is_none());
+        assert!(built(map_entry(&held, &integer(11), &bounds, &storage)).is_none());
     }
 }
-
-pub use expression::{plan_is_step_sum, plan_reads_field};
-
-pub use expression::plan_nodes;
-
-pub use expression::PlanTerms;

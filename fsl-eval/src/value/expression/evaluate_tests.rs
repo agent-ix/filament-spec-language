@@ -1,70 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
 mod tests {
-    use crate::value::composite::{construction_fault_identifier, ConstructionSite};
-    use filament_exact::IntegerInterval;
-    use filament_semantic_value::declaration::{
-        Component, ConstructionCause, ConstructionRefusal, StorageRequest, StorageUnit,
-    };
-
-    fn fault_identifier(site: ConstructionSite, cause: ConstructionCause) -> &'static str {
-        let refusal = ConstructionRefusal {
-            component: Component::Value,
-            cause,
-        };
-        construction_fault_identifier(site, &refusal)
-    }
-
-    /// A storage failure of tuple or record construction keeps its own fault
-    /// identifier; every other cause stays `*-construction-rejected`.
-    #[test]
-    fn construction_storage_causes_have_their_own_fault_identifiers() {
-        let request = StorageRequest::new(4, StorageUnit::AdditionalElements);
-        let cases = [
-            (
-                ConstructionSite::Tuple,
-                ConstructionCause::StorageDenied(request),
-                "tuple-construction-admission-allocation-denied",
-            ),
-            (
-                ConstructionSite::Tuple,
-                ConstructionCause::StorageCapacity(request),
-                "tuple-construction-admission-capacity-overflow",
-            ),
-            (
-                ConstructionSite::Record,
-                ConstructionCause::StorageDenied(request),
-                "record-construction-admission-allocation-denied",
-            ),
-            (
-                ConstructionSite::Record,
-                ConstructionCause::StorageCapacity(request),
-                "record-construction-admission-capacity-overflow",
-            ),
-            (
-                ConstructionSite::Tuple,
-                ConstructionCause::TypeMismatch,
-                "tuple-construction-rejected",
-            ),
-            (
-                ConstructionSite::Record,
-                ConstructionCause::MissingField,
-                "record-construction-rejected",
-            ),
-        ];
-        for (site, cause, expected) in cases {
-            assert_eq!(fault_identifier(site, cause), expected);
-        }
-    }
-
     use super::super::s6a::ReferenceEvaluation;
+    use super::super::QualifiedName;
     use super::*;
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
     use filament_checked::node::CheckedLiteral;
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use filament_semantic_value::object_closure::ObjectClosure;
     use fsl_forms::{Expression, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::PackageDeclarations;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -81,8 +25,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use crate::value::expression::native_allocation_tests::{
-        fixture_collection, fixture_copy, fixture_option, fixture_reference, test_bounds,
-        test_context,
+        fixture_collection, fixture_collection_type, fixture_copy, fixture_option,
+        fixture_reference, test_bounds, test_context,
     };
 
     #[trace("FR-107-AC-23")]
@@ -97,11 +41,12 @@ mod tests {
                     "fixture".to_owned(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
-                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-                    [crate::test_ids::declared_type()],
-                    [],
-                )
-                .unwrap();
+                declarations.types =
+                    crate::value::expression::native_allocation_tests::type_environment(
+                        [crate::test_ids::declared_type()],
+                        [],
+                    )
+                    .unwrap();
                 declarations
             }
             .check(
@@ -184,9 +129,7 @@ mod tests {
             InvocationBinding, ObservationIdentity, RuntimeValuePath, ValuePathStep,
             ValuePathSubject,
         };
-        use filament_semantic_value::declaration::{
-            FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
-        };
+        use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclaration};
         use std::collections::BTreeMap;
         let context_type = crate::test_ids::effective_id([12]);
         let collection_type =
@@ -197,19 +140,20 @@ mod tests {
                 "fixture".to_owned(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
-            declarations.types = TypeEnvironment::new(
-                [crate::test_ids::declared_type()],
-                [ObjectTypeDeclaration::new(
-                    context_type.clone(),
-                    "Context",
-                    vec![FieldDeclaration::new(
-                        "items",
-                        ValueType::collection(collection_type.clone()),
-                        filament_exact::Presence::Required,
+            declarations.types =
+                crate::value::expression::native_allocation_tests::type_environment(
+                    [crate::test_ids::declared_type()],
+                    [ObjectTypeDeclaration::new(
+                        context_type.clone(),
+                        "Context",
+                        vec![FieldDeclaration::new(
+                            "items",
+                            fixture_collection_type(&collection_type),
+                            filament_exact::Presence::Required,
+                        )],
                     )],
-                )],
-            )
-            .unwrap();
+                )
+                .unwrap();
             declarations
         }
         .check(
@@ -257,7 +201,7 @@ mod tests {
             fixture_collection(&collection_type, vec![Value::Integer(Integer::from(1_i64))]);
         let objects = |reference, items: Value| {
             ObjectEnvironment::new(
-                ObjectClosure::new(
+                crate::value::expression::native_allocation_tests::fixture_closure(
                     package.checked().scope().types(),
                     [(reference, vec![("items", FieldValue::Present(items))])],
                     &[],
@@ -318,7 +262,11 @@ mod tests {
                 } else {
                     ValuePathStep::Member("items".to_owned())
                 };
-                let actual = trail.provenance(value).unwrap().path(0);
+                let actual = trail
+                    .provenance(value)
+                    .unwrap()
+                    .path(0, ctx.bounds(), ctx.builder())
+                    .expect("the fixture path is formed");
                 let expected = RuntimeValuePath {
                     observation: identity(observation),
                     subject,
@@ -377,7 +325,13 @@ mod tests {
     /// [`Machine::resolve_population`]'s own fault tests below.
     pub(super) fn population_binding(declared_maximum: Option<u64>) -> PopulationBinding {
         let domain_package = domain_package("bundle.qsl174-ac10");
-        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let view = match normalize(
+            &domain_package,
+            ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed effective view, got {other:?}"),
         };
@@ -397,6 +351,8 @@ mod tests {
             GeneralizationClosure::Closed,
             declared_maximum,
             &mut admission,
+            &model_bounds,
+            &model_storage,
         ) {
             AdmissionOutcome::Admitted(binding) => binding,
             other => panic!("expected an admitted binding, got {other:?}"),
@@ -412,7 +368,13 @@ mod tests {
     pub(super) fn population_function_package(
     ) -> (fsl_package::CheckedPackage, filament_exact::NodeKey) {
         let domain_package = domain_package("bundle.qsl174-ac10-seam");
-        let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let view = match normalize(
+            &domain_package,
+            ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed effective view, got {other:?}"),
         };
@@ -421,7 +383,7 @@ mod tests {
             .get(&DeclarationKey::fixture("model.A"))
             .cloned()
             .expect("model.A has a type-level effective declaration");
-        let types = filament_semantic_value::declaration::TypeEnvironment::new(
+        let types = crate::value::expression::native_allocation_tests::type_environment(
             [],
             [
                 filament_semantic_value::declaration::ObjectTypeDeclaration::new(
@@ -432,8 +394,13 @@ mod tests {
             ],
         )
         .expect("one object type admits cleanly");
-        let model = fsl_semantics::check::AdmittedModel::new(&domain_package, &view)
-            .expect("the view is the domain package's own");
+        let model = fsl_semantics::check::AdmittedModel::new(
+            &domain_package,
+            &view,
+            &model_bounds,
+            &model_storage,
+        )
+        .expect("the view is the domain package's own");
         let graph = {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
@@ -488,7 +455,10 @@ mod tests {
     fn evaluate_bypassing_admission_with_an_unresolved_population_id_is_an_internal_fault() {
         let (package, identity) = population_function_package();
         let objects = ObjectEnvironment::default();
-        let unresolved_id = PopulationId::new(crate::test_ids::node_key([7]));
+        let unresolved_id =
+            crate::value::expression::native_allocation_tests::fixture_population_id(
+                crate::test_ids::node_key([7]),
+            );
         let mut env = crate::value::expression::family::EvaluationEnv::new(
             &package,
             &objects,
@@ -612,9 +582,12 @@ mod tests {
 
         let (package, _identity) = population_function_package();
         let graph = package.checked();
+        let (model_bounds, model_storage) = crate::test_support::context();
         let a = match normalize(
             &domain_package("bundle.qsl174-ac10-seam"),
             ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
         ) {
             NormalizeOutcome::Completed(view) => view
                 .type_identities()
@@ -791,7 +764,13 @@ mod tests {
                 ),
             ],
         );
-        let view = match normalize(&a_with_field, ModelNormalizationLimits::UNLIMITED) {
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let view = match normalize(
+            &a_with_field,
+            ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed effective view, got {other:?}"),
         };
@@ -800,7 +779,7 @@ mod tests {
             .get(&DeclarationKey::fixture("model.A"))
             .cloned()
             .expect("model.A has a type-level effective declaration");
-        let types = filament_semantic_value::declaration::TypeEnvironment::new(
+        let types = crate::value::expression::native_allocation_tests::type_environment(
             [],
             [
                 filament_semantic_value::declaration::ObjectTypeDeclaration::new(
@@ -815,8 +794,13 @@ mod tests {
             ],
         )
         .expect("one object type with one field admits cleanly");
-        let model = fsl_semantics::check::AdmittedModel::new(&a_with_field, &view)
-            .expect("the view is the domain package's own");
+        let model = fsl_semantics::check::AdmittedModel::new(
+            &a_with_field,
+            &view,
+            &model_bounds,
+            &model_storage,
+        )
+        .expect("the view is the domain package's own");
         let graph = {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
@@ -915,7 +899,13 @@ mod tests {
                 ),
             ],
         );
-        let view = match normalize(&a_with_field, ModelNormalizationLimits::UNLIMITED) {
+        let (model_bounds, model_storage) = crate::test_support::context();
+        let view = match normalize(
+            &a_with_field,
+            ModelNormalizationLimits::UNLIMITED,
+            &model_bounds,
+            &model_storage,
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("expected a completed effective view, got {other:?}"),
         };
@@ -924,7 +914,7 @@ mod tests {
             .get(&DeclarationKey::fixture("model.A"))
             .cloned()
             .expect("model.A has a type-level effective declaration");
-        let types = filament_semantic_value::declaration::TypeEnvironment::new(
+        let types = crate::value::expression::native_allocation_tests::type_environment(
             [],
             [
                 filament_semantic_value::declaration::ObjectTypeDeclaration::new(
@@ -939,8 +929,13 @@ mod tests {
             ],
         )
         .expect("one object type with one field admits cleanly");
-        let model = fsl_semantics::check::AdmittedModel::new(&a_with_field, &view)
-            .expect("the view is the domain package's own");
+        let model = fsl_semantics::check::AdmittedModel::new(
+            &a_with_field,
+            &view,
+            &model_bounds,
+            &model_storage,
+        )
+        .expect("the view is the domain package's own");
         let graph = {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
@@ -982,7 +977,7 @@ mod tests {
         )]);
         let reference = fixture_reference(crate::test_ids::universe_id([9]), a, "a1");
         let objects = ObjectEnvironment::new(
-            ObjectClosure::new(
+            crate::value::expression::native_allocation_tests::fixture_closure(
                 graph.scope().types(),
                 [(
                     reference.clone(),
@@ -1039,7 +1034,7 @@ mod tests {
             ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
         };
         use filament_semantic_value::declaration::{
-            CompositeDeclaration, FieldDeclaration as DeclaredField, TypeEnvironment,
+            CompositeDeclaration, FieldDeclaration as DeclaredField,
         };
         let items_type =
             filament_exact::CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None);
@@ -1049,7 +1044,7 @@ mod tests {
             "Holder",
             CompositeShape::Record(vec![DeclaredField::new(
                 "items",
-                ValueType::collection(items_type.clone()),
+                fixture_collection_type(&items_type),
                 filament_exact::Presence::Required,
             )]),
         );
@@ -1059,7 +1054,9 @@ mod tests {
                 "fixture".to_owned(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
-            declarations.types = TypeEnvironment::new([record], []).expect("one record admits");
+            declarations.types =
+                crate::value::expression::native_allocation_tests::type_environment([record], [])
+                    .expect("one record admits");
             declarations
         }
         .check(
@@ -1121,7 +1118,8 @@ mod tests {
         let actual = trail
             .provenance(&items)
             .expect("the fixture provenance is present")
-            .path(0);
+            .path(0, &fixture_bounds, &fixture_storage)
+            .expect("the fixture path is formed");
         let expected = path(vec![
             ValuePathStep::Member("holder".to_owned()),
             ValuePathStep::Field("items".to_owned()),
@@ -1143,7 +1141,7 @@ mod tests {
             .expect("the complete fixture path comparison admits")
         );
 
-        let option = fixture_option(ValueType::collection(items_type), fixture_copy(&items));
+        let option = fixture_option(fixture_collection_type(&items_type), fixture_copy(&items));
         let Value::Option(maybe) = &option else {
             panic!("an optional value");
         };
@@ -1153,12 +1151,15 @@ mod tests {
             Provenance::member(observation.clone(), object.clone(), "maybe".to_owned()),
         );
         let payload = fixture_copy(maybe.payload().unwrap());
-        machine.note_unwrapped(maybe, &payload);
+        machine
+            .note_unwrapped(maybe, &payload)
+            .unwrap_or_else(|_| panic!("the unwrapped payload provenance is recorded"));
         let trail = machine.trail.as_ref().unwrap();
         let actual = trail
             .provenance(&payload)
             .expect("the fixture provenance is present")
-            .path(0);
+            .path(0, &fixture_bounds, &fixture_storage)
+            .expect("the fixture path is formed");
         let expected = path(vec![
             ValuePathStep::Member("maybe".to_owned()),
             ValuePathStep::OptionValue,
@@ -1187,17 +1188,22 @@ mod tests {
     #[test]
     fn project_relaxes_only_a_witnessed_optional_slot() {
         let range = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(1000_i64))
-                .expect("a non-empty interval"),
+            crate::value::expression::native_allocation_tests::fixture_interval(0, 1000),
         );
-        let optional = ValueType::option(range);
+        let optional = crate::test_support::built({
+            let (bounds, storage) = crate::test_support::context();
+            ValueType::option(range, &bounds, &storage)
+        });
+        let bounds = test_bounds();
+        let ctx = test_context(&bounds);
         let outside = FieldValue::Present(Value::Integer(Integer::from(-1_i64)));
         assert!(CheckedMachine::project(
             &TypeEnvironment::default(),
             &outside,
             true,
             &optional,
-            true
+            true,
+            &ctx,
         )
         .is_ok());
         assert!(CheckedMachine::project(
@@ -1205,7 +1211,8 @@ mod tests {
             &outside,
             true,
             &optional,
-            false
+            false,
+            &ctx,
         )
         .is_err());
         let wrong_kind = FieldValue::Present(Value::Boolean(true));
@@ -1214,7 +1221,8 @@ mod tests {
             &wrong_kind,
             true,
             &optional,
-            false
+            false,
+            &ctx,
         )
         .is_err());
     }
@@ -1229,13 +1237,15 @@ mod tests {
         let (package, _identity) = population_function_package();
         let graph = package.checked();
         let range = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(1000_i64))
-                .expect("a non-empty interval"),
+            crate::value::expression::native_allocation_tests::fixture_interval(0, 1000),
         );
         let expression = package
             .checker_record()
             .check_expression(
-                vec![("x".to_owned(), range.clone()), ("y".to_owned(), range)],
+                vec![
+                    ("x".to_owned(), crate::test_support::copy_type(&range)),
+                    ("y".to_owned(), range),
+                ],
                 &Expression::binary(
                     fsl_forms::BinaryOperator::Equal,
                     Expression::name("x".to_owned()),
@@ -1295,11 +1305,12 @@ mod tests {
                     "fixture".to_owned(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
-                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-                    [crate::test_ids::declared_type()],
-                    [],
-                )
-                .unwrap();
+                declarations.types =
+                    crate::value::expression::native_allocation_tests::type_environment(
+                        [crate::test_ids::declared_type()],
+                        [],
+                    )
+                    .unwrap();
                 declarations.ieee_profile = Some(
                     admit_ieee_profile(&[DefinitionRole::IeeeProfile.reference()], &[]).unwrap(),
                 );
@@ -1320,8 +1331,8 @@ mod tests {
                 .checker_record()
                 .check_clause_expression(
                     vec![
-                        ("f".to_owned(), double.clone()),
-                        ("g".to_owned(), double.clone()),
+                        ("f".to_owned(), crate::test_support::copy_type(&double)),
+                        ("g".to_owned(), crate::test_support::copy_type(&double)),
                     ],
                     expression,
                     None,
@@ -1409,11 +1420,12 @@ mod tests {
                     "fixture".to_owned(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
-                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-                    [crate::test_ids::declared_type()],
-                    [],
-                )
-                .unwrap();
+                declarations.types =
+                    crate::value::expression::native_allocation_tests::type_environment(
+                        [crate::test_ids::declared_type()],
+                        [],
+                    )
+                    .unwrap();
                 declarations
             }
             .check(
@@ -1490,7 +1502,11 @@ mod tests {
         let edge_type = ValueType::Reference(target.clone());
         let sequence = |elements: &[&str]| {
             FieldValue::Present(fixture_collection(
-                &CollectionType::new(CollectionKind::Sequence, edge_type.clone(), None),
+                &CollectionType::new(
+                    CollectionKind::Sequence,
+                    crate::test_support::copy_type(&edge_type),
+                    None,
+                ),
                 elements
                     .iter()
                     .map(|object| Value::Reference(reference(object)))
@@ -1501,7 +1517,11 @@ mod tests {
             CheckedMachine::slot_edge_targets(field, slot).ok()
         };
 
-        let optional = FieldDeclaration::new("next", edge_type.clone(), Presence::Optional);
+        let optional = FieldDeclaration::new(
+            "next",
+            crate::test_support::copy_type(&edge_type),
+            Presence::Optional,
+        );
         assert_eq!(targets(&optional, &FieldValue::Absent), Some(Vec::new()));
         assert_eq!(targets(&optional, &FieldValue::Null), Some(Vec::new()));
         assert_eq!(
@@ -1512,14 +1532,20 @@ mod tests {
             Some(vec![reference("b")])
         );
 
-        let required = FieldDeclaration::new("parent", edge_type.clone(), Presence::Required);
+        let required = FieldDeclaration::new(
+            "parent",
+            crate::test_support::copy_type(&edge_type),
+            Presence::Required,
+        );
         assert_eq!(targets(&required, &FieldValue::Absent), None);
 
         let kids = FieldDeclaration::new(
             "kids",
-            ValueType::Collection(
-                CollectionType::new(CollectionKind::Sequence, edge_type.clone(), None).into(),
-            ),
+            fixture_collection_type(&CollectionType::new(
+                CollectionKind::Sequence,
+                crate::test_support::copy_type(&edge_type),
+                None,
+            )),
             Presence::Required,
         );
         assert_eq!(targets(&kids, &sequence(&[])), Some(Vec::new()));
@@ -1531,9 +1557,11 @@ mod tests {
 
         let set = FieldDeclaration::new(
             "tags",
-            ValueType::Collection(
-                CollectionType::new(CollectionKind::Set, edge_type.clone(), None).into(),
-            ),
+            fixture_collection_type(&CollectionType::new(
+                CollectionKind::Set,
+                crate::test_support::copy_type(&edge_type),
+                None,
+            )),
             Presence::Required,
         );
         assert_eq!(targets(&set, &sequence(&["a"])), None);
@@ -1545,7 +1573,7 @@ mod tests {
     fn deep_recursion_package() -> fsl_package::CheckedPackage {
         use fsl_forms::BinaryOperator;
         let n = || Expression::name("n".to_owned());
-        let literal = |value: i64| Expression::integer(Integer::from(value));
+        let literal = |value: i64| Expression::integer(value);
         let range = TypeForm::builtin(fsl_forms::BuiltinType::Int, SPAN)
             .with_bounds(vec!["0".to_owned(), "1000000".to_owned()]);
         let body = Expression::if_then_else(
@@ -1636,7 +1664,9 @@ mod tests {
             .stop
             .as_deref()
             .expect("a stopped evaluation carries its stop record");
-        assert!(recorded.location.is_some(), "the stop is located");
+        // The evaluation carries the expression location; its stop record names
+        // the call stack and step (FR-286-AC-5), not a checked occurrence.
+        assert!(stopped.location.is_some(), "the stop is located");
         assert!(!recorded.frames.is_empty(), "the stop has a call stack");
         assert!(recorded.steps >= 1, "the stop is numbered");
 
@@ -1657,7 +1687,7 @@ mod tests {
             .stop
             .as_deref()
             .expect("the replayed evaluation carries its stop record");
-        assert_eq!(reproduced.location, recorded.location);
+        assert_eq!(replayed.location, stopped.location);
         assert_eq!(reproduced.frames, recorded.frames);
         assert_eq!(reproduced.steps, recorded.steps);
         assert_eq!(reproduced, recorded);

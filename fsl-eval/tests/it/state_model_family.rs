@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-300/301: source-compiled model forms and enclosing-family outcomes.
 
+use crate::support::route;
+use crate::RouteCopy as _;
 use filament_checked::node::NodeKind;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
@@ -8,7 +10,7 @@ use std::collections::BTreeMap;
 use filament_eval::{
     CallFailure, ExecutionBackendChoice, FamilyOutcome, FamilyResult, SessionLimits,
 };
-use filament_exact::{CollectionKind, IllTypedCause, Meter, Outcome, Value, ValueType};
+use filament_exact::{CollectionKind, IllTypedCause, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
@@ -373,6 +375,8 @@ fn tc790_all_instances_missing_target_type_refuses_during_assembly() {
             type_invariants: Vec::new(),
         }],
         vec![],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect_err("the unresolved allInstances target refuses at assembly");
     let [error] = refusal.errors() else {
@@ -413,6 +417,8 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
         GeneralizationClosure::Closed,
         Some(3),
         &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("population admission: {other:?}"),
@@ -421,7 +427,12 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
     let package = CheckedPackage::link(graph);
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
-            name: QualifiedName::unqualified("F").expect("function name"),
+            name: QualifiedName::unqualified(
+                "F",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             arguments: vec![
                 Value::Population(binding.population_id()),
                 Value::Reference(absent),
@@ -430,14 +441,16 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
     };
     let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-        filament_exact::Cancel::new(),
+        route::bounds(),
+        route::builder(route::STORAGE_BYTES),
     )
     .expect("supplied run initializes");
     let evaluation = fsl_eval::execution::execute(
@@ -459,7 +472,14 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
     let record = cause.undefined_record();
     assert_eq!(record.reason.as_str(), "absent-key");
     assert_eq!(record.fields.get("key").map(String::as_str), Some("absent"));
-    let binding_identity = binding.population_id().node().to_string();
+    let binding_identity = crate::support::kernel::built(
+        binding
+            .population_id()
+            .node()
+            .to_identity_text(&route::bounds(), &route::builder(route::STORAGE_BYTES)),
+    )
+    .as_str()
+    .to_owned();
     assert_eq!(
         record.fields.get("binding").map(String::as_str),
         Some(binding_identity.as_str())
@@ -492,6 +512,8 @@ fn source_lookup_function_carries_model_refusal_and_present_control_completes() 
         GeneralizationClosure::Closed,
         Some(3),
         &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("population admission: {other:?}"),
@@ -499,13 +521,15 @@ fn source_lookup_function_carries_model_refusal_and_present_control_completes() 
     let population = Value::Population(binding.population_id());
     let objects = objects.with_population(binding).unwrap();
     let package = CheckedPackage::link(graph);
-    let name = QualifiedName::unqualified("F").unwrap();
+    let name =
+        QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
     let evaluation = package
         .call(
             &name,
-            vec![population.clone(), Value::Reference(absent)],
+            vec![population.route_copy(), Value::Reference(absent)],
             &objects,
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = evaluation.outcome else {
@@ -532,7 +556,7 @@ fn source_lookup_function_carries_model_refusal_and_present_control_completes() 
             &name,
             vec![population, Value::Reference(present.clone())],
             &objects,
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
     assert!(
@@ -549,9 +573,14 @@ fn source_state_clause_retains_false_selected_precondition_as_model_undefined() 
         let package = CheckedPackage::link(graph);
         let report = package
             .evaluate_clause(
-                &QualifiedName::unqualified("F").unwrap(),
+                &QualifiedName::unqualified(
+                    "F",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .unwrap(),
                 &observations,
-                &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .unwrap();
         let rendered = format!("{:?}", report.evaluation.outcome);
@@ -667,16 +696,21 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let e = admit(&checked, "E", false);
     let h = admit(&checked, "H", true);
     let package = CheckedPackage::link(checked);
-    let f_name = QualifiedName::unqualified("F").unwrap();
-    let g_name = QualifiedName::unqualified("G").unwrap();
-    let h_name = QualifiedName::unqualified("H").unwrap();
-    let e_name = QualifiedName::unqualified("E").unwrap();
+    let f_name =
+        QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
+    let g_name =
+        QualifiedName::unqualified("G", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
+    let h_name =
+        QualifiedName::unqualified("H", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
+    let e_name =
+        QualifiedName::unqualified("E", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
 
     let single = package
-        .evaluate_clause_set(
-            &[(f_name.clone(), &f)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
-        )
+        .evaluate_clause_set(&[(f_name.clone(), &f)], &mut route::root(&route::bounds()))
         .expect("one admitted precondition evaluates");
     assert_eq!(single.outcome, ClauseSetOutcome::Undecided);
     assert_eq!(single.results.len(), 1);
@@ -690,7 +724,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let together = package
         .evaluate_clause_set(
             &[(g_name.clone(), &g), (f_name.clone(), &f)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            &mut route::root(&route::bounds()),
         )
         .expect("the two admitted preconditions are accepted");
     assert_eq!(
@@ -711,7 +745,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let post_skipped = package
         .evaluate_clause_set(
             &[(h_name, &h), (f_name.clone(), &f)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            &mut route::root(&route::bounds()),
         )
         .expect("admitted precondition and postcondition evaluate");
     assert_eq!(post_skipped.results.len(), 1);
@@ -721,7 +755,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let false_stops = package
         .evaluate_clause_set(
             &[(e_name, &e), (g_name.clone(), &g)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            &mut route::root(&route::bounds()),
         )
         .expect("the false precondition is admitted");
     assert_eq!(false_stops.outcome, ClauseSetOutcome::False);
@@ -735,18 +769,15 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let incomplete_stops = package
         .evaluate_clause_set(
             &[(f_name.clone(), &f), (g_name, &g)],
-            filament_exact::ScalarLimits {
-                work_units: 0,
-                ..fsl_semantics::check::SCALAR_LIMITS_UNLIMITED
-            },
+            &mut route::root(&route::cancelled(filament_exact::CancelCause::Deadline)),
         )
-        .expect("the exhausted precondition is admitted");
+        .expect("the cancelled precondition is admitted");
     assert_eq!(incomplete_stops.outcome, ClauseSetOutcome::Incomplete);
     assert_eq!(incomplete_stops.results.len(), 1);
     assert_eq!(incomplete_stops.results[0].name.render_double_colon(), "F");
     assert!(matches!(
         &incomplete_stops.results[0].evaluation.evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+        FamilyOutcome::Evaluated(Outcome::Stopped(_))
     ));
 
     let (true_graph, true_view) = graph(clauses, true);
@@ -774,7 +805,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let true_result = true_package
         .evaluate_clause_set(
             &[(f_name, &true_observations)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            &mut route::root(&route::bounds()),
         )
         .expect("the true effective precondition evaluates");
     assert_eq!(true_result.outcome, ClauseSetOutcome::True);
@@ -796,7 +827,7 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
     let body = "\
         function kernelUndefined using v(): Boolean pure { 1 mod 0 = 0 }\n\
         function kernelRefused using v(): Boolean pure { convert<Integer>(convert<Int[0, 1]>(2)) = 1 }\n\
-        function kernelExpensive using v(): Boolean pure { 1 + 1 + 1 + 1 + 1 + 1 = 6 }\n\
+        function kernelExpensive using v(): Boolean pure { 4096 * 4096 = 16777216 }\n\
         post T using v on M::A::ready { true }\n\
         post T2 using v on M::A::ready { true }\n\
         post F using v on M::A::ready { false }\n\
@@ -859,21 +890,27 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
         );
     }
     let package = CheckedPackage::link(checked);
-    let evaluate = |names: &[&str], limits: filament_exact::ScalarLimits| {
+    let evaluate = |names: &[&str], bounds: &filament_exact::Bounds| {
         let entries: Vec<_> = names
             .iter()
             .map(|name| {
                 (
-                    QualifiedName::unqualified(*name).expect("clause name is an identifier"),
+                    QualifiedName::unqualified(
+                        *name,
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
+                    .expect("clause name is an identifier"),
                     observations.get(name).expect("admitted observation"),
                 )
             })
             .collect();
         package
-            .evaluate_clause_set(&entries, limits)
+            .evaluate_clause_set(&entries, &mut route::root(bounds))
             .expect("the admitted clause set evaluates")
     };
-    let unlimited = fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+    let live = route::bounds();
+    let unlimited = &live;
 
     assert_eq!(evaluate(&[], unlimited).outcome, ClauseSetOutcome::True);
     assert_eq!(
@@ -891,11 +928,15 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
         match x {
             "U" => assert!(matches!(
                 one.results[0].evaluation.evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Undefined(_))
+                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
+                    filament_exact::SemanticStop::Undefined(_)
+                )))
             )),
             "R" => assert!(matches!(
                 one.results[0].evaluation.evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Refused(_))
+                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
+                    filament_exact::SemanticStop::Refused(_)
+                )))
             )),
             _ => unreachable!(),
         }
@@ -920,10 +961,11 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
         ClauseSetOutcome::Undecided
     );
 
-    let tight = filament_exact::ScalarLimits {
-        work_units: 4,
-        ..unlimited
-    };
+    // `kernelExpensive` forms a 25-bit integer; the other entries fit in 16 bits.
+    let tight = &route::bounds_of(filament_exact::ValueLimits {
+        integer_bits: 16,
+        ..route::LIMITS
+    });
     for name in ["T", "F", "U", "R"] {
         let combination = evaluate(&[name, "ZIncomplete"], tight);
         assert_eq!(
@@ -946,7 +988,7 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
                 .evaluation
                 .evaluation
                 .outcome,
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+            FamilyOutcome::Evaluated(Outcome::Stopped(_))
         ));
     }
 }
@@ -1006,7 +1048,12 @@ fn observations_for(
         Provisions,
     };
     let model_bytes = model_document();
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let clause = graph
         .checked()
         .state_clause(name)
@@ -1017,7 +1064,7 @@ fn observations_for(
         context: clause.context().clone(),
         operation: clause.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: crate::support::kernel::operation_copy(operation.declaration()),
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
@@ -1038,6 +1085,8 @@ fn observations_for(
         },
         &selection,
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|failure| panic!("{name}: snapshot admission: {failure:?}"))
 }
@@ -1119,9 +1168,7 @@ fn population_queries_are_typed_to_the_queried_type_and_the_declared_maximum() {
     );
     assert_eq!(
         function(&empty, "F").value_type(),
-        &ValueType::Option(std::sync::Arc::new(ValueType::Reference(object_type(
-            &view
-        )))),
+        &crate::support::kernel::option_type(ValueType::Reference(object_type(&view))),
         "empty mode"
     );
 }
@@ -1165,6 +1212,8 @@ fn a_population_binding_over_a_non_object_target_refuses_type_mismatch() {
             type_invariants: Vec::new(),
         }],
         vec![],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let declarations = assembled.expect("a record target assembles; S3 decides the binding");
     let refusals = declarations

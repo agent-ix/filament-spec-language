@@ -135,11 +135,15 @@ fn mixed_public_source_tables_keep_ordinary_owned_policy_without_false_graph_aut
         let mut request = source.worker_request.clone();
         request.input.types = bare.input().types;
         assert!(request.input.source_package().is_some());
-        let mixed = ModelSystem::new(request).expect("existing ordinary mixed-table acceptance");
+        let mixed = super::key_purpose_tests::with_context(|ctx| ModelSystem::new(request, ctx))
+            .expect("existing ordinary mixed-table acceptance");
         assert!(mixed
             .reference_model()
             .retained_type_environment_owner()
             .is_none());
-        assert!(mixed.generated_initial().next().is_some());
+        assert!(super::key_purpose_tests::with_context(|ctx| matches!(
+            mixed.generated_initial().pull(ctx),
+            Some(Ok(_))
+        )));
     });
 }

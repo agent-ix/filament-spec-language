@@ -1153,6 +1153,7 @@ mod tests {
         )
         .expect("S1 reads the unit");
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+        let (bounds, storage) = crate::test_support::context();
         CheckedPackage::link(
             PackageDeclarations::assemble(
                 parsed.source().reference().clone(),
@@ -1160,6 +1161,8 @@ mod tests {
                 unit,
                 Vec::new(),
                 Vec::new(),
+                &bounds,
+                &storage,
             )
             .expect("assembly")
             .check(
@@ -1172,10 +1175,13 @@ mod tests {
     }
 
     fn level() -> ValueType {
-        ValueType::Int(IntegerInterval::spanning(
+        let (bounds, storage) = crate::test_support::context();
+        ValueType::Int(crate::test_support::built(IntegerInterval::construct(
             Integer::from(0_i64),
             Integer::from(3_i64),
-        ))
+            &bounds,
+            &storage,
+        )))
     }
 
     /// The parameters every generated expression reads, in slot order.
@@ -1185,7 +1191,10 @@ mod tests {
             ("b".to_owned(), ValueType::Boolean),
             ("n".to_owned(), level()),
             ("m".to_owned(), level()),
-            ("o".to_owned(), ValueType::option(level())),
+            ("o".to_owned(), {
+                let (bounds, storage) = crate::test_support::context();
+                crate::test_support::built(ValueType::option(level(), &bounds, &storage))
+            }),
         ]
     }
 
@@ -1233,14 +1242,14 @@ mod tests {
                 2 => Expression::if_then_else(
                     Expression::present(name("o")),
                     Expression::value(name("o")),
-                    Expression::integer(Integer::from(0_i64)),
+                    Expression::integer(0_i64),
                 ),
                 3 if !bound.is_empty() => {
                     let at = usize::try_from(rng.below(u64::try_from(bound.len()).unwrap_or(1)))
                         .unwrap_or(0);
                     name(&bound[at])
                 }
-                _ => Expression::integer(Integer::from(rng.below(4))),
+                _ => Expression::integer(rng.below(4)),
             };
         }
         let depth = depth - 1;
@@ -1263,7 +1272,7 @@ mod tests {
             4 => {
                 let left = int(rng, depth, bound);
                 let right = if rng.below(2) == 0 {
-                    Expression::integer(Integer::from(1 + rng.below(3)))
+                    Expression::integer(1 + rng.below(3))
                 } else {
                     int(rng, depth, bound)
                 };
@@ -1285,12 +1294,12 @@ mod tests {
             7 => binary(
                 BinaryOperator::IntegerDiv,
                 int(rng, depth, bound),
-                Expression::integer(Integer::from(2_i64)),
+                Expression::integer(2_i64),
             ),
             _ => binary(
                 BinaryOperator::Add,
                 int(rng, depth, bound),
-                Expression::integer(Integer::from(1_i64)),
+                Expression::integer(1_i64),
             ),
         }
     }
@@ -1359,8 +1368,8 @@ mod tests {
             )),
             _ => binary(
                 BinaryOperator::Less,
-                Expression::decimal(Integer::from(rng.below(9)), 1),
-                Expression::decimal(Integer::from(rng.below(9)), 1),
+                Expression::decimal(rng.below(9).into(), 1),
+                Expression::decimal(rng.below(9).into(), 1),
             ),
         }
     }
@@ -1478,17 +1487,13 @@ mod tests {
             body = if level % 2 == 0 {
                 Expression::negate(body)
             } else {
-                binary(
-                    BinaryOperator::Add,
-                    body,
-                    Expression::integer(Integer::from(1_i64)),
-                )
+                binary(BinaryOperator::Add, body, Expression::integer(1_i64))
             };
         }
         binary(
             BinaryOperator::LessOrEqual,
             body,
-            Expression::integer(Integer::from(1_i64)),
+            Expression::integer(1_i64),
         )
     }
 
@@ -1536,8 +1541,7 @@ mod tests {
             .spawn(|| {
                 let package = package();
                 let limits = CheckingLimits::default()
-                    .with_nodes(u64::try_from(8 * DEPTH).unwrap_or(u64::MAX))
-                    .with_work_budget(u64::MAX >> 8);
+                    .with_nodes(u64::try_from(8 * DEPTH).unwrap_or(u64::MAX));
                 let checked = package
                     .checker_record()
                     .check_expression(parameters(), &chain(DEPTH), None, CheckMode::Linked, limits)

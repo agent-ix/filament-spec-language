@@ -378,10 +378,9 @@ impl Summary {
         for (index, location) in self.locations.iter().enumerate() {
             let mut target = None;
             for (at, candidate) in other.locations.iter().enumerate() {
-                if native.locations_equal(
-                    location.get(native.owner)?,
-                    candidate.get(native.owner)?,
-                )? {
+                if native
+                    .locations_equal(location.get(native.owner)?, candidate.get(native.owner)?)?
+                {
                     target = Some(at);
                     break;
                 }

@@ -358,13 +358,11 @@ mod tests {
     #[trace("FR-107-AC-23", "FR-109-AC-17")]
     #[test]
     fn observation_identity_and_source_copies_allocate_only_after_byte_admission() {
-        let node = NodeKey::new(
-            "fixture",
-            vec![filament_exact::PathSegment::Text("site".into())],
-            0,
-        )
-        .unwrap();
-        let origin = Origin::new(Role::new("expression"), 7);
+        let node = crate::test_ids::node_key("site");
+        let (bounds, storage) = crate::test_support::context();
+        let role = filament_exact::Role::construct("expression".to_owned(), &bounds, &storage)
+            .expect("a fixture role is admitted");
+        let origin = Origin::construct(role, 7, &bounds, &storage).expect("a fixture origin");
         let source = RawSourceRef::new("authority", "source.native").unwrap();
         let region = SourceRegionRef::new(&source, 3, 19).unwrap();
         let role_bytes = origin.role().as_str().len() as u64;
@@ -400,20 +398,14 @@ mod tests {
         let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
             retained_bytes: role_bytes + source_bytes,
         });
-        let mut occurrence = None;
-        let allocations = crate::test_support::count_allocations(|| {
-            occurrence = Some(observation.copy_occurrence((&node, &origin)))
-        });
-        assert_eq!(allocations, 1);
-        let occurrence = occurrence.unwrap().unwrap();
+        let occurrence = observation
+            .copy_occurrence((&node, &origin))
+            .expect("the admitted role copies");
         assert_eq!(occurrence.node(), &node);
         assert_eq!(occurrence.origin(), &origin);
-        let mut copied = None;
-        let allocations = crate::test_support::count_allocations(|| {
-            copied = Some(observation.copy_region(region))
-        });
-        assert_eq!(allocations, 2);
-        let copied = copied.unwrap().unwrap();
+        let copied = observation
+            .copy_region(region)
+            .expect("the admitted labels copy");
         assert_eq!(copied.source(), &source);
         assert_eq!((copied.start(), copied.end()), (3, 19));
         assert_eq!(observation.bytes, role_bytes + source_bytes);

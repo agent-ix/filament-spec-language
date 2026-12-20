@@ -826,6 +826,13 @@ mod tests {
         }
     }
 
+    /// The formula of `graph`, read under the temporal tests' bounds.
+    fn formula_of(graph: &[FormulaNodeUse<'_>]) -> ClauseFormula {
+        let bounds = crate::temporal::testing::bounds();
+        crate::temporal::testing::with_context(&bounds, |ctx| ClauseFormula::of_graph(graph, ctx))
+            .expect("ample bounds")
+    }
+
     /// FR-532 "Truth from the graph": each temporal operation of FR-337 maps
     /// to its scan family and dual, with the interval as the window.
     #[test]
@@ -837,7 +844,7 @@ mod tests {
             ("filament.op.temporal.once", Base::Once, false),
             ("filament.op.temporal.historically", Base::Once, true),
         ] {
-            let formula = ClauseFormula::of_graph(&[
+            let formula = formula_of(&[
                 entry(0, operation, true, &[1]),
                 entry(1, "filament.op.temporal.holds", false, &[]),
             ]);
@@ -860,7 +867,7 @@ mod tests {
             ("filament.op.temporal.since", Base::Since, false),
             ("filament.op.temporal.triggered", Base::Since, true),
         ] {
-            let formula = ClauseFormula::of_graph(&[
+            let formula = formula_of(&[
                 entry(0, operation, true, &[1, 2]),
                 entry(1, "filament.op.temporal.holds", false, &[]),
                 entry(2, "filament.op.temporal.holds", false, &[]),
@@ -877,14 +884,14 @@ mod tests {
     /// Two uses of one node are one node; atoms number by first use.
     #[test]
     fn a_shared_node_is_one_node_and_one_atom_numbered_by_first_use() {
-        let formula = ClauseFormula::of_graph(&[
+        let formula = formula_of(&[
             entry(0, "filament.op.temporal.and", false, &[1, 2]),
             entry(1, "filament.op.temporal.holds", false, &[]),
             entry(1, "filament.op.temporal.holds", false, &[]),
         ]);
         assert_eq!(formula.atom_count(), 1);
         assert_eq!(formula.work().map(|work| work.formula_nodes), Ok(2));
-        let formula = ClauseFormula::of_graph(&[
+        let formula = formula_of(&[
             entry(0, "filament.op.temporal.and", false, &[1, 2]),
             entry(1, "filament.op.temporal.holds", false, &[]),
             entry(2, "filament.op.temporal.holds", false, &[]),

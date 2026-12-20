@@ -858,13 +858,13 @@ mod tests {
         for (expected, packed_state) in states.iter().zip(&packed) {
             let unpacked = unpack(&layout, packed_state).expect("unpack");
             assert_eq!(pack(&layout, &unpacked), Some(packed_state.clone()));
-            let Value::Integer(unpacked_value) = &unpacked.populations[&declaration("population")]
+            let Value::Integer(unpacked_value) = &*unpacked.populations[&declaration("population")]
                 ["member"]
                 .fields[&declaration("field")]
             else {
                 panic!("unpacked value keeps its integer type");
             };
-            let Value::Integer(expected_value) = &expected.populations[&declaration("population")]
+            let Value::Integer(expected_value) = &*expected.populations[&declaration("population")]
                 ["member"]
                 .fields[&declaration("field")]
             else {

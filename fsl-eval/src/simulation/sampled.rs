@@ -356,6 +356,11 @@ fn sample(
     request: &Sampling<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SampledBehaviour, SampleStop> {
+    // A handle cancelled before the sample starts stops it with its cause,
+    // before the start position is expanded (FR-276).
+    if let Some(cause) = ctx.bounds().cancel().cause() {
+        return Err(SampleStop::Cancelled(cause));
+    }
     let mut current = sampler.position(request.start.clone(), ctx)?;
     let start = current.key.clone();
     let mut steps = Vec::new();

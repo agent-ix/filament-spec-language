@@ -1402,11 +1402,11 @@ mod tests {
     use super::*;
     use crate::context::StorageSettings;
     use filament_eval::StorageLimits;
-    use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, ValueLimits};
+    use filament_exact::{Bounds, Cancel, CancelCause, Integer, PhysicalStop, ValueLimits};
     use ix_trace_rs::trace;
 
-    fn bound(place: usize, op: ClockOp, value: u64) -> PlaceConstraint {
-        PlaceConstraint::new(place, op, Rational::from_integer(Integer::from(value)))
+    fn bound(place: usize, op: ClockOp, value: i64, ctx: &EvalContext<'_>) -> PlaceConstraint {
+        PlaceConstraint::new(place, op, exact(value, ctx))
     }
 
     /// FR-204 "Time-locks": the tightest upper bound decides whether time
@@ -1414,62 +1414,46 @@ mod tests {
     #[trace("FR-204-AC-44")]
     #[test]
     fn the_tightest_upper_bound_decides_whether_it_is_attained() {
-        let strict = bound(0, ClockOp::Less, 3);
-        let closed = bound(0, ClockOp::LessOrEqual, 3);
-        let loose = bound(0, ClockOp::LessOrEqual, 5);
-        let other = bound(1, ClockOp::LessOrEqual, 1);
-        assert!(!TimedSystem::upper_bound_attained(
-            std::slice::from_ref(&strict),
-            0
-        ));
-        assert!(!TimedSystem::upper_bound_attained(
-            &[strict.clone(), loose.clone()],
-            0
-        ));
-        assert!(!TimedSystem::upper_bound_attained(
-            &[loose.clone(), strict.clone()],
-            0
-        ));
-        assert!(TimedSystem::upper_bound_attained(
-            std::slice::from_ref(&closed),
-            0
-        ));
-        assert!(TimedSystem::upper_bound_attained(
-            std::slice::from_ref(&loose),
-            0
-        ));
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
+        let ctx = &ctx;
+        let b = |place, op, value| bound(place, op, value, ctx);
+        let attained = |constraints: &[PlaceConstraint], place| {
+            TimedSystem::upper_bound_attained(constraints, place, ctx).expect("ample bounds")
+        };
+        let all_attained = |constraints: &[PlaceConstraint]| {
+            TimedSystem::upper_bounds_attained(constraints, ctx).expect("ample bounds")
+        };
+        let strict = || b(0, ClockOp::Less, 3);
+        let closed = || b(0, ClockOp::LessOrEqual, 3);
+        let loose = || b(0, ClockOp::LessOrEqual, 5);
+        assert!(!attained(&[strict()], 0));
+        assert!(!attained(&[strict(), loose()], 0));
+        assert!(!attained(&[loose(), strict()], 0));
+        assert!(attained(&[closed()], 0));
+        assert!(attained(&[loose()], 0));
         // The same instant bounded both ways stops time at the strict one.
-        assert!(!TimedSystem::upper_bound_attained(&[closed, strict], 0));
-        assert!(TimedSystem::upper_bound_attained(
-            &[bound(0, ClockOp::Equal, 3), loose],
-            0
-        ));
+        assert!(!attained(&[closed(), strict()], 0));
+        assert!(attained(&[b(0, ClockOp::Equal, 3), loose()], 0));
         // Every clock must be closed above: one strict clock is only approached.
-        let strict_other = bound(1, ClockOp::Less, 1);
-        let closed_five = bound(0, ClockOp::LessOrEqual, 5);
-        assert!(!TimedSystem::upper_bounds_attained(&[
-            closed_five.clone(),
-            strict_other.clone()
+        let closed_five = || b(0, ClockOp::LessOrEqual, 5);
+        assert!(!all_attained(&[closed_five(), b(1, ClockOp::Less, 1)]));
+        assert!(all_attained(&[
+            closed_five(),
+            b(1, ClockOp::LessOrEqual, 1)
         ]));
-        assert!(TimedSystem::upper_bounds_attained(&[
-            closed_five.clone(),
-            bound(1, ClockOp::LessOrEqual, 1)
+        assert!(!all_attained(&[
+            b(0, ClockOp::Less, 3),
+            b(0, ClockOp::LessOrEqual, 5)
         ]));
-        assert!(!TimedSystem::upper_bounds_attained(&[
-            bound(0, ClockOp::Less, 3),
-            bound(0, ClockOp::LessOrEqual, 5)
-        ]));
-        assert!(TimedSystem::upper_bounds_attained(&[
-            closed_five,
-            bound(1, ClockOp::GreaterOrEqual, 1)
+        assert!(all_attained(&[
+            closed_five(),
+            b(1, ClockOp::GreaterOrEqual, 1)
         ]));
         // Another place's bound, or no upper bound, attains nothing.
-        assert!(!TimedSystem::upper_bound_attained(&[other], 0));
-        assert!(!TimedSystem::upper_bound_attained(&[], 0));
-        assert!(!TimedSystem::upper_bound_attained(
-            &[bound(0, ClockOp::GreaterOrEqual, 1)],
-            0
-        ));
+        assert!(!attained(&[b(1, ClockOp::LessOrEqual, 1)], 0));
+        assert!(!attained(&[], 0));
+        assert!(!attained(&[b(0, ClockOp::GreaterOrEqual, 1)], 0));
     }
 
     const SETTINGS: StorageSettings = StorageSettings {
@@ -1499,14 +1483,6 @@ mod tests {
         Ok(after > before)
     }
 
-    /// The receiver's collection fields `written` carries elements from, in
-    /// pre-order, read under an ample test budget.
-    fn fields_read<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {
-        let bounds = bounds(Cancel::new());
-        let ctx = EvalContext::route_root(&bounds, storage(1 << 30), SETTINGS);
-        fields_read_in(written, read, &mut CallerFunding::new(&ctx)).expect("funded read");
-    }
-
     fn storage(builder_bytes: u64) -> StorageLimits {
         StorageLimits {
             pending_bytes: 1024,
@@ -1515,13 +1491,15 @@ mod tests {
     }
 
     fn constraint(clock: usize, bound: i64) -> CheckedClockConstraint {
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
         filament_checked::construct::checked_clock_constraint(
             filament_checked::model::timed::ClockId::from_index(clock),
             Vec::new(),
             Vec::new(),
             None,
             filament_checked::model::task::ClockOp::GreaterOrEqual,
-            exact(bound),
+            exact(bound, &ctx),
             None,
         )
     }
@@ -1706,7 +1684,9 @@ mod tests {
         let ctx = EvalContext::route_root(&stopped, storage(1024), SETTINGS);
         assert_eq!(
             raise_caps(&mut caps, &[(1, 0)], above, &mut CallerFunding::new(&ctx)),
-            Err(ModelKeyError::Cancelled(CancelCause::Deadline)),
+            Err(ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            })),
             "the observed cause is kept, never a bound"
         );
         assert_eq!(
@@ -1725,7 +1705,9 @@ mod tests {
                 std::iter::once(std::iter::once(("b", &write))),
                 &mut CallerFunding::new(&ctx)
             ),
-            Err(ModelKeyError::Cancelled(CancelCause::Requested))
+            Err(ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
         );
         let guards = [vec![part(vec![constraint(0, 1)])]];
         assert_eq!(
@@ -1734,7 +1716,9 @@ mod tests {
                 std::iter::empty(),
                 &mut CallerFunding::new(&ctx)
             ),
-            Err(ModelKeyError::Cancelled(CancelCause::Requested))
+            Err(ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
         );
     }
 
@@ -1760,50 +1744,78 @@ mod tests {
         .unwrap());
     }
 
-    fn exact(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+    fn exact(value: i64, ctx: &EvalContext<'_>) -> Rational {
+        crate::temporal::Numbers::of(ctx)
+            .rational(&Integer::from(value))
+            .expect("a small exact value fits the test bounds")
     }
 
     #[test]
     fn half_open_intervals_cover_only_with_their_shared_end() {
-        let closed = DelayInterval::of(&exact(0), ClockOp::LessOrEqual, &exact(1));
-        let open_above = DelayInterval::of(&exact(0), ClockOp::Greater, &exact(1));
-        let closed_above = DelayInterval::of(&exact(0), ClockOp::GreaterOrEqual, &exact(1));
-        let open = DelayInterval::of(&exact(0), ClockOp::Less, &exact(1));
-        assert!(covers(&[closed.clone(), open_above], &exact(5)));
-        assert!(covers(&[open.clone(), closed_above], &exact(5)));
-        assert!(!covers(
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
+        let ctx = &ctx;
+        let x = |value| exact(value, ctx);
+        let interval =
+            |op, bound| DelayInterval::of(&x(0), op, &x(bound), ctx).expect("ample bounds");
+        let covered = |intervals: &[DelayInterval], delay| {
+            covers(intervals, &x(delay), ctx).expect("ample bounds")
+        };
+        assert!(covered(
             &[
-                open,
-                DelayInterval::of(&exact(0), ClockOp::Greater, &exact(1))
+                interval(ClockOp::LessOrEqual, 1),
+                interval(ClockOp::Greater, 1)
             ],
-            &exact(5)
+            5
         ));
-        assert!(covers(std::slice::from_ref(&closed), &exact(1)));
-        assert!(!covers(&[closed], &exact(2)));
-        assert!(!covers(
-            &[DelayInterval::of(&exact(0), ClockOp::Greater, &exact(0))],
-            &exact(1)
+        assert!(covered(
+            &[
+                interval(ClockOp::Less, 1),
+                interval(ClockOp::GreaterOrEqual, 1)
+            ],
+            5
         ));
+        assert!(!covered(
+            &[interval(ClockOp::Less, 1), interval(ClockOp::Greater, 1)],
+            5
+        ));
+        assert!(covered(&[interval(ClockOp::LessOrEqual, 1)], 1));
+        assert!(!covered(&[interval(ClockOp::LessOrEqual, 1)], 2));
+        assert!(!covered(&[interval(ClockOp::Greater, 0)], 1));
     }
 
     #[test]
     fn an_equality_holds_at_one_delay() {
-        let point = DelayInterval::of(&exact(1), ClockOp::Equal, &exact(3));
-        assert!(point.contains(&exact(2)));
-        assert!(!point.contains(&exact(1)));
-        assert!(!point.is_empty());
-        assert!(DelayInterval::of(&exact(4), ClockOp::Equal, &exact(3))
-            .meet(&DelayInterval::all())
-            .is_empty());
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1 << 20), SETTINGS);
+        let ctx = &ctx;
+        let x = |value| exact(value, ctx);
+        let point = DelayInterval::of(&x(1), ClockOp::Equal, &x(3), ctx).unwrap();
+        assert!(point.contains(&x(2), ctx).unwrap());
+        assert!(!point.contains(&x(1), ctx).unwrap());
+        assert!(!point.is_empty(ctx).unwrap());
+        assert!(DelayInterval::of(&x(4), ClockOp::Equal, &x(3), ctx)
+            .unwrap()
+            .meet(&DelayInterval::all(ctx).unwrap(), ctx)
+            .unwrap()
+            .is_empty(ctx)
+            .unwrap());
     }
 }
 
 #[cfg(test)]
 mod fields_read_tests {
-    use super::{fields_read, CheckedClockWritten};
+    use super::{fields_read_in, CallerFunding, CheckedClockWritten};
     use filament_exact::CollectionKind;
     use ix_trace_rs::trace;
+
+    /// The receiver's collection fields `written` carries elements from,
+    /// read under the test route's context.
+    fn fields_read<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {
+        crate::simulation::test_route::with_ctx(|ctx| {
+            fields_read_in(written, read, &mut CallerFunding::new(ctx)).expect("funded read");
+        });
+    }
 
     /// The recursive body [`fields_read`] replaced.
     fn recursive<'w>(written: &'w CheckedClockWritten, read: &mut Vec<&'w str>) {

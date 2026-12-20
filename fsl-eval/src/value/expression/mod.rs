@@ -849,7 +849,11 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
         predicate.body(),
         predicate.slots(),
         current,
-        Ok(over.map(Value::Reference).into_iter().chain(further).collect()),
+        Ok(over
+            .map(Value::Reference)
+            .into_iter()
+            .chain(further)
+            .collect()),
         reference_bindings,
         ctx,
     )
@@ -908,8 +912,12 @@ pub fn evaluate_operation_contract<
 ) -> Result<Evaluation, InternalFault> {
     use filament_semantic_value::location::OperationClauseKind;
 
-    let (bindings, reference_origins) =
-        imported::bind(observations, clause.parameters().len(), clause.has_result(), ctx)?;
+    let (bindings, reference_origins) = imported::bind(
+        observations,
+        clause.parameters().len(),
+        clause.has_result(),
+        ctx,
+    )?;
 
     let (current, pre) = operation_contract_context(clause.kind(), observations);
     // A requires clause's current observation is already the invocation's
@@ -1316,7 +1324,7 @@ pub(crate) fn evaluate_holds_at_claim(
     .with_entry(bindings);
     machine
         .run(condition, slots, bindings)
-    .map_err(CallFailure::Fault)
+        .map_err(CallFailure::Fault)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1405,8 +1413,8 @@ pub fn evaluate_holds_traced_at_claim(
     .with_trail(trail)
     .with_entry(bindings);
     let (evaluation, trail) = machine
-    .run_traced(condition, slots, bindings)
-    .map_err(CallFailure::Fault)?;
+        .run_traced(condition, slots, bindings)
+        .map_err(CallFailure::Fault)?;
     Ok(ClauseEvaluation::new(
         evaluation,
         trail,
@@ -1443,7 +1451,7 @@ pub(crate) fn evaluate_guard_at_claim(
     .with_entry(bindings);
     machine
         .run(guard.root(), slots, bindings)
-    .map_err(CallFailure::Fault)
+        .map_err(CallFailure::Fault)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2477,7 +2485,9 @@ fn admit_arguments_under(
 ) -> Result<(), CallFailure> {
     let mut run = SuppliedRun::new(SuppliedLimits::default(), bounds.clone(), storage.clone())
         .map_err(CallFailure::Supplied)?;
-    admit_arguments(parameters, arguments, objects, types, &mut run, bounds, storage)
+    admit_arguments(
+        parameters, arguments, objects, types, &mut run, bounds, storage,
+    )
 }
 
 /// [`admit_arguments`] without the object environment: every argument's
@@ -3821,9 +3831,14 @@ pub fn evaluate_source_operation_clause(
     objects: &ObjectEnvironment,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
-    let function =
-        fsl_package_read::source_operation::select_source_operation_clause(package, anchor, clause, ctx.bounds(), ctx.builder())
-            .map_err(protocol_slot::resolve::selection_failure)?;
+    let function = fsl_package_read::source_operation::select_source_operation_clause(
+        package,
+        anchor,
+        clause,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(protocol_slot::resolve::selection_failure)?;
     let graph = package.checked();
     admit_arguments_under(
         function.parameters(),
@@ -4482,7 +4497,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         .with_entry(bindings);
         machine
             .run(condition, slots, bindings)
-        .map_err(CallFailure::Fault)
+            .map_err(CallFailure::Fault)
     }
 
     #[allow(clippy::too_many_arguments)] // each value is an explicit evaluation input
@@ -4565,8 +4580,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
         .with_trail(trail)
         .with_entry(bindings);
         let (evaluation, trail) = machine
-        .run_traced(condition, slots, bindings)
-        .map_err(CallFailure::Fault)?;
+            .run_traced(condition, slots, bindings)
+            .map_err(CallFailure::Fault)?;
         Ok(ClauseEvaluation::new(
             evaluation,
             trail,
@@ -4602,7 +4617,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         .with_entry(bindings);
         machine
             .run(guard.root(), slots, bindings)
-        .map_err(CallFailure::Fault)
+            .map_err(CallFailure::Fault)
     }
 
     fn evaluate_model_guard(

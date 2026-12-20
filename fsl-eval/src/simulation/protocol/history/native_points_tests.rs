@@ -38,9 +38,8 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
                 .protocol("Frames")
                 .expect("original checked protocol");
             let body = &protocol.obligations().captures()[2].initializer();
-            let points =
-                prepare_source_points(source.checked(), &[body], &owner, &mut producers, SESSION)
-                    .unwrap_or_else(|_| panic!("actual original prefrontier point preparation"));
+            let points = prepare_source_points(source.checked(), &[body], &owner, &producers)
+                .unwrap_or_else(|_| panic!("actual original prefrontier point preparation"));
             let observation = ObjectEnvironment::default();
             let native = Source {
                 evaluator: source,
@@ -82,15 +81,20 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
             let result = super::operation::with_clause_storage(&failed, original, &mut || {
                 let result = producers.construct_value(
                     &mut |_, _, admission| {
-                        filament_exact::Reservation::reserve(
-                            admission,
-                            std::mem::size_of::<crate::value::ClauseSetOutcome>(),
-                        )
-                        .map_err(|_| {
-                            crate::simulation::model::ModelKeyExpansionError::Key(
-                                crate::simulation::model::crate::simulation::protocol::history::admission::unwound(),
-                            )
-                        })?;
+                        let _slot =
+                            admission
+                                .storage()
+                                .reserve(
+                                    u64::try_from(std::mem::size_of::<
+                                        crate::value::ClauseSetOutcome,
+                                    >())
+                                    .expect("one native slot"),
+                                )
+                                .map_err(|stop| {
+                                    crate::simulation::model::ModelKeyExpansionError::Key(
+                                        crate::simulation::model::ModelKeyError::Stopped(stop),
+                                    )
+                                })?;
                         seen.push(crate::value::ClauseSetOutcome::Undecided);
                         Ok(None)
                     },
@@ -165,19 +169,21 @@ fn evaluate_actual_points(
     DiagnosticEvaluation<fsl_semantics::model::object_environment::ReferenceOrigins>,
     super::native::Stop,
 > {
-    let (owner, points, producers) = admission;
-    producers
-        .with_copy_inputs(|budget| {
-            evaluator.evaluate_protocol_slot_with_points_diagnostic(
-                body,
-                frame,
-                current,
-                invocation,
-                owner,
-                (points, budget),
-            )
-        })
-        .map_err(super::native::Stop::Projection)?
+    let (owner, points, _) = admission;
+    let (session, identity) = invocation;
+    evaluator
+        .evaluate_protocol_slot_with_points_diagnostic(
+            body,
+            frame,
+            current,
+            (
+                &mut super::admission::diagnostic_context(owner),
+                session,
+                identity,
+            ),
+            owner,
+            points,
+        )
         .map_err(super::native::Stop::Frame)
 }
 
@@ -200,9 +206,8 @@ fn native_source_point_port_accepts_original_and_rejects_equal_foreign_authoriti
             let body = &original_protocol.obligations().captures()[1].initializer();
             let foreign_body = &foreign_protocol.obligations().captures()[1].initializer();
             assert_eq!(body.root().location(), foreign_body.root().location());
-            let points =
-                prepare_source_points(source.checked(), &[body], &owner, &mut producers, SESSION)
-                    .unwrap_or_else(|_| panic!("same real source-point preparer and retainer"));
+            let points = prepare_source_points(source.checked(), &[body], &owner, &producers)
+                .unwrap_or_else(|_| panic!("same real source-point preparer and retainer"));
             let observation = ObjectEnvironment::default();
             let result = evaluate_actual_points(
                 source,
@@ -295,9 +300,8 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
             .iter()
             .map(|capture| capture.initializer())
             .collect();
-        let points =
-            prepare_source_points(source.checked(), &bodies, &owner, &mut producers, SESSION)
-                .unwrap_or_else(|_| panic!("actual original point table"));
+        let points = prepare_source_points(source.checked(), &bodies, &owner, &producers)
+            .unwrap_or_else(|_| panic!("actual original point table"));
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
             .expect("actual over root");
@@ -377,7 +381,7 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
-fn native_source_point_preparation_and_vm_share_exact_retained_and_work_bounds() {
+fn native_source_point_preparation_and_vm_share_exact_retained_bounds() {
     with_fixture(|source, _, _| {
         let body = &source
             .checked()
@@ -386,25 +390,13 @@ fn native_source_point_preparation_and_vm_share_exact_retained_and_work_bounds()
             .obligations()
             .captures()[1]
             .initializer();
-        let run = |retained, work| {
+        let run = |retained| {
             let request = Cancel::new();
-            let owner = DiagnosticBudget::new(
-                retained,
-                filament_exact::ScalarLimits {
-                    work_units: work,
-                    ..LIMITS
-                },
-                &request,
-            );
+            let owner = DiagnosticBudget::new(retained, LIMITS, &request);
             let mut producers = Producers::new(&owner);
             let observation = ObjectEnvironment::default();
-            let result = match prepare_source_points(
-                source.checked(),
-                &[body],
-                &owner,
-                &mut producers,
-                SESSION,
-            ) {
+            let result = match prepare_source_points(source.checked(), &[body], &owner, &producers)
+            {
                 Ok(points) => evaluate_actual_points(
                     source,
                     body,
@@ -417,7 +409,7 @@ fn native_source_point_preparation_and_vm_share_exact_retained_and_work_bounds()
             };
             (result, owner.usage())
         };
-        let (measured, usage) = run(100_000_000, LIMITS.work_units);
+        let (measured, usage) = run(100_000_000);
         assert!(matches!(
             measured,
             Ok(DiagnosticEvaluation::Completed {
@@ -425,43 +417,19 @@ fn native_source_point_preparation_and_vm_share_exact_retained_and_work_bounds()
                 ..
             })
         ));
-        assert!(usage.retained_bytes > 0 && usage.work_units > 0);
+        assert!(usage.retained_bytes > 0);
         for bound in [
             0,
             usage.retained_bytes - 1,
             usage.retained_bytes,
             usage.retained_bytes + 1,
         ] {
-            let (result, actual) = run(bound, LIMITS.work_units);
+            let (result, actual) = run(bound);
             assert!(actual.retained_bytes <= bound);
             if bound < usage.retained_bytes {
                 assert!(
                     native_budget_failure(&result),
                     "retained denial preserves the original owner cause"
-                );
-            } else {
-                assert!(matches!(
-                    result,
-                    Ok(DiagnosticEvaluation::Completed {
-                        value: Value::Boolean(true),
-                        ..
-                    })
-                ));
-                assert_eq!(actual, usage);
-            }
-        }
-        for bound in [
-            0,
-            usage.work_units - 1,
-            usage.work_units,
-            usage.work_units + 1,
-        ] {
-            let (result, actual) = run(100_000_000, bound);
-            assert!(actual.work_units <= bound);
-            if bound < usage.work_units {
-                assert!(
-                    native_budget_failure(&result),
-                    "work denial preserves the original owner cause"
                 );
             } else {
                 assert!(matches!(
@@ -487,28 +455,15 @@ fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clon
             .expect("actual protocol");
         let body = &protocol.obligations().captures()[0].initializer();
         let original_population = origins.population().expect("actual selected origin");
-        let run = |retained, work| {
+        let run = |retained| {
             // Actual admitted input ownership precedes each independent request.
-            let input = value.clone();
+            let input = crate::test_support::copy(&value);
             let input_origins = origins.clone();
             let request = Cancel::new();
-            let owner = DiagnosticBudget::new(
-                retained,
-                filament_exact::ScalarLimits {
-                    work_units: work,
-                    ..LIMITS
-                },
-                &request,
-            );
+            let owner = DiagnosticBudget::new(retained, LIMITS, &request);
             let mut producers = Producers::new(&owner);
             let result = (|| {
-                let points = prepare_source_points(
-                    source.checked(),
-                    &[body],
-                    &owner,
-                    &mut producers,
-                    SESSION,
-                )?;
+                let points = prepare_source_points(source.checked(), &[body], &owner, &producers)?;
                 let input = producers
                     .promote(Site::Over, Some(input), input_origins, &[])
                     .map_err(super::native::Stop::Projection)?;
@@ -547,7 +502,7 @@ fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clon
             assert_eq!(request.tripped(), None);
             (result, owner.usage())
         };
-        let (result, measured) = run(100_000_000, LIMITS.work_units);
+        let (result, measured) = run(100_000_000);
         assert!(matches!(
             result,
             Ok(DiagnosticEvaluation::Completed {
@@ -561,31 +516,10 @@ fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clon
             measured.retained_bytes,
             measured.retained_bytes + 1,
         ] {
-            let (result, actual) = run(retained, LIMITS.work_units);
+            let (result, actual) = run(retained);
             if retained < measured.retained_bytes {
                 assert!(native_budget_failure(&result));
                 assert!(actual.retained_bytes <= retained);
-            } else {
-                assert!(matches!(
-                    result,
-                    Ok(DiagnosticEvaluation::Completed {
-                        value: Value::Reference(_),
-                        ..
-                    })
-                ));
-                assert_eq!(actual, measured);
-            }
-        }
-        for work in [
-            0,
-            measured.work_units - 1,
-            measured.work_units,
-            measured.work_units + 1,
-        ] {
-            let (result, actual) = run(100_000_000, work);
-            if work < measured.work_units {
-                assert!(native_budget_failure(&result));
-                assert!(actual.work_units <= work);
             } else {
                 assert!(matches!(
                     result,
@@ -617,9 +551,8 @@ fn native_clause_point_moves_across_later_true_and_is_discarded_after_native_fal
             .iter()
             .map(|entry| entry.initializer())
             .collect();
-        let points =
-            prepare_source_points(source.checked(), &bodies, &owner, &mut producers, SESSION)
-                .unwrap_or_else(|_| panic!("the actual native point preparer"));
+        let points = prepare_source_points(source.checked(), &bodies, &owner, &producers)
+            .unwrap_or_else(|_| panic!("the actual native point preparer"));
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
             .unwrap();
@@ -744,7 +677,7 @@ fn native_budget_failure(
                 super::source::SourceStop::Projection(super::admission::ProjectionStop::Owned(_))
             ))
             | Ok(DiagnosticEvaluation::Stopped {
-                cause: DiagnosticStop::Budget(_) | DiagnosticStop::KernelAccounting { .. },
+                cause: DiagnosticStop::Budget(_),
                 ..
             })
     )
@@ -783,31 +716,24 @@ fn native_join_point_port_keeps_original_function_authority_and_native_boolean()
         .function_identity("joined")
         .expect("actual checked function identity");
     producers
-        .with_copy_inputs(|budget| budget.retain_node_input(&function))
-        .unwrap_or_else(|_| panic!("same actual prepared function root"))
-        .expect("original first owner preserved");
-    let points = prepare_source_points(
-        world.package.checked(),
-        &[],
-        &owner,
-        &mut producers,
-        SESSION,
-    )
-    .unwrap_or_else(|_| panic!("same original function point preparer"));
+        .retain_prepared_node(&function)
+        .unwrap_or_else(|_| panic!("same actual prepared function root"));
+    let points = prepare_source_points(world.package.checked(), &[], &owner, &producers)
+        .unwrap_or_else(|_| panic!("same original function point preparer"));
     for (argument, expected) in [(false, true), (true, false)] {
-        let result = producers
-            .with_copy_inputs(|budget| {
-                world
-                    .package
-                    .evaluate_join_predicate_with_points_diagnostic(
-                        &function,
-                        vec![Value::Boolean(argument)],
-                        (SESSION, IdentityLimits::default()),
-                        &owner,
-                        (&points, budget),
-                    )
-            })
-            .unwrap_or_else(|_| panic!("same copy owner"))
+        let result = world
+            .package
+            .evaluate_join_predicate_with_points_diagnostic(
+                &function,
+                vec![Value::Boolean(argument)],
+                (
+                    &mut super::admission::diagnostic_context(&owner),
+                    SESSION,
+                    IdentityLimits::default(),
+                ),
+                &owner,
+                &points,
+            )
             .expect("actual native join function");
         assert!(
             matches!(result, DiagnosticEvaluation::Completed { value: Value::Boolean(value), .. } if value == expected)
@@ -819,116 +745,25 @@ fn native_join_point_port_keeps_original_function_authority_and_native_boolean()
         );
     }
     let before = owner.usage();
-    let result = producers
-        .with_copy_inputs(|budget| {
-            foreign
-                .package
-                .evaluate_join_predicate_with_points_diagnostic(
-                    &function,
-                    vec![Value::Boolean(false)],
-                    (SESSION, IdentityLimits::default()),
-                    &owner,
-                    (&points, budget),
-                )
-        })
-        .unwrap_or_else(|_| panic!("copy owner itself does not fail"));
+    let result = foreign
+        .package
+        .evaluate_join_predicate_with_points_diagnostic(
+            &function,
+            vec![Value::Boolean(false)],
+            (
+                &mut super::admission::diagnostic_context(&owner),
+                SESSION,
+                IdentityLimits::default(),
+            ),
+            &owner,
+            &points,
+        );
     assert!(
         matches!(result, Err(DiagnosticFrameError::Fault(_))),
         "equal native identity does not authorize foreign graph points"
     );
     assert_eq!(owner.usage(), before);
     assert_eq!(points.selected_index(), None);
-}
-
-#[trace("FR-226-AC-13", "FR-226-AC-16")]
-#[test]
-fn native_join_point_stop_preserves_actual_owner_boundary_and_detecting_row() {
-    fn run(
-        work: u64,
-    ) -> (
-        Result<
-            DiagnosticEvaluation<fsl_semantics::model::object_environment::ReferenceOrigins>,
-            super::native::Stop,
-        >,
-        fsl_foundation::budget::DiagnosticUsage,
-        bool,
-    ) {
-        let world = join_point_world();
-        let request = Cancel::new();
-        let mut limits = LIMITS;
-        limits.work_units = work;
-        let owner = DiagnosticBudget::new(100_000_000, limits, &request);
-        let mut producers = Producers::new(&owner);
-        let function = world
-            .package
-            .checker_record()
-            .function_identity("joined")
-            .expect("actual function");
-        producers
-            .with_copy_inputs(|budget| budget.retain_node_input(&function))
-            .unwrap_or_else(|_| panic!("measured prefix admits actual native function"))
-            .expect("same original owner");
-        let points = prepare_source_points(
-            world.package.checked(),
-            &[],
-            &owner,
-            &mut producers,
-            SESSION,
-        )
-        .unwrap_or_else(|_| panic!("measured prefix admits actual points"));
-        let result = producers
-            .with_copy_inputs(|budget| {
-                world
-                    .package
-                    .evaluate_join_predicate_with_points_diagnostic(
-                        &function,
-                        vec![Value::Boolean(false)],
-                        (SESSION, IdentityLimits::default()),
-                        &owner,
-                        (&points, budget),
-                    )
-            })
-            .map_err(super::native::Stop::Projection)
-            .and_then(|result| result.map_err(super::native::Stop::Frame));
-        let selected = points.selected_index().is_some();
-        (result, owner.usage(), selected)
-    }
-    let (result, measured, selected) = run(1_000_000);
-    assert!(matches!(
-        result,
-        Ok(DiagnosticEvaluation::Completed {
-            value: Value::Boolean(true),
-            ..
-        })
-    ));
-    assert!(!selected);
-    for work in [measured.work_units, measured.work_units + 1] {
-        let (result, usage, selected) = run(work);
-        assert!(matches!(
-            result,
-            Ok(DiagnosticEvaluation::Completed {
-                value: Value::Boolean(true),
-                ..
-            })
-        ));
-        assert_eq!(usage, measured);
-        assert!(!selected);
-    }
-    let (result, _, selected) = run(measured.work_units - 1);
-    assert!(
-        matches!(
-            result,
-            Ok(DiagnosticEvaluation::Stopped { .. })
-                | Err(super::native::Stop::Projection(
-                    super::admission::ProjectionStop::Owned(_)
-                ))
-        ),
-        "actual late native work refusal preserves its original owned result"
-    );
-    assert!(
-        selected,
-        "the actual detecting native VM row survives its first stop"
-    );
 }
 
 #[trace("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
@@ -969,30 +804,23 @@ protocol Named using p over (c: M::Cell) on origin {
         .function_identity("refers")
         .expect("actual original function");
     producers
-        .with_copy_inputs(|budget| budget.retain_node_input(&function))
-        .unwrap_or_else(|_| panic!("actual source metadata retained"))
-        .expect("same constructor owner");
-    let points = prepare_source_points(
-        world.package.checked(),
-        &[],
-        &owner,
-        &mut producers,
-        SESSION,
-    )
-    .unwrap_or_else(|_| panic!("actual original family source points"));
-    let result = producers
-        .with_copy_inputs(|budget| {
-            world
-                .package
-                .evaluate_join_predicate_with_points_diagnostic(
-                    &function,
-                    Vec::new(),
-                    (SESSION, IdentityLimits::default()),
-                    &owner,
-                    (&points, budget),
-                )
-        })
-        .unwrap_or_else(|_| panic!("same actual construction owner"))
+        .retain_prepared_node(&function)
+        .unwrap_or_else(|_| panic!("actual source metadata retained"));
+    let points = prepare_source_points(world.package.checked(), &[], &owner, &producers)
+        .unwrap_or_else(|_| panic!("actual original family source points"));
+    let result = world
+        .package
+        .evaluate_join_predicate_with_points_diagnostic(
+            &function,
+            Vec::new(),
+            (
+                &mut super::admission::diagnostic_context(&owner),
+                SESSION,
+                IdentityLimits::default(),
+            ),
+            &owner,
+            &points,
+        )
         .expect("actual native family result is a value-category result, not a frame fault");
     let selected = points.selected_index();
     assert!(selected.is_some());
@@ -1036,36 +864,10 @@ protocol Named using p over (c: M::Cell) on origin {
 )]
 #[test]
 fn original_unavailable_sequence_incomplete_keeps_native_index_and_source_point() {
-    const CHARACTERIZATION_WORK: u64 = 1 << 30;
-    let missing_indices = [0, 1, 3];
-    let measured =
-        unavailable_sequence_request(CHARACTERIZATION_WORK, &missing_indices, false, None, false);
-    assert_eq!(measured.len(), missing_indices.len());
-    for (&missing, &work_units) in missing_indices.iter().zip(&measured) {
-        assert_eq!(
-            unavailable_sequence_request(work_units, &[missing], false, None, true),
-            [work_units],
-            "point preparation completes at its measured cumulative work"
-        );
-        unavailable_sequence_request(work_units - 1, &[missing], true, None, true);
-    }
+    unavailable_sequence_request(&[0, 1, 3]);
 }
 
-#[trace("FR-226-AC-13")]
-#[test]
-fn unavailable_sequence_point_preparation_keeps_exact_work_refusal_prefix() {
-    for work in [1_000_000, 1_318_433] {
-        unavailable_sequence_request(work, &[0], true, Some((946_470, 371_964)), true);
-    }
-}
-
-fn unavailable_sequence_request(
-    work_units: u64,
-    missing_indices: &[usize],
-    expect_preparation_refusal: bool,
-    expected_refusal: Option<(u64, u64)>,
-    prepare_only: bool,
-) -> Vec<u64> {
+fn unavailable_sequence_request(missing_indices: &[usize]) {
     use crate::simulation::sampled::world::{Model, World};
     use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
     let world = World::with_profiles(
@@ -1082,24 +884,16 @@ fn unavailable_sequence_request(
         },
         &[("e", "filament.value.complete/v1")],
     );
-    let mut completed_work = Vec::new();
     for &missing in missing_indices {
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(
-            100_000_000,
-            filament_exact::ScalarLimits {
-                work_units,
-                ..LIMITS
-            },
-            &request,
-        );
+        let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
         let mut producers = Producers::new(&owner);
-        let mut members = vec![Value::Boolean(false); missing];
+        let mut members: Vec<Value> = (0..missing).map(|_| Value::Boolean(false)).collect();
         members.push(Value::UnavailableSequenceOccurrence);
         // Native trusted source fixture: exact sequence order is preserved,
         // including its explicit unavailable occurrence. This is not a raw
         // package decoder, inferred P or alternate collection engine.
-        let argument = filament_exact::from_admitted(
+        let argument = crate::test_support::collection(
             CollectionType::new(
                 CollectionKind::Sequence,
                 ValueType::Boolean,
@@ -1123,44 +917,9 @@ fn unavailable_sequence_request(
             .function_identity("missing")
             .expect("actual checked source function");
         producers
-            .with_copy_inputs(|budget| budget.retain_node_input(&function))
-            .unwrap_or_else(|_| panic!("native function retention"))
-            .expect("same actual owner");
-        let prepared = prepare_source_points(
-            world.package.checked(),
-            &[],
-            &owner,
-            &mut producers,
-            SESSION,
-        );
-        if expect_preparation_refusal {
-            let Err(super::native::Stop::Projection(super::admission::ProjectionStop::Owned(
-                fsl_foundation::budget::BudgetStop::Accounting(original),
-            ))) = prepared
-            else {
-                panic!("the original finite preparation refuses at its exact native work prefix");
-            };
-            assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-            assert_eq!(original.limit, work_units);
-            assert_eq!(original.consumed, owner.usage().work_units);
-            assert!(original.next_charge > filament_exact::Integer::zero());
-            if let Some((consumed, next_charge)) = expected_refusal {
-                assert_eq!(
-                    original.consumed, consumed,
-                    "original typed refusal: {original:?}"
-                );
-                assert_eq!(
-                    original.next_charge,
-                    filament_exact::Integer::from(next_charge),
-                    "original typed refusal: {original:?}"
-                );
-            }
-            assert_eq!(
-                original.charge_point,
-                filament_exact::ChargePoint::GraphEdge
-            );
-            continue;
-        }
+            .retain_prepared_node(&function)
+            .unwrap_or_else(|_| panic!("native function retention"));
+        let prepared = prepare_source_points(world.package.checked(), &[], &owner, &producers);
         let points = prepared.unwrap_or_else(|stop| match stop {
             super::native::Stop::Frame(original) => {
                 panic!("original point frame refusal: {original:?}")
@@ -1173,24 +932,19 @@ fn unavailable_sequence_request(
             }
             _ => panic!("unexpected original point preparation stop category"),
         });
-        let preparation_work = owner.usage().work_units;
-        if prepare_only {
-            completed_work.push(preparation_work);
-            continue;
-        }
-        let result = producers
-            .with_copy_inputs(|budget| {
-                world
-                    .package
-                    .evaluate_join_predicate_with_points_diagnostic(
-                        &function,
-                        vec![argument],
-                        (SESSION, IdentityLimits::default()),
-                        &owner,
-                        (&points, budget),
-                    )
-            })
-            .unwrap_or_else(|_| panic!("same native copy owner"))
+        let result = world
+            .package
+            .evaluate_join_predicate_with_points_diagnostic(
+                &function,
+                vec![argument],
+                (
+                    &mut super::admission::diagnostic_context(&owner),
+                    SESSION,
+                    IdentityLimits::default(),
+                ),
+                &owner,
+                &points,
+            )
             .expect("semantic incomplete is not a frame fault");
         let selected = points.selected_index();
         let before = owner.usage();
@@ -1206,27 +960,6 @@ fn unavailable_sequence_request(
         assert_eq!(cause.occurrence_index(), Some(missing));
         assert_eq!(cause.catalog_code().code(), "unavailable_observation");
         assert_eq!(cause.catalog_code().cause(), "missing-required-valuation");
-        // The owner is already cancelled. The standalone probe therefore
-        // records the provider's fixed work admission and preserves that
-        // typed refusal before its allocation-free `None` projection.
-        let mut field_requests = Vec::new();
-        let fields = filament_semantic_value::catalog::projection::incomplete_fields_with_funding(
-            cause.as_ref(),
-            &mut |request| {
-                field_requests.push(request);
-                Err::<(), ()>(())
-            },
-        );
-        assert_eq!(
-            fields,
-            Err(filament_exact::ValueFundingError::Policy(())),
-            "cancelled post-stop field projection preserves the owner refusal"
-        );
-        assert_eq!(
-            field_requests,
-            [filament_exact::ValueFundingRequest::Work { units: 1 }],
-            "the concrete no-field cause requests only its fixed projection work"
-        );
         assert!(location.is_some(), "actual enclosing source task location");
         assert!(locus.is_some(), "actual prepared native source occurrence");
         assert!(selected.is_some());
@@ -1236,7 +969,5 @@ fn unavailable_sequence_request(
             before,
             "no post-stop native record projection or recharge"
         );
-        completed_work.push(preparation_work);
     }
-    completed_work
 }

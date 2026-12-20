@@ -228,12 +228,16 @@ impl ModelSystem<'_> {
         let mut objects: Vec<_> = if let Some(context) = predicate.context() {
             let mut conforming = Vec::new();
             for row in &walk.rows {
-                if self.types.conforms(
-                    row.reference.object_type(),
-                    context,
-                    walk.ctx().bounds(),
-                    walk.ctx().builder(),
-                )? {
+                let conforms = {
+                    let ctx = walk.ctx();
+                    self.types.conforms(
+                        row.reference.object_type(),
+                        context,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )?
+                };
+                if conforms {
                     conforming.push(Some(row.reference.clone()));
                 }
             }

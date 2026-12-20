@@ -1,77 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real Source/Bare key and restore component controls; no C1 entry activation.
 
-use super::{
-    ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelKeyResultBudget, ModelSimState,
-    ModelSystem, PackageModelInput,
-};
-use filament_exact::{
-    Bounds, Cancel, CancelCause, Integer, StorageBudget, StorageClass, ValueLimits,
-};
+use super::{ModelKeyError, ModelSimState, ModelSystem, PackageModelInput};
+use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 use ix_trace_rs::trace;
 
-/// The existing checker caller: it owns the value bounds and the storage owner
-/// of its key work and declares the emission unit its final-output chunks are
-/// counted in. A denial is retained by the caller that issued it.
-struct Caller {
-    bounds: Bounds,
-    storage: StorageBudget,
-    emit_limit: Option<usize>,
-    denied: bool,
-    emitted: usize,
+/// Run `run` under a route-root context over `bounds` whose builder and
+/// pending owners hold `bytes` each.
+fn with_storage<R>(
+    bounds: &Bounds,
+    bytes: u64,
+    run: impl FnOnce(&mut crate::context::EvalContext<'_>) -> R,
+) -> R {
+    let mut ctx = crate::context::EvalContext::route_root(
+        bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: bytes,
+            builder_bytes: bytes,
+        },
+        crate::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
+    run(&mut ctx)
 }
 
-impl Caller {
-    fn new(cancel: &Cancel, emit_limit: Option<usize>) -> Self {
-        Self {
-            bounds: Bounds::new(
-                ValueLimits {
-                    integer_bits: 1 << 16,
-                    decimal_digits: 1 << 16,
-                    scale_expansion: 1 << 16,
-                    text_input_bytes: 1 << 20,
-                    text_scalars: 1 << 20,
-                    normalized_scalars: 1 << 20,
-                    unit_edges: 1 << 10,
-                    value_occurrences: 1 << 20,
-                },
-                cancel.clone(),
-            ),
-            storage: StorageBudget::new(StorageClass::Builder, 1 << 30),
-            emit_limit,
-            denied: false,
-            emitted: 0,
-        }
-    }
-
-    fn poll(&self) -> Result<(), ModelKeyError> {
-        self.bounds.poll().map_err(|stop| match stop {
-            filament_exact::Stop::Cancelled { cause } => ModelKeyError::Cancelled(cause),
-            _ => ModelKeyError::Denied,
-        })
-    }
-}
-impl ModelKeyBudget for Caller {
-    fn integer(&mut self, _value: &Integer) -> Result<(), ModelKeyError> {
-        self.poll()
-    }
-}
-impl ModelKeyResultBudget for Caller {
-    fn emitted_key_bytes(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
-        self.poll()?;
-        if self
-            .emit_limit
-            .is_some_and(|limit| self.emitted.saturating_add(bytes) > limit)
-        {
-            self.denied = true;
-            return Err(ModelKeyError::Denied);
-        }
-        self.emitted += bytes;
-        Ok(())
-    }
-}
 fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
     fixture_with_source(
         b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.model.complete/v1\"; model M = \"example/config-version\"; function noop using v(): Boolean pure { true }",
@@ -103,10 +59,14 @@ pub(super) fn fixture_with_source(
     run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>),
 ) {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    let packages = fsl_model_intake::package_input([include_bytes!(
-        "../../../../examples/config-version/model.semantic-ir.json"
+    let kernel_bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+    let kernel_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30);
+    let packages = fsl_model_intake::package_input(
+        [include_bytes!("../../../../examples/config-version/model.semantic-ir.json").as_slice()],
+        &kernel_bounds,
+        &kernel_storage,
     )
-    .as_slice()])
     .expect("original config-version model document");
     let parser = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
@@ -123,6 +83,8 @@ pub(super) fn fixture_with_source(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &kernel_bounds,
+        &kernel_storage,
     )
     .expect("original model selection");
     let graph = fsl_semantics::PackageDeclarations::assemble(
@@ -131,6 +93,8 @@ pub(super) fn fixture_with_source(
         unit,
         models,
         Vec::new(),
+        &kernel_bounds,
+        &kernel_storage,
     )
     .expect("original checked declarations")
     .check(
@@ -180,7 +144,8 @@ pub(super) fn fixture_with_source(
             emit: EmitLimits::fixture(),
         },
     };
-    let source = ModelSystem::new(request.clone()).expect("original checked Source model");
+    let source = with_context(|ctx| ModelSystem::new(request.clone(), ctx))
+        .expect("original checked Source model");
     let read = fsl_package::read_evaluation_package(
         &package,
         fsl_semantics::library::LibraryName::new(package.checked().package_name()).unwrap(),
@@ -214,81 +179,47 @@ pub(super) fn fixture_with_source(
         &bare,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("original Bare model intake");
     let mut bare_request = request;
     bare_request.input = input.input();
-    let bare_system = ModelSystem::new(bare_request).expect("strict Bare original model");
+    let bare_system = with_context(|ctx| ModelSystem::new(bare_request, ctx))
+        .expect("strict Bare original model");
     run(source, bare_system);
 }
 
+/// The first generated initial state, built under the test route.
 fn first(system: &ModelSystem<'_>) -> ModelSimState {
-    system
-        .generated_initial()
-        .next()
-        .expect("actual native first state")
-        .expect("original initial producer succeeds")
+    with_context(|ctx| {
+        system
+            .generated_initial()
+            .pull(ctx)
+            .expect("actual native first state")
+            .expect("original initial producer succeeds")
+    })
 }
 
 #[trace("FR-120-AC-42", "FR-120-AC-4")]
 #[test]
-fn source_and_strict_bare_share_original_key_bytes_and_explicit_emission_units() {
+fn source_and_strict_bare_share_original_key_bytes_and_restore() {
     fixture(|source, bare| {
         let mut keys = Vec::new();
         for system in [&source, &bare] {
             let state = first(system);
-            let cancel = Cancel::new();
-            let mut budget = Caller::new(&cancel, None);
-            let temporary = system
-                .state_key_bytes_with_purpose(
-                    &state,
-                    IdentityLimits::default(),
-                    ModelKeyPurpose::Temporary(&mut budget),
-                    &cancel,
-                )
-                .expect("temporary native key");
-            assert_eq!(budget.emitted, 0);
-            let original_entry = system
-                .state_key_bytes_with_budget(
-                    &state,
-                    IdentityLimits::default(),
-                    &mut budget,
-                    &cancel,
-                )
-                .expect("existing physical-policy entry");
-            assert_eq!(original_entry, temporary);
-            assert_eq!(budget.emitted, 0);
-            let emitted = system
-                .state_key_bytes_with_purpose(
-                    &state,
-                    IdentityLimits::default(),
-                    ModelKeyPurpose::Emitted(&mut budget),
-                    &cancel,
-                )
-                .expect("declared emitted native key");
-            assert_eq!(emitted, temporary);
-            assert_eq!(budget.emitted, emitted.len());
-            let restored = with_context(|ctx| {
-                system.restore_state_key(&emitted, IdentityLimits::default(), ctx)
+            let key = with_context(|ctx| {
+                system.state_key_bytes_with_budget(&state, IdentityLimits::default(), ctx)
             })
-            .expect("same-caller original typed restoration");
-            assert_eq!(
-                budget.emitted,
-                emitted.len(),
-                "restore comparison is Temporary"
-            );
-            assert!(!budget.denied);
-            let restored_key = system
-                .state_key_bytes_with_purpose(
-                    &restored,
-                    IdentityLimits::default(),
-                    ModelKeyPurpose::Temporary(&mut budget),
-                    &cancel,
-                )
-                .expect("original restored state key");
-            assert_eq!(restored_key, emitted);
-            assert_eq!(budget.emitted, emitted.len());
-            keys.push(emitted);
+            .expect("native key");
+            let restored =
+                with_context(|ctx| system.restore_state_key(&key, IdentityLimits::default(), ctx))
+                    .expect("same-caller original typed restoration");
+            let restored_key = with_context(|ctx| {
+                system.state_key_bytes_with_budget(&restored, IdentityLimits::default(), ctx)
+            })
+            .expect("original restored state key");
+            assert_eq!(restored_key, key);
+            keys.push(key);
         }
         assert_eq!(
             keys[0], keys[1],
@@ -297,41 +228,41 @@ fn source_and_strict_bare_share_original_key_bytes_and_explicit_emission_units()
     });
 }
 
+/// The key's builder bytes are held on the route's builder owner: the
+/// smallest admitting bound admits, one byte below it is the storage stop.
 #[trace("FR-120-AC-42")]
 #[test]
-fn source_and_strict_bare_emission_bounds_are_held_by_the_caller_that_declared_them() {
+fn source_and_strict_bare_key_work_stops_on_a_small_builder_budget() {
     fixture(|source, bare| {
         for system in [&source, &bare] {
             let state = first(system);
-            let cancel = Cancel::new();
-            let mut oracle = Caller::new(&cancel, None);
-            let expected = system
-                .state_key_bytes_with_purpose(
-                    &state,
-                    IdentityLimits::default(),
-                    ModelKeyPurpose::Temporary(&mut oracle),
-                    &cancel,
-                )
-                .expect("native ordinary byte oracle outside bounded operation");
-            assert!(!expected.is_empty());
-            for limit in [0, expected.len() - 1, expected.len(), expected.len() + 1] {
-                let mut budget = Caller::new(&cancel, Some(limit));
-                let result = system.state_key_bytes_with_purpose(
-                    &state,
-                    IdentityLimits::default(),
-                    ModelKeyPurpose::Emitted(&mut budget),
-                    &cancel,
-                );
-                if limit < expected.len() {
-                    assert_eq!(result, Err(ModelKeyError::Denied));
-                    assert!(budget.denied, "the caller retains its own denial");
-                    assert!(budget.emitted <= limit);
+            let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+            let encode = |bytes: u64| {
+                with_storage(&bounds, bytes, |ctx| {
+                    system.state_key_bytes_with_budget(&state, IdentityLimits::default(), ctx)
+                })
+            };
+            let expected = encode(1 << 20).expect("an ample builder owner admits the key");
+            let (mut low, mut high) = (0_u64, 1_u64 << 20);
+            while low < high {
+                let middle = low + (high - low) / 2;
+                if encode(middle).is_ok() {
+                    high = middle;
                 } else {
-                    assert_eq!(result.unwrap(), expected);
-                    assert!(!budget.denied);
-                    assert_eq!(budget.emitted, expected.len());
+                    low = middle + 1;
                 }
             }
+            assert!(low > 0, "the key holds builder bytes");
+            assert_eq!(encode(low).expect("the held bytes admit"), expected);
+            assert!(
+                matches!(
+                    encode(low - 1),
+                    Err(ModelKeyError::Stopped(Stop::Physical(
+                        PhysicalStop::WorkspaceLimit { .. }
+                    )))
+                ),
+                "one byte below the held bytes is the storage stop"
+            );
         }
     });
 }
@@ -343,19 +274,16 @@ fn source_and_strict_bare_cancel_before_key_work_keeps_the_observed_cause() {
         for system in [&source, &bare] {
             let state = first(system);
             let cancel = Cancel::new();
-            let mut budget = Caller::new(&cancel, None);
             cancel.cancel(CancelCause::Requested);
+            let bounds = Bounds::new(crate::test_support::value_limits(), cancel);
             assert_eq!(
-                system.state_key_bytes_with_purpose(
-                    &state,
-                    IdentityLimits::default(),
-                    ModelKeyPurpose::Emitted(&mut budget),
-                    &cancel,
-                ),
-                Err(ModelKeyError::Cancelled(CancelCause::Requested))
+                with_storage(&bounds, 1 << 20, |ctx| {
+                    system.state_key_bytes_with_budget(&state, IdentityLimits::default(), ctx)
+                }),
+                Err(ModelKeyError::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Requested
+                }))
             );
-            assert_eq!(budget.emitted, 0);
-            assert!(!budget.denied);
         }
     });
 }

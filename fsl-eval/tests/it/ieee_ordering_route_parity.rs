@@ -1,79 +1,109 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-397-AC-30, FR-397-AC-31 and FR-940-AC-15 (TC-3077): the source route
-//! and the package route charge an IEEE ordering identically. Whether a
+//! and the package route evaluate an IEEE ordering identically. Whether a
 //! `numeric_equal` node is an ordering part is read from the expression's
-//! shape on both routes (FR-397 "Ordering parts"), so the charge logs of a
-//! function evaluated from its checked graph and from its written bytes are
-//! equal entry for entry.
+//! shape on both routes (FR-397 "Ordering parts"), so a function evaluated
+//! from its checked graph and from its written bytes returns equal outcomes,
+//! losses, locations and stop records.
 
-use filament_eval::{CallFailure, FamilyOutcome};
+use std::num::NonZeroU64;
+use std::sync::Arc;
+
+use filament_eval::{CallFailure, FamilyOutcome, StopAtStep};
 use filament_exact::{
-    ChargePoint, FieldValue, IeeeFlag, IeeeValue, Integer, LimitKind, Meter, ObjectId,
-    ObjectReference, Outcome, ScalarLimits, UniverseId, Value, ValueType,
+    CancelCause, FieldValue, IeeeFlag, IeeeValue, Integer, Outcome, Stop, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::location::ExpressionOwner as LocationOwner;
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::object_closure::ObjectClosure;
+use fsl_eval::context::EvalContext;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::native_scalars::shown;
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
 
 const F64: &str = "Float64[nearest-even]";
 
-/// One route's outcome, loss records and stop location, written in their
-/// debug forms, and charge log.
+/// One route's outcome (its value rendered by [`shown`]), loss records, stop
+/// location, and the stop record's location, depth and step. The routes'
+/// frame records are not compared: a package read from bytes carries no
+/// callee identities, so its frames name none.
 #[derive(Debug, PartialEq)]
-struct Charged {
+struct Routed {
     outcome: String,
     losses: String,
     location: String,
-    work_units: u64,
-    charges: Vec<ChargePoint>,
+    stop: String,
 }
 
-fn charged(evaluation: &filament_eval::Evaluation, meter: &Meter) -> Charged {
-    Charged {
-        outcome: format!("{:?}", evaluation.outcome),
+/// `source` and `packaged` stopped alike: the same outcome, losses and stop
+/// record, and the same location wherever the bytes route locates the stop.
+/// A dispatch of a node the package carries no body-location row for (an
+/// operand leaf) is located on the source route only.
+fn assert_stopped_alike(source: &Routed, packaged: &Routed, context: &str) {
+    assert_eq!(
+        (&source.outcome, &source.losses, &source.stop),
+        (&packaged.outcome, &packaged.losses, &packaged.stop),
+        "{context}"
+    );
+    if packaged.location != "None" {
+        assert_eq!(source.location, packaged.location, "{context}");
+    }
+}
+
+fn routed(evaluation: &filament_eval::Evaluation) -> Routed {
+    Routed {
+        outcome: shown::family(&evaluation.outcome),
         losses: format!("{:?}", evaluation.losses),
         location: format!("{:?}", evaluation.location),
-        work_units: meter.consumed(LimitKind::WorkUnits),
-        charges: meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .collect(),
+        stop: format!(
+            "{:?}",
+            evaluation
+                .stop
+                .as_ref()
+                .map(|stop| (&stop.location, stop.depth, stop.steps))
+        ),
     }
+}
+
+/// A route root over `bounds` that, given `stop_at`, stops before that
+/// dispatch as a cancellation requested there would.
+fn stop_context(bounds: &filament_exact::Bounds, stop_at: Option<NonZeroU64>) -> EvalContext<'_> {
+    let root = route::root(bounds);
+    match stop_at {
+        Some(step) => root.stopping_at(StopAtStep {
+            step,
+            cause: CancelCause::Requested,
+        }),
+        None => root,
+    }
+}
+
+/// Copies of `values` under the roomy fixture limits.
+fn copies(values: &[Value]) -> Vec<Value> {
+    values
+        .iter()
+        .map(|value| built(value.checked_copy(&bounds(), &storage())))
+        .collect()
 }
 
 /// `function f using v(p, q, r: Float64[nearest-even]): Boolean pure { body }`
 /// evaluated at `arguments` on the source route and, from the package's
 /// written bytes, on the package route.
-fn both_routes(body: &str, arguments: &[Value]) -> (Charged, Charged) {
+fn both_routes(body: &str, arguments: &[Value]) -> (Routed, Routed) {
     both_routes_of(F64, body, arguments)
 }
 
 /// `both_routes` over parameters of the type `float`.
-fn both_routes_of(float: &str, body: &str, arguments: &[Value]) -> (Charged, Charged) {
+fn both_routes_of(float: &str, body: &str, arguments: &[Value]) -> (Routed, Routed) {
     let parameters = format!("p: {float}, q: {float}, r: {float}");
     let (source, packaged) = routes(&parameters, body, arguments);
     (source, packaged.expect("the package call runs"))
@@ -86,7 +116,7 @@ fn routes(
     parameters: &str,
     body: &str,
     arguments: &[Value],
-) -> (Charged, Result<Charged, CallFailure>) {
+) -> (Routed, Result<Routed, CallFailure>) {
     unit_routes(
         &format!("function f using v({parameters}): Boolean pure {{ {body} }}\n"),
         "f",
@@ -100,13 +130,27 @@ fn unit_routes(
     functions: &str,
     entry: &str,
     arguments: &[Value],
-) -> (Charged, Result<Charged, CallFailure>) {
+) -> (Routed, Result<Routed, CallFailure>) {
     let (package, emission) = checked_unit(functions);
-    package_routes(&package, &emission, entry, arguments, UNLIMITED)
+    package_routes(&package, &emission, entry, arguments, None)
 }
 
 /// The checked package of a unit holding `functions`, and its emission.
-fn checked_unit(functions: &str) -> (CheckedPackage, fsl_package::Emission) {
+/// An emission of `package` nothing else holds: an observed request is not
+/// remembered on the package, so its bytes can be replaced.
+fn observed_emission(package: &CheckedPackage) -> fsl_package::Emission {
+    let mut observer = |_: fsl_package::test_support::EmitProbeEvent<'_>| {};
+    let probe =
+        std::cell::RefCell::new(fsl_package::test_support::EmissionProbe::new(&mut observer));
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()).probe(&probe),
+    )
+    .expect("the checked package emits");
+    Arc::into_inner(emission).expect("an observed emission has one owner")
+}
+
+fn checked_unit(functions: &str) -> (CheckedPackage, Arc<fsl_package::Emission>) {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -121,7 +165,7 @@ fn checked_unit(functions: &str) -> (CheckedPackage, fsl_package::Emission) {
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -149,14 +193,18 @@ fn checked_unit(functions: &str) -> (CheckedPackage, fsl_package::Emission) {
 }
 
 /// FR-255 AC-17/19: the evaluator's package route accepts maximum I2 identity
-/// join limits and retains the first typed work refusal at a zero allowance.
+/// join limits, retains the typed work refusal at a zero visit allowance,
+/// refuses the nonempty join at its first positive storage reservation under
+/// a zero storage bound, and keeps the caller's stop when its handle is
+/// cancelled.
 #[trace("TC-721", "FR-255-AC-17", "FR-255-AC-19")]
 #[test]
-fn evaluator_identity_rows_accept_maximum_and_report_zero_work_refusal() {
+fn evaluator_identity_rows_accept_maximum_and_report_zero_storage_refusal() {
     let (package, emission) =
         checked_unit("function f using v(x: Integer): Boolean pure { x >= 0 }\n");
     let no_models =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
+            .expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -171,36 +219,53 @@ fn evaluator_identity_rows_accept_maximum_and_report_zero_work_refusal() {
 
     let mut maximum = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX);
     fsl_package::identity_rows(&emission, admitted, &mut maximum)
-        .expect("u64::MAX work and storage admit the evaluator identity join");
-    let needed = maximum.consumed();
-    assert!(
-        needed.work > 0,
-        "the I2 identity join charges positive work"
-    );
-    assert!(
-        needed.storage > 0,
-        "the I2 identity join charges positive storage"
-    );
+        .expect("u64::MAX visits and storage admit the evaluator identity join");
+    let mut no_visits = fsl_package::NativeJoinBudget::new(0, u64::MAX);
+    match fsl_package::identity_rows(&emission, admitted, &mut no_visits) {
+        Err(fsl_package::IdentityFileRefusal::Native(error)) => assert_eq!(
+            error.code,
+            fsl_package::ExactTypeProjectionErrorCode::ExhaustedWork,
+            "{error:?}"
+        ),
+        Err(other) => panic!("zero visits returned the wrong refusal: {other:?}"),
+        Ok(_) => panic!("zero visits admitted a positive I2 identity join"),
+    }
 
-    let mut exact = fsl_package::NativeJoinBudget::new(needed.work, needed.storage);
-    fsl_package::identity_rows(&emission, admitted, &mut exact)
-        .expect("the evaluator's measured W/S join allowance admits");
-    assert_eq!(exact.consumed(), needed);
-
-    let mut zero_work = fsl_package::NativeJoinBudget::new(0, u64::MAX);
-    let error = match fsl_package::identity_rows(&emission, admitted, &mut zero_work) {
+    let mut zero_storage = fsl_package::NativeJoinBudget::new(u64::MAX, 0);
+    let error = match fsl_package::identity_rows(&emission, admitted, &mut zero_storage) {
         Err(fsl_package::IdentityFileRefusal::Rows(error)) => error,
-        Err(other) => panic!("zero work returned the wrong refusal: {other:?}"),
-        Ok(_) => panic!("zero work admitted a positive I2 identity join charge"),
+        Err(other) => panic!("zero storage returned the wrong refusal: {other:?}"),
+        Ok(_) => panic!("zero storage admitted a nonempty I2 identity join"),
     };
-    assert_eq!(error.code(), fsl_package::NativeRowErrorCode::WorkLimit);
-    let denied = error
-        .denied()
-        .expect("the evaluator refusal preserves the first denied charge");
-    assert!(denied.amount > 0);
-    assert_eq!(zero_work.first_unpaid(), Some(denied));
-    assert_eq!(zero_work.first_unpaid_locus(), error.locus());
-    assert_eq!(error.configured_bound(), Some(0));
+    assert_eq!(error.code(), fsl_package::NativeRowErrorCode::Stopped);
+    assert!(
+        matches!(
+            error.stop(),
+            Some(Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            ))
+        ),
+        "{error:?}"
+    );
+    assert!(error.locus().is_some(), "{error:?}");
+
+    let cancelled = route::cancelled(CancelCause::Requested);
+    let mut stopped = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX)
+        .with_execution(&cancelled, &route::builder(u64::MAX));
+    let error = match fsl_package::identity_rows(&emission, admitted, &mut stopped) {
+        Err(fsl_package::IdentityFileRefusal::Rows(error)) => error,
+        Err(other) => panic!("a cancelled join returned the wrong refusal: {other:?}"),
+        Ok(_) => panic!("a cancelled handle admitted the I2 identity join"),
+    };
+    assert!(
+        matches!(
+            error.stop(),
+            Some(Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ),
+        "{error:?}"
+    );
 }
 
 fn signature_after<'a>(source: &'a str, marker: &str) -> &'a str {
@@ -214,28 +279,31 @@ fn signature_after<'a>(source: &'a str, marker: &str) -> &'a str {
 }
 
 /// `entry` called at `arguments` on the source route over `package` and on the
-/// package route over the bytes of `emission`.
+/// package route over the bytes of `emission`, each under a fresh route root
+/// that stops before dispatch `stop_at` when one is given.
 fn package_routes(
     package: &CheckedPackage,
-    emission: &fsl_package::Emission,
+    emission: &Arc<fsl_package::Emission>,
     entry: &str,
     arguments: &[Value],
-    limits: ScalarLimits,
-) -> (Charged, Result<Charged, CallFailure>) {
-    let f = QualifiedName::unqualified(entry).expect("the entry is an identifier");
-    let mut meter = Meter::new(limits);
+    stop_at: Option<NonZeroU64>,
+) -> (Routed, Result<Routed, CallFailure>) {
+    let f = QualifiedName::unqualified(entry, &bounds(), &storage())
+        .expect("the entry is an identifier");
+    let source_bounds = route::bounds();
     let source = package
         .call(
             &f,
-            arguments.to_vec(),
+            copies(arguments),
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut stop_context(&source_bounds, stop_at),
         )
         .expect("the source call runs");
-    let source = charged(&source, &meter);
+    let source = routed(&source);
 
     let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
+            .expect("empty model closure");
     let read = fsl_package::read_evaluation_emission(
         package,
         emission,
@@ -261,15 +329,15 @@ fn package_routes(
             &mut budget(),
         )
         .expect("the fixture budget admits the supply");
-    let mut meter = Meter::new(limits);
+    let package_bounds = route::bounds();
     let packaged = bare
         .call(
             &f,
-            arguments.to_vec(),
+            copies(arguments),
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut stop_context(&package_bounds, stop_at),
         )
-        .map(|packaged| charged(&packaged, &meter));
+        .map(|packaged| routed(&packaged));
     (source, packaged)
 }
 
@@ -277,29 +345,32 @@ fn f64v(bits: u64) -> Value {
     Value::Float(IeeeValue::binary64(bits))
 }
 
-/// FR-397-AC-30, FR-940-AC-15: each ordering body charges the same log on
-/// both routes, with ordinary operands and with `p` a quiet NaN. The AC's
-/// `sqrt` body is covered by
-/// `an_ordering_over_square_roots_charges_the_same_on_both_routes`, so this
+/// FR-397-AC-30, FR-940-AC-15: each ordering body evaluates alike on both
+/// routes, with ordinary operands and with `p` a quiet NaN. The AC's `sqrt`
+/// body is covered by
+/// `an_ordering_over_square_roots_evaluates_alike_on_both_routes`, so this
 /// test covers the AC's other bodies.
 #[trace("TC-3077", "FR-397-AC-30")]
 #[trace("TC-3077", "FR-940-AC-15")]
 #[test]
-fn an_ordering_charges_the_same_on_the_source_and_package_routes() {
-    let one = f64v(0x3ff0_0000_0000_0000);
-    let two = f64v(0x4000_0000_0000_0000);
-    let nan = f64v(0x7ff8_0000_0000_0001);
+fn an_ordering_evaluates_alike_on_the_source_and_package_routes() {
+    let two = || f64v(0x4000_0000_0000_0000);
     for body in ["p < q", "p <= q", "p > q", "p >= q", "-p < -q"] {
-        for p in [&one, &nan] {
-            let (source, packaged) = both_routes(body, &[p.clone(), two.clone(), two.clone()]);
-            assert_eq!(source, packaged, "{body} at {p:?}");
+        for p in [0x3ff0_0000_0000_0000, 0x7ff8_0000_0000_0001] {
+            let (source, packaged) = both_routes(body, &[f64v(p), two(), two()]);
+            assert!(
+                source.outcome.contains("Completed"),
+                "{body} at {p:#x}: {}",
+                source.outcome
+            );
+            assert_eq!(source, packaged, "{body} at {p:#x}");
         }
     }
 }
 
-/// FR-397-AC-31: a hand-written composition in the ordering's shape charges
-/// as `p < q`; near-miss shapes and a standalone `numericEqual` beside an
-/// ordering charge each `numeric_equal` they reach, on both routes alike.
+/// FR-397-AC-31: a hand-written composition in the ordering's shape returns
+/// what `p < q` returns; near-miss shapes and a standalone `numericEqual`
+/// beside an ordering evaluate alike on both routes.
 #[trace("TC-3077", "FR-397-AC-31")]
 #[test]
 fn the_ordering_part_rule_reads_the_shape_on_both_routes() {
@@ -309,20 +380,20 @@ fn the_ordering_part_rule_reads_the_shape_on_both_routes() {
         f64v(0x4008_0000_0000_0000),
     ];
     let ieee = "filament::value::ieee::";
-    let operands = |log: &[ChargePoint]| {
-        log.iter()
-            .filter(|point| matches!(point, ChargePoint::IeeeOperands))
-            .count()
-    };
     let (ordering, ordering_package) = both_routes("p < q", &args);
+    assert!(
+        ordering.outcome.contains("Boolean(true)"),
+        "{}",
+        ordering.outcome
+    );
     assert_eq!(ordering, ordering_package);
     let by_hand = format!(
         "{ieee}numericEqual(p, p) and {ieee}numericEqual(q, q) and \
          ({ieee}totalOrder(p, q) and not {ieee}numericEqual(p, q))"
     );
     let (source, packaged) = both_routes(&by_hand, &args);
-    assert_eq!(source.charges, ordering.charges, "{by_hand}");
-    assert_eq!(packaged.charges, ordering.charges, "{by_hand}");
+    assert_eq!(source.outcome, ordering.outcome, "{by_hand}");
+    assert_eq!(source, packaged, "{by_hand}");
     for near_miss in [
         format!(
             "{ieee}numericEqual(p, p) and {ieee}numericEqual(q, q) and \
@@ -334,18 +405,13 @@ fn the_ordering_part_rule_reads_the_shape_on_both_routes() {
         ),
     ] {
         let (source, packaged) = both_routes(&near_miss, &args);
+        assert!(source.outcome.contains("Completed"), "{near_miss}");
         assert_eq!(source, packaged, "{near_miss}");
-        // Three numeric_equal nodes and one total_order, each charged.
-        assert_eq!(operands(&source.charges), 4, "{near_miss}");
     }
     let beside = format!("p < q and {ieee}numericEqual(p, p)");
     let (source, packaged) = both_routes(&beside, &args);
+    assert_eq!(source.outcome, ordering.outcome, "{beside}");
     assert_eq!(source, packaged, "{beside}");
-    assert_eq!(
-        operands(&source.charges),
-        operands(&ordering.charges) + 1,
-        "{beside}"
-    );
 }
 
 /// FR-397-AC-30 and FR-940-AC-15 for an ordering over `sqrt` operands, at
@@ -356,14 +422,12 @@ fn the_ordering_part_rule_reads_the_shape_on_both_routes() {
 #[trace("TC-3077", "FR-397-AC-30")]
 #[trace("TC-3077", "FR-940-AC-15")]
 #[test]
-fn an_ordering_over_square_roots_charges_the_same_on_both_routes() {
-    let one = f64v(0x3ff0_0000_0000_0000);
-    let two = f64v(0x4000_0000_0000_0000);
-    let nan = f64v(0x7ff8_0000_0000_0001);
+fn an_ordering_over_square_roots_evaluates_alike_on_both_routes() {
+    let two = || f64v(0x4000_0000_0000_0000);
     let body = "filament::value::ieee::sqrt(p) <= filament::value::ieee::sqrt(q)";
-    for p in [&one, &nan] {
-        let (source, packaged) = both_routes(body, &[p.clone(), two.clone(), two.clone()]);
-        assert_eq!(source, packaged, "{body} at {p:?}");
+    for p in [0x3ff0_0000_0000_0000, 0x7ff8_0000_0000_0001] {
+        let (source, packaged) = both_routes(body, &[f64v(p), two(), two()]);
+        assert_eq!(source, packaged, "{body} at {p:#x}");
     }
 }
 
@@ -374,11 +438,11 @@ fn f32v(bits: u32) -> Value {
 }
 
 /// The IEEE applications the package reader projects (FR-390), at flag-free
-/// operands, write the source route's log on the package route, for both
+/// operands, evaluate on the package route as on the source route, for both
 /// widths.
 #[trace("TC-3077", "FR-940-AC-15")]
 #[test]
-fn flag_free_ieee_operations_charge_the_same_on_both_routes() {
+fn flag_free_ieee_operations_evaluate_alike_on_both_routes() {
     let bodies = [
         "p + q = r",
         "r - q = p",
@@ -397,11 +461,11 @@ fn flag_free_ieee_operations_charge_the_same_on_both_routes() {
     let narrow = [f32v(0x3f80_0000), f32v(0x4000_0000), f32v(0x4080_0000)];
     // `p + q = r` needs 1 + 2 = 3, and the square root needs sqrt(4) = 2.
     let sum_wide = [
-        wide[0].clone(),
-        wide[1].clone(),
+        f64v(0x3ff0_0000_0000_0000),
+        f64v(0x4000_0000_0000_0000),
         f64v(0x4008_0000_0000_0000),
     ];
-    let sum_narrow = [narrow[0].clone(), narrow[1].clone(), f32v(0x4040_0000)];
+    let sum_narrow = [f32v(0x3f80_0000), f32v(0x4000_0000), f32v(0x4040_0000)];
     for (float, arguments, sums) in [(F64, &wide, &sum_wide), (F32, &narrow, &sum_narrow)] {
         for body in bodies {
             let arguments = if body.starts_with("p + q") || body.starts_with("r - q") {
@@ -418,7 +482,7 @@ fn flag_free_ieee_operations_charge_the_same_on_both_routes() {
 /// QSL-2625: the flag-raising IEEE operations on the package route.
 #[trace("TC-3077", "FR-940-AC-15")]
 #[test]
-fn flag_raising_ieee_operations_charge_the_same_on_both_routes() {
+fn flag_raising_ieee_operations_evaluate_alike_on_both_routes() {
     for float in [F64, F32] {
         let bits = |one: u64, three: u64| match float {
             F64 => [f64v(one), f64v(three), f64v(three)],
@@ -447,7 +511,11 @@ fn a_float_nested_in_an_option_parameter_is_refused_on_the_package_route() {
     let (_, packaged) = routes(
         &format!("p: Option<{F64}>"),
         "true",
-        &[filament_exact::OptionValue::none(float)],
+        &[
+            filament_exact::OptionValue::construct_admitted(float, None, &bounds(), &storage())
+                .completed()
+                .expect("none of Option<Float64>"),
+        ],
     );
     let refusal = packaged.expect_err("the package route refuses the nested float");
     assert!(
@@ -467,11 +535,14 @@ fn square_root_unit() -> String {
 }
 
 fn twos() -> [Value; 3] {
-    let two = f64v(0x4000_0000_0000_0000);
-    [two.clone(), two.clone(), two]
+    [
+        f64v(0x4000_0000_0000_0000),
+        f64v(0x4000_0000_0000_0000),
+        f64v(0x4000_0000_0000_0000),
+    ]
 }
 
-/// FR-531-AC-36: `f` and `g` complete on both routes with equal charge logs
+/// FR-531-AC-36: `f` and `g` complete on both routes with equal records
 /// and two inexact losses, located in `f`'s body at the checker's paths `[0]`
 /// and `[1]` for both, never at `g`'s call site.
 #[trace("TC-3133", "FR-531-AC-36")]
@@ -515,7 +586,8 @@ fn a_call_through_a_function_locates_the_loss_in_the_callee_body() {
 #[trace("TC-3133", "FR-531-AC-36")]
 #[test]
 fn a_function_body_without_its_location_rows_is_refused() {
-    let (package, emission) = checked_unit(&square_root_unit());
+    let (package, _) = checked_unit(&square_root_unit());
+    let emission = observed_emission(&package);
     let mut wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("the package is JSON");
     let rows = wire["checked_term_data"]["body_locations"]
@@ -529,11 +601,12 @@ fn a_function_body_without_its_location_rows_is_refused() {
         })
         .expect("the second sqrt's row");
     rows.remove(removed);
-    let forged = emission
-        .clone()
-        .with_package_bytes(serde_json::to_vec(&wire).expect("the package encodes"));
+    let forged = Arc::new(
+        emission.with_package_bytes(serde_json::to_vec(&wire).expect("the package encodes")),
+    );
     let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
+            .expect("empty model closure");
     let refused = fsl_package::read_evaluation_emission(
         &package,
         &forged,
@@ -585,13 +658,10 @@ fn largest_finite(float: &str) -> Value {
 }
 
 fn rational(numerator: i64, denominator: i64) -> Value {
-    Value::Rational(
-        filament_exact::Rational::new(
-            filament_exact::Integer::from(numerator),
-            filament_exact::Integer::from(denominator),
-        )
-        .expect("a nonzero denominator"),
-    )
+    Value::Rational(built(kernel::rational(
+        filament_exact::Integer::from(numerator),
+        filament_exact::Integer::from(denominator),
+    )))
 }
 
 fn flag_rows(float: &str) -> Vec<FlagRow> {
@@ -678,7 +748,7 @@ fn flag_rows(float: &str) -> Vec<FlagRow> {
 /// FR-531-AC-37: every flag-raising IEEE operation over both widths records
 /// one loss with exactly its flags, located at `Body { f, 0 }` path `[1]` for
 /// the right operand of `f`'s ordering and at `Body { g, 1 }` path `[]` for
-/// `g`'s root, and the two routes agree outcome, loss and charge log.
+/// `g`'s root, and the two routes agree outcome, loss, location and stop.
 #[trace("TC-3133", "FR-531-AC-37")]
 #[test]
 fn every_flag_raising_ieee_operation_is_located_alike_on_both_routes() {
@@ -694,18 +764,22 @@ fn every_flag_raising_ieee_operation_is_located_alike_on_both_routes() {
             for (entry, arguments, location) in [
                 (
                     "f",
-                    [vec![float_of(float, 0.0)], row.arguments.clone()].concat(),
+                    {
+                        let mut arguments = vec![float_of(float, 0.0)];
+                        arguments.extend(copies(&row.arguments));
+                        arguments
+                    },
                     ("\"f\"", "index: 0", "depth: 1, last_index: Some(1)"),
                 ),
                 (
                     "g",
-                    row.arguments.clone(),
+                    copies(&row.arguments),
                     ("\"g\"", "index: 1", "depth: 0, last_index: None"),
                 ),
             ] {
                 let label = format!("{float}: {} as {entry}", row.term);
                 let (source, packaged) =
-                    package_routes(&package, &emission, entry, &arguments, UNLIMITED);
+                    package_routes(&package, &emission, entry, &arguments, None);
                 let packaged = packaged.unwrap_or_else(|failure| panic!("{label}: {failure:?}"));
                 assert_eq!(source, packaged, "{label}");
                 assert_eq!(
@@ -743,33 +817,43 @@ fn every_flag_raising_ieee_operation_is_located_alike_on_both_routes() {
     }
 }
 
-/// FR-531-AC-38: a call refused by a `work_units` limit from `0` to one below
-/// what the completed call spends returns the same `Incomplete`, location and
-/// charge log on both routes, and one limit stops at the second `sqrt` of
-/// `f`'s body, `[1]`, not the lowered `[1, 0]`.
+/// FR-531-AC-38: a call stopped before each of its dispatches, from the first
+/// until the call completes, returns the same stop and stop record on both
+/// routes and the same location wherever the bytes route locates it, and one
+/// stop is at the second `sqrt` of `f`'s body, `[1]`, not the lowered
+/// `[1, 0]`.
 #[trace("TC-3133", "FR-531-AC-38")]
 #[test]
-fn a_denied_charge_in_a_body_is_located_alike_on_both_routes() {
+fn a_stop_in_a_body_is_located_alike_on_both_routes() {
     let (package, emission) = checked_unit(&square_root_unit());
-    let (completed, _) = package_routes(&package, &emission, "f", &twos(), UNLIMITED);
-    let spent = completed.work_units;
-    assert!(spent > 0);
     let mut located = std::collections::BTreeSet::new();
-    for limit in 0..spent {
-        let limits = ScalarLimits {
-            work_units: limit,
-            ..UNLIMITED
-        };
-        let (source, packaged) = package_routes(&package, &emission, "f", &twos(), limits);
+    let mut step = NonZeroU64::MIN;
+    loop {
+        let (source, packaged) = package_routes(&package, &emission, "f", &twos(), Some(step));
         let packaged = packaged.expect("the package call runs");
-        assert!(
-            source.outcome.contains("WorkUnits"),
-            "{limit}: {}",
-            source.outcome
+        assert_stopped_alike(
+            &source,
+            &packaged,
+            &format!("stopped before dispatch {step}"),
         );
-        assert_eq!(source, packaged, "work_units limit {limit}");
-        located.insert(source.location);
+        if !source.outcome.contains("Cancelled") {
+            assert!(
+                source.outcome.contains("true"),
+                "{step}: {}",
+                source.outcome
+            );
+            break;
+        }
+        if packaged.location != "None" {
+            located.insert(packaged.location);
+        }
+        assert!(
+            step.get() < 4096,
+            "the call completes within 4096 dispatches"
+        );
+        step = step.saturating_add(1);
     }
+    assert!(step.get() > 1, "the call dispatches at least once");
     assert!(
         located.iter().any(|location| location.contains("\"f\"")
             && location.contains("depth: 1, last_index: Some(1)")),
@@ -803,7 +887,8 @@ const SOURCE_OBJECT_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[test]
 fn a_source_models_clause_function_is_named_alike_on_both_routes() {
     let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("source-only input");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
+            .expect("source-only input");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("a", "u"),
@@ -817,9 +902,11 @@ fn a_source_models_clause_function_is_named_alike_on_both_routes() {
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds(),
+        &storage(),
     )
     .expect("intake admits the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -830,7 +917,7 @@ fn a_source_models_clause_function_is_named_alike_on_both_routes() {
     declarations.ieee_profile =
         Some(admit_ieee_profile(&[DefinitionRole::IeeeProfile.reference()], &[]).unwrap());
     declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds(), &storage())
         .expect("dispatch links");
     let graph = declarations
         .check(
@@ -895,7 +982,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     )
     .expect("S1 reads the source object unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source object unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -904,7 +991,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     )
     .expect("S3 admits the source object operations and clauses");
     declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds(), &storage())
         .expect("rootCall reaches the source size operation");
     declarations.ieee_profile = Some(
         admit_ieee_profile(&[DefinitionRole::IeeeProfile.reference()], &[])
@@ -936,10 +1023,10 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .checked()
         .state_clause("sqrtPre")
         .expect("the authored operation precondition is checked");
-    let reference = ObjectReference::new(
-        UniverseId::new(source_clause.identity().clone()),
+    let reference = kernel::object_reference(
+        kernel::universe_id(source_clause.identity().clone()),
         source_clause.context().clone(),
-        ObjectId::new("size-instance").expect("non-empty object identity"),
+        built(kernel::object_id("size-instance")),
     );
     let source_operation = source_clause
         .operation()
@@ -962,10 +1049,13 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
                 )],
             )],
             &[],
+            &bounds(),
+            &storage(),
         )
         .expect("the source-owned receiver admits in the checked package"),
     );
-    let evaluate_source_clause = |name: &str, meter: &mut Meter| {
+    let evaluate_source_clause = |name: &str, stop_at: Option<NonZeroU64>| {
+        let bounds = route::bounds();
         fsl_eval::value::evaluate_source_operation_clause(
             &package,
             &source_anchor,
@@ -974,19 +1064,18 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             },
             vec![Value::Reference(reference.clone())],
             &source_objects,
-            meter,
+            &mut stop_context(&bounds, stop_at),
         )
     };
-    let evaluate_source = |limits| {
-        let mut meter = Meter::new(limits);
-        let evaluation = evaluate_source_clause("sqrtPre", &mut meter)
-            .expect("the checked source precondition evaluates");
-        (evaluation, meter)
+    let evaluate_source = |stop_at| {
+        evaluate_source_clause("sqrtPre", stop_at)
+            .expect("the checked source precondition evaluates")
     };
-    let (source, source_meter) = evaluate_source(UNLIMITED);
+    let source = evaluate_source(None);
 
     let empty_models =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
+            .expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -1065,7 +1154,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         "the exact owner/name clause join is visible: {clause_candidates:?}"
     );
     let bare_world = bare
-        .world_with_source_objects()
+        .world_with_source_objects(&bounds(), &storage())
         .expect("the source-object types project under their declaring-unit identities");
     let objects = ObjectEnvironment::new(
         ObjectClosure::new(
@@ -1078,13 +1167,15 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
                 )],
             )],
             &[],
+            &bounds(),
+            &storage(),
         )
         .expect("the source-owned receiver admits in the bare world"),
     );
-    let evaluate_bytes = |limits| {
-        let mut meter = Meter::new(limits);
+    let evaluate_bytes = |stop_at| {
+        let bounds = route::bounds();
         let mut native_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-        let evaluation = fsl_eval::value::evaluate_bare_source_operation_clause(
+        fsl_eval::value::evaluate_bare_source_operation_clause(
             &bare,
             &anchor,
             fsl_package::SourceOperationClause::Precondition {
@@ -1092,11 +1183,10 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             },
             vec![Value::Reference(reference.clone())],
             &objects,
-            &mut meter,
+            &mut stop_context(&bounds, stop_at),
             &mut native_budget,
         )
-        .expect("the selected bytes-only operation precondition evaluates");
-        (evaluation, meter)
+        .expect("the selected bytes-only operation precondition evaluates")
     };
     let mut projection_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let debug_projection = bare
@@ -1116,7 +1206,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         Some(&ValueType::Reference(source_clause.context().clone())),
         "the bytes route preserves the source-owned receiver type"
     );
-    let (packaged, package_meter) = evaluate_bytes(UNLIMITED);
+    let packaged = evaluate_bytes(None);
     assert!(matches!(
         &source.outcome,
         FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(true)))
@@ -1126,10 +1216,9 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(true)))
     ));
 
-    let mut source_refusal_meter = Meter::new(UNLIMITED);
-    let source_refusal = evaluate_source_clause("rootCall", &mut source_refusal_meter)
+    let source_refusal = evaluate_source_clause("rootCall", None)
         .expect_err("rootCall is a precondition of probe, not of size");
-    let mut package_refusal_meter = Meter::new(UNLIMITED);
+    let refusal_bounds = route::bounds();
     let mut refusal_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let Err(fsl_eval::value::BareSourceOperationEvaluationFailure::Call(package_refusal)) =
         fsl_eval::value::evaluate_bare_source_operation_clause(
@@ -1140,15 +1229,13 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             },
             vec![Value::Reference(reference.clone())],
             &objects,
-            &mut package_refusal_meter,
+            &mut route::root(&refusal_bounds),
             &mut refusal_budget,
         )
     else {
         panic!("the bytes route refuses another operation's precondition label");
     };
     assert_eq!(source_refusal, package_refusal);
-    assert_eq!(source_refusal_meter.consumed(LimitKind::WorkUnits), 0);
-    assert_eq!(package_refusal_meter.consumed(LimitKind::WorkUnits), 0);
 
     let wire: serde_json::Value = serde_json::from_slice(bytes).expect("canonical JSON");
     let rows = wire["checked_term_data"]["body_locations"]
@@ -1199,41 +1286,45 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             assert_eq!(loss.location.path(), path);
         }
     }
-    assert_eq!(
-        source_meter.consumed(LimitKind::WorkUnits),
-        package_meter.consumed(LimitKind::WorkUnits)
-    );
-    for limit in 0..source_meter.consumed(LimitKind::WorkUnits) {
-        let limits = ScalarLimits {
-            work_units: limit,
-            ..UNLIMITED
-        };
-        let (source, source_meter) = evaluate_source(limits);
-        let (packaged, package_meter) = evaluate_bytes(limits);
-        let FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(source_stop)) =
-            &source.outcome
-        else {
-            panic!(
-                "source evaluator stops on the work limit: {:?}",
+    // Stopped before each dispatch until the clause completes, both routes
+    // return the same stop and stop record, and the same location wherever
+    // the bytes route locates it.
+    let mut step = NonZeroU64::MIN;
+    loop {
+        let source = evaluate_source(Some(step));
+        let packaged = evaluate_bytes(Some(step));
+        assert_stopped_alike(
+            &routed(&source),
+            &routed(&packaged),
+            &format!("stopped before {step}"),
+        );
+        let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = &source.outcome else {
+            assert!(
+                matches!(
+                    &source.outcome,
+                    FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+                ),
+                "{step}: {:?}",
                 source.outcome
             );
+            break;
         };
-        let FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(package_stop)) =
-            &packaged.outcome
-        else {
-            panic!(
-                "bytes evaluator stops on the work limit: {:?}",
-                packaged.outcome
-            );
-        };
-        assert_eq!(source_stop, package_stop, "work limit {limit}");
-        assert_eq!(source.location, packaged.location, "work limit {limit}");
-        assert_eq!(
-            source_meter.consumed(LimitKind::WorkUnits),
-            package_meter.consumed(LimitKind::WorkUnits),
-            "work limit {limit}"
+        assert!(
+            matches!(
+                stop,
+                Stop::Cancelled {
+                    cause: CancelCause::Requested
+                }
+            ),
+            "{step}: {stop:?}"
         );
+        assert!(
+            step.get() < 4096,
+            "the clause completes within 4096 dispatches"
+        );
+        step = step.saturating_add(1);
     }
+    assert!(step.get() > 1, "the clause dispatches at least once");
 }
 
 /// FR-531-AC-64: a checked source-object field read remains executable after
@@ -1256,7 +1347,7 @@ fn probe_a_source_field_read_on_both_routes() {
     )
     .expect("S1 reads the source-object unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source-object unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -1265,7 +1356,7 @@ fn probe_a_source_field_read_on_both_routes() {
     )
     .expect("S3 admits the source-object operations and clauses");
     declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds(), &storage())
         .expect("rootCall reaches the source size operation");
     let package = CheckedPackage::link(
         declarations
@@ -1295,11 +1386,10 @@ fn probe_a_source_field_read_on_both_routes() {
             source_operation.declaration().name(),
         )
         .expect("the checked source operation has an anchor");
-    let reference = filament_exact::ObjectReference::new(
-        filament_exact::UniverseId::new(source_clause.identity().clone()),
+    let reference = kernel::object_reference(
+        kernel::universe_id(source_clause.identity().clone()),
         source_clause.context().clone(),
-        filament_exact::ObjectId::new("qsl-3404-instance")
-            .expect("the source-object instance identity is non-empty"),
+        built(kernel::object_id("qsl-3404-instance")),
     );
     let objects = ObjectEnvironment::new(
         ObjectClosure::new(
@@ -1312,10 +1402,12 @@ fn probe_a_source_field_read_on_both_routes() {
                 )],
             )],
             &[],
+            &bounds(),
+            &storage(),
         )
         .expect("the source-owned receiver admits its direct field"),
     );
-    let mut source_meter = Meter::new(UNLIMITED);
+    let source_bounds = route::bounds();
     let source_evaluation = fsl_eval::value::evaluate_source_operation_clause(
         &package,
         &anchor,
@@ -1324,7 +1416,7 @@ fn probe_a_source_field_read_on_both_routes() {
         },
         vec![Value::Reference(reference.clone())],
         &objects,
-        &mut source_meter,
+        &mut route::root(&source_bounds),
     )
     .expect("the source route reads versionNumber");
     assert!(
@@ -1336,7 +1428,8 @@ fn probe_a_source_field_read_on_both_routes() {
     );
 
     let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
+            .expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -1367,7 +1460,7 @@ fn probe_a_source_field_read_on_both_routes() {
         .expect("the admitted size operation identity row")
         .anchor_id
         .clone();
-    let mut bare_meter = Meter::new(UNLIMITED);
+    let bare_bounds = route::bounds();
     let bare_evaluation = fsl_eval::value::evaluate_bare_source_operation_clause(
         &bare,
         &bare_anchor,
@@ -1376,7 +1469,7 @@ fn probe_a_source_field_read_on_both_routes() {
         },
         vec![Value::Reference(reference)],
         &objects,
-        &mut bare_meter,
+        &mut route::root(&bare_bounds),
         &mut native_budget,
     )
     .expect("the bytes route reads versionNumber without missing-type-representation");
@@ -1388,18 +1481,18 @@ fn probe_a_source_field_read_on_both_routes() {
         "the bytes route returns the same true result"
     );
     assert_eq!(
-        charged(&source_evaluation, &source_meter),
-        charged(&bare_evaluation, &bare_meter),
-        "source and bytes routes have equal charge logs"
+        routed(&source_evaluation),
+        routed(&bare_evaluation),
+        "source and bytes routes have equal records"
     );
 }
 
 /// TC-1331: public native joins have caller-owned finite budgets, the
-/// bytes-only operation selector retains typed work-limit failure at its
-/// package locus, and BarePackage has no copying constructor trait.
+/// bytes-only operation selector returns the caller's cancellation as a typed
+/// native-join stop, and BarePackage has no copying constructor trait.
 #[trace("TC-1331", "FR-531-AC-25")]
 #[test]
-fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limit() {
+fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_stop() {
     let text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
         object ConfigVersion { versionNumber: Integer; operation probe(): Integer; operation size(): Integer; }\n\
@@ -1415,7 +1508,7 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
     )
     .expect("S1 reads the source-operation unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source-operation unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -1424,7 +1517,7 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
     )
     .expect("S3 admits the source operation");
     declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds(), &storage())
         .expect("the source operation dispatch links");
     declarations.ieee_profile = Some(
         admit_ieee_profile(&[DefinitionRole::IeeeProfile.reference()], &[])
@@ -1445,7 +1538,8 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
     )
     .expect("the checked source operation emits");
     let no_models =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
+            .expect("no model imports");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -1476,37 +1570,30 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
         .expect("the exact source-operation row")
         .anchor_id
         .clone();
-    let mut no_native_work = fsl_package::NativeJoinBudget::new(0, 0);
+    let cancelled = route::cancelled(CancelCause::Requested);
+    let mut cancelled_join = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX)
+        .with_execution(&cancelled, &route::builder(u64::MAX));
     let refusal = match bare.project_source_operation_clause(
         &anchor,
         fsl_package::SourceOperationClause::Precondition {
             name: "sqrtPre".to_owned(),
         },
-        &mut no_native_work,
+        &mut cancelled_join,
     ) {
         Err(refusal) => refusal,
-        Ok(_) => panic!("zero native work refuses before source-operation selection"),
+        Ok(_) => panic!("a cancelled native join stops before source-operation selection"),
     };
     let fsl_package::BareSourceOperationFailure::NativeJoin(failure) = refusal else {
-        panic!("zero native work is a typed native-join refusal: {refusal:?}");
+        panic!("a cancelled native join is a typed native-join stop: {refusal:?}");
     };
-    assert_eq!(
-        failure.setting(),
-        Some(fsl_foundation::Setting::I2WorkUnits)
-    );
-    assert!(matches!(
-        failure.native(),
-        fsl_package::NativeJoinCause::Rows(error)
-            if error.code() == fsl_package::NativeRowErrorCode::WorkLimit
-                && error.locus().is_some_and(|locus| locus.form == "source-operation-clause")
-    ));
-    assert_eq!(
-        failure.limit().map(|limit| limit.setting()),
-        Some(fsl_foundation::Setting::I2WorkUnits)
-    );
-    assert_eq!(
-        failure.limit().map(|limit| limit.configured_bound()),
-        Some(0)
+    assert!(
+        matches!(
+            failure.stop(),
+            Some(Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ),
+        "{failure:?}"
     );
 
     let intake = include_str!("../../../fsl-semantics-model/src/model/intake.rs");
@@ -1528,8 +1615,10 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
     }
     let selector = include_str!("../../../fsl-package-read/src/bare_slot.rs");
     let selector = signature_after(selector, "pub fn project_source_operation_clause(");
-    assert!(selector.contains("budget: &mut"));
-    assert!(selector.contains("NativeJoinBudget"));
+    assert!(
+        selector.contains("native: &mut filament_contract_model::NativeJoinBudget"),
+        "{selector}"
+    );
     assert!(!selector.contains("u64::MAX"));
     assert!(!selector.contains("NativeJoinBudget::new"));
     let evaluator_entry = evaluator

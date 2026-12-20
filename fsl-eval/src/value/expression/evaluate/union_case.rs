@@ -39,9 +39,13 @@ fn world() -> World {
             "fixture".to_owned(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+        let (bounds, storage) = crate::test_support::context();
+        declarations.types = filament_semantic_value::declaration::TypeEnvironment::bounded(
             [crate::test_ids::declared_type()],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .unwrap();
         declarations
@@ -53,7 +57,12 @@ fn world() -> World {
     )
     .expect("the empty fixture package checks");
     World {
-        scope: scope_with(fixture::types(object_type()), Vec::new()).scope_view(),
+        scope: {
+            let (bounds, storage) = crate::test_support::context();
+            crate::test_support::built(
+                scope_with(fixture::types(object_type()), Vec::new()).scope_view(&bounds, &storage),
+            )
+        },
         graph: std::sync::Arc::clone(graph.checked()),
     }
 }
@@ -192,11 +201,13 @@ fn area(shape: impl FnOnce(&mut Nodes) -> SourceNodeId) -> CheckedBody {
 fn run(world: &World, body: &CheckedBody, slots: usize) -> Result<Evaluation, InternalFault> {
     let objects = ObjectEnvironment::default();
     let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+    // Room for the 10,000-deep tree literal and its copies: these tests
+    // are about stack safety and semantics, not the storage budget.
     let mut ctx = EvalContext::route_root(
         &bounds,
         StorageLimits {
-            pending_bytes: 1 << 20,
-            builder_bytes: 1 << 20,
+            pending_bytes: 1 << 26,
+            builder_bytes: 1 << 26,
         },
         StorageSettings {
             builder: "storage.builder_bytes",
@@ -264,6 +275,12 @@ fn integer(value: &Value) -> Integer {
     number
         .checked_copy(&bounds, &storage)
         .expect("a fixture integer copies")
+}
+
+/// The canonical decimal spelling of `number`.
+fn integer_text(number: &Integer) -> String {
+    let (bounds, storage) = crate::test_support::context();
+    crate::test_support::built(number.to_decimal_text(&bounds, &storage)).to_string()
 }
 
 /// A union value's active member identifier and integer payload.
@@ -654,7 +671,7 @@ fn elements_of(world: &World, kind: CollectionKind, members: &[(&str, &[i64])]) 
         .iter()
         .map(|element| {
             let (member, payload) = describe(element);
-            let payload: Vec<String> = payload.iter().map(ToString::to_string).collect();
+            let payload: Vec<String> = payload.iter().map(integer_text).collect();
             format!("{member}({})", payload.join(", "))
         })
         .collect()

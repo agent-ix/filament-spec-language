@@ -31,12 +31,15 @@ fn compile(package: &str, body: &str, imports: Vec<AdmittedImport>) -> SourceChe
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let (bounds, storage) = crate::test_support::context();
     PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         package.to_owned(),
         unit,
         SelectedModels::default(),
         imports,
+        &bounds,
+        &storage,
     )
     .unwrap_or_else(|refusal| panic!("assembly succeeds: {refusal:?}"))
     .check(
@@ -65,7 +68,10 @@ fn admitted(identity: &str, graph: &Arc<SourceCheckedGraph>) -> AdmittedImport {
     };
     AdmittedImport {
         identity: library,
-        view: ImportView::of(&package).expect("a valid import view"),
+        view: {
+            let (bounds, storage) = crate::test_support::context();
+            ImportView::of(&package, &bounds, &storage).expect("a valid import view")
+        },
         graph: Arc::clone(graph),
     }
 }

@@ -236,12 +236,12 @@ fn admit_slot_supply_with(
                 )) = supply.observation
                 {
                     let occurrences = protocol_slot::reference_occurrences(
-                            value,
-                            host.types(),
-                            host.bounds(),
-                            host.storage(),
-                        )
-                        .map_err(|failure| occurrence_walk_failure(failure, index, &key))?;
+                        value,
+                        host.types(),
+                        host.bounds(),
+                        host.storage(),
+                    )
+                    .map_err(|failure| occurrence_walk_failure(failure, index, &key))?;
                     let offending = occurrences.iter().find(|(_, reference)| {
                         protocol_slot::foreign_to_observation(reference, observation)
                             || !observation
@@ -316,14 +316,13 @@ fn admit_slot_supply_with(
                             ));
                         }
                     }
-                    let clock_occurrences =
-                        protocol_slot::clock_reference_occurrences(
-                            value,
-                            host.types(),
-                            host.bounds(),
-                            host.storage(),
-                        )
-                        .map_err(|failure| occurrence_walk_failure(failure, index, &key))?;
+                    let clock_occurrences = protocol_slot::clock_reference_occurrences(
+                        value,
+                        host.types(),
+                        host.bounds(),
+                        host.storage(),
+                    )
+                    .map_err(|failure| occurrence_walk_failure(failure, index, &key))?;
                     if !clock_occurrences.is_empty() {
                         let Some(
                             filament_semantic_value::admission::ObservationAdmission::Admitted(
@@ -419,12 +418,12 @@ fn admit_slot_supply_with(
                     Vec::new()
                 };
                 let occurrences = protocol_slot::reference_occurrences(
-                        value,
-                        host.types(),
-                        host.bounds(),
-                        host.storage(),
-                    )
-                    .map_err(|failure| occurrence_walk_failure(failure, index, &key))?;
+                    value,
+                    host.types(),
+                    host.bounds(),
+                    host.storage(),
+                )
+                .map_err(|failure| occurrence_walk_failure(failure, index, &key))?;
                 for (position, metadata) in supplied.references.iter().enumerate() {
                     if supplied.references[..position]
                         .iter()
@@ -498,13 +497,15 @@ fn admit_slot_supply_with(
                     }
                     let mut conforms = false;
                     for member in members {
-                        if host.types().conforms(
-                            reference.object_type(),
-                            member,
-                            host.bounds(),
-                            host.storage(),
-                        )
-                        .map_err(|stop| bare::call_stop(index, stop))?
+                        if host
+                            .types()
+                            .conforms(
+                                reference.object_type(),
+                                member,
+                                host.bounds(),
+                                host.storage(),
+                            )
+                            .map_err(|stop| bare::call_stop(index, stop))?
                         {
                             conforms = true;
                             break;

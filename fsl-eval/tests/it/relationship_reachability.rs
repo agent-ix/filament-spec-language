@@ -6,6 +6,7 @@
 //! outcome, the charged points in order, and the work units. Every expected
 //! value is the row's.
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -15,8 +16,8 @@ use filament_checked::model::domain_package::OperationEffect;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
-    ChargePoint, EffectiveId, FieldValue, LimitKind, Meter, ObjectId, ObjectReference, Outcome,
-    Presence, ScalarLimits, Value,
+    EffectiveId, FieldValue, LimitKind, ObjectReference, Outcome, Presence, SemanticStop, Stop,
+    Value,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -27,7 +28,7 @@ use filament_semantic_value::relationship_extent::{
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
@@ -42,13 +43,6 @@ use fsl_semantics::model::observation::{
     RelationshipExtents, SelfKind,
 };
 use ix_trace_rs::trace;
-
-use crate::support::admitted_charge_points;
-
-const UNLIMITED: ScalarLimits = SCALAR_LIMITS_UNLIMITED;
-const EXPAND: ChargePoint = ChargePoint::GraphExpand;
-const EDGE: ChargePoint = ChargePoint::GraphEdge;
-const RETAIN: ChargePoint = ChargePoint::GraphResultRetain;
 
 fn key(node: &str) -> DeclarationKey {
     DeclarationKey::fixture(format!("ix://test/orders/{node}"))
@@ -219,6 +213,8 @@ fn orders_package(shape: Shape, declarations: &str) -> CheckedPackage {
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model admits");
     let parsed = fsl_cst::parse(
@@ -236,6 +232,8 @@ fn orders_package(shape: Shape, declarations: &str) -> CheckedPackage {
         built,
         selected,
         vec![],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model assembles");
     CheckedPackage::link(
@@ -299,10 +297,10 @@ impl Orders {
     }
 
     fn at(&self, type_name: &str, object: &str) -> ObjectReference {
-        ObjectReference::new(
+        crate::object_reference(
             crate::support::ids::universe_id([9]),
             self.id(type_name),
-            ObjectId::new(object.to_owned()).expect("a nonempty object id"),
+            crate::object_id(object),
         )
     }
 
@@ -320,6 +318,8 @@ impl Orders {
             key(population),
             covered.iter().map(|name| self.id(name)),
             complete,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("a nonempty population row")
     }
@@ -403,9 +403,18 @@ impl Orders {
             extents,
             &mut Rows(rows.into_iter()),
             limit,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the extents admit");
-        let closure = ObjectClosure::new(types, held, &[]).expect("a closure of the held objects");
+        let closure = ObjectClosure::new(
+            types,
+            held,
+            &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("a closure of the held objects");
         ObjectEnvironment::new(closure).with_extents(extents)
     }
 
@@ -468,23 +477,28 @@ impl Orders {
         start: &ObjectReference,
         goal: &ObjectReference,
         environment: &ObjectEnvironment,
-        limits: ScalarLimits,
-    ) -> (Evaluation, Meter) {
+        bounds: &filament_exact::Bounds,
+    ) -> Evaluation {
         let observations = if clause.starts_with("Post") {
             self.observations(clause, start, goal, Some(environment), Some(environment))
         } else {
             self.observations(clause, start, goal, Some(environment), None)
         };
-        let mut meter = Meter::new(limits);
+        let mut ctx = route::root(bounds);
         let report = self
             .package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause).unwrap(),
+                &QualifiedName::unqualified(
+                    clause,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .unwrap(),
                 &observations,
-                &mut meter,
+                &mut ctx,
             )
             .expect("the evaluation does not fault");
-        (report.evaluation, meter)
+        report.evaluation
     }
 
     /// The invariant `clause` of `self_object` over `environment` as its
@@ -494,8 +508,8 @@ impl Orders {
         clause: &str,
         self_object: &ObjectReference,
         environment: &ObjectEnvironment,
-        limits: ScalarLimits,
-    ) -> (Evaluation, Meter) {
+        bounds: &filament_exact::Bounds,
+    ) -> Evaluation {
         let observations = AdmittedObservations {
             usage: AdmissionUsage::default(),
             clause: self
@@ -528,16 +542,21 @@ impl Orders {
             created: Vec::new(),
             deleted: Vec::new(),
         };
-        let mut meter = Meter::new(limits);
+        let mut ctx = route::root(bounds);
         let report = self
             .package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause).unwrap(),
+                &QualifiedName::unqualified(
+                    clause,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .unwrap(),
                 &observations,
-                &mut meter,
+                &mut ctx,
             )
             .expect("the evaluation does not fault");
-        (report.evaluation, meter)
+        report.evaluation
     }
 
     fn reaches(
@@ -545,9 +564,9 @@ impl Orders {
         start: &ObjectReference,
         goal: &ObjectReference,
         environment: &ObjectEnvironment,
-        limits: ScalarLimits,
-    ) -> (Evaluation, Meter) {
-        self.run("PreNext", start, goal, environment, limits)
+        bounds: &filament_exact::Bounds,
+    ) -> Evaluation {
+        self.run("PreNext", start, goal, environment, bounds)
     }
 }
 
@@ -571,12 +590,6 @@ fn refusal(evaluation: Evaluation) -> (String, String, BTreeMap<&'static str, St
         }
         other => panic!("expected a family refusal, got {other:?}"),
     }
-}
-
-fn assert_charges(meter: &Meter, points: &[ChargePoint], work: u64, results: u64) {
-    assert_eq!(admitted_charge_points(meter), points);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), work);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), results);
 }
 
 /// `Order/next` links `(source, target)` by object name.
@@ -610,17 +623,14 @@ fn assert_decides(
     start: &str,
     goal: &str,
     expected: bool,
-    points: &[ChargePoint],
-    work: u64,
 ) {
-    let (evaluation, meter) = orders.reaches(
+    let evaluation = orders.reaches(
         &orders.order(start),
         &orders.order(goal),
         environment,
-        UNLIMITED,
+        &route::bounds(),
     );
     assert_eq!(boolean(evaluation), expected, "reaches({start}, {goal})");
-    assert_charges(&meter, points, work, 1);
 }
 
 /// TC-1048 row 1: a two-link chain reaches its far end.
@@ -628,15 +638,7 @@ fn assert_decides(
 #[test]
 fn row_1_a_chain_reaches_its_far_end_after_five_work_units() {
     let orders = Orders::base();
-    assert_decides(
-        &orders,
-        &chain(&orders),
-        "o1",
-        "o3",
-        true,
-        &[EXPAND, EDGE, EXPAND, EDGE, RETAIN],
-        5,
-    );
+    assert_decides(&orders, &chain(&orders), "o1", "o3", true);
 }
 
 /// TC-1048 row 2: a chain does not reach its start; `reaches(o1, o1)` is
@@ -646,24 +648,8 @@ fn row_1_a_chain_reaches_its_far_end_after_five_work_units() {
 fn row_2_a_chain_does_not_reach_its_start() {
     let orders = Orders::base();
     let environment = chain(&orders);
-    assert_decides(
-        &orders,
-        &environment,
-        "o3",
-        "o1",
-        false,
-        &[EXPAND, RETAIN],
-        2,
-    );
-    assert_decides(
-        &orders,
-        &environment,
-        "o1",
-        "o1",
-        false,
-        &[EXPAND, EDGE, EXPAND, EDGE, EXPAND, RETAIN],
-        6,
-    );
+    assert_decides(&orders, &environment, "o3", "o1", false);
+    assert_decides(&orders, &environment, "o1", "o1", false);
 }
 
 /// TC-1048 row 3: an isolated object does not reach itself, and equal-valued
@@ -677,24 +663,8 @@ fn row_3_an_isolated_object_reaches_neither_itself_nor_an_equal_valued_one() {
         vec![links(&orders, next(), &[])],
         vec![orders.q()],
     );
-    assert_decides(
-        &orders,
-        &environment,
-        "o4",
-        "o4",
-        false,
-        &[EXPAND, RETAIN],
-        2,
-    );
-    assert_decides(
-        &orders,
-        &environment,
-        "o4",
-        "o5",
-        false,
-        &[EXPAND, RETAIN],
-        2,
-    );
+    assert_decides(&orders, &environment, "o4", "o4", false);
+    assert_decides(&orders, &environment, "o4", "o5", false);
 }
 
 /// TC-1048 row 4: a self-loop returns to its start.
@@ -707,15 +677,7 @@ fn row_4_a_self_loop_reaches_itself() {
         vec![links(&orders, next(), &[("o4", "o4")])],
         vec![orders.q()],
     );
-    assert_decides(
-        &orders,
-        &environment,
-        "o4",
-        "o4",
-        true,
-        &[EXPAND, EDGE, RETAIN],
-        3,
-    );
+    assert_decides(&orders, &environment, "o4", "o4", true);
 }
 
 /// TC-1048 row 5: a cycle returns to its start.
@@ -728,15 +690,7 @@ fn row_5_a_cycle_reaches_its_start() {
         vec![links(&orders, next(), &[("o1", "o2"), ("o2", "o1")])],
         vec![orders.q()],
     );
-    assert_decides(
-        &orders,
-        &environment,
-        "o1",
-        "o1",
-        true,
-        &[EXPAND, EDGE, EXPAND, EDGE, RETAIN],
-        5,
-    );
+    assert_decides(&orders, &environment, "o1", "o1", true);
 }
 
 /// TC-1048 row 6: a cycle that holds no target is `false`, and the repeated
@@ -750,15 +704,7 @@ fn row_6_a_cycle_without_the_target_is_false() {
         vec![links(&orders, next(), &[("o1", "o2"), ("o2", "o1")])],
         vec![orders.q()],
     );
-    assert_decides(
-        &orders,
-        &environment,
-        "o1",
-        "o3",
-        false,
-        &[EXPAND, EDGE, EXPAND, EDGE, RETAIN],
-        5,
-    );
+    assert_decides(&orders, &environment, "o1", "o3", false);
 }
 
 /// TC-1048 row 7: a complete extent with no link is `false`.
@@ -771,15 +717,7 @@ fn row_7_an_empty_complete_extent_is_false() {
         vec![links(&orders, next(), &[])],
         vec![orders.q()],
     );
-    assert_decides(
-        &orders,
-        &environment,
-        "o1",
-        "o2",
-        false,
-        &[EXPAND, RETAIN],
-        2,
-    );
+    assert_decides(&orders, &environment, "o1", "o2", false);
 }
 
 /// TC-1048 row 8: a `Rush` start navigates the base-typed relationship.
@@ -802,7 +740,7 @@ fn row_8_a_subtype_start_reaches_through_the_base_typed_relationship() {
         )],
         vec![orders.q()],
     );
-    let (evaluation, _) = orders.reaches(&r1, &orders.order("o2"), &environment, UNLIMITED);
+    let evaluation = orders.reaches(&r1, &orders.order("o2"), &environment, &route::bounds());
     assert!(boolean(evaluation));
 }
 
@@ -831,29 +769,13 @@ fn row_9_a_repeated_link_charges_each_occurrence_and_is_discovered_once() {
         )],
         vec![orders.q()],
     );
-    assert_decides(
-        &orders,
-        &environment,
-        "o1",
-        "o3",
-        true,
-        &[EXPAND, EDGE, EXPAND, EDGE, EDGE, RETAIN],
-        6,
-    );
+    assert_decides(&orders, &environment, "o1", "o3", true);
     let environment = orders.observe(
         &orders.held(),
         vec![links(&orders, next(), &[("o1", "o2"), ("o1", "o2")])],
         vec![orders.q()],
     );
-    assert_decides(
-        &orders,
-        &environment,
-        "o1",
-        "o5",
-        false,
-        &[EXPAND, EDGE, EXPAND, EDGE, RETAIN],
-        5,
-    );
+    assert_decides(&orders, &environment, "o1", "o5", false);
 }
 
 /// TC-1048 row 10: the inverse role reads `sources`.
@@ -866,67 +788,58 @@ fn row_10_the_inverse_role_walks_the_sources() {
         vec![links(&orders, link(), &[("o1", "o2"), ("o2", "o3")])],
         vec![orders.q()],
     );
-    let (evaluation, _) = orders.run(
+    let evaluation = orders.run(
         "PreIncoming",
         &orders.order("o3"),
         &orders.order("o1"),
         &environment,
-        UNLIMITED,
+        &route::bounds(),
     );
     assert!(boolean(evaluation));
-    let (evaluation, _) = orders.run(
+    let evaluation = orders.run(
         "PreOutgoing",
         &orders.order("o3"),
         &orders.order("o1"),
         &environment,
-        UNLIMITED,
+        &route::bounds(),
     );
     assert!(!boolean(evaluation));
 }
 
-/// `evaluation` is the incomplete outcome with these fields.
-fn assert_incomplete(
-    evaluation: Evaluation,
-    kind: LimitKind,
-    limit: u64,
-    consumed: u64,
-    next_charge: u64,
-    point: ChargePoint,
-) {
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
-        panic!(
-            "expected an incomplete outcome, got {:?}",
-            evaluation.outcome
-        );
+/// `evaluation` is the kernel stop `expected`.
+fn assert_stopped(evaluation: Evaluation, expected: &filament_exact::Stop) {
+    let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = evaluation.outcome else {
+        panic!("expected a stopped outcome, got {:?}", evaluation.outcome);
     };
-    assert_eq!(incomplete.limit_kind, kind);
-    assert_eq!(incomplete.limit, limit);
-    assert_eq!(incomplete.consumed, consumed);
-    assert_eq!(
-        incomplete.next_charge,
-        filament_exact::Integer::from(next_charge)
-    );
-    assert_eq!(incomplete.charge_point, point);
+    assert_eq!(&stop, expected);
 }
 
 fn row_1(
     orders: &Orders,
     environment: &ObjectEnvironment,
-    limits: ScalarLimits,
-) -> (Evaluation, Meter) {
+    bounds: &filament_exact::Bounds,
+) -> Evaluation {
     orders.reaches(
         &orders.order("o1"),
         &orders.order("o3"),
         environment,
-        limits,
+        bounds,
     )
 }
 
-/// TC-1048 row 11: work-unit budgets 5, 4 and 3 over row 1.
+/// Route bounds with `value_occurrences` lowered to `occurrences`.
+fn occurrences(occurrences: u64) -> filament_exact::Bounds {
+    route::bounds_of(filament_exact::ValueLimits {
+        value_occurrences: occurrences,
+        ..route::LIMITS
+    })
+}
+
+/// TC-1048 row 11: row 1 completes on a live handle and a handle cancelled
+/// before the walk stops it with that cause.
 ///
-/// Rows 11 to 14 are partial evidence for FR-049-AC-7 and NFR-009-AC-2: they
-/// cover only the three counters graph reachability charges (`work_units`,
-/// `value_occurrences`, `result_units`), not all ten accounting counters.
+/// Rows 11 and 12 are partial evidence for FR-049-AC-7 and NFR-009-AC-2: they
+/// cover cancellation and the kernel's `value_occurrences` limit only.
 #[trace(
     "TC-1048",
     "FR-365-AC-9",
@@ -937,40 +850,23 @@ fn row_1(
     "FSpec-FR-152-AC-11"
 )]
 #[test]
-fn row_11_work_units_complete_at_five_and_stop_at_the_next_charge_below() {
+fn row_11_a_live_walk_completes_and_a_cancelled_one_stops_with_its_cause() {
     let orders = Orders::base();
     let environment = chain(&orders);
-    let (evaluation, meter) = row_1(
-        &orders,
-        &environment,
-        ScalarLimits {
-            work_units: 5,
-            ..UNLIMITED
+    assert!(boolean(row_1(&orders, &environment, &route::bounds())));
+    assert_stopped(
+        row_1(
+            &orders,
+            &environment,
+            &route::cancelled(filament_exact::CancelCause::Requested),
+        ),
+        &filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
         },
     );
-    assert!(boolean(evaluation));
-    assert_charges(&meter, &[EXPAND, EDGE, EXPAND, EDGE, RETAIN], 5, 1);
-    let (evaluation, _) = row_1(
-        &orders,
-        &environment,
-        ScalarLimits {
-            work_units: 4,
-            ..UNLIMITED
-        },
-    );
-    assert_incomplete(evaluation, LimitKind::WorkUnits, 4, 4, 1, RETAIN);
-    let (evaluation, _) = row_1(
-        &orders,
-        &environment,
-        ScalarLimits {
-            work_units: 3,
-            ..UNLIMITED
-        },
-    );
-    assert_incomplete(evaluation, LimitKind::WorkUnits, 3, 3, 1, EDGE);
 }
 
-/// TC-1048 row 12: value-occurrence budgets 2 and 1 over row 1.
+/// TC-1048 row 12: value-occurrence bounds 2 and 1 over row 1.
 #[trace(
     "TC-1048",
     "FR-365-AC-9",
@@ -981,125 +877,42 @@ fn row_11_work_units_complete_at_five_and_stop_at_the_next_charge_below() {
     "FSpec-FR-152-AC-11"
 )]
 #[test]
-fn row_12_value_occurrences_complete_at_two_and_stop_at_the_second_expand_below() {
+fn row_12_value_occurrences_complete_at_two_and_stop_below() {
     let orders = Orders::base();
     let environment = chain(&orders);
-    let (evaluation, _) = row_1(
-        &orders,
-        &environment,
-        ScalarLimits {
-            value_occurrences: 2,
-            ..UNLIMITED
-        },
-    );
-    assert!(boolean(evaluation));
-    let (evaluation, _) = row_1(
-        &orders,
-        &environment,
-        ScalarLimits {
-            value_occurrences: 1,
-            ..UNLIMITED
-        },
-    );
-    assert_incomplete(evaluation, LimitKind::ValueOccurrences, 1, 1, 2, EXPAND);
+    assert!(boolean(row_1(&orders, &environment, &occurrences(2))));
+    let evaluation = row_1(&orders, &environment, &occurrences(1));
+    let FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+        limit,
+        bound,
+        ..
+    })) = evaluation.outcome
+    else {
+        panic!("one occurrence stops the walk: {:?}", evaluation.outcome);
+    };
+    assert_eq!((limit, bound), (LimitKind::ValueOccurrences, 1));
 }
 
-/// TC-1048 row 13: result-unit budgets 1 and 0 over row 1.
-#[trace(
-    "TC-1048",
-    "FR-365-AC-9",
-    "FR-047-AC-7",
-    "FR-049-AC-7",
-    "NFR-009-AC-2",
-    "FSpec-TC-197",
-    "FSpec-FR-152-AC-11"
-)]
-#[test]
-fn row_13_result_units_complete_at_one_and_stop_at_retain_at_zero() {
-    let orders = Orders::base();
-    let environment = chain(&orders);
-    let (evaluation, _) = row_1(
-        &orders,
-        &environment,
-        ScalarLimits {
-            result_units: 1,
-            projection_bytes: 1,
-            ..UNLIMITED
-        },
-    );
-    assert!(boolean(evaluation));
-    let (evaluation, _) = row_1(
-        &orders,
-        &environment,
-        ScalarLimits {
-            result_units: 0,
-            projection_bytes: 0,
-            ..UNLIMITED
-        },
-    );
-    assert_incomplete(evaluation, LimitKind::ResultUnits, 0, 0, 1, RETAIN);
-}
-
-/// TC-1048 row 14: a zero work-unit limit is real and stops at the start's
-/// expand.
-#[trace("TC-1048", "FR-365-AC-9", "FR-047-AC-7", "FR-049-AC-7", "NFR-009-AC-2")]
-#[test]
-fn row_14_a_zero_work_limit_stops_before_the_start_is_discovered() {
-    let orders = Orders::base();
-    let environment = chain(&orders);
-    let (evaluation, meter) = row_1(
-        &orders,
-        &environment,
-        ScalarLimits {
-            work_units: 0,
-            ..UNLIMITED
-        },
-    );
-    assert_incomplete(evaluation, LimitKind::WorkUnits, 0, 0, 1, EXPAND);
-    assert_eq!(admitted_charge_points(&meter), []);
-}
-
-/// TC-1048 row 15: repeated runs start fresh and change nothing.
+/// TC-1048 row 15: repeated runs start fresh and change nothing, a cancelled
+/// run between them included.
 #[trace("TC-1048", "FR-365-AC-12")]
 #[test]
 fn row_15_repeated_runs_are_equal_and_leave_the_observation_unchanged() {
     let orders = Orders::base();
     let environment = chain(&orders);
     let before = format!("{environment:?}");
-    let mut seen = Vec::new();
-    for work_units in [
-        UNLIMITED.work_units,
-        UNLIMITED.work_units,
-        4,
-        UNLIMITED.work_units,
-    ] {
-        let (evaluation, meter) = row_1(
-            &orders,
-            &environment,
-            ScalarLimits {
-                work_units,
-                ..UNLIMITED
-            },
-        );
-        seen.push((
-            work_units,
-            format!("{:?}", evaluation.outcome),
-            admitted_charge_points(&meter),
-        ));
-    }
-    assert_eq!(seen[0].1, seen[1].1);
-    assert_eq!(seen[0].2, seen[1].2);
+    let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
+    let live = route::bounds();
+    let seen: Vec<String> = [&live, &live, &cancelled, &live]
+        .into_iter()
+        .map(|bounds| format!("{:?}", row_1(&orders, &environment, bounds).outcome))
+        .collect();
+    assert_eq!(seen[0], seen[1]);
     assert_eq!(
-        seen[0].1, seen[3].1,
-        "the incomplete run changes no later result"
+        seen[0], seen[3],
+        "the cancelled run changes no later result"
     );
-    assert_eq!(seen[0].2, seen[3].2);
-    assert_eq!(
-        seen[0].2,
-        [EXPAND, EDGE, EXPAND, EDGE, RETAIN],
-        "the complete runs' charges"
-    );
-    assert_ne!(seen[2].1, seen[0].1, "the 4 run is incomplete");
+    assert_ne!(seen[2], seen[0], "the cancelled run stops");
     assert_eq!(
         format!("{environment:?}"),
         before,
@@ -1141,7 +954,7 @@ fn row_16_an_unlisted_or_incomplete_extent_is_incomplete_after_the_start_expand(
         (&unlisted, "o3"),
         (&partial, "o2"),
     ] {
-        let (evaluation, meter) = orders.reaches(&o1, &orders.order(goal), environment, UNLIMITED);
+        let evaluation = orders.reaches(&o1, &orders.order(goal), environment, &route::bounds());
         let (code, cause, fields) = refusal(evaluation);
         assert_eq!(
             (code.as_str(), cause.as_str()),
@@ -1151,7 +964,6 @@ fn row_16_an_unlisted_or_incomplete_extent_is_incomplete_after_the_start_expand(
             fields,
             BTreeMap::from([("relationship", next().node), ("receiver", "o1".to_owned()),])
         );
-        assert_charges(&meter, &[EXPAND], 1, 0);
     }
 }
 
@@ -1173,15 +985,7 @@ fn row_17_a_neighbour_count_outside_the_end_bound_refuses_nothing() {
             )],
             vec![orders.q()],
         );
-        assert_decides(
-            &orders,
-            &environment,
-            "o1",
-            "o5",
-            false,
-            &[EXPAND, EDGE, EXPAND, EDGE, EXPAND, EDGE, EXPAND, RETAIN],
-            8,
-        );
+        assert_decides(&orders, &environment, "o1", "o5", false);
     }
 }
 
@@ -1204,11 +1008,17 @@ fn row_18_each_clause_reads_its_own_observations_extent() {
     );
     for (clause, expected) in [("PreNext", true), ("PostNext", false)] {
         let observations = orders.observations(clause, &o1, &o2, Some(&pre), Some(&post));
-        let mut meter = Meter::new(UNLIMITED);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
         let report = orders
             .package
             .evaluate_clause(
-                &QualifiedName::unqualified(clause).unwrap(),
+                &QualifiedName::unqualified(
+                    clause,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .unwrap(),
                 &observations,
                 &mut meter,
             )
@@ -1243,15 +1053,7 @@ fn row_19_another_relationship_or_a_field_is_never_read() {
         ],
         vec![orders.q()],
     );
-    assert_decides(
-        &orders,
-        &environment,
-        "o1",
-        "o3",
-        false,
-        &[EXPAND, RETAIN],
-        2,
-    );
+    assert_decides(&orders, &environment, "o1", "o3", false);
 }
 
 fn assert_neighbour_refusal(evaluation: Evaluation, cause: (&str, &str), reference: &str) {
@@ -1281,14 +1083,13 @@ fn row_20_a_dangling_neighbour_refuses_before_its_edge_charge_even_as_the_target
         vec![orders.q()],
     );
     for goal in ["o3", "d9"] {
-        let (evaluation, meter) = orders.reaches(
+        let evaluation = orders.reaches(
             &orders.order("o1"),
             &orders.order(goal),
             &environment,
-            UNLIMITED,
+            &route::bounds(),
         );
         assert_neighbour_refusal(evaluation, DANGLING, "d9");
-        assert_charges(&meter, &[EXPAND, EDGE, EXPAND], 3, 0);
     }
 }
 
@@ -1307,17 +1108,16 @@ fn row_21_the_first_neighbour_in_order_that_is_not_present_decides() {
     };
     let (o1, o2, o3) = (orders.order("o1"), orders.order("o2"), orders.order("o3"));
     let s9 = orders.at("Rush", "s9");
-    let (evaluation, meter) = orders.reaches(
+    let evaluation = orders.reaches(
         &o1,
         &o3,
         &environment(&[(o1.clone(), o2.clone()), (o2.clone(), s9)]),
-        UNLIMITED,
+        &route::bounds(),
     );
     assert_neighbour_refusal(evaluation, UNDECIDABLE, "s9");
-    assert_charges(&meter, &[EXPAND, EDGE, EXPAND], 3, 0);
 
     let (s1, d2) = (orders.at("Rush", "s1"), orders.at("Order", "d2"));
-    let (evaluation, meter) = orders.reaches(
+    let evaluation = orders.reaches(
         &o1,
         &o3,
         &environment(&[
@@ -1325,7 +1125,7 @@ fn row_21_the_first_neighbour_in_order_that_is_not_present_decides() {
             (o2.clone(), s1.clone()),
             (o2.clone(), d2.clone()),
         ]),
-        UNLIMITED,
+        &route::bounds(),
     );
     // Reference-key order is (universe, type, id), so the type identities
     // decide which of the two sorts first. The expected outcome is derived
@@ -1336,7 +1136,6 @@ fn row_21_the_first_neighbour_in_order_that_is_not_present_decides() {
         (DANGLING, "d2")
     };
     assert_neighbour_refusal(evaluation, cause, first);
-    assert_charges(&meter, &[EXPAND, EDGE, EXPAND], 3, 0);
 }
 
 /// TC-1048 row 22: a dangling or undecidable start decides before any charge.
@@ -1349,24 +1148,26 @@ fn row_22_a_missing_start_decides_before_any_charge() {
         vec![links(&orders, next(), &[])],
         vec![orders.q()],
     );
-    let (evaluation, meter) =
-        orders.reaches(&orders.order("d9"), &orders.order("o1"), &closed, UNLIMITED);
+    let evaluation = orders.reaches(
+        &orders.order("d9"),
+        &orders.order("o1"),
+        &closed,
+        &route::bounds(),
+    );
     assert_neighbour_refusal(evaluation, DANGLING, "d9");
-    assert_charges(&meter, &[], 0, 0);
 
     let spare = orders.observe(
         &orders.held(),
         vec![links(&orders, next(), &[])],
         orders.spare_rows(),
     );
-    let (evaluation, meter) = orders.reaches(
+    let evaluation = orders.reaches(
         &orders.at("Rush", "s9"),
         &orders.order("o1"),
         &spare,
-        UNLIMITED,
+        &route::bounds(),
     );
     assert_neighbour_refusal(evaluation, UNDECIDABLE, "s9");
-    assert_charges(&meter, &[], 0, 0);
 }
 
 /// The one-or-more-edge closure of `edges` (a function from node to at most
@@ -1448,12 +1249,12 @@ fn row_23_every_small_graph_agrees_with_the_independent_closure() {
                     );
                     for from in 0..count {
                         for to in 0..count {
-                            let (evaluation, _) = orders.run(
+                            let evaluation = orders.run(
                                 clause,
                                 &objects[from],
                                 &objects[to],
                                 &environment,
-                                UNLIMITED,
+                                &route::bounds(),
                             );
                             assert_eq!(
                                 boolean(evaluation),
@@ -1485,25 +1286,26 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
         )]))
     };
 
-    let (at_the_bound, meter) = orders.reaches(
+    let at_the_bound = orders.reaches(
         &orders.order("o1"),
         &orders.order("o3"),
         &observed(2),
-        UNLIMITED,
+        &route::bounds(),
     );
     assert!(
         boolean(at_the_bound),
         "decided as for an unbounded population"
     );
-    assert_charges(&meter, &[EXPAND, EDGE, EXPAND, EDGE, RETAIN], 5, 1);
 
-    let (above, meter) = orders.reaches(
+    let above = orders.reaches(
         &orders.order("o1"),
         &orders.order("o3"),
         &observed(3),
-        UNLIMITED,
+        &route::bounds(),
     );
-    let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) = &above.outcome else {
+    let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal)))) =
+        &above.outcome
+    else {
         panic!("expected a kernel refusal, got {:?}", above.outcome);
     };
     assert!(matches!(
@@ -1514,9 +1316,15 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
             ..
         }
     ));
-    let record = fsl_eval::value::refusal_record(&above, |location| {
-        orders.package.checker_record().region(location)
-    })
+    let record = fsl_eval::value::refusal_record(
+        &above,
+        |location| orders.package.checker_record().region(location),
+        &fsl_foundation::diagnostic::Spelling::new(
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ),
+    )
+    .expect("the refusal values spell")
     .expect("cardinality_out_of_bound has a catalog code");
     assert_eq!(
         record.code(),
@@ -1535,18 +1343,17 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
         [("bound", "[0, 2]"), ("collection", "set"), ("count", "3")],
         "the maximum 2 and the count 3"
     );
-    assert_charges(&meter, &[], 0, 0);
 
     // Without the bound the same observation is decided.
     let unbounded = Orders::base();
-    let (decided, _) = unbounded.reaches(
+    let decided = unbounded.reaches(
         &unbounded.order("o1"),
         &unbounded.order("o3"),
         &chain(&unbounded).with_population_sizes(BTreeMap::from([(
             fsl_semantics::model::key::PopulationKey::decode(population),
             3,
         )])),
-        UNLIMITED,
+        &route::bounds(),
     );
     assert!(boolean(decided));
 }
@@ -1571,15 +1378,20 @@ fn a_bounded_population_refuses_for_a_clause_that_never_evaluates_a_reaches() {
                 fsl_semantics::model::key::PopulationKey::decode(population.clone()),
                 count,
             )]));
-            let (evaluation, meter) = orders.run(
+            let evaluation = orders.run(
                 clause,
                 &orders.order("o1"),
                 &orders.order("o3"),
                 &environment,
-                UNLIMITED,
+                &route::bounds(),
             );
             match (&evaluation.outcome, refused) {
-                (FamilyOutcome::Evaluated(Outcome::Refused(refusal)), true) => {
+                (
+                    FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                        SemanticStop::Refused(refusal),
+                    ))),
+                    true,
+                ) => {
                     assert!(
                         matches!(
                             refusal,
@@ -1591,7 +1403,6 @@ fn a_bounded_population_refuses_for_a_clause_that_never_evaluates_a_reaches() {
                         ),
                         "{clause}: {refusal:?}"
                     );
-                    assert_charges(&meter, &[], 0, 0);
                 }
                 (FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))), false) => {}
                 (other, _) => panic!("{clause} over {count} objects: {other:?}"),
@@ -1601,8 +1412,8 @@ fn a_bounded_population_refuses_for_a_clause_that_never_evaluates_a_reaches() {
 }
 
 /// The chain `o1 -> o2 -> ... -> o{objects}` of `Order/next` links, and
-/// `reaches(o1, o{objects})` over it under `limits`.
-fn reach_far_end(objects: usize, limits: ScalarLimits) -> (Evaluation, Meter) {
+/// `reaches(o1, o{objects})` over it under `bounds`.
+fn reach_far_end(objects: usize, bounds: &filament_exact::Bounds) -> Evaluation {
     let orders = Orders::base();
     let names: Vec<String> = (1..=objects).map(|index| format!("o{index}")).collect();
     let held: Vec<ObjectReference> = names.iter().map(|name| orders.order(name)).collect();
@@ -1615,52 +1426,28 @@ fn reach_far_end(objects: usize, limits: ScalarLimits) -> (Evaluation, Meter) {
         vec![Orders::extent(next(), true, pairs)],
         vec![orders.q()],
     );
-    orders.reaches(&held[0], &held[objects - 1], &environment, limits)
+    orders.reaches(&held[0], &held[objects - 1], &environment, bounds)
 }
 
-/// TC-137: a 10,000-object graph chain completes on a 512 KiB stack, spends
-/// the per-link work times the links, and stops one unit below that work.
-/// The per-link work is measured on short chains of the same shape.
+/// TC-137: a 10,000-object graph chain completes on a 512 KiB stack, and a
+/// cancelled handle stops it with its cause.
 #[trace("TC-137")]
 #[test]
 fn a_ten_thousand_object_chain_reaches_its_far_end_on_a_512_kib_stack() {
     const OBJECTS: usize = 10_000;
-    let work = |objects: usize| {
-        let (evaluation, meter) = reach_far_end(objects, UNLIMITED);
-        assert!(boolean(evaluation));
-        meter.consumed(LimitKind::WorkUnits)
-    };
-    let (three, four, five) = (work(3), work(4), work(5));
-    let per_link = four - three;
-    assert_eq!(five - four, per_link, "work is linear in the links");
-    let expected = three + per_link * (OBJECTS as u64 - 3);
-
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(move || {
-            let (evaluation, meter) = reach_far_end(OBJECTS, UNLIMITED);
-            assert!(boolean(evaluation));
-            assert_eq!(meter.consumed(LimitKind::WorkUnits), expected);
-            let (evaluation, _) = reach_far_end(
-                OBJECTS,
-                ScalarLimits {
-                    work_units: expected - 1,
-                    ..UNLIMITED
+            assert!(boolean(reach_far_end(OBJECTS, &route::bounds())));
+            assert_stopped(
+                reach_far_end(
+                    OBJECTS,
+                    &route::cancelled(filament_exact::CancelCause::Deadline),
+                ),
+                &filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Deadline,
                 },
             );
-            let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = evaluation.outcome else {
-                panic!("one unit below the total stops the run");
-            };
-            assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(record.limit, expected - 1);
-            let (evaluation, _) = reach_far_end(
-                OBJECTS,
-                ScalarLimits {
-                    work_units: expected,
-                    ..UNLIMITED
-                },
-            );
-            assert!(boolean(evaluation));
         })
         .expect("spawn a 512 KiB thread")
         .join()
@@ -1722,12 +1509,12 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
             "FavLoop",
             &orders.at("Person", "p1"),
             &environment(orders, count),
-            UNLIMITED,
+            &route::bounds(),
         )
     };
 
-    let (at_the_bound, meter) = run(&bounded, 4);
-    let (reference, reference_meter) = run(&unbounded, 4);
+    let at_the_bound = run(&bounded, 4);
+    let reference = run(&unbounded, 4);
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(_))) = &at_the_bound.outcome
     else {
         panic!(
@@ -1740,13 +1527,11 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
         format!("{:?}", reference.outcome),
         "decided as for an unbounded population"
     );
-    assert_eq!(
-        admitted_charge_points(&meter),
-        admitted_charge_points(&reference_meter)
-    );
 
-    let (above, meter) = run(&bounded, 5);
-    let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) = &above.outcome else {
+    let above = run(&bounded, 5);
+    let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal)))) =
+        &above.outcome
+    else {
         panic!("expected a kernel refusal, got {:?}", above.outcome);
     };
     assert!(matches!(
@@ -1757,9 +1542,15 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
             ..
         }
     ));
-    let record = fsl_eval::value::refusal_record(&above, |location| {
-        bounded.package.checker_record().region(location)
-    })
+    let record = fsl_eval::value::refusal_record(
+        &above,
+        |location| bounded.package.checker_record().region(location),
+        &fsl_foundation::diagnostic::Spelling::new(
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ),
+    )
+    .expect("the refusal values spell")
     .expect("cardinality_out_of_bound has a catalog code");
     let fields: Vec<(&str, &str)> = record
         .fields()
@@ -1770,5 +1561,4 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
         fields,
         [("bound", "[0, 4]"), ("collection", "set"), ("count", "5")]
     );
-    assert_charges(&meter, &[], 0, 0);
 }

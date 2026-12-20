@@ -15,7 +15,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_observations, AdmittedObservations, AnchorKind, ClauseFacts, ClauseSelection,
@@ -31,10 +31,15 @@ use crate::value::{CheckedPackageEvaluation, ClauseEvaluation};
 use fsl_foundation::QualifiedName;
 
 fn fixture(run: impl FnOnce(&CheckedPackage, &[(QualifiedName, AdmittedObservations)])) {
-    let models = fsl_model_intake::package_input([include_bytes!(
-        "../../../../../examples/config-version/model.semantic-ir.json"
+    let (bounds, storage) = crate::test_support::context();
+    let models = fsl_model_intake::package_input(
+        [
+            include_bytes!("../../../../../examples/config-version/model.semantic-ir.json")
+                .as_slice(),
+        ],
+        &bounds,
+        &storage,
     )
-    .as_slice()])
     .expect("original selected model");
     let parser = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
@@ -56,6 +61,8 @@ invariant BetaTrue using v on M::ConfigVersion at current { true }
         &unit.selections().models,
         &models,
         ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("original admitted model selection");
     let graph = PackageDeclarations::assemble(
@@ -64,6 +71,8 @@ invariant BetaTrue using v on M::ConfigVersion at current { true }
         unit,
         selected,
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("original declarations")
     .check(
@@ -127,10 +136,12 @@ invariant BetaTrue using v on M::ConfigVersion at current { true }
                 },
             },
             ObservationLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("actual checked clause observation admission");
         clauses.push((
-            QualifiedName::unqualified(name).expect("native name"),
+            QualifiedName::unqualified(name, &bounds, &storage).expect("native name"),
             observed,
         ));
     }
@@ -234,6 +245,7 @@ impl ClauseSetPolicy for Host<'_> {
             name,
             observations,
             self.package.checker_record().scope().types(),
+            &self.ctx.borrow(),
         )
     }
     fn clause_using(
@@ -269,7 +281,11 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
             .map(|(name, observed)| (name, observed))
             .collect();
         for stopped in [false, true] {
-            let owner = DiagnosticBudget::new(1_000_000, SCALAR_LIMITS_UNLIMITED, &Cancel::new());
+            let owner = DiagnosticBudget::new(
+                1_000_000,
+                crate::test_support::value_limits(),
+                &Cancel::new(),
+            );
             let cancel = Cancel::new();
             if stopped {
                 cancel.cancel(CancelCause::Requested);
@@ -326,7 +342,7 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
 #[test]
 fn clause_result_zero_grant_never_debits_an_unproduced_future_slot() {
     fixture(|package, clauses| {
-        let owner = DiagnosticBudget::new(0, SCALAR_LIMITS_UNLIMITED, &Cancel::new());
+        let owner = DiagnosticBudget::new(0, crate::test_support::value_limits(), &Cancel::new());
         let bounds = test_bounds();
         let host = Host::new(package, true, Some(&owner), &bounds);
         let group = [(&clauses[0].0, &clauses[0].1)];

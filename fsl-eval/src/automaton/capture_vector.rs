@@ -141,7 +141,9 @@ mod tests {
         let (bounds, storage) = crate::test_support::context();
         into_stop(filament_exact::from_admitted_slots(
             node,
-            Box::new([FieldValue::Present(Value::Bytes(bytes))]),
+            Box::new([FieldValue::Present(
+                Value::bytes(&bytes, &bounds, &storage).expect("identity bytes fit"),
+            )]),
             &bounds,
             &storage,
         ))

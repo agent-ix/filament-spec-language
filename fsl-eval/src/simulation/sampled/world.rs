@@ -261,12 +261,16 @@ impl World {
         evaluator: &dyn fsl_semantics::model::reward::RewardEvaluator,
     ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
+        let bounds = crate::simulation::test_route::bounds();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30);
         let profiles = profiles
             .iter()
             .map(|(name, identity)| format!("profile {name} = \"{identity}\";\n"))
             .collect::<String>();
         let document = model.document_with(queries);
-        let packages = fsl_model_intake::package_input([document.as_slice()]).expect("one model");
+        let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage)
+            .expect("one model");
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\
              model M = \"{}\";\n{}\n",
@@ -286,6 +290,8 @@ impl World {
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
@@ -303,11 +309,13 @@ impl World {
             built,
             models,
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .expect("the unit assembles");
         // FR-302: link the dispatch table of each family a call may name.
         declarations
-            .link_dispatch(ModelNormalizationLimits::default())
+            .link_dispatch(ModelNormalizationLimits::default(), &bounds, &storage)
             .unwrap_or_else(|refusals| panic!("the dispatch links: {refusals:#?}"));
         let graph = declarations
             .check(CheckMode::Linked, CheckingLimits::default(), evaluator)
@@ -419,8 +427,11 @@ impl World {
 
 /// `system`'s one initial state.
 pub(crate) fn initial(system: &ModelSystem<'_>) -> ModelSimState {
-    let [state] = <[_; 1]>::try_from(system.try_initial().expect("one initial state is admitted"))
-        .expect("one initial state");
+    let [state] = <[_; 1]>::try_from(
+        crate::simulation::test_route::with_ctx(|ctx| system.try_initial(ctx))
+            .expect("one initial state is admitted"),
+    )
+    .expect("one initial state");
     state
 }
 
@@ -434,7 +445,7 @@ pub(crate) fn field(state: &ModelSimState, field: &str) -> filament_exact::Value
         .flat_map(|objects| objects.values())
         .flat_map(|object| object.fields.iter())
         .find(|(key, _)| key.node.ends_with(&suffix))
-        .map(|(_, value)| value.clone())
+        .map(|(_, value)| crate::test_support::copy(value))
         .unwrap_or_else(|| panic!("no field {field}"))
 }
 

@@ -6358,11 +6358,17 @@ fn text_normalization_specs(
         "\u{fb01}",
     ];
     let profile = text_type.profile();
+    // A witness longer than the domain is skipped below, not refused: it is
+    // retained under the profile alone, then measured against the domain.
+    // A minimum of 0 never exceeds the maximum, so the type always exists.
+    let Ok(unbounded) = filament_exact::TextType::new(0, u64::MAX, profile) else {
+        return Ok(Vec::new());
+    };
     let mut seen = std::collections::BTreeSet::new();
     let mut specs = Vec::new();
     for spelling in WITNESSES {
         let text = crate::value::stop::into_stop(filament_exact::text_from_str(
-            spelling, text_type, bounds, storage,
+            spelling, &unbounded, bounds, storage,
         ))?;
         let retained = text.retained().to_owned();
         let length = profile.length(&retained, bounds, storage)?;
@@ -8320,16 +8326,30 @@ mod staged_tests {
     use ix_trace_rs::trace;
 
     /// The recursive nesting [`Staged`] replaced.
-    fn through<'s>(
+    fn through(
         state: ModelSimState,
-        stages: &'s [InitialStage],
-    ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
+        stages: &[InitialStage],
+        ctx: &EvalContext<'_>,
+        out: &mut Vec<ModelSimState>,
+    ) {
         match stages.split_first() {
-            None => Box::new(std::iter::once(state)),
+            None => out.push(state),
             Some((stage, rest)) => {
-                Box::new(ranged(state, stage).flat_map(move |next| through(next, rest)))
+                let mut level = initial_domain::ranged::ordinary(state, stage);
+                while let Some(next) = level.next_with(ctx) {
+                    through(next.expect("a stage value"), rest, ctx, out);
+                }
             }
         }
+    }
+
+    /// Every state `staged` yields, in order.
+    fn drained(mut staged: Staged<'_>, ctx: &EvalContext<'_>) -> Vec<ModelSimState> {
+        let mut states = Vec::new();
+        while let Some(state) = staged.next_with(ctx).expect("no stop") {
+            states.push(state);
+        }
+        states
     }
 
     fn key(node: &str) -> DeclarationKey {
@@ -8413,13 +8433,15 @@ mod staged_tests {
                             stage(choices / 4_usize.pow(u32::try_from(at).expect("small")), at)
                         })
                         .collect();
-                    let state = base(objects);
-                    let expected: Vec<String> = through(state.clone(), &stages)
-                        .map(|state| shown(&state))
-                        .collect();
-                    let actual: Vec<String> = Staged::new(state, &stages)
-                        .map(|state| shown(&state))
-                        .collect();
+                    let (expected, actual) = crate::simulation::test_route::with_ctx(|ctx| {
+                        let mut nested = Vec::new();
+                        through(base(objects), &stages, ctx, &mut nested);
+                        let staged = drained(Staged::new(base(objects), &stages), ctx);
+                        (
+                            nested.iter().map(shown).collect::<Vec<String>>(),
+                            staged.iter().map(shown).collect::<Vec<String>>(),
+                        )
+                    });
                     assert_eq!(actual, expected);
                     seen += actual.len();
                 }
@@ -8437,12 +8459,14 @@ mod staged_tests {
             .stack_size(512 * 1024)
             .spawn(|| {
                 let stages: Vec<InitialStage> = (0..100_000).map(|at| stage(2, at)).collect();
-                let mut states = Staged::new(base(1), &stages);
-                assert!(states.next().is_some());
-                assert!(states.next().is_none());
-                let mut dropped = Staged::new(base(1), &stages);
-                assert!(dropped.next().is_some());
-                drop(dropped);
+                crate::simulation::test_route::with_ctx(|ctx| {
+                    let mut states = Staged::new(base(1), &stages);
+                    assert!(states.next_with(ctx).expect("no stop").is_some());
+                    assert!(states.next_with(ctx).expect("no stop").is_none());
+                    let mut dropped = Staged::new(base(1), &stages);
+                    assert!(dropped.next_with(ctx).expect("no stop").is_some());
+                    drop(dropped);
+                });
             })
             .expect("the thread starts")
             .join()

@@ -20,7 +20,7 @@ impl Encode for Clock<'_, '_, '_> {
 fn reference_scalar_clock_writer_matches_original_source_identity_and_limits() {
     let world = world(&rpc_unit(4, ""));
     let system = system(&world);
-    let timed = TimedSystem::new(&system, "M").expect("the authentic timed source");
+    let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("the authentic timed source");
     assert!(!timed.places().is_empty());
     for place in 0..timed.places().len() {
         let original = timed

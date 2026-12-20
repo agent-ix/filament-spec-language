@@ -398,11 +398,19 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::EvalContext;
     use crate::simulation::model::ModelCheckInput;
     use crate::simulation::sampled::world::{Model, World};
     use crate::simulation::subject::InitialStateRefusal;
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    fn drain(
+        mut initials: crate::simulation::model::AdmittedInitials<'_, '_>,
+        ctx: &EvalContext<'_>,
+    ) -> Vec<Result<ModelSimState, InitialStateRefusal>> {
+        std::iter::from_fn(|| initials.pull(ctx)).collect()
+    }
 
     #[test]
     #[trace("FR-120-AC-37", "FR-126-AC-26", "FR-259-AC-6", "FR-259-AC-7")]
@@ -422,7 +430,10 @@ mod tests {
         .with_universe_keys(&["a", "b"]);
         let mut request = world.request_input(ModelCheckInput::source(&world.package), 1_000);
         request.initial.clear();
-        let mut system = ModelSystem::new_for_initial_domain(request).expect("initial domain");
+        let bounds = crate::simulation::test_route::bounds();
+        let mut ctx = crate::simulation::test_route::root(&bounds);
+        let mut system =
+            ModelSystem::new_for_initial_domain(request, &mut ctx).expect("initial domain");
         let base = system.initial_base.first_mut().expect("skeletal base");
         let objects = base
             .state_mut()
@@ -433,16 +444,18 @@ mod tests {
         let shared = objects.get("a").expect("a").clone();
         Arc::make_mut(objects).insert(Arc::<str>::from("b"), shared);
         assert!(Arc::ptr_eq(&objects["a"], &objects["b"]));
-        let states: Vec<_> = system
-            .generated_initial_for_check(4, None)
+        let states: Vec<_> = drain(system.generated_initial_for_check(4, None), &ctx)
+            .into_iter()
             .collect::<Result<_, _>>()
             .expect("all four assignments fit");
         let value = |state: &ModelSimState, key: &str| {
             let objects = state.state().populations.values().next().expect("cells");
-            let Value::Integer(value) = objects[key].fields.values().next().expect("value") else {
+            let Value::Integer(value) = &**objects[key].fields.values().next().expect("value")
+            else {
                 panic!("integer value")
             };
-            value.to_string()
+            let (bounds, storage) = crate::test_support::context();
+            crate::test_support::built(value.to_decimal_text(&bounds, &storage)).to_string()
         };
         assert_eq!(
             states
@@ -452,7 +465,7 @@ mod tests {
             [("0", "0"), ("0", "1"), ("1", "0"), ("1", "1")]
                 .map(|(a, b)| (a.to_owned(), b.to_owned()))
         );
-        let limited: Vec<_> = system.generated_initial_for_check(3, None).collect();
+        let limited = drain(system.generated_initial_for_check(3, None), &ctx);
         assert_eq!(limited.len(), 4);
         for (entry, full) in limited.iter().take(3).zip(&states) {
             let state = entry.as_ref().expect("admitted prefix");
@@ -503,17 +516,17 @@ mod tests {
         let before = system.generated_initial_count();
         for (index, expected) in states.iter().take(3).enumerate() {
             distinct.set(index);
-            let root = roots.next().unwrap().expect("two canonical roots fit");
+            let root = roots.pull(&ctx).unwrap().expect("two canonical roots fit");
             assert_eq!(
                 (value(&root, "a"), value(&root, "b")),
                 (value(expected, "a"), value(expected, "b"))
             );
         }
         assert!(matches!(
-            roots.next(),
+            roots.pull(&ctx),
             Some(Err(InitialStateRefusal::OverBudget(2)))
         ));
-        assert!(roots.next().is_none());
+        assert!(roots.pull(&ctx).is_none());
         #[cfg(feature = "test-support")]
         assert_eq!(system.generated_initial_count() - before, 3);
         let exact = states
@@ -521,7 +534,7 @@ mod tests {
             .map(|state| {
                 u64::try_from(
                     system
-                        .state_key(state, IdentityLimits::default())
+                        .state_key(state, IdentityLimits::default(), &ctx)
                         .expect("complete initial key")
                         .0
                         .len(),
@@ -531,14 +544,17 @@ mod tests {
             .max()
             .expect("four initial states");
         for bound in [exact, IdentityLimits::default().input_bytes, u64::MAX] {
-            let generated = system
-                .generated_initial_for_check_with_identity(
+            let generated = drain(
+                system.generated_initial_for_check_with_identity(
                     4,
                     Some(&group),
                     IdentityLimits { input_bytes: bound },
-                )
-                .collect::<Result<Vec<_>, _>>()
-                .expect("symmetric initial keys fit the complete allowance");
+                ),
+                &ctx,
+            )
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .expect("symmetric initial keys fit the complete allowance");
             assert_eq!(generated.len(), states.len());
         }
         let declaration_bound = u64::try_from(
@@ -559,7 +575,7 @@ mod tests {
                     IdentityLimits { input_bytes: bound },
                     Some(&distinct),
                 )
-                .next()
+                .pull(&ctx)
                 .expect("bounded projection");
             let Err(InitialStateRefusal::Encoding(EncodingRefusal::Limit(limit))) = bounded else {
                 panic!("identity refusal precedes comparison with the admitted prefix");
@@ -573,7 +589,7 @@ mod tests {
                     Some(&group),
                     IdentityLimits { input_bytes: bound },
                 )
-                .next()
+                .pull(&ctx)
                 .expect("first recipe settles");
             let Err(InitialStateRefusal::Encoding(EncodingRefusal::Limit(limit))) = denied else {
                 panic!("symmetry pre-sort and final writer preserve typed identity refusal");
@@ -593,17 +609,17 @@ mod tests {
         let before = system.generated_initial_count();
         let mut mapped = system.initial_distinct_for_mapping(2);
         for expected in states.iter().take(2) {
-            let state = mapped.next().unwrap().expect("admitted image");
+            let state = mapped.pull(&ctx).unwrap().expect("admitted image");
             assert_eq!(
                 (value(&state, "a"), value(&state, "b")),
                 (value(expected, "a"), value(expected, "b"))
             );
         }
         assert!(matches!(
-            mapped.next(),
+            mapped.pull(&ctx),
             Some(Err(InitialStateRefusal::OverBudget(2)))
         ));
-        assert!(mapped.next().is_none());
+        assert!(mapped.pull(&ctx).is_none());
         #[cfg(feature = "test-support")]
         assert_eq!(system.generated_initial_count() - before, 3);
     }

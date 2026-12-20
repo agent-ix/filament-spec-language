@@ -306,7 +306,9 @@ fn take_effective<'t>(
         ) else {
             return Ok(None);
         };
-        originals.try_reserve(1).map_err(|_| allocation::<OriginalDeclarationKey>(1))?;
+        originals
+            .try_reserve(1)
+            .map_err(|_| allocation::<OriginalDeclarationKey>(1))?;
         originals.push(OriginalDeclarationKey::construct(
             String::from(package),
             String::from(node),
@@ -330,7 +332,12 @@ fn take_effective<'t>(
     }
     let mut id: Option<EffectiveId> = None;
     for original in originals.into_iter().rev() {
-        id = Some(EffectiveId::construct(id.as_ref(), original, bounds, storage)?);
+        id = Some(EffectiveId::construct(
+            id.as_ref(),
+            original,
+            bounds,
+            storage,
+        )?);
     }
     Ok(id.map(|id| (id, rest)))
 }
@@ -352,10 +359,7 @@ fn take_reference<'t>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Parsed<(ObjectReference, &'t str)> {
-    let Some((identity, rest)) = text
-        .strip_prefix(r#"{"identity":"#)
-        .and_then(take_json)
-    else {
+    let Some((identity, rest)) = text.strip_prefix(r#"{"identity":"#).and_then(take_json) else {
         return Ok(None);
     };
     let Some(rest) = rest.strip_prefix(r#","object_type":"#) else {
@@ -1306,12 +1310,45 @@ pub(super) fn with_initial_model_key<T>(
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        from_admitted, CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp,
-        UnitId, Uuid, ValueType,
+        CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp, UnitId, Uuid,
+        ValueType,
     };
     use ix_trace_rs::trace;
 
     use super::*;
+
+    use crate::test_support::{built, context, copy, copy_type};
+
+    /// An owner roomy enough for the deep fixture identity chains.
+    fn roomy() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let (bounds, _) = context();
+        (
+            bounds,
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
+        )
+    }
+
+    /// The object reference `object` of fixture type `owned` in universe `[1]`.
+    fn reference_to(owned: EffectiveId, object: &str) -> ObjectReference {
+        let (bounds, storage) = context();
+        let object = built(filament_exact::ObjectId::construct(
+            object.to_owned(),
+            &bounds,
+            &storage,
+        ));
+        built(ObjectReference::construct(
+            crate::test_ids::universe_id([1]),
+            owned,
+            object,
+            &bounds,
+            &storage,
+        ))
+    }
+
+    fn parsed(text: &str) -> Option<ObjectReference> {
+        let (bounds, storage) = roomy();
+        built(parse_reference(text, &bounds, &storage))
+    }
 
     fn held_ordering_value() -> Enc {
         Enc::Map(vec![
@@ -1385,7 +1422,9 @@ mod tests {
     fn uuid_and_timestamp_encode_in_their_typed_forms() {
         let uuid = Uuid::from_canonical_text("00112233-4455-6677-8899-aabbccddeeff")
             .expect("canonical UUID");
-        let timestamp = Timestamp::from_canonical_text("-1").expect("canonical timestamp");
+        let (bounds, storage) = context();
+        let timestamp =
+            Timestamp::from_canonical_text("-1", &bounds, &storage).expect("canonical timestamp");
         let typing = Typing::none();
 
         assert_eq!(
@@ -1408,17 +1447,21 @@ mod tests {
     #[test]
     fn uuid_and_timestamp_sets_encode_in_canonical_byte_order() {
         let uuid = |value| Value::Uuid(Uuid::from_canonical_text(value).expect("canonical UUID"));
+        let (bounds, storage) = context();
         let timestamp = |value| {
-            Value::Timestamp(Timestamp::from_canonical_text(value).expect("canonical timestamp"))
+            Value::Timestamp(
+                Timestamp::from_canonical_text(value, &bounds, &storage)
+                    .expect("canonical timestamp"),
+            )
         };
-        let ids = from_admitted(
+        let ids = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, ValueType::Uuid, None),
             vec![
                 uuid("00112233-4455-6677-8899-aabbccddeeff"),
                 uuid("00112233-4455-6677-8899-aabbccddeefe"),
             ],
         );
-        let times = from_admitted(
+        let times = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, ValueType::Timestamp, None),
             vec![timestamp("2"), timestamp("10")],
         );
@@ -1441,10 +1484,15 @@ mod tests {
     /// FR-120: a unit identity is written as its UnitId text.
     #[test]
     fn a_unit_encodes_as_its_identity_text() {
-        let unit = UnitId::compound(vec![
-            (crate::test_ids::node_key([1]), Integer::from(1_i64)),
-            (crate::test_ids::node_key([2]), Integer::from(-2_i64)),
-        ]);
+        let (bounds, storage) = context();
+        let unit = built(UnitId::from_compound_terms(
+            vec![
+                (crate::test_ids::node_key([1]), Integer::from(1_i64)),
+                (crate::test_ids::node_key([2]), Integer::from(-2_i64)),
+            ],
+            &bounds,
+            &storage,
+        ));
         let text = Enc::Object(vec![("unit", unit_enc(&unit))])
             .canonical_text(Limits::new(1024))
             .expect("a unit encodes");
@@ -1477,12 +1525,21 @@ mod tests {
 
     /// An effective identity owned through `depth` declarations.
     fn owned_chain(depth: usize) -> EffectiveId {
-        let mut id = None;
+        let (bounds, storage) = roomy();
+        let mut id: Option<EffectiveId> = None;
         for level in 0..=depth {
-            id = Some(EffectiveId::new(
-                id,
-                OriginalDeclarationKey::new("fixture", format!("Level{level}")),
+            let original = built(OriginalDeclarationKey::construct(
+                "fixture".to_owned(),
+                format!("Level{level}"),
+                &bounds,
+                &storage,
             ));
+            id = Some(built(EffectiveId::construct(
+                id.as_ref(),
+                original,
+                &bounds,
+                &storage,
+            )));
         }
         id.expect("a chain has a root")
     }
@@ -1491,25 +1548,17 @@ mod tests {
     /// level, and the reference it travels in round-trips.
     #[test]
     fn a_deep_owner_chain_round_trips_through_a_reference() {
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            owned_chain(5000),
-            filament_exact::ObjectId::new("object").expect("an object identity"),
-        );
+        let reference = reference_to(owned_chain(5000), "object");
         let text = reference_enc(&reference)
             .canonical_text(Limits::new(u64::MAX))
             .expect("the reference encodes");
-        assert_eq!(parse_reference(&text), Some(reference));
+        assert_eq!(parsed(&text), Some(reference));
     }
 
     #[trace("FR-196-AC-6", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn borrowed_reference_encoding_preserves_the_owner_schema() {
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            owned_chain(2),
-            filament_exact::ObjectId::new("object").unwrap(),
-        );
+        let reference = reference_to(owned_chain(2), "object");
         struct Borrowed<'a>(&'a ObjectReference);
         impl Encode for Borrowed<'_> {
             fn encode_into<S: Sink + ?Sized>(
@@ -1560,11 +1609,7 @@ mod tests {
                 writer.end_array()
             }
         }
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            owned_chain(2),
-            filament_exact::ObjectId::new("object").unwrap(),
-        );
+        let reference = reference_to(owned_chain(2), "object");
         let mut streamed = Vec::new();
         filament_canonical::encode_in_order_with_reservation(
             &mut streamed,
@@ -1583,20 +1628,16 @@ mod tests {
     /// reading.
     #[test]
     fn a_malformed_effective_identity_is_refused() {
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            owned_chain(2),
-            filament_exact::ObjectId::new("object").expect("an object identity"),
-        );
+        let reference = reference_to(owned_chain(2), "object");
         let text = reference_enc(&reference)
             .canonical_text(Limits::new(1 << 20))
             .expect("the reference encodes");
         // One closing brace short, an extra member, and a foreign shape.
         let short = text.replacen("null}}}", "null}}", 1);
-        assert!(parse_reference(&short).is_none());
+        assert!(parsed(&short).is_none());
         let extra = text.replacen(r#"{"node":"#, r#"{"extra":1,"node":"#, 1);
-        assert!(parse_reference(&extra).is_none());
-        assert!(parse_reference(r#"{"identity":"o","object_type":7}"#).is_none());
+        assert!(parsed(&extra).is_none());
+        assert!(parsed(r#"{"identity":"o","object_type":7}"#).is_none());
     }
 
     /// The declarations of FR-120-AC-16's `Tag { sku: Integer, note?:
@@ -1604,7 +1645,7 @@ mod tests {
     /// with the nullary member `none` and the member `tagged(Tag)` (`33…`),
     /// and the values `Tag { sku }`, `Pair(true, -3)` and `none`.
     pub(super) fn declared() -> (TypeEnvironment, impl Fn(i64) -> Value, Value, Value) {
-        use filament_exact::{from_admitted_slots, Presence, UnionMember, UnionValue};
+        use filament_exact::Presence;
         use filament_semantic_value::declaration::{
             CompositeDeclaration, FieldDeclaration, UnionMemberDeclaration,
         };
@@ -1613,8 +1654,9 @@ mod tests {
             crate::test_ids::node_key([0x22]),
             crate::test_ids::node_key([0x33]),
         );
-        let none = UnionMember::from_admitted(shape.clone(), "none").expect("a member name");
-        let types = TypeEnvironment::new(
+        let none = crate::test_support::union_member(shape.clone(), "none");
+        let (bounds, storage) = context();
+        let types = TypeEnvironment::bounded(
             [
                 CompositeDeclaration::new(
                     tag.clone(),
@@ -1639,10 +1681,13 @@ mod tests {
                 ),
             ],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("the declarations admit");
         let tag_value = move |sku: i64| {
-            from_admitted_slots(
+            crate::test_support::composite(
                 tag.clone(),
                 vec![
                     FieldValue::Present(Value::Integer(Integer::from(sku))),
@@ -1651,7 +1696,7 @@ mod tests {
                 .into_boxed_slice(),
             )
         };
-        let pair_value = from_admitted_slots(
+        let pair_value = crate::test_support::composite(
             pair,
             vec![
                 FieldValue::Present(Value::Boolean(true)),
@@ -1659,7 +1704,7 @@ mod tests {
             ]
             .into_boxed_slice(),
         );
-        let none_value = UnionValue::from_admitted(none, vec![]);
+        let none_value = crate::test_support::union(none, vec![]);
         (types, tag_value, pair_value, none_value)
     }
 
@@ -1713,15 +1758,15 @@ mod tests {
             )
         };
         let tag_type = ValueType::Composite(crate::test_ids::node_key([0x11]));
-        let option = filament_exact::OptionValue::from_admitted(tag_type.clone(), Some(tag(7)));
+        let option = crate::test_support::option(copy_type(&tag_type), Some(tag(7)));
         assert_eq!(
             value_enc(&option, typing)
                 .canonical_text(Limits::new(4096))
                 .expect("the option encodes"),
             format!(r#"{{"type":"option","value":{}}}"#, record("7"))
         );
-        let set = from_admitted(
-            CollectionType::new(CollectionKind::Set, tag_type.clone(), None),
+        let set = crate::test_support::collection(
+            CollectionType::new(CollectionKind::Set, copy_type(&tag_type), None),
             vec![tag(7), tag(10)],
         );
         assert_eq!(
@@ -1738,15 +1783,18 @@ mod tests {
         assert!(!values_equal(&tag(7), &tag(10)));
         // Options and collections of records, and enum members, compare
         // element by element and by variant and rank (SR-1646005).
-        let other = filament_exact::OptionValue::from_admitted(tag_type.clone(), Some(tag(10)));
-        assert!(values_equal(&option, &option.clone()));
+        let other = crate::test_support::option(copy_type(&tag_type), Some(tag(10)));
+        assert!(values_equal(&option, &copy(&option)));
         assert!(!values_equal(&option, &other));
-        assert!(values_equal(&set, &set.clone()));
+        assert!(values_equal(&set, &copy(&set)));
         let member = |rank| {
-            Value::Enum(filament_exact::EnumMember::new(
+            let (bounds, storage) = context();
+            Value::Enum(built(filament_exact::EnumMember::construct(
                 crate::test_ids::variant_id([0xfd]),
                 rank,
-            ))
+                &bounds,
+                &storage,
+            )))
         };
         assert!(values_equal(&member(0), &member(0)));
         assert!(!values_equal(&member(0), &member(1)));
@@ -1757,10 +1805,16 @@ mod tests {
     #[trace("TC-1195", "FR-120-AC-16")]
     #[test]
     fn a_quantity_encodes_its_rational_magnitude_and_unit() {
-        let unit = UnitId::declared(crate::test_ids::node_key([0xab]));
+        let unit = || UnitId::Declared(crate::test_ids::node_key([0xab]));
+        let (bounds, storage) = context();
         let quantity = Value::Quantity(Quantity::new(
-            Rational::new(Integer::from(3_i64), Integer::from(2_i64)).expect("nonzero"),
-            unit.clone(),
+            built(Rational::from_parts(
+                &Integer::from(3_i64),
+                &Integer::from(2_i64),
+                &bounds,
+                &storage,
+            )),
+            unit(),
         ));
         let text = value_enc(&quantity, Typing::none())
             .canonical_text(Limits::new(1024))
@@ -1770,7 +1824,7 @@ mod tests {
             format!(
                 r#"{{"denominator":"2","numerator":"3","type":"rational","unit":{}}}"#,
                 serde_json::to_string(
-                    &unit_identity_enc(&unit)
+                    &unit_identity_enc(&unit())
                         .canonical_text(Limits::new(1024))
                         .expect("unit identity text")
                 )
@@ -1786,7 +1840,13 @@ mod tests {
     fn decimal_values_keep_or_normalize_representation_by_context() {
         use filament_exact::{Decimal, Integer};
 
-        let decimal = Value::Decimal(Decimal::new(Integer::from(150_i64), 2));
+        let (bounds, storage) = context();
+        let decimal = Value::Decimal(built(Decimal::from_coefficient(
+            Integer::from(150_i64),
+            2,
+            &bounds,
+            &storage,
+        )));
         let typing = Typing::none();
         let retained = value_enc(&decimal, typing)
             .canonical_text(Limits::new(1024))
@@ -1797,19 +1857,21 @@ mod tests {
         );
 
         let decimal_type = ValueType::Decimal(
-            filament_exact::DecimalType::new(
+            built(filament_exact::DecimalType::from_bounds(
                 Integer::from(0_i64),
                 Integer::from(1000_i64),
                 0,
                 2,
                 filament_exact::RoundingMode::Exact,
-            )
+                &bounds,
+                &storage,
+            ))
             .expect("valid decimal type"),
         );
         for kind in [CollectionKind::Set, CollectionKind::Bag] {
-            let collection = from_admitted(
-                CollectionType::new(kind, decimal_type.clone(), None),
-                vec![decimal.clone()],
+            let collection = crate::test_support::collection(
+                CollectionType::new(kind, copy_type(&decimal_type), None),
+                vec![copy(&decimal)],
             );
             let text = value_enc(&collection, typing)
                 .canonical_text(Limits::new(1024))
@@ -1827,9 +1889,13 @@ mod tests {
             );
         }
 
-        let option_type = ValueType::option(decimal_type.clone());
-        let option = filament_exact::OptionValue::from_admitted(decimal_type, Some(decimal));
-        let nested = from_admitted(
+        let option_type = built(ValueType::option(
+            copy_type(&decimal_type),
+            &bounds,
+            &storage,
+        ));
+        let option = crate::test_support::option(decimal_type, Some(decimal));
+        let nested = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, option_type, None),
             vec![option],
         );
@@ -1853,9 +1919,12 @@ mod tests {
     #[trace("TC-1195", "FR-120-AC-18")]
     #[test]
     fn a_population_value_keeps_its_typed_refusal() {
-        let value = Value::Population(filament_exact::PopulationId::new(
+        let (bounds, storage) = context();
+        let value = Value::Population(built(filament_exact::PopulationId::construct(
             crate::test_ids::node_key([1]),
-        ));
+            &bounds,
+            &storage,
+        )));
         assert!(matches!(
             value_enc(&value, Typing::none()).canonical_text(Limits::new(1024)),
             Err(Error::Serialize(_))
@@ -1867,15 +1936,17 @@ mod tests {
     #[trace("TC-471", "FR-120-AC-4")]
     #[test]
     fn an_option_value_encodes_as_an_option_object() {
-        let int = ValueType::Int(
-            filament_exact::IntegerInterval::new(Integer::from(0_i64), Integer::from(2_i64))
-                .expect("nonempty"),
-        );
-        let none = filament_exact::OptionValue::none(int.clone());
-        let some = filament_exact::OptionValue::from_admitted(
-            int,
-            Some(Value::Integer(Integer::from(1_i64))),
-        );
+        let int = ValueType::Int({
+            let (bounds, storage) = context();
+            built(filament_exact::IntegerInterval::construct(
+                Integer::from(0_i64),
+                Integer::from(2_i64),
+                &bounds,
+                &storage,
+            ))
+        });
+        let none = crate::test_support::option_none(copy_type(&int));
+        let some = crate::test_support::option(int, Some(Value::Integer(Integer::from(1_i64))));
         let text = |value: &Value| {
             untyped_value_enc(value)
                 .canonical_text(Limits::new(1024))
@@ -2190,8 +2261,7 @@ mod tests {
             let nest = |leaf: bool| {
                 let mut value = Value::Boolean(leaf);
                 for _ in 0..DEEP {
-                    value =
-                        filament_exact::OptionValue::from_admitted(ValueType::Boolean, Some(value));
+                    value = crate::test_support::option(ValueType::Boolean, Some(value));
                 }
                 value
             };

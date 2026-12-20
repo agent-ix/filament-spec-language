@@ -107,7 +107,10 @@ pub(super) fn add(
         QuantityCarrier::Decimal(decimal) => {
             match place(exact.magnitude(), decimal, bounds, storage) {
                 Ok(placed) => {
-                    let magnitude = placed.value().representation().to_rational(bounds, storage)?;
+                    let magnitude = placed
+                        .value()
+                        .representation()
+                        .to_rational(bounds, storage)?;
                     Ok(Quantity::new(magnitude, carried.unit().clone()))
                 }
                 Err(Stop::Semantic(SemanticStop::Refused(Refusal::DecimalOutOfDomain {

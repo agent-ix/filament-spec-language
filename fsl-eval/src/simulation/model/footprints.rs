@@ -1435,11 +1435,51 @@ impl<'a> ModelSystem<'a> {
     }
 }
 
+/// Type fixtures built under the unit tests' roomy limits.
+#[cfg(test)]
+mod test_types {
+    use filament_exact::{CollectionType, MapType, ValueType};
+    use filament_semantic_value::declaration::{
+        CompositeDeclaration, ObjectTypeDeclaration, TypeEnvironment, TypeEnvironmentLimits,
+    };
+
+    use crate::test_support::{built, context};
+
+    pub(super) fn option(payload: ValueType) -> ValueType {
+        let (bounds, storage) = context();
+        built(ValueType::option(payload, &bounds, &storage))
+    }
+
+    pub(super) fn collection(collection: CollectionType) -> ValueType {
+        let (bounds, storage) = context();
+        built(ValueType::collection(collection, &bounds, &storage))
+    }
+
+    pub(super) fn map(map: MapType) -> ValueType {
+        let (bounds, storage) = context();
+        built(ValueType::map(map, &bounds, &storage))
+    }
+
+    pub(super) fn environment(
+        composites: impl IntoIterator<Item = CompositeDeclaration>,
+        object_types: impl IntoIterator<Item = ObjectTypeDeclaration>,
+    ) -> TypeEnvironment {
+        let (bounds, storage) = context();
+        TypeEnvironment::bounded(
+            composites,
+            object_types,
+            TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .expect("the fixture environment admits")
+    }
+}
+
 #[cfg(test)]
 mod clock_reference_tests {
     use super::{binds_object, holds_reference};
     use filament_exact::ValueType;
-    use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
 
     /// FR-230-AC-71: a clock-place reference names no object, so it holds no
@@ -1447,7 +1487,7 @@ mod clock_reference_tests {
     #[trace("FR-230-AC-71", "TC-3084")]
     #[test]
     fn a_clock_reference_holds_no_object_reference() {
-        let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+        let types = super::test_types::environment([], []);
         let bounds = crate::simulation::test_route::bounds();
         let ctx = crate::simulation::test_route::root(&bounds);
         assert!(!holds_reference(
@@ -1526,7 +1566,7 @@ mod walk_tests {
                     let value_type = match rng.below(4) {
                         0 => ValueType::Boolean,
                         1 => ValueType::Composite(record(4)),
-                        _ => ValueType::option(ValueType::Composite(record(rng.below(5)))),
+                        _ => super::test_types::option(ValueType::Composite(record(rng.below(5)))),
                     };
                     FieldDeclaration::new(format!("f{field}"), value_type, Presence::Required)
                 })
@@ -1542,19 +1582,19 @@ mod walk_tests {
             "T",
             CompositeShape::Tuple(vec![ValueType::Boolean]),
         );
-        TypeEnvironment::new(records.chain([tuple]), []).expect("the records admit")
+        super::test_types::environment(records.chain([tuple]), [])
     }
 
     fn random_type(rng: &mut Rng, depth: usize) -> ValueType {
         let choice = if depth == 0 { 0 } else { rng.below(5) };
         match choice {
-            1 => ValueType::option(random_type(rng, depth - 1)),
-            2 => ValueType::collection(CollectionType::new(
+            1 => super::test_types::option(random_type(rng, depth - 1)),
+            2 => super::test_types::collection(CollectionType::new(
                 CollectionKind::Sequence,
                 random_type(rng, depth - 1),
                 None,
             )),
-            3 => ValueType::map(
+            3 => super::test_types::map(
                 MapType::new(ValueType::Integer, random_type(rng, depth - 1), None)
                     .expect("an integer key is a leaf"),
             ),
@@ -1605,10 +1645,10 @@ mod walk_tests {
             let bounds = crate::simulation::test_route::bounds();
             let ctx = crate::simulation::test_route::root(&bounds);
             let target = crate::test_ids::effective_id(b"Thing");
-            let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+            let types = super::test_types::environment([], []);
             let mut optional = ValueType::Reference(target.clone());
             for _ in 0..DEPTH {
-                optional = ValueType::option(optional);
+                optional = super::test_types::option(optional);
             }
             assert!(binds_object(&optional));
             assert_eq!(declared_target(&optional), Some(target));
@@ -1620,13 +1660,13 @@ mod walk_tests {
             let mut nested = ValueType::Boolean;
             for level in 0..DEPTH {
                 nested = match level % 3 {
-                    0 => ValueType::option(nested),
-                    1 => ValueType::collection(CollectionType::new(
+                    0 => super::test_types::option(nested),
+                    1 => super::test_types::collection(CollectionType::new(
                         CollectionKind::Bag,
                         nested,
                         None,
                     )),
-                    _ => ValueType::map(
+                    _ => super::test_types::map(
                         MapType::new(ValueType::Integer, nested, None)
                             .expect("an integer key is a leaf"),
                     ),

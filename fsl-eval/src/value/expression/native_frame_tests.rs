@@ -29,6 +29,7 @@ use super::{
 const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
     held: 0,
+    held_frames: 0,
 };
 const LIMITS: ValueLimits = ValueLimits {
     integer_bits: 100_000,
@@ -80,10 +81,12 @@ pub(super) fn with_fixture(
     ),
 ) {
     let parser = fsl_cst::ParserContext::new();
-    let models = fsl_model_intake::package_input([include_bytes!(
-        "../../../../examples/config-version/model.semantic-ir.json"
+    let (fixture_bounds, fixture_storage) = crate::test_support::context();
+    let models = fsl_model_intake::package_input(
+        [include_bytes!("../../../../examples/config-version/model.semantic-ir.json").as_slice()],
+        &fixture_bounds,
+        &fixture_storage,
     )
-    .as_slice()])
     .expect("the actual model fixture reads");
     let text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -110,6 +113,8 @@ pub(super) fn with_fixture(
         &unit.selections().models,
         &models,
         ModelNormalizationLimits::default(),
+        &fixture_bounds,
+        &fixture_storage,
     )
     .expect("the actual model selection");
     let source = fsl_package::CheckedPackage::link(
@@ -119,6 +124,8 @@ pub(super) fn with_fixture(
             unit,
             admitted,
             Vec::new(),
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("the actual package assembly")
         .check(
@@ -130,9 +137,17 @@ pub(super) fn with_fixture(
     );
     let state = fsl_semantics::model::state::StateModel::new(
         source.model_inputs(),
-        source.checked().scope().types(),
+        crate::test_support::built(
+            source
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&fixture_bounds, &fixture_storage),
+        ),
         &models,
         ModelNormalizationLimits::default(),
+        &fixture_bounds,
+        &fixture_storage,
     )
     .expect("the actual source model");
     let owner = state
@@ -142,6 +157,8 @@ pub(super) fn with_fixture(
                 node: "ix://example/config-version/ConfigVersion".to_owned(),
             },
             "c1",
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("the actual declared object identity");
     let population = state
@@ -149,8 +166,12 @@ pub(super) fn with_fixture(
         .into_iter()
         .find(|population| population.key.node == "ix://example/config-version/config_history")
         .expect("the explicitly declared population");
-    let population = fsl_semantics::model::key::population_node_key(&population.key)
-        .expect("the declared population key");
+    let population = fsl_semantics::model::key::population_node_key(
+        &population.key,
+        &fixture_bounds,
+        &fixture_storage,
+    )
+    .expect("the declared population key");
     let keys = source
         .checked()
         .protocol_node_keys("Frames")
@@ -220,16 +241,24 @@ pub(super) fn with_fixture(
         identity.clone(),
         serde_json::to_vec(&snapshot).expect("snapshot bytes"),
     )]);
-    let observation = bare.admit_protocol_observation(
-        &filament_checked::model::domain_package::DomainPackageRef {
-            identity: "example/config-version".to_owned(),
-        },
-        &models,
-        ModelNormalizationLimits::default(),
-        &snapshots,
-        &identity,
-        fsl_semantics::model::observation::ObservationLimits::default(),
-    );
+    let observation = bare
+        .admit_protocol_observation(
+            &filament_checked::model::domain_package::DomainPackageRef {
+                identity: "example/config-version".to_owned(),
+            },
+            fsl_package_read::ModelDocuments {
+                packages: &models,
+                limits: ModelNormalizationLimits::default(),
+            },
+            fsl_package_read::SnapshotProvision {
+                snapshots: &snapshots,
+                selected: &identity,
+                limits: fsl_semantics::model::observation::ObservationLimits::default(),
+            },
+            &fixture_bounds,
+            &fixture_storage,
+        )
+        .expect("the fixture observation admits under roomy bounds");
     assert!(
         observation.authority().is_ok(),
         "this actual BarePackage admits the observation: {observation:?}"
@@ -268,7 +297,7 @@ fn source_frame(
             .iter()
             .find(|binder| binder.name() == *name)
             .expect("actual source binder");
-        frame.push(value.clone());
+        frame.push(value.as_ref().map(crate::test_support::copy));
         reference_origins.push(origins.clone());
         binder_slots.insert(index, binder.node().clone());
         if let Some(cause) = unavailable {
@@ -319,15 +348,16 @@ fn assert_original_stop_points(
             .resolve(&source_point.node().clone(), source_point.origin()),
         source_run.0.location.as_ref()
     );
+    let (fixture_bounds, fixture_storage) = crate::test_support::context();
     let selected = bare
-        .select_protocol_slot(&ProtocolSlotDescriptor::new(
-            slot.node.clone(),
-            slot.member.clone(),
-            slot.index,
-        ))
+        .select_protocol_slot(
+            &ProtocolSlotDescriptor::new(slot.node.clone(), slot.member.clone(), slot.index),
+            &fixture_bounds,
+            &fixture_storage,
+        )
         .expect("actual selected slot");
     let projection = bare
-        .project_protocol_slot(&selected)
+        .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
         .expect("actual admitted projection");
     assert_eq!(
         projection.occurrence(projection.root()),
@@ -431,6 +461,7 @@ fn native_frame_raw_stops_retain_actual_cause_point_and_session() {
         let session = SessionLimits {
             live_occurrences: 0,
             held: 0,
+            held_frames: 0,
         };
         let mut source_ctx = test_context(&bounds);
         let source_raw = source_run(
@@ -471,7 +502,9 @@ fn native_frame_raw_stops_retain_actual_cause_point_and_session() {
         assert_eq!(stop_of(&source_raw), package_stop);
 
         let cancel = Cancel::new();
-        let package_owner = fsl_foundation::budget::DiagnosticBudget::new(0, LIMITS, &cancel);
+        // The owner's grant also holds the admitted arguments, so it is roomy:
+        // the session's live-occurrence limit is what stops this frame.
+        let package_owner = fsl_foundation::budget::DiagnosticBudget::new(100_000, LIMITS, &cancel);
         let adapted = super::bare::evaluate_generated_package_protocol_slot_diagnostic(
             bare,
             slot,
@@ -521,6 +554,8 @@ fn native_frame_diagnostic_setup_denial_precedes_body_accounting() {
             .saturating_sub(frame.frame.len());
         let setup_bytes = extra_slots * std::mem::size_of::<Option<Value>>()
             + std::mem::size_of::<ClockDeclarationTable>();
+        let ctx_bounds = bounds();
+        let mut ctx = test_context(&ctx_bounds);
         let adapted = super::evaluate_protocol_slot_diagnostic(
             source,
             body,
@@ -529,8 +564,11 @@ fn native_frame_diagnostic_setup_denial_precedes_body_accounting() {
                 .authority()
                 .expect("current authority")
                 .environment(),
-            SESSION,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            (
+                &mut ctx,
+                SESSION,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ),
             &owner,
         )
         .expect("setup denial is diagnostic data");

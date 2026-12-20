@@ -287,43 +287,97 @@ pub(in super::super) fn write_sorted<'a, S: Sink + ?Sized>(
 #[cfg(test)]
 pub(in super::super) mod tests {
     use super::*;
-    use filament_contract_model::{
-        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    };
     use ix_trace_rs::trace;
 
-    /// The fixture supplies one original native owner to every writer event.
-    pub(in super::super::super) struct Owner(pub NativeJoinBudget);
+    /// What a writer admission charged.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(in super::super::super) enum ChargeKind {
+        /// Discrete writer work units.
+        Work,
+        /// Writer bytes.
+        Storage,
+    }
+
+    /// The first admission the ledger refused.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(in super::super::super) struct Unpaid {
+        pub(in super::super::super) kind: ChargeKind,
+        pub(in super::super::super) amount: u128,
+    }
+
+    /// The work and bytes a ledger admitted.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub(in super::super::super) struct Paid {
+        pub(in super::super::super) work: u64,
+        pub(in super::super::super) storage: u64,
+    }
+
+    /// A writer admission ledger over a work and a byte bound that keeps
+    /// its first refusal: the canonical writer's reservation protocol is
+    /// observed through it.
+    pub(in super::super::super) struct Ledger {
+        limits: Paid,
+        paid: Paid,
+        unpaid: Option<Unpaid>,
+    }
+
+    impl Ledger {
+        /// The work and bytes admitted so far.
+        pub(in super::super::super) fn consumed(&self) -> Paid {
+            self.paid
+        }
+
+        /// The first refused admission.
+        pub(in super::super::super) fn first_unpaid(&self) -> Option<Unpaid> {
+            self.unpaid
+        }
+
+        /// Admit `amount` of `kind`, or record the first refusal.
+        pub(in super::super::super) fn charge(
+            &mut self,
+            kind: ChargeKind,
+            amount: u128,
+        ) -> Result<(), ReservationDenied> {
+            if self.unpaid.is_some() {
+                return Err(ReservationDenied);
+            }
+            let (paid, limit) = match kind {
+                ChargeKind::Work => (&mut self.paid.work, self.limits.work),
+                ChargeKind::Storage => (&mut self.paid.storage, self.limits.storage),
+            };
+            match u64::try_from(u128::from(*paid) + amount) {
+                Ok(next) if next <= limit => {
+                    *paid = next;
+                    Ok(())
+                }
+                _ => {
+                    self.unpaid = Some(Unpaid { kind, amount });
+                    Err(ReservationDenied)
+                }
+            }
+        }
+    }
+
+    /// The fixture supplies one original admission ledger to every writer event.
+    pub(in super::super::super) struct Owner(pub Ledger);
 
     impl Owner {
         pub(in super::super::super) fn new(work: u64, storage: u64) -> Self {
-            Self(NativeJoinBudget::new(work, storage))
+            Self(Ledger {
+                limits: Paid { work, storage },
+                paid: Paid::default(),
+                unpaid: None,
+            })
         }
 
-        fn charge(
-            &mut self,
-            kind: NativeJoinChargeKind,
-            amount: u128,
-        ) -> Result<(), ReservationDenied> {
-            if self.0.first_unpaid().is_some() {
-                return Err(ReservationDenied);
-            }
-            self.0
-                .accounted_charge(
-                    kind,
-                    amount,
-                    NativeJoinLocus {
-                        source: NativeJoinLocusSource::Package,
-                        form: "borrowed-memory-owner",
-                    },
-                )
-                .map_err(|_| ReservationDenied)
+        fn charge(&mut self, kind: ChargeKind, amount: u128) -> Result<(), ReservationDenied> {
+            self.0.charge(kind, amount)
         }
     }
 
     impl Reservation for Owner {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.charge(NativeJoinChargeKind::Storage, bytes as u128)
+            self.charge(ChargeKind::Storage, bytes as u128)
         }
 
         fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
@@ -331,7 +385,7 @@ pub(in super::super) mod tests {
                 ReservationRequest::Capacity { bytes }
                 | ReservationRequest::Initialized { bytes, .. } => self.reserve(bytes),
                 ReservationRequest::Work { units, .. } => {
-                    self.charge(NativeJoinChargeKind::Work, units as u128)
+                    self.charge(ChargeKind::Work, units as u128)
                 }
                 _ => Err(ReservationDenied),
             }
@@ -408,9 +462,9 @@ pub(in super::super) mod tests {
             assert_eq!(
                 unpaid.kind,
                 if storage != 0 {
-                    NativeJoinChargeKind::Work
+                    ChargeKind::Work
                 } else {
-                    NativeJoinChargeKind::Storage
+                    ChargeKind::Storage
                 }
             );
             assert_eq!(unpaid.amount, unpaid_amount);
@@ -442,7 +496,7 @@ pub(in super::super) mod tests {
         assert_eq!(owner.0.consumed().storage, 0);
         assert_eq!(
             owner.0.first_unpaid().unwrap().kind,
-            NativeJoinChargeKind::Work
+            ChargeKind::Work
         );
         assert_eq!(output.capacity(), 0);
     }

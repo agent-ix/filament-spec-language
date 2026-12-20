@@ -4,31 +4,15 @@
 //! a removal filter of `s` under a `contains(s, e)` membership fact.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Integer, Outcome, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckCause, MeasureObligation, PackageDeclarations, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{CheckCause, MeasureObligation, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 /// Checks a unit of `declarations` under the complete value profile.
 fn check(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
@@ -48,7 +32,7 @@ fn check(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::support::kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -71,10 +55,15 @@ fn evaluate(declarations: &str) -> Integer {
         check(declarations).unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"));
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("g").expect("g is an identifier"),
+            &QualifiedName::unqualified(
+                "g",
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage(),
+            )
+            .expect("g is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut crate::support::route::root(&crate::support::route::bounds()),
         )
         .expect("the call runs");
     match evaluation.outcome {

@@ -194,16 +194,18 @@ fn visit_preimage<E>(
 ) -> Result<(), E> {
     visit_optional_effective_id(entry.owner_effective_type().as_ref(), visit)?;
     visit_declaration(entry.original(), visit)?;
-    let derivation = entry.derivation();
-    visit(LiteralKind::Integer, &derivation.len().to_string())?;
-    for fact in &derivation {
-        visit(LiteralKind::Integer, &fact.ordinal.to_string())?;
-        visit(LiteralKind::Text, fact.rule.identity)?;
-        visit(LiteralKind::Integer, &fact.inputs.len().to_string())?;
-        for input in &fact.inputs {
+    visit(LiteralKind::Integer, &entry.facts().count().to_string())?;
+    for fact in entry.facts() {
+        visit(LiteralKind::Integer, &fact.ordinal().to_string())?;
+        visit(LiteralKind::Text, fact.rule().identity)?;
+        visit(LiteralKind::Integer, &fact.inputs().count().to_string())?;
+        for input in fact.inputs() {
             visit_declaration(input, visit)?;
         }
-        visit_optional_effective_id(fact.parent.as_ref(), visit)?;
+        match fact.parent_chain() {
+            Some(chain) => visit_chain(chain, visit)?,
+            None => visit(LiteralKind::Text, "none")?,
+        }
     }
     Ok(())
 }
@@ -213,16 +215,26 @@ fn visit_optional_effective_id<E>(
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
     let chain = identity.map_or(&[][..], EffectiveId::owner_chain);
-    if chain.is_empty() {
-        visit(LiteralKind::Text, "none")?;
-    } else {
-        for _ in chain {
-            visit(LiteralKind::Text, "some")?;
-        }
-        visit(LiteralKind::Text, "none")?;
-        for original in chain {
-            visit_original_pair(original.package(), original.node(), visit)?;
-        }
+    visit_chain(
+        chain
+            .iter()
+            .map(|original| (original.package(), original.node())),
+        visit,
+    )
+}
+
+/// An effective ID's owner chain: one `some` per key, then `none`, then each
+/// `(package, node)` key, the root type first. An empty chain is `none`.
+fn visit_chain<'k, E>(
+    chain: impl Iterator<Item = (&'k str, &'k str)> + Clone,
+    visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    for _ in chain.clone() {
+        visit(LiteralKind::Text, "some")?;
+    }
+    visit(LiteralKind::Text, "none")?;
+    for (package, node) in chain {
+        visit_original_pair(package, node, visit)?;
     }
     Ok(())
 }

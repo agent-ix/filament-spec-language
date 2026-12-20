@@ -650,11 +650,16 @@ mod tests {
     }
 
     fn product(steps: &[SampledStep]) -> Rational {
-        steps
-            .iter()
-            .fold(Rational::from_integer(Integer::one()), |product, step| {
-                product.mul(&step.probability)
-            })
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let numbers = crate::temporal::Numbers::of(ctx);
+            let one = numbers.one().expect("one fits the test limits");
+            steps
+                .iter()
+                .try_fold(one, |product, step| {
+                    numbers.mul(&product, &step.probability)
+                })
+                .expect("the path product fits the test limits")
+        })
     }
 
     /// `Service` under `Steady` from its initial state, seed 7, trace 12, 11
@@ -679,8 +684,8 @@ mod tests {
                 11,
                 ctx,
             )
+            .expect("Service samples")
         })
-        .expect("Service samples")
     }
 
     fn replay(
@@ -739,7 +744,16 @@ mod tests {
             .position(|step| step.random.len() == 2)
             .expect("the sample takes an attempt step");
         let mut outside = behaviour.steps.clone();
-        outside[attempt].random[0] = Value::Integer(Integer::from(2_i64));
+        let mut random: Vec<Value> = outside[attempt]
+            .random
+            .iter()
+            .map(crate::test_support::copy)
+            .collect();
+        random[0] = Value::Integer(Integer::from(2_i64));
+        outside[attempt].random = {
+            let (bounds, storage) = crate::test_support::context();
+            filament_exact::StorageBox::admitted(random, &bounds, &storage).expect("a small box")
+        };
         let refusal = replay(&world, 7, &outside, &path).expect_err("2 ms is outside the support");
         assert!(matches!(
             &refusal,
@@ -770,7 +784,11 @@ mod tests {
             "{replayed:?}"
         );
 
-        let doubled = path.add(&path);
+        let (bounds, storage) = crate::test_support::context();
+        let doubled = crate::simulation::test_route::with_ctx(|ctx| {
+            crate::temporal::Numbers::of(ctx).add(&path, &path)
+        })
+        .expect("the doubled path fits the test limits");
         let Ok(SampledReplay::Disagrees(disagreement)) =
             replay(&world, 7, &behaviour.steps, &doubled)
         else {
@@ -778,7 +796,10 @@ mod tests {
         };
         assert_eq!(
             disagreement,
-            SampledDisagreement::PathProbability { recomputed: path }
+            SampledDisagreement::PathProbability {
+                recomputed: filament_exact::StorageBox::admitted(path, &bounds, &storage)
+                    .expect("a small box")
+            }
         );
     }
 

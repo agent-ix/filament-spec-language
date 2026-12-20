@@ -1758,15 +1758,15 @@ mod tests {
             ExpansionLimit::ValueLimit(LimitKind::ValueOccurrences),
             ExpansionLimit::Storage(filament_exact::StorageClass::Workspace),
         ] {
-            let stop = ExpansionStop {
+            let stop = || ExpansionStop {
                 allocation_requested: None,
                 cause: EXHAUSTED,
                 limit: Some(limit),
                 kernel: None,
             };
-            let refusal = classification_stop(stop);
+            let refusal = classification_stop(stop());
             assert!(
-                matches!(&refusal, ProtocolRefusal::InitialStop(stopped) if *stopped == stop),
+                matches!(&refusal, ProtocolRefusal::InitialStop(stopped) if *stopped == stop()),
                 "{refusal:?}"
             );
             assert_eq!(
@@ -2107,16 +2107,25 @@ mod tests {
     #[trace("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8")]
     #[test]
     fn candidate_locations_keep_plain_sides_of_a_multi_location_footprint() {
-        let location = |field: &str| Location::Field {
-            object: filament_exact::ObjectReference::new(
-                crate::test_ids::universe_id(b"cells"),
-                crate::test_ids::effective_id(b"Cell"),
-                filament_exact::ObjectId::new("x").expect("object key"),
-            ),
-            field: DeclarationKey {
-                package: "cells".to_owned(),
-                node: field.to_owned(),
-            },
+        let location = |field: &str| {
+            let (bounds, storage) = crate::test_support::context();
+            Location::Field {
+                object: crate::test_support::built(filament_exact::ObjectReference::construct(
+                    crate::test_ids::universe_id(b"cells"),
+                    crate::test_ids::effective_id(b"Cell"),
+                    crate::test_support::built(filament_exact::ObjectId::construct(
+                        "x".to_owned(),
+                        &bounds,
+                        &storage,
+                    )),
+                    &bounds,
+                    &storage,
+                )),
+                field: DeclarationKey {
+                    package: "cells".to_owned(),
+                    node: field.to_owned(),
+                },
+            }
         };
         let (load, store, rmw) = (location("a"), location("b"), location("c"));
         let mut tree = Tree::default();

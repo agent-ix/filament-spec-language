@@ -2115,6 +2115,14 @@ impl ProtocolTransition {
         self.binder_record.as_deref()
     }
 
+    /// The retained box of [`Self::binder_record`], for an edge that adopts
+    /// the equal value its retained target state already holds.
+    pub(super) fn binder_record_box_mut(
+        &mut self,
+    ) -> Option<&mut StorageBox<filament_exact::Value>> {
+        self.binder_record.as_mut()
+    }
+
     /// For a memory step, its identity (ADR-027 SE-1 d).
     pub fn memory_step(&self) -> Option<&MemoryStepId> {
         match &self.members {

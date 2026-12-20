@@ -112,7 +112,9 @@ pub(super) fn composite_values<E: From<ModelKeyExpansionError>>(
     orders: &RecordOrders,
     charge: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
-    run(|ctx| super::composite_values(value_type, objects, types, orders, ctx, charge))
+    let bounds = roomy_bounds(Cancel::new());
+    let mut ctx = context(&bounds);
+    super::composite_values(value_type, objects, types, orders, &mut ctx, charge)
 }
 
 pub(super) fn clock_reference_as_object(
@@ -138,7 +140,6 @@ pub(super) fn member(declaration: &NodeKey, name: &str) -> UnionMember {
 pub(super) trait Enumerated {
     fn size(&self) -> u128;
     fn at(&self, index: u128) -> Option<Value>;
-    fn position(&self, value: &Value) -> Option<u128>;
 }
 
 impl Enumerated for Domain {
@@ -148,10 +149,6 @@ impl Enumerated for Domain {
 
     fn at(&self, index: u128) -> Option<Value> {
         run(|ctx| self.nth(index, ctx).expect("roomy bounds"))
-    }
-
-    fn position(&self, value: &Value) -> Option<u128> {
-        run(|ctx| self.index_of(value, ctx).expect("roomy bounds"))
     }
 }
 
@@ -192,6 +189,35 @@ pub(super) fn environment(
 pub(super) fn copy(value_type: &ValueType) -> ValueType {
     run(|ctx| {
         value_type
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .expect("roomy bounds")
+    })
+}
+
+/// The type `Option<payload>`.
+pub(super) fn option_type(payload: ValueType) -> ValueType {
+    run(|ctx| ValueType::option(payload, ctx.bounds(), ctx.builder()).expect("roomy bounds"))
+}
+
+/// The collection type `collection`.
+pub(super) fn collection_type(collection: filament_exact::CollectionType) -> ValueType {
+    run(|ctx| ValueType::collection(collection, ctx.bounds(), ctx.builder()).expect("roomy bounds"))
+}
+
+/// The canonical decimal spelling of `integer`.
+pub(super) fn integer_text(integer: &Integer) -> String {
+    run(|ctx| {
+        integer
+            .to_decimal_text(ctx.bounds(), ctx.builder())
+            .expect("roomy bounds")
+            .to_string()
+    })
+}
+
+/// A copy of `types`.
+pub(super) fn copy_types(types: &TypeEnvironment) -> TypeEnvironment {
+    run(|ctx| {
+        types
             .checked_copy(ctx.bounds(), ctx.builder())
             .expect("roomy bounds")
     })
@@ -255,4 +281,9 @@ pub(super) fn object_reference(
         )
         .expect("roomy bounds")
     })
+}
+
+/// The map type `map`.
+pub(super) fn map_type(map: filament_exact::MapType) -> ValueType {
+    run(|ctx| ValueType::map(map, ctx.bounds(), ctx.builder()).expect("roomy bounds"))
 }

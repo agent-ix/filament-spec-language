@@ -324,7 +324,9 @@ mod charged_build_tests {
             .expect("the gate declares a precondition");
 
         VECTORS_BUILT.with(|built| built.set(0));
-        let stopped = system.precondition_cases(&state, clause.identity);
+        let stopped = crate::simulation::test_route::with_ctx(|ctx| {
+            system.precondition_cases(&state, clause.identity, ctx)
+        });
         assert_eq!(
             stopped.err().map(|stop| stop.limit),
             Some(Some(ExpansionLimit::MaxCandidates))
@@ -1971,10 +1973,19 @@ impl Allowed {
                         }
                     }
                     (None, _) => {
-                        let length = walk.diagnostic_domain_len(domain)?;
+                        // An ordinary walk has no diagnostic constructor: its
+                        // domain is counted under its own context.
+                        let length = if walk.diagnostic_value_constructor.is_some() {
+                            walk.diagnostic_domain_len(domain)?
+                        } else {
+                            domain.len(&walk.ctx()).map_err(construction_stop)?
+                        };
                         for index in 0..length {
-                            let candidate =
-                                walk.chosen_origins(domain, index)?.map(|(value, _)| value);
+                            let candidate = if walk.diagnostic_value_constructor.is_some() {
+                                walk.chosen_origins(domain, index)?.map(|(value, _)| value)
+                            } else {
+                                domain.nth(index, &walk.ctx()).map_err(construction_stop)?
+                            };
                             let Some(candidate) = candidate else { continue };
                             let accepted = match (equal, &candidate) {
                                 (Value::Float(target), Value::Float(value)) => {
@@ -3977,13 +3988,16 @@ impl Run<'_, '_, '_, '_> {
     ) -> Result<ComputedCollection, ExpansionStop> {
         let system = self.walk.system;
         let observations = self.post_observations(candidate, delta, info, field_origins)?;
-        match system.evaluator().evaluate_collection_write(
+        // The context borrow ends with this statement: the refusal arm below
+        // polls the same context.
+        let written = system.evaluator().evaluate_collection_write(
             &info.qualified,
             &observations,
             write.field(),
             write.written(),
             &mut self.walk.ctx(),
-        ) {
+        );
+        match written {
             Ok(Some(WrittenCollection::Computed {
                 value,
                 origins,
@@ -4581,8 +4595,8 @@ mod clock_reference_tests {
 #[cfg(test)]
 pub(super) mod shapes {
     use filament_exact::{
-        from_admitted, from_admitted_map, from_admitted_slots, CollectionKind, CollectionType,
-        FieldValue, Integer, MapType, ObjectId, ObjectReference, OptionValue, Value, ValueType,
+        CollectionKind, CollectionType, FieldValue, Integer, MapType, ObjectId, ObjectReference,
+        Value, ValueType,
     };
 
     /// A deterministic xorshift generator.
@@ -4601,11 +4615,59 @@ pub(super) mod shapes {
 
     /// A reference to the object `key` in the fixture universe `universe`.
     pub(in crate::simulation::model) fn reference(universe: &[u8], key: &str) -> ObjectReference {
-        ObjectReference::new(
+        let (bounds, storage) = crate::test_support::context();
+        crate::test_support::built(ObjectReference::construct(
             crate::test_ids::universe_id(universe),
             crate::test_ids::effective_id(b"Thing"),
-            ObjectId::new(key).expect("an object key"),
-        )
+            crate::test_support::built(ObjectId::construct(key.to_owned(), &bounds, &storage)),
+            &bounds,
+            &storage,
+        ))
+    }
+
+    /// The type a fixture value conforms to: leaves by kind, containers by
+    /// the type they were formed with.
+    pub(in crate::simulation::model) fn type_of(value: &Value) -> ValueType {
+        let (bounds, storage) = crate::test_support::context();
+        match value {
+            Value::Boolean(_) => ValueType::Boolean,
+            Value::Integer(_) => ValueType::Integer,
+            Value::ClockReference(_) => ValueType::ClockReference,
+            Value::Reference(reference) => ValueType::Reference(reference.object_type().clone()),
+            Value::Composite(composite) => ValueType::Composite(composite.declaration().clone()),
+            Value::Option(option) => crate::test_support::built(ValueType::option(
+                crate::test_support::copy_type(option.payload_type()),
+                &bounds,
+                &storage,
+            )),
+            Value::Collection(collection) => crate::test_support::built(ValueType::collection(
+                crate::test_support::built(
+                    collection.collection_type().checked_copy(&bounds, &storage),
+                ),
+                &bounds,
+                &storage,
+            )),
+            Value::Map(map) => crate::test_support::built(ValueType::map(
+                crate::test_support::built(map.map_type().checked_copy(&bounds, &storage)),
+                &bounds,
+                &storage,
+            )),
+            other => panic!("no fixture type for {other:?}"),
+        }
+    }
+
+    /// `elements` that share the first element's type, with that type
+    /// (Boolean when there is none): a collection admits one element type.
+    fn uniform(elements: Vec<Value>) -> (ValueType, Vec<Value>) {
+        let Some(first) = elements.first() else {
+            return (ValueType::Boolean, elements);
+        };
+        let element = type_of(first);
+        let kept = elements
+            .into_iter()
+            .filter(|value| type_of(value) == element)
+            .collect();
+        (element, kept)
     }
 
     /// A random value at most `depth` containers deep: options, sequences,
@@ -4623,7 +4685,8 @@ pub(super) mod shapes {
                 } else {
                     Some(value(rng, depth - 1, leaf))
                 };
-                OptionValue::from_admitted(ValueType::Boolean, payload)
+                let payload_type = payload.as_ref().map_or(ValueType::Boolean, type_of);
+                crate::test_support::option(payload_type, payload)
             }
             2 => {
                 let kind = [
@@ -4632,27 +4695,35 @@ pub(super) mod shapes {
                     CollectionKind::Bag,
                 ][rng.below(3)];
                 let count = rng.below(4);
-                let elements = (0..count).map(|_| value(rng, depth - 1, leaf)).collect();
-                from_admitted(
-                    CollectionType::new(kind, ValueType::Boolean, None),
-                    elements,
-                )
+                let (element, elements) =
+                    uniform((0..count).map(|_| value(rng, depth - 1, leaf)).collect());
+                // A set or bag orders its elements by canonical key, which only
+                // a scalar element has here.
+                let kind = if matches!(element, ValueType::Boolean | ValueType::Integer) {
+                    kind
+                } else {
+                    CollectionKind::Sequence
+                };
+                crate::test_support::collection(CollectionType::new(kind, element, None), elements)
             }
             3 => {
                 let count = rng.below(4);
                 // Keys in descending order, so a walk that sorts them visits
                 // the values in another order than one that does not.
-                let entries = (0..count)
+                let (values_type, values) =
+                    uniform((0..count).map(|_| value(rng, depth - 1, leaf)).collect());
+                let entries = (0..values.len())
                     .rev()
-                    .map(|key| {
+                    .zip(values)
+                    .map(|(key, value)| {
                         (
                             Value::Integer(Integer::from(i64::try_from(key).expect("small"))),
-                            value(rng, depth - 1, leaf),
+                            value,
                         )
                     })
                     .collect();
-                from_admitted_map(
-                    MapType::new(ValueType::Integer, ValueType::Boolean, None)
+                crate::test_support::map(
+                    MapType::new(ValueType::Integer, values_type, None)
                         .expect("an integer key is a leaf"),
                     entries,
                 )
@@ -4667,7 +4738,7 @@ pub(super) mod shapes {
                         _ => FieldValue::Present(value(rng, depth - 1, leaf)),
                     })
                     .collect();
-                from_admitted_slots(crate::test_ids::node_key(b"record"), slots.into())
+                crate::test_support::composite(crate::test_ids::node_key(b"record"), slots.into())
             }
             _ => leaf(rng),
         }
@@ -4677,19 +4748,38 @@ pub(super) mod shapes {
     pub(in crate::simulation::model) fn option_chain(depth: usize, leaf: Value) -> Value {
         let mut value = leaf;
         for _ in 0..depth {
-            value = OptionValue::from_admitted(ValueType::Boolean, Some(value));
+            value = crate::test_support::option(ValueType::Boolean, Some(value));
         }
         value
     }
 
     /// `leaf` under `depth` one-element sequences.
+    ///
+    /// Each layer's element type is the type the layer below was formed with,
+    /// moved rather than copied, so building the chain costs one type node a
+    /// layer.
     pub(in crate::simulation::model) fn sequence_chain(depth: usize, leaf: Value) -> Value {
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                value_occurrences: 10_000_000,
+                ..crate::test_support::value_limits()
+            },
+            filament_exact::Cancel::new(),
+        );
+        let mut element = type_of(&leaf);
         let mut value = leaf;
         for _ in 0..depth {
-            value = from_admitted(
-                CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
+            let storage =
+                filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 32);
+            let sequence = CollectionType::new(CollectionKind::Sequence, element, None);
+            value = crate::test_support::completed(filament_exact::form_collection(
+                &sequence,
                 vec![value],
-            );
+                &bounds,
+                &storage,
+            ));
+            element =
+                crate::test_support::built(ValueType::collection(sequence, &bounds, &storage));
         }
         value
     }
@@ -4765,7 +4855,7 @@ mod collect_references_tests {
         let bounds = super::test_context::bounds();
         let ctx = super::test_context::root(&bounds);
         let mut found = 0;
-        for _ in 0..2000 {
+        for _ in 0..4000 {
             let depth = 1 + rng.below(8);
             let value = shapes::value(&mut rng, depth, &mut leaf);
             let (mut expected, mut actual) = (Vec::new(), Vec::new());

@@ -35,9 +35,8 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
                 .iter()
                 .find(|binder| binder.level() == 2)
                 .expect("native flag local slot");
-            let points =
-                prepare_source_points(source.checked(), &[body], &owner, &mut producers, SESSION)
-                    .unwrap_or_else(|_| panic!("real source point preparation"));
+            let points = prepare_source_points(source.checked(), &[body], &owner, &producers)
+                .unwrap_or_else(|_| panic!("real source point preparation"));
             producers
                 .retain_node(flag.node())
                 .expect("actual binder input");
@@ -46,26 +45,24 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
             // are ready before the measured read; full Source frame costs are
             // separately covered by the actual Source invocation controls.
             let frame = ProtocolFrame {
-                frame: vec![None, None, None],
+                frame: (0..3).map(|_| None).collect(),
                 reference_origins: vec![ReferenceOrigins::default(); 3],
                 unavailable: BTreeMap::from([(2, (flag.node().clone(), unavailable_marker()))]),
                 binder_slots: BTreeMap::from([(2, flag.node().clone())]),
             };
-            let original = producers
-                .with_copy_inputs(|budget| {
-                    source.evaluate_protocol_slot_with_points_diagnostic(
-                        body,
-                        frame,
-                        &observation,
-                        (
-                            SESSION,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        ),
-                        &owner,
-                        (&points, budget),
-                    )
-                })
-                .expect("same original request inputs")
+            let original = source
+                .evaluate_protocol_slot_with_points_diagnostic(
+                    body,
+                    frame,
+                    &observation,
+                    (
+                        &mut super::super::admission::diagnostic_context(&owner),
+                        SESSION,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ),
+                    &owner,
+                    &points,
+                )
                 .expect("actual native local read");
             assert!(matches!(
                 &original,
@@ -107,12 +104,13 @@ fn source_and_strict_bare_function_local_does_not_read_a_shadowed_unavailable_ro
     };
     use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
 
-    let models = fsl_model_intake::package_input([include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../examples/config-version/model.semantic-ir.json"
-    ))
-    .as_slice()])
-    .expect("actual model fixture");
+    let models =
+        crate::simulation::protocol::history::test_kit::package_input([include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../examples/config-version/model.semantic-ir.json"
+        ))
+        .as_slice()])
+        .expect("actual model fixture");
     with_source(
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -183,32 +181,23 @@ protocol Lazy using p over (input: Boolean) on origin {
                     observation: None,
                 };
                 for evaluated in [
-                    CheckedPackageEvaluation::evaluate_protocol_slot(
-                        source,
-                        &slot,
-                        &supply,
-                        &mut filament_exact::Meter::new(LIMITS),
-                    ),
-                    CheckedPackageEvaluation::evaluate_protocol_slot(
-                        &bare,
-                        &slot,
-                        &supply,
-                        &mut filament_exact::Meter::new(LIMITS),
-                    ),
+                    crate::simulation::test_route::with_ctx(|ctx| {
+                        CheckedPackageEvaluation::evaluate_protocol_slot(
+                            source, &slot, &supply, ctx,
+                        )
+                    }),
+                    crate::simulation::test_route::with_ctx(|ctx| {
+                        CheckedPackageEvaluation::evaluate_protocol_slot(&bare, &slot, &supply, ctx)
+                    }),
                 ] {
                     let evaluated = evaluated.expect("real native ordinary frame");
                     if expected_read {
-                        let ProtocolSlotEvaluation::Unavailable {
-                            binder, charges, ..
-                        } = evaluated
-                        else {
+                        let ProtocolSlotEvaluation::Unavailable { binder, .. } = evaluated else {
                             panic!("the second branch genuinely reads original input");
                         };
                         assert_eq!(&binder, *input);
-                        assert!(charges.binder(input).is_some());
                     } else {
-                        let ProtocolSlotEvaluation::Evaluated(evaluation, charges) = evaluated
-                        else {
+                        let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluated else {
                             panic!("helper local0 must not read unavailable caller root0");
                         };
                         assert!(matches!(
@@ -219,24 +208,14 @@ protocol Lazy using p over (input: Boolean) on origin {
                                 ))
                             )
                         ));
-                        assert!(
-                            charges.binder(input).is_none(),
-                            "unread root stays absent from native binder charges"
-                        );
                     }
                 }
                 // The actual diagnostic Source adapter uses that SAME Machine.
                 let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
                 let mut producers = Producers::new(&owner);
                 let body = &protocol.obligations().captures()[index].initializer();
-                let points = prepare_source_points(
-                    source.checked(),
-                    &[body],
-                    &owner,
-                    &mut producers,
-                    SESSION,
-                )
-                .unwrap_or_else(|_| panic!("same original point preparation"));
+                let points = prepare_source_points(source.checked(), &[body], &owner, &producers)
+                    .unwrap_or_else(|_| panic!("same original point preparation"));
                 let observation = ObjectEnvironment::default();
                 let native = Source {
                     evaluator: source,

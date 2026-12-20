@@ -4,6 +4,7 @@
 //! and query binding site the declared names the source declared, the `name`
 //! of each binder's parameter node.
 
+use crate::support::route;
 use filament_checked::node::NodeKind;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::CheckedPackage;
@@ -35,6 +36,8 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler admits the unit");
     let package = CheckedPackage::link(
@@ -51,8 +54,12 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the checked package emits");
-    let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+    let no_domains = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("empty model closure");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,
@@ -79,7 +86,7 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
         )
         .expect("the fixture budget admits the supply");
     let projection = bare
-        .project_function("f")
+        .project_function("f", &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the function projects")
         .expect("the package holds f");
     let (mut lets, mut queries, mut arms) = (Vec::new(), Vec::new(), Vec::new());

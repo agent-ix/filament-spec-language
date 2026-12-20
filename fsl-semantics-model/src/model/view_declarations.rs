@@ -47,7 +47,7 @@ impl<'v> IdRef<'v> {
     }
 
     /// The owner chain's `(package, node)` keys, the root type first.
-    fn parts(self) -> impl Iterator<Item = (&'v str, &'v str)> {
+    fn parts(self) -> impl Iterator<Item = (&'v str, &'v str)> + Clone {
         let (chain, last) = match self {
             Self::Held(id) => (id.owner_chain(), None),
             Self::Row { owner, original } => (
@@ -173,7 +173,7 @@ impl std::fmt::Debug for Inputs<'_> {
 
 /// One derivation fact read in place: the borrowed form of [`Fact`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FactRef<'v> {
+pub struct FactRef<'v> {
     pub(crate) ordinal: usize,
     pub(crate) rule: &'v RuleRef,
     pub(crate) inputs: Inputs<'v>,
@@ -181,6 +181,28 @@ pub(crate) struct FactRef<'v> {
 }
 
 impl<'v> FactRef<'v> {
+    /// Its zero-based position in the declaration's derivation.
+    pub fn ordinal(&self) -> usize {
+        self.ordinal
+    }
+
+    /// The rule that derived it.
+    pub fn rule(&self) -> &'v RuleRef {
+        self.rule
+    }
+
+    /// The producer keys it consumed, in order.
+    pub fn inputs(&self) -> impl Iterator<Item = &'v DeclarationKey> {
+        self.inputs.iter()
+    }
+
+    /// The owner chain of the effective declaration an `inherit` fact links
+    /// to, as `(package, node)` keys with the root type first; `None` for
+    /// every other rule. Read in place, so it allocates nothing.
+    pub fn parent_chain(&self) -> Option<impl Iterator<Item = (&'v str, &'v str)> + Clone> {
+        self.parent.map(IdRef::parts)
+    }
+
     fn of(fact: &'v Fact) -> Self {
         Self {
             ordinal: fact.ordinal,
@@ -475,8 +497,9 @@ impl<'v> DeclarationRef<'v> {
         self.owner().cloned()
     }
 
-    /// Its ordered derivation facts, read in place.
-    pub(crate) fn facts(&self) -> impl Iterator<Item = FactRef<'v>> {
+    /// Its ordered derivation facts, read in place: no identity is built, so
+    /// nothing can stop.
+    pub fn facts(&self) -> impl Iterator<Item = FactRef<'v>> {
         let (rows, entries) = match self.0 {
             Item::Row {
                 store,

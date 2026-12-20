@@ -208,9 +208,15 @@ mod location_tests {
 
     fn object(name: &str) -> ObjectReference {
         let (bounds, storage) = crate::test_support::context();
-        let node =
-            fsl_semantics::model::key::model_node_key("test/location", "type", "object", "Holder")
-                .unwrap();
+        let node = fsl_semantics::model::key::model_node_key(
+            "test/location",
+            "type",
+            "object",
+            "Holder",
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let original = filament_exact::OriginalDeclarationKey::construct(
             "test/location".to_owned(),
             "Holder".to_owned(),

@@ -1572,9 +1572,12 @@ mod tests {
             (
                 1,
                 with_numbers(|numbers| {
-                    let big = numbers
-                        .parse_integer("18446744073709551616")
-                        .expect("unbounded integer");
+                    let big = filament_exact::Integer::parse_canonical(
+                        "18446744073709551616",
+                        numbers.bounds(),
+                        numbers.storage(),
+                    )
+                    .expect("unbounded integer");
                     AggregateSample::Value(
                         filament_exact::StorageBox::admitted(
                             numbers

@@ -271,6 +271,14 @@ mod tests {
     #[test]
     fn source_and_strict_bare_cache_custody_uses_original_roots_and_preserves_cow_masks() {
         crate::simulation::model::origin_custody_tests::fixture(|source, bare| {
+            let bounds = crate::simulation::test_route::bounds();
+            let ctx = crate::simulation::test_route::root(&bounds);
+            let ctx = &ctx;
+            let layout = |indices: &_, writes: Option<&Arc<_>>| {
+                retained::origin_custody(indices, writes, ctx.bounds(), ctx.builder())
+                    .expect("ample bounds")
+                    .expect("a measured physical layout")
+            };
             for system in [&source, &bare] {
                 let original = &system.initial_base[0];
                 let (indices, writes) = original
@@ -301,7 +309,7 @@ mod tests {
                 let (field, value) = object
                     .fields
                     .iter()
-                    .find(|(_, value)| matches!(value, filament_exact::Value::Reference(_)))
+                    .find(|(_, value)| matches!(&***value, filament_exact::Value::Reference(_)))
                     .expect("actual admitted reference field");
                 let mut changed = original.clone();
                 changed
@@ -309,10 +317,10 @@ mod tests {
                     .expect("actual SAME-value write");
                 assert_eq!(
                     system
-                        .state_key_of(original.state())
+                        .state_key_of(original.state(), ctx)
                         .expect("original semantic key"),
                     system
-                        .state_key_of(changed.state())
+                        .state_key_of(changed.state(), ctx)
                         .expect("equal semantic key")
                 );
                 assert!(
@@ -325,10 +333,8 @@ mod tests {
                 assert!(indices.shares_storage_with(new_indices));
                 let new_writes = new_writes.expect("one actual native write");
                 assert!(
-                    retained::origin_custody(new_indices, Some(new_writes))
-                        .expect("actual private physical layout")
-                        > retained::origin_custody(indices, None)
-                            .expect("original roots physical layout")
+                    layout(new_indices, Some(new_writes)) > layout(indices, None),
+                    "the private write mask adds to the original roots' physical layout"
                 );
                 let weak = Arc::downgrade(new_writes);
                 let held_written = Custody {

@@ -1626,8 +1626,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                             value_poll(self.origins).ok_or(NoDomain)?;
                             kids.try_push(Counted::Space(space)).map_err(|_| NoDomain)?;
                         }
-                        value_push(self.origins, &mut lengths, positions.len())
-                            .ok_or(NoDomain)?;
+                        value_push(self.origins, &mut lengths, positions.len()).ok_or(NoDomain)?;
                     }
                     Counting::Union(lengths)
                 }
@@ -1992,8 +1991,8 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 for count in *min..=*max {
                     value_poll(self.origins).ok_or(PastEnd)?;
                     let count = u128::from(count);
-                    let total = combinations_selected(base, count, *repeat, self.origins)
-                        .ok_or(PastEnd)?;
+                    let total =
+                        combinations_selected(base, count, *repeat, self.origins).ok_or(PastEnd)?;
                     if remaining >= total {
                         remaining -= total;
                         continue;
@@ -2001,11 +2000,9 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                     // Unrank the ascending index combination: each position
                     // takes the least index whose completions cover
                     // `remaining`.
-                    let mut indices = value_capacity(
-                        self.origins,
-                        usize::try_from(count).map_err(|_| PastEnd)?,
-                    )
-                    .ok_or(PastEnd)?;
+                    let mut indices =
+                        value_capacity(self.origins, usize::try_from(count).map_err(|_| PastEnd)?)
+                            .ok_or(PastEnd)?;
                     let mut least = 0u128;
                     for position in 0..count {
                         value_poll(self.origins).ok_or(PastEnd)?;
@@ -2017,13 +2014,9 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                                 return Err(PastEnd);
                             }
                             let after = if *repeat { candidate } else { candidate + 1 };
-                            let completions = combinations_selected(
-                                base - after,
-                                left,
-                                *repeat,
-                                self.origins,
-                            )
-                            .ok_or(PastEnd)?;
+                            let completions =
+                                combinations_selected(base - after, left, *repeat, self.origins)
+                                    .ok_or(PastEnd)?;
                             if remaining < completions {
                                 break;
                             }
@@ -2053,19 +2046,16 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 for length in *min..=*max {
                     value_poll(self.origins).ok_or(PastEnd)?;
                     let length = u128::from(length);
-                    let total =
-                        arrangements_selected(base, length, self.origins).ok_or(PastEnd)?;
+                    let total = arrangements_selected(base, length, self.origins).ok_or(PastEnd)?;
                     if remaining >= total {
                         remaining -= total;
                         continue;
                     }
                     // Each position takes the least unused element whose
                     // completions cover `remaining`.
-                    let mut used: Vec<u128> = value_capacity(
-                        self.origins,
-                        usize::try_from(length).map_err(|_| PastEnd)?,
-                    )
-                    .ok_or(PastEnd)?;
+                    let mut used: Vec<u128> =
+                        value_capacity(self.origins, usize::try_from(length).map_err(|_| PastEnd)?)
+                            .ok_or(PastEnd)?;
                     for position in 0..length {
                         value_poll(self.origins).ok_or(PastEnd)?;
                         let block = arrangements_selected(
@@ -2212,19 +2202,16 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                             (false, _) => Some((space, digit)),
                         });
                 }
-                let mut ready_slots =
-                    value_capacity(self.origins, slots.len()).ok_or(PastEnd)?;
+                let mut ready_slots = value_capacity(self.origins, slots.len()).ok_or(PastEnd)?;
                 for slot in slots {
                     value_poll(self.origins).ok_or(PastEnd)?;
                     value_push(self.origins, &mut ready_slots, slot.ok_or(PastEnd)?)
                         .ok_or(PastEnd)?;
                 }
-                let mut present =
-                    value_capacity(self.origins, ready_slots.len()).ok_or(PastEnd)?;
+                let mut present = value_capacity(self.origins, ready_slots.len()).ok_or(PastEnd)?;
                 for (slot, selected) in ready_slots.into_iter().enumerate() {
                     value_poll(self.origins).ok_or(PastEnd)?;
-                    value_push(self.origins, &mut present, selected.is_some())
-                        .ok_or(PastEnd)?;
+                    value_push(self.origins, &mut present, selected.is_some()).ok_or(PastEnd)?;
                     if let Some((space, index)) = selected {
                         let path = if self.origins.collect {
                             RankPath {
@@ -2304,8 +2291,7 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                         .ok_or(PastEnd)?
                 }
                 Ranking::Collection(collection) => {
-                    let mut elements =
-                        value_capacity(self.origins, child_count).ok_or(PastEnd)?;
+                    let mut elements = value_capacity(self.origins, child_count).ok_or(PastEnd)?;
                     for value in values {
                         value_poll(self.origins).ok_or(PastEnd)?;
                         value_push(self.origins, &mut elements, value).ok_or(PastEnd)?;
@@ -2317,8 +2303,7 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                         .ok_or(PastEnd)?
                 }
                 Ranking::Union(member) => {
-                    let mut payload =
-                        value_capacity(self.origins, child_count).ok_or(PastEnd)?;
+                    let mut payload = value_capacity(self.origins, child_count).ok_or(PastEnd)?;
                     for value in values {
                         value_poll(self.origins).ok_or(PastEnd)?;
                         value_push(self.origins, &mut payload, value).ok_or(PastEnd)?;
@@ -2333,8 +2318,7 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                     declaration,
                     present,
                 } => {
-                    let mut slots =
-                        value_capacity(self.origins, present.len()).ok_or(PastEnd)?;
+                    let mut slots = value_capacity(self.origins, present.len()).ok_or(PastEnd)?;
                     for present in present {
                         value_poll(self.origins).ok_or(PastEnd)?;
                         let ready = if present {
@@ -4062,9 +4046,10 @@ mod tests {
 
     use super::super::encode::{value_enc, Enc, Typing};
     use super::roomy::{
-        self, clock_reference_as_object, composite, composite_values, copy, copy_reference,
-        effective, enumerable_in, environment, finite, interval, member, object_reference, of,
-        of_bounded, of_with_clocks, sum, unenumerable_paths, Enumerated,
+        self, clock_reference_as_object, collection_type, composite_values, copy, copy_reference,
+        copy_types, effective, enumerable_in, environment, integer_text, interval, map_size,
+        map_type, member, object_reference, of, of_bounded, of_with_clocks, option_type, sum,
+        Enumerated,
     };
     use super::*;
 
@@ -4083,7 +4068,7 @@ mod tests {
 
     fn integer(value: &Value) -> String {
         match value {
-            Value::Integer(integer) => integer.to_string(),
+            Value::Integer(integer) => integer_text(integer),
             other => panic!("expected an integer, got {other:?}"),
         }
     }
@@ -4115,12 +4100,20 @@ mod tests {
         .expect("source parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("forms build");
-        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("source-only package input");
+        let bounds = super::values::tests::roomy_bounds(filament_exact::Cancel::new());
+        let ctx = super::values::tests::context(&bounds);
+        let packages = fsl_model_intake::package_input(
+            std::iter::empty::<&[u8]>(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("source-only package input");
         let models = admit_unit(
             &unit.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("model selections");
         let graph = fsl_semantics::PackageDeclarations::assemble(
@@ -4129,6 +4122,8 @@ mod tests {
             unit,
             models,
             Vec::new(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("declarations assemble")
         .check(
@@ -4154,19 +4149,21 @@ mod tests {
         assert_eq!(scalar.slots().count(), 0);
         let model = StateModel::new(
             graph.model_inputs(),
-            graph.scope().types(),
+            copy_types(graph.scope().types()),
             &packages,
             ModelNormalizationLimits::default(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("checked source model");
         let owner_type = model
             .type_key(collection.owner().clone())
             .expect("declared owner type");
         let c1 = model
-            .object_reference(owner_type, "c1")
+            .object_reference(owner_type, "c1", ctx.bounds(), ctx.builder())
             .expect("first owner");
         let c2 = model
-            .object_reference(owner_type, "c2")
+            .object_reference(owner_type, "c2", ctx.bounds(), ctx.builder())
             .expect("second owner");
         let references = [copy_reference(&c1), copy_reference(&c2)];
         let target = graph
@@ -4314,7 +4311,7 @@ mod tests {
             )],
         )
         .expect("carrier declarations admit");
-        let sequence = ValueType::collection(CollectionType::new(
+        let sequence = collection_type(CollectionType::new(
             CollectionKind::Sequence,
             copy(&clock),
             Some(CardinalityBound::new(0, 2).expect("bounded collection")),
@@ -4325,8 +4322,8 @@ mod tests {
         // its flag by the clock, and a union sums its two cases.
         for (value_type, size) in [
             (copy(&clock), 1),
-            (ValueType::option(clock), 2),
-            (ValueType::option(copy(&sequence)), 4),
+            (option_type(clock), 2),
+            (option_type(copy(&sequence)), 4),
             (sequence, 3),
             (ValueType::Composite(record), 4),
             (ValueType::Composite(tuple), 2),
@@ -4366,13 +4363,8 @@ mod tests {
         assert_eq!(values, ["-1", "0", "1"]);
         assert!(domain.at(3).is_none());
 
-        let option = of(
-            &ValueType::option(int(0, 1)),
-            &[],
-            &types(),
-            &RecordOrders::new(),
-        )
-        .expect("enumerable");
+        let option =
+            of(&option_type(int(0, 1)), &[], &types(), &RecordOrders::new()).expect("enumerable");
         assert_eq!(option.size(), 3);
         let Some(Value::Option(none)) = option.at(0) else {
             panic!("index 0 is an option")
@@ -4410,7 +4402,7 @@ mod tests {
     #[trace("TC-471", "FR-120-AC-2")]
     #[test]
     fn a_bounded_sequence_ranges_over_every_length() {
-        let sequence = ValueType::collection(CollectionType::new(
+        let sequence = collection_type(CollectionType::new(
             CollectionKind::Sequence,
             int(0, 1),
             Some(CardinalityBound::new(0, 2).expect("bound")),
@@ -4494,7 +4486,7 @@ mod tests {
         let (types, inner, outer) = nested();
         let mut charged = 0;
         let values = |declaration, charged: &mut u32| {
-            composite_values::<()>(
+            composite_values::<ModelKeyExpansionError>(
                 &ValueType::Composite(declaration),
                 &[],
                 &types,
@@ -4524,7 +4516,6 @@ mod tests {
     #[trace("TC-1270", "FR-120-AC-25")]
     #[test]
     fn a_union_attempt_type_enumerates_every_member() {
-        use filament_exact::UnionMember;
         use filament_semantic_value::declaration::UnionMemberDeclaration;
         let union = crate::test_ids::node_key([5]);
         let member = |name: &str, _key: u8, positions: Vec<ValueType>| {
@@ -4541,7 +4532,7 @@ mod tests {
         );
         let types = environment([declaration], []).expect("the declaration admits");
         assert!(enumerable_in(&ValueType::Composite(union.clone()), &types));
-        let values = composite_values::<()>(
+        let values = composite_values::<ModelKeyExpansionError>(
             &ValueType::Composite(union),
             &[],
             &types,
@@ -4568,7 +4559,6 @@ mod tests {
     #[trace("TC-1270", "FR-120-AC-25")]
     #[test]
     fn a_variant_union_orders_its_cases_by_name() {
-        use filament_exact::UnionMember;
         use filament_semantic_value::declaration::UnionMemberDeclaration;
         let union = crate::test_ids::node_key([12]);
         let case = |_byte: u8, name: &str| member(&union, name);
@@ -4603,7 +4593,6 @@ mod tests {
     #[trace("TC-1270", "FR-120-AC-25")]
     #[test]
     fn a_variant_union_adds_nullary_and_payload_case_domains() {
-        use filament_exact::UnionMember;
         use filament_semantic_value::declaration::UnionMemberDeclaration;
         let union = crate::test_ids::node_key([9]);
         let empty = member(&union, "Empty");
@@ -4618,7 +4607,7 @@ mod tests {
         );
         let types = environment([declaration], []).expect("the declaration admits");
         assert!(enumerable_in(&ValueType::Composite(union.clone()), &types));
-        let values = composite_values::<()>(
+        let values = composite_values::<ModelKeyExpansionError>(
             &ValueType::Composite(union),
             &[],
             &types,
@@ -4658,7 +4647,7 @@ mod tests {
         );
         let types = environment([declaration], []).expect("the declaration admits");
         assert!(enumerable_in(&ValueType::Composite(tuple.clone()), &types));
-        let values = composite_values::<()>(
+        let values = composite_values::<ModelKeyExpansionError>(
             &ValueType::Composite(tuple),
             &[],
             &types,
@@ -4681,7 +4670,7 @@ mod tests {
                 else {
                     panic!("both tuple positions retain their declared order")
                 };
-                (*first, second.to_string())
+                (*first, integer_text(second))
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -4701,7 +4690,7 @@ mod tests {
     #[test]
     fn a_record_value_is_written_in_fr_120_s_record_form() {
         let (types, inner, _) = nested();
-        let first = composite_values::<()>(
+        let first = composite_values::<ModelKeyExpansionError>(
             &ValueType::Composite(inner.clone()),
             &[],
             &types,
@@ -4730,7 +4719,7 @@ mod tests {
     #[test]
     fn a_bounded_ordered_set_ranges_over_distinct_arrangements() {
         let ordered = |element: ValueType, max: u64| {
-            ValueType::collection(CollectionType::new(
+            collection_type(CollectionType::new(
                 CollectionKind::OrderedSet,
                 element,
                 Some(CardinalityBound::new(0, max).expect("bound")),
@@ -4795,7 +4784,7 @@ mod tests {
     fn an_overflowing_ordered_set_size_saturates() {
         let huge = sum(&Integer::from(u64::MAX), &Integer::from(u64::MAX));
         let element = ValueType::Int(interval(Integer::from(0_i64), huge));
-        let ordered = ValueType::collection(CollectionType::new(
+        let ordered = collection_type(CollectionType::new(
             CollectionKind::OrderedSet,
             element,
             Some(CardinalityBound::new(0, 4).expect("bound")),
@@ -4803,7 +4792,7 @@ mod tests {
         let domain = of(&ordered, &[], &types(), &RecordOrders::new()).expect("a finite domain");
         assert_eq!(domain.size(), u128::MAX);
         // Within 128 bits the sum is exact: 1 + 3 + 3 * 2 + 3 * 2 * 1.
-        let small = ValueType::collection(CollectionType::new(
+        let small = collection_type(CollectionType::new(
             CollectionKind::OrderedSet,
             int(0, 2),
             Some(CardinalityBound::new(0, 4).expect("bound")),
@@ -4847,7 +4836,7 @@ mod tests {
     #[test]
     fn a_bounded_map_counts_its_entries_by_key_subsets_and_values() {
         let map = |keys: ValueType, values: ValueType, min: u64, max: u64| {
-            ValueType::map(
+            map_type(
                 filament_exact::MapType::new(
                     keys,
                     values,
@@ -4976,10 +4965,11 @@ mod tests {
 
 #[cfg(test)]
 mod clock_reference_tests {
-    use super::roomy::{clock_reference_paths, environment, of_with_clocks, Enumerated};
+    use super::roomy::{
+        clock_reference_paths, environment, of_with_clocks, option_type, Enumerated,
+    };
     use super::{enumerable, RecordOrders};
     use filament_exact::{Value, ValueType};
-    use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
 
     /// FR-230-AC-71: a clock-place reference carrier is not enumerated by the
@@ -4988,7 +4978,7 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_is_not_ordinarily_enumerable() {
         assert!(!enumerable(&ValueType::ClockReference));
-        assert!(!enumerable(&ValueType::option(ValueType::ClockReference)));
+        assert!(!enumerable(&option_type(ValueType::ClockReference)));
     }
 
     /// The checked ClockReference type ranges over the canonical identities
@@ -5016,7 +5006,7 @@ mod clock_reference_tests {
         assert_eq!(actual, expected);
         assert!(domain.at(1).is_none());
         assert_eq!(
-            clock_reference_paths(&ValueType::option(ValueType::ClockReference), &types),
+            clock_reference_paths(&option_type(ValueType::ClockReference), &types),
             vec![vec![0]],
             "ClockReference remains discoverable through its option wrapper"
         );
@@ -5031,8 +5021,9 @@ mod oracle_tests;
 #[cfg(test)]
 mod deep_tests {
     use super::roomy::{
-        clock_reference_paths, composite_values, copy, enumerable_in, environment, finite,
-        map_size, map_size_with_clocks, member as union_member, of, unenumerable_paths, Enumerated,
+        clock_reference_paths, collection_type, composite, composite_values, copy, enumerable_in,
+        environment, finite, map_size, map_size_with_clocks, map_type, member as union_member, of,
+        option_type, unenumerable_paths, Enumerated,
     };
     use super::*;
     use filament_exact::{CardinalityBound, CollectionType};
@@ -5060,13 +5051,13 @@ mod deep_tests {
     fn option_and_sequence_chain(depth: usize, leaf: ValueType) -> ValueType {
         (0..depth).fold(leaf, |inner, level| {
             if level % 2 == 0 {
-                ValueType::option(inner)
+                option_type(inner)
             } else {
-                ValueType::Collection(Arc::new(CollectionType::new(
+                collection_type(CollectionType::new(
                     CollectionKind::Sequence,
                     inner,
                     Some(bound(0, 1)),
-                )))
+                ))
             }
         })
     }
@@ -5144,10 +5135,15 @@ mod deep_tests {
             assert_eq!(domain.size(), 3);
             assert!(domain.at(2).is_some());
             assert!(domain.at(3).is_none());
-            let values =
-                composite_values::<()>(&root, &[], &types, &RecordOrders::new(), || Ok(()))
-                    .expect("no stop")
-                    .expect("a finite space");
+            let values = composite_values::<ModelKeyExpansionError>(
+                &root,
+                &[],
+                &types,
+                &RecordOrders::new(),
+                || Ok(()),
+            )
+            .expect("no stop")
+            .expect("a finite space");
             assert_eq!(values.len(), 3);
             drop(values);
             drop(domain);
@@ -5166,7 +5162,7 @@ mod deep_tests {
     #[test]
     fn a_deep_map_chain_counts_on_a_small_stack() {
         let map = |values| {
-            ValueType::map(
+            map_type(
                 MapType::new(ValueType::Boolean, values, Some(bound(0, 1))).expect("a leaf key"),
             )
         };
@@ -5247,7 +5243,7 @@ mod deep_tests {
                 "Loop",
                 CompositeShape::Record(vec![FieldDeclaration::new(
                     "next",
-                    ValueType::option(ValueType::Composite(key(0))),
+                    option_type(ValueType::Composite(key(0))),
                     Presence::Required,
                 )]),
             )],
@@ -5389,9 +5385,9 @@ mod deep_tests {
         match rng.below(9) {
             0 => ValueType::Boolean,
             7 => ValueType::ClockReference,
-            8 => ValueType::option(ValueType::ClockReference),
+            8 => option_type(ValueType::ClockReference),
             1 => ValueType::Integer,
-            2 => ValueType::option(ValueType::Composite(key(rng.below(declarations)))),
+            2 => option_type(ValueType::Composite(key(rng.below(declarations)))),
             3 => ValueType::Composite(key(declarations + 1)),
             _ => ValueType::Composite(key(rng.below(declarations))),
         }

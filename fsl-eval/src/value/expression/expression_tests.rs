@@ -7,7 +7,6 @@ mod tests {
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
-    use filament_semantic_value::declaration::EnvironmentFailure;
     use fsl_forms::{Expression, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
@@ -31,15 +30,19 @@ mod tests {
     /// not a refused argument (exit 20) and not a fault.
     #[test]
     fn storage_failure_is_incomplete_not_a_refused_argument() {
-        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
-        for failure in [
-            EnvironmentFailure::Allocation(StorageRequest::new(8, StorageUnit::AdditionalElements)),
-            EnvironmentFailure::Capacity(StorageRequest::new(8, StorageUnit::Bytes)),
+        use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
+        for stop in [
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 8,
+                requested: Needed::Exact(16),
+            }),
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 }),
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Exact(8),
+            }),
         ] {
-            let storage = CallFailure::Storage {
-                parameter: 1,
-                failure,
-            };
+            let storage = CallFailure::Storage { parameter: 1, stop };
             assert_eq!(storage.category(), Category::Incomplete);
             assert_eq!(storage.category().exit_code(), 22);
         }
@@ -351,11 +354,12 @@ mod tests {
                     "fixture".to_owned(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
-                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-                    [crate::test_ids::declared_type()],
-                    [],
-                )
-                .unwrap();
+                declarations.types =
+                    crate::value::expression::native_allocation_tests::type_environment(
+                        [crate::test_ids::declared_type()],
+                        [],
+                    )
+                    .unwrap();
                 declarations
             }
             .check(

@@ -78,7 +78,7 @@ fn fixture(run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>)) {
     }});
     document["populations"].as_array_mut().unwrap().push(second);
     let bytes = serde_json::to_vec(&document).expect("authored native model document");
-    let models = fsl_model_intake::package_input([bytes.as_slice()])
+    let models = crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()])
         .expect("native IR admission of the actual subtype");
     let snapshot = serde_json::to_vec(&serde_json::json!({
         "format": "filament.state.snapshot/v1",
@@ -128,7 +128,7 @@ fn unwind() -> ExpansionStop {
         kernel: None,
     }
 }
-fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, work: u64, cancelled: bool) -> Attempt {
+fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, cancelled: bool) -> Attempt {
     // All authentic original inputs and independent ordinary oracles are
     // obtained before creating the measured request owner.
     let parameter = system
@@ -140,9 +140,10 @@ fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, work: u64, cancelled: 
         .type_identity(&key("Sub"))
         .expect("actual admitted subtype");
     assert_ne!(parameter, admitted);
+    let kit = super::test_kit::kit();
     let expected_instances = system
         .model
-        .instances(&ValueType::Reference(parameter.clone()))
+        .instances(&ValueType::Reference(parameter.clone()), &kit.0, &kit.1)
         .expect("the ordinary native instance query");
     assert_eq!(
         expected_instances.len(),
@@ -159,11 +160,13 @@ fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, work: u64, cancelled: 
         .map(|instance| {
             let bound = system
                 .model
-                .bound_reference(parameter.clone(), instance)
+                .bound_reference(parameter.clone(), instance, &kit.0, &kit.1)
+                .expect("the reference fits the fixture bounds")
                 .unwrap();
             let written = system
                 .model
-                .written_reference(parameter.clone(), instance)
+                .written_reference(parameter.clone(), instance, &kit.0, &kit.1)
+                .expect("the reference fits the fixture bounds")
                 .unwrap();
             assert_eq!(bound.object_type(), &parameter);
             assert_eq!(written.object_type(), &admitted);
@@ -172,15 +175,7 @@ fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, work: u64, cancelled: 
         })
         .collect();
     let request = Cancel::new();
-    let _polls = request.count_charges();
-    let owner = DiagnosticBudget::new(
-        retained,
-        filament_exact::ScalarLimits {
-            work_units: work,
-            ..LIMITS
-        },
-        &request,
-    );
+    let owner = DiagnosticBudget::new(retained, LIMITS, &request);
     if cancelled {
         owner.cancel(CancelCause::Requested);
     }
@@ -226,7 +221,6 @@ fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, work: u64, cancelled: 
         Ok(())
     })();
     let native = model.take_diagnostic_stop();
-    assert_eq!(request.charges(), 0, "ordinary verdict token is untouched");
     assert_eq!(request.tripped(), None);
     Attempt {
         result,
@@ -259,7 +253,7 @@ fn owned_stop(attempt: &Attempt) -> bool {
         &attempt.first,
         Some(ValueConstructionStop::Projection(
             super::admission::ProjectionStop::Owned(
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::Cancelled(_)
+                BudgetStop::Limit(_) | BudgetStop::Kernel(_) | BudgetStop::Cancelled(_)
             )
         ))
     )
@@ -269,8 +263,8 @@ fn owned_stop(attempt: &Attempt) -> bool {
 #[test]
 fn source_and_bare_paid_reference_builder_preserves_declared_and_admitted_types() {
     fixture(|source, bare| {
-        let source = attempt(source, 100_000_000, 100_000_000, false);
-        let bare = attempt(bare, 100_000_000, 100_000_000, false);
+        let source = attempt(source, 100_000_000, false);
+        let bare = attempt(bare, 100_000_000, false);
         for actual in [&source, &bare] {
             assert!(actual.result.is_ok(), "{:?}", actual.result);
             assert!(actual.first.is_none(), "{:?}", actual.first);
@@ -292,10 +286,10 @@ fn original_role_reference_request_zero_exact_and_neighbors_keep_typed_prefix() 
     let mut costs = BTreeMap::new();
     fixture(|source, bare| {
         for (route, system) in [("source", source), ("bare", bare)] {
-            let actual = attempt(system, 100_000_000, 100_000_000, false);
+            let actual = attempt(system, 100_000_000, false);
             assert!(actual.result.is_ok());
             assert_eq!(actual.references, actual.expected);
-            assert!(actual.usage.retained_bytes > 0 && actual.usage.work_units > 0);
+            assert!(actual.usage.retained_bytes > 0);
             costs.insert(route, actual.usage);
         }
     });
@@ -303,12 +297,7 @@ fn original_role_reference_request_zero_exact_and_neighbors_keep_typed_prefix() 
         fixture(|source, bare| {
             for (route, system) in [("source", source), ("bare", bare)] {
                 let cost = costs[route];
-                let actual = attempt(
-                    system,
-                    cost.retained_bytes + extra,
-                    cost.work_units + extra,
-                    false,
-                );
+                let actual = attempt(system, cost.retained_bytes + extra, false);
                 assert!(actual.result.is_ok(), "{:?}", actual.result);
                 assert_eq!(actual.references, actual.expected);
                 assert_eq!(actual.usage, cost);
@@ -316,29 +305,15 @@ fn original_role_reference_request_zero_exact_and_neighbors_keep_typed_prefix() 
             }
         });
     }
-    for deny_work in [false, true] {
+    {
         for zero in [false, true] {
             fixture(|source, bare| {
                 for (route, system) in [("source", source), ("bare", bare)] {
                     let cost = costs[route];
-                    let retained = if deny_work {
-                        cost.retained_bytes
-                    } else if zero {
-                        0
-                    } else {
-                        cost.retained_bytes - 1
-                    };
-                    let work = if !deny_work {
-                        cost.work_units
-                    } else if zero {
-                        0
-                    } else {
-                        cost.work_units - 1
-                    };
-                    let actual = attempt(system, retained, work, false);
+                    let retained = if zero { 0 } else { cost.retained_bytes - 1 };
+                    let actual = attempt(system, retained, false);
                     assert_expansion_failure(&actual);
                     assert!(actual.usage.retained_bytes <= retained);
-                    assert!(actual.usage.work_units <= work);
                     assert!(actual.references.len() <= actual.expected.len());
                     assert_eq!(
                         actual.references.as_slice(),
@@ -355,12 +330,11 @@ fn original_role_reference_request_zero_exact_and_neighbors_keep_typed_prefix() 
 fn original_role_reference_cancellation_precedes_any_query_or_constructor_copy() {
     fixture(|source, bare| {
         for system in [source, bare] {
-            let actual = attempt(system, 100_000_000, 100_000_000, true);
+            let actual = attempt(system, 100_000_000, true);
             assert_expansion_failure(&actual);
             assert!(actual.references.is_empty());
             assert!(actual.instances.is_empty());
             assert_eq!(actual.usage.retained_bytes, 0);
-            assert_eq!(actual.usage.work_units, 0);
         }
     });
 }
