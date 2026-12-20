@@ -52,5 +52,6 @@ record Anchor { level: Boolean; }
     .into_value()
     .package()
     .checker_record()
-    .clone()
+    .checked_copy(context.bounds(), context.storage())
+    .expect("the checked graph copy fits fixture limits")
 }

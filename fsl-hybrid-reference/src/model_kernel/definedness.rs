@@ -309,7 +309,10 @@ mod tests {
             Box::new(HybridTerm::Boolean(false)),
             Box::new(HybridTerm::Compare(
                 fsl_semantics::check::CompareOp::Eq,
-                Box::new(bad.clone()),
+                Box::new(bad.checked_copy(
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                ).expect("bounded term copy")),
                 Box::new(number(0_i64)),
             )),
         );

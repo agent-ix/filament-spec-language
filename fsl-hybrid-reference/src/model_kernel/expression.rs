@@ -463,7 +463,7 @@ mod tests {
                 for _ in 0..2 {
                     assert_eq!(
                         read(&mut source, root, &reads, &q(0), &mut resources).unwrap(),
-                        Scalar::Number(interval::point(q(1)))
+                        Scalar::Number(interval::point(q(1), &resources).expect("bounded point"))
                     );
                     assert_eq!(source.scratch(), original_scratch);
                 }

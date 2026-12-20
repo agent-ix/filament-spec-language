@@ -257,6 +257,7 @@ pub(super) fn numeric_bounds(ty: &ValueType, resources: &Resources<'_>) -> Resul
 #[cfg(test)]
 mod tests {
     use filament_exact::{DecimalType, RoundingMode};
+    use filament_exact::Cancel;
     use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
@@ -269,34 +270,36 @@ mod tests {
     #[trace("FSpec-FR-193-AC-16")]
     #[test]
     fn tolerance_preserves_boundary_and_three_valued_comparisons() {
-        let near = point(rational(1, 200));
-        let zero = point(rational(0, 1));
+        let cancel = Cancel::new();
+        let resources = Resources::new(&cancel, None);
+        let near = point(rational(1, 200), &resources).expect("point");
+        let zero = point(rational(0, 1), &resources).expect("zero");
         assert_eq!(
-            compare(CompareOp::Eq, &near, &zero, &rational(1, 100)),
+            compare(CompareOp::Eq, &near, &zero, &rational(1, 100), &resources).expect("comparison"),
             HybridTri::True
         );
         assert_eq!(
-            compare(CompareOp::Eq, &near, &zero, &rational(0, 1)),
+            compare(CompareOp::Eq, &near, &zero, &rational(0, 1), &resources).expect("comparison"),
             HybridTri::False
         );
         assert_eq!(
-            compare(CompareOp::Ne, &zero, &zero, &rational(1, 100)),
+            compare(CompareOp::Ne, &zero, &zero, &rational(1, 100), &resources).expect("comparison"),
             HybridTri::True
         );
         assert_eq!(
-            compare(CompareOp::Lt, &whole(), &zero, &rational(0, 1)),
+            compare(CompareOp::Lt, &whole(), &zero, &rational(0, 1), &resources).expect("comparison"),
             HybridTri::Unknown
         );
         assert_eq!(
-            compare(CompareOp::Le, &zero, &zero, &rational(0, 1)),
+            compare(CompareOp::Le, &zero, &zero, &rational(0, 1), &resources).expect("comparison"),
             HybridTri::True
         );
         assert_eq!(
-            compare(CompareOp::Gt, &zero, &zero, &rational(0, 1)),
+            compare(CompareOp::Gt, &zero, &zero, &rational(0, 1), &resources).expect("comparison"),
             HybridTri::False
         );
         assert_eq!(
-            compare(CompareOp::Ge, &zero, &zero, &rational(0, 1)),
+            compare(CompareOp::Ge, &zero, &zero, &rational(0, 1), &resources).expect("comparison"),
             HybridTri::True
         );
     }
@@ -304,30 +307,33 @@ mod tests {
     #[trace("FSpec-FR-652-AC-10")]
     #[test]
     fn reciprocal_and_intersection_keep_infinite_and_zero_endpoints() {
+        let cancel = Cancel::new();
+        let resources = Resources::new(&cancel, None);
         let positive = HybridInterval {
             lower: Some(rational(2, 1)),
             upper: None,
         };
         assert_eq!(
-            divide(&point(rational(1, 1)), &positive),
+            divide(&point(rational(1, 1), &resources).expect("point"), &positive, &resources).expect("division"),
             HybridInterval {
                 lower: Some(rational(0, 1)),
                 upper: Some(rational(1, 2)),
             }
         );
-        assert_eq!(divide(&positive, &point(rational(0, 1))), whole());
+        assert_eq!(divide(&positive, &point(rational(0, 1), &resources).expect("zero"), &resources).expect("division"), whole());
         assert_eq!(
             intersect(
                 &positive,
                 &HybridInterval {
                     lower: None,
                     upper: Some(rational(1, 1))
-                }
-            ),
+                },
+                &resources
+            ).expect("intersection"),
             None
         );
         assert_eq!(
-            hull(&positive, &point(rational(-1, 1))),
+            hull(&positive, &point(rational(-1, 1), &resources).expect("point"), &resources).expect("hull"),
             HybridInterval {
                 lower: Some(rational(-1, 1)),
                 upper: None,
@@ -338,22 +344,27 @@ mod tests {
     #[trace("FSpec-FR-193-AC-12")]
     #[test]
     fn decimal_call_bounds_use_real_extrema_without_precision_narrowing() {
-        let ty = DecimalType::new(
+        let cancel = Cancel::new();
+        let resources = Resources::new(&cancel, None);
+        let ty = DecimalType::from_bounds(
             fixture_integer_value(-9),
             fixture_integer_value(6),
             1,
             3,
             RoundingMode::Exact,
+            resources.bounds(),
+            resources.storage(),
         )
-        .expect("decimal type");
+        .expect("bounded decimal type")
+        .expect("well formed decimal type");
         assert_eq!(
-            numeric_bounds(&ValueType::Decimal(ty)),
+            numeric_bounds(&ValueType::Decimal(ty), &resources).expect("decimal bounds"),
             Some(HybridInterval {
                 lower: Some(rational(-9, 10)),
                 upper: Some(rational(6, 10)),
             })
         );
-        assert_eq!(numeric_bounds(&ValueType::Integer), Some(whole()));
-        assert!(numeric_bounds(&ValueType::Boolean).is_none());
+        assert_eq!(numeric_bounds(&ValueType::Integer, &resources).expect("integer bounds"), Some(whole()));
+        assert!(numeric_bounds(&ValueType::Boolean, &resources).expect("boolean bounds").is_none());
     }
 }
