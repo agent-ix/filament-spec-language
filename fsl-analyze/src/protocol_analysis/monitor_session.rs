@@ -9,7 +9,7 @@
 )]
 
 use crate::analyze::request::RecordingCompensationLimits;
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::WorkflowInstanceKey;
 use fsl_replay::TerminalRecord;
 use ix_trace_rs::implements;
@@ -120,7 +120,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     pub fn open(
         input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
         open: ProtocolMonitorOpen<'_>,
-        cancel: &'s Cancel,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Self, RecordingRefusal> {
         let mut session = ProtocolSession::open_native(
             input,
@@ -132,7 +132,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
                 retained_positions: open.limits.retained_positions,
                 observation_input_bytes: open.limits.observation_input_bytes,
             },
-            cancel,
+            exec,
         )?;
         let completion = session
             .take_native_completion()
@@ -148,21 +148,30 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
         })
     }
 
-    /// Take one record; a refused record leaves the stream as it was.
+    /// Take one record under the stream's route; a refused record leaves the
+    /// stream as it was.
     ///
     /// # Errors
-    /// [`RecordingRefusal`] for this record.
+    /// [`RecordingRefusal`] for this record, or the route's stop.
     #[implements("FR-895-AC-66", "FR-644-AC-27")]
     #[implements("FR-289-AC-3")]
-    pub fn step(&mut self, record: ProtocolRecord) -> Result<Vec<ProtocolEvent>, RecordingRefusal> {
-        self.step_with_checkpoint(record, &|| {})
+    pub fn step(
+        &mut self,
+        record: ProtocolRecord,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Vec<ProtocolEvent>, RecordingRefusal> {
+        self.step_with_checkpoint(record, &|| {}, exec)
     }
 
     /// Take a record and sample the caller's clock before committing it.
+    ///
+    /// # Errors
+    /// As [`Self::step`].
     pub fn step_with_checkpoint(
         &mut self,
         record: ProtocolRecord,
         checkpoint: &dyn Fn(),
+        exec: &mut EvalContext<'_>,
     ) -> Result<Vec<ProtocolEvent>, RecordingRefusal> {
         let record = match record {
             ProtocolRecord::Observation {
@@ -177,7 +186,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
             }
             ProtocolRecord::End => SessionRecord::End,
         };
-        let events = self.session.step_with_checkpoint(record, checkpoint)?;
+        let events = self.session.step_with_checkpoint(record, checkpoint, exec)?;
         if let Some(completion) = self.session.take_native_completion() {
             self.terminal =
                 fsl_replay::settle::protocol_analysis::settle_recording_native(completion, None)

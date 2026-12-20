@@ -14,7 +14,7 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::ReachTarget;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityCertificate, ExactProbabilityGraphError, ExactProbabilityValue,
@@ -64,7 +64,7 @@ fn partial_lower_proof_document(
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     // Both attempts share one execution context and storage ledger.
     let mut cx = Cx::new(limits, cancel, exec);
@@ -192,7 +192,7 @@ fn partial_lower_proof_document(
 fn named_progress(
     graph: &Graph,
     rows: &[ExactProbabilityValue],
-    cx: &mut Cx<'_>,
+    cx: &mut Cx<'_, '_>,
 ) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     let mut reverse = BTreeMap::<&[u8], Vec<&[u8]>>::new();
     let mut distances = BTreeMap::<&[u8], u64>::new();

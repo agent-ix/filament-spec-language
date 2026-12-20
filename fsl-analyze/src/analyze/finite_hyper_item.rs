@@ -320,7 +320,7 @@ pub(super) fn item<'a>(
             };
             let quantifiers = finite_quantifiers(&form);
             let root = limits.route_root(cancel);
-            let exec = root.exec();
+            let mut exec = root.exec();
             let mut stop_cause = None;
             let evaluated =
                 evaluate_finite_hyper(&population, form.clause.bound(), &quantifiers, |selected| {
@@ -347,7 +347,7 @@ pub(super) fn item<'a>(
                                 &expression,
                                 arguments,
                                 &ObjectEnvironment::default(),
-                                &exec,
+                                &mut exec,
                             )
                             .ok()
                         else {

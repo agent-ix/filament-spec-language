@@ -62,9 +62,10 @@ struct ConditionalPart {
 fn scalar_buffer<T>(
     count: usize,
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<T>, ProbabilityDocumentError> {
     let mut values = Vec::new();
-    kernel::reserve_source_capacity(&mut candidate.admission(), &mut values, count)?;
+    kernel::reserve_source_capacity(&mut candidate.admission(&*exec), &mut values, count)?;
     Ok(values)
 }
 
@@ -72,8 +73,9 @@ fn scalar_buffer<T>(
 fn reserve_scalar_append<T>(
     values: &mut Vec<T>,
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    kernel::reserve_source_capacity(&mut candidate.admission(), values, 1)
+    kernel::reserve_source_capacity(&mut candidate.admission(&*exec), values, 1)
 }
 
 #[implements("FR-204-AC-45")]
@@ -81,8 +83,9 @@ fn filled_mask(
     count: usize,
     value: bool,
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<bool>, ProbabilityDocumentError> {
-    let mut values = scalar_buffer(count, candidate)?;
+    let mut values = scalar_buffer(count, candidate, exec)?;
     values.resize(count, value);
     Ok(values)
 }
@@ -91,8 +94,9 @@ fn filled_mask(
 fn phase_mask(
     source: &kernel::Source,
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<bool>, ProbabilityDocumentError> {
-    let mut values = scalar_buffer(source.product.states.len(), candidate)?;
+    let mut values = scalar_buffer(source.product.states.len(), candidate, exec)?;
     for state in source.product.ids() {
         values.push(source.active(state));
     }
@@ -105,6 +109,7 @@ fn accepting_indices(
     mask: &[bool],
     mapped: &[Option<usize>],
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let mut accepting = Vec::new();
     for component in components {
@@ -118,11 +123,11 @@ fn accepting_indices(
         if !active {
             continue;
         }
-        let mut projected = scalar_buffer(component.len(), candidate)?;
+        let mut projected = scalar_buffer(component.len(), candidate, exec)?;
         for state in component {
             projected.push(mapped[*state].ok_or(ProbabilityDocumentError::Malformed)?);
         }
-        reserve_scalar_append(&mut accepting, candidate)?;
+        reserve_scalar_append(&mut accepting, candidate, exec)?;
         accepting.push(projected);
     }
     Ok(accepting)
@@ -145,8 +150,9 @@ fn project(
     source: &ProbProduct,
     retained: &[bool],
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Projection, ProbabilityDocumentError> {
-    candidate.reserve(
+    candidate.reserve(exec,
         source
             .states
             .len()
@@ -157,13 +163,15 @@ fn project(
     let mut states = Vec::new();
     let mut labels = Vec::new();
     for state in source.ids() {
-        candidate.poll()?;
+        candidate.poll(exec)?;
         if !retained[state.index()] {
             continue;
         }
         let row = &source.states[state.index()];
-        candidate
-            .reserve(std::mem::size_of::<ProbKey>() + row.model.len().saturating_mul(3) + 128)?;
+        candidate.reserve(
+            exec,
+            std::mem::size_of::<ProbKey>() + row.model.len().saturating_mul(3) + 128,
+        )?;
         mapped[state.index()] = Some(states.len());
         original.push(state.index());
         states.push(row.clone());
@@ -180,11 +188,11 @@ fn project(
         fairness: source.fairness.clone(),
     };
     for edge in &source.edges {
-        candidate.poll()?;
+        candidate.poll(exec)?;
         let (Some(from), Some(to)) = (mapped[edge.from.index()], mapped[edge.to.index()]) else {
             continue;
         };
-        candidate.reserve(
+        candidate.reserve(exec,
             std::mem::size_of::<ProbEdge>()
                 + source.states[edge.from.index()].model.len()
                 + source.states[edge.to.index()].model.len().saturating_mul(3),
@@ -207,8 +215,9 @@ fn predecessors(
     product: &ProbProduct,
     reached: Vec<bool>,
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<bool>, ProbabilityDocumentError> {
-    kernel::support_predecessors(product, reached, |_| true, &mut candidate.admission())
+    kernel::support_predecessors(product, reached, |_| true, &mut candidate.admission(&*exec))
 }
 
 #[implements(
@@ -224,6 +233,7 @@ fn reset(
     root: ProbStateId,
     (ordinal, root_count): (u32, usize),
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
     control: SolveControl<'_>,
     output: &mut GeneralLongRunDocument,
 ) -> Result<Rational, Failure> {
@@ -234,12 +244,12 @@ fn reset(
         .solution
         .as_ref()
         .ok_or(ProbabilityDocumentError::Malformed)?;
-    let mut reachable = filled_mask(product.states.len(), false, candidate)?;
+    let mut reachable = filled_mask(product.states.len(), false, candidate, exec)?;
     reachable[root.index()] = true;
     loop {
         let mut changed = false;
         for edge in &product.edges {
-            candidate.poll()?;
+            candidate.poll(exec)?;
             if reachable[edge.from.index()]
                 && !part.source.active(edge.from)
                 && edge.probability > Rational::from_integer(filament_exact::Integer::from(0_u64))
@@ -253,19 +263,19 @@ fn reset(
             break;
         }
     }
-    let (mut process, original, mapped) = project(product, &reachable, candidate)?;
+    let (mut process, original, mapped) = project(product, &reachable, candidate, exec)?;
     process.decided.clear();
     let initial = mapped[root.index()].ok_or(ProbabilityDocumentError::Malformed)?;
-    candidate.reserve(
+    candidate.reserve(exec,
         process
             .states
             .len()
             .saturating_mul(std::mem::size_of::<Option<Rational>>()),
     )?;
     let mut terminal = vec![None; process.states.len()];
-    let mut waiting = filled_mask(process.states.len(), false, candidate)?;
+    let mut waiting = filled_mask(process.states.len(), false, candidate, exec)?;
     for (state, source) in original.iter().copied().enumerate() {
-        candidate.poll()?;
+        candidate.poll(exec)?;
         if part.source.active(self::state(product, source)?) {
             let at = part.mapped[source].ok_or(ProbabilityDocumentError::Malformed)?;
             let ExtRational::Finite(value) = &post.values[at] else {
@@ -278,24 +288,22 @@ fn reset(
                 .certificate_state
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            let identity = candidate.identity;
-            let mut admission = candidate.admission();
-            process.states[state].certificate_state = Some(
-                fsl_replay::reset_product_key_with_budget(
-                    key,
-                    ordinal,
-                    root_count,
-                    identity,
-                    &mut admission,
-                    cancel,
-                )
-                .map_err(|error| admission.refusal(error))?,
-            );
+            let reset_key = fsl_replay::reset_product_key_with_budget(
+                key,
+                ordinal,
+                root_count,
+                candidate.identity,
+                exec,
+            )
+            .map_err(|error| candidate::key_refusal(exec, error))?;
+            // The reset key is retained in the process graph.
+            candidate.reserve(exec, reset_key.as_bytes().len())?;
+            process.states[state].certificate_state = Some(reset_key);
         }
     }
     // Native product rows are contiguous by their source. Keep that owner
     // invariant while adding the reset choice beside each original row.
-    candidate.reserve(
+    candidate.reserve(exec,
         process
             .edges
             .len()
@@ -303,12 +311,12 @@ fn reset(
     )?;
     let mut ordinary = std::mem::take(&mut process.edges).into_iter().peekable();
     for (state, source) in original.iter().copied().enumerate() {
-        candidate.poll()?;
+        candidate.poll(exec)?;
         while ordinary
             .peek()
             .is_some_and(|edge| edge.from.index() == state)
         {
-            candidate.poll()?;
+            candidate.poll(exec)?;
             let edge = ordinary.next().ok_or(ProbabilityDocumentError::Malformed)?;
             if waiting[state] && can_activate[source] {
                 process.edges.push(edge);
@@ -317,7 +325,7 @@ fn reset(
         if !waiting[state] || (can_activate[source] && !resettable[source]) {
             continue;
         }
-        candidate.reserve(std::mem::size_of::<ProbEdge>())?;
+        candidate.reserve(exec,std::mem::size_of::<ProbEdge>())?;
         if process.edges.len() >= limits.model.limits.max_transitions {
             return Err(ProbabilityDocumentError::Limit {
                 limit: fsl_replay::ProbabilityDocumentLimit::Edges,
@@ -356,23 +364,23 @@ fn reset(
         &terminal,
         objective,
         crate::exact_probabilistic::ExactProbabilityControls { limits, cancel },
-        candidate.exec,
+        &*exec,
         &mut candidate.retained,
         candidate::NativeProbabilityOperations,
     )?;
-    let mut committed = scalar_buffer(terminal.len(), candidate)?;
+    let mut committed = scalar_buffer(terminal.len(), candidate, exec)?;
     for value in &terminal {
         committed.push(value.is_some());
     }
-    candidate.reserve(
+    candidate.reserve(exec,
         process.states.len().saturating_mul(96) + process.edges.len().saturating_mul(16),
     )?;
-    let ranking = ranks(&process, &solution.policy, &committed, candidate)?;
+    let ranking = ranks(&process, &solution.policy, &committed, candidate, exec)?;
     for (state, source) in original.iter().copied().enumerate() {
         if !waiting[state] {
             continue;
         }
-        candidate.poll()?;
+        candidate.poll(exec)?;
         let key = process.states[state]
             .certificate_state
             .as_ref()
@@ -380,7 +388,7 @@ fn reset(
         let ExtRational::Finite(value) = &solution.values[state] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
-        candidate.reserve(3 * key.as_bytes().len() + 256)?;
+        candidate.reserve(exec,3 * key.as_bytes().len() + 256)?;
         output.certificate.values.push(ExactProbabilityValue {
             state: key.clone(),
             value: value.clone(),
@@ -401,6 +409,7 @@ fn reset(
                 self::state(product, source)?,
                 &other,
                 candidate,
+                exec,
             )?),
         };
         output.policy.push(LongRunPolicyRow {
@@ -431,6 +440,7 @@ fn prepare(
     control: SolveControl<'_>,
     document_limits: ProbabilityDocumentLimits,
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let SolveControl { limits, cancel } = control;
@@ -447,7 +457,7 @@ fn prepare(
         .claim_bindings(value_type)
         .map_err(ProductRefusal::NotSimulated)?
         .into_instances();
-    candidate.reserve(
+    candidate.reserve(exec,
         instances
             .len()
             .saturating_mul(std::mem::size_of::<ObjectReference>()),
@@ -474,7 +484,7 @@ fn prepare(
     let mut originals = Vec::new();
     for (instance, reference) in bindings {
         for activation in &activations {
-            candidate.poll()?;
+            candidate.poll(exec)?;
             let mut source = kernel::every_free_native(
                 kernel::SourceSubject {
                     timed,
@@ -486,33 +496,32 @@ fn prepare(
                 },
                 document_limits,
                 cancel,
-                candidate.admission(),
+                candidate.admission(&*exec),
             )?;
             if source.product.initial.is_empty() {
                 return Err(Failure::Unavailable);
             }
-            source.mark_ready_persistent_locks(timed, &mut candidate.admission())?;
+            source.mark_ready_persistent_locks(timed, &mut candidate.admission(&*exec))?;
             {
-                let active = phase_mask(&source, candidate)?;
+                let active = phase_mask(&source, candidate, exec)?;
                 let can_activate = kernel::support_predecessors(
                     &source.product,
                     active,
                     |_| true,
-                    &mut candidate.admission(),
+                    &mut candidate.admission(&*exec),
                 )?;
                 for state in source.product.ids() {
-                    candidate.poll()?;
+                    candidate.poll(exec)?;
                     if !can_activate[state.index()]
-                        || !source.waiting_end_position(state, &mut candidate.admission())?
+                        || !source.waiting_end_position(state, &mut candidate.admission(&*exec))?
                     {
                         continue;
                     }
-                    if source.waiting_physical_end(state, &mut candidate.admission())? {
+                    if source.waiting_physical_end(state, &mut candidate.admission(&*exec))? {
                         if matches!(claim.scheduler(), ProbScheduler::Workload(_)) {
                             source.residual_choice = true;
                         }
                     } else if source.product.decided.iter().any(|(old, _)| *old == state) {
-                        let mut admission = candidate.admission();
                         let model = source
                             .model_at(state)
                             .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -520,10 +529,9 @@ fn prepare(
                             .is_quiescent_with_budget(
                                 model,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                &mut admission,
-                                cancel,
+                                exec,
                             )
-                            .map_err(|error| admission.refusal(error))?
+                            .map_err(|error| candidate::key_refusal(exec, error))?
                             .map_err(kernel::SourceError::Timed)?;
                         if !quiescent {
                             return Err(Failure::Unavailable);
@@ -531,7 +539,7 @@ fn prepare(
                     }
                 }
             }
-            candidate.reserve(std::mem::size_of::<(
+            candidate.reserve(exec,std::mem::size_of::<(
                 kernel::Source,
                 Option<ObjectReference>,
                 ObjectReference,
@@ -554,13 +562,14 @@ fn prepare(
             document_limits,
             cancel,
             candidate,
+            exec,
             accounting,
         );
     }
     let mut parts = Vec::new();
     for (mut source, reference, activation) in originals {
         if !source.dead.is_empty() {
-            let mut needed = filled_mask(source.product.states.len(), false, candidate)?;
+            let mut needed = filled_mask(source.product.states.len(), false, candidate, exec)?;
             for state in &source.dead {
                 needed[state.index()] = true;
             }
@@ -573,6 +582,7 @@ fn prepare(
                 limits,
                 document_limits.storage_bytes,
                 candidate,
+                exec,
                 cancel,
             )?;
             if !source.dead.is_empty() {
@@ -580,7 +590,7 @@ fn prepare(
             }
         }
         let components = source
-            .accepting_components(candidate.exec, cancel)
+            .accepting_components(&*exec, cancel)
             .map_err(|error| match error {
                 crate::exact_probabilistic::FairProductError::Product(error) => {
                     Failure::Numerical(error)
@@ -596,10 +606,11 @@ fn prepare(
             limits,
             document_limits.storage_bytes,
             candidate,
+            exec,
             cancel,
         )?;
-        let mut targets = filled_mask(source.product.states.len(), false, candidate)?;
-        let mut resettable = filled_mask(source.product.states.len(), false, candidate)?;
+        let mut targets = filled_mask(source.product.states.len(), false, candidate, exec)?;
+        let mut resettable = filled_mask(source.product.states.len(), false, candidate, exec)?;
         for component in &components {
             let mut active = true;
             for index in component {
@@ -628,16 +639,16 @@ fn prepare(
         }
         {
             for state in source.product.ids() {
-                candidate.poll()?;
-                if source.waiting_physical_end(state, &mut candidate.admission())? {
+                candidate.poll(exec)?;
+                if source.waiting_physical_end(state, &mut candidate.admission(&*exec))? {
                     resettable[state.index()] = true;
                 }
             }
         }
-        let mask = phase_mask(&source, candidate)?;
-        let (mut post, original, mapped) = project(&source.product, &mask, candidate)?;
-        let accepting = accepting_indices(&components, &mask, &mapped, candidate)?;
-        let mut target = filled_mask(post.states.len(), false, candidate)?;
+        let mask = phase_mask(&source, candidate, exec)?;
+        let (mut post, original, mapped) = project(&source.product, &mask, candidate, exec)?;
+        let accepting = accepting_indices(&components, &mask, &mapped, candidate, exec)?;
+        let mut target = filled_mask(post.states.len(), false, candidate, exec)?;
         for component in &accepting {
             for state in component {
                 target[*state] = true;
@@ -652,11 +663,11 @@ fn prepare(
         let covered = {
             let graph = Graph::new(&post)?;
             graph.almost_sure_reach_with_work(&target, &mut || {
-                crate::exact_probabilistic::charge_refinement_work(candidate.exec, cancel)
+                crate::exact_probabilistic::charge_refinement_work(&*exec, cancel)
             })?
         };
         if covered.iter().any(|covered| !*covered) {
-            let mut needed = filled_mask(source.product.states.len(), false, candidate)?;
+            let mut needed = filled_mask(source.product.states.len(), false, candidate, exec)?;
             for (index, covered) in covered.iter().enumerate() {
                 if !covered {
                     needed[original[index]] = true;
@@ -671,18 +682,19 @@ fn prepare(
                 limits,
                 document_limits.storage_bytes,
                 candidate,
+                exec,
                 cancel,
             )? {
                 return Err(Failure::Unavailable);
             }
             for (state, value) in &source.product.decided {
-                candidate.poll()?;
+                candidate.poll(exec)?;
                 if let Some(index) = mapped[state.index()] {
                     targets[state.index()] = true;
                     target[index] = true;
                     let projected = self::state(&post, index)?;
                     if !post.decided.iter().any(|(old, _)| *old == projected) {
-                        reserve_scalar_append(&mut post.decided, candidate)?;
+                        reserve_scalar_append(&mut post.decided, candidate, exec)?;
                         post.decided.push((projected, *value));
                     }
                 }
@@ -692,7 +704,7 @@ fn prepare(
             let graph = Graph::new(&post)?;
             if graph
                 .almost_sure_reach_with_work(&target, &mut || {
-                    crate::exact_probabilistic::charge_refinement_work(candidate.exec, cancel)
+                    crate::exact_probabilistic::charge_refinement_work(&*exec, cancel)
                 })?
                 .iter()
                 .any(|covered| !*covered)
@@ -700,14 +712,14 @@ fn prepare(
                 return Err(Failure::Unavailable);
             }
         }
-        let can_activate = predecessors(&source.product, targets, candidate)?;
+        let can_activate = predecessors(&source.product, targets, candidate, exec)?;
         let solution = if source
             .product
             .initial
             .iter()
             .any(|(_, _, root)| can_activate[root.index()])
         {
-            let mut predicate = scalar_buffer(post.labels.len(), candidate)?;
+            let mut predicate = scalar_buffer(post.labels.len(), candidate, exec)?;
             for labels in &post.labels {
                 predicate.push(labels[0]);
             }
@@ -718,12 +730,12 @@ fn prepare(
                 objective,
                 limits,
                 cancel,
-                candidate.exec,
+                &*exec,
             )?)
         } else {
             None
         };
-        candidate.reserve(std::mem::size_of::<ConditionalPart>() + 256)?;
+        candidate.reserve(exec,std::mem::size_of::<ConditionalPart>() + 256)?;
         parts.push(ConditionalPart {
             source,
             reference,
@@ -742,17 +754,17 @@ fn prepare(
         claim,
         document_limits,
         cancel,
-        candidate.exec,
+        &*exec,
         &mut candidate.retained,
     )?;
     let mut included = Vec::new();
     for (part, data) in parts.iter().enumerate() {
         if data.solution.is_some() {
-            reserve_scalar_append(&mut included, candidate)?;
+            reserve_scalar_append(&mut included, candidate, exec)?;
             included.push(part);
         }
     }
-    let mut borrowed = scalar_buffer(included.len(), candidate)?;
+    let mut borrowed = scalar_buffer(included.len(), candidate, exec)?;
     for part in &included {
         borrowed.push((
             &parts[*part].post,
@@ -773,7 +785,8 @@ fn prepare(
         &borrowed,
         fairness.clone(),
         candidate,
-        |part, state, choice, candidate| {
+        exec,
+        |part, state, choice, candidate, exec| {
             let data = &parts[included[part]];
             action(
                 system,
@@ -781,6 +794,7 @@ fn prepare(
                 self::state(&data.source.product, data.original[state.index()])?,
                 choice,
                 candidate,
+                exec,
             )
         },
     )?;
@@ -795,17 +809,18 @@ fn prepare(
         &[],
         fairness,
         candidate,
-        |_, _, _, _| Err(ProbabilityDocumentError::Malformed),
+        exec,
+        |_, _, _, _, _| Err(ProbabilityDocumentError::Malformed),
     )?;
     for data in &parts {
         for state in data.source.product.ids() {
-            candidate.poll()?;
+            candidate.poll(exec)?;
             if data.source.product.labels[state.index()][0] {
                 let key = data.source.product.states[state.index()]
                     .certificate_state
                     .as_ref()
                     .ok_or(ProbabilityDocumentError::Malformed)?;
-                candidate.reserve(key.as_bytes().len())?;
+                candidate.reserve(exec,key.as_bytes().len())?;
                 outer.certificate.predicate_states.push(key.clone());
             }
         }
@@ -826,7 +841,8 @@ fn prepare(
         &[],
         outer.certificate.fairness.clone(),
         candidate,
-        |_, _, _, _| Err(ProbabilityDocumentError::Malformed),
+        exec,
+        |_, _, _, _, _| Err(ProbabilityDocumentError::Malformed),
     )?;
     let root_count = parts
         .first()
@@ -835,19 +851,19 @@ fn prepare(
         if data.solution.is_none() {
             continue;
         }
-        candidate.reserve(
+        candidate.reserve(exec,
             data.source
                 .product
                 .initial
                 .len()
                 .saturating_mul(std::mem::size_of::<(ProbStateId, Rational)>()),
         )?;
-        let mut roots = scalar_buffer(data.source.product.initial.len(), candidate)?;
+        let mut roots = scalar_buffer(data.source.product.initial.len(), candidate, exec)?;
         for (ordinal, _, root) in &data.source.product.initial {
             roots.push((*ordinal, *root));
         }
         for (ordinal, root) in roots {
-            candidate.poll()?;
+            candidate.poll(exec)?;
             if !data.can_activate[root.index()] {
                 continue;
             }
@@ -869,6 +885,7 @@ fn prepare(
                     root,
                     (ordinal, root_count),
                     candidate,
+                    exec,
                     control,
                     &mut reset_document,
                 )?
@@ -877,7 +894,7 @@ fn prepare(
                 .certificate_state
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            candidate.reserve(key.as_bytes().len() + 256)?;
+            candidate.reserve(exec,key.as_bytes().len() + 256)?;
             outer.certificate.values.push(ExactProbabilityValue {
                 state: key.clone(),
                 value: value.clone(),
@@ -894,12 +911,12 @@ fn prepare(
     sort(&mut reset_document.policy, |row| &row.state, cancel)?;
     sort(&mut outer.certificate.values, |row| &row.state, cancel)?;
     let post_bytes =
-        write_general_long_run_probability_certificate(&post, document_limits, candidate.exec)?;
+        write_general_long_run_probability_certificate(&post, document_limits, cancel)?;
     let reset_bytes = fsl_replay::write_general_long_run_reset_probability_certificate(
         &reset_document,
         root_count,
         document_limits,
-        candidate.exec,
+        cancel,
     )?;
     outer.conditional = Some(ProbabilityConditional::Optimum {
         post: post_bytes,
@@ -913,7 +930,7 @@ fn prepare(
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -935,11 +952,11 @@ pub(super) fn run(
     ) {
         return unavailable();
     }
-    let system = match admit_in_scope(simulation.clone(), exec, cancel) {
+    let system = match admit_in_scope(simulation.clone(), &mut *exec, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, claim.subject()) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject(), exec) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -950,13 +967,13 @@ pub(super) fn run(
         return unavailable();
     }
     let document_limits = ProbabilityDocumentLimits::for_exact(&request.limits);
-    let mut candidate = CandidateBudget::new(document_limits, exec, cancel);
+    let mut candidate = CandidateBudget::new(document_limits, cancel);
     let grid = match kernel::derive_grid(
         &timed,
         claim,
         &request.limits,
         cancel,
-        &mut candidate.admission(),
+        &mut candidate.admission(&*exec),
     ) {
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject),
@@ -971,6 +988,7 @@ pub(super) fn run(
         },
         document_limits,
         &mut candidate,
+        exec,
         accounting,
     );
     let (parts, mut document) = match prepared {
@@ -1024,7 +1042,7 @@ pub(super) fn run(
             .find(|(_, value)| !holds(bound, value))
             .map(|(state, _)| (part, *state))
     });
-    let checker = match check_subject(&simulation, cancel) {
+    let checker = match check_subject(&simulation, exec) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),
@@ -1037,7 +1055,7 @@ pub(super) fn run(
         document.certificate.values = certificate.values.clone();
     }
     let bytes =
-        match write_general_long_run_probability_certificate(&document, document_limits, exec) {
+        match write_general_long_run_probability_certificate(&document, document_limits, cancel) {
             Ok(bytes) => bytes,
             Err(error) => return document_failure(error, subject),
         };
@@ -1052,7 +1070,7 @@ pub(super) fn run(
         else {
             return broken();
         };
-        let subsystem = match subsystem_from_bytes(&bytes, document_limits, exec) {
+        let subsystem = match subsystem_from_bytes(&bytes, document_limits, cancel) {
             Ok(subsystem) => subsystem,
             Err(error) => return document_failure(error, subject),
         };
@@ -1074,7 +1092,7 @@ pub(super) fn run(
                 &document.certificate.identity,
                 &witness,
                 &request.limits,
-                exec,
+                cancel,
             ),
             claim,
             &system,
@@ -1085,6 +1103,7 @@ pub(super) fn run(
             &request.limits,
             subject,
             cancel,
+            exec,
         );
     }
     let claims = match simulation.input.source_probabilistic {
@@ -1097,7 +1116,7 @@ pub(super) fn run(
         &bytes,
         fsl_replay::CertificateRole::Claim,
         document_limits,
-        exec,
+        cancel,
     );
     checked_report(checked, certificate, None, None, subject)
 }
@@ -1114,6 +1133,7 @@ mod mask_retention_tests {
         check: impl FnOnce(
             &kernel::Source,
             &mut CandidateBudget<'_>,
+            &mut EvalContext<'_>,
             &Cancel,
             ProbabilityDocumentLimits,
         ),
@@ -1134,14 +1154,20 @@ mod mask_retention_tests {
         let base = world.system();
         let cancel = Cancel::new();
         let root = TestRoot::with_cancel(&cancel);
-        let exec = root.exec();
-        let system = base.scoped_probability_worker(&exec, &cancel).unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let mut exec = root.exec();
+        let system = base.probability_worker(&mut exec).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
         let limits = ExactProbLimits::default();
         let document = ProbabilityDocumentLimits::for_exact(&limits);
-        let mut candidate = CandidateBudget::new(document, &exec, &cancel);
-        let grid = kernel::derive_grid(&timed, claim, &limits, &cancel, &mut candidate.admission())
-            .unwrap();
+        let mut candidate = CandidateBudget::new(document, &cancel);
+        let grid = kernel::derive_grid(
+            &timed,
+            claim,
+            &limits,
+            &cancel,
+            &mut candidate.admission(&exec),
+        )
+        .unwrap();
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
@@ -1160,37 +1186,37 @@ mod mask_retention_tests {
             },
             document,
             &cancel,
-            candidate.admission(),
+            candidate.admission(&exec),
         )
         .unwrap();
-        check(&source, &mut candidate, &cancel, document);
+        check(&source, &mut candidate, &mut exec, &cancel, document);
     }
 
     #[trace("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-45")]
     #[test]
     fn conditional_mask_family_keeps_native_phase_root_and_same_buffer_provenance() {
-        with_native_source(true, |source, candidate, _, _| {
+        with_native_source(true, |source, candidate, exec, _, _| {
             let count = source.product.states.len();
             let root = source.product.initial[0].2;
-            let phase = phase_mask(source, candidate).unwrap();
+            let phase = phase_mask(source, candidate, exec).unwrap();
             assert_eq!(phase.len(), count);
             assert!(phase[root.index()]);
             for state in source.product.ids() {
                 assert_eq!(phase[state.index()], source.active(state));
             }
             let original_pointer = phase.as_ptr();
-            let reached = predecessors(&source.product, phase, candidate).unwrap();
+            let reached = predecessors(&source.product, phase, candidate, exec).unwrap();
             assert_eq!(reached.as_ptr(), original_pointer);
             assert!(reached[root.index()]);
-            assert!(filled_mask(count, false, candidate)
+            assert!(filled_mask(count, false, candidate, exec)
                 .unwrap()
                 .iter()
                 .all(|value| !value));
-            assert!(filled_mask(count, true, candidate)
+            assert!(filled_mask(count, true, candidate, exec)
                 .unwrap()
                 .iter()
                 .all(|value| *value));
-            let mut roots = scalar_buffer(source.product.initial.len(), candidate).unwrap();
+            let mut roots = scalar_buffer(source.product.initial.len(), candidate, exec).unwrap();
             for (ordinal, _, state) in &source.product.initial {
                 roots.push((*ordinal, *state));
             }
@@ -1202,12 +1228,16 @@ mod mask_retention_tests {
         });
     }
 
-    fn exact_layout<T>(source: &kernel::Source, candidate: &mut CandidateBudget<'_>) {
+    fn exact_layout<T>(
+        source: &kernel::Source,
+        candidate: &mut CandidateBudget<'_>,
+        exec: &mut EvalContext<'_>,
+    ) {
         let count = source.product.states.len();
         assert!(count > 0 && std::mem::size_of::<T>() > 0);
         let bytes = count.checked_mul(std::mem::size_of::<T>()).unwrap();
         let before = candidate.retained;
-        let buffer = scalar_buffer::<T>(count, candidate).unwrap();
+        let buffer = scalar_buffer::<T>(count, candidate, exec).unwrap();
         assert_eq!(candidate.retained - before, u64::try_from(bytes).unwrap());
         assert!(buffer.is_empty() && buffer.capacity() >= count);
     }
@@ -1215,12 +1245,12 @@ mod mask_retention_tests {
     #[trace("FR-204-AC-45")]
     #[test]
     fn conditional_scalar_family_admits_exact_native_destination_layouts() {
-        with_native_source(true, |source, candidate, _, _| {
-            exact_layout::<bool>(source, candidate);
-            exact_layout::<usize>(source, candidate);
-            exact_layout::<Vec<usize>>(source, candidate);
-            exact_layout::<(u32, ProbStateId)>(source, candidate);
-            exact_layout::<(&ProbProduct, &LongRunResult)>(source, candidate);
+        with_native_source(true, |source, candidate, exec, _, _| {
+            exact_layout::<bool>(source, candidate, exec);
+            exact_layout::<usize>(source, candidate, exec);
+            exact_layout::<Vec<usize>>(source, candidate, exec);
+            exact_layout::<(u32, ProbStateId)>(source, candidate, exec);
+            exact_layout::<(&ProbProduct, &LongRunResult)>(source, candidate, exec);
         });
     }
 
@@ -1228,20 +1258,20 @@ mod mask_retention_tests {
     #[test]
     fn conditional_accepting_indices_preserve_native_mapping_and_child_first_stops() {
         for case in 0..4 {
-            with_native_source(true, |source, candidate, cancel, document| {
-                let components = source.accepting_components(candidate.exec, cancel).unwrap();
+            with_native_source(true, |source, candidate, exec, cancel, document| {
+                let components = source.accepting_components(&*exec, cancel).unwrap();
                 assert!(
                     !components.is_empty(),
                     "the original timed cycle has a real accepting component"
                 );
-                let mask = phase_mask(source, candidate).unwrap();
-                let (_, original, mut mapped) = project(&source.product, &mask, candidate).unwrap();
+                let mask = phase_mask(source, candidate, exec).unwrap();
+                let (_, original, mut mapped) = project(&source.product, &mask, candidate, exec).unwrap();
                 let component = &components[0];
                 assert!(!component.is_empty());
                 assert!(component.iter().all(|state| mask[*state]));
                 if case == 0 {
                     let accepted =
-                        accepting_indices(&components, &mask, &mapped, candidate).unwrap();
+                        accepting_indices(&components, &mask, &mapped, candidate, exec).unwrap();
                     assert_eq!(accepted.len(), components.len());
                     for (projected, component) in accepted.iter().zip(&components) {
                         assert_eq!(projected.len(), component.len());
@@ -1259,7 +1289,7 @@ mod mask_retention_tests {
                     mapped[component[0]] = None;
                     let paid = candidate.retained;
                     assert!(matches!(
-                        accepting_indices(&components[..1], &mask, &mapped, candidate),
+                        accepting_indices(&components[..1], &mask, &mapped, candidate, exec),
                         Err(ProbabilityDocumentError::Malformed)
                     ));
                     assert_eq!(candidate.retained, paid + u64::try_from(bytes).unwrap());
@@ -1276,12 +1306,12 @@ mod mask_retention_tests {
                     .unwrap()
                     .checked_sub(available)
                     .unwrap();
-                candidate.reserve(usize::try_from(fill).unwrap()).unwrap();
+                candidate.reserve(exec,usize::try_from(fill).unwrap()).unwrap();
                 let paid = candidate.retained;
                 if case == 3 {
                     cancel.cancel(CancelCause::Deadline);
                 }
-                let result = accepting_indices(&components[..1], &mask, &mapped, candidate);
+                let result = accepting_indices(&components[..1], &mask, &mapped, candidate, exec);
                 match (case, result) {
                     (
                         2,
@@ -1309,16 +1339,16 @@ mod mask_retention_tests {
     #[trace("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-45")]
     #[test]
     fn conditional_accepting_filter_keeps_original_lazy_unmapped_branch() {
-        with_native_source(false, |source, candidate, cancel, _| {
-            let components = source.accepting_components(candidate.exec, cancel).unwrap();
+        with_native_source(false, |source, candidate, exec, cancel, _| {
+            let components = source.accepting_components(&*exec, cancel).unwrap();
             assert!(!components.is_empty());
-            let mask = phase_mask(source, candidate).unwrap();
+            let mask = phase_mask(source, candidate, exec).unwrap();
             assert!(mask.iter().all(|active| !active));
-            let (post, _, mapped) = project(&source.product, &mask, candidate).unwrap();
+            let (post, _, mapped) = project(&source.product, &mask, candidate, exec).unwrap();
             assert!(post.states.is_empty());
             assert!(mapped.iter().all(Option::is_none));
             let paid = candidate.retained;
-            assert!(accepting_indices(&components, &mask, &mapped, candidate)
+            assert!(accepting_indices(&components, &mask, &mapped, candidate, exec)
                 .unwrap()
                 .is_empty());
             assert_eq!(

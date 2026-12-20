@@ -28,7 +28,7 @@ pub(super) fn admit(
     timed: &TimedSystem<'_, '_>,
     request: &ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     subject: SubjectLimits<'_>,
 ) -> Result<(), Box<EngineReport>> {
     let claim = request.claim;
@@ -55,7 +55,7 @@ pub(super) fn admit(
         claim.subject(),
         limits,
         cancel,
-        exec,
+        &mut *exec,
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
@@ -109,7 +109,7 @@ pub(super) fn admit(
         let mut roots = Vec::with_capacity(source.states.len());
         for state in &source.states {
             let readings = system
-                .state_predicates_with_cancel(&state.model, &[(until, reference.as_ref())], cancel)
+                .state_predicates(&state.model, &[(until, reference.as_ref())], exec)
                 .map_err(|error| {
                     Box::new(build_refusal(ProductRefusal::Expansion(error), subject))
                 })?;

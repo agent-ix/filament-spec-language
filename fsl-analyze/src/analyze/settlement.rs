@@ -169,14 +169,21 @@ mod tests {
     fn value_undecided_and_parity_settle_inconclusive_without_a_counterexample() {
         use filament_semantic_value::catalog::Category;
 
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let claim = filament_exact::Origin::construct(
+            filament_exact::Role::construct("claim".to_owned(), exec.bounds(), exec.builder())
+                .expect("the claim role"),
+            0,
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("the claim origin");
         let settle_one = |outcome| {
             let report = ValueReport::Found(
                 outcome,
                 Vec::new(),
-                fsl_replay::OccurrenceKey::new(
-                    crate::test_ids::node_key([1]),
-                    filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-                ),
+                fsl_replay::OccurrenceKey::new(crate::test_ids::node_key([1]), claim.clone()),
             );
             value(
                 report,

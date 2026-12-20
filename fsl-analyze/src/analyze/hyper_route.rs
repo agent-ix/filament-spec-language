@@ -12,7 +12,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelSimulationRequest, ModelSystem,
 };
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
@@ -84,7 +84,7 @@ pub(super) fn hyper_item<'a>(
             move |cancel: &Cancel, _engine, _claim, _diagnostic, output_admission| {
                 let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
                 let root = limits.route_root(cancel);
-                let exec = root.exec();
+                let mut exec = root.exec();
                 let report = (|| {
                     let evaluator_clause = clause;
                     let simulation = ModelSimulationRequest {
@@ -132,8 +132,14 @@ pub(super) fn hyper_item<'a>(
                         input.evaluator,
                         evaluator_clause,
                         systems.clone(),
+                        &exec,
                     ) {
                         Ok(letters) => letters,
+                        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )))
+                        }
                         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
                     let matcher =
@@ -162,7 +168,7 @@ pub(super) fn hyper_item<'a>(
                                 form: &form,
                                 limits,
                                 cancel,
-                                exec: &exec,
+                                exec: &mut exec,
                                 provision,
                                 binding: &binding,
                                 accounting: &mut accounting,
@@ -201,7 +207,7 @@ pub(super) fn hyper_item<'a>(
                             retained: Some(&retained),
                         },
                         cancel,
-                        &exec,
+                        &mut exec,
                         &used_reductions,
                         &mut accounting,
                     ) {
@@ -248,12 +254,12 @@ pub(super) fn hyper_item<'a>(
                             replay: HyperReplayRequest {
                                 subject: certificate.subject,
                                 instance: selected_instance,
+                                meter: limits.value,
                                 max_witness_set: form.limits.max_witness_set,
                                 identity: form.limits.identity,
                                 max_states: u64::try_from(form.limits.limits.max_states)
                                     .unwrap_or(u64::MAX),
                                 cancel,
-                                exec: &exec,
                             },
                         },
                         output_admission,
@@ -273,7 +279,7 @@ pub(super) fn hyper_item<'a>(
                                 clause.occurrence(),
                                 &owned,
                                 |_, alias| slot_of(alias),
-                                cancel,
+                                &exec,
                             ) {
                                 Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
                                 Err(cause) => EngineReport::Refused(*cause),
@@ -320,11 +326,11 @@ pub(super) fn hyper_item<'a>(
     )
 }
 
-struct SingleControl<'a, 'capture> {
+struct SingleControl<'a, 'capture, 'b> {
     form: &'a TemporalItem,
     limits: AnalyzeLimits,
     cancel: &'a Cancel,
-    exec: &'a Exec<'a>,
+    exec: &'capture mut EvalContext<'b>,
     provision: &'a super::SourceProvision,
     binding: &'a SubjectBinding<'a>,
     accounting: &'capture mut AccountingCapture,
@@ -345,7 +351,7 @@ fn single(
     simulation: ModelSimulationRequest<'_>,
     system: &ModelSystem<'_>,
     letters: &CheckedHyperLetters<'_, '_>,
-    control: SingleControl<'_, '_>,
+    control: SingleControl<'_, '_, '_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
     use fsl_replay::{StateGraphMethod, StateGraphPropertyForm, TerminalValue};
@@ -382,7 +388,7 @@ fn single(
         },
         output_owner,
         cancel,
-        exec,
+        &mut *exec,
         Some(accounting),
     ) {
         Ok(run) => run,
@@ -419,9 +425,12 @@ fn single(
     for instance in run.instances {
         let exploration = instance.stats;
         let named = if clause.parameters().len() == 1 {
-            match item_binding(clause, system, &instance.instance) {
-                Some(named) => named,
-                None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+            match item_binding(clause, system, &instance.instance, exec) {
+                Ok(Some(named)) => named,
+                Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                Err(stop) => {
+                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                }
             }
         } else {
             None
@@ -461,9 +470,17 @@ fn single(
                 else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                let reference = match system.written_reference(declared.clone(), instance) {
-                    Ok(reference) => reference,
-                    Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                let reference = match system.written_reference(
+                    declared.clone(),
+                    instance,
+                    exec.bounds(),
+                    exec.builder(),
+                ) {
+                    Ok(Ok(reference)) => reference,
+                    Ok(Err(_)) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                    }
                 };
                 references.push((parameter.name(), reference));
             }
@@ -501,7 +518,7 @@ fn single(
                     cancel,
                     unavailable: &unavailable,
                 };
-                match replay.run(accounting, output_owner) {
+                match replay.run(accounting, output_owner, &mut *exec) {
                     Ok(true) => {}
                     Err(original)
                         if super::is_replay_materialization_failure(original.as_ref()) =>
@@ -566,19 +583,26 @@ fn single(
     Ok(super::reference_output::graph(
         system,
         single_existential_item(reports),
-        cancel,
+        exec,
     ))
 }
 
 /// The item-level binding of `instance`: the clause's object parameter bound
 /// to the reference its evidence writes. `Some(None)` for a clause with no
 /// object parameter, `None` when the key names no instance of `system`.
+///
+/// # Errors
+///
+/// The kernel stop that ended listing the instances or writing the reference.
 #[implements("FR-621-AC-24", "FR-628-AC-4")]
 fn item_binding(
     clause: &filament_checked::model::hyper::CheckedHyperClause,
     system: &ModelSystem<'_>,
     instance: &[(String, String)],
-) -> Option<Option<fsl_replay::StateGraphInstance>> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<Option<fsl_replay::StateGraphInstance>>, filament_exact::Stop> {
+    use fsl_eval::simulation::model::NoClaimInstances;
+    use fsl_eval::simulation::NotSimulated;
     let (Some(parameter), Some(declared), Some((_, key))) = (
         clause.parameters().first(),
         clause
@@ -587,19 +611,34 @@ fn item_binding(
             .map(|parameter| parameter.object()),
         instance.first(),
     ) else {
-        return Some(None);
+        return Ok(Some(None));
     };
-    let instances = system
-        .claim_instances(&filament_exact::ValueType::Reference(declared.clone()))
-        .ok()?;
-    let bound = instances
+    let instances = match system.claim_instances(
+        &filament_exact::ValueType::Reference(declared.clone()),
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        Ok(instances) => instances,
+        Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => return Err(stop),
+        Err(_) => return Ok(None),
+    };
+    let Some(bound) = instances
         .as_slice()
         .iter()
-        .find(|found| &found.key == key)?;
-    let reference = system.written_reference(declared.clone(), bound).ok()?;
-    fsl_replay::StateGraphInstance::new(Some(parameter.name()), Some(&reference))
-        .ok()
-        .map(Some)
+        .find(|found| &found.key == key)
+    else {
+        return Ok(None);
+    };
+    let Ok(reference) =
+        system.written_reference(declared.clone(), bound, exec.bounds(), exec.builder())?
+    else {
+        return Ok(None);
+    };
+    Ok(
+        fsl_replay::StateGraphInstance::new(Some(parameter.name()), Some(&reference))
+            .ok()
+            .map(Some),
+    )
 }
 
 /// The item that runs the checked step relation `key` names (FR-179): the
@@ -614,47 +653,78 @@ pub(super) fn relation_item<'a>(
     index: RequestIndex,
     form: &TemporalItem,
     shared: Option<crate::provider::Shared<'_>>,
+    cancel: &Cancel,
 ) -> Option<AnalyzeItem<'a>> {
     let checked = analysis.package.checked().step_relation(key)?;
+    let root = limits.route_root(cancel);
+    let exec = root.exec();
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    // A relation the package does not describe refuses as broken; one whose
+    // description the route stopped refuses with that stop.
+    let broken = || Refusal::Failed(BROKEN);
     let relation = match shared {
         Some(shared) => (|| {
             use fsl_package::AnalysisView;
             let view = fsl_package::BarePackage::new(shared.read.admitted());
-            let row = view.claim_names().iter().find(|row| {
-                view.node_key(&row.declaration).as_ref() == Some(key.node())
-                    && row.occurrence.ordinal == key.origin().ordinal()
-                    && row.occurrence.role == fsl_package::CheckedOccurrenceRole::Claim
-            })?;
+            let mut found = None;
+            for row in view.claim_names() {
+                if row.occurrence.ordinal != key.origin().ordinal()
+                    || row.occurrence.role != fsl_package::CheckedOccurrenceRole::Claim
+                {
+                    continue;
+                }
+                let node = view
+                    .node_key(&row.declaration, bounds, storage)
+                    .map_err(super::items::kernel_stop_refusal)?;
+                if node.as_ref() == Some(key.node()) {
+                    found = Some(row);
+                    break;
+                }
+            }
+            let row = found.ok_or_else(broken)?;
             let selected = fsl_package::ClaimOccurrence {
                 declaration: row.declaration.clone(),
                 occurrence: row.occurrence.clone(),
             };
-            let package_form = view.model_relation_form(&selected).ok()?;
+            let package_form = match view.model_relation_form(&selected, bounds, storage) {
+                Ok(form) => form,
+                Err(fsl_package::ModelRelationFormRefusal::Stopped(stop)) => {
+                    return Err(super::items::kernel_stop_refusal(stop))
+                }
+                Err(_) => return Err(broken()),
+            };
             fsl_eval::simulation::model::ModelRelationDescriptor::of_source_form(
                 analysis.package,
                 checked,
                 &package_form,
+                bounds,
+                storage,
             )
-            .ok()
+            .map_err(|failure| admission(&failure))
         })(),
         None => fsl_eval::simulation::model::ModelRelationDescriptor::of_source(
             analysis.package,
             checked,
+            bounds,
+            storage,
         )
-        .ok(),
+        .map_err(|failure| admission(&failure)),
     };
-    let Some(relation) = relation else {
-        return Some(
-            AnalyzeItem::new(
-                index,
-                Capability::TemporalSatisfaction,
-                Some(DeclarationFamily::RelationClaim),
-                Mode::Bounded,
-                manifest::BACKEND_ID,
-                |_| EngineReport::Refused(Refusal::Failed(BROKEN)),
+    let relation = match relation {
+        Ok(relation) => relation,
+        Err(refusal) => {
+            return Some(
+                AnalyzeItem::new(
+                    index,
+                    Capability::TemporalSatisfaction,
+                    Some(DeclarationFamily::RelationClaim),
+                    Mode::Bounded,
+                    manifest::BACKEND_ID,
+                    move |_| EngineReport::Refused(refusal),
+                )
+                .claimed(key.clone()),
             )
-            .claimed(key.clone()),
-        );
+        }
     };
     let input = analysis.model.clone();
     let binding = binding.clone();
@@ -728,7 +798,7 @@ fn run_relation(
         .collect();
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     let root = limits.route_root(cancel);
-    let exec = root.exec();
+    let mut exec = root.exec();
     search_parameters(&mut accounting, &simulation, None);
     let report = (|| {
         // FR-125-AC-4, FR-126: a subject with no initial state is
@@ -758,7 +828,7 @@ fn run_relation(
                     max_depth: form.max_depth,
                 },
                 cancel,
-                &exec,
+                &mut exec,
                 Some(&mut accounting),
             ) {
                 Ok(outcome) => outcome,
@@ -875,7 +945,7 @@ fn run_relation(
             let Some(identity) = relation.model_package_identity(alias) else {
                 return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
             };
-            match ModelSystem::for_model_identity(simulation.clone(), identity) {
+            match ModelSystem::for_model_identity(simulation.clone(), identity, &mut exec) {
                 Ok(system) => systems.push(system),
                 Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
             }
@@ -898,11 +968,11 @@ fn run_relation(
                 replay: HyperReplayRequest {
                     subject: certificate.subject,
                     instance: Vec::new(),
+                    meter: limits.value,
                     max_witness_set: form.limits.max_witness_set,
                     identity: form.limits.identity,
                     max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
                     cancel,
-                    exec: &exec,
                 },
             },
             output_admission,
@@ -922,7 +992,7 @@ fn run_relation(
                                 execution == variable && expected_alias == alias
                             })
                     },
-                    cancel,
+                    &exec,
                 ) {
                     Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
                     Err(cause) => EngineReport::Refused(*cause),
@@ -1065,6 +1135,7 @@ impl ReplayEnvelope<'_, '_> {
         &self,
         accounting: &mut AccountingCapture,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        exec: &mut EvalContext<'_>,
     ) -> Result<bool, Box<fsl_replay::ReplayRefusal>> {
         use fsl_replay::{
             GraphEvidenceEnvelope, GraphReplaySettlement, ModelTraceSubject, ProfileSelection,
@@ -1123,6 +1194,7 @@ impl ReplayEnvelope<'_, '_> {
             occurrence,
             node,
             Vec::<ProfileSelection>::new(),
+            self.limits.value,
             Vec::new(),
             fsl_foundation::BackendId::new(manifest::BACKEND_ID),
             document,
@@ -1133,14 +1205,14 @@ impl ReplayEnvelope<'_, '_> {
             profile_selections: Vec::new(),
             dependencies: crate::source_acquisition::dependency_wires(self.package),
             replay_target: RequestTargetWire::default(),
-            source: ReplaySource::ModelGraph(Box::new(envelope)),
+            source: std::sync::Arc::new(ReplaySource::ModelGraph(Box::new(envelope))),
             invocation: None,
             observation: None,
             source_invocation: None,
             obligation_identity: obligation,
             backend: manifest::BACKEND_ID.to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-            accounting_limits: self.limits.value,
+            value_limits: self.limits.value,
             stage_limits: self.limits.replay_stage_limits(),
             supplied_limits: None,
             object_environment: None,
@@ -1167,10 +1239,12 @@ impl ReplayEnvelope<'_, '_> {
             },
             &selections,
             None,
-            super::clause_item::replay_budget(&self.simulation.input),
-            self.form.limits.identity,
-            self.limits.replay,
-            self.cancel,
+            fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
+                reference_budget: super::clause_item::replay_budget(&self.simulation.input),
+                identity: self.form.limits.identity,
+                replay_limits: self.limits.replay,
+                ctx: exec,
+            },
         )
         .inspect_err(|error| capture_replay_stop(accounting, error))
         .map_err(Box::new)?

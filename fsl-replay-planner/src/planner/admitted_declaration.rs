@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-530, FR-940: the planner declaration of an authenticated composition.
 
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Stop, StorageLease};
 use fsl_semantics::check::CompositionRule;
 use ix_trace_rs::implements;
 
@@ -29,32 +28,35 @@ impl From<PackageCompositionRefusal> for AdmittedDeclarationRefusal {
     }
 }
 
-fn charge(
-    budget: &mut NativeJoinBudget,
-    kind: NativeJoinChargeKind,
-    amount: u128,
-    slot: Option<usize>,
-) -> Result<(), AdmittedDeclarationRefusal> {
-    let locus = NativeJoinLocus {
-        source: slot.map_or(
-            NativeJoinLocusSource::Package,
-            NativeJoinLocusSource::AdapterRow,
-        ),
-        form: "admitted_planner_declaration",
-    };
-    budget
-        .accounted_charge(kind, amount, locus)
-        .map_err(|denied| {
-            PackageCompositionRefusal::Native {
-                denied,
-                locus: budget.first_unpaid_locus(),
-                configured_bound: match denied.kind {
-                    NativeJoinChargeKind::Work => budget.work_limit(),
-                    NativeJoinChargeKind::Storage => budget.storage_limit(),
-                },
-            }
-            .into()
-        })
+fn stopped(stop: Stop) -> AdmittedDeclarationRefusal {
+    PackageCompositionRefusal::Stopped {
+        stop,
+        locus: Some(NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "admitted_planner_declaration",
+        }),
+    }
+    .into()
+}
+
+/// Observe the original operation's cancellation and bounds before a step.
+fn poll(budget: &NativeJoinBudget) -> Result<(), AdmittedDeclarationRefusal> {
+    budget.bounds().poll().map_err(stopped)
+}
+
+/// Lease `bytes` of the declaration's new output from the original storage
+/// owner before they are allocated.
+fn reserve(
+    budget: &NativeJoinBudget,
+    bytes: usize,
+) -> Result<StorageLease, AdmittedDeclarationRefusal> {
+    poll(budget)?;
+    let bytes = u64::try_from(bytes).map_err(|_| {
+        stopped(Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Unrepresentable,
+        }))
+    })?;
+    budget.storage().reserve(bytes).map_err(stopped)
 }
 
 impl PlannerDeclaration {
@@ -80,47 +82,33 @@ impl PlannerDeclaration {
     /// actual retained clause and supply facts, before moving any field. No
     /// provider witness or caller-supplied mismatch is an authority.
     ///
-    /// The package projection already paid for its node, package identity,
-    /// environment, supplies and slot payloads; these are moved without copying.
-    /// This call pays its guard visits, new declaration row, rule spelling and
-    /// derived-slot buffer before inspecting, allocating or moving them. It
-    /// never creates or resumes an allowance.
+    /// The package projection already built its node, package identity,
+    /// environment, supplies and slot payloads; these are moved without
+    /// copying. This call observes the original operation's cancellation
+    /// before each step and leases its rule spelling and derived-slot buffer
+    /// from the original storage owner before allocating them.
     ///
     /// # Errors
     ///
-    /// The original rule/cycle refusal, authenticated mismatch refusal, native
-    /// denial with its unchanged first-unpaid metadata, or paid allocation failure.
+    /// The original rule/cycle refusal, authenticated mismatch refusal, the
+    /// original operation's stop, or an allocation failure.
     pub fn from_admitted(
         composition: PackageComposition<'_, '_>,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, AdmittedDeclarationRefusal> {
-        charge(budget, NativeJoinChargeKind::Work, 1, None)?;
+        poll(budget)?;
         if composition.rule() != CompositionRule::AssumeGuarantee {
             return Err(AdmittedDeclarationRefusal::NotPlannerLocal(
                 composition.rule().as_str(),
             ));
         }
-        charge(budget, NativeJoinChargeKind::Work, 1, None)?;
         if !composition.cycles().is_empty() {
             return Err(PackageCompositionRefusal::Cyclic.into());
         }
         let mismatch = composition.interface_mismatch_with_budget(budget)?;
-        charge(budget, NativeJoinChargeKind::Work, 1, None)?;
-        charge(budget, NativeJoinChargeKind::Storage, 1, None)?;
 
         let spelling = composition.rule().as_str();
-        charge(
-            budget,
-            NativeJoinChargeKind::Work,
-            spelling.len() as u128,
-            None,
-        )?;
-        charge(
-            budget,
-            NativeJoinChargeKind::Storage,
-            1 + spelling.len() as u128,
-            None,
-        )?;
+        let mut output = reserve(budget, spelling.len())?;
         let mut rule = String::new();
         rule.try_reserve_exact(spelling.len())?;
         rule.push_str(spelling);
@@ -128,15 +116,15 @@ impl PlannerDeclaration {
         let count = composition.slots.len();
         let mut slots = Vec::new();
         if count != 0 {
-            charge(
+            let lease = reserve(
                 budget,
-                NativeJoinChargeKind::Storage,
-                1 + count as u128,
-                None,
+                count.saturating_mul(std::mem::size_of::<super::DerivedSlot>()),
             )?;
+            output
+                .merge(lease)
+                .expect("one storage owner backs the declaration output");
             slots.try_reserve_exact(count)?;
         }
-        charge(budget, NativeJoinChargeKind::Work, count as u128, None)?;
         let contracts = component_contracts(&composition, budget)?;
         for slot in composition.slots {
             slots.push(slot.derived);
@@ -166,8 +154,9 @@ impl PlannerDeclaration {
 
 /// The effective operation contracts of each `component-guarantee` slot's
 /// component package, read from the package that owns the slot's clause
-/// (FSpec FR-176 "Shared subject"), one work unit per declaration read. A
-/// package whose state clauses do not read has no entry.
+/// (FSpec FR-176 "Shared subject"), observing the original operation's
+/// cancellation before each package read. A package whose state clauses do
+/// not read has no entry.
 #[implements("FSpec-FR-176-AC-10")]
 fn component_contracts(
     composition: &PackageComposition<'_, '_>,
@@ -186,12 +175,7 @@ fn component_contracts(
         let Ok(declared) = clause.owner.state_clause_declarations() else {
             continue;
         };
-        charge(
-            budget,
-            NativeJoinChargeKind::Work,
-            declared.len() as u128,
-            None,
-        )?;
+        poll(budget)?;
         let read = declared
             .into_iter()
             .filter_map(|clause| match clause.observation {
@@ -211,10 +195,10 @@ mod admitted_declaration_tests {
     use super::*;
     use fsl_package::{AnalysisView, BarePackage};
 
-    fn ledger(work: u64, storage: u64) -> NativeJoinBudget {
-        let mut budget = NativeJoinBudget::new(work, storage);
-        budget.resume();
-        budget
+    /// A test root context with `visits` discrete visits and `storage` live
+    /// bytes.
+    fn ledger(visits: u64, storage: u64) -> NativeJoinBudget {
+        NativeJoinBudget::new(visits, storage)
     }
 
     fn projection<'a, 'p>(
@@ -345,7 +329,7 @@ mod admitted_declaration_tests {
                 .iter()
                 .all(|clause| clause.form.is_none()));
             let source = PlannerDeclaration::from_package(&fixture.source, projected.node());
-            let before = budget.consumed();
+            let before = budget.storage().live();
             let actual = PlannerDeclaration::from_admitted(projected, &mut budget);
             if nonlocal {
                 assert!(matches!(
@@ -356,7 +340,6 @@ mod admitted_declaration_tests {
                     actual,
                     Err(AdmittedDeclarationRefusal::NotPlannerLocal("interface"))
                 ));
-                assert_eq!(budget.consumed().work, before.work + 1);
             } else {
                 assert!(matches!(source, Err(DeclarationRefusal::Cyclic)));
                 assert!(matches!(
@@ -364,11 +347,10 @@ mod admitted_declaration_tests {
                     Err(AdmittedDeclarationRefusal::Composition(refusal))
                         if matches!(refusal.as_ref(), PackageCompositionRefusal::Cyclic)
                 ));
-                assert_eq!(budget.consumed().work, before.work + 2);
             }
             assert_eq!(
-                budget.consumed().storage,
-                before.storage,
+                budget.storage().live(),
+                before,
                 "guards do not prepare mismatch facts or outputs"
             );
         }
@@ -376,128 +358,61 @@ mod admitted_declaration_tests {
 
     /// Trace: FR-530-AC-1, FR-940-AC-1
     #[test]
-    fn admitted_declaration_exact_and_short_output_budgets_keep_native_denial_metadata() {
+    fn admitted_declaration_keeps_the_original_operations_stop() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let mut measured = ledger(10_000_000, 10_000_000);
-        let bare = fixture.bare(&mut measured).unwrap();
-        let projected = projection(&bare, &mut measured);
-        let count = projected.slots().len();
-        assert!(count > 0);
-        let expected = PlannerDeclaration::from_admitted(projected, &mut measured).unwrap();
-        let paid = measured.consumed();
-        let mut exact = ledger(paid.work, paid.storage);
-        let bare = fixture.bare(&mut exact).unwrap();
-        let projected = projection(&bare, &mut exact);
-        let actual = PlannerDeclaration::from_admitted(projected, &mut exact).unwrap();
-        same_declaration(&actual, &expected);
-        assert_eq!(exact.consumed(), paid);
+        let mut setup = ledger(10_000_000, 10_000_000);
+        let bare = fixture.bare(&mut setup).unwrap();
 
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            let mut short = ledger(
-                paid.work - u64::from(kind == NativeJoinChargeKind::Work),
-                paid.storage - u64::from(kind == NativeJoinChargeKind::Storage),
-            );
-            let bare = fixture.bare(&mut short).unwrap();
-            let projected = projection(&bare, &mut short);
-            let refusal = PlannerDeclaration::from_admitted(projected, &mut short).unwrap_err();
-            let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
-                panic!("the new output's original native denial is retained");
-            };
-            let PackageCompositionRefusal::Native {
-                denied,
-                locus,
-                configured_bound,
-            } = *refusal
-            else {
-                panic!("the new output's original native denial is retained");
-            };
-            assert_eq!(denied.kind, kind);
-            assert_eq!(Some(denied), short.first_unpaid());
-            assert_eq!(locus, short.first_unpaid_locus());
-            assert_eq!(locus.unwrap().form, "admitted_planner_declaration");
-            assert_eq!(
-                configured_bound,
-                match kind {
-                    NativeJoinChargeKind::Work => paid.work - 1,
-                    NativeJoinChargeKind::Storage => paid.storage - 1,
-                }
-            );
-            assert_eq!(
-                denied.amount,
-                count as u128 + u128::from(kind == NativeJoinChargeKind::Storage)
-            );
-        }
-    }
-
-    /// Trace: FR-530-AC-1, FR-940-AC-1
-    #[test]
-    fn admitted_declaration_zero_remaining_allowance_and_prior_denial_do_not_reset_paid_input() {
-        let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
-        let mut measured = ledger(10_000_000, 10_000_000);
-        let bare = fixture.bare(&mut measured).unwrap();
-        let _projected = projection(&bare, &mut measured);
-        let prefix = measured.consumed();
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            let mut budget = ledger(
-                if kind == NativeJoinChargeKind::Work {
-                    prefix.work
-                } else {
-                    10_000_000
-                },
-                if kind == NativeJoinChargeKind::Storage {
-                    prefix.storage
-                } else {
-                    10_000_000
-                },
-            );
-            let bare = fixture.bare(&mut budget).unwrap();
-            let projected = projection(&bare, &mut budget);
-            assert_eq!(budget.consumed(), prefix);
-            let refusal = PlannerDeclaration::from_admitted(projected, &mut budget).unwrap_err();
-            let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
-                panic!("the same ledger stops preparation at its first unpaid operation");
-            };
-            let PackageCompositionRefusal::Native {
-                denied,
-                locus,
-                configured_bound,
-            } = *refusal
-            else {
-                panic!("the same ledger stops preparation at its first unpaid operation");
-            };
-            assert_eq!(denied.kind, kind);
-            assert_eq!(Some(denied), budget.first_unpaid());
-            assert_eq!(locus, budget.first_unpaid_locus());
-            assert_eq!(
-                configured_bound,
-                match kind {
-                    NativeJoinChargeKind::Work => prefix.work,
-                    NativeJoinChargeKind::Storage => prefix.storage,
-                }
-            );
-            assert!(budget.consumed().work >= prefix.work);
-            assert_eq!(budget.consumed().storage, prefix.storage);
-        }
-        let mut prior = ledger(10_000_000, prefix.storage);
-        let bare = fixture.bare(&mut prior).unwrap();
-        let projected = projection(&bare, &mut prior);
-        let before = prior.consumed();
-        let original_locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::ReachedRow(37),
-            form: "caller_after_projection",
-        };
-        let original = prior
-            .accounted_charge(NativeJoinChargeKind::Storage, 1, original_locus)
-            .unwrap_err();
-        let refusal = PlannerDeclaration::from_admitted(projected, &mut prior).unwrap_err();
+        // A cancelled operation stops at the declaration's first step with
+        // its cause and locus kept.
+        let cancel = filament_exact::Cancel::new();
+        let bounds =
+            filament_exact::Bounds::new(fsl_replay_spine::route::test_limits(), cancel.clone());
+        let owner = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            10_000_000,
+        );
+        let mut cancelled = ledger(10_000_000, 10_000_000).with_execution(&bounds, &owner);
+        let projected = projection(&bare, &mut setup);
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let refusal = PlannerDeclaration::from_admitted(projected, &mut cancelled).unwrap_err();
         let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
-            panic!("prior native denial is retained by the declaration refusal");
+            panic!("the stop is kept as a composition stop");
         };
         assert!(
-            matches!(refusal.as_ref(), PackageCompositionRefusal::Native {
-            denied, locus: Some(actual), configured_bound,
-        } if *denied == original && *actual == original_locus && *configured_bound == prefix.storage)
+            matches!(
+                refusal.as_ref(),
+                PackageCompositionRefusal::Stopped {
+                    stop: Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Deadline
+                    },
+                    locus: Some(NativeJoinLocus {
+                        form: "admitted_planner_declaration",
+                        ..
+                    }),
+                }
+            ),
+            "{refusal:?}"
         );
-        assert_eq!(prior.consumed(), before);
+
+        // A storage owner with no room stops the declaration with the kernel
+        // storage stop, never an allocation or member refusal.
+        let mut no_room = ledger(10_000_000, 0);
+        let projected = projection(&bare, &mut setup);
+        let refusal = PlannerDeclaration::from_admitted(projected, &mut no_room).unwrap_err();
+        let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
+            panic!("the stop is kept as a composition stop");
+        };
+        assert!(
+            matches!(
+                refusal.as_ref(),
+                PackageCompositionRefusal::Stopped {
+                    stop: Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
+                    ..
+                }
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(no_room.storage().live(), 0);
     }
 }

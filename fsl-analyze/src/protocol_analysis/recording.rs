@@ -14,6 +14,7 @@ use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPac
 use fsl_engine_protocol::protocol_analysis::recording_request::ActivatedRolePopulation;
 #[cfg(feature = "test-support")]
 use fsl_engine_protocol::protocol_analysis::recording_request::RecordingCompensationLimits;
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -32,6 +33,7 @@ pub fn assess_recording(
     bytes: &[u8],
     selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     producer::assess_recording(
         package,
@@ -39,6 +41,7 @@ pub fn assess_recording(
         selected_execution_instance,
         selected_workflow_bindings,
         monitor_requirement,
+        exec,
     )
 }
 
@@ -51,6 +54,7 @@ pub fn assess_recording_incrementally(
     bytes: &[u8],
     selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     producer::assess_recording_incrementally(
         package,
@@ -58,6 +62,7 @@ pub fn assess_recording_incrementally(
         selected_execution_instance,
         selected_workflow_bindings,
         monitor_requirement,
+        exec,
     )
 }
 
@@ -71,6 +76,7 @@ pub fn assess_recording_with_population(
     population: Option<&[ActivatedRolePopulation]>,
     selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     producer::assess_recording_with_population(
         package,
@@ -79,13 +85,16 @@ pub fn assess_recording_with_population(
         selected_execution_instance,
         selected_workflow_bindings,
         monitor_requirement,
+        exec,
     )
 }
 
-/// Assess through the original engine and genuine temporal monitor binding.
+/// Assess through the original engine and genuine temporal monitor binding,
+/// under the caller's route (its bounds carry the cancellation handle).
 ///
 /// # Errors
-/// Preserves the original recording admission and resource refusals.
+/// Preserves the original recording admission and resource refusals, and
+/// carries the route's stop.
 #[cfg(feature = "test-support")]
 pub fn recording_assessment_package(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
@@ -94,31 +103,7 @@ pub fn recording_assessment_package(
     selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     compensation_limits: &RecordingCompensationLimits,
-) -> Result<RecordingAssessment, RecordingRefusal> {
-    recording_assessment_package_cancellable(
-        input,
-        selected_protocol,
-        bytes,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        compensation_limits,
-        &filament_exact::Cancel::new(),
-    )
-}
-
-/// [`recording_assessment_package`] under the caller's cancellation handle.
-///
-/// # Errors
-/// A cancelled refusal when `cancel` fired; otherwise as the uncancellable entry.
-#[cfg(feature = "test-support")]
-pub fn recording_assessment_package_cancellable(
-    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-    selected_protocol: &str,
-    bytes: &[u8],
-    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    compensation_limits: &RecordingCompensationLimits,
-    cancel: &filament_exact::Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     producer::recording_assessment_package(
         input,
@@ -129,7 +114,7 @@ pub fn recording_assessment_package_cancellable(
             workflow_bindings: selected_workflow_bindings,
             compensation_limits,
         },
-        cancel,
+        exec,
         monitor_requirement,
     )
 }
@@ -145,8 +130,8 @@ pub fn recording_prefixes_package(
     bytes: &[u8],
     selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
     compensation_limits: &RecordingCompensationLimits,
+    exec: &mut EvalContext<'_>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
-    let cancel = filament_exact::Cancel::new();
     producer::assess_selected_prefixes(
         &CheckedPackage::PackageBorrowed(input),
         selected_protocol,
@@ -158,11 +143,10 @@ pub fn recording_prefixes_package(
             compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: None,
-            cancel: &cancel,
         },
+        exec,
     )
 }
-
 
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
 fn project_native_recording_value<
@@ -170,12 +154,13 @@ fn project_native_recording_value<
     T: filament_canonical::FixedShape + ?Sized,
 >(
     native: NativeSubject<'_, '_, M>,
+    exec: &EvalContext<'_>,
     value: &T,
 ) -> Result<serde_json::Value, fsl_replay::NativeProtocolPrefixRefusal> {
-    fsl_replay::project_native_protocol_output(
+    fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_output(
         native.system,
         native.original,
-        native.cancel,
+        exec,
         value,
         native.locus,
     )
@@ -184,21 +169,28 @@ fn project_native_recording_value<
 fn native_recording_operations<M: fsl_eval::simulation::protocol::MemoryModel>(
 ) -> NativeRecordingOperations<M> {
     NativeRecordingOperations {
-        charge: |native, kind, amount| {
-            fsl_replay::protocol_analysis::admit_native_protocol_charge(
+        poll: |native| {
+            fsl_replay::protocol_analysis::admit_native_protocol_work(
                 native.system,
                 native.original,
-                native.cancel,
-                kind,
-                amount,
+                native.bounds,
                 native.locus,
             )
         },
-        json_ownership: |native, value| {
+        reserve: |native, bytes| {
+            fsl_replay::protocol_analysis::reserve_native_protocol_storage(
+                native.system,
+                native.original,
+                native.bounds,
+                bytes,
+                native.locus,
+            )
+        },
+        json_ownership: |native, exec, value| {
             fsl_replay::protocol_analysis::admit_native_protocol_json_ownership(
                 native.system,
                 native.original,
-                native.cancel,
+                exec,
                 value,
                 native.locus,
             )
@@ -228,10 +220,12 @@ pub fn assess_selected_recording_native<
     selection: RecordingSelection<'_>,
     original_indices: Option<(&[usize], usize)>,
     native: NativeSubject<'_, 'a, M>,
+    exec: &mut EvalContext<'_>,
     before_prefix: impl FnOnce(
         &RecordingAssessment,
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
+        &mut EvalContext<'_>,
     ) -> Result<
         Arc<fsl_replay::outcome::RecordingConformanceOutput>,
         RecordingRefusal,
@@ -247,6 +241,7 @@ pub fn assess_selected_recording_native<
             original_indices,
         },
         native,
+        exec,
         before_prefix,
     )
 }
@@ -264,10 +259,12 @@ pub fn assess_selected_recording_native_prefixes<
     bytes: &[u8],
     selection: RecordingSelection<'_>,
     native: NativeSubject<'_, 'a, M>,
+    exec: &mut EvalContext<'_>,
     before_prefix: impl FnMut(
         &RecordingAssessment,
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
+        &mut EvalContext<'_>,
     ) -> Result<
         Arc<fsl_replay::outcome::RecordingConformanceOutput>,
         RecordingRefusal,
@@ -276,10 +273,10 @@ pub fn assess_selected_recording_native_prefixes<
     producer::assess_selected_recording_native_prefixes(
         &native_recording_operations(),
         input,
-        selected_protocol,
-        bytes,
+        (selected_protocol, bytes),
         selection,
         native,
+        exec,
         before_prefix,
     )
 }
@@ -293,6 +290,7 @@ pub fn recording_counterexample_retained_funded<M: fsl_eval::simulation::protoco
     admitted: &AdmittedRecording,
     deciding_key: Option<&filament_exact::NodeKey>,
     native: NativeSubject<'_, '_, M>,
+    exec: &EvalContext<'_>,
     at_least: usize,
 ) -> Result<RetainedCounterexample, RecordingRefusal> {
     producer::recording_counterexample_retained_funded(
@@ -301,30 +299,31 @@ pub fn recording_counterexample_retained_funded<M: fsl_eval::simulation::protoco
         admitted,
         deciding_key,
         native,
+        exec,
         at_least,
     )
 }
 
-/// Assess a raw recording with its original funded read operation.
+/// Assess a raw recording under the caller's route.
 ///
 /// # Errors
-/// Returns the original recording admission or resource refusal.
+/// Returns the original recording admission or resource refusal, or the
+/// route's stop.
 pub fn assess_selected_recording_against_decision(
     original: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     selected_protocol: &str,
     bytes: &[u8],
     selection: RecordingSelection<'_>,
     expected: &filament_exact::NodeKey,
-    cancel: &filament_exact::Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<(RecordingAssessment, bool), RecordingRefusal> {
     producer::assess_selected_recording_against_decision(
-        fsl_replay::protocol_analysis::admit_recording_read_charge,
         original,
         selected_protocol,
         bytes,
         selection,
         expected,
-        cancel,
+        exec,
     )
 }
 
@@ -355,7 +354,7 @@ pub fn recording_assessment_decision(
     bytes: &[u8],
     selection: RecordingDecisionSelection<'_, '_, '_, '_, '_>,
     expected: &filament_exact::NodeKey,
-    cancel: &filament_exact::Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<(RecordingAssessment, bool, bool), RecordingRefusal> {
     let RecordingDecisionSelection {
         population,
@@ -375,10 +374,9 @@ pub fn recording_assessment_decision(
             compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
-            cancel,
         },
         expected,
-        cancel,
+        exec,
     )?;
     let eligible = assessment.absence_is_eligible();
     Ok((assessment, matches, eligible))
@@ -396,21 +394,23 @@ mod tests {
         NativeSubject, RecordingSelection,
     };
     use crate::counter::CounterStarts as _;
-    use filament_contract_model::{
-        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    };
-    use filament_exact::{Cancel, CancelCause};
+    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::context::EvalContext;
     use fsl_eval::simulation::model::{ModelSystem, ReferenceBudget};
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
     use fsl_replay::NativeProtocolPrefixRefusal;
     use ix_trace_rs::trace;
     use std::sync::{Arc, Mutex};
 
+    /// Run `run` over the counter protocol under a route observing `cancel`,
+    /// whose model owns an original native-join budget bound to the route's
+    /// bounds and to a workspace storage owner of `storage` bytes.
     fn with_original(
-        work: u64,
         storage: u64,
-        run: impl FnOnce(&ProtocolSystem<'_, Sc>, &ReferenceBudget, &Cancel),
+        cancel: &Cancel,
+        run: impl FnOnce(NativeSubject<'_, '_, Sc>, &mut EvalContext<'_>),
     ) {
         let document = crate::counter::symmetric_document();
         let package = crate::counter::package_with_profiles(
@@ -424,13 +424,7 @@ mod tests {
         );
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("recording-operations", &[("a", 0)])];
-        let model = crate::counter::subject(
-            &package,
-            &documents,
-            initial,
-            &["a"],
-            crate::counter::UNLIMITED,
-        );
+        let model = crate::counter::subject(&package, &documents, initial, &["a"]);
         let mut subject = crate::protocol_analysis::protocol_subject_from_input(
             model,
             "Flow".to_owned(),
@@ -443,33 +437,53 @@ mod tests {
             Vec::new(),
         )
         .expect("genuine checked protocol subject");
-        let original = (
-            Arc::new(Mutex::new(NativeJoinBudget::new(work, storage))),
+        let root = crate::test_context::TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let route_storage = StorageBudget::new(StorageClass::Workspace, storage);
+        let original: ReferenceBudget = (
+            Arc::new(Mutex::new(
+                NativeJoinBudget::new(u64::MAX, storage)
+                    .with_execution(exec.bounds(), &route_storage),
+            )),
             IdentityLimits {
                 input_bytes: 8_000_000,
             },
         );
-        let cancel = Cancel::new();
         subject.model.simulation.input = subject
             .model
             .simulation
             .input
             .clone()
             .with_reference_budget(Arc::clone(&original.0), original.1);
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("original model");
-        model.cancel_plan_with(&cancel);
-        let system = ProtocolSystem::new(model, &subject, Sc)
+        let model =
+            ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("original model");
+        let system = ProtocolSystem::new(model, &subject, Sc, &mut exec)
             .expect("original protocol")
             .with_identity_limits(original.1);
-        run(&system, &original, &cancel);
+        let native = NativeSubject {
+            system: &system,
+            original: &original,
+            bounds: root_bounds(&exec),
+            storage: &route_storage,
+            locus: NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(17),
+                form: "recording-operations",
+            },
+        };
+        run(native, &mut exec);
     }
 
-    fn assert_entry_keeps_first(
+    fn root_bounds<'b>(exec: &EvalContext<'b>) -> &'b filament_exact::Bounds {
+        exec.bounds()
+    }
+
+    /// A later recording entry over the same subject returns the route's
+    /// stop unchanged, before any recording admission or publication.
+    fn assert_entry_returns_stop(
         native: NativeSubject<'_, '_, Sc>,
-        first: &NativeProtocolPrefixRefusal,
+        exec: &mut EvalContext<'_>,
+        expected: &NativeProtocolPrefixRefusal,
     ) {
-        let before = native.original.0.lock().unwrap().consumed();
-        native.cancel.cancel(CancelCause::Requested);
         let later = NativeSubject {
             locus: NativeJoinLocus {
                 source: NativeJoinLocusSource::AdapterRow(99),
@@ -496,120 +510,86 @@ mod tests {
                 compensation_limits: &limits,
                 execution_instance: None,
                 workflow_bindings: None,
-                cancel: &filament_exact::Cancel::new(),
             },
             None,
             later,
-            |_, _, _| panic!("first denial must precede recording admission and publication"),
+            exec,
+            |_, _, _, _| panic!("the stop must precede recording admission and publication"),
         )
-        .expect_err("the actual engine entry preserves the original stop");
-        assert_eq!(error.native_prefix(), Some(first));
-        assert_eq!(native.original.0.lock().unwrap().consumed(), before);
+        .expect_err("the actual engine entry returns the route's stop");
+        assert_eq!(
+            error.native_prefix().and_then(NativeProtocolPrefixRefusal::cancellation),
+            expected.cancellation()
+        );
     }
 
     #[test]
     #[trace("FR-895-AC-57")]
-    fn native_recording_entry_preserves_bound_charge_first_denials_after_cancel() {
-        for (work, storage, denied_kind, paid_kind) in [
-            (
-                0,
-                1_000_000,
-                NativeJoinChargeKind::Work,
-                NativeJoinChargeKind::Storage,
-            ),
-            (
-                1_000_000,
-                0,
-                NativeJoinChargeKind::Storage,
-                NativeJoinChargeKind::Work,
-            ),
-        ] {
-            with_original(work, storage, |system, original, cancel| {
-                let operations = native_recording_operations();
-                let locus = NativeJoinLocus {
-                    source: NativeJoinLocusSource::AdapterRow(17),
-                    form: "first-bound-recording-charge",
-                };
-                let native = NativeSubject {
-                    system,
-                    original,
-                    cancel,
-                    locus,
-                };
-                (operations.charge)(native, paid_kind, 3).expect("preconsumed original allowance");
-                let first =
-                    (operations.charge)(native, denied_kind, 1).expect_err("first unpaid charge");
-                assert!(
-                    matches!(&first, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. } if denied.kind == denied_kind && denied.amount == 1 && *actual == locus)
-                );
-                assert_entry_keeps_first(native, &first);
-            });
-        }
+    fn a_cancelled_route_stops_native_recording_work_and_the_entry() {
+        let cancel = Cancel::new();
+        with_original(1_000_000, &cancel, |native, exec| {
+            let operations = native_recording_operations();
+            (operations.poll)(native).expect("work before cancellation");
+            cancel.cancel(CancelCause::Requested);
+            let stopped = (operations.poll)(native).expect_err("cancelled route");
+            assert_eq!(stopped.cancellation(), Some(CancelCause::Requested));
+            assert!(matches!(
+                &stopped,
+                NativeProtocolPrefixRefusal::Stopped { locus: Some(actual), .. }
+                    if *actual == native.locus
+            ));
+            assert_entry_returns_stop(native, exec, &stopped);
+        });
     }
 
     #[test]
     #[trace("FR-895-AC-57")]
-    fn native_recording_entry_preserves_bound_json_first_denials_and_payload_owner() {
+    fn native_recording_storage_is_leased_from_the_original_owner_and_stops_at_its_bound() {
+        with_original(64, &Cancel::new(), |native, _| {
+            let operations = native_recording_operations();
+            let lease = (operations.reserve)(native, 64).expect("within the owner's bound");
+            let refused = (operations.reserve)(native, 1).expect_err("over the owner's bound");
+            assert!(matches!(
+                &refused,
+                NativeProtocolPrefixRefusal::Stopped {
+                    stop: Stop::Physical(PhysicalStop::WorkspaceLimit { .. }),
+                    locus: Some(actual),
+                } if *actual == native.locus
+            ));
+            drop(lease);
+            (operations.reserve)(native, 1).expect("released bytes are available again");
+        });
+    }
+
+    #[test]
+    #[trace("FR-895-AC-57")]
+    fn native_recording_json_ownership_keeps_the_payload_owner_and_carries_the_route_stop() {
         let payload: serde_json::Value = serde_json::from_str(
             r#"{"record":[123456789012345678901234567890,"original owned text"]}"#,
         )
         .unwrap();
         let pointer = payload["record"][1].as_str().unwrap().as_ptr();
-        with_original(1_000_000, 1_000_000, |system, original, cancel| {
-            let native = NativeSubject {
-                system,
-                original,
-                cancel,
-                locus: NativeJoinLocus {
-                    source: NativeJoinLocusSource::AdapterRow(18),
-                    form: "bound-json-owner",
-                },
-            };
-            let before = original.0.lock().unwrap().consumed();
-            (native_recording_operations().json_ownership)(native, &payload)
+        with_original(1_000_000, &Cancel::new(), |native, exec| {
+            (native_recording_operations().json_ownership)(native, exec, &payload)
                 .expect("genuine bound JSON ownership");
-            let after = original.0.lock().unwrap().consumed();
-            assert!(after.work > before.work && after.storage > before.storage);
             assert_eq!(payload["record"][1].as_str().unwrap().as_ptr(), pointer);
         });
-        for (work, storage, denied_kind) in [
-            (0, 1_000_000, NativeJoinChargeKind::Work),
-            (1_000_000, 0, NativeJoinChargeKind::Storage),
-        ] {
-            with_original(work, storage, |system, original, cancel| {
-                let native = NativeSubject {
-                    system,
-                    original,
-                    cancel,
-                    locus: NativeJoinLocus {
-                        source: NativeJoinLocusSource::AdapterRow(19),
-                        form: "first-bound-json-owner",
-                    },
-                };
-                let first = (native_recording_operations().json_ownership)(native, &payload)
-                    .expect_err("original ownership allowance");
-                assert!(
-                    matches!(&first, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. } if denied.kind == denied_kind && *actual == native.locus)
-                );
-                assert_eq!(payload["record"][1].as_str().unwrap().as_ptr(), pointer);
-                assert_entry_keeps_first(native, &first);
-            });
-        }
+        let cancel = Cancel::new();
+        with_original(1_000_000, &cancel, |native, exec| {
+            cancel.cancel(CancelCause::Deadline);
+            let stopped = (native_recording_operations().json_ownership)(native, exec, &payload)
+                .expect_err("a cancelled route stops ownership");
+            assert_eq!(stopped.cancellation(), Some(CancelCause::Deadline));
+            assert_eq!(payload["record"][1].as_str().unwrap().as_ptr(), pointer);
+        });
     }
 
     #[test]
     #[trace("FR-895-AC-57")]
     fn native_recording_projection_operations_preserve_concrete_values() {
-        with_original(1_000_000, 1_000_000, |system, original, cancel| {
-            let native = NativeSubject {
-                system,
-                original,
-                cancel,
-                locus: NativeJoinLocus {
-                    source: NativeJoinLocusSource::AdapterRow(20),
-                    form: "recording-projection-operations",
-                },
-            };
+        let cancel = Cancel::new();
+        with_original(1_000_000, &cancel, |native, exec| {
+            let exec: &EvalContext<'_> = exec;
             let operations = native_recording_operations();
             let workflow_instance = fsl_foundation::WorkflowInstanceKey::try_new(
                 "recording-test".to_owned(),
@@ -630,65 +610,30 @@ mod tests {
             let compact_index = 3_usize;
 
             assert_eq!(
-                (operations.project_workflow_instance)(native, &workflow_instance)
+                (operations.project_workflow_instance)(native, exec, &workflow_instance)
                     .expect("project workflow instance"),
                 serde_json::to_value(&workflow_instance).expect("serialize workflow instance")
             );
             assert_eq!(
-                (operations.project_role_instance)(native, &role_instance)
+                (operations.project_role_instance)(native, exec, &role_instance)
                     .expect("project role instance"),
                 serde_json::to_value(&role_instance).expect("serialize role instance")
             );
             assert_eq!(
-                (operations.project_occurrence_ordinal)(native, &ordinal)
+                (operations.project_occurrence_ordinal)(native, exec, &ordinal)
                     .expect("project occurrence ordinal"),
                 serde_json::to_value(ordinal).expect("serialize occurrence ordinal")
             );
             assert_eq!(
-                (operations.project_premises)(native, premises.as_slice())
+                (operations.project_premises)(native, exec, premises.as_slice())
                     .expect("project closure premises"),
                 serde_json::to_value(premises.as_slice()).expect("serialize closure premises")
             );
             assert_eq!(
-                (operations.project_compact_index)(native, &compact_index)
+                (operations.project_compact_index)(native, exec, &compact_index)
                     .expect("project compact index"),
                 serde_json::to_value(compact_index).expect("serialize compact index")
             );
-
-            let spent = original.0.lock().unwrap().consumed();
-            assert!(spent.work > 0 && spent.storage > 0);
-            (operations.charge)(
-                native,
-                NativeJoinChargeKind::Work,
-                u128::from(1_000_000 - spent.work),
-            )
-            .expect("consume the remaining original work allowance");
-            let exhausted = original.0.lock().unwrap().consumed();
-            assert_eq!(exhausted.work, 1_000_000);
-            assert_eq!(exhausted.storage, spent.storage);
-
-            let first = (operations.project_workflow_instance)(native, &workflow_instance)
-                .expect_err("projection cannot replenish preconsumed original work");
-            assert!(matches!(
-                &first,
-                NativeProtocolPrefixRefusal::Budget {
-                    denied,
-                    consumed,
-                    limits,
-                    locus: Some(actual),
-                } if denied.kind == NativeJoinChargeKind::Work
-                    && denied.amount == 1
-                    && *consumed == exhausted
-                    && limits.work == 1_000_000
-                    && limits.storage == 1_000_000
-                    && *actual == native.locus
-            ));
-            assert_eq!(original.0.lock().unwrap().consumed(), exhausted);
-
-            let repeated = (operations.project_role_instance)(native, &role_instance)
-                .expect_err("another typed projection retains the first original denial");
-            assert_eq!(repeated, first);
-            assert_eq!(original.0.lock().unwrap().consumed(), exhausted);
 
             cancel.cancel(CancelCause::Requested);
             let later = NativeSubject {
@@ -698,10 +643,13 @@ mod tests {
                 },
                 ..native
             };
-            let after_cancel = (operations.project_workflow_instance)(later, &workflow_instance)
-                .expect_err("cancellation cannot replace or resume the first unpaid projection");
-            assert_eq!(after_cancel, first);
-            assert_eq!(original.0.lock().unwrap().consumed(), exhausted);
+            let after_cancel =
+                (operations.project_workflow_instance)(later, exec, &workflow_instance)
+                    .expect_err("a cancelled route stops the projection");
+            assert_eq!(after_cancel.cancellation(), Some(CancelCause::Requested));
+            let repeated = (operations.project_role_instance)(later, exec, &role_instance)
+                .expect_err("every later projection carries the same stop");
+            assert_eq!(repeated.cancellation(), Some(CancelCause::Requested));
         });
     }
 }

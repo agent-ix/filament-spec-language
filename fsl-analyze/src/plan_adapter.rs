@@ -7,7 +7,7 @@ use filament_exact::{IeeeWidth, Integer, Rational, ValueType};
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::ident::PopulationName;
 use fsl_package::CheckedPackage;
 use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
@@ -47,13 +47,31 @@ pub enum ValueForm {
 
 impl ValueForm {
     /// Write a rational result in this form when exact representation exists.
-    pub fn write(&self, value: &Rational) -> Option<Value> {
-        match self {
+    ///
+    /// # Errors
+    /// The kernel stop of the decimal shift under `bounds` and `storage`.
+    pub fn write(
+        &self,
+        value: &Rational,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Value>, filament_exact::Stop> {
+        Ok(match self {
             Self::Integer => value
                 .is_integer()
                 .then(|| json!({"type": "integer", "value": value.numerator().to_string()})),
             Self::Decimal { scale } => {
-                let shifted = value.mul(&Rational::from_integer(ten_to(*scale)));
+                let unit = Rational::from_parts(&Integer::one(), &Integer::one(), bounds, storage)?;
+                let step = unit.divided_by_power_of_ten(u64::from(*scale), bounds, storage)?;
+                let shifted = match filament_exact::evaluate_rational_arithmetic(
+                    filament_exact::RationalArithmetic::Divide(value, &step),
+                    None,
+                    bounds,
+                    storage,
+                ) {
+                    filament_exact::Outcome::Completed(shifted) => shifted,
+                    filament_exact::Outcome::Stopped(stop) => return Err(stop),
+                };
                 shifted.is_integer().then(|| {
                     json!({"type": "decimal", "coefficient": shifted.numerator().to_string(),
                         "scale": scale.to_string()})
@@ -65,43 +83,40 @@ impl ValueForm {
                 written["unit"] = Value::String(unit.clone());
                 Some(written)
             }
-            Self::Float { width } => {
-                if !value.is_integer() {
-                    return None;
-                }
-                let key = value.numerator().to_u64()?;
-                let bit_width = width.bits();
-                let mask = if bit_width == 64 {
-                    u64::MAX
-                } else {
-                    (1_u64 << bit_width) - 1
-                };
-                if key > mask {
-                    return None;
-                }
-                let sign = 1_u64 << (bit_width - 1);
-                let bits = if key & sign != 0 {
-                    key ^ sign
-                } else {
-                    !key & mask
-                };
-                let tag = match width {
-                    IeeeWidth::Binary32 => "float32",
-                    IeeeWidth::Binary64 => "float64",
-                };
-                Some(json!({
-                    "type": tag,
-                    "bits": format!("{:0width$x}", bits, width = (bit_width / 4) as usize),
-                }))
-            }
-        }
+            Self::Float { width } => float_bits(value, *width),
+        })
     }
 }
 
-fn ten_to(exponent: u32) -> Integer {
-    (0..exponent).fold(Integer::from(1_i64), |power, _| {
-        power.mul(&Integer::from(10_i64))
-    })
+/// The IEEE interchange bits an integral order key names, when in range.
+fn float_bits(value: &Rational, width: IeeeWidth) -> Option<Value> {
+    if !value.is_integer() {
+        return None;
+    }
+    let key = value.numerator().to_u64()?;
+    let bit_width = width.bits();
+    let mask = if bit_width == 64 {
+        u64::MAX
+    } else {
+        (1_u64 << bit_width) - 1
+    };
+    if key > mask {
+        return None;
+    }
+    let sign = 1_u64 << (bit_width - 1);
+    let bits = if key & sign != 0 {
+        key ^ sign
+    } else {
+        !key & mask
+    };
+    let tag = match width {
+        IeeeWidth::Binary32 => "float32",
+        IeeeWidth::Binary64 => "float64",
+    };
+    Some(json!({
+        "type": tag,
+        "bits": format!("{:0width$x}", bits, width = (bit_width / 4) as usize),
+    }))
 }
 
 fn rational(value: &Rational) -> Value {
@@ -196,6 +211,7 @@ pub fn admit_plan_model<'a>(
     package: &'a CheckedPackage,
     synthesis: &CheckedSynthesis,
     request: ModelSimulationRequest<'a>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, PlanModelError> {
     let model_alias = synthesis
         .grammar_model()
@@ -204,8 +220,8 @@ pub fn admit_plan_model<'a>(
         .checked()
         .model_package_identity(model_alias)
         .ok_or(PlanModelError::MissingModel)?;
-    let system =
-        ModelSystem::over_model(request, model_identity).map_err(PlanModelError::Admission)?;
+    let system = ModelSystem::over_model(request, model_identity, exec)
+        .map_err(PlanModelError::Admission)?;
     for bound in package
         .checked()
         .population_bounds()
@@ -223,7 +239,7 @@ pub fn admit_plan_model<'a>(
             .ok_or(PlanModelError::InvalidCheckedPlan(
                 "the checked population bound has no admitted plan population",
             ))?;
-        for state in system.try_initial().map_err(|stop| {
+        for state in system.try_initial(exec).map_err(|stop| {
             PlanModelError::InitialExpansion(PlanSearchError::Expansion(Box::new(stop)))
         })? {
             let count = state
@@ -261,7 +277,7 @@ fn select_plan_policies_with<'a>(
     synthesis: &CheckedSynthesis,
     lengths: PlanLengths,
     names: &[String],
-    exec: Option<&Exec<'_>>,
+    exec: Option<&EvalContext<'_>>,
 ) -> Result<Vec<&'a CheckedTemporalClauseNode>, PlanExecutionError> {
     let mut policies = Vec::new();
     if let Some(exec) = exec.filter(|_| !names.is_empty()) {
@@ -327,10 +343,19 @@ fn select_plan_policies_with<'a>(
 }
 
 #[implements("FR-1011-AC-2", "FR-1051-AC-4")]
-fn poll_policy_selection(exec: &Exec<'_>) -> Result<(), PlanExecutionError> {
+fn poll_policy_selection(exec: &EvalContext<'_>) -> Result<(), PlanExecutionError> {
     exec.poll().map_err(|record| {
-        policy_selection_stop(fsl_eval::automaton::PolicyStateError::Stopped(record))
+        PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
+            Box::new(RuleStop::from(record)),
+        )))
     })
+}
+
+/// A kernel stop observed under `exec`, carried as the search's rule stop.
+fn kernel_stop(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> PlanExecutionError {
+    PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(Box::new(
+        RuleStop::from_stop(exec, stop),
+    ))))
 }
 
 #[implements("FR-1011-AC-2")]
@@ -345,9 +370,12 @@ fn policy_selection_stop(original: fsl_eval::automaton::PolicyStateError) -> Pla
 pub fn check_plan_policy_populations(
     system: &ModelSystem<'_>,
     policies: &[&CheckedTemporalClauseNode],
+    exec: &EvalContext<'_>,
 ) -> Result<(), PlanExecutionError> {
     for policy in policies {
-        if let Some(population) = system.unlisted_population_overlapping(&policy.clause().over().1)
+        if let Some(population) = system
+            .unlisted_population_overlapping(&policy.clause().over().1, exec.bounds(), exec.builder())
+            .map_err(|stop| kernel_stop(exec, stop))?
         {
             let identity = if population.key.node.starts_with("ix://") {
                 population.key.node.clone()
@@ -509,17 +537,16 @@ struct PlanAdapterInput<'a> {
     search_limits: PlanSearchLimits,
     /// Cancellation and deadline signal for this run.
     cancel: &'a filament_exact::Cancel,
-    /// The execution context the source expressions evaluate under.
-    exec: &'a Exec<'a>,
     /// Test-only search fault injection.
     fault: Option<&'a plan_search::PlanFault>,
 }
 
-/// Build the checked source rules and run native plan search.
+/// Build the checked source rules and run native plan search under `exec`.
 #[implements("FSpec-FR-801", "FSpec-FR-804", "FR-1011-AC-1")]
 fn search_plan<'a>(
     input: PlanAdapterInput<'a>,
     checker: &mut impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<
     (
         CheckedPlanReader<'a>,
@@ -535,7 +562,6 @@ fn search_plan<'a>(
         lengths,
         search_limits,
         cancel,
-        exec,
         fault,
     } = input;
     let mut rules = CheckedPlanReader::new(
@@ -556,6 +582,7 @@ fn search_plan<'a>(
             cancel,
             fault,
         },
+        exec,
     )?;
     Ok((rules, result))
 }
@@ -565,8 +592,9 @@ fn search_with_reader<'a, T: fsl_eval::value::PlanTerms<'a>>(
     rules: &mut CheckedPlanReader<'a, T>,
     checker: &mut impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>,
     request: plan_search::PlanSearchRequest<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanAdapterError> {
-    let result = plan_search::search(system, rules, checker, request);
+    let result = plan_search::search(system, rules, checker, request, exec);
     if let Some(fault) = rules.fault() {
         return Err(PlanAdapterError::EvaluationFault(fault.to_owned()));
     }
@@ -574,7 +602,7 @@ fn search_with_reader<'a, T: fsl_eval::value::PlanTerms<'a>>(
 }
 
 /// A validated request to admit a plan model and execute native plan search.
-pub struct PlanExecutionInput<'a> {
+pub struct PlanExecutionInput<'a, 'c> {
     /// The checked package carrying the plan.
     package: &'a CheckedPackage,
     /// The selected checked declaration.
@@ -590,12 +618,12 @@ pub struct PlanExecutionInput<'a> {
     /// Cancellation signal for this run.
     cancel: &'a filament_exact::Cancel,
     /// The execution context the source expressions evaluate under.
-    exec: &'a Exec<'a>,
+    exec: &'a mut EvalContext<'c>,
     /// Test-only search fault injection.
     fault: Option<&'a plan_search::PlanFault>,
 }
 
-impl<'a> PlanExecutionInput<'a> {
+impl<'a, 'c> PlanExecutionInput<'a, 'c> {
     /// Build the analysis input after request decoding and snapshot reading.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -606,7 +634,7 @@ impl<'a> PlanExecutionInput<'a> {
         lengths: PlanLengths,
         search_limits: PlanSearchLimits,
         cancel: &'a filament_exact::Cancel,
-        exec: &'a Exec<'a>,
+        exec: &'a mut EvalContext<'c>,
         fault: Option<&'a plan_search::PlanFault>,
     ) -> Self {
         Self {
@@ -687,7 +715,7 @@ type RenderedPlanResult<T, E> = Result<
 #[implements("FR-1012-AC-12", "FR-1011-AC-1")]
 #[implements("FR-1051-AC-4")]
 pub fn execute_plan_with<T, E>(
-    input: PlanExecutionInput<'_>,
+    input: PlanExecutionInput<'_, '_>,
     render: impl FnOnce(
         &ModelSystem<'_>,
         &CheckedPlanReader<'_>,
@@ -708,14 +736,13 @@ pub fn execute_plan_with<T, E>(
     let subject = fsl_replay::checked_subject(&model, Vec::new()).ok_or_else(|| {
         PlanRenderFailure::analysis(PlanModelError::InvalidCheckedPlan("missing plan subject"))
     })?;
-    let system =
-        admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
-    system.cancel_plan_with(cancel);
+    let system = admit_plan_model(package, synthesis, model, exec)
+        .map_err(PlanRenderFailure::analysis)?;
     let (policies, reader_policies) = (|| {
         let policies = select_plan_policies_with(
-            package, synthesis, lengths, policy_names, Some(exec),
+            package, synthesis, lengths, policy_names, Some(&*exec),
         )?;
-        check_plan_policy_populations(&system, &policies)?;
+        check_plan_policy_populations(&system, &policies, exec)?;
         let mut reader_policies = Vec::new();
         fsl_eval::automaton::grow_policy_storage(&mut reader_policies, policies.len(), exec)
             .map_err(policy_selection_stop)?;
@@ -741,10 +768,10 @@ pub fn execute_plan_with<T, E>(
             lengths,
             search_limits,
             cancel,
-            exec,
             fault,
         },
         &mut checker,
+        exec,
     )
     .map_err(PlanRenderFailure::analysis)?;
     let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
@@ -760,17 +787,16 @@ pub fn execute_package_plan_with<'a, T, E>(
     name: &str,
     projected: &'a fsl_package::BareSynthesis,
     model: ModelSimulationRequest<'a>,
-    ledger: &fsl_eval::simulation::model::plan_ledger::PlanLedger,
     policy_names: &[String],
     request: plan_search::PlanSearchRequest<'_>,
-    exec: &'a Exec<'a>,
+    exec: &mut EvalContext<'_>,
     render: impl for<'reader> FnOnce(
         &ModelSystem<'reader>,
         &CheckedPlanReader<'reader, &'reader fsl_package::BareSynthesis>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     ) -> Result<T, E>,
 ) -> Result<(PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, T), PlanRenderFailure<E>> {
-    use fsl_eval::simulation::model::{ClauseSource, FiniteReplayAdmissionError, PendingPackageForm};
+    use fsl_eval::simulation::model::{ClauseSource, PendingPackageForm};
     use filament_semantic_value::provenance::OccurrenceKey;
     let pending = |original| PlanRenderFailure::analysis(PlanAdapterError::Search(
         PlanSearchError::PackageInput(Box::new(original)),
@@ -783,26 +809,28 @@ pub fn execute_package_plan_with<'a, T, E>(
     let subject = fsl_replay::checked_subject(&model, Vec::new()).ok_or_else(|| {
         PlanRenderFailure::analysis(PlanModelError::InvalidCheckedPlan("missing package plan subject"))
     })?;
-    let view = owner.plan_view(projected).map_err(pending)?;
-    let system = ModelSystem::over_plan_model(
-        model, &view.domain_package().model_selection.identity, ledger, request.cancel,
-    ).map_err(|original| match original {
-        FiniteReplayAdmissionError::Admission(original) => {
-            PlanRenderFailure::analysis(PlanModelError::Admission(original))
-        }
-        FiniteReplayAdmissionError::Setup(original) => state_stop(original),
-    })?;
-    let time = owner.plan_time_source(projected);
-    let plan = owner.admit_plan_shape(projected, view, &system, time).map_err(pending)?;
+    let view = owner
+        .plan_view(projected, exec.bounds(), exec.builder())
+        .map_err(pending)?;
+    let system = ModelSystem::over_model(
+        model, &view.domain_package().model_selection.identity, exec,
+    )
+    .map_err(|original| PlanRenderFailure::analysis(PlanModelError::Admission(original)))?;
+    let time = owner
+        .plan_time_source(projected, exec.bounds(), exec.builder())
+        .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?;
+    let plan = owner
+        .admit_plan_shape(projected, view, &system, time, exec.bounds(), exec.builder())
+        .map_err(pending)?;
     let bounds = projected.population_bounds();
     if !bounds.is_empty() {
-        let initial = system.try_initial().map_err(|original| {
+        let initial = system.try_initial(exec).map_err(|original| {
             PlanRenderFailure::analysis(PlanModelError::InitialExpansion(
                 PlanSearchError::Expansion(Box::new(original)),
             ))
         })?;
         if let Some((population, count, maximum)) = system
-            .violated_plan_population_bound(plan.shape(), bounds, &initial)
+            .violated_plan_population_bound(plan.shape(), bounds, &initial, exec)
             .map_err(state_stop)?
         {
             return Err(PlanRenderFailure::analysis(PlanModelError::PopulationOutOfBound {
@@ -834,16 +862,22 @@ pub fn execute_package_plan_with<'a, T, E>(
                 cause: "missing-name",
                 reason: format!("no temporal clause is named `{name}`"),
             }))?;
-        let key = owner.prepare_node_key(bare, &row.declaration).map_err(pending)?;
+        let key = owner
+            .prepare_node_key(bare, &row.declaration, exec.bounds(), exec.builder())
+            .map_err(pending)?;
         let claim = OccurrenceKey::new(key, filament_exact::Origin::new(
             filament_exact::Role::new("claim"), row.occurrence,
         ));
         let positions = filament_semantic_value::checking::CheckingLimits::default().nodes();
-        let (clause, _) = owner.temporal_run_clause_with_source(&claim, positions)
+        let (clause, _) = owner
+            .temporal_run_clause_with_source(&claim, positions, exec.bounds(), exec.builder())
             .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Search(
                 PlanSearchError::PackagePolicy(Box::new(original)),
             )))?;
-        if !owner.plan_policy_matches_model(view, &clause.over().1).map_err(pending)? {
+        if !owner
+            .plan_policy_matches_model(view, &clause.over().1, exec.bounds(), exec.builder())
+            .map_err(pending)?
+        {
             return Err(PlanRenderFailure::analysis(PlanExecutionError::Policy {
                 position,
                 name: name.clone(),
@@ -866,7 +900,10 @@ pub fn execute_package_plan_with<'a, T, E>(
         clauses.push((clause, parameter));
     }
     for (clause, _) in &clauses {
-        if let Some(population) = system.unlisted_population_overlapping(&clause.over().1) {
+        if let Some(population) = system
+            .unlisted_population_overlapping(&clause.over().1, exec.bounds(), exec.builder())
+            .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?
+        {
             let identity = fsl_eval::simulation::model::declaration_identity_text(&population.key)
                 .ok_or_else(|| pending(PendingPackageForm::InvalidBinding))?;
             return Err(PlanRenderFailure::analysis(PlanExecutionError::PolicyPopulation(identity)));
@@ -887,7 +924,7 @@ pub fn execute_package_plan_with<'a, T, E>(
         },
         crate::plan_source::checker_stop_cause, fsl_replay::check_plan_certificate,
     );
-    let result = search_with_reader(&system, &mut rules, &mut checker, request)
+    let result = search_with_reader(&system, &mut rules, &mut checker, request, exec)
         .map_err(PlanRenderFailure::analysis)?;
     let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
     Ok((result, rendered))

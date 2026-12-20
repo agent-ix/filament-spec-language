@@ -2,8 +2,8 @@
 //! Analyzer integration for independent realizability counterexample replay.
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-use filament_exact::Cancel;
 use fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation;
+use fsl_eval::context::EvalContext;
 use fsl_replay::{
     protocol_analysis::{
         ProtocolPremises, RealizabilityCounterexample, RealizabilityOutcome, RealizabilityRefusal,
@@ -42,15 +42,15 @@ impl RealizabilityRoutePreparation for AnalyzerRoutePreparation {
 pub fn realize(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal<ReplayRefusal>> {
     fsl_engine_protocol::protocol_analysis::realize::realize_observing(
         package,
         request,
-        cancel,
         output,
         &AnalyzerRoutePreparation,
+        exec,
     )
 }
 
@@ -60,6 +60,7 @@ pub fn replay_counterexample(
     request: RealizabilityRequest<'_>,
     counterexample: &RealizabilityCounterexample,
     output: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &mut EvalContext<'_>,
 ) -> Result<
     Option<
         Result<
@@ -75,6 +76,7 @@ pub fn replay_counterexample(
         counterexample,
         output,
         &AnalyzerRoutePreparation,
+        exec,
     )
 }
 
@@ -84,6 +86,7 @@ pub fn replay_strategy(
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
     output: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal<ReplayRefusal>> {
     fsl_engine_protocol::protocol_analysis::realize::replay_strategy_observing(
         package,
@@ -91,6 +94,7 @@ pub fn replay_strategy(
         witness,
         output,
         &AnalyzerRoutePreparation,
+        exec,
     )
 }
 
@@ -101,6 +105,7 @@ pub fn realize_tampered(
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     output: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal<ReplayRefusal>> {
     fsl_engine_protocol::protocol_analysis::realize::realize_tampered_observing(
         package,
@@ -108,6 +113,7 @@ pub fn realize_tampered(
         edit,
         output,
         &AnalyzerRoutePreparation,
+        exec,
     )
 }
 
@@ -160,11 +166,12 @@ pub fn protocol_step_view(
     protocol: &filament_contract_model::CheckedNodeId,
     subject: &fsl_eval::model_subject::ProtocolSubject<'_>,
     max_states: usize,
+    exec: &mut EvalContext<'_>,
 ) -> Result<fsl_replay::ProtocolStepView, fsl_replay::StepViewRefusal> {
     let unstepped = dynamic_constructs(package, protocol)?;
     let names = fsl_replay::spine::arena_names(package, protocol, &ProtocolPremises::default())?;
     fsl_engine_protocol::protocol_analysis::step_view::protocol_step_view(
-        unstepped, &names, subject, max_states,
+        unstepped, &names, subject, max_states, exec,
     )
 }
 
@@ -181,6 +188,7 @@ pub fn protocol_refinement_view<'a>(
     subject: &fsl_eval::model_subject::ProtocolSubject<'a>,
     visible_channels: &[filament_contract_model::CheckedNodeId],
     max_states: usize,
+    exec: &mut EvalContext<'_>,
 ) -> Result<super::ProtocolRefinementView<'a>, fsl_replay::StepViewRefusal> {
     let unstepped = dynamic_constructs(package, protocol)?;
     let names = fsl_replay::spine::arena_names(package, protocol, &ProtocolPremises::default())?;
@@ -190,5 +198,6 @@ pub fn protocol_refinement_view<'a>(
         subject,
         visible_channels,
         max_states,
+        exec,
     )
 }

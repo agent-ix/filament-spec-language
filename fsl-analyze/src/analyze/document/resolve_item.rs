@@ -48,6 +48,7 @@ pub(super) fn resolve_one_at_occurrence(
     registry: &Registry,
     binding: &SubjectBinding<'_>,
     occurrence: Option<OccurrenceKey>,
+    exec: &EvalContext<'_>,
 ) -> ResolvedItem {
     resolve_one_at_occurrence_with_protocol_ordinals(
         ItemResolutionSubject { package, subject },
@@ -57,6 +58,7 @@ pub(super) fn resolve_one_at_occurrence(
         binding,
         occurrence,
         &BTreeMap::new(),
+        exec,
     )
 }
 
@@ -70,6 +72,7 @@ pub(super) fn resolve_one_at_occurrence(
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     resolution: ItemResolutionSubject<'_, '_>,
     index: RequestIndex,
@@ -78,6 +81,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     binding: &SubjectBinding<'_>,
     occurrence: Option<OccurrenceKey>,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
+    exec: &EvalContext<'_>,
 ) -> ResolvedItem {
     let ItemResolutionSubject { package, subject } = resolution;
     let (name, node) = match resolve_named_claim_request(
@@ -88,6 +92,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         registry,
         binding,
         protocol_ordinals,
+        exec,
     ) {
         Ok(resolved) => resolved,
         Err(settled) => return settled,
@@ -205,7 +210,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         Capability::LocalProjection | Capability::Realizability
     );
     let protocol_global_kind = kind == Capability::GlobalConformance;
-    let assessed_root_draft = match recording_assessed_root(index, name, selection, kind) {
+    let assessed_root_draft = match recording_assessed_root(index, name, selection, kind, exec) {
         Ok(root) => root,
         Err(refused) => return refused.with_settlement_kind(kind),
     };
@@ -276,6 +281,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         protocol_analysis_kind,
         probabilistic: probabilistic.as_ref(),
         backend_options: &backend_options,
+        exec,
     };
     let (extent, candidates) = match route.select() {
         Ok(result) => result,
@@ -301,6 +307,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         probabilistic,
         backend_options,
         projection_role,
+        exec,
     }
     .finish(extent, candidates);
     induction::source(package, registry, resolved).with_settlement_kind(kind)
@@ -315,6 +322,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
+#[allow(clippy::too_many_arguments)]
 fn resolve_named_claim_request<'selection, 'binding>(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -323,6 +331,7 @@ fn resolve_named_claim_request<'selection, 'binding>(
     registry: &Registry,
     binding: &SubjectBinding<'binding>,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
+    exec: &EvalContext<'_>,
 ) -> Result<(&'selection str, filament_exact::NodeKey), ResolvedItem> {
     let Some(name) = selection.claim.as_deref() else {
         // FR-634: a claimless `simulation` item runs on the in-process
@@ -359,6 +368,7 @@ fn resolve_named_claim_request<'selection, 'binding>(
         registry,
         name,
         protocol_ordinals,
+        exec,
     ) {
         return Err(selection.settlement(resolved, Some(Capability::TemporalSatisfaction)));
     }
@@ -413,6 +423,7 @@ struct RouteState<'a, 'b> {
     protocol_analysis_kind: bool,
     probabilistic: Option<&'a super::super::ProbabilisticItem>,
     backend_options: &'a std::collections::BTreeMap<String, String>,
+    exec: &'a EvalContext<'a>,
 }
 
 impl RouteState<'_, '_> {
@@ -442,6 +453,7 @@ impl RouteState<'_, '_> {
             protocol_analysis_kind,
             probabilistic,
             backend_options,
+            exec,
         } = self;
         let extent = match record {
             Some(record) => record.extent(),
@@ -462,7 +474,8 @@ impl RouteState<'_, '_> {
                 })
                 .unwrap_or(ExtentClassification::Bounded),
             None if kind == Capability::ValueValidity => {
-                value_clause_extent(package, name, &node, &claim)
+                value_clause_extent(package, name, &node, &claim, exec)
+                    .map_err(|stop| ResolvedItem::SelectionStopped(stop.into(), None))?
             }
             None => match hyper_clause_extent(package, &claim) {
                 Ok(extent) => extent.unwrap_or(ExtentClassification::Bounded),
@@ -590,6 +603,7 @@ struct FinishState<'a, 'b> {
     probabilistic: Option<super::super::ProbabilisticItem>,
     backend_options: std::collections::BTreeMap<String, String>,
     projection_role: Option<String>,
+    exec: &'a EvalContext<'a>,
 }
 
 impl FinishState<'_, '_> {
@@ -623,11 +637,18 @@ impl FinishState<'_, '_> {
             probabilistic,
             backend_options,
             projection_role,
+            exec,
         } = self;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let protocol_analysis = if protocol_analysis_kind {
-            match protocol_analysis_selection(index, name, selection, kind, projection_role.clone())
-            {
+            match protocol_analysis_selection(
+                index,
+                name,
+                selection,
+                kind,
+                projection_role.clone(),
+                exec,
+            ) {
                 Ok(selection) => Some(selection),
                 Err(refused) => return refused,
             }

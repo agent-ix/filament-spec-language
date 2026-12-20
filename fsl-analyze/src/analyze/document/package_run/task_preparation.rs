@@ -6,18 +6,14 @@ use ix_trace_rs::{implements, string_edge};
 #[implements("FR-940-AC-67", "FR-940-AC-76")]
 pub(super) fn refusal<'input>(
     input: Option<&'input PackageModelInput<'_>>,
-    reference_budget: &std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     declaration: &CheckedNodeId,
     ordinal: u64,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<&'input fsl_package::TaskInputRefusal>, PackageRunError> {
     let Some(input) = input else { return Ok(None) };
-    let mut original = reference_budget
-        .lock()
-        .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
     let mut context = fsl_package::input_preparation::InputPreparation::new(
-        Some(&mut original),
-        cancel,
+        exec.bounds(),
+        exec.builder(),
         filament_contract_model::NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "task-product-local-refusal",
@@ -56,21 +52,17 @@ pub(super) fn refusal<'input>(
 #[string_edge]
 pub(super) fn selection<'input>(
     input: Option<&'input PackageModelInput<'_>>,
-    reference_budget: &std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     declaration: &CheckedNodeId,
     ordinal: u64,
     backend: Option<&str>,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<fsl_eval::simulation::model::TaskProductSelection<'input>>, PackageRunError> {
     if backend != Some(crate::zone_check::manifest::BACKEND_ID) {
         return Ok(None);
     }
     let Some(input) = input else { return Ok(None) };
-    let mut original = reference_budget
-        .lock()
-        .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
     input
-        .prepare_task_selection(declaration, ordinal, &mut original, cancel)
+        .prepare_task_selection(declaration, ordinal, exec.bounds(), exec.builder())
         .map_err(|failure| input_refusal(PendingPackageForm::Preparation(Box::new(failure))))
 }
 

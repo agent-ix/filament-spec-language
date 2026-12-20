@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use super::super::{candidate_list, invalid_kind, unknown_option, ItemSelection, ResolvedClaim};
 use super::{ClaimReads, PackageRunError, Resolution};
 
-impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     #[implements("FR-940-AC-39", "FR-940-AC-67", "FR-254-AC-16", "FR-254-AC-17")]
     pub(super) fn probability(
         &self,
@@ -26,12 +26,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let fault = || PackageRunError::from(super::AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let node = input
-            .prepare_node_key(self.package, declaration)
+            .prepare_node_key(
+                self.package,
+                declaration,
+                self.exec.bounds(),
+                self.exec.builder(),
+            )
             .map_err(super::input_refusal)?;
-        let occurrence = OccurrenceKey::new(
-            node,
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
-        );
+        let occurrence = self.occurrence_key(node, "claim", ordinal)?;
         let kind = match selection.kind.as_deref() {
             Some(label) => match capability_from_wire(label) {
                 Ok(kind) => kind,
@@ -284,13 +286,20 @@ mod tests {
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &mut budget,
         )
         .expect("the package model input admits");
         let declaration = admitted
             .structural_key_at(0)
             .expect("the fixture has a checked node")
             .clone();
-        assert!(bare.node_key(&declaration).is_some());
+        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        assert!(bare
+            .node_key(&declaration, exec.bounds(), exec.builder())
+            .expect("the key read does not stop")
+            .is_some());
         let snapshots = DocumentProvision::new();
         let binding = SubjectBinding {
             universe_selectors: Vec::new(),
@@ -299,7 +308,6 @@ mod tests {
             initial: Vec::new(),
             universes: Vec::new(),
         };
-        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let subject = SubjectSelection::default();
         let registry = fsl_route::Registry::new();
         let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
@@ -310,6 +318,7 @@ mod tests {
             definition_catalog: &catalog,
         };
         let reads = ClaimReads {
+            exec: &exec,
             package: &bare,
             input: Some(&input),
             package_bytes: emission.package().bytes(),

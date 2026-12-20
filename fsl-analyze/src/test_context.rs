@@ -2,7 +2,7 @@
 //! The execution context tests run a route under.
 
 use filament_exact::{Bounds, Cancel, ValueLimits};
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 
 /// Finite value limits generous enough for every ordinary fixture.
 #[must_use]
@@ -47,8 +47,8 @@ impl TestRoot {
 
     /// The context a route under test borrows.
     #[must_use]
-    pub fn exec(&self) -> Exec<'_> {
-        fsl_replay_spine::route::route_exec(&self.bounds)
+    pub fn exec(&self) -> EvalContext<'_> {
+        fsl_replay_spine::route::route_ctx(&self.bounds, filament_eval::StorageLimits::default())
     }
 }
 

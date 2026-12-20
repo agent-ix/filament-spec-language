@@ -11,7 +11,7 @@ use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_replay::{
     ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityRewardObjective,
 };
@@ -51,7 +51,7 @@ fn long_run_subject<'a>(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     storage: &mut u64,
 ) -> Result<LongRunSubject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -62,7 +62,7 @@ fn long_run_subject<'a>(
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
     ) || !matches!(
-        TimedSystem::for_subject(system, claim.subject()),
+        TimedSystem::for_subject(system, claim.subject(), exec),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);

@@ -14,6 +14,7 @@ pub(super) fn refute(
     targets: &[bool],
     request: &chain_search::Refutation<'_, '_, '_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    exec: &mut EvalContext<'_>,
 ) -> Option<EngineReport> {
     let ProbForm::MeanTime {
         bound: Bound::AtMost(threshold),
@@ -26,7 +27,7 @@ pub(super) fn refute(
         return None;
     }
     let (_, _, start) = single_initial(&product.initial)?;
-    let mut cx = proof_document::Cx::new(request.document_limits, request.cancel, request.exec);
+    let mut cx = proof_document::Cx::new(request.document_limits, request.cancel, &mut *exec);
     if let Err(error) = cx.charge(
         product
             .states
@@ -200,7 +201,7 @@ pub(super) fn refute(
     let policy = scheduler
         .iter()
         .map(|(key, choice)| {
-            fsl_replay::write_scheduler_choice(choice, request.document_limits, request.exec)
+            fsl_replay::write_scheduler_choice(choice, request.document_limits, request.cancel)
                 .map(|bytes| (key.clone(), bytes))
         })
         .collect::<Result<Vec<_>, _>>();
@@ -248,16 +249,17 @@ pub(super) fn refute(
             policy: true,
         },
         request.document_limits,
-        request.exec,
+        request.cancel,
+        None,
     )
     .and_then(|bytes| {
-        fsl_replay::subsystem_from_bytes(&bytes, request.document_limits, request.exec)
+        fsl_replay::subsystem_from_bytes(&bytes, request.document_limits, request.cancel)
     });
     let subsystem = match subsystem {
         Ok(subsystem) => subsystem,
         Err(error) => return Some(document_failure(error, request.subject)),
     };
-    let initials = match request.system.try_initial() {
+    let initials = match request.system.try_initial(exec) {
         Ok(initials) => initials,
         Err(stop) => {
             return Some(EngineReport::Refused(
@@ -286,7 +288,7 @@ pub(super) fn refute(
     let checked =
         request
             .checker
-            .replay_witness(request.identity, &witness, request.limits, request.exec);
+            .replay_witness(request.identity, &witness, request.limits, request.cancel);
     Some(finish_replay(
         checked,
         request.claim,
@@ -298,6 +300,7 @@ pub(super) fn refute(
         request.limits,
         request.subject,
         request.cancel,
+        exec,
     ))
 }
 

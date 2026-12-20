@@ -15,6 +15,7 @@ use filament_contract_model::{
 };
 use filament_exact::{Identifier, Integer, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{BarePackage, CheckedNodeId};
 use fsl_replay::{
@@ -66,6 +67,8 @@ enum Unread {
     Absent,
     /// A row the strict reader admits but this read cannot spell.
     Malformed,
+    /// Reading the rows stopped under the route's bounds.
+    Stopped(filament_exact::Stop),
 }
 
 fn rational(read: &CheckedLiteralRead<'_>) -> Result<Rational, Unread> {
@@ -79,8 +82,15 @@ fn rational(read: &CheckedLiteralRead<'_>) -> Result<Rational, Unread> {
     }
 }
 
-fn identifier(name: &str) -> Result<Identifier, Unread> {
-    Identifier::new(name).map_err(|_| Unread::Malformed)
+fn identifier(name: &str, exec: &EvalContext<'_>) -> Result<Identifier, Unread> {
+    Identifier::construct(name.to_owned(), exec.bounds(), exec.builder()).map_err(|stop| {
+        match stop {
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => {
+                Unread::Malformed
+            }
+            stop => Unread::Stopped(stop),
+        }
+    })
 }
 
 /// The closed-form subject of the claim at `declaration` and `ordinal`, with
@@ -93,9 +103,11 @@ fn read(
     package: &BarePackage<'_>,
     declaration: &CheckedNodeId,
     ordinal: u64,
+    exec: &EvalContext<'_>,
 ) -> ScheduleSubjectResult {
-    let roots =
-        fsl_package::schedulability_roots(package.package()).map_err(|_| Unread::Malformed)?;
+    let roots = fsl_package::schedulability_roots(package.package(), exec.bounds(), exec.builder())
+        .map_err(Unread::Stopped)?
+        .map_err(|_| Unread::Malformed)?;
     let root = roots
         .iter()
         .find(|root| {
@@ -129,7 +141,7 @@ fn read(
             None => None,
         };
         tasks.push(ClosedFormTask {
-            name: identifier(task.name())?,
+            name: identifier(task.name(), exec)?,
             arrival: match task.arrival() {
                 CheckedTaskArrival::Periodic => Arrival::Periodic { period },
                 CheckedTaskArrival::Sporadic => Arrival::Sporadic {
@@ -156,13 +168,14 @@ fn read(
             })
         }
         CheckedSchedulabilityKind::Response => ClosedFormScheduleClaim::Response {
-            task: identifier(claim.response_task().ok_or(Unread::Malformed)?)?,
+            task: identifier(claim.response_task().ok_or(Unread::Malformed)?, exec)?,
             bound: rational(&claim.response_bound().ok_or(Unread::Malformed)?)?,
         },
     };
     // The task set's name is not a decision fact: no engine, record or
     // counterexample reads it.
-    let name = QualifiedName::new(vec![identifier("TaskSet")?]).map_err(|_| Unread::Malformed)?;
+    let name =
+        QualifiedName::new(vec![identifier("TaskSet", exec)?]).map_err(|_| Unread::Malformed)?;
     let subject = admission::task_set(name, tasks)
         .and_then(|set| admission::subject(set, schedule))
         .map(|subject| (subject, unit));
@@ -183,7 +196,7 @@ fn unit_name(package: &BarePackage<'_>, unit: &CheckedNodeId) -> String {
         .unwrap_or_default()
 }
 
-impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     /// A `schedulability` item over the claim at `declaration` and
     /// `ordinal`, as the source route's `resolve_schedule_claim` resolves it.
     #[implements("FR-246-AC-4", "FR-940-AC-76", "FR-940-AC-67")]
@@ -198,12 +211,18 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     ) -> Result<Resolution<ScheduleRoute<'a>>, PackageRunError> {
         let (claim, release_backed, read) = match prepared_task {
             Some((_, claim, _, _)) => {
-                let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim)
-                    .ok_or_else(|| super::pending_declaration(index, name, declaration))?;
+                let occurrence = fsl_semantics::source::schedule_claim_occurrence(
+                    claim,
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                )
+                .map_err(|stop| self.stopped(stop))?
+                .ok_or_else(|| super::pending_declaration(index, name, declaration))?;
                 (occurrence, true, None)
             }
-            None => match read(self.package, declaration, ordinal) {
+            None => match read(self.package, declaration, ordinal, self.exec) {
                 Ok((claim, backed, read)) => (claim, backed, Some(read)),
+                Err(Unread::Stopped(stop)) => return Err(self.stopped(stop)),
                 Err(Unread::Absent | Unread::Malformed) => {
                     return Err(super::pending_declaration(index, name, declaration))
                 }

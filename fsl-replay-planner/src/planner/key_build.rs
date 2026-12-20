@@ -4,80 +4,92 @@
 use std::cell::RefCell;
 
 use filament_canonical::{Encode, Sink, Writer};
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-};
-use filament_exact::{NodeKey, NodePathIter};
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};
+use filament_exact::{Needed, NodeKey, NodePathIter, PhysicalStop, Stop, StorageLease};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
 
 use super::from_package::ItemKeyInput;
 use super::key::{ClaimKind, FairnessKey, ItemKey, KeyWireError, TemporalItemKind, TemporalKey};
 
-/// Native materialization never turns an unpaid charge into a wire refusal.
+/// Native materialization never turns a stop into a wire refusal.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum KeyBuildRefusal {
-    #[error("native key materialization exceeded {denied:?} at {locus:?}")]
-    Native {
-        denied: NativeJoinDeniedCharge,
-        locus: Option<NativeJoinLocus>,
-        configured_bound: u64,
-    },
+    /// The original operation's bounds, storage owner or cancellation
+    /// stopped the materialization.
+    #[error("native key materialization stopped: {stop:?} at {locus:?}")]
+    Stopped { stop: Stop, locus: NativeJoinLocus },
     #[error(transparent)]
     Canonical(#[from] filament_canonical::Error),
     #[error(transparent)]
     Wire(#[from] KeyWireError),
 }
 
+/// The original operation's context of one key materialization: each unit of
+/// work observes its cancellation and bounds, and every byte the
+/// materialization retains is leased from its storage owner before it is
+/// allocated. With no context the materialization runs unaccounted, as the
+/// source declaration readers do.
 struct Scope<'a> {
-    budget: RefCell<Option<&'a mut NativeJoinBudget>>,
+    budget: Option<&'a NativeJoinBudget>,
     locus: NativeJoinLocus,
+    held: RefCell<Option<StorageLease>>,
+    stop: RefCell<Option<Stop>>,
 }
 impl<'a> Scope<'a> {
     fn new(
         budget: Option<&'a mut NativeJoinBudget>,
         locus: NativeJoinLocus,
     ) -> Result<Self, KeyBuildRefusal> {
-        if let Some(budget) = budget.as_deref() {
-            if let Some(denied) = budget.first_unpaid() {
-                return Err(Self::denied(budget, denied));
-            }
-        }
         let scope = Self {
-            budget: RefCell::new(budget),
+            budget: budget.map(|budget| &*budget),
             locus,
+            held: RefCell::new(None),
+            stop: RefCell::new(None),
         };
-        if let Some(budget) = &mut *scope.budget.borrow_mut() {
-            budget.resume();
-        }
+        scope.finish(scope.work(0))?;
         Ok(scope)
     }
-    fn denied(budget: &NativeJoinBudget, denied: NativeJoinDeniedCharge) -> KeyBuildRefusal {
-        KeyBuildRefusal::Native {
-            configured_bound: match denied.kind {
-                NativeJoinChargeKind::Work => budget.work_limit(),
-                NativeJoinChargeKind::Storage => budget.storage_limit(),
-            },
-            locus: budget.first_unpaid_locus(),
-            denied,
-        }
+    /// Record the first stop and refuse the step it ended.
+    fn stopped(&self, stop: Stop) -> filament_canonical::Error {
+        let requested = match &stop {
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => *requested_bytes,
+            _ => 0,
+        };
+        self.stop.borrow_mut().get_or_insert(stop);
+        filament_canonical::Error::ReservationDenied { requested }
     }
-    fn charge(
-        &self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-    ) -> Result<(), filament_canonical::Error> {
-        if let Some(budget) = &mut *self.budget.borrow_mut() {
-            budget
-                .accounted_charge(kind, amount, self.locus)
-                .map_err(|denied| filament_canonical::Error::ReservationDenied {
-                    requested: usize::try_from(denied.amount).unwrap_or(usize::MAX),
-                })?;
+    fn reserve(&self, bytes: u128) -> Result<(), filament_canonical::Error> {
+        let Some(budget) = self.budget else {
+            return Ok(());
+        };
+        self.work(0)?;
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            self.stopped(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))
+        })?;
+        let mut held = self.held.borrow_mut();
+        let leased = match held.as_mut() {
+            Some(lease) => lease
+                .bytes()
+                .checked_add(bytes)
+                .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                }))
+                .and_then(|total| lease.resize(total)),
+            None => budget.storage().reserve(bytes).map(|lease| {
+                *held = Some(lease);
+            }),
+        };
+        drop(held);
+        leased.map_err(|stop| self.stopped(stop))
+    }
+    fn work(&self, _amount: u128) -> Result<(), filament_canonical::Error> {
+        if let Some(budget) = self.budget {
+            budget.bounds().poll().map_err(|stop| self.stopped(stop))?;
         }
         Ok(())
-    }
-    fn work(&self, amount: u128) -> Result<(), filament_canonical::Error> {
-        self.charge(NativeJoinChargeKind::Work, amount)
     }
     fn text(&self, text: &str) -> Result<(), filament_canonical::Error> {
         self.work(1 + text.len() as u128)
@@ -86,15 +98,16 @@ impl<'a> Scope<'a> {
         &self,
         result: Result<T, filament_canonical::Error>,
     ) -> Result<T, KeyBuildRefusal> {
-        if let Some(budget) = &*self.budget.borrow() {
-            if let Some(denied) = budget.first_unpaid() {
-                return Err(Self::denied(budget, denied));
-            }
+        if let Some(stop) = self.stop.borrow_mut().take() {
+            return Err(KeyBuildRefusal::Stopped {
+                stop,
+                locus: self.locus,
+            });
         }
         Ok(result?)
     }
     fn metered(&self) -> bool {
-        self.budget.borrow().is_some()
+        self.budget.is_some()
     }
 }
 
@@ -102,7 +115,7 @@ struct Reservation<'s, 'b>(&'s Scope<'b>);
 impl filament_canonical::Reservation for Reservation<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0
-            .charge(NativeJoinChargeKind::Storage, bytes as u128)
+            .reserve(bytes as u128)
             .map_err(|_| filament_canonical::ReservationDenied)
     }
 }
@@ -121,7 +134,7 @@ impl Sink for Output<'_, '_> {
         if needed > self.bytes.capacity() {
             let target = needed.max(self.bytes.capacity().saturating_mul(2));
             self.scope
-                .charge(NativeJoinChargeKind::Storage, 1 + target as u128)?;
+                .reserve((target - self.bytes.capacity()) as u128)?;
             self.bytes
                 .try_reserve_exact(target - self.bytes.len())
                 .map_err(|_| filament_canonical::Error::Allocation { requested: target })?;
@@ -145,7 +158,7 @@ fn reserve_display<T>(
 ) -> Result<(), filament_canonical::Error> {
     if values.len() == values.capacity() {
         let target = values.capacity().saturating_mul(2).max(1);
-        scope.charge(NativeJoinChargeKind::Storage, 1 + target as u128)?;
+        scope.reserve(((target - values.capacity()) * std::mem::size_of::<T>()) as u128)?;
         values
             .try_reserve_exact(target - values.len())
             .map_err(|_| filament_canonical::Error::Allocation { requested: target })?;
@@ -358,7 +371,9 @@ pub(super) fn fairness_keys_with_budget(
 ) -> Result<Vec<FairnessKey>, KeyBuildRefusal> {
     let scope = Scope::new(Some(budget), locus())?;
     if !constraints.is_empty() {
-        scope.finish(scope.charge(NativeJoinChargeKind::Storage, 1 + constraints.len() as u128))?;
+        scope.finish(
+            scope.reserve((constraints.len() * std::mem::size_of::<FairnessKey>()) as u128),
+        )?;
     }
     let mut keys = Vec::with_capacity(constraints.len());
     for constraint in constraints {
@@ -437,9 +452,8 @@ fn item(mut input: ItemKeyInput<'_>, scope: &Scope<'_>) -> Result<ItemKey, KeyBu
         None
     };
     if !input.assumptions.is_empty() {
-        scope.finish(scope.charge(
-            NativeJoinChargeKind::Storage,
-            1 + input.assumptions.len() as u128,
+        scope.finish(scope.reserve(
+            (input.assumptions.len() * std::mem::size_of::<u64>()) as u128,
         ))?;
         scope.finish(scope.work(input.assumptions.len() as u128))?;
     }
@@ -458,27 +472,32 @@ fn item(mut input: ItemKeyInput<'_>, scope: &Scope<'_>) -> Result<ItemKey, KeyBu
 #[cfg(test)]
 mod tests {
     use super::super::key::ExtentClass;
+    use super::super::test_values::{display, effective, node_key, origin};
     use super::*;
-    use filament_exact::{EffectiveId, Origin, OriginalDeclarationKey, PathSegment, Role};
+    use filament_exact::{Bounds, Cancel, CancelCause, PathSegment, StorageBudget, StorageClass};
     use filament_semantic_value::fairness::{
         FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
     };
     use filament_semantic_value::provenance::OccurrenceKey;
 
     fn assumption() -> NodeKey {
-        let child = NodeKey::new("child", vec![PathSegment::Text("μ".into())], 0).expect("child");
-        NodeKey::new(
+        let child = node_key("child", vec![PathSegment::Text("μ".into())], 0);
+        node_key(
             "owner",
             vec![PathSegment::Text("clause".into()), PathSegment::Node(child)],
             3,
         )
-        .expect("outer")
+    }
+    /// A native context over generous bounds observing `cancel`, with
+    /// `storage` live bytes.
+    fn native(storage: u64, cancel: &Cancel) -> (Bounds, StorageBudget, NativeJoinBudget) {
+        let bounds = Bounds::new(fsl_replay_spine::route::test_limits(), cancel.clone());
+        let owner = StorageBudget::new(StorageClass::Workspace, storage);
+        let native = NativeJoinBudget::new(u64::MAX, storage).with_execution(&bounds, &owner);
+        (bounds, owner, native)
     }
     fn constraints() -> Vec<FairnessConstraint> {
-        let operation = FairnessOperation::new(
-            EffectiveId::new(None, OriginalDeclarationKey::new("model", "T")),
-            "send".into(),
-        );
+        let operation = FairnessOperation::new(effective("model", "T"), "send".into());
         vec![
             FairnessConstraint::new(
                 FairnessKind::Weak,
@@ -495,7 +514,7 @@ mod tests {
     }
     fn input<'a>(assumptions: &'a [u64], fairness: Vec<FairnessKey>) -> ItemKeyInput<'a> {
         ItemKeyInput {
-            claim: OccurrenceKey::new(assumption(), Origin::new(Role::new("claim"), 0)),
+            claim: OccurrenceKey::new(assumption(), origin("claim", 0)),
             kind: ClaimKind::TemporalSatisfaction,
             subject_identity: "library using model",
             assumptions,
@@ -508,14 +527,13 @@ mod tests {
 
     /// Trace: FR-1044-AC-10, FR-251-AC-49
     #[test]
-    fn original_declaration_display_preserves_spelling_and_paid_scratch() {
-        let leaf = NodeKey::new(
+    fn original_declaration_display_preserves_spelling_and_leased_scratch() {
+        let leaf = node_key(
             "pkg:α",
             vec![PathSegment::Text("quote\"\n\t\0μ".into())],
             filament_exact::MAX_NODE_ORDINAL,
-        )
-        .expect("leaf");
-        let root = NodeKey::new(
+        );
+        let root = node_key(
             "outer",
             vec![
                 PathSegment::Text("first".into()),
@@ -523,9 +541,8 @@ mod tests {
                 PathSegment::Text("tail".into()),
             ],
             0,
-        )
-        .expect("root");
-        let simple = NodeKey::new("p", vec![PathSegment::Text("x".into())], 0).expect("simple");
+        );
+        let simple = node_key("p", vec![PathSegment::Text("x".into())], 0);
         assert_eq!(
             node_display_text(&simple, None).expect("frozen"),
             r#"p:["x",]:0"#
@@ -534,48 +551,23 @@ mod tests {
             node_display_text(&assumption(), None).expect("nested frozen"),
             r#"owner:["clause",node(child:["μ",]:0),]:3"#
         );
+        let cancel = Cancel::new();
         for node in [&simple, &leaf, &root] {
-            let expected = node.to_string();
+            let expected = display(node);
             assert_eq!(
                 node_display_text(node, None).expect("source spelling"),
                 expected
             );
-            let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
+            let (_bounds, owner, mut budget) = native(1_000_000, &cancel);
             assert_eq!(
                 node_display_text(node, Some(&mut budget)).expect("native spelling"),
                 expected
             );
-            let paid = budget.consumed();
-            let mut exact = NativeJoinBudget::new(paid.work, paid.storage);
-            assert_eq!(
-                node_display_text(node, Some(&mut exact)).expect("exact"),
-                expected
-            );
-            for (work, storage) in [(paid.work - 1, paid.storage), (paid.work, paid.storage - 1)] {
-                let mut short = NativeJoinBudget::new(work, storage);
-                let KeyBuildRefusal::Native {
-                    denied,
-                    locus,
-                    configured_bound,
-                } = node_display_text(node, Some(&mut short))
-                    .expect_err("first unpaid spelling operation")
-                else {
-                    panic!("native metadata");
-                };
-                assert_eq!(Some(denied), short.first_unpaid());
-                assert_eq!(locus, short.first_unpaid_locus());
-                assert_eq!(
-                    configured_bound,
-                    match denied.kind {
-                        NativeJoinChargeKind::Work => work,
-                        NativeJoinChargeKind::Storage => storage,
-                    }
-                );
-            }
+            assert_eq!(owner.live(), 0, "the scratch lease ends with the spelling");
         }
         // A frame must be admitted before even the first output byte; output
         // formatting cannot conceal the traversal's private storage.
-        let mut budget = NativeJoinBudget::new(1_000_000, 0);
+        let (_bounds, _owner, mut budget) = native(0, &cancel);
         let scope = Scope::new(Some(&mut budget), locus()).expect("scope");
         let mut projection = DisplayProjection {
             output: Output {
@@ -588,7 +580,15 @@ mod tests {
         assert!(projection.begin_object().is_err());
         assert!(projection.ordinals.is_empty());
         assert!(projection.output.bytes.is_empty());
-        let mut budget = NativeJoinBudget::new(1_000_000, 2);
+        assert!(matches!(
+            scope.finish(Ok(())),
+            Err(KeyBuildRefusal::Stopped {
+                stop: Stop::Physical(PhysicalStop::WorkspaceLimit { .. }),
+                ..
+            })
+        ));
+        let frame = std::mem::size_of::<u64>() as u64;
+        let (_bounds, _owner, mut budget) = native(frame, &cancel);
         let scope = Scope::new(Some(&mut budget), locus()).expect("scope");
         let mut projection = DisplayProjection {
             output: Output {
@@ -616,10 +616,7 @@ mod tests {
         );
         let weak = FairnessConstraint::new(
             FairnessKind::Weak,
-            FairnessOperation::new(
-                EffectiveId::new(None, OriginalDeclarationKey::new("model", "T")),
-                "send".into(),
-            ),
+            FairnessOperation::new(effective("model", "T"), "send".into()),
             FairnessGranularity::Each,
         );
         assert_eq!(
@@ -630,28 +627,17 @@ mod tests {
 
     /// Trace: FR-1044-AC-10, FR-251-AC-49
     #[test]
-    fn paid_keys_preserve_order_duplicates_and_first_unpaid_native_metadata() {
+    fn native_keys_preserve_order_duplicates_and_stop_on_their_storage_owner() {
         let assumptions = [1_u64, 3];
         let constraints = constraints();
         let project = |budget: &mut NativeJoinBudget| {
             let fairness = fairness_keys_with_budget(&constraints, budget)?;
             item_key(input(&assumptions, fairness), Some(budget))
         };
-        let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-        let before_locus = NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::ReachedRow(19),
-            form: "already_joined_owner",
-        };
-        budget
-            .accounted_charge(NativeJoinChargeKind::Work, 7, before_locus)
-            .expect("previous work");
-        budget
-            .accounted_charge(NativeJoinChargeKind::Storage, 13, before_locus)
-            .expect("previous storage");
-        let actual = project(&mut budget).expect("paid full key");
-        let paid = budget.consumed();
-        let (work, storage) = (paid.work - 7, paid.storage - 13);
-        assert!(work > 0 && storage > 0);
+        let cancel = Cancel::new();
+        let (_bounds, owner, mut budget) = native(1_000_000, &cancel);
+        let actual = project(&mut budget).expect("native full key");
+        assert_eq!(owner.live(), 0, "the scratch leases end with the key");
         let mut source_fairness: Vec<_> = constraints
             .iter()
             .map(|c| FairnessKey::of(c).expect("source fairness"))
@@ -673,46 +659,26 @@ mod tests {
             super::super::from_package::item_key_from_input(input(&assumptions, source_fairness))
                 .expect("source common builder");
         assert_eq!(actual, source);
-        let mut exact = NativeJoinBudget::new(work, storage);
-        assert_eq!(project(&mut exact).expect("exact key allowance"), actual);
-        assert_eq!(exact.consumed().work, work);
-        assert_eq!(exact.consumed().storage, storage);
-        for (work, storage, kind) in [
-            (work - 1, 1_000_000, NativeJoinChargeKind::Work),
-            (1_000_000, storage - 1, NativeJoinChargeKind::Storage),
-            (0, 1_000_000, NativeJoinChargeKind::Work),
-            (1_000_000, 0, NativeJoinChargeKind::Storage),
-        ] {
-            let mut short = NativeJoinBudget::new(work, storage);
-            let KeyBuildRefusal::Native {
-                denied,
-                locus,
-                configured_bound,
-            } = project(&mut short).expect_err("unpaid key operation")
-            else {
-                panic!("native denial must not become canonical/wire failure");
-            };
-            assert_eq!(denied.kind, kind);
-            assert_eq!(Some(denied), short.first_unpaid());
-            assert_eq!(locus, short.first_unpaid_locus());
-            assert_eq!(
-                configured_bound,
-                match kind {
-                    NativeJoinChargeKind::Work => work,
-                    NativeJoinChargeKind::Storage => storage,
-                }
-            );
-            let before = short.consumed();
-            assert!(
-                matches!(project(&mut short), Err(KeyBuildRefusal::Native { denied: repeated, locus: repeated_locus, configured_bound: repeated_bound }) if repeated == denied && repeated_locus == locus && repeated_bound == configured_bound)
-            );
-            assert_eq!(short.consumed(), before);
-        }
+        // A storage owner too small for the key stops it with the kernel
+        // storage stop at the key's locus, never a canonical or wire failure.
+        let (_bounds, owner, mut short) = native(0, &cancel);
+        let refusal = project(&mut short).expect_err("no storage for the key");
+        assert!(
+            matches!(
+                &refusal,
+                KeyBuildRefusal::Stopped {
+                    stop: Stop::Physical(PhysicalStop::WorkspaceLimit { .. }),
+                    locus,
+                } if *locus == super::locus()
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(owner.live(), 0);
     }
 
     /// Trace: FR-251-AC-49
     #[test]
-    fn ordering_refuses_before_the_first_unpaid_byte_or_movement() {
+    fn a_cancelled_operation_stops_ordering_before_any_movement() {
         let assumptions = [1_u64, 3];
         let constraints = constraints();
         let fairness = constraints[..2]
@@ -720,29 +686,23 @@ mod tests {
             .map(|c| FairnessKey::of(c).expect("caller-owned canonical key"))
             .collect::<Vec<_>>();
         assert!(fairness[0] > fairness[1]);
-        let prefix = fairness[0]
-            .canonical()
-            .bytes()
-            .zip(fairness[1].canonical().bytes())
-            .take_while(|(a, b)| a == b)
-            .count() as u64;
-        for bound in [1, 1 + prefix + 1] {
-            let mut budget = NativeJoinBudget::new(bound, 0);
-            let KeyBuildRefusal::Native {
-                denied,
-                locus,
-                configured_bound,
-            } = item_key(input(&assumptions, fairness.clone()), Some(&mut budget))
-                .expect_err("comparison/movement denies before subject allocation")
-            else {
-                panic!("comparison must retain native work denial");
-            };
-            assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-            assert_eq!(denied.amount, 1);
-            assert_eq!(configured_bound, bound);
-            assert_eq!(Some(denied), budget.first_unpaid());
-            assert_eq!(locus, budget.first_unpaid_locus());
-            assert_eq!(budget.consumed().storage, 0);
-        }
+        let cancel = Cancel::new();
+        let (_bounds, owner, mut budget) = native(1_000_000, &cancel);
+        cancel.cancel(CancelCause::Deadline);
+        let refusal = item_key(input(&assumptions, fairness), Some(&mut budget))
+            .expect_err("the deadline stops the key");
+        assert!(
+            matches!(
+                refusal,
+                KeyBuildRefusal::Stopped {
+                    stop: Stop::Cancelled {
+                        cause: CancelCause::Deadline
+                    },
+                    ..
+                }
+            ),
+            "the stop keeps its cause"
+        );
+        assert_eq!(owner.live(), 0);
     }
 }

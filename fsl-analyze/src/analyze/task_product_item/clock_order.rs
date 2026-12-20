@@ -58,7 +58,15 @@ fn finite_product_keeps_declared_clock_order() {
     let checked_claim = &world.package.checked().task_sets().claims()[0];
     let claim = fsl_semantics::source::schedule_claim_occurrence(checked_claim).unwrap();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let cancel = Cancel::new();
+    let root = crate::test_context::TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
+    let product = TaskProductSystem::new(
+        TimedSystem::new(&system, "M", &exec).unwrap(),
+        "SFp",
+        &exec,
+    )
+    .unwrap();
     let mut accounting = ItemAccounting::new(RequestIndex::new(0), AccountingSettlement::Result);
     let mut bounds = super::super::EngineBounds::default();
     assert!(bounds.set(Setting::ZoneCheckMaxCheckWork, 100_000_000));
@@ -71,7 +79,8 @@ fn finite_product_keeps_declared_clock_order() {
             claim: &claim,
         },
         bounds,
-        &Cancel::new(),
+        &cancel,
+        &mut exec,
         &mut accounting,
     );
     assert!(

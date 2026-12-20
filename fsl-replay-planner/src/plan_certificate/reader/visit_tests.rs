@@ -4,7 +4,11 @@
 
 use filament_exact::{Cancel, CancelCause, LimitKind, Needed, PhysicalStop, Stop};
 use fsl_foundation::stop_record::{StopCause, StopUnit};
-use fsl_replay_spine::route::{route_bounds, route_exec, test_limits};
+use fsl_replay_spine::route::{route_bounds, route_ctx, test_limits};
+
+fn route_exec(bounds: &filament_exact::Bounds) -> fsl_eval::context::EvalContext<'_> {
+    route_ctx(bounds, filament_eval::StorageLimits::default())
+}
 use ix_trace_rs::trace;
 
 use super::admit_visit;

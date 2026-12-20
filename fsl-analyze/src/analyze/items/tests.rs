@@ -293,7 +293,9 @@ protocol Flow using p over (input: Boolean) on origin {
                 finalizer.accounting_handed_off,
             );
         } else if entry == "model-prepared" {
-            let model = ModelSystem::new(subject.model.simulation.clone())
+            let root = crate::test_context::TestRoot::new();
+            let mut exec = root.exec();
+            let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec)
                 .expect("the original model system prepares");
             let (record, _, _, _) = finalizer
                 .model_prepared(result, model, Some(&mut accounting))
@@ -311,7 +313,9 @@ protocol Flow using p over (input: Boolean) on origin {
                 finalizer.accounting_handed_off,
             );
         } else {
-            let model = ModelSystem::new(subject.model.simulation.clone())
+            let root = crate::test_context::TestRoot::new();
+            let mut exec = root.exec();
+            let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec)
                 .expect("the original model system prepares");
             let result_for_callback = result;
             let (record, _, _, _) = ProtocolSystem::new_with_preparation_recovery(
@@ -851,16 +855,13 @@ fn statistical_refusals_follow_the_table() {
     assert_eq!(family.diagnostic(), Some(outside));
 
     let exhausted = settled(&|| {
-        StatisticalRefusal::PredicateRefused(ClauseOutcome::Incomplete(Box::new(StopRecord {
-            cause: StopCause::SearchLimit,
-            setting: Some("simulation.max_steps"),
-            bound: Some(9),
-            needed: None,
-            location: None,
-            call_stack: Vec::new(),
-            position: None,
-            steps: None,
-        })))
+        StatisticalRefusal::PredicateRefused(ClauseOutcome::KernelStopped(
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::IntegerBits,
+                bound: 9,
+                needed: filament_exact::Needed::Exact(10),
+            },
+        ))
     });
     assert!(matches!(exhausted.value(), TerminalValue::Incomplete(_)));
 

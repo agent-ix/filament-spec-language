@@ -104,7 +104,7 @@ pub(super) fn selected_time_source(
 
 trait Selection {
     type Error: From<ModelStepOrderRefusal>;
-    fn work(&mut self, amount: u128) -> Result<(), Self::Error>;
+    fn poll(&mut self) -> Result<(), Self::Error>;
     fn text(&mut self, left: &str, right: &str) -> Result<bool, Self::Error>;
     fn node(&mut self, left: &NodeKey, right: &NodeKey) -> Result<bool, Self::Error>;
     fn kind(&mut self, left: &TimeSourceKind, right: &TimeSourceKind) -> Result<bool, Self::Error>;
@@ -114,7 +114,7 @@ struct OriginalSelection;
 
 impl Selection for OriginalSelection {
     type Error = ModelStepOrderRefusal;
-    fn work(&mut self, _: u128) -> Result<(), Self::Error> {
+    fn poll(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
     fn text(&mut self, left: &str, right: &str) -> Result<bool, Self::Error> {
@@ -130,8 +130,8 @@ impl Selection for OriginalSelection {
 
 impl Selection for super::progress::charge::Charge<'_> {
     type Error = super::PlanAuthorityRefusal;
-    fn work(&mut self, amount: u128) -> Result<(), Self::Error> {
-        self.work(amount)
+    fn poll(&mut self) -> Result<(), Self::Error> {
+        self.poll()
     }
     fn text(&mut self, left: &str, right: &str) -> Result<bool, Self::Error> {
         self.text(left, right)
@@ -140,7 +140,7 @@ impl Selection for super::progress::charge::Charge<'_> {
         self.node(left, right)
     }
     fn kind(&mut self, left: &TimeSourceKind, right: &TimeSourceKind) -> Result<bool, Self::Error> {
-        self.work(2)?;
+        self.poll()?;
         match (left, right) {
             (TimeSourceKind::Dense, TimeSourceKind::Dense) => Ok(true),
             (
@@ -156,16 +156,12 @@ impl Selection for super::progress::charge::Charge<'_> {
                 if !self.text(left_operation, right_operation)? {
                     return Ok(false);
                 }
-                // copy_footprint inspects the retained limbs without warming a
-                // cold integer cache. Integer equality itself borrows those limbs.
+                // Integer equality borrows the retained limbs.
                 for (left, right) in [
                     (left.numerator(), right.numerator()),
                     (left.denominator(), right.denominator()),
                 ] {
-                    self.work(
-                        2 + left.copy_footprint().limbs as u128
-                            + right.copy_footprint().limbs as u128,
-                    )?;
+                    self.poll()?;
                     if left != right {
                         return Ok(false);
                     }
@@ -193,7 +189,7 @@ fn select_time_source<'a, Policy: Selection>(
     let subject = root.plan().subject();
     let mut selected = None;
     for clause in graph.checked().temporal_clauses() {
-        policy.work(1)?;
+        policy.poll()?;
         if !policy.node(clause.identity(), subject.clause_node())?
             || !policy.text(
                 clause.claim().role().as_str(),
@@ -202,7 +198,7 @@ fn select_time_source<'a, Policy: Selection>(
         {
             continue;
         }
-        policy.work(2)?;
+        policy.poll()?;
         if clause.claim().ordinal() == subject.occurrence().origin().ordinal() {
             selected = Some(clause);
             break;
@@ -215,7 +211,7 @@ fn select_time_source<'a, Policy: Selection>(
         .ok_or_else(|| refuse(ModelStepOrderRefusalCode::MissingModelTime))?;
     let mut model = None;
     for candidate in graph.checked().timed_models() {
-        policy.work(1)?;
+        policy.poll()?;
         if policy.text(candidate.model(), binding.model())? {
             model = Some(candidate);
             break;
@@ -224,7 +220,7 @@ fn select_time_source<'a, Policy: Selection>(
     let model = model.ok_or_else(|| refuse(ModelStepOrderRefusalCode::MissingModelTime))?;
     let mut selected = None;
     for (slot, source) in graph.time_sources().iter().enumerate() {
-        policy.work(1)?;
+        policy.poll()?;
         if policy.text(&source.model, model.model())?
             && policy.node(&source.model_node, model.model_node())?
             && policy.kind(&source.source, binding.source())?

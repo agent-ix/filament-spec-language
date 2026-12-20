@@ -2,7 +2,8 @@
 //! Producer timed-negation letters on the original model history.
 
 use filament_checked::model::temporal::Activation;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_eval::automaton::{
     grow_policy_storage, Atom, AutomatonError, Letter, PolicyStateError, TimedClaim,
 };
@@ -31,7 +32,7 @@ pub(super) fn timed_plan_negation_words<'state, E>(
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     negation: &TimedClaim,
     maximum: u64,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     check_work: u64,
 ) -> Result<Vec<Vec<Letter>>, E>
 where
@@ -39,14 +40,15 @@ where
         + From<TemporalUseFailure>
         + From<TemporalOutcome>
         + From<PolicyStateError>
-        + From<AutomatonError>,
+        + From<AutomatonError>
+        + From<Box<StopRecord>>,
 {
     let clause = prepared.clause();
     let letters = prepared.reader();
     let mut environments = Vec::new();
     for (index, state) in states.clone().enumerate() {
         admit_visit(exec, check_work)?;
-        original_letter::<_, E>(&letters, letters.begin_position(state))?;
+        original_letter::<_, E>(&letters, letters.begin_position(state, exec))?;
         let position = TemporalPosition::new(index as u64);
         let active = match clause.activation() {
             Activation::Origin => index == 0,
@@ -82,7 +84,7 @@ where
         let mut word = Vec::new();
         grow_policy_storage(&mut word, states.len(), exec)?;
         for (index, state) in states.clone().enumerate() {
-            original_letter::<_, E>(&letters, letters.begin_position(state))?;
+            original_letter::<_, E>(&letters, letters.begin_position(state, exec))?;
             let position = TemporalPosition::new(index as u64);
             let mut letter = Letter::default();
             for (at, &atom) in negation.atoms().iter().enumerate() {
@@ -141,7 +143,10 @@ use filament_checked::model::temporal::{CheckedInterval, FormulaNode, TemporalPr
 use super::{admit_visit, CheckedPlanReader, PlanRules, RuleStop};
 
 impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
-    pub(super) fn prepare_timed_policies(&mut self) -> Result<(), RuleStop> {
+    pub(super) fn prepare_timed_policies(
+        &mut self,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), RuleStop> {
         if !self
             .policies
             .iter()
@@ -150,19 +155,19 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
             return Ok(());
         }
         let Some(clock) = self.time_source else {
-            return Err(self.policy_stop(PolicyStateError::Invalid));
+            return Err(self.policy_stop(PolicyStateError::Invalid, exec));
         };
-        self.exec.poll()?;
+        exec.poll()?;
         if self.timed_policies.is_some() {
             return Ok(());
         }
         let mut programs = Vec::new();
-        grow_policy_storage(&mut programs, self.policies.len(), self.exec)?;
+        grow_policy_storage(&mut programs, self.policies.len(), exec)?;
         for (ordinal, policy) in self.policies.iter().enumerate() {
-            admit_visit(self.exec, self.check_work)?;
+            admit_visit(exec, self.check_work)?;
             let clause = policy.clause();
             let program = if clause.profile() == TemporalProfile::Timed {
-                super::timed_admission::admit_timed_policy(clause, clock.source(), self.exec, self.check_work)
+                super::timed_admission::admit_timed_policy(clause, clock.source(), exec, self.check_work)
                     .map_err(|original| named_timed_form(ordinal, original))?
             } else {
                 None
@@ -208,14 +213,18 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
     ///
     /// # Errors
     /// Original instance preparation or policy binding failure.
-    pub fn dense_policy_instances(&mut self, policy: usize) -> Result<usize, RuleStop> {
-        let _ = self.has_empty_policy_instance()?;
+    pub fn dense_policy_instances(
+        &mut self,
+        policy: usize,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<usize, RuleStop> {
+        let _ = self.has_empty_policy_instance(exec)?;
         self.policy_instances
             .as_ref()
             .and_then(|instances| instances.get(policy))
             .and_then(Option::as_ref)
             .map(Vec::len)
-            .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))
+            .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid, exec))
     }
 
     /// Read producer automata and native letters for the next original instance.
@@ -229,47 +238,48 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
         states: &[&ModelSimState],
         maximum: u64,
         prefix: bool,
+        exec: &mut EvalContext<'_>,
     ) -> Result<(&mut TimedClaim, Vec<Vec<Letter>>), RuleStop> {
         if !self.is_dense_policy(policy) {
-            return Err(self.policy_stop(PolicyStateError::Invalid));
+            return Err(self.policy_stop(PolicyStateError::Invalid, exec));
         }
-        let _ = self.has_empty_policy_instance()?;
+        let _ = self.has_empty_policy_instance(exec)?;
         let cached = self
             .policy_instances
             .take()
-            .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+            .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid, exec))?;
         let result: Result<Vec<Vec<Letter>>, RuleStop> = (|| {
             let instance = cached
                 .get(policy)
                 .and_then(Option::as_ref)
                 .and_then(|instances| instances.get(instance))
-                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid, exec))?;
             let node = self
                 .policies
                 .get(policy)
                 .copied()
-                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid, exec))?;
             let negation = self
                 .timed_policies
                 .as_ref()
                 .and_then(|prepared| prepared.programs.get(policy))
                 .and_then(Option::as_ref)
-                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid, exec))?;
             if prefix && !TimedClaim::is_plan_safety(negation) {
                 return Ok(Vec::new());
             }
-            let letters = self.prepared_policy_letters(policy, node)?;
+            let letters = self.prepared_policy_letters(policy, node, exec)?;
             let negation = self.timed_policies.as_ref()
                 .and_then(|prepared| prepared.programs.get(policy))
                 .and_then(Option::as_ref)
-                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid, exec))?;
             let result = timed_plan_negation_words(
                 &letters,
                 instance,
                 states.iter().copied(),
                 negation,
                 maximum,
-                self.exec,
+                exec,
                 self.check_work,
             );
             self.policy_letters[policy] = Some(letters);

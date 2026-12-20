@@ -36,9 +36,10 @@ pub(super) fn value_row(
     state: ProbStateId,
     value: &Rational,
     candidate: &mut CandidateBudget<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<ExactProbabilityValue, ProbabilityDocumentError> {
     let key = key(product, state)?;
-    candidate.reserve(
+    candidate.reserve(exec,
         std::mem::size_of::<ExactProbabilityValue>()
             .saturating_add(key.as_bytes().len())
             .saturating_add(rational_bytes(value)),
@@ -57,11 +58,13 @@ pub(super) fn document(
     parts: &[(&ProbProduct, &LongRunResult)],
     fairness: Vec<FairnessRecord>,
     candidate: &mut CandidateBudget<'_>,
+    exec: &EvalContext<'_>,
     mut action: impl FnMut(
         usize,
         ProbStateId,
         &crate::exact_probabilistic::ProductAction,
         &mut CandidateBudget<'_>,
+        &EvalContext<'_>,
     ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError>,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
     let Subject {
@@ -85,7 +88,7 @@ pub(super) fn document(
         {
             return Err(ProbabilityDocumentError::Malformed);
         }
-        candidate.reserve(product.states.len().saturating_mul(
+        candidate.reserve(exec, product.states.len().saturating_mul(
             std::mem::size_of::<ExactProbabilityValue>()
                 + std::mem::size_of::<ProbabilityProductKey>()
                 + std::mem::size_of::<bool>(),
@@ -95,14 +98,14 @@ pub(super) fn document(
             let ExtRational::Finite(value) = &solution.values[state.index()] else {
                 return Err(ProbabilityDocumentError::Malformed);
             };
-            let row = value_row(product, state, value, candidate)?;
+            let row = value_row(product, state, value, candidate, exec)?;
             if product
                 .labels
                 .get(state.index())
                 .and_then(|labels| labels.first())
                 == Some(&true)
             {
-                candidate.reserve(row.state.as_bytes().len())?;
+                candidate.reserve(exec, row.state.as_bytes().len())?;
                 predicate_states.push(row.state.clone());
             }
             values.push(row);
@@ -122,7 +125,7 @@ pub(super) fn document(
                     == Some(&ExtRational::Finite(component.rho.clone()))
             });
             for (state, value) in &pair.bias {
-                bias.push(value_row(product, *state, value, candidate)?);
+                bias.push(value_row(product, *state, value, candidate, exec)?);
             }
             sort(&mut bias, |row| &row.state, candidate.cancel)?;
             let anchor = bias
@@ -141,13 +144,13 @@ pub(super) fn document(
                 let choice = policy_action(product, *state, selected)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
                 let state_key = key(product, *state)?;
-                candidate.reserve(
+                candidate.reserve(exec,
                     std::mem::size_of::<LongRunPolicyRow>() + state_key.as_bytes().len(),
                 )?;
                 core.push(LongRunPolicyRow {
                     state: state_key.clone(),
                     choice: LongRunPolicyChoice::Deterministic(action(
-                        part, *state, &choice, candidate,
+                        part, *state, &choice, candidate, exec,
                     )?),
                 });
             }
@@ -167,7 +170,7 @@ pub(super) fn document(
         // The original rank owner is shared with the reset family. It proves
         // proper selected routing through positive-support distance, without
         // requiring every random outcome to decrease at each step.
-        let ranks = ranks(product, selected, &committed, candidate)?;
+        let ranks = ranks(product, selected, &committed, candidate, exec)?;
         for state in product.ids() {
             if committed[state.index()] || product.decided.iter().any(|(at, _)| *at == state) {
                 continue;
@@ -175,7 +178,7 @@ pub(super) fn document(
             let choice = policy_action(product, state, selected)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             let state_key = key(product, state)?;
-            candidate.reserve(
+            candidate.reserve(exec,
                 std::mem::size_of::<LongRunPolicyRow>()
                     + std::mem::size_of::<(ProbabilityProductKey, u64)>()
                     + 2 * state_key.as_bytes().len(),
@@ -187,7 +190,7 @@ pub(super) fn document(
             policy.push(LongRunPolicyRow {
                 state: state_key.clone(),
                 choice: LongRunPolicyChoice::Deterministic(action(
-                    part, state, &choice, candidate,
+                    part, state, &choice, candidate, exec,
                 )?),
             });
         }

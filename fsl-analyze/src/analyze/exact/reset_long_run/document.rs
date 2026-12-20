@@ -17,6 +17,7 @@ pub(super) fn document(
     system: &ModelSystem<'_>,
     unit: filament_exact::NodeKey,
     candidate: &mut CandidateBudget<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<ResetLongRunDocument, ProbabilityDocumentError> {
     let mut values = Vec::new();
     let mut predicate_states = Vec::new();
@@ -30,7 +31,7 @@ pub(super) fn document(
             return Err(ProbabilityDocumentError::Malformed);
         }
         for state in product.ids() {
-            candidate.poll()?;
+            candidate.poll(exec)?;
             let ExtRational::Finite(value) = &part.solution.values[state.index()] else {
                 return Err(ProbabilityDocumentError::Malformed);
             };
@@ -38,7 +39,7 @@ pub(super) fn document(
                 state: wire_key(&product.states[state.index()])?.clone(),
                 value: value.clone(),
             };
-            candidate.retain_row(&row)?;
+            candidate.retain_row(exec, &row)?;
             if product.labels[state.index()][0] {
                 predicate_states.push(row.state.clone());
             }
@@ -73,7 +74,7 @@ pub(super) fn document(
                 .clone();
             for row in &mut bias {
                 row.value = row.value.sub(&first.value);
-                candidate.retain_row(row)?;
+                candidate.retain_row(exec, row)?;
             }
             let scope = ResetLongRunScope::Component(first.state);
             let commits = component.states.iter().all(|state| {
@@ -81,7 +82,7 @@ pub(super) fn document(
             });
             let mut component_policy = Vec::new();
             for state in &component.states {
-                candidate.poll()?;
+                candidate.poll(exec)?;
                 committed[state.index()] = commits;
                 let choice = policy_action(product, *state, selected)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -119,7 +120,7 @@ pub(super) fn document(
             .policy
             .as_ref()
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let ranks = ranks(product, selected, &committed, candidate)?;
+        let ranks = ranks(product, selected, &committed, candidate, exec)?;
         for state in product.ids() {
             if committed[state.index()]
                 || product
@@ -129,7 +130,7 @@ pub(super) fn document(
             {
                 continue;
             }
-            candidate.poll()?;
+            candidate.poll(exec)?;
             let choice = policy_action(product, state, selected)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             let row = LongRunPolicyRow {

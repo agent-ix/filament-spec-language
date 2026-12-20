@@ -28,9 +28,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 #[cfg(feature = "test-support")]
-use fsl_foundation::exec::Exec;
-#[cfg(feature = "test-support")]
-use fsl_replay::ProbabilityKeyAdmission;
+use fsl_eval::context::EvalContext;
 use fsl_replay::{
     ExactProbabilityGraphError, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits,
@@ -54,7 +52,7 @@ pub fn admit_cyclic_eventual_subject(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     admit_cyclic_eventual_subject_with_identity(
         system,
@@ -77,7 +75,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -85,7 +83,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     let infinite = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(TemporalProfile::InfiniteTrace);
     let untimed = matches!(
-        TimedSystem::for_subject(system, claim.subject()),
+        TimedSystem::for_subject(system, claim.subject(), exec),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     );
     if !infinite || !untimed || !claim.fairness().is_empty() {
@@ -196,35 +194,33 @@ struct FullKeys<'a, 'm> {
 impl Reading for FullKeys<'_, '_> {
     fn key(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         state: &ModelSimState,
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let mut admission =
-            ProbabilityKeyAdmission::new(scope.exec, scope.storage, self.limits.storage_bytes);
-        let key = (|| {
-            let raw = self.system.state_key_bytes_with_budget(
-                state,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )?;
-            super::keys::model_state_key_with_budget(
-                binding,
-                &raw,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )
-        })();
-        key.map(|key| key.as_bytes().to_vec())
-            .map_err(|error| admission.refusal(error))
+        let exec: &EvalContext<'_> = scope.exec;
+        let key = self
+            .system
+            .state_key_bytes_with_budget(state, self.identity, exec)
+            .and_then(|raw| {
+                super::keys::model_state_key_with_budget(binding, &raw, self.identity, exec)
+            })
+            .map(|key| key.as_bytes().to_vec())
+            .map_err(|error| super::candidate::key_refusal(exec, error))?;
+        // The key is retained in the graph: it counts against the
+        // document's working storage.
+        charge(
+            scope.storage,
+            self.limits.storage_bytes,
+            u64::try_from(key.len()).unwrap_or(u64::MAX),
+        )?;
+        Ok(key)
     }
 
     fn reserve(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError> {
         charge(scope.storage, self.limits.storage_bytes, bytes as u64)
@@ -232,7 +228,7 @@ impl Reading for FullKeys<'_, '_> {
 
     fn visit(
         &mut self,
-        _: &mut Scope<'_>,
+        _: &mut Scope<'_, '_>,
         _: &[u8],
         _: &ModelSimState,
         _: Option<bool>,

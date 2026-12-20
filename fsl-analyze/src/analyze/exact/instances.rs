@@ -10,8 +10,8 @@
 use super::accounting;
 use crate::analyze::items::NOT_YET;
 use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_foundation::exec::Exec;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue, OnEachOutcome,
@@ -42,7 +42,7 @@ use super::{
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -58,7 +58,7 @@ pub(super) fn run(
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
-    let checker = check_subject(&simulation, cancel);
+    let checker = check_subject(&simulation, exec);
     let delay_window = match &claim.form() {
         filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. }
         | filament_checked::model::probabilistic::ProbForm::Probability {
@@ -81,7 +81,7 @@ pub(super) fn run(
     let admitted = if delay_window {
         crate::exact_probabilistic::admit_in_scope(simulation, exec, cancel)
     } else {
-        ModelSystem::new_with_cancel(simulation, cancel).map_err(ProductRefusal::Admission)
+        ModelSystem::new(simulation, exec).map_err(ProductRefusal::Admission)
     };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
@@ -161,7 +161,7 @@ pub(super) fn run(
             &generated.bytes,
             fsl_replay::CertificateRole::Claim,
             accounting::document(accounting, document_limits),
-            exec,
+            cancel,
         );
         let checked = match checked {
             Err(error @ fsl_replay::ProbabilityDocumentError::Limit { .. }) if delay_window => {
@@ -184,7 +184,7 @@ pub(super) fn run(
                 let subsystem = match fsl_replay::subsystem_from_bytes(
                     &generated.bytes,
                     accounting::document(accounting, document_limits),
-                    exec,
+                    cancel,
                 ) {
                     Ok(subsystem) => subsystem,
                     Err(error) => return window_failure(error),
@@ -210,7 +210,7 @@ pub(super) fn run(
                         &witness,
                         accounting::document(accounting, document_limits),
                         accounting::witness_paths(accounting, limits.max_witness_paths),
-                        exec,
+                        cancel,
                     ) {
                         Ok(replayed @ ProbabilityWitnessReplay::Reproduced(_)) => {
                             return finish_replay(
@@ -224,6 +224,7 @@ pub(super) fn run(
                                 &limits,
                                 subject,
                                 cancel,
+                                exec,
                             );
                         }
                         Ok(ProbabilityWitnessReplay::Parity) => {}
@@ -242,7 +243,7 @@ pub(super) fn run(
         &item,
         accounting::document(accounting, document_limits),
         accounting::witness_paths(accounting, limits.max_witness_paths),
-        exec,
+        cancel,
     ) {
         Ok(outcome) => outcome,
         Err(error) => return failure(error, &limits, subject),
@@ -257,7 +258,7 @@ pub(super) fn run(
                 &document,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
-                exec,
+                cancel,
             );
             let certificate = match &checked {
                 Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(accepted)) => {
@@ -278,7 +279,7 @@ pub(super) fn run(
                 &witness,
                 accounting::document(accounting, document_limits),
                 accounting::witness_paths(accounting, limits.max_witness_paths),
-                exec,
+                cancel,
             ) {
                 Ok(replayed) => replayed,
                 Err(fsl_replay::ProbabilityDocumentError::Unsupported) => {
@@ -297,6 +298,7 @@ pub(super) fn run(
                 &limits,
                 subject,
                 cancel,
+                exec,
             )
         }
         OnEachOutcome::Undefined { evidence } => {
@@ -304,10 +306,10 @@ pub(super) fn run(
                 &evidence.path.item,
                 &evidence,
                 accounting::replay(accounting, &limits),
-                exec,
+                cancel,
             );
             finish_undefined(
-                replayed, &system, claim, &evidence, &limits, subject, cancel,
+                replayed, &system, claim, &evidence, &limits, subject, cancel, exec,
             )
         }
     }
@@ -322,6 +324,7 @@ fn finish_undefined(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> EngineReport {
     match replayed {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
@@ -352,6 +355,7 @@ fn finish_undefined(
                         .state_key(
                             state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            exec,
                         )
                         .ok()
                         .map(|(_, key)| key)
@@ -605,7 +609,7 @@ fn on_each_window_document(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<WindowDocument, WindowDocumentFailure> {
     let Some(value_type) = claim.activation().value_type() else {
@@ -640,14 +644,14 @@ fn on_each_window_document(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(WindowDocumentFailure::Product)?;
-    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, exec)
         .map_err(|_| {
             WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Unsupported)
         })?;
     let mut roots = Vec::new();
     let mut witness_roots = Vec::new();
     let initials = timed
-        .initial()
+        .initial(exec)
         .map_err(|stop| WindowDocumentFailure::Product(ProductRefusal::Expansion(stop)))?;
     for (initial_index, initial) in initials.into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {
@@ -662,7 +666,7 @@ fn on_each_window_document(
                 }
             }
             let timed =
-                fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
+                fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, exec)
                     .map_err(|_| {
                         WindowDocumentFailure::Document(
                             fsl_replay::ProbabilityDocumentError::Unsupported,
@@ -708,7 +712,7 @@ fn on_each_window_document(
             let mut post_values = Vec::with_capacity(activations.len());
             for activation in activations {
                 let timed =
-                    fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
+                    fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, exec)
                         .map_err(|_| {
                         WindowDocumentFailure::Document(
                             fsl_replay::ProbabilityDocumentError::Unsupported,
@@ -722,7 +726,6 @@ fn on_each_window_document(
                     limits,
                     document_limits,
                     cancel,
-                    exec,
                     activation.state,
                     (instance.clone(), reference.clone()),
                     accounting,
@@ -764,7 +767,7 @@ fn on_each_window_document(
             roots,
         },
         accounting::document(accounting, document_limits),
-        exec,
+        cancel,
     )
     .map_err(WindowDocumentFailure::Document)?;
     Ok(WindowDocument {

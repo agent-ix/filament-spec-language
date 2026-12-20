@@ -162,14 +162,10 @@ impl Query<'_, '_, '_> {
             .unwrap_or(i64::MAX)
     }
 
-    fn is_goal(&self, state: &TimedState) -> Result<bool, Stop> {
+    fn is_goal(&self, state: &TimedState, exec: &mut EvalContext<'_>) -> Result<bool, Stop> {
         let readings = self
             .system
-            .state_predicates_with_cancel(
-                state.discrete(),
-                &[(self.predicate, self.binding)],
-                self.cancel,
-            )
+            .state_predicates(state.discrete(), &[(self.predicate, self.binding)], exec)
             .map_err(|_| Stop::Declined)?;
         match readings.as_slice() {
             [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
@@ -178,9 +174,9 @@ impl Query<'_, '_, '_> {
         }
     }
 
-    fn key(&self, state: &TimedState) -> Result<String, Stop> {
+    fn key(&self, state: &TimedState, exec: &EvalContext<'_>) -> Result<String, Stop> {
         self.timed
-            .state_key(state)
+            .state_key(state, exec)
             .map(|key| key.hex())
             .map_err(|_| Stop::Declined)
     }
@@ -200,8 +196,9 @@ impl Query<'_, '_, '_> {
         &self,
         delayed: &TimedState,
         action: &fsl_eval::simulation::model::Action,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<Vec<Outcome>>, Stop> {
-        let steps = self.timed.steps(delayed).map_err(|_| Stop::Declined)?;
+        let steps = self.timed.steps(delayed, exec).map_err(|_| Stop::Declined)?;
         let mut merged: Vec<Outcome> = Vec::new();
         for draw in &action.draws {
             let [(transition, discrete_post)] = draw.successors.as_slice() else {
@@ -212,23 +209,31 @@ impl Query<'_, '_, '_> {
                 .state_key(
                     discrete_post,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    exec,
                 )
                 .map_err(|_| Stop::Declined)?;
-            let reached = steps.iter().find_map(|(step, post)| {
-                let same = step.transition() == transition
-                    && self
-                        .system
-                        .state_key(
-                            post.discrete(),
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
-                        .is_ok_and(|key| key.0 == wanted.0);
-                same.then_some(post)
-            });
+            let mut reached = None;
+            for (step, post) in &steps {
+                if step.transition() != transition {
+                    continue;
+                }
+                let key = self
+                    .system
+                    .state_key(
+                        post.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        exec,
+                    )
+                    .map_err(|_| Stop::Declined)?;
+                if key.0 == wanted.0 {
+                    reached = Some(post);
+                    break;
+                }
+            }
             let Some(post) = reached else {
                 return Ok(None);
             };
-            let key = self.key(post)?;
+            let key = self.key(post, exec)?;
             if let Some(edge) = merged.iter_mut().find(|edge| edge.0 == key) {
                 edge.2 = edge.2.add(&draw.probability);
             } else {
@@ -281,8 +286,13 @@ impl Query<'_, '_, '_> {
     /// Explore the concrete timed states from the initial one with every
     /// delay in `delays`, charging `work`.
     #[implements("FR-922-AC-6")]
-    fn explore(&self, delays: &[Rational], work: &mut SearchWork<'_>) -> Result<Grid, Stop> {
-        let mut starts = self.timed.initial().map_err(Stop::NativeConstruction)?;
+    fn explore(
+        &self,
+        delays: &[Rational],
+        work: &mut SearchWork<'_>,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Grid, Stop> {
+        let mut starts = self.timed.initial(exec).map_err(Stop::NativeConstruction)?;
         let (Some(start), None) = (starts.pop(), starts.pop()) else {
             return Err(Stop::Declined);
         };
@@ -291,7 +301,7 @@ impl Query<'_, '_, '_> {
             u64::try_from(self.limits.model.limits.max_transitions).unwrap_or(u64::MAX);
         let mut grid = Grid {
             states: vec![start.clone()],
-            keys: vec![self.key(&start)?],
+            keys: vec![self.key(&start, exec)?],
             goal: Vec::new(),
             moves: Vec::new(),
         };
@@ -302,7 +312,7 @@ impl Query<'_, '_, '_> {
         while at < grid.states.len() {
             work.charge(1)?;
             let state = grid.states[at].clone();
-            let goal = self.is_goal(&state)?;
+            let goal = self.is_goal(&state, exec)?;
             grid.goal.push(goal);
             let mut moves = Vec::new();
             if !goal {
@@ -310,14 +320,14 @@ impl Query<'_, '_, '_> {
                     work.charge(1)?;
                     let Some(delayed) = self
                         .timed
-                        .delay(&state, delay)
+                        .delay(&state, delay, exec)
                         .map_err(|_| Stop::Declined)?
                     else {
                         break;
                     };
                     let actions = self
                         .system
-                        .actions_with_cancel(delayed.discrete(), self.cancel)
+                        .actions(delayed.discrete(), exec)
                         .map_err(|_| Stop::Declined)?
                         .map_err(|_| Stop::Declined)?;
                     for action in &actions {
@@ -329,7 +339,7 @@ impl Query<'_, '_, '_> {
                         if same != 1 {
                             continue;
                         }
-                        let Some(outcomes) = self.outcomes(&delayed, action)? else {
+                        let Some(outcomes) = self.outcomes(&delayed, action, exec)? else {
                             continue;
                         };
                         let mut branches = Vec::with_capacity(outcomes.len());
@@ -701,7 +711,7 @@ fn stopped(stop: Stop) -> Search {
 }
 
 /// Search for a chain refuting the claim's bound.
-pub(super) fn search(query: &Query<'_, '_, '_>) -> Search {
+pub(super) fn search(query: &Query<'_, '_, '_>, exec: &mut EvalContext<'_>) -> Search {
     let mut work = SearchWork {
         spent: 0,
         limit: query.limits.max_iterations,
@@ -720,7 +730,7 @@ pub(super) fn search(query: &Query<'_, '_, '_>) -> Search {
             Ok(delays) => delays,
             Err(stop) => return stopped(stop),
         };
-        let grid = match query.explore(&delays, &mut work) {
+        let grid = match query.explore(&delays, &mut work, exec) {
             Ok(grid) => grid,
             Err(stop) => return stopped(stop),
         };
@@ -760,7 +770,6 @@ pub(super) struct Refutation<'r, 's, 'a> {
     pub(super) route: TimedProbabilityRoute,
     pub(super) limits: &'r crate::exact_probabilistic::ExactProbLimits,
     pub(super) document_limits: ProbabilityDocumentLimits,
-    pub(super) exec: &'r Exec<'r>,
     pub(super) cancel: &'r Cancel,
     pub(super) subject: SubjectLimits<'r>,
     /// Whether the value route has already failed the bound, so that a stop of
@@ -775,7 +784,10 @@ pub(super) struct Refutation<'r, 's, 'a> {
 /// stop of the search settles the item only where the value route has already
 /// failed the bound.
 #[implements("FR-922-AC-6")]
-pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
+pub(super) fn refute(
+    request: &Refutation<'_, '_, '_>,
+    exec: &mut EvalContext<'_>,
+) -> Option<EngineReport> {
     let ProbForm::MeanTime { bound, until } = &request.claim.form() else {
         return None;
     };
@@ -788,7 +800,7 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
         limits: request.limits,
         cancel: request.cancel,
     };
-    let chain = match search(&query) {
+    let chain = match search(&query, exec) {
         Search::Found(mut chain) => {
             if let Some(tamper) = request.tamper {
                 tamper(&mut chain);
@@ -859,7 +871,8 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
         request.identity,
         &bytes,
         request.document_limits,
-        request.exec,
+        request.cancel,
+        None,
     );
     Some(match checked {
         Ok(reproduced) => {

@@ -51,6 +51,7 @@ fn refine_source_locks(
     limits: &ExactProbLimits,
     storage_bound: u64,
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
     cancel: &Cancel,
 ) -> Result<bool, kernel::SourceError> {
     source.mark_ready_source_locks(
@@ -59,7 +60,7 @@ fn refine_source_locks(
         grid,
         needed,
         limits,
-        candidate.exec,
+        exec,
         &mut candidate.retained,
         storage_bound,
         cancel,
@@ -85,18 +86,19 @@ fn complete_source_locks(
     limits: &ExactProbLimits,
     storage_bound: u64,
     candidate: &mut CandidateBudget<'_>,
+    exec: &mut EvalContext<'_>,
     cancel: &Cancel,
 ) -> Result<(), Failure> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
     {
-        let mut admission = candidate.admission();
+        let mut admission = candidate.admission(&*exec);
         kernel::reserve_source_capacity(&mut admission, &mut observed, count)?;
     }
     observed.resize(count, false);
     for component in accepting {
         for state in component {
-            crate::exact_probabilistic::charge_refinement_work(candidate.exec, cancel)?;
+            crate::exact_probabilistic::charge_refinement_work(&*exec, cancel)?;
             *observed
                 .get_mut(*state)
                 .ok_or(ProbabilityDocumentError::Malformed)? = true;
@@ -106,10 +108,10 @@ fn complete_source_locks(
         &source.product,
         observed,
         |_| true,
-        &mut candidate.admission(),
+        &mut candidate.admission(&*exec),
     )?;
     for reached in &mut needed {
-        crate::exact_probabilistic::charge_refinement_work(candidate.exec, cancel)?;
+        crate::exact_probabilistic::charge_refinement_work(&*exec, cancel)?;
         *reached = !*reached;
     }
     refine_source_locks(
@@ -121,6 +123,7 @@ fn complete_source_locks(
         limits,
         storage_bound,
         candidate,
+        exec,
         cancel,
     )?;
     Ok(())
@@ -141,7 +144,7 @@ fn complete_source_locks(
 pub(in crate::analyze::exact) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -180,11 +183,11 @@ pub(in crate::analyze::exact) fn run(
     {
         return unavailable();
     }
-    let system = match admit_in_scope(simulation.clone(), exec, cancel) {
+    let system = match admit_in_scope(simulation.clone(), &mut *exec, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, claim.subject()) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject(), exec) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -196,13 +199,15 @@ pub(in crate::analyze::exact) fn run(
     }
     let limits = request.limits;
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-    let mut candidate = CandidateBudget::new(
-        accounting::candidate(accounting, document_limits),
-        exec,
+    let mut candidate =
+        CandidateBudget::new(accounting::candidate(accounting, document_limits), cancel);
+    let grid = match kernel::derive_grid(
+        &timed,
+        claim,
+        &limits,
         cancel,
-    );
-    let grid = match kernel::derive_grid(&timed, claim, &limits, cancel, &mut candidate.admission())
-    {
+        &mut candidate.admission(&*exec),
+    ) {
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject),
     };
@@ -234,7 +239,7 @@ pub(in crate::analyze::exact) fn run(
             },
             document_limits,
             cancel,
-            candidate.admission(),
+            candidate.admission(&*exec),
         ) {
             Ok(source) => source,
             Err(error)
@@ -270,6 +275,7 @@ pub(in crate::analyze::exact) fn run(
             &limits,
             document_limits,
             &mut candidate,
+            exec,
             cancel,
             objective,
             accounting,
@@ -294,7 +300,7 @@ pub(in crate::analyze::exact) fn run(
                 )
             }
         };
-        if let Err(error) = candidate.reserve(std::mem::size_of::<Part>()) {
+        if let Err(error) = candidate.reserve(exec, std::mem::size_of::<Part>()) {
             return document_failure(error, subject);
         }
         parts.push(Part {
@@ -304,6 +310,7 @@ pub(in crate::analyze::exact) fn run(
         });
     }
     if let Err(error) = candidate.reserve(
+        exec,
         parts
             .len()
             .saturating_mul(std::mem::size_of::<(&ProbProduct, &LongRunResult)>()),
@@ -319,7 +326,7 @@ pub(in crate::analyze::exact) fn run(
         claim,
         document_limits,
         cancel,
-        candidate.exec,
+        exec,
         &mut candidate.retained,
     ) {
         Ok(fairness) => fairness,
@@ -336,8 +343,9 @@ pub(in crate::analyze::exact) fn run(
         &borrowed,
         fairness,
         &mut candidate,
-        |part, state, choice, candidate| {
-            action(&system, &parts[part].source, state, choice, candidate)
+        exec,
+        |part, state, choice, candidate, exec| {
+            action(&system, &parts[part].source, state, choice, candidate, exec)
         },
     ) {
         Ok(document) => document,
@@ -356,7 +364,7 @@ pub(in crate::analyze::exact) fn run(
                 (!holds(bound, value)).then_some((part, *state))
             })
     });
-    let checker = match check_subject(&simulation, cancel) {
+    let checker = match check_subject(&simulation, exec) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),
@@ -365,7 +373,7 @@ pub(in crate::analyze::exact) fn run(
         let bytes = match write_general_long_run_probability_certificate(
             &document,
             accounting::document(accounting, document_limits),
-            exec,
+            cancel,
         ) {
             Ok(bytes) => bytes,
             Err(error) => return document_failure(error, subject),
@@ -373,7 +381,7 @@ pub(in crate::analyze::exact) fn run(
         let subsystem = match subsystem_from_bytes(
             &bytes,
             accounting::document(accounting, document_limits),
-            exec,
+            cancel,
         ) {
             Ok(subsystem) => subsystem,
             Err(error) => return document_failure(error, subject),
@@ -405,7 +413,7 @@ pub(in crate::analyze::exact) fn run(
             &identity,
             &witness,
             accounting::replay(accounting, &limits),
-            exec,
+            cancel,
         );
         return finish_replay(
             replayed,
@@ -418,6 +426,7 @@ pub(in crate::analyze::exact) fn run(
             &limits,
             subject,
             cancel,
+            exec,
         );
     }
     let mut certificate = ExactProbabilityCertificate {
@@ -430,7 +439,7 @@ pub(in crate::analyze::exact) fn run(
     let bytes = match write_general_long_run_probability_certificate(
         &document,
         accounting::document(accounting, document_limits),
-        exec,
+        cancel,
     ) {
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, subject),
@@ -445,7 +454,7 @@ pub(in crate::analyze::exact) fn run(
         &bytes,
         fsl_replay::CertificateRole::Claim,
         accounting::document(accounting, document_limits),
-        exec,
+        cancel,
     );
     checked_report(checked, certificate, None, None, subject)
 }
@@ -464,13 +473,16 @@ fn action(
     state: crate::exact_probabilistic::ProbStateId,
     choice: &ProductAction,
     candidate: &mut CandidateBudget<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError> {
     if matches!(choice, ProductAction::Identity(_)) {
         let schedule = source
             .schedule_for(state, choice)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        candidate
-            .reserve(std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len())?;
+        candidate.reserve(
+            exec,
+            std::mem::size_of::<fsl_replay::Schedule>() + schedule.as_bytes().len(),
+        )?;
         return Ok(fsl_replay::ProductAction::Identity(schedule.clone()));
     }
     canonical_action(system, &source.product, choice, &|key| {

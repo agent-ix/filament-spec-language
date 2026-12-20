@@ -27,21 +27,21 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
+use fsl_eval::context::EvalContext;
+use fsl_eval::probabilistic::ProbabilisticKeyBudget as _;
 use fsl_eval::probabilistic::{Accumulator, MeasureComparison, MeasurePayoff, MonitorState};
-use fsl_eval::simulation::model::{
-    ModelKeyBudget, ModelKeyError, ModelSystem, ProbabilisticKeyBudgetAdapter,
-};
+use fsl_eval::simulation::model::{ModelSystem, ProbabilisticKeyBudgetAdapter};
 use fsl_foundation::diagnostic::EncodingRefusal;
-use fsl_foundation::exec::Exec;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_measure_probability_document, ExactProbabilityCertificate, MeasureObjective,
     MeasurePayoffKind, MeasureProbabilityDocument, ProbabilityDocumentError,
-    ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
-    ProbabilityProductKey, ProbabilityRewardObjective,
+    ProbabilityDocumentLimits, ProbabilityObjective, ProbabilityProductKey,
+    ProbabilityRewardObjective,
 };
 use ix_trace_rs::implements;
 
+use super::candidate::NativeProbabilityAdmission;
 use super::model_graph::poll;
 use crate::exact_probabilistic::ProbProduct;
 
@@ -71,7 +71,7 @@ fn measure_objective(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     storage: &mut u64,
 ) -> Result<MeasureSelection, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -82,7 +82,7 @@ fn measure_objective(
     let event_position_profile =
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::EventPositionFalseExtension);
-    let timed_subject = TimedSystem::for_subject(system, claim.subject());
+    let timed_subject = TimedSystem::for_subject(system, claim.subject(), exec);
     if !(timed_profile && timed_subject.is_ok())
         && !(event_position_profile
             && matches!(timed_subject, Err(TimedSubjectRefusal::NoTimedModel { .. })))
@@ -262,23 +262,23 @@ fn measure_product_key(
     reward: Option<&ProbabilityRewardObjective>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     storage: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
-    let mut admission = ProbabilityKeyAdmission::new(exec, storage, limits.storage_bytes);
+    let mut admission = NativeProbabilityAdmission::new(exec, storage, limits.storage_bytes);
+    let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(exec);
     let result = {
-        let budget = RefCell::new(&mut admission as &mut dyn ModelKeyBudget);
+        let budget = RefCell::new(&mut admission);
         let identity = IdentityLimits::default();
         (|| {
             let model = parse(raw, identity, &budget)?;
             if encode(&model, identity, &budget)? != raw {
-                return Err(ModelKeyError::Unsupported("canonical model body"));
+                return Err(ProbabilityDocumentError::Unsupported);
             }
             let pending = pending
                 .map(|bytes| parse(bytes, identity, &budget))
                 .transpose()?;
-            let mut key_budget_adapter = ProbabilisticKeyBudgetAdapter::new(&budget);
             let key_budget = RefCell::new(&mut key_budget_adapter);
             let key = MeasureProductKey {
                 binding,
@@ -295,57 +295,63 @@ fn measure_product_key(
                 max_bytes: identity.input_bytes,
             };
             key.validate()
-                .map_err(|defect| ModelKeyError::Unsupported(defect.message()))?;
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
             encode(&key, identity, &budget).map(ProbabilityProductKey::from_canonical_bytes)
         })()
     };
-    result.map_err(|error| admission.refusal(error))
+    // An integer the key writer could not render under the route's bounds
+    // reaches the encoder as a denied reservation; its stop is the refusal.
+    result.map_err(|error| match key_budget_adapter.take_stop() {
+        Some(stop) => super::candidate::stop_error(exec, stop),
+        None => error,
+    })
 }
 );
 
-/// A reservation charged to the shared key budget.
-struct Charged<'a, 'b>(&'a RefCell<&'b mut dyn ModelKeyBudget>);
+/// A reservation charged to the item's shared admission.
+struct Charged<'a, 'b, 'c>(&'a RefCell<&'b mut NativeProbabilityAdmission<'c>>);
 
-impl Reservation for Charged<'_, '_> {
+impl Reservation for Charged<'_, '_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0
-            .borrow_mut()
-            .reserve(bytes)
-            .map_err(|_| ReservationDenied)
+        self.0.borrow_mut().reserve(bytes)
     }
 }
 
 fn parse(
     bytes: &[u8],
     identity: IdentityLimits,
-    budget: &RefCell<&mut dyn ModelKeyBudget>,
-) -> Result<filament_canonical::Document, ModelKeyError> {
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
     filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
         .map_err(|error| match error {
-            filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-            filament_canonical::ReadError::Allocation { requested } => {
-                ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
+            filament_canonical::ReadError::ReservationDenied { .. } => {
+                budget.borrow_mut().denied()
             }
-            filament_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
+            filament_canonical::ReadError::Allocation { requested } => {
+                ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Allocation { requested })
+            }
+            filament_canonical::ReadError::Limit(limit) => ProbabilityDocumentError::KeyEncoding(
                 EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::IdentityInputBytes,
                     identity.input_bytes,
                     u128::from(limit.required),
                 )),
             ),
-            other => ModelKeyError::Encoding(EncodingRefusal::NoEncoding(other.to_string())),
+            other => ProbabilityDocumentError::KeyEncoding(EncodingRefusal::NoEncoding(
+                other.to_string(),
+            )),
         })
 }
 
 fn encode(
     value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
-    budget: &RefCell<&mut dyn ModelKeyBudget>,
-) -> Result<Vec<u8>, ModelKeyError> {
+    budget: &RefCell<&mut NativeProbabilityAdmission<'_>>,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
     super::keys::encode_charged(value, identity.input_bytes, &mut Charged(budget)).map_err(
         |error| match error {
-            filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
-            other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
+            filament_canonical::Error::ReservationDenied { .. } => budget.borrow_mut().denied(),
+            other => ProbabilityDocumentError::KeyEncoding(EncodingRefusal::of(&other, identity)),
         },
     )
 }
@@ -411,7 +417,7 @@ pub(super) fn measure_document(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     let mut storage = 0;
     let selected = measure_objective(system, claim, payoff, limits, cancel, exec, &mut storage)?;
@@ -438,7 +444,7 @@ pub(super) fn vacuous_measure_document(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     if !matches!(claim.form(), ProbForm::Quantile { .. }) {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));

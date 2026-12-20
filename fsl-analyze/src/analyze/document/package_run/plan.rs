@@ -92,7 +92,10 @@ pub(crate) fn settle_plan_step(
             stated_limits: Vec::new(),
         });
     }
+    let root = limits.route_root(cancel);
+    let exec = root.exec();
     let reads = ClaimReads {
+        exec: &exec,
         package: declaring,
         input: Some(input),
         package_bytes: bytes,
@@ -113,7 +116,6 @@ pub(crate) fn settle_plan_step(
         claim,
         node.claim.occurrence.role.clone(),
         &selection,
-        cancel,
     )? {
         Resolution::Claim(claim, route) => {
             let family = route
@@ -231,7 +233,7 @@ impl Route<'_> {
     }
 }
 
-impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     #[implements("FR-753-AC-9")]
     fn selected_claim(
         &self,
@@ -242,7 +244,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         claim: &OccurrenceKey,
         role: filament_contract_model::CheckedOccurrenceRole,
         selection: &ItemSelection,
-        cancel: &Cancel,
     ) -> Result<Resolution<Option<Route<'r>>>, PackageRunError> {
         let declaration = self
             .package
@@ -362,7 +363,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 selection,
             }
         };
-        self.resolve_named(selected, cancel)
+        self.resolve_named(selected)
     }
 }
 

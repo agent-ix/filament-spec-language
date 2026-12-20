@@ -29,7 +29,7 @@ use document::document;
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -65,7 +65,7 @@ pub(super) fn run(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, claim.subject()) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject(), exec) {
         Ok(timed) => timed,
         Err(_) => return unavailable(subject),
     };
@@ -76,18 +76,15 @@ pub(super) fn run(
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
     };
-    let mut candidate = CandidateBudget::new(
-        accounting::candidate(accounting, document_limits),
-        exec,
-        cancel,
-    );
+    let mut candidate =
+        CandidateBudget::new(accounting::candidate(accounting, document_limits), cancel);
     let source = match kernel::source(
         &system,
         &timed,
         claim.subject(),
         accounting::timed_model(accounting, &limits),
         cancel,
-        candidate.exec,
+        &mut *exec,
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
@@ -111,9 +108,10 @@ pub(super) fn run(
         Ok(bindings) => bindings,
         Err(error) => return build_refusal(error, subject),
     };
-    if let Err(error) =
-        candidate.reserve(usize::try_from(source.retained_bytes).unwrap_or(usize::MAX))
-    {
+    if let Err(error) = candidate.reserve(
+        exec,
+        usize::try_from(source.retained_bytes).unwrap_or(usize::MAX),
+    ) {
         return document_failure(error, subject);
     }
     let Some((states_per_binding, edges_per_binding)) = kernel::expanded_shape(&source) else {
@@ -159,11 +157,8 @@ pub(super) fn run(
     for (instance, reference) in bindings {
         let mut held = Vec::new();
         for state in &source.states {
-            let reading = system.state_predicates_with_cancel(
-                &state.model,
-                &[(predicate, reference.as_ref())],
-                cancel,
-            );
+            let reading =
+                system.state_predicates(&state.model, &[(predicate, reference.as_ref())], exec);
             match reading {
                 Ok(readings) => match readings.first() {
                     Some(PredicateReading::True) => held.push(true),
@@ -191,6 +186,8 @@ pub(super) fn run(
                 Err(error) => return build_refusal(ProductRefusal::Expansion(error), subject),
             }
         }
+        // The key closure and the expansion share the route context.
+        let ctx: &EvalContext<'_> = exec;
         let expanded = kernel::expand(
             &source,
             &held,
@@ -204,11 +201,12 @@ pub(super) fn run(
                     state,
                     stage,
                     &mut candidate,
+                    ctx,
                 )
             },
             &limits,
             cancel,
-            exec,
+            ctx,
         );
         let expanded = match expanded {
             Ok(expanded) => expanded,
@@ -226,7 +224,7 @@ pub(super) fn run(
             objective,
             accounting::solver(accounting, &limits),
             cancel,
-            candidate.exec,
+            &mut *exec,
         ) {
             Ok(solution) => solution,
             Err(error) => return unbounded_failure(error, &limits, subject),
@@ -245,6 +243,7 @@ pub(super) fn run(
         &system,
         timed.source().unit_node().clone(),
         &mut candidate,
+        exec,
     ) {
         Ok(document) => document,
         Err(error) => return document_failure(error, subject),
@@ -263,14 +262,14 @@ pub(super) fn run(
                 },
             )
     });
-    let checker = match check_subject(&simulation, cancel) {
+    let checker = match check_subject(&simulation, exec) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),
     };
     if let Some((part, initial, state)) = failing {
         let subsystem =
-            match fsl_replay::subsystem_from_reset_long_run(&document, document_limits, exec) {
+            match fsl_replay::subsystem_from_reset_long_run(&document, document_limits, cancel) {
                 Ok(subsystem) => subsystem,
                 Err(error) => return document_failure(error, subject),
             };
@@ -303,7 +302,7 @@ pub(super) fn run(
                 &item,
                 &witness,
                 accounting::replay(accounting, &limits),
-                exec,
+                cancel,
             ),
             claim,
             &system,
@@ -314,6 +313,7 @@ pub(super) fn run(
             &limits,
             subject,
             cancel,
+            exec,
         );
     }
     let mut certificate = ExactProbabilityCertificate {
@@ -326,7 +326,7 @@ pub(super) fn run(
     let bytes = match fsl_replay::write_reset_long_run_probability_certificate(
         &document,
         accounting::document(accounting, document_limits),
-        exec,
+        cancel,
     ) {
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, subject),
@@ -341,7 +341,7 @@ pub(super) fn run(
         &bytes,
         fsl_replay::CertificateRole::Claim,
         accounting::document(accounting, document_limits),
-        exec,
+        cancel,
     );
     checked_report(checked, certificate, None, None, subject)
 }
@@ -392,7 +392,7 @@ pub(super) fn bindings(
 pub(super) fn outside_stage(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     subject: SubjectLimits<'_>,
@@ -434,7 +434,7 @@ pub(super) fn outside_stage(
     };
     match crate::exact_probabilistic::build_retaining_monitor_in_scope(
         accounting::product(accounting, probe),
-        exec,
+        &mut *exec,
         cancel,
         candidate::NativeProbabilityOperations,
     ) {
@@ -445,9 +445,9 @@ pub(super) fn outside_stage(
             monitor,
             &limits,
             cancel,
-            exec,
-            tamper,
+            subject,
             tamper_witness,
+            exec,
             accounting,
         ),
         Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
@@ -515,6 +515,7 @@ fn product_key(
     state: usize,
     stage: Stage<'_>,
     candidate: &mut CandidateBudget<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, BuildError> {
     let root = &source.states[state];
     let mut pending = None;
@@ -546,18 +547,15 @@ fn product_key(
             ..
         } => {
             if let Stage::Draw { draw, .. } = stage {
-                let identity = candidate.identity;
-                let cancel = candidate.cancel;
-                let mut admission = candidate.admission();
                 let bytes = system
                     .pending_transition_key_bytes_with_budget(
                         &choice.scheduled,
                         &draw.random,
-                        identity,
-                        &mut admission,
-                        cancel,
+                        candidate.identity,
+                        exec,
                     )
-                    .map_err(|error| admission.refusal(error))?;
+                    .map_err(|error| candidate::key_refusal(exec, error))?;
+                candidate.reserve(exec, bytes.len())?;
                 pending = Some(
                     serde_json::from_slice(&bytes)
                         .map_err(|_| ProbabilityDocumentError::Malformed)?,
@@ -703,7 +701,7 @@ fn product_key(
     }
     .encode()
     .map_err(ProbabilityDocumentError::Graph)?;
-    candidate.reserve(key.as_bytes().len())?;
+    candidate.reserve(exec, key.as_bytes().len())?;
     Ok(key)
 }
 

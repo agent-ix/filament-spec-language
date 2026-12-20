@@ -21,6 +21,8 @@ use super::recording::{
 #[cfg(feature = "test-support")]
 use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPackage;
 #[cfg(feature = "test-support")]
+use fsl_eval::context::EvalContext;
+#[cfg(feature = "test-support")]
 use std::sync::Arc;
 #[cfg(feature = "test-support")]
 use ix_trace_rs::implements;
@@ -38,7 +40,7 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
     selection: RecordingPackageSelection<'_, '_, '_>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
+    exec: &mut EvalContext<'_>,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
     let RecordingPackageSelection {
@@ -61,6 +63,9 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
             "native recording requires an original checked declaration owner",
         ));
     };
+    let bounds = exec.bounds();
+    let storage = exec.builder().clone();
+    let mut funds = super::conformance::NativeFunds::new(system, original, bounds, locus);
     assess_selected_recording_native(
         &input,
         system.protocol_name(),
@@ -72,22 +77,24 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
             compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
-            cancel,
         },
         None,
         NativeSubject {
             system,
             original,
-            cancel,
+            bounds,
+            storage: &storage,
             locus,
         },
-        |assessment, _admitted, _deciding_key| {
+        exec,
+        |assessment, _admitted, _deciding_key, exec| {
             super::conformance::recording_output_funded(
                 assessment,
                 recording_identity,
                 system,
                 original,
-                cancel,
+                exec,
+                &mut funds,
                 locus,
             )
         },
@@ -110,7 +117,7 @@ pub fn recording_assessment_native_prefixes<
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
     selection: RecordingPackageSelection<'_, '_, '_>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
+    exec: &mut EvalContext<'_>,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<AssessedPrefixes, RecordingRefusal> {
     let RecordingPackageSelection {
@@ -133,6 +140,9 @@ pub fn recording_assessment_native_prefixes<
             "native recording requires an original checked declaration owner",
         ));
     };
+    let bounds = exec.bounds();
+    let storage = exec.builder().clone();
+    let mut funds = super::conformance::NativeFunds::new(system, original, bounds, locus);
     assess_selected_recording_native_prefixes(
         &input,
         system.protocol_name(),
@@ -144,27 +154,28 @@ pub fn recording_assessment_native_prefixes<
             compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
-            cancel,
         },
         NativeSubject {
             system,
             original,
-            cancel,
+            bounds,
+            storage: &storage,
             locus,
         },
-        |assessment, _admitted, _deciding_key| {
+        exec,
+        |assessment, _admitted, _deciding_key, exec| {
             super::conformance::recording_output_funded(
                 assessment,
                 recording_identity,
                 system,
                 original,
-                cancel,
+                exec,
+                &mut funds,
                 locus,
             )
         },
     )
 }
-
 
 #[cfg(test)]
 mod tests {

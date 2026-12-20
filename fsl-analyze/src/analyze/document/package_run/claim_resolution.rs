@@ -4,13 +4,12 @@
 use super::*;
 use ix_trace_rs::implements;
 
-impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     #[implements("FR-753-AC-9", "FSpec-FR-521-AC-2", "FR-622-AC-3")]
     #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     pub(super) fn resolve_named(
         &self,
         selected: Named<'_>,
-        cancel: &Cancel,
     ) -> Result<Resolution<Option<Route<'r>>>, PackageRunError> {
         Ok(match selected {
             Named::Clause {
@@ -133,14 +132,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 ordinal,
                 selection,
             } => {
-                let input = self.input.ok_or(AnalyzeDocumentError::Fault)?;
-                let original = input
-                    .input()
-                    .reference_budget()
-                    .map(|(original, _)| original.clone())
-                    .ok_or(AnalyzeDocumentError::Fault)?;
+                if self.input.is_none() {
+                    return Err(AnalyzeDocumentError::Fault.into());
+                }
                 if let Some(failure) =
-                    task_preparation::refusal(self.input, &original, &declaration, ordinal, cancel)?
+                    task_preparation::refusal(self.input, &declaration, ordinal, self.exec)?
                 {
                     return Ok(Resolution::Settled(task_preparation::conversion_refusal(
                         index, name, failure,
@@ -148,11 +144,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 }
                 let prepared = task_preparation::selection(
                     self.input,
-                    &original,
                     &declaration,
                     ordinal,
                     selection.backend.as_deref(),
-                    cancel,
+                    self.exec,
                 )?;
                 self.schedule(index, name, &declaration, ordinal, selection, prepared)?
                     .map(|route| Some(Route::Schedule(Box::new(route))))

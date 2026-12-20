@@ -685,17 +685,20 @@ fn valid_exact_rational(value: &Value) -> bool {
     let Some(denominator_text) = value.get("denominator").and_then(Value::as_str) else {
         return false;
     };
-    let Ok(numerator) = numerator_text.parse::<filament_exact::Integer>() else {
-        return false;
+    // Read under the fixed wire limits every context-free reader shares; a
+    // value those limits cannot hold is not a valid stored member.
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let canonical = || -> Result<bool, filament_exact::Stop> {
+        let numerator = filament_exact::Integer::parse_canonical(numerator_text, bounds, storage)?;
+        let denominator =
+            filament_exact::Integer::parse_canonical(denominator_text, bounds, storage)?;
+        let rational =
+            filament_exact::Rational::from_parts(&numerator, &denominator, bounds, storage)?;
+        Ok(rational.numerator().to_decimal_text(bounds, storage)?.as_str() == numerator_text
+            && rational.denominator().to_decimal_text(bounds, storage)?.as_str()
+                == denominator_text)
     };
-    let Ok(denominator) = denominator_text.parse::<filament_exact::Integer>() else {
-        return false;
-    };
-    let Ok(rational) = filament_exact::Rational::new(numerator, denominator) else {
-        return false;
-    };
-    rational.numerator().to_string() == numerator_text
-        && rational.denominator().to_string() == denominator_text
+    canonical().unwrap_or(false)
 }
 
 fn valid_exact_bound(value: &Value) -> bool {
@@ -784,9 +787,13 @@ fn valid_object_reference(value: &Value) -> bool {
             .is_some_and(valid_utf8_hex_identity)
 }
 
+/// Whether `value` reads as a structural node key under the fixed wire
+/// limits every context-free reader shares; a key those limits cannot hold
+/// is not a valid stored member.
 #[implements("FR-530-AC-18")]
 fn valid_node_key(value: &Value) -> bool {
-    fsl_foundation::node_wire::node_key_from_json(value).is_ok()
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_foundation::node_wire::node_key_from_json(value, bounds, storage).is_ok()
 }
 
 #[implements("FR-530-AC-18")]
@@ -960,9 +967,7 @@ fn validate_mismatch(mismatch: &Value) -> Result<(), PlannerResultPairError> {
         .get("component")
         .and_then(Value::as_str)
         .is_some_and(|component| !component.is_empty())
-        || !mismatch.get("interface").is_some_and(|interface| {
-            fsl_foundation::node_wire::node_key_from_json(interface).is_ok()
-        })
+        || !mismatch.get("interface").is_some_and(valid_node_key)
         || !mismatch.get("premise").is_some_and(Value::is_u64)
         || !matches!(
             mismatch.get("reason").and_then(Value::as_str),

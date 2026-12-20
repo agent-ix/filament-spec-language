@@ -24,7 +24,6 @@ struct Refutation<'a> {
     cancel: &'a Cancel,
     subject: SubjectLimits<'a>,
     tamper_witness: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &'a Exec<'a>,
 }
 
 #[implements("FR-877-AC-19", "FR-920-AC-4")]
@@ -58,6 +57,7 @@ fn refute_symbolic(
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
     region: bool,
     scale: u64,
+    exec: &mut EvalContext<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     if solution.initial != request.start {
@@ -66,12 +66,7 @@ fn refute_symbolic(
     let finite = if crate::exact_probabilistic::every_delay_given(request.system, request.claim) {
         Ok(None)
     } else {
-        solution.finite_paths(
-            request.product,
-            request.limits,
-            request.cancel,
-            request.exec,
-        )
+        solution.finite_paths(request.product, request.limits, request.cancel, &mut *exec)
     };
     match finite {
         Ok(Some(produced)) => {
@@ -87,7 +82,7 @@ fn refute_symbolic(
                 request.cancel,
                 request.subject,
                 request.tamper_witness,
-                request.exec,
+                exec,
                 accounting,
             )
         }
@@ -145,6 +140,7 @@ fn refute_symbolic(
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         request.system,
         request.claim.subject(),
+        exec,
     ) {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
@@ -181,7 +177,7 @@ fn refute_symbolic(
     let bytes = match fsl_replay::write_elapsed_quantile_subsystem(
         &document,
         accounting::document(accounting, document_limits),
-        request.exec,
+        request.cancel,
     ) {
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, request.subject),
@@ -189,7 +185,7 @@ fn refute_symbolic(
     let subsystem = match fsl_replay::subsystem_from_bytes(
         &bytes,
         accounting::document(accounting, document_limits),
-        request.exec,
+        request.cancel,
     ) {
         Ok(subsystem) => subsystem,
         Err(error) => return document_failure(error, request.subject),
@@ -211,7 +207,7 @@ fn refute_symbolic(
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
     let initial_state =
-        match super::model_initial_state(request.system, request.product, request.start) {
+        match super::model_initial_state(request.system, request.product, request.start, exec) {
             Ok(Some(initial)) => initial,
             Ok(None) => return broken(),
             Err(stop) => {
@@ -240,7 +236,7 @@ fn refute_symbolic(
             &identity,
             &witness,
             accounting::replay(accounting, request.limits),
-            request.exec,
+            request.cancel,
         ),
         request.claim,
         request.system,
@@ -251,6 +247,7 @@ fn refute_symbolic(
         request.limits,
         request.subject,
         request.cancel,
+        exec,
     )
 }
 
@@ -283,7 +280,7 @@ fn refute_symbolic(
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -314,8 +311,9 @@ pub(super) fn run(
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
     };
-    let admitted = crate::exact_probabilistic::admit_in_scope(simulation.clone(), exec, cancel);
-    let checker = check_subject(&simulation, cancel);
+    let admitted =
+        crate::exact_probabilistic::admit_in_scope(simulation.clone(), &mut *exec, cancel);
+    let checker = check_subject(&simulation, exec);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -329,7 +327,7 @@ pub(super) fn run(
         None => return broken(),
     };
     let timed =
-        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject(), exec) {
             Ok(timed) => timed,
             Err(error) => return EngineReport::Refused(subject_refusal(&error)),
         };
@@ -356,8 +354,11 @@ pub(super) fn run(
         limits,
     };
     let (built, monitor, region_analysis) = if exact_kernel {
-        let build_timed =
-            match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
+        let build_timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
+            &system,
+            claim.subject(),
+            exec,
+        ) {
                 Ok(timed) => timed,
                 Err(error) => return EngineReport::Refused(subject_refusal(&error)),
             };
@@ -376,7 +377,7 @@ pub(super) fn run(
     } else {
         match build_retaining_monitor_routed(
             accounting::timed_product(accounting, product_request),
-            exec,
+            &mut *exec,
             region_route,
             cancel,
             candidate::NativeProbabilityOperations,
@@ -460,7 +461,7 @@ pub(super) fn run(
             let bytes = write_probability_certificate(
                 &document,
                 accounting::document(accounting, document_limits),
-                exec,
+                cancel,
             )?;
             checker.check_document_as(
                 claims,
@@ -468,7 +469,7 @@ pub(super) fn run(
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
-                exec,
+                cancel,
             )
         })();
         return checked_report_in(
@@ -593,7 +594,6 @@ pub(super) fn run(
             cancel,
             subject,
             tamper_witness,
-            exec,
         };
         drop(values);
         return refute_symbolic(
@@ -601,6 +601,7 @@ pub(super) fn run(
             &solved,
             region_route,
             certificate_scale,
+            exec,
             accounting,
         );
     }
@@ -670,7 +671,7 @@ pub(super) fn run(
         let bytes = write_probability_certificate(
             &document,
             accounting::document(accounting, document_limits),
-            exec,
+            cancel,
         )?;
         checker.check_document_as(
             claims,
@@ -678,7 +679,7 @@ pub(super) fn run(
             &bytes,
             fsl_replay::CertificateRole::Claim,
             accounting::document(accounting, document_limits),
-            exec,
+            cancel,
         )
     })();
     let extremum = if at_least {

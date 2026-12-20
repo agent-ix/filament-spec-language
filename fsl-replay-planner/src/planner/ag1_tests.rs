@@ -355,15 +355,14 @@ fn a_bounded_peer_proved_over_other_bounds_is_outside_ag1() {
 #[test]
 fn a_clause_under_another_profile_is_outside_ag1() {
     use filament_exact::PathSegment;
-    let node = NodeKey::new(
+    let node = super::super::test_values::node_key(
         "p",
         vec![
             PathSegment::Text(TEMPORAL_CLAUSE.into()),
             PathSegment::Text("filament.temporal.counted-window/v1".into()),
         ],
         0,
-    )
-    .expect("node");
+    );
     assert_eq!(
         clause_profile(&node).as_deref(),
         Some("filament.temporal.counted-window/v1")

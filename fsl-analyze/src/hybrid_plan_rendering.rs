@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-preserving hybrid plan candidate construction and rendering.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_model_intake::hybrid::{HybridForm, SynthesisForm};
 use fsl_semantics::check::HybridPlanGoal;
 use ix_trace_rs::implements;
@@ -58,7 +58,9 @@ struct CandidateModelNames<'a> {
 
 /// Replace the original declaration by FR-819's scheduled model and append
 /// the single bounded FR-193 item that checks its guards, completion and goal.
+/// `horizon` is the exact sum of the schedule's dwells.
 #[implements("FSpec-FR-819-AC-1")]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn candidate_source(
     source: &str,
     model: &HybridForm,
@@ -66,6 +68,7 @@ pub(crate) fn candidate_source(
     checked_graph: &fsl_semantics::check::SourceCheckedGraph,
     synthesis: &SynthesisForm,
     schedule: &[ScheduledTransition],
+    horizon: &Rational,
     goal: &HybridPlanGoal,
 ) -> Option<String> {
     let start_mode = initial_modes(model)?;
@@ -73,11 +76,8 @@ pub(crate) fn candidate_source(
         return None;
     }
     let mut mode = *start_mode.first()?;
-    let mut horizon = Rational::from_integer(Integer::zero());
     for step in schedule {
-        if step.source_mode != mode
-            || step.dwell < Rational::from_integer(Integer::zero())
-            || step.dwell == Rational::from_integer(Integer::zero())
+        if step.source_mode != mode || step.dwell.is_zero() || step.dwell.numerator().is_negative()
         {
             return None;
         }
@@ -87,7 +87,6 @@ pub(crate) fn candidate_source(
             .transitions
             .get(step.transition)?;
         mode = adapter::mode_index(model, &transition.target.name)?;
-        horizon = horizon.add(&step.dwell);
     }
     let terminal_mode = mode;
     let (clock, elapsed, step_counter, goal_flag, layer_prefix) = adapter::fresh_names(source);
@@ -125,7 +124,7 @@ pub(crate) fn candidate_source(
         "(h.{step_counter} = {} implies ({goal_text}))",
         schedule.len()
     );
-    let horizon_bounds = adapter::temporal_interval_bounds(&horizon);
+    let horizon_bounds = adapter::temporal_interval_bounds(horizon);
     output.push_str(&format!(
         "\ntemporal {name} using {} over (h: {}) clock \"model-time\" on origin {{ always [{horizon_bounds}] holds({schedule_claim}) and eventually [{horizon_bounds}] holds(h.{step_counter} = {}) }}\n",
         model.profile.alias, model.name.name,

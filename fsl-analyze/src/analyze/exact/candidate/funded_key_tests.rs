@@ -88,9 +88,7 @@ fn native_admission_keeps_spent_storage_and_deadline() {
         let exec = root.exec();
         let mut storage = 19;
         let bound = if case == 0 { 19 } else { 1 << 20 };
-        let mut admission = NativeProbabilityAdmission::new(
-            fsl_replay::ProbabilityKeyAdmission::new(&exec, &mut storage, bound),
-        );
+        let mut admission = NativeProbabilityAdmission::new(&exec, &mut storage, bound);
         assert!(std::ptr::eq(admission.cancel(), exec.bounds().cancel()));
         let error = system
             .operations_with_budget(IdentityLimits::default(), &mut admission, &cancel)
@@ -104,7 +102,8 @@ fn native_admission_keeps_spent_storage_and_deadline() {
                     ..
                 },
             ) => {}
-            (1, ProbabilityDocumentError::Cancelled(CancelCause::Deadline)) => {}
+            (1, ProbabilityDocumentError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline => {}
             _ => panic!("native copying retains the original interrupted phase"),
         }
         drop(admission);
@@ -124,7 +123,7 @@ fn native_admission_retains_the_first_denial_until_consumed() {
     cancel.cancel(CancelCause::Deadline);
     assert!(admission.reserve_storage(1).is_err());
     assert!(matches!(
-        admission.refusal(ModelKeyError::Denied),
+        admission.refusal(ModelKeyError::SizeOverflow),
         ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::StorageBytes,
             bound: 19,
@@ -132,8 +131,8 @@ fn native_admission_retains_the_first_denial_until_consumed() {
         }
     ));
     assert!(matches!(
-        admission.refusal(ModelKeyError::Denied),
-        ProbabilityDocumentError::KeyDenied
+        admission.refusal(ModelKeyError::SizeOverflow),
+        ProbabilityDocumentError::KeySizeOverflow
     ));
     drop(admission);
     assert_eq!(storage, 19);
@@ -150,9 +149,9 @@ fn native_controls() -> Vec<GeneralLongRunControl> {
     );
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let exec = root.exec();
-    let system = ModelSystem::new_probability_worker(world.request(), &exec, &cancel).unwrap();
-    let timed = TimedSystem::new(&system, "M").unwrap();
+    let mut exec = root.exec();
+    let system = ModelSystem::new_probability_worker(world.request(), &mut exec).unwrap();
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
     let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Upper");
     let reference = world.reference("c");
     let instance = system
@@ -300,14 +299,6 @@ fn native_source_constructor_preserves_original_first_reservation_and_prefix() {
     );
     assert_eq!(
         std::mem::align_of::<std::cell::RefCell<NativeProbabilityAdmission<'_>>>(),
-        16
-    );
-    assert_eq!(
-        std::mem::size_of::<std::cell::RefCell<fsl_replay::ProbabilityKeyAdmission<'_>>>(),
-        128
-    );
-    assert_eq!(
-        std::mem::align_of::<std::cell::RefCell<fsl_replay::ProbabilityKeyAdmission<'_>>>(),
         16
     );
 

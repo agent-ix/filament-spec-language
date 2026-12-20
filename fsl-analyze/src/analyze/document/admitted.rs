@@ -4,6 +4,7 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
+use fsl_eval::context::EvalContext;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::{BackendDescriptor, Registry};
 use serde_json::Value;
@@ -352,25 +353,48 @@ pub struct AnalyzeSelection<'a> {
 }
 
 impl<'a> AnalyzeSelection<'a> {
-    /// Admit recording read resources on the original privately retained controls.
-    /// This grants no native evidence or result provenance.
-    #[implements("FR-621-AC-42", "FR-895-AC-57")]
-    pub fn admit_recording_read(
+    /// The original privately retained reference budget.
+    fn original(
         &self,
-        kind: filament_contract_model::NativeJoinChargeKind,
-        amount: u128,
+    ) -> Result<&fsl_eval::simulation::model::ReferenceBudget, fsl_replay::NativeProtocolPrefixRefusal>
+    {
+        self.reference_budget
+            .as_ref()
+            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)
+    }
+
+    /// Admit one recording read's work on the original privately retained
+    /// controls under the route `exec`. This grants no native evidence or
+    /// result provenance.
+    #[implements("FR-621-AC-42", "FR-895-AC-57")]
+    pub fn admit_recording_read_work(
+        &self,
+        exec: &EvalContext<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<(), fsl_replay::NativeProtocolPrefixRefusal> {
-        let original = self
-            .reference_budget
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
-        let cancel = self
-            .cancel
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
-        fsl_replay::protocol_analysis::admit_recording_read_charge(
-            original, cancel, kind, amount, locus,
+        fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_work(
+            self.original()?,
+            exec,
+            locus,
+        )
+    }
+
+    /// Reserve `bytes` of recording read storage on the original privately
+    /// retained controls under the route `exec`; the reservation is released
+    /// when the returned lease drops. This grants no native evidence or
+    /// result provenance.
+    #[implements("FR-621-AC-42", "FR-895-AC-57")]
+    pub fn reserve_recording_read(
+        &self,
+        exec: &EvalContext<'_>,
+        bytes: usize,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<filament_exact::StorageLease, fsl_replay::NativeProtocolPrefixRefusal> {
+        fsl_replay_base::proof_result::native_prefix_refusal::reserve_recording_read(
+            self.original()?,
+            exec,
+            bytes,
+            locus,
         )
     }
 
@@ -379,18 +403,11 @@ impl<'a> AnalyzeSelection<'a> {
     #[implements("FR-621-AC-42", "FR-895-AC-58")]
     pub fn clone_recording_read_json(
         &self,
+        exec: &EvalContext<'_>,
         value: &serde_json::Value,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<serde_json::Value, fsl_replay::NativeProtocolPrefixRefusal> {
-        let original = self
-            .reference_budget
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
-        let cancel = self
-            .cancel
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
-        fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+        fsl_replay::clone_recording_read_json(self.original()?, exec, value, locus)
     }
 
     /// Materialize candidate bytes once using only this original resource owner.
@@ -398,19 +415,13 @@ impl<'a> AnalyzeSelection<'a> {
     #[implements("FR-621-AC-34", "FR-621-AC-35")]
     pub fn materialize_recording_read_json(
         &self,
+        exec: &EvalContext<'_>,
         bytes: &[u8],
         max_bytes: u64,
         original_json: &serde_json::Value,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<serde_json::Value, fsl_replay::NativeProtocolPrefixRefusal> {
-        let original = self
-            .reference_budget
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
-        let cancel = self
-            .cancel
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
+        let original = self.original()?;
         let ordinary_item = |position: usize| {
             let request_position = original_json
                 .get("items")
@@ -425,7 +436,7 @@ impl<'a> AnalyzeSelection<'a> {
         };
         fsl_replay::materialize_recording_read_json_with_ordinary_items(
             original,
-            cancel,
+            exec,
             bytes,
             max_bytes,
             original_json,
@@ -440,22 +451,15 @@ impl<'a> AnalyzeSelection<'a> {
     #[implements("FR-621-AC-42")]
     pub fn prepare_recording_failure_storage(
         &self,
+        exec: &EvalContext<'_>,
         indices: &[RequestIndex],
         pointer_capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<fsl_replay::outcome::RecordingFailureStorage, fsl_replay::NativeProtocolPrefixRefusal>
     {
-        let original = self
-            .reference_budget
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
-        let cancel = self
-            .cancel
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
         fsl_replay::outcome::RecordingFailureStorage::prepare_read(
-            original,
-            cancel,
+            self.original()?,
+            exec,
             indices,
             pointer_capacity,
             locus,
@@ -472,19 +476,12 @@ impl<'a> AnalyzeSelection<'a> {
     #[implements("FR-621-AC-42")]
     pub fn prepare_recording_failure_detail(
         &self,
+        exec: &EvalContext<'_>,
         storage: &mut fsl_replay::outcome::RecordingFailureStorage,
         capacity: usize,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<(), fsl_replay::NativeProtocolPrefixRefusal> {
-        let original = self
-            .reference_budget
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
-        let cancel = self
-            .cancel
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
-        storage.prepare_entry_detail(original, cancel, capacity, locus)
+        storage.prepare_entry_detail(self.original()?, exec, capacity, locus)
     }
 
     /// Copy only the existing native terminal's funded observation form.
@@ -505,26 +502,24 @@ impl<'a> AnalyzeSelection<'a> {
     #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn prepare_recording_terminal_observation(
         &self,
+        exec: &EvalContext<'_>,
         index: RequestIndex,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<
         fsl_replay::outcome::RecordingObservationStorage,
         fsl_replay::NativeProtocolPrefixRefusal,
     > {
-        let original = self
-            .reference_budget
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingBudget)?;
-        let cancel = self
-            .cancel
-            .as_ref()
-            .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
         let backend = self
             .selected
             .iter()
             .find(|(selected, _, _)| *selected == index)
             .map(|(_, backend, _)| backend.as_str());
-        fsl_replay::outcome::RecordingObservationStorage::prepare(original, cancel, backend, locus)
+        fsl_replay::outcome::RecordingObservationStorage::prepare(
+            self.original()?,
+            exec,
+            backend,
+            locus,
+        )
     }
 
     /// Original immutable text ceiling, never a replacement or mutable ledger.

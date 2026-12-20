@@ -715,9 +715,18 @@ pub(crate) fn with_analyze_bound<'a, R>(
             None
         }
     };
+    // The run's own route: model normalization and the shared subject
+    // admission run under the request's bounds and cancel.
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     analysis
         .model
-        .prepare_normalized_models(binding.packages, limits.subject.normalization)
+        .prepare_normalized_models(
+            binding.packages,
+            limits.subject.normalization,
+            exec.bounds(),
+            exec.builder(),
+        )
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     // Continuation users share the prepared owners and their spent meters.
     let source_input = analysis.model.clone();
@@ -731,9 +740,11 @@ pub(crate) fn with_analyze_bound<'a, R>(
     // Probability items admit reward work against their own scopes. Other
     // requests retain the ordinary shared binding preflight, including rewards.
     let admission = if probability_only {
-        fsl_eval::simulation::model::ModelSystem::validate_probability_binding(simulation)
+        fsl_eval::simulation::model::ModelSystem::validate_probability_binding(
+            simulation, &mut exec,
+        )
     } else {
-        fsl_eval::simulation::model::ModelSystem::new(simulation).map(|_| ())
+        fsl_eval::simulation::model::ModelSystem::new(simulation, &mut exec).map(|_| ())
     };
     admission.map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     check_provision(package, provision)
@@ -1533,6 +1544,7 @@ fn work<'a>(
                 item.request_index,
                 form,
                 shared,
+                cancel,
             )
             .unwrap_or_else(absent)
         }
@@ -1760,9 +1772,10 @@ fn work<'a>(
             });
             match protocol {
                 Some(protocol) => {
+                    let root = limits.route_root(cancel);
+                    let exec = root.exec();
                     let trace = crate::protocol_analysis::finite_replay::admit_trace(
-                        limits,
-                        cancel,
+                        &exec,
                         binding,
                         item.options.trace.as_ref(),
                     );
@@ -2373,7 +2386,9 @@ mod tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let preflight = super::simulation(&analysis.model, &binding, &limits);
         assert_eq!(preflight.limits.expansion.max_candidates, 200_000);
-        fsl_eval::simulation::model::ModelSystem::new(preflight)
+        let root = crate::test_context::TestRoot::new();
+        let mut exec = root.exec();
+        fsl_eval::simulation::model::ModelSystem::new(preflight, &mut exec)
             .expect("the real native Link subject admits");
         let mut named = limits;
         named

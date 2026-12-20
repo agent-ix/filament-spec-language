@@ -87,7 +87,7 @@ use fsl_eval::simulation::model::{ExpansionLimits, SubjectRunLimits};
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::{Budget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
 use fsl_replay::planner::InterfaceMismatchWire;
@@ -1595,8 +1595,8 @@ impl EngineBounds {
 /// The owned value bounds of one route, which carry the request's cancel
 /// handle.
 ///
-/// A route root holds one and borrows its [`Exec`] from it; nested work takes
-/// that borrow and never builds a context of its own.
+/// A route root holds one and builds its [`EvalContext`] over it; nested work
+/// borrows that context and never builds one of its own.
 pub(crate) struct RouteRoot {
     bounds: Bounds,
 }
@@ -1609,9 +1609,9 @@ impl RouteRoot {
         }
     }
 
-    /// The context nested work borrows.
-    pub(crate) fn exec(&self) -> Exec<'_> {
-        fsl_replay_spine::route::route_exec(&self.bounds)
+    /// The execution context of the route, which nested work borrows.
+    pub(crate) fn exec(&self) -> EvalContext<'_> {
+        fsl_replay_spine::route::route_ctx(&self.bounds, filament_eval::StorageLimits::default())
     }
 }
 
@@ -4636,6 +4636,9 @@ pub(crate) struct RecordingReportOwner {
     pub(crate) publication: fsl_replay::outcome::SharedRecordingOutput,
     pub(crate) assessment: std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>,
     pub(crate) accounting: fsl_replay::outcome::recording_accounting::RecordingAccountingStorage,
+    /// The lease of the publication's bytes from the original native owner,
+    /// held as long as the report keeps them.
+    pub(crate) storage: Option<filament_exact::StorageLease>,
 }
 
 impl RecordingReportOwner {

@@ -13,11 +13,11 @@
 
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, ModelSystem};
-use fsl_foundation::exec::Exec;
 use fsl_replay::{
     ExactProbLimits, ExactProbabilityGraphError, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityKeyAdmission,
+    ProbabilityDocumentLimit,
 };
 
 use super::model_graph::{self, charge, Built, Question, Reading, Scope};
@@ -33,7 +33,7 @@ fn acyclic_model_graph(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     acyclic_model_graph_with_identity(system, limits, cancel, exec, IdentityLimits::default())
 }
@@ -48,7 +48,7 @@ fn acyclic_model_graph_with_identity(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     identity: IdentityLimits,
 ) -> Result<bool, ProbabilityDocumentError> {
     let storage_bytes = limits.document.storage_bytes;
@@ -159,31 +159,36 @@ struct RawKeys<'a, 'm> {
 impl Reading for RawKeys<'_, '_> {
     fn key(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         state: &ModelSimState,
         _: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-        let mut admission =
-            ProbabilityKeyAdmission::new(scope.exec, scope.storage, self.storage_bytes);
-        self.system
-            .state_key_bytes_with_budget(state, self.identity, &mut admission, self.cancel)
-            .map_err(|error: ModelKeyError| admission.refusal(error))
+        let key = self
+            .system
+            .state_key_bytes_with_budget(state, self.identity, scope.exec)
+            .map_err(|error: ModelKeyError| super::candidate::key_refusal(scope.exec, error))?;
+        // The label is retained in the graph: it counts against the reading's
+        // working storage.
+        self.reserve(scope, key.len())?;
+        Ok(key)
     }
 
     fn reserve(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError> {
-        let mut admission =
-            ProbabilityKeyAdmission::new(scope.exec, scope.storage, self.storage_bytes);
-        filament_canonical::Reservation::reserve(&mut admission, bytes)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))
+        let mut admission = super::candidate::NativeProbabilityAdmission::new(
+            scope.exec,
+            scope.storage,
+            self.storage_bytes,
+        );
+        admission.reserve(bytes).map_err(|_| admission.denied())
     }
 
     fn visit(
         &mut self,
-        _: &mut Scope<'_>,
+        _: &mut Scope<'_, '_>,
         _: &[u8],
         _: &ModelSimState,
         _: Option<bool>,

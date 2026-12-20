@@ -423,10 +423,17 @@ fn operation_type_domains(
 mod lift_tests {
     // Preserve the original moved fixtures' structural identity bytes.
     fn effective_id(seed: impl AsRef<[u8]>) -> filament_exact::EffectiveId {
-        filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("fixture", format!("{:?}", seed.as_ref())),
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let original = filament_exact::OriginalDeclarationKey::construct(
+            "fixture".to_owned(),
+            format!("{:?}", seed.as_ref()),
+            exec.bounds(),
+            exec.builder(),
         )
+        .expect("a fixture declaration key");
+        filament_exact::EffectiveId::construct(None, original, exec.bounds(), exec.builder())
+            .expect("a fixture effective identity")
     }
     use std::collections::BTreeMap;
 

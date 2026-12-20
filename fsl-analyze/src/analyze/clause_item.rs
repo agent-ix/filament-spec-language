@@ -99,9 +99,36 @@ fn owned_model<'a>(
     simulation: ModelSimulationRequest<'a>,
     temporal: Option<&TemporalItem>,
     limits: &AnalyzeLimits,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, fsl_semantics::model::observation::AdmissionFailure> {
-    ModelSystem::new(simulation)
+    ModelSystem::new(simulation, exec)
         .map(|system| system.with_identity_limits(effective_identity_limits(temporal, limits)))
+}
+
+/// The refusal of clause letters the route could not prepare: the kernel
+/// stop that ended preparing them, or a broken engine.
+fn letters_refusal(refusal: fsl_eval::simulation::model::LettersRefusal) -> Refusal {
+    match refusal {
+        fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => {
+            super::items::kernel_stop_refusal(stop)
+        }
+        _ => Refusal::Failed(BROKEN),
+    }
+}
+
+/// The reference a counterexample's `over` binding writes, or the refusal of
+/// the kernel stop that ended writing it.
+pub(super) fn over_reference(
+    letters: &fsl_eval::simulation::model::ClauseLetters<'_, '_>,
+    instance: Option<&fsl_eval::simulation::model::ModelInstance>,
+    exec: &EvalContext<'_>,
+) -> Result<Option<filament_exact::ObjectReference>, Refusal> {
+    match instance {
+        Some(instance) => letters
+            .instance_reference(instance, exec)
+            .map_err(super::items::kernel_stop_refusal),
+        None => Ok(None),
+    }
 }
 
 /// Why no clause item was made.
@@ -267,18 +294,24 @@ impl<'a> ClauseSubject<'a> {
                         )));
                     }
                 }
+                let root = subject.limits.route_root(cancel);
+                let mut exec = root.exec();
                 let system = match owned_model(
                     subject.simulation(),
                     subject.temporal.as_ref(),
                     &subject.limits,
+                    &mut exec,
                 ) {
                     Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
-                let Ok(letters) =
-                    system.clause_letters_with_identity(subject.node, system.identity_limits())
-                else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                let letters = match system.clause_letters_with_identity(
+                    subject.node,
+                    system.identity_limits(),
+                    &exec,
+                ) {
+                    Ok(letters) => letters,
+                    Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
                 };
                 let item = || ModelCheckItem::Clause {
                     clause: subject.node.clause(),
@@ -352,17 +385,23 @@ impl<'a> ClauseSubject<'a> {
                 )?;
                 Ok(report.map_report(|report| match report {
                     EngineReport::Model(model) => {
-                        let over = model
-                            .counterexample()
-                            .and_then(|found| found.over_binding.as_ref())
-                            .and_then(|instance| letters.instance_reference(instance));
+                        let over = match over_reference(
+                            &letters,
+                            model
+                                .counterexample()
+                                .and_then(|found| found.over_binding.as_ref()),
+                            &exec,
+                        ) {
+                            Ok(over) => over,
+                            Err(refusal) => return EngineReport::Refused(refusal),
+                        };
                         super::reference_output::clause(
                             &system,
                             model,
                             over,
                             None,
                             Some(&output_claim),
-                            cancel,
+                            &exec,
                         )
                     }
                     other => other,
@@ -877,21 +916,36 @@ pub(super) fn model_selections(
 
 /// Select the generated model-root occurrence for an internal model-derived replay.
 #[implements("FR-071-AC-34")]
+///
+/// # Errors
+///
+/// The kernel stop that ended forming the model root's key or occurrence.
 pub(crate) fn selected_model_subject_occurrence(
     input: &ModelCheckInput<'_>,
     package: &str,
-) -> Option<OccurrenceKey> {
-    input
+    exec: &EvalContext<'_>,
+) -> Result<Option<OccurrenceKey>, filament_exact::Stop> {
+    let Some(selection) = input
         .model_selections
         .iter()
         .find(|selection| selection.identity == package)
-        .and_then(|selection| fsl_semantics::check::model_root_key(selection).ok())
-        .map(|root| {
-            OccurrenceKey::new(
-                root,
-                filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
-            )
-        })
+    else {
+        return Ok(None);
+    };
+    let root = fsl_semantics::check::model_root_key(selection, exec.bounds(), exec.builder())?;
+    OccurrenceKey::generated(root, exec.bounds(), exec.builder()).map(Some)
+}
+
+/// The replay refusal of a kernel `stop` met while preparing a replay: its
+/// portable record, or the native construction failure a stop that is no
+/// bound stop is.
+pub(super) fn replay_stop(stop: filament_exact::Stop, exec: &EvalContext<'_>) -> ReplayRefusal {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => ReplayRefusal::Stopped(record),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionStop::from_stop(stop))
+        }
+    }
 }
 
 /// The emission refusal a replay met, if any.
@@ -1453,22 +1507,35 @@ impl<'a> PackageClauseSubject<'a> {
                 };
                 let form = subject.temporal.clone().unwrap_or_default();
                 let simulation = subject.simulation();
-                let system = match owned_model(simulation.clone(), Some(&form), &subject.limits) {
+                let root = subject.limits.route_root(cancel);
+                let mut exec = root.exec();
+                let system = match owned_model(
+                    simulation.clone(),
+                    Some(&form),
+                    &subject.limits,
+                    &mut exec,
+                ) {
                     Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-                let timed = match TimedSystem::with_max_clocks(&system, binding.model(), max_clocks)
-                {
+                let timed = match TimedSystem::with_max_clocks(
+                    &system,
+                    binding.model(),
+                    max_clocks,
+                    &exec,
+                ) {
                     Ok(timed) => timed,
                     Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
                 };
-                let Ok(letters) = system.package_clause_letters_for_use_with_identity(
+                let letters = match system.package_clause_letters_for_use_with_identity(
                     &subject.source_clause,
                     &subject.occurrence,
                     system.identity_limits(),
-                ) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    &exec,
+                ) {
+                    Ok(letters) => letters,
+                    Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
                 };
                 let Some(certificate_subject) =
                     fsl_replay::checked_subject(&simulation, Vec::new())
@@ -1479,6 +1546,7 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_zone_item_with_claim(
                     request_index,
                     TimedItem {
+                        value: subject.limits.value,
                         exploration: ExplorationLimits::default(),
                         request: ZoneCheckRequest {
                             subject: &timed,
@@ -1554,20 +1622,25 @@ impl<'a> PackageClauseSubject<'a> {
                         )));
                     }
                 }
+                let root = subject.limits.route_root(cancel);
+                let mut exec = root.exec();
                 let system = match owned_model(
                     subject.simulation(),
                     subject.temporal.as_ref(),
                     &subject.limits,
+                    &mut exec,
                 ) {
                     Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
-                let Ok(letters) = system.package_clause_letters_for_use_with_identity(
+                let letters = match system.package_clause_letters_for_use_with_identity(
                     &subject.source_clause,
                     &subject.occurrence,
                     system.identity_limits(),
-                ) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    &exec,
+                ) {
+                    Ok(letters) => letters,
+                    Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
                 };
                 let item = || ModelCheckItem::Clause {
                     clause: &subject.source_clause,
@@ -1646,17 +1719,23 @@ impl<'a> PackageClauseSubject<'a> {
                 };
                 Ok(report.map_report(|report| match report {
                     EngineReport::Model(model) => {
-                        let over = model
-                            .counterexample()
-                            .and_then(|found| found.over_binding.as_ref())
-                            .and_then(|instance| letters.instance_reference(instance));
+                        let over = match over_reference(
+                            &letters,
+                            model
+                                .counterexample()
+                                .and_then(|found| found.over_binding.as_ref()),
+                            &exec,
+                        ) {
+                            Ok(over) => over,
+                            Err(refusal) => return EngineReport::Refused(refusal),
+                        };
                         super::reference_output::clause(
                             &system,
                             model,
                             over,
                             None,
                             Some(&output_claim),
-                            cancel,
+                            &exec,
                         )
                     }
                     other => other,
@@ -1963,12 +2042,18 @@ impl<'a> PackageProtocolWork<'a> {
                         detail,
                     )));
                 };
+                let root = self.limits.route_root(cancel);
+                let mut exec = root.exec();
                 let program = match PackageProtocolProgram::new(
                     &self.input,
                     &self.protocol.protocol,
                     &self.protocol.memory,
+                    &exec,
                 ) {
                     Ok(program) => program,
+                    Err(fsl_eval::simulation::protocol::PackageProgramRefusal::Stopped(stop)) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                    }
                     Err(fsl_eval::simulation::protocol::PackageProgramRefusal::Unsupported(
                         operation,
                     )) => {
@@ -2031,32 +2116,57 @@ impl<'a> PackageProtocolWork<'a> {
                 };
                 let resolved_memory = program.memory.clone();
                 let loop_repeat = if matches!(self.form.item_kind, fsl_route::request::ItemKind::LoopInvariant | fsl_route::request::ItemKind::LoopTermination) {
-                    let repeat = self.input.package_owner().and_then(|owner| {
-                        program.form.controls.iter().find(|control| {
-                            control.operation
-                                == fsl_package::protocol_view::ControlOperation::Repeat
-                                && owner
-                                    .package()
-                                    .node_key(&control.node.node_id)
-                                    .as_ref()
-                                    == Some(self.occurrence.node())
-                        })
-                    });
-                    match repeat.map(|control| control.id) {
+                    let mut repeat = None;
+                    if let Some(owner) = self.input.package_owner() {
+                        for control in &program.form.controls {
+                            if control.operation
+                                != fsl_package::protocol_view::ControlOperation::Repeat
+                            {
+                                continue;
+                            }
+                            let node = match owner.package().node_key(
+                                &control.node.node_id,
+                                exec.bounds(),
+                                exec.builder(),
+                            ) {
+                                Ok(node) => node,
+                                Err(stop) => {
+                                    return Ok(EngineReport::Refused(
+                                        super::items::kernel_stop_refusal(stop),
+                                    ))
+                                }
+                            };
+                            if node.as_ref() == Some(self.occurrence.node()) {
+                                repeat = Some(control.id);
+                                break;
+                            }
+                        }
+                    }
+                    match repeat {
                         Some(repeat) => Some(repeat),
                         None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     }
                 } else { None };
                 drop(program);
                 let simulation = self.simulation();
-                let system = match owned_model(simulation.clone(), Some(&self.form), &self.limits) {
+                let system = match owned_model(
+                    simulation.clone(),
+                    Some(&self.form),
+                    &self.limits,
+                    &mut exec,
+                ) {
                     Ok(system) => system,
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let clause_letters = match self.clause.as_ref() {
-                    Some(clause) => match system.package_clause_letters_for_use_with_identity(clause, &self.occurrence, system.identity_limits()) {
+                    Some(clause) => match system.package_clause_letters_for_use_with_identity(
+                        clause,
+                        &self.occurrence,
+                        system.identity_limits(),
+                        &exec,
+                    ) {
                         Ok(letters) => Some(letters),
-                        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
                     },
                     None => None,
                 };
@@ -2272,24 +2382,20 @@ mod tests {
         );
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("owned-identity", &[("a", 0)])];
-        let subject = crate::counter::subject(
-            &package,
-            &documents,
-            initial,
-            &["a"],
-            crate::counter::UNLIMITED,
-        );
+        let subject = crate::counter::subject(&package, &documents, initial, &["a"]);
+        let root = crate::test_context::TestRoot::new();
+        let mut exec = root.exec();
         let defaults = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let baseline = owned_model(subject.simulation.clone(), None, &defaults)
+        let baseline = owned_model(subject.simulation.clone(), None, &defaults, &mut exec)
             .expect("the counter model admits");
         let state = baseline
-            .try_initial()
+            .try_initial(&mut exec)
             .expect("the initial states construct")
             .into_iter()
             .next()
             .expect("one root");
         let expected = baseline
-            .encoded_state_key(&state, baseline.identity_limits())
+            .encoded_state_key(&state, baseline.identity_limits(), &exec)
             .expect("the complete canonical root");
         let exact = u64::try_from(expected.as_bytes().len()).expect("small counter key");
         let large = IdentityLimits::default().input_bytes + 1;
@@ -2315,14 +2421,18 @@ mod tests {
                 form.limits.identity.input_bytes = bound;
                 form
             });
-            let system = owned_model(subject.simulation.clone(), temporal.as_ref(), &limits)
-                .expect("the owned item model admits");
+            let system =
+                owned_model(subject.simulation.clone(), temporal.as_ref(), &limits, &mut exec)
+                    .expect("the owned item model admits");
             assert_eq!(system.identity_limits().input_bytes, selected);
-            let result = system.encoded_state_key(&state, system.identity_limits());
+            let result = system.encoded_state_key(&state, system.identity_limits(), &exec);
             if selected >= exact {
                 assert_eq!(result.expect("the complete key fits"), expected);
             } else {
-                let Err(EncodingRefusal::Limit(limit)) = result else {
+                let Err(fsl_eval::simulation::StateKeyError::Encoding(EncodingRefusal::Limit(
+                    limit,
+                ))) = result
+                else {
                     panic!("the actual owned state writer must enforce its selected budget");
                 };
                 assert_eq!(limit.setting(), Setting::IdentityInputBytes);
@@ -2576,9 +2686,13 @@ protocol Flow using p over (input: M::Widget) on origin {
             .protocol_node_keys("Flow")
             .expect("the checked protocol identities");
         let anchor = keys.clause().clone().expect("the protocol clause identity");
-        let occurrence = OccurrenceKey::declaration(anchor.clone());
-        let target =
-            super::super::derived_item::derived_target().expect("the existing derived target");
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
+        let occurrence = OccurrenceKey::declaration(anchor.clone(), exec.bounds(), exec.builder())
+            .expect("the declaration occurrence");
+        let target = super::super::derived_item::derived_target(exec.bounds(), exec.builder())
+            .expect("the derived target admits")
+            .expect("the existing derived target");
         // Only the emission is under test here; behavioral replay remains the
         // clocked timeout integration test's assertion over its real witness.
         let payload = TemporalCounterexample::<ProtocolTransition> {

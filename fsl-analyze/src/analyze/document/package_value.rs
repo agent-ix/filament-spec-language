@@ -6,7 +6,7 @@ use filament_contract_model::{
     CapabilityKind, DomainKey as WireKey, DomainKind as WireKind, RequirementExtent,
     RequirementItemRow, RequirementRecord as WireRecord,
 };
-use filament_exact::{Origin, Role};
+use filament_exact::{Bounds, Origin, Role, StorageBudget, Stop};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::DomainKind;
@@ -18,49 +18,87 @@ use fsl_semantics::check::PathGuard;
 use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::implements;
 
+/// The `role` occurrence `ordinal` of `package`'s `node`, its key, role and
+/// origin retained under `bounds` and `storage`; `None` when the package
+/// holds no key for `node`.
+fn occurrence_of(
+    package: &BarePackage<'_>,
+    node: &filament_contract_model::CheckedNodeId,
+    role: &str,
+    ordinal: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<OccurrenceKey>, Stop> {
+    let Some(key) = package.node_key(node, bounds, storage)? else {
+        return Ok(None);
+    };
+    let role = Role::construct(role.to_owned(), bounds, storage)?;
+    let origin = Origin::construct(role, ordinal, bounds, storage)?;
+    Ok(Some(OccurrenceKey::new(key, origin)))
+}
+
 pub(crate) fn occurrence(
     package: &BarePackage<'_>,
     row: &RequirementItemRow,
-) -> Option<OccurrenceKey> {
-    Some(OccurrenceKey::new(
-        package.node_key(&row.claim)?,
-        Origin::new(Role::new("expression"), row.occurrence.ordinal),
-    ))
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<OccurrenceKey>, Stop> {
+    occurrence_of(
+        package,
+        &row.claim,
+        "expression",
+        row.occurrence.ordinal,
+        bounds,
+        storage,
+    )
 }
 
-pub(super) fn extent(package: &BarePackage<'_>, row: &RequirementItemRow) -> Option<ClaimExtent> {
+pub(super) fn extent(
+    package: &BarePackage<'_>,
+    row: &RequirementItemRow,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<ClaimExtent>, Stop> {
     let RequirementExtent::Unbounded(domains) = &row.extent else {
-        return Some(ClaimExtent::Bounded);
+        return Ok(Some(ClaimExtent::Bounded));
     };
-    let domains = domains
-        .iter()
-        .map(|(key, kind)| {
-            let key = match key {
-                WireKey::Node { node, path } => DomainKey::Node {
-                    node: package.node_key(node)?,
+    let mut read = std::collections::BTreeMap::new();
+    for (key, kind) in domains {
+        let key = match key {
+            WireKey::Node { node, path } => {
+                let Some(node) = package.node_key(node, bounds, storage)? else {
+                    return Ok(None);
+                };
+                DomainKey::Node {
+                    node,
                     path: path.clone(),
-                },
-                WireKey::Population {
+                }
+            }
+            WireKey::Population {
+                member_type,
+                ordinal,
+            } => {
+                let Some(member_type) = package.node_key(member_type, bounds, storage)? else {
+                    return Ok(None);
+                };
+                DomainKey::Population {
                     member_type,
-                    ordinal,
-                } => DomainKey::Population {
-                    member_type: package.node_key(member_type)?,
                     ordinal: *ordinal,
-                },
-            };
-            let kind = match kind {
-                WireKind::Collection => DomainKind::Collection,
-                WireKind::Population => DomainKind::Population,
-                WireKind::Integer => DomainKind::Integer,
-                WireKind::Recursive => DomainKind::Recursive,
-                WireKind::Quantity => DomainKind::Quantity,
-                WireKind::Loop => DomainKind::Loop,
-                WireKind::InfiniteTrace => DomainKind::InfiniteTrace,
-            };
-            Some((key, kind))
-        })
-        .collect::<Option<std::collections::BTreeMap<_, _>>>()?;
-    Some(ClaimExtent::from_domains(domains))
+                }
+            }
+        };
+        let kind = match kind {
+            WireKind::Collection => DomainKind::Collection,
+            WireKind::Population => DomainKind::Population,
+            WireKind::Integer => DomainKind::Integer,
+            WireKind::Recursive => DomainKind::Recursive,
+            WireKind::Quantity => DomainKind::Quantity,
+            WireKind::Loop => DomainKind::Loop,
+            WireKind::InfiniteTrace => DomainKind::InfiniteTrace,
+        };
+        read.insert(key, kind);
+    }
+    Ok(Some(ClaimExtent::from_domains(read)))
 }
 
 /// Read the admitted operation-contract record and its already-classified
@@ -70,34 +108,40 @@ pub(super) fn extent(package: &BarePackage<'_>, row: &RequirementItemRow) -> Opt
 pub(crate) fn operation_contract_record<'row>(
     package: &BarePackage<'_>,
     row: &'row RequirementItemRow,
-) -> Option<(
-    &'row filament_contract_model::OperationContractRecord,
-    ClaimExtent,
-)> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<
+    Option<(
+        &'row filament_contract_model::OperationContractRecord,
+        ClaimExtent,
+    )>,
+    Stop,
+> {
     if row.kind != CapabilityKind::OperationContract {
-        return None;
+        return Ok(None);
     }
     let Some(WireRecord::OperationContract(record)) = row.record.as_ref() else {
-        return None;
+        return Ok(None);
     };
-    package.node_key(&record.result_bound)?;
-    if let Some(operation) = &record.operation {
-        package.node_key(operation)?;
+    let held = std::iter::once(&record.result_bound)
+        .chain(record.operation.as_ref())
+        .chain(&record.model_objects)
+        .chain(record.populations.iter().map(|population| &population.member_type));
+    for node in held {
+        if package.node_key(node, bounds, storage)?.is_none() {
+            return Ok(None);
+        }
     }
-    for object in &record.model_objects {
-        package.node_key(object)?;
-    }
-    for population in &record.populations {
-        package.node_key(&population.member_type)?;
-    }
-    Some((record, extent(package, row)?))
+    Ok(extent(package, row, bounds, storage)?.map(|extent| (record, extent)))
 }
 
 /// Why an admitted row has no supported request-item read.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PackageRequirementRefusal {
     UnsupportedKind(CapabilityKind),
     MissingFact(&'static str),
+    /// Reading the row's identities stopped under the route's bounds.
+    Stopped(Stop),
 }
 
 #[implements("FR-940-AC-13")]
@@ -107,59 +151,70 @@ pub(crate) fn requirement_item(
     index: RequestIndex,
     registry: &Registry,
     named: Option<&BackendId>,
+    (bounds, storage): (&Bounds, &StorageBudget),
 ) -> Result<RequirementItem, PackageRequirementRefusal> {
     if row.kind != CapabilityKind::ValueValidity {
         return Err(PackageRequirementRefusal::UnsupportedKind(row.kind));
     }
-    item(package, row, index, registry, named).ok_or(PackageRequirementRefusal::MissingFact(
-        "value-validity-record",
-    ))
+    item(package, row, index, registry, named, bounds, storage)
+        .map_err(PackageRequirementRefusal::Stopped)?
+        .ok_or(PackageRequirementRefusal::MissingFact(
+            "value-validity-record",
+        ))
 }
 
 #[implements("FR-940-AC-13")]
+#[allow(clippy::too_many_arguments)]
 fn item(
     package: &BarePackage<'_>,
     row: &RequirementItemRow,
     index: RequestIndex,
     registry: &Registry,
     named: Option<&BackendId>,
-) -> Option<RequirementItem> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<RequirementItem>, Stop> {
     if row.kind != CapabilityKind::ValueValidity {
-        return None;
+        return Ok(None);
     }
     let Some(WireRecord::ValueValidity(record)) = row.record.as_ref() else {
-        return None;
+        return Ok(None);
     };
     let expression = |node, ordinal| {
-        Some(OccurrenceKey::new(
-            package.node_key(node)?,
-            Origin::new(Role::new("expression"), ordinal),
-        ))
+        occurrence_of(package, node, "expression", ordinal, bounds, storage)
     };
     let conversion = match &record.conversion {
-        Some((node, ordinal)) => Some(expression(node, *ordinal)?),
+        Some((node, ordinal)) => match expression(node, *ordinal)? {
+            Some(conversion) => Some(conversion),
+            None => return Ok(None),
+        },
         None => None,
     };
-    let guards = package
-        .package()
-        .path_condition(record)
-        .iter()
-        .map(|guard| {
-            Some(PathGuard::new(
-                expression(guard.guard, guard.occurrence)?,
-                guard.holds,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(RequirementItem::value_operation(
+    let mut guards = Vec::new();
+    for guard in package.package().path_condition(record).iter() {
+        let Some(at) = expression(guard.guard, guard.occurrence)? else {
+            return Ok(None);
+        };
+        guards.push(PathGuard::new(at, guard.holds));
+    }
+    let Some(claim) = occurrence(package, row, bounds, storage)? else {
+        return Ok(None);
+    };
+    let Some(extent) = extent(package, row, bounds, storage)? else {
+        return Ok(None);
+    };
+    let Some(result_bound) = package.node_key(&record.result_bound, bounds, storage)? else {
+        return Ok(None);
+    };
+    Ok(Some(RequirementItem::value_operation(
         index,
-        occurrence(package, row)?,
-        &extent(package, row)?,
-        package.node_key(&record.result_bound)?,
+        claim,
+        &extent,
+        result_bound,
         conversion,
         guards,
         registry.candidates(Capability::ValueValidity, named),
-    ))
+    )))
 }
 
 /// What a function name denotes as a `value-validity` claim over an admitted
@@ -200,15 +255,20 @@ pub enum ValueClaim {
 /// `view`. `selected` is a scalar-operation occurrence the caller already
 /// holds (the call route); without it the function's clause is claimed.
 /// `None` when no single pure function carries the name
-/// (`AnalysisView::value_function`).
+/// (`AnalysisView::value_function`). The identities read are retained under
+/// `bounds` and `storage`; a stop there is returned as the stop it is.
 #[implements("FR-940-AC-71")]
 pub fn package_value_claim(
     view: &BarePackage<'_>,
     name: &str,
     selected: Option<&OccurrenceKey>,
-) -> Option<ValueClaim> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<ValueClaim>, Stop> {
     use fsl_package::AnalysisView;
-    let function = view.value_function(name)?;
+    let Some(function) = view.value_function(name) else {
+        return Ok(None);
+    };
     let pending = || ValueClaim::Pending {
         function: function.clone(),
     };
@@ -225,10 +285,10 @@ pub fn package_value_claim(
                 ))
         });
     if selected.is_none() && !boolean {
-        return Some(not_a_form(view, function));
+        return not_a_form(view, function, bounds, storage).map(Some);
     }
-    let Some(body) = view.value_function_clause(&function) else {
-        return Some(pending());
+    let Some(body) = view.value_function_clause(&function, bounds, storage)? else {
+        return Ok(Some(pending()));
     };
     let mut clauses: Vec<&OccurrenceKey> = body
         .occurrences
@@ -237,27 +297,35 @@ pub fn package_value_claim(
         .collect();
     clauses.sort();
     let Some(claim) = selected.or_else(|| clauses.first().copied()) else {
-        return Some(pending());
+        return Ok(Some(pending()));
     };
-    Some(ValueClaim::Clause {
+    Ok(Some(ValueClaim::Clause {
         claim: claim.clone(),
         semantic_type: body.semantic_type,
         function,
-    })
+    }))
 }
 
-/// The function's own `declaration` occurrence as a claim that is not a form.
-pub fn not_a_form(view: &BarePackage<'_>, function: ValueFunction) -> ValueClaim {
-    match view.node_key(&function.node) {
-        Some(node) => ValueClaim::NotAForm {
-            claim: OccurrenceKey::new(
-                node,
-                Origin::new(Role::new("declaration"), function.declaration.ordinal),
-            ),
-            function,
-        },
+/// The function's own `declaration` occurrence as a claim that is not a form,
+/// its identities retained under `bounds` and `storage`.
+pub fn not_a_form(
+    view: &BarePackage<'_>,
+    function: ValueFunction,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueClaim, Stop> {
+    let declared = occurrence_of(
+        view,
+        &function.node,
+        "declaration",
+        function.declaration.ordinal,
+        bounds,
+        storage,
+    )?;
+    Ok(match declared {
+        Some(claim) => ValueClaim::NotAForm { claim, function },
         None => ValueClaim::Pending { function },
-    }
+    })
 }
 
 /// What reading a function claim's clause as an evaluable target yields: the
@@ -273,14 +341,17 @@ pub enum ClauseTarget<'p> {
     Unread(fsl_replay::value_check::PackageSelection),
 }
 
-/// The target of the clause `claim` of `function`, or why it has none.
+/// The target of the clause `claim` of `function`, or why it has none; the
+/// selection is read under `bounds` and `storage`.
 pub fn clause_target<'p>(
     view: &'p BarePackage<'p>,
     function: &ValueFunction,
     claim: &OccurrenceKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> ClauseTarget<'p> {
     use fsl_replay::value_check::{PackageSelection, ValueCheckSelection, ValueTarget};
-    match ValueTarget::select_package(view, function, claim) {
+    match ValueTarget::select_package(view, function, claim, bounds, storage) {
         Ok(target) => ClauseTarget::Target(Box::new(target)),
         Err(PackageSelection::Selection(ValueCheckSelection::NoForm)) => ClauseTarget::NotAForm,
         Err(refusal) => ClauseTarget::Unread(refusal),

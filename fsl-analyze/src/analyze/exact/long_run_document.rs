@@ -14,13 +14,13 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization,
     LongRunProbabilityComponent, LongRunProbabilityDocument, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
-    ProbabilityProductKey, WeightedLongRunProbabilityDocument,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityProductKey,
+    WeightedLongRunProbabilityDocument,
 };
 use ix_trace_rs::implements;
 
@@ -46,7 +46,7 @@ fn long_run_document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<LongRunProbabilityDocument, ProbabilityDocumentError> {
     let (document, weight) = document(
         system, claim, item, values, components, limits, cancel, exec,
@@ -75,7 +75,7 @@ fn weighted_long_run_document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<WeightedLongRunProbabilityDocument, ProbabilityDocumentError> {
     let (certificate, weight) = document(
         system, claim, item, values, components, limits, cancel, exec,
@@ -109,7 +109,7 @@ fn document(
     components: Vec<LongRunProbabilityComponent>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<
     (
         LongRunProbabilityDocument,
@@ -178,7 +178,7 @@ fn predicate_states(
     system: &ModelSystem<'_>,
     question: Question<'_>,
     cancel: &Cancel,
-    scope: &mut Scope<'_>,
+    scope: &mut Scope<'_, '_>,
 ) -> Result<Vec<ProbabilityProductKey>, ProbabilityDocumentError> {
     let mut reading = Keys {
         system,
@@ -248,35 +248,33 @@ struct Keys<'a, 'm> {
 impl Reading for Keys<'_, '_> {
     fn key(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         state: &ModelSimState,
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         model_graph::poll(self.cancel)?;
-        let mut admission =
-            ProbabilityKeyAdmission::new(scope.exec, scope.storage, self.storage_bytes);
-        let key = (|| {
-            let raw = self.system.state_key_bytes_with_budget(
-                state,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )?;
-            super::keys::model_state_key_with_budget(
-                binding,
-                &raw,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )
-        })();
-        key.map(|key| key.as_bytes().to_vec())
-            .map_err(|error| admission.refusal(error))
+        let exec: &EvalContext<'_> = scope.exec;
+        let key = self
+            .system
+            .state_key_bytes_with_budget(state, self.identity, exec)
+            .and_then(|raw| {
+                super::keys::model_state_key_with_budget(binding, &raw, self.identity, exec)
+            })
+            .map(|key| key.as_bytes().to_vec())
+            .map_err(|error| super::candidate::key_refusal(exec, error))?;
+        // The key is retained in the graph: it counts against the
+        // document's working storage.
+        charge(
+            scope.storage,
+            self.storage_bytes,
+            u64::try_from(key.len()).unwrap_or(u64::MAX),
+        )?;
+        Ok(key)
     }
 
     fn reserve(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError> {
         charge(
@@ -288,7 +286,7 @@ impl Reading for Keys<'_, '_> {
 
     fn visit(
         &mut self,
-        _: &mut Scope<'_>,
+        _: &mut Scope<'_, '_>,
         _: &[u8],
         _: &ModelSimState,
         _: Option<bool>,

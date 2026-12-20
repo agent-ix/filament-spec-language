@@ -32,7 +32,7 @@ pub(super) fn run(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     // The checked-subject undefined entry is independent of the numerical
@@ -50,8 +50,8 @@ pub(super) fn run(
         return not_yet(NOT_YET);
     }
     let refusal_claim = (!claim.activation().is_each()).then_some(claim);
-    let checker = check_subject(&simulation, cancel);
-    let system = match admit_in_scope(simulation, exec, cancel) {
+    let checker = check_subject(&simulation, exec);
+    let system = match admit_in_scope(simulation, &mut *exec, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
@@ -75,8 +75,9 @@ pub(super) fn run(
         &witness.path.item,
         &witness,
         accounting::replay(accounting, limits),
-        exec,
+        cancel,
     );
+    let exec: &EvalContext<'_> = exec;
     match replay {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let bound = match &claim.form() {
@@ -104,6 +105,7 @@ pub(super) fn run(
                         .state_key(
                             state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            exec,
                         )
                         .ok()
                         .map(|(_, key)| key)
@@ -182,7 +184,7 @@ fn materialize(
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProducerFailure> {
     materialize_inner(system, claim, path, monitor, limits, cancel, exec)
         .map_err(ProducerFailure::from)
@@ -197,7 +199,7 @@ fn materialize_inner(
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProbabilityWitnessError> {
     poll_materialization(exec, cancel)?;
     let item = claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;
@@ -301,7 +303,7 @@ fn materialize_inner(
         (_, None) if measured || timed => None,
         _ => return Err(ProbabilityWitnessError::Refused),
     };
-    let key = |state: &crate::exact_probabilistic::ProbKey| -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
+    let key = |state: &crate::exact_probabilistic::ProbKey, exec: &EvalContext<'_>| -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
         match monitor.as_ref() {
             Some(monitor) => bounded_product_key(state, reference, monitor, limits.document, cancel).map_err(ProbabilityWitnessError::from),
             None if state.certificate_state.is_some() => Ok(state
@@ -315,13 +317,13 @@ fn materialize_inner(
             None => keys::model_state_key(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
         }
     };
-    let initials = system.try_initial()?;
+    let initials = system.try_initial(exec)?;
     let initial_index =
         usize::try_from(path.initial).map_err(|_| ProbabilityWitnessError::Refused)?;
     let initial = initials
         .get(initial_index)
         .ok_or(ProbabilityWitnessError::Refused)?;
-    if !target_matches_model(system, &path.initial_key, initial)? {
+    if !target_matches_model(system, &path.initial_key, initial, exec)? {
         return Err(ProbabilityWitnessError::Refused);
     }
     let mut measure_source = None;
@@ -342,7 +344,7 @@ fn materialize_inner(
                 )
                 .map_err(ProbabilityWitnessError::from)?
             }
-            None => key(&path.key)?,
+            None => key(&path.key, exec)?,
         }
     } else if monitor.is_some() {
         let ProbForm::Probability {
@@ -363,7 +365,7 @@ fn materialize_inner(
             .condition(initial_monitor.atom().index())
             .ok_or(ProbabilityWitnessError::Refused)?;
         let readings = system
-            .state_predicates_with_cancel(initial, &[(predicate, reference)], cancel)
+            .state_predicates(initial, &[(predicate, reference)], exec)
             .map_err(|stop| {
                 ProbabilityWitnessError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
             })?;
@@ -387,8 +389,9 @@ fn materialize_inner(
             .state_key(
                 initial,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                exec,
             )
-            .map_err(|_| ProbabilityWitnessError::Refused)?;
+            .map_err(|error| witness_key_failure(exec, error))?;
         keys::formula_state_key(reference, &raw, &control, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
     } else if measured {
@@ -397,7 +400,7 @@ fn materialize_inner(
         let (mut plan, predicates) = crate::exact_probabilistic::plan::Plan::of(
             claim,
             limits.model.max_automaton_states,
-            exec,
+            &*exec,
         )
         .map_err(plan_error)?;
         let inputs = predicates
@@ -405,7 +408,7 @@ fn materialize_inner(
             .map(|(_, predicate)| (*predicate, reference))
             .collect::<Vec<_>>();
         let truths = system
-            .state_predicates_with_cancel(initial, &inputs, cancel)
+            .state_predicates(initial, &inputs, exec)
             .map_err(|error| {
                 ProbabilityWitnessError::Build(Box::new(
                     fsl_replay::ExactProbBuildIssue::Expansion(error),
@@ -423,24 +426,19 @@ fn materialize_inner(
                 )),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let (control, sums) = plan.start(&truths, exec).map_err(plan_error)?;
+        let (control, sums) = plan.start(&truths, &*exec).map_err(plan_error)?;
         measure_source = Some((
             control.ok_or(ProbabilityWitnessError::Refused)?,
             sums.clone().ok_or(ProbabilityWitnessError::Refused)?,
         ));
-        let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
-            exec,
-            &mut storage,
-            document_limits.storage_bytes,
-        );
         let raw = system
             .state_key_bytes_with_budget(
                 initial,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                cancel,
+                exec,
             )
-            .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
+            .map_err(|error| model_key_failure(exec, error))?;
+        charge(exec, &mut storage, document_limits.storage_bytes, raw.len())?;
         super::measure_document::measure_product_key(
             reference,
             &raw,
@@ -459,15 +457,16 @@ fn materialize_inner(
             .state_key(
                 initial,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                exec,
             )
-            .map_err(|_| ProbabilityWitnessError::Refused)?;
+            .map_err(|error| witness_key_failure(exec, error))?;
         keys::model_state_key(reference, &raw, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
     };
     let mut state = initial.clone();
     let timed_system = if timed {
         Some(
-            TimedSystem::for_subject(system, claim.subject())
+            TimedSystem::for_subject(system, claim.subject(), exec)
                 .map_err(|_| ProbabilityWitnessError::Refused)?,
         )
     } else {
@@ -475,31 +474,28 @@ fn materialize_inner(
     };
     let timed_initials = timed_system
         .as_ref()
-        .map(|timed| timed.initial())
+        .map(|timed| timed.initial(exec))
         .transpose()?;
-    let mut timed_state = timed_initials.and_then(|initials| {
-        let initial_key = system
-            .state_key(
-                initial,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .ok()?
-            .0;
-        initials.into_iter().nth(initial_index).filter(|candidate| {
-            system
-                .state_key(
-                    candidate.discrete(),
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .ok()
-                .is_some_and(|(candidate, _)| candidate == initial_key)
-        })
-    });
+    let mut timed_state = None;
+    if let Some(initials) = timed_initials {
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let (initial_key, _) = system
+            .state_key(initial, identity, exec)
+            .map_err(|error| witness_key_failure(exec, error))?;
+        if let Some(candidate) = initials.into_iter().nth(initial_index) {
+            let (candidate_key, _) = system
+                .state_key(candidate.discrete(), identity, exec)
+                .map_err(|error| witness_key_failure(exec, error))?;
+            if candidate_key == initial_key {
+                timed_state = Some(candidate);
+            }
+        }
+    }
     let timed_time = path
         .key
         .certificate_state
         .as_ref()
-        .and_then(|_| TimedSystem::for_subject(system, claim.subject()).ok())
+        .and_then(|_| TimedSystem::for_subject(system, claim.subject(), exec).ok())
         .map(|_| {
             path.steps.iter().fold(
                 Rational::from_integer(filament_exact::Integer::zero()),
@@ -514,19 +510,12 @@ fn materialize_inner(
         .ok_or(ProbabilityWitnessError::from(
             ProbabilityDocumentError::KeySizeOverflow,
         ))?;
-    {
-        let mut storage = measure_storage.borrow_mut();
-        let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
-            exec,
-            &mut storage,
-            document_limits.storage_bytes,
-        );
-        filament_canonical::Reservation::reserve(&mut admission, step_bytes).map_err(|_| {
-            ProbabilityWitnessError::from(
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
-            )
-        })?;
-    }
+    charge(
+        exec,
+        &mut measure_storage.borrow_mut(),
+        document_limits.storage_bytes,
+        step_bytes,
+    )?;
     steps.try_reserve_exact(path.steps.len()).map_err(|_| {
         ProbabilityWitnessError::from(ProbabilityDocumentError::KeyEncoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation {
@@ -555,34 +544,30 @@ fn materialize_inner(
             })
             .map_err(ProbabilityWitnessError::from)?;
             let delayed = timed
-                .delay(current, &step.elapsed)
+                .delay(current, &step.elapsed, exec)
                 .map_err(|_| ProbabilityWitnessError::Refused)?
                 .ok_or(ProbabilityWitnessError::Refused)?;
-            if !target_matches_model(system, &step.target, delayed.discrete())?
+            if !target_matches_model(system, &step.target, delayed.discrete(), exec)?
                 || step.draw.is_some()
                 || step.resolved.is_some()
             {
                 return Err(ProbabilityWitnessError::Refused);
             }
-            let post_key = key(&step.target)?;
-            let (post, elapsed) = {
-                let mut storage = measure_storage.borrow_mut();
-                let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
-                    exec,
-                    &mut storage,
-                    document_limits.storage_bytes,
-                );
-                let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-                let post = system
-                    .clone_state_with_budget(delayed.discrete(), identity, &mut admission, cancel)
-                    .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
-                let elapsed = system
-                    .clone_rational_with_budget(&step.elapsed, identity, &mut admission, cancel)
-                    .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
-                (post, elapsed)
-            };
+            let post_key = key(&step.target, exec)?;
+            let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+            let post = system
+                .clone_state_with_budget(delayed.discrete(), identity, exec)
+                .map_err(|error| model_key_failure(exec, error))?;
+            // The retained delay is charged as working storage.
+            charge(
+                exec,
+                &mut measure_storage.borrow_mut(),
+                document_limits.storage_bytes,
+                super::candidate::rational_bytes(&step.elapsed),
+            )?;
+            let elapsed = step.elapsed.clone();
             if let Some(choice_source) = step.choice_source.as_deref() {
-                retain_scheduler_choice(&mut scheduler, key(choice_source)?, choice.clone())?;
+                retain_scheduler_choice(&mut scheduler, key(choice_source, exec)?, choice.clone())?;
             }
             steps.push(ProbabilityWitnessStep {
                 choice,
@@ -616,7 +601,7 @@ fn materialize_inner(
             None => return Err(ProbabilityWitnessError::Refused),
         };
         let scheduler_source = match step.choice_source.as_deref() {
-            Some(source) => Some(key(source)?),
+            Some(source) => Some(key(source, exec)?),
             None if !timed && matches!(claim.scheduler(), ProbScheduler::Every) => {
                 Some(source_key.clone())
             }
@@ -634,8 +619,9 @@ fn materialize_inner(
                         .state_key(
                             &state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            exec,
                         )
-                        .map_err(|_| ProbabilityWitnessError::Refused)?
+                        .map_err(|error| witness_key_failure(exec, error))?
                         .1
                 },
                 action.clone(),
@@ -643,7 +629,7 @@ fn materialize_inner(
         }
         let mut matched = None;
         for candidate in system
-            .actions_with_cancel(&state, cancel)
+            .actions(&state, exec)
             .map_err(|stop| {
                 ProbabilityWitnessError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
             })?
@@ -659,7 +645,7 @@ fn materialize_inner(
                     continue;
                 }
                 for (transition, post) in candidate_draw.successors {
-                    if target_matches_model(system, &step.target, &post)? {
+                    if target_matches_model(system, &step.target, &post, exec)? {
                         if matched.is_some() {
                             if step.draw.is_some() {
                                 return Err(ProbabilityWitnessError::Refused);
@@ -676,19 +662,20 @@ fn materialize_inner(
         };
         if let (Some(timed), Some(current)) = (timed_system.as_ref(), timed_state.as_ref()) {
             let delayed = timed
-                .delay(current, &step.elapsed)
+                .delay(current, &step.elapsed, exec)
                 .map_err(|_| ProbabilityWitnessError::Refused)?
                 .ok_or(ProbabilityWitnessError::Refused)?;
             let post_key = system
                 .state_key(
                     &post,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    exec,
                 )
-                .map_err(|_| ProbabilityWitnessError::Refused)?
+                .map_err(|error| witness_key_failure(exec, error))?
                 .0;
             let mut reached = None;
             for (guarded, next) in timed
-                .steps(&delayed)
+                .steps(&delayed, exec)
                 .map_err(|_| ProbabilityWitnessError::Refused)?
             {
                 if guarded.transition() == &transition
@@ -696,8 +683,9 @@ fn materialize_inner(
                         .state_key(
                             guarded.post(),
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            exec,
                         )
-                        .map_err(|_| ProbabilityWitnessError::Refused)?
+                        .map_err(|error| witness_key_failure(exec, error))?
                         .0
                         == post_key
                 {
@@ -709,8 +697,12 @@ fn materialize_inner(
             }
             timed_state = Some(reached.ok_or(ProbabilityWitnessError::Refused)?);
         }
-        let post_key = key(&step.target)?;
-        let resolved = step.resolved.as_deref().map(key).transpose()?;
+        let post_key = key(&step.target, exec)?;
+        let resolved = step
+            .resolved
+            .as_deref()
+            .map(|resolved| key(resolved, exec))
+            .transpose()?;
         if measured
             && timed_system.is_none()
             && step.resolved.is_some()
@@ -720,29 +712,15 @@ fn materialize_inner(
                 .as_ref()
                 .ok_or(ProbabilityWitnessError::Refused)?;
             let mut storage = measure_storage.borrow_mut();
-            let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
-                exec,
-                &mut storage,
-                document_limits.storage_bytes,
-            );
+            let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
             let raw = system
-                .state_key_bytes_with_budget(
-                    &state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    cancel,
-                )
-                .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
+                .state_key_bytes_with_budget(&state, identity, exec)
+                .map_err(|error| model_key_failure(exec, error))?;
+            charge(exec, &mut storage, document_limits.storage_bytes, raw.len())?;
             let pending = system
-                .pending_key_bytes_with_budget(
-                    action,
-                    &draw,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    cancel,
-                )
-                .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
-            drop(admission);
+                .pending_key_bytes_with_budget(action, &draw, identity, exec)
+                .map_err(|error| model_key_failure(exec, error))?;
+            charge(exec, &mut storage, document_limits.storage_bytes, pending.len())?;
             let pending = super::measure_document::measure_product_key(
                 reference,
                 &raw,
@@ -808,7 +786,7 @@ fn materialize_inner(
     let product_state = if path.steps.is_empty() {
         initial_key.clone()
     } else {
-        key(&path.key)?
+        key(&path.key, exec)?
     };
     Ok((
         ProbabilityUndefinedWitness {
@@ -860,7 +838,10 @@ fn materialize_inner(
 /// One poll of the execution context between materialization steps: a
 /// cancellation settles as cancelled, any other stop as its record.
 #[implements("FR-203-AC-33")]
-fn poll_materialization(exec: &Exec<'_>, cancel: &Cancel) -> Result<(), ProbabilityWitnessError> {
+fn poll_materialization(
+    exec: &EvalContext<'_>,
+    cancel: &Cancel,
+) -> Result<(), ProbabilityWitnessError> {
     if let Some(cause) = cancel.tripped() {
         return Err(ProbabilityWitnessError::Graph(
             ExactProbabilityGraphError::Cancelled(cause),
@@ -870,18 +851,55 @@ fn poll_materialization(exec: &Exec<'_>, cancel: &Cancel) -> Result<(), Probabil
         .map_err(|record| ProbabilityWitnessError::from(ProbabilityDocumentError::Stopped(record)))
 }
 
+/// A state key's failure: an encoding refusal refuses the witness, a stop
+/// keeps its record.
+fn witness_key_failure(
+    exec: &EvalContext<'_>,
+    error: fsl_eval::simulation::StateKeyError,
+) -> ProbabilityWitnessError {
+    match error {
+        fsl_eval::simulation::StateKeyError::Encoding(_) => ProbabilityWitnessError::Refused,
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            ProbabilityWitnessError::from(super::candidate::stop_error(exec, stop))
+        }
+    }
+}
+
+/// A budgeted model key's refusal, its stop kept as its record.
+fn model_key_failure(
+    exec: &EvalContext<'_>,
+    error: fsl_eval::simulation::model::ModelKeyError,
+) -> ProbabilityWitnessError {
+    ProbabilityWitnessError::from(super::candidate::key_refusal(exec, error))
+}
+
+/// Charge `bytes` of retained witness storage against the document's bound.
+fn charge(
+    exec: &EvalContext<'_>,
+    storage: &mut u64,
+    storage_bound: u64,
+    bytes: usize,
+) -> Result<(), ProbabilityWitnessError> {
+    let mut admission = super::candidate::NativeProbabilityAdmission::new(exec, storage, storage_bound);
+    admission
+        .reserve(bytes)
+        .map_err(|_| ProbabilityWitnessError::from(admission.denied()))
+}
+
 #[implements("FR-203-AC-33")]
 fn target_matches_model(
     system: &ModelSystem<'_>,
     target: &crate::exact_probabilistic::ProbKey,
     state: &ModelSimState,
+    exec: &EvalContext<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
     let (raw, _) = system
         .state_key(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            exec,
         )
-        .map_err(|_| ProbabilityWitnessError::Refused)?;
+        .map_err(|error| witness_key_failure(exec, error))?;
     let Some(certificate) = target.certificate_state.as_ref() else {
         return Ok(raw == target.model);
     };
@@ -965,9 +983,9 @@ mod receipt_tests {
         };
         let system = world.system();
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
-        let exec = root.exec();
+        let mut exec = root.exec();
         let (witness, spelled) =
-            materialize_inner(&system, claim, &path, None, &limits, &cancel, &exec)
+            materialize_inner(&system, claim, &path, None, &limits, &cancel, &mut exec)
                 .expect("original materialization");
         assert_eq!(witness.evaluation.site.position, path.position);
         assert_eq!(witness.evaluation.cause, path.cause);
@@ -985,7 +1003,7 @@ mod receipt_tests {
         let mut changed = path.clone();
         changed.initial = u32::MAX;
         assert!(matches!(
-            materialize_inner(&system, claim, &changed, None, &limits, &cancel, &exec),
+            materialize_inner(&system, claim, &changed, None, &limits, &cancel, &mut exec),
             Err(ProbabilityWitnessError::Refused)
         ));
         let mut missing_choice = path.clone();
@@ -999,7 +1017,7 @@ mod receipt_tests {
                     None,
                     &limits,
                     &cancel,
-                    &exec
+                    &mut exec
                 ),
                 Err(ProbabilityWitnessError::Refused)
             ),
@@ -1029,7 +1047,7 @@ mod receipt_tests {
             None,
             &limits,
             &cancel,
-            &exec,
+            &mut exec,
         )
         .expect("native tied decision materialization");
         let decision = every_path
@@ -1058,23 +1076,23 @@ mod receipt_tests {
             &format!("{}\nprobabilistic Q using inf on M under every scheduler on origin {{ long_run_fraction holds(true) weighted by delay >= rational(1,2) }}", crate::timed_world::DENSE),
         );
         let system = world.system();
-        let initial = system
-            .try_initial()
-            .expect("the fixture initial domain constructs")
-            .remove(0);
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let cancel = Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
+        let initial = system
+            .try_initial(&mut exec)
+            .expect("the fixture initial domain constructs")
+            .remove(0);
         let (raw, _) = system
             .state_key(
                 &initial,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &exec,
             )
             .unwrap();
         let key = keys::model_state_key(None, &raw, limits.document, &cancel).unwrap();
-        let actions = system
-            .actions_with_cancel(&initial, &cancel)
-            .unwrap()
-            .unwrap();
+        let actions = system.actions(&initial, &mut exec).unwrap().unwrap();
         assert_eq!(actions.len(), 2);
         let first = fsl_replay::ProductAction::Identity(
             fsl_replay::Schedule::of(&system, &actions[0].identity).unwrap(),

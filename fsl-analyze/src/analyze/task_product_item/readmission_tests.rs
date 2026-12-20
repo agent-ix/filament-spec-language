@@ -82,7 +82,14 @@ fn candidate(
     )
     .unwrap();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let product_root = TestRoot::new();
+    let mut product_exec = product_root.exec();
+    let product = TaskProductSystem::new(
+        TimedSystem::new(&system, "M", &product_exec).unwrap(),
+        "SFp",
+        &product_exec,
+    )
+    .unwrap();
     let outcome = crate::zone_check::check_task_product(
         &product,
         crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
@@ -91,7 +98,7 @@ fn candidate(
     let crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) = outcome else {
         panic!("the one-shot overload has a real miss");
     };
-    let candidate = task_counterexample(&product, &refutation.trace, &claim)
+    let candidate = task_counterexample(&product, &refutation.trace, &claim, &mut product_exec)
         .expect("the real miss has a positive continuation");
     (claim, candidate)
 }
@@ -124,7 +131,14 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
     let (claim, candidate) = candidate(&world);
     let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let product_root = TestRoot::new();
+    let mut product_exec = product_root.exec();
+    let product = TaskProductSystem::new(
+        TimedSystem::new(&system, "M", &product_exec).unwrap(),
+        "SFp",
+        &product_exec,
+    )
+    .unwrap();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     for cancelled in [false, true] {
@@ -133,7 +147,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
         } else {
             TestRoot::new()
         };
-        let exec = root.exec();
+        let mut exec = root.exec();
         let result = readmit_task_counterexample(
             RequestIndex::new(0),
             &product,
@@ -141,7 +155,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
             &claim,
             Some(candidate.clone()),
             &mut fsl_replay::TaskReplayResources {
-                exec: &exec,
+                exec: &mut exec,
                 identity: system.identity_limits(),
             },
             &mut output_owner(),
@@ -183,9 +197,16 @@ fn task_native_seal_keeps_the_original_output_retention_first_denial() {
     let (claim, candidate) = candidate(&world);
     let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let product_root = TestRoot::new();
+    let mut product_exec = product_root.exec();
+    let product = TaskProductSystem::new(
+        TimedSystem::new(&system, "M", &product_exec).unwrap(),
+        "SFp",
+        &product_exec,
+    )
+    .unwrap();
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let mut output = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 3,
         output_bytes: 0,
@@ -198,7 +219,7 @@ fn task_native_seal_keeps_the_original_output_retention_first_denial() {
         &claim,
         Some(candidate),
         &mut fsl_replay::TaskReplayResources {
-            exec: &exec,
+            exec: &mut exec,
             identity: system.identity_limits(),
         },
         &mut output,
@@ -228,9 +249,16 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
     candidate.1["prefix"] = serde_json::json!("not an array");
     let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let product_root = TestRoot::new();
+    let mut product_exec = product_root.exec();
+    let product = TaskProductSystem::new(
+        TimedSystem::new(&system, "M", &product_exec).unwrap(),
+        "SFp",
+        &product_exec,
+    )
+    .unwrap();
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let original = readmit_task_counterexample(
         RequestIndex::new(0),
         &product,
@@ -238,7 +266,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
         &claim,
         Some(candidate),
         &mut fsl_replay::TaskReplayResources {
-            exec: &exec,
+            exec: &mut exec,
             identity: system.identity_limits(),
         },
         &mut output_owner(),
@@ -269,7 +297,14 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
     let (claim, candidate) = candidate(&world);
     let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let product_root = TestRoot::new();
+    let mut product_exec = product_root.exec();
+    let product = TaskProductSystem::new(
+        TimedSystem::new(&system, "M", &product_exec).unwrap(),
+        "SFp",
+        &product_exec,
+    )
+    .unwrap();
     let invoke = || {
         let outcome = crate::zone_check::check_task_product(
             &product,
@@ -277,7 +312,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
         )
         .unwrap();
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         readmitted_report(
             RequestIndex::new(0),
             &product,
@@ -285,7 +320,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             &claim,
             Some(candidate.clone()),
             &mut fsl_replay::TaskReplayResources {
-                exec: &exec,
+                exec: &mut exec,
                 identity: system.identity_limits(),
             },
             outcome,
@@ -303,7 +338,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             crate::zone_check::TaskProductSearchOutcome::Stopped { .. }
         ));
         let root = TestRoot::new();
-        let exec = root.exec();
+        let mut exec = root.exec();
         let report = readmitted_report(
             RequestIndex::new(0),
             &product,
@@ -311,7 +346,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             &claim,
             None,
             &mut fsl_replay::TaskReplayResources {
-                exec: &exec,
+                exec: &mut exec,
                 identity: system.identity_limits(),
             },
             outcome,
@@ -458,9 +493,16 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
     task["transition"]["generation"] = serde_json::json!(99);
     let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let product_root = TestRoot::new();
+    let mut product_exec = product_root.exec();
+    let product = TaskProductSystem::new(
+        TimedSystem::new(&system, "M", &product_exec).unwrap(),
+        "SFp",
+        &product_exec,
+    )
+    .unwrap();
     let root = TestRoot::new();
-    let exec = root.exec();
+    let mut exec = root.exec();
     let result = readmission_result(readmit_task_counterexample(
         RequestIndex::new(0),
         &product,
@@ -468,7 +510,7 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
         &claim,
         Some(candidate),
         &mut fsl_replay::TaskReplayResources {
-            exec: &exec,
+            exec: &mut exec,
             identity: system.identity_limits(),
         },
         &mut output_owner(),

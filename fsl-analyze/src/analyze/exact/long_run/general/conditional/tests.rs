@@ -21,14 +21,14 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             let base = world.system();
             let cancel = Cancel::new();
             let root = TestRoot::with_cancel(&cancel);
-            let exec = root.exec();
+            let mut exec = root.exec();
             let system = base
-                .scoped_probability_worker(&exec, &cancel)
+                .probability_worker(&mut exec)
                 .expect("one original model worker scope");
-            let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+            let timed = TimedSystem::for_subject(&system, &original.subject(), &exec).unwrap();
             let limits = ExactProbLimits::default();
             let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-            let mut candidate = CandidateBudget::new(document_limits, &exec, &cancel);
+            let mut candidate = CandidateBudget::new(document_limits, &cancel);
             let mut accounting: accounting::Capture =
                 fsl_replay::outcome::accounting::AccountingRecord::new(
                     fsl_foundation::RequestIndex::new(0),
@@ -39,7 +39,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                 original,
                 &limits,
                 &cancel,
-                &mut candidate.admission(),
+                &mut candidate.admission(&exec),
             )
             .unwrap();
             let (parts, document) = prepare(
@@ -52,6 +52,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                 },
                 document_limits,
                 &mut candidate,
+                &mut exec,
                 &mut accounting,
             )
             .expect("retain the typed original preparation cause before terminal conversion");
@@ -99,14 +100,20 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let base = world.system();
         let cancel = Cancel::new();
         let root = TestRoot::with_cancel(&cancel);
-        let exec = root.exec();
-        let system = base.scoped_probability_worker(&exec, &cancel).unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let mut exec = root.exec();
+        let system = base.probability_worker(&mut exec).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
         let limits = ExactProbLimits::default();
         let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
-        let mut candidate = CandidateBudget::new(document_limits, &exec, &cancel);
-        let grid = kernel::derive_grid(&timed, claim, &limits, &cancel, &mut candidate.admission())
-            .unwrap();
+        let mut candidate = CandidateBudget::new(document_limits, &cancel);
+        let grid = kernel::derive_grid(
+            &timed,
+            claim,
+            &limits,
+            &cancel,
+            &mut candidate.admission(&exec),
+        )
+        .unwrap();
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
@@ -125,7 +132,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             },
             document_limits,
             &cancel,
-            candidate.admission(),
+            candidate.admission(&exec),
         )
         .unwrap();
         let count = source.product.states.len();
@@ -137,7 +144,9 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             .unwrap()
             .checked_sub(available)
             .unwrap();
-        candidate.reserve(usize::try_from(fill).unwrap()).unwrap();
+        candidate
+            .reserve(&exec, usize::try_from(fill).unwrap())
+            .unwrap();
         let paid = candidate.retained;
         if case == 2 {
             cancel.cancel(CancelCause::Deadline);
@@ -153,6 +162,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             &limits,
             document_limits.storage_bytes,
             &mut candidate,
+            &mut exec,
             &cancel,
         );
         match (case, result) {

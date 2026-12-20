@@ -9,8 +9,13 @@ use super::*;
 fn record(
     input: &PackageModelInput<'_>,
     claim: &super::super::ResolvedClaim,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<TerminalRecord>, fsl_eval::simulation::model::PendingPackageForm> {
-    let Some((model, failure)) = input.source_model_refusal_for_occurrence(&claim.item.claim)?
+    let Some((model, failure)) = input.source_model_refusal_for_occurrence(
+        &claim.item.claim,
+        exec.bounds(),
+        exec.builder(),
+    )?
     else {
         return Ok(None);
     };
@@ -47,6 +52,7 @@ pub(super) fn settle(
     routes: &BTreeMap<RequestIndex, Route<'_>>,
     input: Option<&PackageModelInput<'_>>,
     inputs: &BTreeMap<RequestIndex, &PackageModelInput<'_>>,
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<ResolvedItem>, fsl_eval::simulation::model::PendingPackageForm> {
     let settlement = |claim: &super::super::ResolvedClaim| {
         if matches!(routes.get(&claim.item.request_index), Some(Route::Value(_)))
@@ -57,7 +63,7 @@ pub(super) fn settle(
         let Some(input) = inputs.get(&claim.item.request_index).copied().or(input) else {
             return Ok(None);
         };
-        record(input, claim)
+        record(input, claim, exec)
     };
     resolved
         .into_iter()

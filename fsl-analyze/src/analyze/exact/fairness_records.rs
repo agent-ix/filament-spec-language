@@ -21,15 +21,15 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Cancel, Identifier, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use fsl_replay::{
     FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
-    ProbabilityKeyAdmission,
 };
 use ix_trace_rs::implements;
 
+use super::candidate::NativeProbabilityAdmission;
 use super::model_graph::poll;
 
 test_support_public!(pub(super),
@@ -104,7 +104,7 @@ pub fn fairness_records(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     storage: &mut u64,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
     Ok(rows(system, claim, limits, cancel, exec, storage)?
@@ -127,7 +127,7 @@ pub(super) fn fair_records(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     storage: &mut u64,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
     Ok(rows(system, claim, limits, cancel, exec, storage)?
@@ -145,7 +145,7 @@ fn rows(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     storage: &mut u64,
 ) -> Result<Vec<(Vec<u8>, FairnessRecord)>, ProbabilityDocumentError> {
     let mut cx = Charges {
@@ -174,9 +174,7 @@ fn rows(
             std::str::from_utf8(&identity)
                 .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?,
         )?;
-        cx.reserve(operation.name().len())?;
-        let name = Identifier::new(operation.name())
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
+        let name = cx.identifier(operation.name())?;
         let octets = RecordOctets {
             kind: constraint.kind(),
             granularity: constraint.granularity(),
@@ -230,7 +228,7 @@ fn write_timed_fair_document(
     document: &fsl_replay::ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
@@ -284,18 +282,17 @@ impl Encode for RecordOctets<'_> {
     }
 }
 
-/// The item's storage, admitted by the key owner's budget under the route's
-/// execution context.
-struct Charges<'a> {
+/// The item's storage, admitted under the route's execution context.
+struct Charges<'a, 'e> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    exec: &'a Exec<'a>,
+    exec: &'a EvalContext<'e>,
     storage: &'a mut u64,
 }
 
-impl Charges<'_> {
-    fn admission(&mut self) -> ProbabilityKeyAdmission<'_> {
-        ProbabilityKeyAdmission::new(self.exec, self.storage, self.limits.storage_bytes)
+impl Charges<'_, '_> {
+    fn admission(&mut self) -> NativeProbabilityAdmission<'_> {
+        NativeProbabilityAdmission::new(self.exec, self.storage, self.limits.storage_bytes)
     }
 
     fn poll(&mut self) -> Result<(), ProbabilityDocumentError> {
@@ -304,8 +301,21 @@ impl Charges<'_> {
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         let mut admission = self.admission();
-        filament_canonical::Reservation::reserve(&mut admission, bytes)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))
+        admission.reserve(bytes).map_err(|_| admission.denied())
+    }
+
+    /// The operation's name, admitted under the route's text and storage
+    /// limits.
+    fn identifier(&mut self, name: &str) -> Result<Identifier, ProbabilityDocumentError> {
+        self.reserve(name.len())?;
+        Identifier::construct(name.to_owned(), self.exec.bounds(), self.exec.builder()).map_err(
+            |stop| match stop {
+                filament_exact::Stop::Semantic(_) => {
+                    ProbabilityDocumentError::MalformedMember("objective")
+                }
+                other => super::candidate::stop_error(self.exec, other),
+            },
+        )
     }
 
     fn grow<T>(&mut self, rows: &mut Vec<T>) -> Result<(), ProbabilityDocumentError> {
@@ -323,15 +333,13 @@ impl Charges<'_> {
     }
 
     fn declaration(&mut self, text: &str) -> Result<NodeKey, ProbabilityDocumentError> {
-        let mut admission = self.admission();
-        fsl_foundation::node_wire::node_key_from_text_with_budget(text, &mut admission).map_err(
-            |error| match error {
-                fsl_foundation::node_wire::NodeWireError::Denied => {
-                    admission.refusal(ModelKeyError::Denied)
+        fsl_foundation::node_wire::node_key_from_text(text, self.exec.bounds(), self.exec.builder())
+            .map_err(|stop| match stop {
+                filament_exact::Stop::Semantic(_) => {
+                    ProbabilityDocumentError::MalformedMember("objective")
                 }
-                _ => ProbabilityDocumentError::MalformedMember("objective"),
-            },
-        )
+                other => super::candidate::stop_error(self.exec, other),
+            })
     }
 
     /// `value`'s canonical octets, each staged or written byte charged as
@@ -339,20 +347,9 @@ impl Charges<'_> {
     fn encoded(&mut self, value: &impl Encode) -> Result<Vec<u8>, ProbabilityDocumentError> {
         let bytes = self.limits.bytes;
         let mut admission = self.admission();
-        struct Charged<'a, 'b>(&'a mut ProbabilityKeyAdmission<'b>);
-        impl filament_canonical::Reservation for Charged<'_, '_> {
-            fn reserve(
-                &mut self,
-                bytes: usize,
-            ) -> Result<(), filament_canonical::ReservationDenied> {
-                filament_canonical::Reservation::reserve(self.0, bytes)
-            }
-        }
-        super::keys::encode_charged(value, bytes, &mut Charged(&mut admission)).map_err(|error| {
+        super::keys::encode_charged(value, bytes, &mut admission).map_err(|error| {
             match error {
-                filament_canonical::Error::ReservationDenied { .. } => {
-                    admission.refusal(ModelKeyError::Denied)
-                }
+                filament_canonical::Error::ReservationDenied { .. } => admission.denied(),
                 filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::Bytes,
                     bound: limit.bound,

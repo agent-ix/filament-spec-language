@@ -4,7 +4,7 @@
 //! record. No source is compiled; the counter guarantee of FSpec TC-984
 //! case 1 is built as plain data.
 
-use filament_exact::{NodeKey, Origin, PathSegment, Role};
+use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
@@ -28,7 +28,7 @@ use std::sync::Arc;
 pub(super) const PACKAGE: &str = "app@1";
 
 pub(super) fn node_in(package: &str, label: &str) -> NodeKey {
-    NodeKey::new(package, vec![PathSegment::Text(label.to_owned())], 0).expect("a node")
+    super::test_values::node_key(package, vec![PathSegment::Text(label.to_owned())], 0)
 }
 
 pub(super) fn node(label: &str) -> NodeKey {
@@ -74,7 +74,7 @@ fn subject_text() -> String {
 }
 
 fn claim(label: &str) -> OccurrenceKey {
-    OccurrenceKey::new(node(label), Origin::new(Role::new("claim"), 0))
+    OccurrenceKey::new(node(label), super::test_values::origin("claim", 0))
 }
 
 pub(super) fn model_claim_key(stutter: bool, fairness: &[FairnessConstraint]) -> ItemKey {
@@ -298,7 +298,7 @@ pub(super) fn record_json() -> Value {
 }
 
 pub(super) fn node_key_json(node: &NodeKey) -> Value {
-    fsl_foundation::node_wire::node_key_to_json(node).expect("a node")
+    super::key::node_value(node).expect("a node")
 }
 
 /// The request for `declaration` with every item slot `proved`.
@@ -640,7 +640,7 @@ fn a_result_for_another_slot_key_is_invalid_value_at_the_result() {
     let mut rebound = request_for(&declaration);
     let key = key_of(&declaration, TRANSITION);
     let mut other = key.clone();
-    other.claim = OccurrenceKey::new(node_in("app@2", "G"), Origin::new(Role::new("claim"), 0));
+    other.claim = OccurrenceKey::new(node_in("app@2", "G"), super::test_values::origin("claim", 0));
     rebound["slots"][TRANSITION]["result"] = json!({
         "request": item_json(&other, TRANSITION),
         "result": proved_entry(&other, TRANSITION),
@@ -1547,7 +1547,7 @@ fn with(mut entry: Value, members: Value) -> Value {
 #[test]
 fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
     let identity = json!({
-        "node_id": fsl_foundation::node_wire::node_key_to_json(&node("Task"))
+        "node_id": super::key::node_value(&node("Task"))
             .expect("node identity writes"),
         "model": "app@1",
         "ordinal": 0
@@ -1601,7 +1601,7 @@ fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
 #[test]
 fn a_task_search_zone_bound_is_read_by_the_shared_dbm_entry() {
     let identity = json!({
-        "node_id": fsl_foundation::node_wire::node_key_to_json(&node("Task"))
+        "node_id": super::key::node_value(&node("Task"))
             .expect("node identity writes"),
         "model": "app@1",
         "ordinal": 0
@@ -1634,7 +1634,7 @@ fn a_task_search_zone_bound_is_read_by_the_shared_dbm_entry() {
 #[test]
 fn unresolved_task_search_requires_the_unresolved_dynamics_cause() {
     let identity = json!({
-        "node_id": fsl_foundation::node_wire::node_key_to_json(&node("Task"))
+        "node_id": super::key::node_value(&node("Task"))
             .expect("node identity writes"),
         "model": "app@1",
         "ordinal": 0
@@ -1997,7 +1997,7 @@ fn every_result_value_reads_into_its_terminal_value() {
 #[test]
 fn task_search_state_keys_are_unpadded_base64url() {
     let identity = json!({
-        "node_id": fsl_foundation::node_wire::node_key_to_json(&node("Task"))
+        "node_id": super::key::node_value(&node("Task"))
             .expect("node identity writes"),
         "model": "app@1",
         "ordinal": 0

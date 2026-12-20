@@ -5,7 +5,7 @@ use filament_checked::model::temporal::{
     BinaryTemporal, CheckedInterval, CheckedTemporalClause, FormulaNode, TimeSourceKind,
     UnaryTemporal,
 };
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_eval::automaton::{
     grow_policy_storage, Atom, AutomatonError, PolicyStateError, TimedClaim,
 };
@@ -19,12 +19,13 @@ use crate::plan_certificate::RuleStop;
 pub(super) fn admit_timed_policy(
     clause: &CheckedTemporalClause,
     clock: &TimeSourceKind,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     check_work: u64,
 ) -> Result<Option<TimedClaim>, RuleStop> {
     match clock {
         TimeSourceKind::Dense => Ok(Some(
-            TimedClaim::prepare_plan_negation(clause, exec).map_err(PolicyStateError::from)?,
+            TimedClaim::prepare_plan_negation(clause, exec.bounds(), exec.builder())
+                .map_err(PolicyStateError::from)?,
         )),
         TimeSourceKind::Tick { .. } => {
             sampled_shape(clause, exec, check_work)?;
@@ -35,7 +36,7 @@ pub(super) fn admit_timed_policy(
 
 fn sampled_shape(
     clause: &CheckedTemporalClause,
-    exec: &Exec<'_>,
+    exec: &EvalContext<'_>,
     check_work: u64,
 ) -> Result<(), RuleStop> {
     let nodes = clause.formula().nodes();

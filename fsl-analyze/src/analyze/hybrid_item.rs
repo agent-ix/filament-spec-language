@@ -334,9 +334,9 @@ fn run_item<'a>(
                     }
                 };
                 let root = limits.route_root(cancel);
-                let exec = root.exec();
+                let mut exec = root.exec();
                 let visits = HybridVisits::new(
-                    &exec,
+                    &mut exec,
                     limits
                         .engines
                         .get(Setting::HybridMaxSolverSteps)

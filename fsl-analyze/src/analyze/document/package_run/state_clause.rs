@@ -10,7 +10,7 @@ pub(super) fn is_invariant(input: Option<&PackageModelInput<'_>>, claim: &Occurr
         .is_some_and(|clause| clause.invariant)
 }
 
-impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     /// FR-625's item over the state clause `name` (`invariant`, `pre` or
     /// `post`), whose `claim_names` row is on `declaration`, as the source
     /// route's `resolve_one` resolves it: at the clause's node and `claim`
@@ -62,8 +62,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     && row.occurrence.ordinal == ordinal
             })
             .ok_or_else(&pending_requirement_record)?;
-        let Some((record, extent)) =
-            super::super::package_value::operation_contract_record(self.package, row)
+        let Some((record, extent)) = super::super::package_value::operation_contract_record(
+            self.package,
+            row,
+            self.exec.bounds(),
+            self.exec.builder(),
+        )
+        .map_err(|stop| self.stopped(stop))?
         else {
             return Err(pending_requirement_record());
         };
@@ -74,11 +79,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 .input
                 .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             let key = self
-                .package
-                .node_key(declaration)
+                .node_key(declaration)?
                 .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
-            let origin = filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal);
-            let Some(clause) = input.state_clause(&key, &origin) else {
+            let wanted = self.occurrence_key(key, "claim", ordinal)?;
+            let Some(clause) = input.state_clause(wanted.node(), wanted.origin()) else {
                 return Err(pending_requirement_record());
             };
             OccurrenceKey::new(clause.identity.clone(), clause.claim.clone())
@@ -86,13 +90,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             // Pre/post clauses have no EN-1 input. Their admitted requirement
             // row still supplies the exact claim node and occurrence.
             let key = self
-                .package
-                .node_key(&row.claim)
+                .node_key(&row.claim)?
                 .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
-            OccurrenceKey::new(
-                key,
-                filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
-            )
+            self.occurrence_key(key, "claim", ordinal)?
         };
         let extent = ExtentClassification::of(&extent);
         let own_subject = self.own_subject(index, selection)?;
