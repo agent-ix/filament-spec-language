@@ -978,7 +978,8 @@ mod tests {
                 AggregateKind::Sum,
                 PastWindow::Positions { a: 0, b: 1 },
                 1,
-                &Numbers::of(&*ctx),
+                ctx.bounds(),
+                ctx.builder(),
             )
             .expect("valid sum term");
             let aggregate =
@@ -1036,7 +1037,8 @@ mod tests {
                 AggregateKind::Quantile(ratio(1, 2)),
                 PastWindow::Positions { a: 0, b: 3 },
                 1,
-                &Numbers::of(&*ctx),
+                ctx.bounds(),
+                ctx.builder(),
             )
             .expect("a well-formed term");
             let atom = AggregateAtom::new(term, ComparisonOperator::GreaterOrEqual, ratio(0, 1));

@@ -1638,7 +1638,7 @@ mod tests {
     use filament_checked::model::temporal::{
         Activation, BinaryTemporal, FormulaNode, FormulaNodeId, UnaryTemporal,
     };
-    use filament_exact::{Integer, Rational};
+    use filament_exact::{Integer, Rational, StorageBox};
     use ix_trace_rs::trace;
 
     use super::{
@@ -1875,8 +1875,21 @@ mod tests {
         }
     }
 
-    fn q(value: u64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+    /// `numerator / denominator` ticks, held under a fixture owner.
+    fn ratio(numerator: u64, denominator: u64) -> StorageBox<Rational> {
+        let (bounds, storage) = crate::test_support::context();
+        let value = Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            &bounds,
+            &storage,
+        )
+        .expect("a small ratio fits the fixture bounds");
+        StorageBox::admitted(value, &bounds, &storage).expect("the fixture owner holds a ratio")
+    }
+
+    fn q(value: u64) -> StorageBox<Rational> {
+        ratio(value, 1)
     }
 
     /// A random formula of at most `depth` levels over atoms `atoms`, written
@@ -1971,19 +1984,24 @@ mod tests {
             let depth = 1 + u32::try_from(rng.below(5)).expect("fits");
             random(&mut rng, &mut nodes, &mut bounds, &mut atoms, depth);
             let formula = construct::checked_formula(nodes, FormulaNodeId::from_arena_index(0));
-            let mut monitor = TickMonitorReference::new(TickMonitorSpec {
-                formula: &formula,
-                activation: Activation::Each { guarded: false },
-                bounds,
-                uncertainty: Rational::new(Integer::from(1_i64), Integer::from(4_i64))
-                    .expect("nonzero"),
-                width_bits: 20,
-                max_reading_gap: 100,
-                capacities: BTreeMap::new(),
-                activation_capacity: 16,
-                unprojectable: BTreeSet::new(),
-                exact: rng.below(2) == 0,
-            });
+            let (limits, storage) = crate::test_support::context();
+            let mut monitor = TickMonitorReference::new(
+                TickMonitorSpec {
+                    formula: &formula,
+                    activation: Activation::Each { guarded: false },
+                    bounds,
+                    uncertainty: ratio(1, 4),
+                    width_bits: 20,
+                    max_reading_gap: 100,
+                    capacities: BTreeMap::new(),
+                    activation_capacity: 16,
+                    unprojectable: BTreeSet::new(),
+                    exact: rng.below(2) == 0,
+                },
+                &limits,
+                &storage,
+            )
+            .expect("the monitor fits the fixture bounds");
             let mut tick = 0_u64;
             for _ in 0..6 {
                 let step = if rng.below(5) == 0 {

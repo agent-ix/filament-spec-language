@@ -1589,27 +1589,37 @@ mod walk_tests {
             ],
             id(0),
         );
-        let key = NodeKey::new("fixture", vec![PathSegment::Text("c".into())], 0).expect("a key");
-        let clause = construct::checked_temporal_clause(
-            "deep".into(),
-            TemporalProfile::EventPositionFalseExtension,
-            ("t".into(), ValueType::Boolean),
-            "c".into(),
-            key,
-            None,
-            formula,
-            Activation::Origin,
-            None,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            construct::temporal_claim(BTreeMap::new(), false, Vec::new(), BTreeSet::new(), false),
-            CaptureSite::Never,
-            Default::default(),
-            None,
-            false,
-        );
         crate::temporal::testing::with_context(&crate::temporal::testing::bounds(), |ctx| {
+            let key = NodeKey::construct(
+                "fixture".to_owned(),
+                vec![PathSegment::Text("c".into())],
+                0,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("a key");
+            let clause = construct::checked_temporal_clause(
+                "deep".into(),
+                TemporalProfile::EventPositionFalseExtension,
+                ("t".into(), ValueType::Boolean),
+                "c".into(),
+                key,
+                None,
+                formula,
+                Activation::Origin,
+                None,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                construct::temporal_claim(BTreeMap::new(), false, Vec::new(), BTreeSet::new(), false),
+                CaptureSite::Never,
+                Default::default(),
+                None,
+                false,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("a clause");
             ClauseStream::open(&clause, ctx)
                 .expect("a position profile")
                 .expect("an unlimited ctx")

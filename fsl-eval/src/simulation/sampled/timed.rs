@@ -488,32 +488,65 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    fn exact(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a rational")
+    use crate::simulation::test_route::with_ctx;
+
+    fn exact(numerator: i64, denominator: i64, ctx: &EvalContext<'_>) -> Rational {
+        Numbers::of(ctx)
+            .ratio(&Integer::from(numerator), &Integer::from(denominator))
+            .expect("a small rational fits the test bounds")
     }
 
-    fn closed(lower: i64, upper: i64) -> DelayInterval {
-        DelayInterval::closed(exact(lower, 1), exact(upper, 1))
+    fn held_exact(
+        numerator: i64,
+        denominator: i64,
+        ctx: &EvalContext<'_>,
+    ) -> StorageBox<Rational> {
+        held(exact(numerator, denominator, ctx), ctx).expect("the test route holds one rational")
     }
 
-    /// From `lower` to `upper`, each end as its flag says.
-    fn range(lower: (i64, bool), upper: (i64, bool)) -> DelayInterval {
+    fn closed(lower: i64, upper: i64, ctx: &EvalContext<'_>) -> DelayInterval {
+        DelayInterval::closed(&exact(lower, 1, ctx), &exact(upper, 1, ctx), ctx)
+            .expect("ample bounds")
+    }
+
+    /// From `lower` to `upper`, each a fraction with its closedness flag.
+    fn span(
+        lower: ((i64, i64), bool),
+        upper: Option<((i64, i64), bool)>,
+        ctx: &EvalContext<'_>,
+    ) -> DelayInterval {
         DelayInterval::between(
-            (exact(lower.0, 1), lower.1),
-            Some((exact(upper.0, 1), upper.1)),
+            (held_exact(lower.0 .0, lower.0 .1, ctx), lower.1),
+            upper.map(|((numerator, denominator), closed)| {
+                (held_exact(numerator, denominator, ctx), closed)
+            }),
         )
     }
 
-    fn from(lower: i64, closed: bool) -> DelayInterval {
-        DelayInterval::between((exact(lower, 1), closed), None)
+    /// From `lower` to `upper`, each end as its flag says.
+    fn range(lower: (i64, bool), upper: (i64, bool), ctx: &EvalContext<'_>) -> DelayInterval {
+        span(((lower.0, 1), lower.1), Some(((upper.0, 1), upper.1)), ctx)
+    }
+
+    fn from(lower: i64, closed: bool, ctx: &EvalContext<'_>) -> DelayInterval {
+        span(((lower, 1), closed), None, ctx)
     }
 
     /// The delay of rate 1 at `u`, checked to lie in `[low, high]`, each a
     /// count of ten-millionths or millionths over `scale`.
-    fn within(ranges: &[DelayInterval], u: &Rational, low: i64, high: i64, scale: i64) {
-        let delay = conditioned_exponential(&exact(1, 1), ranges, u, 64).expect("a delay");
+    fn within(
+        ranges: &[DelayInterval],
+        u: &Rational,
+        (low, high, scale): (i64, i64, i64),
+        ctx: &EvalContext<'_>,
+    ) {
+        let delay =
+            conditioned_exponential(&exact(1, 1, ctx), ranges, u, 64, ctx).expect("a delay");
+        let numbers = Numbers::of(ctx);
         assert!(
-            delay >= exact(low, scale) && delay <= exact(high, scale),
+            numbers.order(&delay, &exact(low, scale, ctx)).expect("ample bounds") != Ordering::Less
+                && numbers.order(&delay, &exact(high, scale, ctx)).expect("ample bounds")
+                    != Ordering::Greater,
             "{delay:?} is outside [{low}, {high}] / {scale}"
         );
     }
@@ -521,265 +554,328 @@ mod tests {
     #[trace("FSpec-FR-420-AC-2")]
     #[test]
     fn an_exponential_delay_is_the_inverse_of_the_law_conditioned_on_the_window() {
-        // Over [0, 1] at u = 1/2: -ln((1 + e^-1) / 2) = 0.37988549304...
-        let bounded = [closed(0, 1)];
-        within(&bounded, &exact(1, 2), 3_798_854, 3_798_855, 10_000_000);
-        // Over [0, 1] and [2, 3] at u = 15/16: the mass is
-        // (1 - e^-1) + (e^-2 - e^-3) = 0.71766877369..., and the survival value
-        // e^-2 - (u · mass - (1 - e^-1)) = 0.09464136672..., whose
-        // -ln is 2.35766062...
-        let split = [closed(0, 1), closed(2, 3)];
-        within(&split, &exact(15, 16), 2_357_660, 2_357_662, 1_000_000);
-        // Over [0, inf) at u = 1 - 2^-20: 20 ln 2 = 13.86294361119...
-        let unbounded = [from(0, true)];
-        within(
-            &unbounded,
-            &exact(1_048_575, 1_048_576),
-            13_862_943,
-            13_862_944,
-            1_000_000,
-        );
-        // A window that starts later shifts the same law: 5 + 0.379885...
-        let late = [closed(5, 6)];
-        within(&late, &exact(1, 2), 53_798_854, 53_798_855, 10_000_000);
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            // Over [0, 1] at u = 1/2: -ln((1 + e^-1) / 2) = 0.37988549304...
+            let bounded = [closed(0, 1, ctx)];
+            within(
+                &bounded,
+                &exact(1, 2, ctx),
+                (3_798_854, 3_798_855, 10_000_000),
+                ctx,
+            );
+            // Over [0, 1] and [2, 3] at u = 15/16: the mass is
+            // (1 - e^-1) + (e^-2 - e^-3) = 0.71766877369..., and the survival
+            // value e^-2 - (u · mass - (1 - e^-1)) = 0.09464136672..., whose
+            // -ln is 2.35766062...
+            let split = [closed(0, 1, ctx), closed(2, 3, ctx)];
+            within(
+                &split,
+                &exact(15, 16, ctx),
+                (2_357_660, 2_357_662, 1_000_000),
+                ctx,
+            );
+            // Over [0, inf) at u = 1 - 2^-20: 20 ln 2 = 13.86294361119...
+            let unbounded = [from(0, true, ctx)];
+            within(
+                &unbounded,
+                &exact(1_048_575, 1_048_576, ctx),
+                (13_862_943, 13_862_944, 1_000_000),
+                ctx,
+            );
+            // A window that starts later shifts the same law: 5 + 0.379885...
+            let late = [closed(5, 6, ctx)];
+            within(
+                &late,
+                &exact(1, 2, ctx),
+                (53_798_854, 53_798_855, 10_000_000),
+                ctx,
+            );
+        });
     }
 
     #[trace("FSpec-FR-420-AC-2")]
     #[test]
     fn a_union_counts_each_instant_once_and_keeps_excluded_ones_excluded() {
-        let union = DelayInterval::union;
-        assert_eq!(
-            union(vec![closed(4, 5), closed(0, 2), closed(0, 1), closed(2, 3)]),
-            vec![closed(0, 3), closed(4, 5)]
-        );
-        assert_eq!(
-            union(vec![from(1, true), closed(0, 2), closed(3, 4)]),
-            vec![from(0, true)]
-        );
-        // [0, 1) and (1, 2] both exclude 1; either including it joins them.
-        let below = range((0, true), (1, false));
-        let above = range((1, false), (2, true));
-        assert_eq!(
-            union(vec![above.clone(), below.clone()]),
-            vec![below.clone(), above.clone()]
-        );
-        assert_eq!(union(vec![closed(0, 1), above]), vec![closed(0, 2)]);
-        assert_eq!(union(vec![below, closed(1, 2)]), vec![closed(0, 2)]);
-        // (0, 2] and [0, 1] include 0.
-        assert_eq!(
-            union(vec![range((0, false), (2, true)), closed(0, 1)]),
-            vec![closed(0, 2)]
-        );
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            let union = |intervals| DelayInterval::union(intervals, ctx).expect("ample bounds");
+            let closed = |lower, upper| closed(lower, upper, ctx);
+            let range = |lower, upper| range(lower, upper, ctx);
+            assert_eq!(
+                union(vec![closed(4, 5), closed(0, 2), closed(0, 1), closed(2, 3)]),
+                vec![closed(0, 3), closed(4, 5)]
+            );
+            assert_eq!(
+                union(vec![from(1, true, ctx), closed(0, 2), closed(3, 4)]),
+                vec![from(0, true, ctx)]
+            );
+            // [0, 1) and (1, 2] both exclude 1; either including it joins them.
+            let below = range((0, true), (1, false));
+            let above = range((1, false), (2, true));
+            assert_eq!(
+                union(vec![above.clone(), below.clone()]),
+                vec![below.clone(), above.clone()]
+            );
+            assert_eq!(union(vec![closed(0, 1), above]), vec![closed(0, 2)]);
+            assert_eq!(union(vec![below, closed(1, 2)]), vec![closed(0, 2)]);
+            // (0, 2] and [0, 1] include 0.
+            assert_eq!(
+                union(vec![range((0, false), (2, true)), closed(0, 1)]),
+                vec![closed(0, 2)]
+            );
+        });
     }
 
     /// The one sampler choice at `q = 0` takes `u = 0`.
     fn draw_at_zero(
         distribution: &DelayDistribution,
         window: DelayInterval,
-    ) -> Result<Rational, TimedDelayRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<StorageBox<Rational>, TimedDelayRefusal> {
         let at = ChoicePoint {
             seed: 7,
             trace: 0,
             step: 0,
             choice: 0,
         };
-        draw_timed_delay(distribution, &[window], at, 0).map(|draw| draw.delay)
+        draw_timed_delay(distribution, &[window], at, 0, ctx).map(|draw| draw.delay)
+    }
+
+    fn uniform_range(lower: i64, upper: i64, ctx: &EvalContext<'_>) -> DelayDistribution {
+        DelayDistribution::UniformRange {
+            lower: exact(lower, 1, ctx),
+            upper: exact(upper, 1, ctx),
+        }
+    }
+
+    fn exponential(rate: i64, ctx: &EvalContext<'_>) -> DelayDistribution {
+        DelayDistribution::Exponential {
+            rate: exact(rate, 1, ctx),
+        }
     }
 
     #[trace("FSpec-FR-420-AC-2")]
     #[test]
     fn a_law_with_no_mass_in_the_window_draws_nothing() {
-        let two_to_six = DelayDistribution::UniformRange {
-            lower: exact(2, 1),
-            upper: exact(6, 1),
-        };
-        // [0, 2) excludes 2; [0, 2] meets [2, 6] in one point of no mass.
-        for window in [range((0, true), (2, false)), closed(0, 2)] {
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            let two_to_six = uniform_range(2, 6, ctx);
+            // [0, 2) excludes 2; [0, 2] meets [2, 6] in one point of no mass.
+            for window in [range((0, true), (2, false), ctx), closed(0, 2, ctx)] {
+                assert_eq!(
+                    draw_at_zero(&two_to_six, window, ctx),
+                    Err(TimedDelayRefusal::NoMass)
+                );
+            }
+            let at_two = uniform_range(2, 2, ctx);
             assert_eq!(
-                draw_at_zero(&two_to_six, window),
+                draw_at_zero(&at_two, closed(0, 2, ctx), ctx),
+                Ok(held_exact(2, 1, ctx))
+            );
+            assert_eq!(
+                draw_at_zero(&at_two, range((0, true), (2, false), ctx), ctx),
                 Err(TimedDelayRefusal::NoMass)
             );
-        }
-        let at_two = DelayDistribution::UniformRange {
-            lower: exact(2, 1),
-            upper: exact(2, 1),
-        };
-        assert_eq!(draw_at_zero(&at_two, closed(0, 2)), Ok(exact(2, 1)));
-        assert_eq!(
-            draw_at_zero(&at_two, range((0, true), (2, false))),
-            Err(TimedDelayRefusal::NoMass)
-        );
-        // A window that is one point is uniform over that point.
-        assert_eq!(
-            draw_at_zero(&DelayDistribution::Uniform, closed(2, 2)),
-            Ok(exact(2, 1))
-        );
+            // A window that is one point is uniform over that point.
+            assert_eq!(
+                draw_at_zero(&DelayDistribution::Uniform, closed(2, 2, ctx), ctx),
+                Ok(held_exact(2, 1, ctx))
+            );
+        });
     }
 
     #[trace("FSpec-FR-420-AC-2")]
     #[test]
     fn a_draw_reports_its_probability_and_whether_it_used_its_choice() {
-        let at = ChoicePoint {
-            seed: 7,
-            trace: 0,
-            step: 0,
-            choice: 0,
-        };
-        let draw = |distribution: &DelayDistribution, windows: &[DelayInterval], q| {
-            let drawn = draw_timed_delay(distribution, windows, at, q).expect("a draw");
-            (drawn.probability, drawn.consumed_choice)
-        };
-        let two_points = [closed(1, 1), closed(3, 3)];
-        let three_points = [closed(1, 1), closed(3, 3), closed(5, 5)];
-        let at_two = DelayDistribution::UniformRange {
-            lower: exact(2, 1),
-            upper: exact(2, 1),
-        };
-        let rate = DelayDistribution::Exponential { rate: exact(1, 1) };
-        for q in [0, 8] {
-            // Uniform over finitely many points, at any grid.
-            assert_eq!(
-                draw(&DelayDistribution::Uniform, &two_points, q),
-                (exact(1, 2), true)
-            );
-            assert_eq!(
-                draw(&DelayDistribution::Uniform, &three_points, q),
-                (exact(1, 3), true)
-            );
-            // One delay is determined, however long the window.
-            assert_eq!(draw(&at_two, &[closed(0, 4)], q), (exact(1, 1), false));
-            assert_eq!(
-                draw(&DelayDistribution::Uniform, &[closed(2, 2)], q),
-                (exact(1, 1), false)
-            );
-        }
-        for law in [DelayDistribution::Uniform, rate] {
-            assert_eq!(draw(&law, &[closed(0, 4)], 0), (exact(1, 1), false));
-            assert_eq!(draw(&law, &[closed(0, 4)], 8), (exact(1, 256), true));
-        }
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            let at = ChoicePoint {
+                seed: 7,
+                trace: 0,
+                step: 0,
+                choice: 0,
+            };
+            let draw = |distribution: &DelayDistribution, windows: &[DelayInterval], q| {
+                let drawn = draw_timed_delay(distribution, windows, at, q, ctx).expect("a draw");
+                (drawn.probability, drawn.consumed_choice)
+            };
+            let closed = |lower, upper| closed(lower, upper, ctx);
+            let two_points = [closed(1, 1), closed(3, 3)];
+            let three_points = [closed(1, 1), closed(3, 3), closed(5, 5)];
+            let at_two = uniform_range(2, 2, ctx);
+            let ratio = |numerator, denominator| held_exact(numerator, denominator, ctx);
+            for q in [0, 8] {
+                // Uniform over finitely many points, at any grid.
+                assert_eq!(
+                    draw(&DelayDistribution::Uniform, &two_points, q),
+                    (ratio(1, 2), true)
+                );
+                assert_eq!(
+                    draw(&DelayDistribution::Uniform, &three_points, q),
+                    (ratio(1, 3), true)
+                );
+                // One delay is determined, however long the window.
+                assert_eq!(draw(&at_two, &[closed(0, 4)], q), (ratio(1, 1), false));
+                assert_eq!(
+                    draw(&DelayDistribution::Uniform, &[closed(2, 2)], q),
+                    (ratio(1, 1), false)
+                );
+            }
+            for law in [DelayDistribution::Uniform, exponential(1, ctx)] {
+                assert_eq!(draw(&law, &[closed(0, 4)], 0), (ratio(1, 1), false));
+                assert_eq!(draw(&law, &[closed(0, 4)], 8), (ratio(1, 256), true));
+            }
+        });
     }
 
     #[trace("FSpec-FR-420-AC-2", "FSpec-FR-420-AC-16")]
     #[test]
     fn an_excluded_end_is_never_drawn() {
-        // (2, 4] at u = 0, q = 0: half the length inside the open end.
-        let open = range((2, false), (4, true));
-        assert_eq!(
-            draw_at_zero(&DelayDistribution::Uniform, open),
-            Ok(exact(3, 1))
-        );
-        // An included lower end is drawn.
-        assert_eq!(
-            draw_at_zero(&DelayDistribution::Uniform, closed(2, 4)),
-            Ok(exact(2, 1))
-        );
-        // [0, 1) and [2, 3] at u = 1/2 is the boundary at length 1: the open
-        // end 1 is not drawn, but 1 - 1/4 at q = 1.
-        let split = [range((0, true), (1, false)), closed(2, 3)];
-        assert_eq!(
-            conditioned_uniform(&split, &exact(1, 2), 1),
-            Ok(exact(3, 4))
-        );
-        // The same boundary at an included end is drawn.
-        let split = [closed(0, 1), closed(2, 3)];
-        assert_eq!(
-            conditioned_uniform(&split, &exact(1, 2), 1),
-            Ok(exact(1, 1))
-        );
-        // A point beside an interval has no mass.
-        let beside = [closed(0, 0), closed(2, 3)];
-        assert_eq!(
-            conditioned_uniform(&beside, &exact(0, 1), 1),
-            Ok(exact(2, 1))
-        );
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            // (2, 4] at u = 0, q = 0: half the length inside the open end.
+            let open = range((2, false), (4, true), ctx);
+            assert_eq!(
+                draw_at_zero(&DelayDistribution::Uniform, open, ctx),
+                Ok(held_exact(3, 1, ctx))
+            );
+            // An included lower end is drawn.
+            assert_eq!(
+                draw_at_zero(&DelayDistribution::Uniform, closed(2, 4, ctx), ctx),
+                Ok(held_exact(2, 1, ctx))
+            );
+            // [0, 1) and [2, 3] at u = 1/2 is the boundary at length 1: the
+            // open end 1 is not drawn, but 1 - 1/4 at q = 1.
+            let split = [range((0, true), (1, false), ctx), closed(2, 3, ctx)];
+            assert_eq!(
+                conditioned_uniform(&split, &exact(1, 2, ctx), 1, ctx),
+                Ok(exact(3, 4, ctx))
+            );
+            // The same boundary at an included end is drawn.
+            let split = [closed(0, 1, ctx), closed(2, 3, ctx)];
+            assert_eq!(
+                conditioned_uniform(&split, &exact(1, 2, ctx), 1, ctx),
+                Ok(exact(1, 1, ctx))
+            );
+            // A point beside an interval has no mass.
+            let beside = [closed(0, 0, ctx), closed(2, 3, ctx)];
+            assert_eq!(
+                conditioned_uniform(&beside, &exact(0, 1, ctx), 1, ctx),
+                Ok(exact(2, 1, ctx))
+            );
+        });
     }
 
     #[trace("FSpec-FR-420-AC-16")]
     #[test]
     fn a_quantile_on_an_excluded_end_moves_in_by_two_to_the_minus_q_plus_one() {
-        // (2, 4] at u = 0, q = 2: the raw delay 2 is excluded, so the delay
-        // is 2 + (4 - 2) / 2^(2+1) = 2 + 2/8 = 9/4.
-        let open = range((2, false), (4, true));
-        let drawn = conditioned_uniform(&[open], &exact(0, 1), 2).expect("a draw");
-        assert_eq!(drawn, exact(9, 4));
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            // (2, 4] at u = 0, q = 2: the raw delay 2 is excluded, so the
+            // delay is 2 + (4 - 2) / 2^(2+1) = 2 + 2/8 = 9/4.
+            let open = range((2, false), (4, true), ctx);
+            let drawn =
+                conditioned_uniform(&[open], &exact(0, 1, ctx), 2, ctx).expect("a draw");
+            assert_eq!(drawn, exact(9, 4, ctx));
+        });
     }
 
     #[trace("FSpec-FR-420-AC-2")]
     #[trace("FSpec-FR-420-AC-17")]
     #[test]
     fn an_exponential_delay_moves_inside_the_window_then_rounds_up_to_the_grid() {
-        // (2, inf) at rate 2, u = 0, q = 0: the raw delay 2 is excluded, so
-        // it moves to 2 + (1/2) / 2^(0+1) = 9/4, which rounds up to the
-        // multiple of 2^0, 3.
-        let rate = DelayDistribution::Exponential { rate: exact(2, 1) };
-        assert_eq!(draw_at_zero(&rate, from(2, false)), Ok(exact(3, 1)));
-        // (2, 4] at rate 1, q = 0: 2 + 2/2 = 3, already a multiple.
-        let rate = DelayDistribution::Exponential { rate: exact(1, 1) };
-        assert_eq!(
-            draw_at_zero(&rate, range((2, false), (4, true))),
-            Ok(exact(3, 1))
-        );
-        // A uniform delay is never rounded: (2, 5/2] at u = 0 is
-        // 2 + (1/2) / 2 = 9/4, off the grid of 2^0.
-        let open = DelayInterval::between((exact(2, 1), false), Some((exact(5, 2), true)));
-        assert_eq!(
-            draw_at_zero(&DelayDistribution::Uniform, open),
-            Ok(exact(9, 4))
-        );
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            // (2, inf) at rate 2, u = 0, q = 0: the raw delay 2 is excluded,
+            // so it moves to 2 + (1/2) / 2^(0+1) = 9/4, which rounds up to the
+            // multiple of 2^0, 3.
+            assert_eq!(
+                draw_at_zero(&exponential(2, ctx), from(2, false, ctx), ctx),
+                Ok(held_exact(3, 1, ctx))
+            );
+            // (2, 4] at rate 1, q = 0: 2 + 2/2 = 3, already a multiple.
+            assert_eq!(
+                draw_at_zero(&exponential(1, ctx), range((2, false), (4, true), ctx), ctx),
+                Ok(held_exact(3, 1, ctx))
+            );
+            // A uniform delay is never rounded: (2, 5/2] at u = 0 is
+            // 2 + (1/2) / 2 = 9/4, off the grid of 2^0.
+            let open = span(((2, 1), false), Some(((5, 2), true)), ctx);
+            assert_eq!(
+                draw_at_zero(&DelayDistribution::Uniform, open, ctx),
+                Ok(held_exact(9, 4, ctx))
+            );
+        });
     }
 
     #[trace("FSpec-FR-420-AC-18")]
     #[test]
     fn an_exponential_delay_with_no_grid_point_in_its_interval_has_no_draw() {
-        // [1/2, 3/4] at q = 0: the raw delay 1/2 rounds up to 1, outside, and
-        // no multiple of 1 lies in the interval.
-        let narrow = DelayInterval::between((exact(1, 2), true), Some((exact(3, 4), true)));
-        let rate = DelayDistribution::Exponential { rate: exact(1, 1) };
-        assert_eq!(
-            draw_at_zero(&rate, narrow),
-            Err(TimedDelayRefusal::NoGridPoint)
-        );
-        // (2, 5/2] at q = 0: 2 + (1/2) / 2 = 9/4 rounds up to 3, outside,
-        // and 2 is excluded, so there is none.
-        let open = DelayInterval::between((exact(2, 1), false), Some((exact(5, 2), true)));
-        assert_eq!(
-            draw_at_zero(&rate, open),
-            Err(TimedDelayRefusal::NoGridPoint)
-        );
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            // [1/2, 3/4] at q = 0: the raw delay 1/2 rounds up to 1, outside,
+            // and no multiple of 1 lies in the interval.
+            let narrow = span(((1, 2), true), Some(((3, 4), true)), ctx);
+            assert_eq!(
+                draw_at_zero(&exponential(1, ctx), narrow, ctx),
+                Err(TimedDelayRefusal::NoGridPoint)
+            );
+            // (2, 5/2] at q = 0: 2 + (1/2) / 2 = 9/4 rounds up to 3, outside,
+            // and 2 is excluded, so there is none.
+            let open = span(((2, 1), false), Some(((5, 2), true)), ctx);
+            assert_eq!(
+                draw_at_zero(&exponential(1, ctx), open, ctx),
+                Err(TimedDelayRefusal::NoGridPoint)
+            );
+        });
     }
 
     #[trace("FSpec-FR-420-AC-18")]
     #[test]
     fn an_exponential_delay_rounded_out_of_its_interval_is_the_last_grid_point_inside() {
-        // (1, 9/4] at rate 1, q = 1 (grid 1/2), u = 1 - 2^-20: the quantile
-        // is just below 9/4 and above 2, so it rounds up to 5/2, outside;
-        // the largest multiple of 1/2 in the interval is 2.
-        let window = DelayInterval::between((exact(1, 1), false), Some((exact(9, 4), true)));
-        let u = exact(1_048_575, 1_048_576);
-        assert_eq!(
-            conditioned_exponential(&exact(1, 1), &[window], &u, 1),
-            Ok(exact(2, 1))
-        );
-        // The same window with an open upper end 9/4 gives the same 2.
-        let window = DelayInterval::between((exact(1, 1), false), Some((exact(9, 4), false)));
-        assert_eq!(
-            conditioned_exponential(&exact(1, 1), &[window], &u, 1),
-            Ok(exact(2, 1))
-        );
-        // (1, 2) at q = 1: 2 is excluded, so the last multiple inside is 3/2
-        // when the quantile is above it.
-        let window = DelayInterval::between((exact(1, 1), false), Some((exact(2, 1), false)));
-        assert_eq!(
-            conditioned_exponential(&exact(1, 1), &[window], &u, 1),
-            Ok(exact(3, 2))
-        );
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            let one = exact(1, 1, ctx);
+            // (1, 9/4] at rate 1, q = 1 (grid 1/2), u = 1 - 2^-20: the
+            // quantile is just below 9/4 and above 2, so it rounds up to 5/2,
+            // outside; the largest multiple of 1/2 in the interval is 2.
+            let u = exact(1_048_575, 1_048_576, ctx);
+            let window = span(((1, 1), false), Some(((9, 4), true)), ctx);
+            assert_eq!(
+                conditioned_exponential(&one, &[window], &u, 1, ctx),
+                Ok(exact(2, 1, ctx))
+            );
+            // The same window with an open upper end 9/4 gives the same 2.
+            let window = span(((1, 1), false), Some(((9, 4), false)), ctx);
+            assert_eq!(
+                conditioned_exponential(&one, &[window], &u, 1, ctx),
+                Ok(exact(2, 1, ctx))
+            );
+            // (1, 2) at q = 1: 2 is excluded, so the last multiple inside is
+            // 3/2 when the quantile is above it.
+            let window = span(((1, 1), false), Some(((2, 1), false)), ctx);
+            assert_eq!(
+                conditioned_exponential(&one, &[window], &u, 1, ctx),
+                Ok(exact(3, 2, ctx))
+            );
+        });
     }
 
     #[test]
     fn an_exponential_law_has_no_mass_on_points() {
-        assert_eq!(
-            conditioned_exponential(&exact(1, 1), &[closed(1, 1)], &exact(1, 2), 64),
-            Err(TimedDelayRefusal::NoMass)
-        );
+        with_ctx(|ctx| {
+            let ctx = &*ctx;
+            assert_eq!(
+                conditioned_exponential(
+                    &exact(1, 1, ctx),
+                    &[closed(1, 1, ctx)],
+                    &exact(1, 2, ctx),
+                    64,
+                    ctx
+                ),
+                Err(TimedDelayRefusal::NoMass)
+            );
+        });
     }
 }

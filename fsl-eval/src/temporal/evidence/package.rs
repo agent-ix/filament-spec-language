@@ -1055,11 +1055,12 @@ mod tests {
             let numbers = Numbers::of(&*ctx);
             assert_eq!(
                 operation_of(&FormulaNode::Aggregate, &numbers),
-                Some(("filament.op.temporal.aggregate", None))
+                Ok(Some(("filament.op.temporal.aggregate", None)))
             );
             assert_eq!(
-                operation_of(&FormulaNode::Holds, &numbers).map(|(identity, _)| identity),
-                Some("filament.op.temporal.holds")
+                operation_of(&FormulaNode::Holds, &numbers)
+                    .map(|operation| operation.map(|(identity, _)| identity)),
+                Ok(Some("filament.op.temporal.holds"))
             );
         });
     }

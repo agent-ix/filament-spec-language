@@ -483,25 +483,37 @@ mod tests {
 
     use super::*;
 
-    fn ms(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+    /// A bound `numerator / denominator` ms.
+    type Bound = (ClockOp, i64, i64);
+
+    fn ratio(numerator: i64, denominator: i64, ctx: &EvalContext<'_>) -> Rational {
+        Numbers::of(ctx)
+            .ratio(&Integer::from(numerator), &Integer::from(denominator))
+            .expect("a small ratio fits the test bounds")
     }
 
-    fn half() -> Rational {
-        Rational::new(Integer::from(1_i64), Integer::from(2_i64)).expect("nonzero")
+    fn ms(value: i64, ctx: &EvalContext<'_>) -> Rational {
+        ratio(value, 1, ctx)
     }
 
-    fn clocked(parts: &[&[(ClockOp, Rational)]]) -> TimedReading {
+    fn clocked(parts: &[&[Bound]], ctx: &EvalContext<'_>) -> TimedReading {
         TimedReading::Clocked(
             parts
                 .iter()
                 .map(|part| {
                     part.iter()
-                        .map(|(op, bound)| PlaceConstraint::new(0, *op, bound.clone()))
+                        .map(|&(op, numerator, denominator)| {
+                            PlaceConstraint::new(0, op, ratio(numerator, denominator, ctx))
+                        })
                         .collect()
                 })
                 .collect(),
         )
+    }
+
+    fn valuation(value: i64, ctx: &EvalContext<'_>) -> ClockValuation {
+        ClockValuation::new(vec![ms(value, ctx)], ctx.bounds(), ctx.builder())
+            .expect("a one-place valuation fits the test storage")
     }
 
     fn interval(lower: Rational, lower_closed: bool, upper: Option<(Rational, bool)>) -> DelaySpan {
@@ -512,65 +524,81 @@ mod tests {
         }
     }
 
+    fn held_after(reading: &TimedReading, at: &ClockValuation, ctx: &EvalContext<'_>) -> DelaySet {
+        reading
+            .holds_after(at, ctx)
+            .expect("ample bounds")
+            .expect("a truth value")
+    }
+
     /// FR-230 "Clock constraints and guards" over a stutter position: at
     /// `x = 1 ms`, `x >= 2 ms` holds after `[1 ms, inf)`, `x > 1 ms` after
     /// every delay, and `x <= 1/2 ms` after none.
     #[trace("TC-709")]
     #[test]
     fn a_clock_constraint_holds_after_the_delays_its_bound_cuts() {
-        let at = ClockValuation::new(vec![ms(1)]);
-        let cases = [
-            (
-                clocked(&[&[(ClockOp::GreaterOrEqual, ms(2))]]),
-                vec![interval(ms(1), true, None)],
-            ),
-            (
-                clocked(&[&[(ClockOp::Greater, ms(1))]]),
-                vec![interval(ms(0), false, None)],
-            ),
-            (clocked(&[&[(ClockOp::LessOrEqual, half())]]), Vec::new()),
-            (
-                clocked(&[&[(ClockOp::Equal, ms(3))]]),
-                vec![interval(ms(2), true, Some((ms(2), true)))],
-            ),
-            (
-                clocked(&[&[(ClockOp::Greater, ms(1)), (ClockOp::Less, ms(3))]]),
-                vec![interval(ms(0), false, Some((ms(2), false)))],
-            ),
-        ];
-        for (reading, expected) in cases {
-            assert_eq!(
-                reading.holds_after(&at).expect("a truth value").intervals(),
-                expected.as_slice(),
-                "{reading:?}"
-            );
-        }
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let ctx = &*ctx;
+            let at = valuation(1, ctx);
+            let cases = [
+                (
+                    clocked(&[&[(ClockOp::GreaterOrEqual, 2, 1)]], ctx),
+                    vec![interval(ms(1, ctx), true, None)],
+                ),
+                (
+                    clocked(&[&[(ClockOp::Greater, 1, 1)]], ctx),
+                    vec![interval(ms(0, ctx), false, None)],
+                ),
+                (clocked(&[&[(ClockOp::LessOrEqual, 1, 2)]], ctx), Vec::new()),
+                (
+                    clocked(&[&[(ClockOp::Equal, 3, 1)]], ctx),
+                    vec![interval(ms(2, ctx), true, Some((ms(2, ctx), true)))],
+                ),
+                (
+                    clocked(&[&[(ClockOp::Greater, 1, 1), (ClockOp::Less, 3, 1)]], ctx),
+                    vec![interval(ms(0, ctx), false, Some((ms(2, ctx), false)))],
+                ),
+            ];
+            for (reading, expected) in cases {
+                assert_eq!(
+                    held_after(&reading, &at, ctx).intervals(),
+                    expected.as_slice(),
+                    "{reading:?}"
+                );
+            }
+        });
     }
 
     /// Two parts that touch are one interval; two that do not stay two.
     #[trace("TC-709")]
     #[test]
     fn the_parts_of_a_clock_predicate_are_one_union() {
-        let at = ClockValuation::new(vec![ms(0)]);
-        let touching = clocked(&[
-            &[(ClockOp::LessOrEqual, ms(1))],
-            &[(ClockOp::Greater, ms(1)), (ClockOp::Less, ms(2))],
-        ]);
-        assert_eq!(
-            touching
-                .holds_after(&at)
-                .expect("a truth value")
-                .intervals(),
-            [interval(ms(0), false, Some((ms(2), false)))]
-        );
-        let apart = clocked(&[&[(ClockOp::Less, ms(1))], &[(ClockOp::Greater, ms(1))]]);
-        assert_eq!(
-            apart.holds_after(&at).expect("a truth value").intervals(),
-            [
-                interval(ms(0), false, Some((ms(1), false))),
-                interval(ms(1), false, None)
-            ]
-        );
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let ctx = &*ctx;
+            let at = valuation(0, ctx);
+            let touching = clocked(
+                &[
+                    &[(ClockOp::LessOrEqual, 1, 1)],
+                    &[(ClockOp::Greater, 1, 1), (ClockOp::Less, 2, 1)],
+                ],
+                ctx,
+            );
+            assert_eq!(
+                held_after(&touching, &at, ctx).intervals(),
+                [interval(ms(0, ctx), false, Some((ms(2, ctx), false)))]
+            );
+            let apart = clocked(
+                &[&[(ClockOp::Less, 1, 1)], &[(ClockOp::Greater, 1, 1)]],
+                ctx,
+            );
+            assert_eq!(
+                held_after(&apart, &at, ctx).intervals(),
+                [
+                    interval(ms(0, ctx), false, Some((ms(1, ctx), false))),
+                    interval(ms(1, ctx), false, None)
+                ]
+            );
+        });
     }
 
     /// Wake's idle tail starts at `x = 1 ms` and the window `[0, 4 ms]` holds
@@ -580,42 +608,41 @@ mod tests {
     #[trace("TC-709")]
     #[test]
     fn a_clock_predicate_is_constant_on_a_tail_only_where_no_bound_cuts_it() {
-        let at = ClockValuation::new(vec![ms(1)]);
-        let upto = ms(3);
-        assert_eq!(
-            clocked(&[&[(ClockOp::Greater, ms(1))]]).constant_after(&at, Some(&upto)),
-            Some(true)
-        );
-        assert_eq!(
-            clocked(&[&[(ClockOp::GreaterOrEqual, ms(2))]]).constant_after(&at, Some(&upto)),
-            None
-        );
-        assert_eq!(
-            clocked(&[&[(ClockOp::LessOrEqual, half())]]).constant_after(&at, Some(&upto)),
-            Some(false)
-        );
-        assert_eq!(
-            clocked(&[&[(ClockOp::GreaterOrEqual, ms(5))]]).constant_after(&at, Some(&upto)),
-            Some(false)
-        );
-        assert!(matches!(
-            clocked(&[&[(ClockOp::Greater, ms(1))]]).at(&at),
-            PredicateReading::False
-        ));
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let ctx = &*ctx;
+            let at = valuation(1, ctx);
+            let upto = ms(3, ctx);
+            let constant = |bound: Bound| {
+                clocked(&[&[bound]], ctx)
+                    .constant_after(&at, Some(&upto), ctx)
+                    .expect("ample bounds")
+            };
+            assert_eq!(constant((ClockOp::Greater, 1, 1)), Some(true));
+            assert_eq!(constant((ClockOp::GreaterOrEqual, 2, 1)), None);
+            assert_eq!(constant((ClockOp::LessOrEqual, 1, 2)), Some(false));
+            assert_eq!(constant((ClockOp::GreaterOrEqual, 5, 1)), Some(false));
+            assert!(matches!(
+                clocked(&[&[(ClockOp::Greater, 1, 1)]], ctx).at(&at, ctx),
+                Ok(PredicateReading::False)
+            ));
+        });
     }
 
     /// A predicate over the discrete state holds after every delay or none.
     #[trace("TC-709")]
     #[test]
     fn a_discrete_reading_is_constant_at_every_delay() {
-        let at = ClockValuation::new(vec![ms(1)]);
-        assert_eq!(
-            TimedReading::Discrete(PredicateReading::True).holds_after(&at),
-            Some(DelaySet::every())
-        );
-        assert_eq!(
-            TimedReading::Discrete(PredicateReading::False).constant_after(&at, None),
-            Some(false)
-        );
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let ctx = &*ctx;
+            let at = valuation(1, ctx);
+            assert_eq!(
+                TimedReading::Discrete(PredicateReading::True).holds_after(&at, ctx),
+                Ok(Some(DelaySet::every(ctx).expect("ample bounds")))
+            );
+            assert_eq!(
+                TimedReading::Discrete(PredicateReading::False).constant_after(&at, None, ctx),
+                Ok(Some(false))
+            );
+        });
     }
 }
