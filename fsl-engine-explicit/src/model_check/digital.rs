@@ -53,25 +53,31 @@ use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{
+    evaluate_rational_arithmetic, order_numbers, CancelCause, Integer, OrderedOperands,
+    OrderingOperator, Outcome, Rational, RationalArithmetic, Stop,
+};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{
-    position_automaton, translate_position_clause, Atom, AutomatonError, ClockedEdge, Letter,
-    Monitor, PositionAutomaton, StateId,
+    position_automaton, translate_position_clause, Atom, AutomatonError, Letter, Monitor,
+    PositionAutomaton, StateId, TimedClaimError,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, FairnessError, Graph, Identity, Vertex};
-use fsl_eval::model_subject::{ModelInstance, ModelLetters};
+use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, ClockValuation, GuardedStep,
-    ModelSimState, TimedState, TimedStop, TimedSystem, TimedVacuity,
+    ModelKeyError, ModelSimState, TimedState, TimedStop, TimedSystem, TimedVacuity,
 };
-use fsl_eval::simulation::NotSimulated;
+use fsl_eval::simulation::{ExpansionStop, NotSimulated, StateKeyError};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::source::Span;
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceVerdict};
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
+use num_bigint::BigInt;
 use std::num::NonZeroUsize;
 
 use super::digitisable::{digitisation_decline, DigitalItem};
@@ -213,11 +219,64 @@ impl From<DigitalRefusal> for Halt {
     }
 }
 
-impl From<fsl_eval::simulation::ExpansionStop> for Halt {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
-        Self::Refusal(DigitalRefusal::Instances(
-            NotSimulated::native_construction(stop),
-        ))
+/// A kernel stop as the run's end: a bound or an interruption of the route
+/// is the run's stopped outcome with `stats`; a semantic or physical stop,
+/// which has no route record, refuses the run carrying the stop unchanged.
+fn stop_halt(stop: Stop, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
+    match exec::record(ctx, stop) {
+        Ok(record) => {
+            let (cause, limit) = exec::incomplete(record);
+            Halt::Outcome(Box::new(ModelCheckOutcome::Stopped {
+                cause,
+                limit,
+                stats,
+            }))
+        }
+        Err(stop) => DigitalRefusal::Instances(NotSimulated::Stopped(stop)).into(),
+    }
+}
+
+/// An expansion stop as the run's end: a carried kernel stop stays the
+/// stop ([`stop_halt`]); any other is the instance set's construction
+/// refusal.
+fn expansion_halt(stop: ExpansionStop, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
+    match stop.into_kernel_stop() {
+        Ok(stop) => stop_halt(stop, stats, ctx),
+        Err(stop) => DigitalRefusal::Instances(NotSimulated::native_construction(stop)).into(),
+    }
+}
+
+/// A claim-automaton failure as the run's end: a kernel stop or a
+/// cancellation stays a stop, the state limit is `max_automaton_states`,
+/// and any other failure is a form the route does not read.
+fn claim_halt(error: TimedClaimError, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
+    match error {
+        TimedClaimError::Stopped(stop) => stop_halt(stop, stats, ctx),
+        TimedClaimError::Automaton(AutomatonError::Cancelled(cause)) => {
+            stop_halt(Stop::Cancelled { cause }, stats, ctx)
+        }
+        TimedClaimError::Automaton(AutomatonError::StateLimit { limit }) => {
+            Halt::Outcome(Box::new(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: Some(ReachedLimit {
+                    limit: ModelCheckLimit::MaxAutomatonStates,
+                    value: limit,
+                }),
+                stats,
+            }))
+        }
+        TimedClaimError::Automaton(_) => DigitalRefusal::UnsupportedForm.into(),
+    }
+}
+
+/// The digital result a run that ended before its search settles.
+fn settled(halt: Halt) -> Result<DigitalCheckOutcome, DigitalRefusal> {
+    match halt {
+        Halt::Outcome(outcome) => Ok(DigitalCheckOutcome {
+            outcome: *outcome,
+            non_zeno: None,
+        }),
+        Halt::Refusal(refusal) => Err(refusal),
     }
 }
 
@@ -243,11 +302,11 @@ type CombineDigitalInstances = fn(
 #[implements("FR-126-AC-33", "FR-126-AC-35")]
 pub fn run_digital<L: ModelLetters>(
     request: &DigitalRequest<'_, '_, '_, L>,
-    cancel: &Cancel,
     fingerprint: Option<FingerprintOptions>,
     ceiling: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     combine_instances: CombineDigitalInstances,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<DigitalCheckOutcome, DigitalRefusal> {
     if ceiling == Some(0) {
         return Err(DigitalRefusal::SpillMemoryCeiling);
@@ -258,8 +317,10 @@ pub fn run_digital<L: ModelLetters>(
     if !request.letters.captured_reads().is_empty() {
         return Err(DigitalRefusal::UnsupportedForm);
     }
-    if let Some(strict) = strict_element(request.subject, (request.clause, request.model_facts)) {
-        return Err(DigitalRefusal::Strict(strict));
+    match strict_element(request.subject, (request.clause, request.model_facts), ctx) {
+        Ok(Some(strict)) => return Err(DigitalRefusal::Strict(strict)),
+        Ok(None) => {}
+        Err(stop) => return settled(stop_halt(stop, RunStats::default(), ctx)),
     }
     if let Some(declined) = digitisation_decline(DigitalItem::Temporal {
         subject: request.subject,
@@ -271,47 +332,25 @@ pub fn run_digital<L: ModelLetters>(
         return Err(DigitalRefusal::NotDigitisable(declined));
     }
     let evaluator_clause = request.clause;
-    let value = request.subject.system().value_limits();
-    let budget = Budget::from_settings(&request.limits, value, cancel);
-    let bounds = exec::bounds(value, cancel);
+    let budget = Budget::from_settings(&request.limits, ctx.bounds().cancel());
     let mut automaton = match position_automaton(
         evaluator_clause,
         budget.held_bound(fsl_foundation::held_setting!(
             Setting::ModelCheckMaxAutomatonStates
         )),
-        &bounds,
+        ctx.bounds(),
+        ctx.builder(),
     ) {
         Ok(automaton) => automaton,
         // The run has no state yet, so its stop carries no counts.
-        Err(AutomatonError::Cancelled(source)) => {
-            return Ok(DigitalCheckOutcome {
-                outcome: ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::Cancelled { source },
-                    limit: None,
-                    stats: RunStats::default(),
-                },
-                non_zeno: None,
-            })
-        }
-        Err(AutomatonError::ValueLimit { limit_kind, limit }) => {
-            return Ok(DigitalCheckOutcome {
-                outcome: ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::ValueLimit {
-                            counter: limit_kind,
-                        },
-                        value: limit,
-                    }),
-                    stats: RunStats::default(),
-                },
-                non_zeno: None,
-            })
-        }
-        Err(AutomatonError::StateLimit { .. }) => {
+        Err(
+            error @ (TimedClaimError::Stopped(_)
+            | TimedClaimError::Automaton(AutomatonError::Cancelled(_))),
+        ) => return settled(claim_halt(error, RunStats::default(), ctx)),
+        Err(TimedClaimError::Automaton(AutomatonError::StateLimit { .. })) => {
             return Err(DigitalRefusal::Fault("automaton-initial"))
         }
-        Err(_) => return Err(DigitalRefusal::UnsupportedForm),
+        Err(TimedClaimError::Automaton(_)) => return Err(DigitalRefusal::UnsupportedForm),
     };
     let resident = Resident::new(ceiling);
     let search = Search {
@@ -322,15 +361,11 @@ pub fn run_digital<L: ModelLetters>(
         inputs: 0,
         active: false,
     };
-    let mut run = Digital::new(
-        request,
-        &automaton,
-        cancel,
-        budget,
-        combine_instances,
-        search,
-    )?;
-    let outcome = match run.decide(&mut automaton) {
+    let mut run = match Digital::new(request, &automaton, budget, combine_instances, search, ctx) {
+        Ok(run) => run,
+        Err(halt) => return settled(halt),
+    };
+    let outcome = match run.decide(&mut automaton, ctx) {
         Ok(outcome) => outcome,
         Err(Halt::Outcome(outcome)) => *outcome,
         Err(Halt::Refusal(refusal)) => return Err(refusal),
@@ -387,7 +422,8 @@ fn strict_element(
         &CheckedTemporalClause,
         &fsl_semantics::source::TimedModelFacts,
     ),
-) -> Option<Strict> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Strict>, Stop> {
     let constraint =
         fsl_engine_kernel::exact_probabilistic::model_constraints::model_constraint_sites(
             timed.model(),
@@ -396,14 +432,14 @@ fn strict_element(
         .into_iter()
         .find(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
     if let Some((_, site)) = constraint {
-        return match site {
+        return Ok(match site {
             fsl_semantics::source::TimedSite::PackageOrigin(node) => {
                 Some(Strict::PackageConstraint(node.clone()))
             }
             source => source.source_span().map(Strict::Constraint),
-        };
+        });
     }
-    clause.formula().nodes().iter().find_map(|node| match node {
+    let strict = clause.formula().nodes().iter().find_map(|node| match node {
         FormulaNode::Unary {
             interval: Some(CheckedInterval::Timed(interval)),
             ..
@@ -412,35 +448,110 @@ fn strict_element(
             interval: Some(CheckedInterval::Timed(interval)),
             ..
         } if !interval.lower_closed() || (interval.is_bounded() && !interval.upper_closed()) => {
-            let upper = interval
-                .upper()
-                .map_or_else(|| "*".to_owned(), rational_text);
-            Some(Strict::Interval(format!(
-                "{}{}, {}{}",
-                if interval.lower_closed() { '[' } else { '(' },
-                rational_text(interval.lower()),
-                upper,
-                if interval.upper_closed() { ']' } else { ')' },
-            )))
+            Some(interval)
         }
         _ => None,
-    })
+    });
+    let Some(interval) = strict else {
+        return Ok(None);
+    };
+    let upper = match interval.upper() {
+        Some(upper) => rational_text(upper, ctx)?,
+        None => "*".to_owned(),
+    };
+    Ok(Some(Strict::Interval(format!(
+        "{}{}, {}{}",
+        if interval.lower_closed() { '[' } else { '(' },
+        rational_text(interval.lower(), ctx)?,
+        upper,
+        if interval.upper_closed() { ']' } else { ')' },
+    ))))
 }
 
-fn rational_text(value: &Rational) -> String {
+/// `value` spelled `n` or `n/d`, its parts rendered under the route's bounds.
+fn rational_text(value: &Rational, ctx: &EvalContext<'_>) -> Result<String, Stop> {
+    let numerator = value
+        .numerator()
+        .to_decimal_text(ctx.bounds(), ctx.builder())?;
     if value.is_integer() {
-        value.numerator().as_big().to_string()
-    } else {
-        format!(
-            "{}/{}",
-            value.numerator().as_big(),
-            value.denominator().as_big()
-        )
+        return Ok(numerator.as_str().to_owned());
+    }
+    let denominator = value
+        .denominator()
+        .to_decimal_text(ctx.bounds(), ctx.builder())?;
+    Ok(format!("{}/{}", numerator.as_str(), denominator.as_str()))
+}
+
+/// The rational 0, admitted under the route's bounds.
+fn zero(ctx: &EvalContext<'_>) -> Result<Rational, Stop> {
+    Rational::from_parts(
+        &Integer::zero(),
+        &Integer::one(),
+        ctx.bounds(),
+        ctx.builder(),
+    )
+}
+
+/// `count` clocks at 0.
+fn zeros(count: usize, ctx: &EvalContext<'_>) -> Result<ClockValuation, Stop> {
+    ClockValuation::from_fn(count, ctx.bounds(), ctx.builder(), |_| zero(ctx))
+}
+
+/// The completed value of a bounded kernel operation, or its stop.
+fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(stop),
     }
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+/// `operation` evaluated under the route's bounds.
+fn arithmetic(operation: RationalArithmetic<'_>, ctx: &EvalContext<'_>) -> Result<Rational, Stop> {
+    completed(evaluate_rational_arithmetic(
+        operation,
+        None,
+        ctx.bounds(),
+        ctx.builder(),
+    ))
+}
+
+/// The largest of `values` by a bounded comparison, `None` for none.
+fn largest<'v>(
+    values: impl IntoIterator<Item = &'v Rational>,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<&'v Rational>, Stop> {
+    let mut most: Option<&'v Rational> = None;
+    for value in values {
+        most = Some(match most {
+            Some(held)
+                if !completed(order_numbers(
+                    OrderingOperator::Less,
+                    OrderedOperands::Rationals(held, value),
+                    ctx.bounds(),
+                    ctx.builder(),
+                ))? =>
+            {
+                held
+            }
+            _ => value,
+        });
+    }
+    Ok(most)
+}
+
+/// A copy of `value`, or 0 for none, under the route's bounds.
+fn copy_or_zero(value: Option<&Rational>, ctx: &EvalContext<'_>) -> Result<Rational, Stop> {
+    match value {
+        Some(value) => value.checked_copy(ctx.bounds(), ctx.builder()),
+        None => zero(ctx),
+    }
+}
+
+/// `value` as an unbounded integer, read from its bounded decimal spelling;
+/// `None` only for a spelling that is no decimal integer, a broken invariant.
+fn big(value: &Integer, ctx: &EvalContext<'_>) -> Result<Option<BigInt>, Stop> {
+    let text = value.to_decimal_text(ctx.bounds(), ctx.builder())?;
+    Ok(BigInt::parse_bytes(text.as_bytes(), 10))
 }
 
 /// One vertex of the digital product.
@@ -534,7 +645,6 @@ type CombineInstances = fn(
 struct Digital<'q, 'r, 's, 'a, L> {
     search: Search<'q>,
     request: &'q DigitalRequest<'r, 's, 'a, L>,
-    cancel: &'q Cancel,
     budget: Budget,
     combine_instances: CombineInstances,
     /// One unit, `1 / scale`.
@@ -562,40 +672,65 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     fn new(
         request: &'q DigitalRequest<'r, 's, 'a, L>,
         automaton: &PositionAutomaton,
-        cancel: &'q Cancel,
         budget: Budget,
         combine_instances: CombineInstances,
         search: Search<'q>,
-    ) -> Result<Self, DigitalRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Halt> {
         let timed = request.subject;
-        let mut model_constants: Vec<Rational> =
+        let stats = RunStats::default();
+        let stopped = |stop| stop_halt(stop, stats, ctx);
+        let mut model_constants: Vec<&Rational> =
             fsl_engine_kernel::exact_probabilistic::model_constraints::model_constraints(timed)
                 .into_iter()
-                .map(|constraint| constraint.bound().clone())
+                .map(|constraint| constraint.bound())
                 .collect();
         for resets in timed.model().resets() {
             for reset in resets.resets() {
-                model_constants.push(reset.value().clone());
+                model_constants.push(reset.value());
             }
         }
-        let claim_constants = automaton.all_constants();
-        let scale = digital_grid::common_scale(
-            model_constants
-                .iter()
-                .chain(&claim_constants)
-                .map(|value| value.denominator().as_big().clone()),
-            |_, _| Ok::<(), ()>(()),
+        let claim_constants = automaton
+            .all_constants(ctx.bounds(), ctx.builder())
+            .map_err(|error| claim_halt(error, stats, ctx))?;
+        let mut denominators = Vec::new();
+        for value in model_constants.iter().copied().chain(&claim_constants) {
+            denominators.push(
+                big(value.denominator(), ctx)
+                    .map_err(stopped)?
+                    .ok_or(DigitalRefusal::Fault("digital-scale"))?,
+            );
+        }
+        let scale = match digital_grid::common_scale(denominators, |_, _| {
+            Ok::<(), std::convert::Infallible>(())
+        }) {
+            Ok(scale) => scale,
+            Err(never) => match never {},
+        };
+        let unit = digital_grid::unit(&scale, ctx.bounds(), ctx.builder())
+            .map_err(stopped)?
+            .ok_or(DigitalRefusal::Fault("digital-scale"))?;
+        let model_most = largest(model_constants.iter().copied(), ctx).map_err(stopped)?;
+        let claim_most = largest(&claim_constants, ctx).map_err(stopped)?;
+        let cap = digital_grid::rational_cap(
+            &copy_or_zero(model_most, ctx).map_err(stopped)?,
+            &unit,
+            ctx.bounds(),
+            ctx.builder(),
         )
-        .expect("an unbudgeted clock grid cannot be refused");
-        let unit = digital_grid::unit(scale).ok_or(DigitalRefusal::Fault("digital-scale"))?;
-        let most = |values: &[Rational]| values.iter().cloned().max().unwrap_or_else(zero);
-        let cap = digital_grid::rational_cap(&most(&model_constants), &unit);
-        let automaton_cap = digital_grid::rational_cap(&most(&claim_constants), &unit);
-        let ceiling = most(&model_constants).max(most(&claim_constants));
+        .map_err(stopped)?;
+        let automaton_cap = digital_grid::rational_cap(
+            &copy_or_zero(claim_most, ctx).map_err(stopped)?,
+            &unit,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(stopped)?;
+        let ceiling = largest(model_most.into_iter().chain(claim_most), ctx).map_err(stopped)?;
+        let ceiling = copy_or_zero(ceiling, ctx).map_err(stopped)?;
         Ok(Self {
             search,
             request,
-            cancel,
             budget,
             combine_instances,
             unit,
@@ -615,19 +750,55 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         self.request.subject
     }
 
-    fn poll(&self) -> Result<(), Halt> {
-        if self.cancel.poll() {
-            return Err(self.cancelled());
-        }
-        Ok(())
+    fn poll(&self, ctx: &EvalContext<'_>) -> Result<(), Halt> {
+        exec::poll(ctx).map_err(|stop| self.kernel_stop(stop, ctx))
     }
 
-    fn cancelled(&self) -> Halt {
-        let source = self
-            .cancel
+    /// The route's cancellation, observed by a kernel that reports no cause.
+    fn cancelled(&self, ctx: &EvalContext<'_>) -> Halt {
+        let cause = ctx
+            .bounds()
+            .cancel()
             .cause()
-            .unwrap_or(filament_exact::CancelCause::Requested);
-        self.stopped(IncompleteCause::Cancelled { source }, None)
+            .unwrap_or(CancelCause::Requested);
+        self.kernel_stop(Stop::Cancelled { cause }, ctx)
+    }
+
+    /// A kernel stop at the run's current counts ([`stop_halt`]).
+    fn kernel_stop(&self, stop: Stop, ctx: &EvalContext<'_>) -> Halt {
+        stop_halt(stop, self.stats, ctx)
+    }
+
+    /// An expansion stop at the run's current counts ([`expansion_halt`]).
+    fn expansion(&self, stop: ExpansionStop, ctx: &EvalContext<'_>) -> Halt {
+        expansion_halt(stop, self.stats, ctx)
+    }
+
+    /// A `holds` atom with no reading: a kernel stop stays the stop; any
+    /// other refuses the run naming it.
+    fn atom_halt(&self, stop: AtomStop, ctx: &EvalContext<'_>) -> Halt {
+        match stop {
+            AtomStop::Stopped(stop) => self.kernel_stop(stop, ctx),
+            AtomStop::Unobservable(stop) => self.expansion(stop, ctx),
+            other => DigitalRefusal::Atom(format!("{other:?}")).into(),
+        }
+    }
+
+    /// A state key failure: a kernel stop stays the stop; an encoding
+    /// failure is a broken invariant of the route.
+    fn key_halt(&self, error: StateKeyError, ctx: &EvalContext<'_>) -> Halt {
+        match error {
+            StateKeyError::Stopped(stop) => self.kernel_stop(stop, ctx),
+            StateKeyError::Encoding(_) => DigitalRefusal::Fault("state-key").into(),
+        }
+    }
+
+    /// A timed state key failure, as [`Self::key_halt`].
+    fn model_key_halt(&self, error: ModelKeyError, ctx: &EvalContext<'_>) -> Halt {
+        match error {
+            ModelKeyError::Stopped(stop) => self.kernel_stop(stop, ctx),
+            _ => DigitalRefusal::Fault("state-key").into(),
+        }
     }
 
     fn stopped(&self, cause: IncompleteCause, limit: Option<ReachedLimit>) -> Halt {
@@ -645,98 +816,131 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         )
     }
 
-    fn timed_stop<T>(&self, result: Result<T, TimedStop>) -> Result<T, Halt> {
+    /// A timed move that could not be decided: `max_clocks` ends the run
+    /// with its limit; a kernel stop, observed by the move or carried by its
+    /// expansion, stays the stop; any other leaves the successor undecided.
+    fn timed_stop<T>(
+        &self,
+        result: Result<T, TimedStop>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<T, Halt> {
         result.map_err(|stop| match stop {
             TimedStop::MaxClocks { max_clocks } => {
                 self.limit(ModelCheckLimit::MaxClocks, max_clocks)
             }
-            _ => Halt::Outcome(Box::new(ModelCheckOutcome::Undecided {
-                cause: fsl_replay_base::model_check::outcome::UndecidedCause::UndecidedSuccessor,
-                stats: self.stats,
-            })),
+            TimedStop::PredicateStopped(stop) => self.kernel_stop(stop, ctx),
+            TimedStop::Expansion(stop) => match stop.into_kernel_stop() {
+                Ok(stop) => self.kernel_stop(stop, ctx),
+                Err(_) => self.undecided(),
+            },
+            _ => self.undecided(),
         })
     }
 
-    fn automaton_stop<T>(&self, result: Result<T, AutomatonError>) -> Result<T, Halt> {
-        result.map_err(|error| match error {
-            AutomatonError::StateLimit { limit } => {
-                self.limit(ModelCheckLimit::MaxAutomatonStates, limit)
-            }
-            AutomatonError::Cancelled(_) => self.cancelled(),
-            AutomatonError::ValueLimit { limit_kind, limit } => self.limit(
-                ModelCheckLimit::ValueLimit {
-                    counter: limit_kind,
-                },
-                limit,
-            ),
-            _ => DigitalRefusal::UnsupportedForm.into(),
+    fn undecided(&self) -> Halt {
+        Halt::Outcome(Box::new(ModelCheckOutcome::Undecided {
+            cause: fsl_replay_base::model_check::outcome::UndecidedCause::UndecidedSuccessor,
+            stats: self.stats,
+        }))
+    }
+
+    /// A claim-automaton or monitor failure at the run's current counts
+    /// ([`claim_halt`]).
+    fn automaton_stop<T, E: Into<TimedClaimError>>(
+        &self,
+        result: Result<T, E>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<T, Halt> {
+        result.map_err(|error| claim_halt(error.into(), self.stats, ctx))
+    }
+
+    /// `values`, each saturated at `cap`.
+    fn capped(
+        values: &ClockValuation,
+        cap: &Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ClockValuation, Stop> {
+        let held = values.values();
+        ClockValuation::from_fn(held.len(), ctx.bounds(), ctx.builder(), |place| {
+            digital_grid::cap_rational(&held[place], cap, ctx.bounds(), ctx.builder())
         })
     }
 
-    fn capped(values: &ClockValuation, cap: &Rational) -> ClockValuation {
-        ClockValuation::new(
-            values
-                .values()
-                .iter()
-                .map(|value| digital_grid::cap_rational(value, cap))
-                .collect(),
-        )
-    }
-
-    fn capped_state(&self, state: &TimedState) -> TimedState {
-        TimedState::new(
-            state.discrete().clone(),
-            Self::capped(state.clocks(), &self.cap),
-        )
+    fn capped_state(&self, state: &TimedState, ctx: &EvalContext<'_>) -> Result<TimedState, Halt> {
+        let clocks = Self::capped(state.clocks(), &self.cap, ctx)
+            .map_err(|stop| self.kernel_stop(stop, ctx))?;
+        Ok(TimedState::new(state.discrete().clone(), clocks))
     }
 
     /// The discrete state's canonical bytes.
-    fn discrete_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Halt> {
+    fn discrete_key(&self, state: &ModelSimState, ctx: &EvalContext<'_>) -> Result<Vec<u8>, Halt> {
         self.timed()
             .system()
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+            .state_key(state, IdentityLimits::default(), ctx)
             .map(|(bytes, _)| bytes)
-            .map_err(|_| DigitalRefusal::Fault("state-key").into())
+            .map_err(|error| self.key_halt(error, ctx))
+    }
+
+    /// The timed state's key: its discrete bytes, then its clocks.
+    fn timed_key(&self, state: &TimedState, ctx: &EvalContext<'_>) -> Result<Vec<u8>, Halt> {
+        let mut key = self.discrete_key(state.discrete(), ctx)?;
+        push_clocks(&mut key, state.clocks(), ctx).map_err(|stop| self.kernel_stop(stop, ctx))?;
+        Ok(key)
     }
 
     /// The steps from the capped timed state `state`, computed once.
-    fn steps_of(&mut self, state: &TimedState) -> Result<Vec<(GuardedStep, TimedState)>, Halt> {
-        let mut key = self.discrete_key(state.discrete())?;
-        push_clocks(&mut key, state.clocks());
+    fn steps_of(
+        &mut self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<(GuardedStep, TimedState)>, Halt> {
+        let key = self.timed_key(state, ctx)?;
         if let Some(known) = self.steps.get(&key) {
             return Ok(known.clone());
         }
-        let found = self.timed_stop(self.timed().steps_reading_undefined_as_disabled(state))?;
+        let found = self.timed_stop(
+            self.timed().steps_reading_undefined_as_disabled(state, ctx),
+            ctx,
+        )?;
         self.steps.insert(key, found.clone());
         Ok(found)
     }
 
     /// The vertex a one-unit delay from `state` reaches, capped, or `None`
     /// where the delay is not admissible.
-    fn delayed(&self, state: &TimedState) -> Result<Option<TimedState>, Halt> {
-        let delayed = self.timed_stop(self.timed().delay(state, &self.unit))?;
-        Ok(delayed.map(|state| self.capped_state(&state)))
+    fn delayed(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<TimedState>, Halt> {
+        let delayed = self.timed_stop(self.timed().delay(state, &self.unit, ctx), ctx)?;
+        delayed
+            .map(|state| self.capped_state(&state, ctx))
+            .transpose()
     }
 
-    fn quiescent(&self, state: &TimedState) -> Result<bool, Halt> {
+    fn quiescent(&self, state: &TimedState, ctx: &mut EvalContext<'_>) -> Result<bool, Halt> {
         let discrete = state.discrete();
-        Ok(self.timed_stop(self.timed().is_quiescent(discrete))?
-            && !self.timed_stop(self.timed().is_urgent(discrete))?)
+        Ok(
+            self.timed_stop(self.timed().is_quiescent(discrete, ctx), ctx)?
+                && !self.timed_stop(self.timed().is_urgent(discrete, ctx), ctx)?,
+        )
     }
 
     /// The first step guard or protocol expression the expansion of `state`
     /// evaluated undefined (ADR-018 UE-6), computed once per discrete state.
     #[implements("FR-243-AC-9")]
-    fn guard_undefined(&self, state: &ModelSimState) -> Result<Option<UndefinedGuard>, Halt> {
-        let key = self.discrete_key(state)?;
+    fn guard_undefined(
+        &self,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<UndefinedGuard>, Halt> {
+        let key = self.discrete_key(state, ctx)?;
         if let Some(known) = self.guards.borrow().get(&key) {
             return Ok(known.clone());
         }
         let found = self
-            .timed_stop(self.timed().guarded_expansion(state))?
+            .timed_stop(self.timed().guarded_expansion(state, ctx), ctx)?
             .undefined
             .and_then(|finding| {
                 fsl_replay_base::model_check::counterexample::undefined_finding(
@@ -761,13 +965,14 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         universal: bool,
         state: &ModelSimState,
         initial: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Reading, Halt> {
         // ADR-018 UE-6: a step guard with no value at `state` is an
         // undefined position, whatever the claim reads there. The product
         // read by no claim (`universal`) only asks whether time can diverge
         // and reads the guard as a disabled step.
         if !universal {
-            if let Some(guard) = self.guard_undefined(state)? {
+            if let Some(guard) = self.guard_undefined(state, ctx)? {
                 return Ok(Reading::Undefined(guard.locus, guard.cause));
             }
         }
@@ -778,6 +983,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             universal,
             state,
             initial,
+            ctx,
         )
     }
 
@@ -790,19 +996,17 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         universal: bool,
         state: &ModelSimState,
         initial: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Reading, Halt> {
         if universal {
             return Ok(Reading::Defined(Letter::default()));
         }
         let letters = self.request.letters;
-        let bounds = exec::bounds(self.timed().system().value_limits(), self.cancel);
-        let mut eval = letters.exec(&bounds);
-        let atom_stop = |stop| DigitalRefusal::Atom(format!("{stop:?}"));
         let mut letter = Letter::default();
         if let Some(when) = when {
             match letters
-                .activation(instance, state, &mut eval)
-                .map_err(atom_stop)?
+                .activation(instance, state, ctx)
+                .map_err(|stop| self.atom_halt(stop, ctx))?
             {
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
@@ -818,16 +1022,16 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         };
         if capturing {
             if let CaptureReading::Undefined { capture, cause } = letters
-                .captures(instance, state, &mut eval)
-                .map_err(atom_stop)?
+                .captures(instance, state, ctx)
+                .map_err(|stop| self.atom_halt(stop, ctx))?
             {
                 return Ok(Reading::Undefined(UndefinedLocus::Capture(capture), cause));
             }
         }
         for (index, atom) in atoms.iter().enumerate() {
             match letters
-                .atom(*atom, instance, state, &mut eval)
-                .map_err(atom_stop)?
+                .atom(*atom, instance, state, ctx)
+                .map_err(|stop| self.atom_halt(stop, ctx))?
             {
                 AtomReading::True => {
                     let atom = Atom::new(index).map_err(|_| DigitalRefusal::Fault("atom-index"))?;
@@ -855,29 +1059,45 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         q: StateId,
         letter: Letter,
         clocks: &ClockValuation,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<(StateId, ClockValuation)>, Halt> {
-        let edges = if universal {
-            vec![ClockedEdge {
-                target: q,
-                guard: Vec::new(),
-                resets: Vec::new(),
-            }]
-        } else {
-            self.automaton_stop(automaton.successors(q, letter))?
-        };
-        Ok(edges
-            .into_iter()
-            .filter(|edge| edge.guard.iter().all(|constraint| constraint.holds(clocks)))
-            .map(|edge| {
-                let mut values = clocks.values().to_vec();
-                for &clock in &edge.resets {
-                    if let Some(value) = values.get_mut(clock) {
-                        *value = zero();
-                    }
+        // The product read by no claim stays at `q` with its clocks.
+        if universal {
+            return Ok(vec![(q, clocks.clone())]);
+        }
+        let edges = self.automaton_stop(
+            automaton.successors(q, letter, ctx.bounds(), ctx.builder()),
+            ctx,
+        )?;
+        let stopped = |stop| self.kernel_stop(stop, ctx);
+        let mut reached = Vec::new();
+        for edge in edges.iter() {
+            let mut enabled = true;
+            for constraint in edge.guard.iter() {
+                if !constraint
+                    .holds(clocks, ctx.bounds(), ctx.builder())
+                    .map_err(stopped)?
+                {
+                    enabled = false;
+                    break;
                 }
-                (edge.target, ClockValuation::new(values))
-            })
-            .collect())
+            }
+            if !enabled {
+                continue;
+            }
+            let values = clocks.values();
+            let after =
+                ClockValuation::from_fn(values.len(), ctx.bounds(), ctx.builder(), |place| {
+                    if edge.resets.contains(&place) {
+                        zero(ctx)
+                    } else {
+                        values[place].checked_copy(ctx.bounds(), ctx.builder())
+                    }
+                })
+                .map_err(stopped)?;
+            reached.push((edge.target, after));
+        }
+        Ok(reached)
     }
 
     /// A continuation can start while an outer product is still growing.
@@ -951,15 +1171,15 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         product: &mut Product,
         vertex: DVertex,
         from: Option<(usize, Via)>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), Halt> {
-        let mut key = self.discrete_key(vertex.state.discrete())?;
-        push_clocks(&mut key, vertex.state.clocks());
+        let mut key = self.timed_key(&vertex.state, ctx)?;
         key.extend_from_slice(
             &u64::try_from(vertex.q.index())
                 .unwrap_or(u64::MAX)
                 .to_be_bytes(),
         );
-        push_clocks(&mut key, &vertex.clocks);
+        push_clocks(&mut key, &vertex.clocks, ctx).map_err(|stop| self.kernel_stop(stop, ctx))?;
         key.push(u8::from(vertex.positioned));
         key.push(u8::from(vertex.divergent));
         key.push(u8::from(vertex.tail));
@@ -967,7 +1187,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         let key = self.identity(key);
         if let Some(held) = product.index.get(&key)? {
             if let Some((from, via)) = from {
-                self.add_edge(product, from, held, via)?;
+                self.add_edge(product, from, held, via, ctx)?;
             }
             return Ok(());
         }
@@ -980,7 +1200,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             .admit_size(Setting::ModelCheckMaxAutomatonStates, automaton_states)
         {
             if matches!(stop, BudgetStop::Cancelled(_)) {
-                return Err(self.cancelled());
+                return Err(self.cancelled(ctx));
             }
             return Err(self.limit(
                 ModelCheckLimit::MaxAutomatonStates,
@@ -989,7 +1209,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         }
         if let Err(stop) = self.budget.charge(Setting::ModelCheckMaxStates, 1) {
             if matches!(stop, BudgetStop::Cancelled(_)) {
-                return Err(self.cancelled());
+                return Err(self.cancelled(ctx));
             }
             return Err(self.limit(ModelCheckLimit::MaxStates, limits.max_states));
         }
@@ -1002,7 +1222,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             .index
             .insert(&key, index, self.search.ceiling, &mut product.scratch)?;
         if let Some((from, via)) = from {
-            self.add_edge(product, from, index, via)?;
+            self.add_edge(product, from, index, via, ctx)?;
             product.parent[index] = Some(product.edges.len() - 1);
         }
         Ok(())
@@ -1014,11 +1234,12 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         from: usize,
         to: usize,
         via: Via,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), Halt> {
         let limits = self.request.limits;
         if let Err(stop) = self.budget.charge(Setting::ModelCheckMaxTransitions, 1) {
             if matches!(stop, BudgetStop::Cancelled(_)) {
-                return Err(self.cancelled());
+                return Err(self.cancelled(ctx));
             }
             return Err(self.limit(ModelCheckLimit::MaxTransitions, limits.max_transitions));
         }
@@ -1054,15 +1275,21 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         automaton: &mut PositionAutomaton,
         universal: bool,
         instance: &ModelInstance,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<UndefinedAt>, Halt> {
-        let start = self.automaton_stop(automaton.initial())?;
-        let zeros = ClockValuation::new(vec![zero(); automaton.clock_count()]);
-        for (index, initial) in self.timed().initial()?.iter().enumerate() {
-            self.poll()?;
-            let state = self.capped_state(initial);
-            match self.reading(instance, automaton, universal, state.discrete(), true)? {
+        let start = self.automaton_stop(automaton.initial(ctx.bounds(), ctx.builder()), ctx)?;
+        let zeros =
+            zeros(automaton.clock_count(), ctx).map_err(|stop| self.kernel_stop(stop, ctx))?;
+        let initials = self
+            .timed()
+            .initial(ctx)
+            .map_err(|stop| self.expansion(stop, ctx))?;
+        for (index, initial) in initials.iter().enumerate() {
+            self.poll(ctx)?;
+            let state = self.capped_state(initial, ctx)?;
+            match self.reading(instance, automaton, universal, state.discrete(), true, ctx)? {
                 Reading::Undefined(locus, cause) => {
-                    let admitted = self.continues(automaton, instance, &state)?;
+                    let admitted = self.continues(automaton, instance, &state, ctx)?;
                     let found = admitted_refutation(admitted, || {
                         Ok::<_, Halt>(UndefinedAt {
                             path: Vec::new(),
@@ -1077,7 +1304,9 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                     }
                 }
                 Reading::Defined(letter) => {
-                    for (q, clocks) in self.reads(automaton, universal, start, letter, &zeros)? {
+                    for (q, clocks) in
+                        self.reads(automaton, universal, start, letter, &zeros, ctx)?
+                    {
                         let vertex = DVertex {
                             state: state.clone(),
                             q,
@@ -1087,12 +1316,12 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                             tail: false,
                             initial: Some(index),
                         };
-                        self.add_vertex(product, vertex, None)?;
+                        self.add_vertex(product, vertex, None, ctx)?;
                     }
                 }
             }
         }
-        self.grow(product, automaton, universal, instance)
+        self.grow(product, automaton, universal, instance, ctx)
     }
 
     /// [`Self::build`] from the initial vertices: every vertex they
@@ -1104,29 +1333,32 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         automaton: &mut PositionAutomaton,
         universal: bool,
         instance: &ModelInstance,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<UndefinedAt>, Halt> {
         // Each new vertex is appended once. Its ordinal is its FIFO position.
         let mut at = 0;
         while at < product.vertices.len() {
-            self.poll()?;
-            if let Err(undefined) = self.expand(product, automaton, universal, instance, at)? {
+            self.poll(ctx)?;
+            if let Err(undefined) = self.expand(product, automaton, universal, instance, at, ctx)? {
                 return Ok(Some(undefined));
             }
             at += 1;
         }
         // The idle tails after every stepping vertex.
         for at in 0..product.vertices.len() {
-            self.poll()?;
+            self.poll(ctx)?;
             let vertex = product.vertices[at].clone();
-            if !vertex.tail && self.quiescent(&vertex.state)? {
-                if let Err(undefined) = self.stutter(product, automaton, universal, instance, at)? {
+            if !vertex.tail && self.quiescent(&vertex.state, ctx)? {
+                if let Err(undefined) =
+                    self.stutter(product, automaton, universal, instance, at, ctx)?
+                {
                     return Ok(Some(undefined));
                 }
             }
         }
         while at < product.vertices.len() {
-            self.poll()?;
-            if let Err(undefined) = self.expand(product, automaton, universal, instance, at)? {
+            self.poll(ctx)?;
+            if let Err(undefined) = self.expand(product, automaton, universal, instance, at, ctx)? {
                 return Ok(Some(undefined));
             }
             at += 1;
@@ -1144,19 +1376,22 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         universal: bool,
         instance: &ModelInstance,
         at: usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<(), UndefinedAt>, Halt> {
         let vertex = product.vertices[at].clone();
         if vertex.tail {
-            if let Err(undefined) = self.stutter(product, automaton, universal, instance, at)? {
+            if let Err(undefined) =
+                self.stutter(product, automaton, universal, instance, at, ctx)?
+            {
                 return Ok(Err(undefined));
             }
         } else {
-            for (index, (_, post)) in self.steps_of(&vertex.state)?.into_iter().enumerate() {
-                self.poll()?;
-                let post = self.capped_state(&post);
-                match self.reading(instance, automaton, universal, post.discrete(), false)? {
+            for (index, (_, post)) in self.steps_of(&vertex.state, ctx)?.into_iter().enumerate() {
+                self.poll(ctx)?;
+                let post = self.capped_state(&post, ctx)?;
+                match self.reading(instance, automaton, universal, post.discrete(), false, ctx)? {
                     Reading::Undefined(locus, cause) => {
-                        let admitted = self.continues(automaton, instance, &post)?;
+                        let admitted = self.continues(automaton, instance, &post, ctx)?;
                         let found = admitted_refutation(admitted, || {
                             let mut path = Self::path_to(product, at);
                             let initial = root(product, &path, at)?;
@@ -1181,7 +1416,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                     }
                     Reading::Defined(letter) => {
                         for (q, clocks) in
-                            self.reads(automaton, universal, vertex.q, letter, &vertex.clocks)?
+                            self.reads(automaton, universal, vertex.q, letter, &vertex.clocks, ctx)?
                         {
                             let next = DVertex {
                                 state: post.clone(),
@@ -1192,14 +1427,16 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                                 tail: false,
                                 initial: None,
                             };
-                            self.add_vertex(product, next, Some((at, Via::Step(index))))?;
+                            self.add_vertex(product, next, Some((at, Via::Step(index))), ctx)?;
                         }
                     }
                 }
             }
         }
-        if let Some(later) = self.delayed(&vertex.state)? {
-            let clocks = Self::capped(&vertex.clocks.delayed(&self.unit), &self.automaton_cap);
+        if let Some(later) = self.delayed(&vertex.state, ctx)? {
+            let clocks = self
+                .delayed_clocks(&vertex.clocks, &self.unit, ctx)
+                .map_err(|stop| self.kernel_stop(stop, ctx))?;
             let next = DVertex {
                 state: later,
                 clocks,
@@ -1208,9 +1445,20 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 initial: None,
                 ..vertex
             };
-            self.add_vertex(product, next, Some((at, Via::Delay)))?;
+            self.add_vertex(product, next, Some((at, Via::Delay)), ctx)?;
         }
         Ok(Ok(()))
+    }
+
+    /// The automaton clocks `clocks` after `delay`, each capped.
+    fn delayed_clocks(
+        &self,
+        clocks: &ClockValuation,
+        delay: &Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ClockValuation, Stop> {
+        let later = clocks.delayed(delay, ctx.bounds(), ctx.builder())?;
+        Self::capped(&later, &self.automaton_cap, ctx)
     }
 
     /// The idle-tail stutters from `at`: the state's letter read again.
@@ -1222,35 +1470,42 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         universal: bool,
         instance: &ModelInstance,
         at: usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<(), UndefinedAt>, Halt> {
         let vertex = product.vertices[at].clone();
-        let Some(later) = self.delayed(&vertex.state)? else {
+        let Some(later) = self.delayed(&vertex.state, ctx)? else {
             return Ok(Ok(()));
         };
-        let delay = self
-            .timed()
-            .tick_period()
-            .cloned()
-            .unwrap_or_else(|| Rational::from_integer(Integer::one()));
-        let clocks = Self::capped(&vertex.clocks.delayed(&delay), &self.automaton_cap);
-        let letter = match self.reading(instance, automaton, universal, later.discrete(), false)? {
-            Reading::Defined(letter) => letter,
-            Reading::Undefined(locus, cause) => {
-                let mut path = Self::path_to(product, at);
-                let initial = root(product, &path, at)?;
-                let edge = product.edges.len();
-                self.add_edge(product, at, at, Via::Stutter)?;
-                path.push(edge);
-                return Ok(Err(UndefinedAt {
-                    path,
-                    initial,
-                    locus,
-                    cause,
-                    instance: instance.clone(),
-                }));
-            }
-        };
-        for (q, clocks) in self.reads(automaton, universal, vertex.q, letter, &clocks)? {
+        let clocks = match self.timed().tick_period() {
+            Some(period) => self.delayed_clocks(&vertex.clocks, period, ctx),
+            None => Rational::from_parts(
+                &Integer::one(),
+                &Integer::one(),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .and_then(|one| self.delayed_clocks(&vertex.clocks, &one, ctx)),
+        }
+        .map_err(|stop| self.kernel_stop(stop, ctx))?;
+        let letter =
+            match self.reading(instance, automaton, universal, later.discrete(), false, ctx)? {
+                Reading::Defined(letter) => letter,
+                Reading::Undefined(locus, cause) => {
+                    let mut path = Self::path_to(product, at);
+                    let initial = root(product, &path, at)?;
+                    let edge = product.edges.len();
+                    self.add_edge(product, at, at, Via::Stutter, ctx)?;
+                    path.push(edge);
+                    return Ok(Err(UndefinedAt {
+                        path,
+                        initial,
+                        locus,
+                        cause,
+                        instance: instance.clone(),
+                    }));
+                }
+            };
+        for (q, clocks) in self.reads(automaton, universal, vertex.q, letter, &clocks, ctx)? {
             let next = DVertex {
                 state: later.clone(),
                 q,
@@ -1260,7 +1515,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 tail: true,
                 initial: None,
             };
-            self.add_vertex(product, next, Some((at, Via::Stutter)))?;
+            self.add_vertex(product, next, Some((at, Via::Stutter)), ctx)?;
         }
         Ok(Ok(()))
     }
@@ -1272,13 +1527,14 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         automaton: &PositionAutomaton,
         universal: bool,
         include_divergence: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<FairModel, Halt> {
         let mut transitions: Vec<ModelTransition> = Vec::new();
         let mut graph = Graph::new();
         let mut handles = Vec::with_capacity(product.vertices.len());
         let mut steps = Vec::with_capacity(product.vertices.len());
         for vertex in &product.vertices {
-            let found = self.steps_of(&vertex.state)?;
+            let found = self.steps_of(&vertex.state, ctx)?;
             let mut enabled = Vec::with_capacity(found.len());
             for (step, _) in &found {
                 enabled.push(number(&mut transitions, step.transition()));
@@ -1361,15 +1617,19 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         &mut self,
         product: &Product,
         model: &FairModel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<(usize, Vec<usize>)>, Halt> {
         let all: BTreeSet<Vertex> = model.graph.vertices().collect();
-        let analyses =
-            analyze(&model.graph, &all, &model.constraints, self.cancel).map_err(|error| {
-                match error {
-                    FairnessError::Cancelled => self.cancelled(),
-                    _ => DigitalRefusal::Fault("fairness-analysis").into(),
-                }
-            })?;
+        let analyses = analyze(
+            &model.graph,
+            &all,
+            &model.constraints,
+            ctx.bounds().cancel(),
+        )
+        .map_err(|error| match error {
+            FairnessError::Cancelled => self.cancelled(ctx),
+            _ => DigitalRefusal::Fault("fairness-analysis").into(),
+        })?;
         let Some(component) = Analysis::fair_in(&analyses).next() else {
             return Ok(None);
         };
@@ -1405,32 +1665,32 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         &mut self,
         automaton: &mut PositionAutomaton,
         instance: &ModelInstance,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<TemporalCounterexample>, Halt> {
         let evaluator_clause = self.request.clause;
-        let bounds = exec::bounds(self.timed().system().value_limits(), self.cancel);
         let property = match translate_position_clause(
             evaluator_clause,
             self.request.limits.max_automaton_states,
-            &bounds,
+            ctx.bounds().cancel().clone(),
         ) {
             Ok(property) => property,
             Err(AutomatonError::ProfileNotTranslated { .. }) => return Ok(None),
-            Err(error) => {
-                return self.automaton_stop::<()>(Err(error)).map(|()| None);
-            }
+            Err(error) => return Err(claim_halt(error.into(), self.stats, ctx)),
         };
         let mut monitor =
             match Monitor::bad_prefix(property, self.request.limits.max_automaton_states) {
                 Ok(monitor) => monitor,
                 Err(AutomatonError::NotSafetyAutomaton { .. }) => return Ok(None),
-                Err(error) => {
-                    return self.automaton_stop::<()>(Err(error)).map(|()| None);
-                }
+                Err(error) => return Err(claim_halt(error.into(), self.stats, ctx)),
             };
-        let start = self.automaton_stop(monitor.initial())?;
-        for (initial_state, initial) in self.timed().initial()?.iter().enumerate() {
-            self.poll()?;
-            let state = self.capped_state(initial);
+        let start = self.automaton_stop(monitor.initial(), ctx)?;
+        let initials = self
+            .timed()
+            .initial(ctx)
+            .map_err(|stop| self.expansion(stop, ctx))?;
+        for (initial_state, initial) in initials.iter().enumerate() {
+            self.poll(ctx)?;
+            let state = self.capped_state(initial, ctx)?;
             let Reading::Defined(letter) = self.reading_atoms(
                 instance,
                 monitor.automaton().when(),
@@ -1438,15 +1698,16 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 false,
                 state.discrete(),
                 true,
+                ctx,
             )?
             else {
                 continue;
             };
-            let after = self.automaton_stop(monitor.step(start, letter))?;
+            let after = self.automaton_stop(monitor.step(start, letter), ctx)?;
             // A time-locked initial state is no admitted behaviour: a bad
             // letter read there refutes nothing (FR-239-AC-5).
-            if self.automaton_stop(monitor.is_rejecting(after))?
-                && self.continues(automaton, instance, &state)?
+            if self.automaton_stop(monitor.is_rejecting(after), ctx)?
+                && self.continues(automaton, instance, &state, ctx)?
             {
                 return Ok(Some(TemporalCounterexample {
                     initial_state,
@@ -1476,17 +1737,26 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         "FR-243-AC-8",
         "FR-243-AC-10"
     )]
-    fn decide(&mut self, automaton: &mut PositionAutomaton) -> Result<ModelCheckOutcome, Halt> {
+    fn decide(
+        &mut self,
+        automaton: &mut PositionAutomaton,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ModelCheckOutcome, Halt> {
         let system = self.timed().system();
-        let initial_states = self.timed().initial()?.len();
-        let over = system.claim_instances(&self.request.clause.over().1);
+        let initial_states = self
+            .timed()
+            .initial(ctx)
+            .map_err(|stop| self.expansion(stop, ctx))?
+            .len();
+        let over =
+            system.claim_instances(&self.request.clause.over().1, ctx.bounds(), ctx.builder());
         let instances =
             match claim_start(initial_states, over).map_err(DigitalRefusal::Instances)? {
                 Ok(instances) => instances,
                 Err(vacuity) => return Ok(self.vacuous(vacuity)),
             };
         let start = admitted_start(initial_states, || {
-            let admitted = self.admits_behaviour(automaton, instances.first())?;
+            let admitted = self.admits_behaviour(automaton, instances.first(), ctx)?;
             Ok::<_, Halt>(admitted.then_some(()))
         })?;
         if let Err(vacuity) = start {
@@ -1500,7 +1770,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             let Some(instance) = remaining.next() else {
                 return Ok(None);
             };
-            let verdict = match self.decide_instance(instance) {
+            let verdict = match self.decide_instance(instance, ctx) {
                 Ok(verdict) => verdict,
                 Err(Halt::Refusal(refusal)) => return Err(refusal),
                 Err(Halt::Outcome(outcome)) => Self::halt_verdict(*outcome),
@@ -1530,30 +1800,34 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     fn decide_instance(
         &mut self,
         instance: &ModelInstance,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<InstanceVerdict<ModelCheckOutcome>, Halt> {
         // The claim automaton is this instance's own, so a state limit is
         // counted over what this instance's walk touches (arch ruling Q6).
         let evaluator_clause = self.request.clause;
-        let bounds = exec::bounds(self.timed().system().value_limits(), self.cancel);
         let mut automaton = match position_automaton(
             evaluator_clause,
             self.request.limits.max_automaton_states,
-            &bounds,
+            ctx.bounds(),
+            ctx.builder(),
         ) {
             Ok(automaton) => automaton,
-            Err(error @ (AutomatonError::Cancelled(_) | AutomatonError::ValueLimit { .. })) => {
-                return Err(self.automaton_stop::<()>(Err(error)).unwrap_err())
-            }
-            Err(AutomatonError::StateLimit { .. }) => {
+            Err(
+                error @ (TimedClaimError::Stopped(_)
+                | TimedClaimError::Automaton(AutomatonError::Cancelled(_))),
+            ) => return Err(claim_halt(error, self.stats, ctx)),
+            Err(TimedClaimError::Automaton(AutomatonError::StateLimit { .. })) => {
                 return Err(DigitalRefusal::Fault("automaton-initial").into())
             }
-            Err(_) => return Err(DigitalRefusal::UnsupportedForm.into()),
+            Err(TimedClaimError::Automaton(_)) => {
+                return Err(DigitalRefusal::UnsupportedForm.into())
+            }
         };
         let automaton = &mut automaton;
-        if let Some(counterexample) = self.initial_bad_prefix(automaton, instance)? {
+        if let Some(counterexample) = self.initial_bad_prefix(automaton, instance, ctx)? {
             return Ok(InstanceVerdict::Refuted(self.violated(counterexample)));
         }
-        self.indexed(|run, product| run.decide_product(product, automaton, instance))
+        self.indexed(|run, product| run.decide_product(product, automaton, instance, ctx))
     }
 
     fn decide_product(
@@ -1561,8 +1835,9 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         product: &mut Product,
         automaton: &mut PositionAutomaton,
         instance: &ModelInstance,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<InstanceVerdict<ModelCheckOutcome>, Halt> {
-        let built = self.build(product, automaton, false, instance)?;
+        let built = self.build(product, automaton, false, instance, ctx)?;
         let automaton_states: BTreeSet<usize> = product
             .vertices
             .iter()
@@ -1573,17 +1848,20 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             .automaton_states
             .max(u64::try_from(automaton_states.len()).unwrap_or(u64::MAX));
         if let Some(undefined) = built {
-            let found = self.undefined(product, undefined)?;
+            let found = self.undefined(product, undefined, ctx)?;
             return Ok(InstanceVerdict::Refuted(self.violated(found)));
         }
-        let model = self.fair_model(product, automaton, false, true)?;
-        if let Some((entry, cycle)) = self.fair_cycle(product, &model)? {
-            let found = self.lasso(product, instance, entry, &cycle)?;
+        let model = self.fair_model(product, automaton, false, true, ctx)?;
+        if let Some((entry, cycle)) = self.fair_cycle(product, &model, ctx)? {
+            let found = self.lasso(product, instance, entry, &cycle, ctx)?;
             self.non_zeno = Some(NonZeno::Checked);
             return Ok(InstanceVerdict::Refuted(self.violated(found)));
         }
-        let without_divergence = self.fair_model(product, automaton, false, false)?;
-        if self.fair_cycle(product, &without_divergence)?.is_some() {
+        let without_divergence = self.fair_model(product, automaton, false, false, ctx)?;
+        if self
+            .fair_cycle(product, &without_divergence, ctx)?
+            .is_some()
+        {
             self.non_zeno = Some(NonZeno::Assumed);
         }
         Ok(InstanceVerdict::Proved(ModelCheckOutcome::HoldsReduced {
@@ -1614,14 +1892,15 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         &mut self,
         automaton: &mut PositionAutomaton,
         instance: &ModelInstance,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, Halt> {
         self.indexed(|run, product| {
-            run.build(product, automaton, true, instance)?;
+            run.build(product, automaton, true, instance, ctx)?;
             if product.vertices.iter().any(|vertex| vertex.tail) {
                 return Ok(true);
             }
-            let model = run.fair_model(product, automaton, true, true)?;
-            Ok(run.fair_cycle(product, &model)?.is_some())
+            let model = run.fair_model(product, automaton, true, true, ctx)?;
+            Ok(run.fair_cycle(product, &model, ctx)?.is_some())
         })
     }
 
@@ -1646,43 +1925,52 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         product: &Product,
         initial: usize,
         edges: &[usize],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Vec<ModelStep>, TimedState, Rational), Halt> {
         let mut state = self
             .timed()
-            .initial()?
+            .initial(ctx)
+            .map_err(|stop| self.expansion(stop, ctx))?
             .get(initial)
             .cloned()
             .ok_or(DigitalRefusal::Fault("initial-state"))?;
-        let mut delay = zero();
-        let mut stamp = zero();
+        let mut delay = zero(ctx).map_err(|stop| self.kernel_stop(stop, ctx))?;
+        let mut stamp = zero(ctx).map_err(|stop| self.kernel_stop(stop, ctx))?;
         let mut steps = Vec::new();
         for &edge in edges {
             let edge = product.edges[edge];
             match edge.via {
                 Via::Delay => {
-                    delay = delay.add(&self.unit);
-                    stamp = stamp.add(&self.unit);
-                    state = TimedState::new(
-                        state.discrete().clone(),
-                        state.clocks().delayed(&self.unit),
-                    );
+                    delay = arithmetic(RationalArithmetic::Add(&delay, &self.unit), ctx)
+                        .map_err(|stop| self.kernel_stop(stop, ctx))?;
+                    stamp = arithmetic(RationalArithmetic::Add(&stamp, &self.unit), ctx)
+                        .map_err(|stop| self.kernel_stop(stop, ctx))?;
+                    let clocks = state
+                        .clocks()
+                        .delayed(&self.unit, ctx.bounds(), ctx.builder())
+                        .map_err(|stop| self.kernel_stop(stop, ctx))?;
+                    state = TimedState::new(state.discrete().clone(), clocks);
                 }
                 Via::Step(index) => {
                     let source = &product.vertices[edge.from].state;
                     let (step, _) = self
-                        .steps_of(source)?
+                        .steps_of(source, ctx)?
                         .get(index)
                         .cloned()
                         .ok_or(DigitalRefusal::Fault("edge-step"))?;
-                    state = TimedState::new(step.post().clone(), step.reset(state.clocks()));
+                    let clocks = step
+                        .reset(state.clocks(), ctx.bounds(), ctx.builder())
+                        .map_err(|stop| self.kernel_stop(stop, ctx))?;
+                    state = TimedState::new(step.post().clone(), clocks);
                     let post_state = self
                         .timed()
-                        .state_key(&state)
-                        .map_err(|_| DigitalRefusal::Fault("state-key"))?;
+                        .state_key(&state, ctx)
+                        .map_err(|error| self.model_key_halt(error, ctx))?;
+                    let restart = zero(ctx).map_err(|stop| self.kernel_stop(stop, ctx))?;
                     steps.push(ModelStep {
                         transition: step.transition().clone(),
                         post_state,
-                        delay: Some(std::mem::replace(&mut delay, zero())),
+                        delay: Some(std::mem::replace(&mut delay, restart)),
                     });
                 }
                 Via::Stutter => {}
@@ -1699,6 +1987,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         instance: &ModelInstance,
         entry: usize,
         cycle: &[usize],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<TemporalCounterexample, Halt> {
         let stem = Self::path_to(product, entry);
         let initial = root(product, &stem, entry)?;
@@ -1720,7 +2009,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 .iter()
                 .position(|&edge| product.edges[edge].via == Via::Stutter)
                 .unwrap_or(stem.len());
-            let (prefix, _, _) = self.concrete(product, initial, &stem[..tail])?;
+            let (prefix, _, _) = self.concrete(product, initial, &stem[..tail], ctx)?;
             let entry = prefix.len();
             return Ok(counterexample(
                 prefix,
@@ -1747,25 +2036,41 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             .iter()
             .filter(|&&edge| product.edges[edge].via == Via::Delay)
             .count();
-        let total = self.unit.mul(&Rational::from_integer(Integer::from(units)));
-        // Copies of the loop until each clock it never resets is past the
-        // ceiling at the last copy's entry.
-        let rounds = self
-            .ceiling
-            .div(&total)
-            .ok_or(DigitalRefusal::Fault("loop-delay"))?;
-        let rounds = rounds.numerator().as_big() / rounds.denominator().as_big();
-        let copies = usize::try_from(rounds)
+        // A loop with no delay has no total to divide the ceiling by.
+        if units == 0 {
+            return Err(DigitalRefusal::Fault("loop-delay").into());
+        }
+        let rounds = (|| {
+            let units = Rational::from_parts(
+                &Integer::from(units),
+                &Integer::one(),
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
+            let total = arithmetic(RationalArithmetic::Multiply(&self.unit, &units), ctx)?;
+            // Copies of the loop until each clock it never resets is past the
+            // ceiling at the last copy's entry.
+            let rounds = arithmetic(RationalArithmetic::Divide(&self.ceiling, &total), ctx)?;
+            Ok::<_, Stop>((
+                big(rounds.numerator(), ctx)?,
+                big(rounds.denominator(), ctx)?,
+            ))
+        })()
+        .map_err(|stop| self.kernel_stop(stop, ctx))?;
+        let (Some(numerator), Some(denominator)) = rounds else {
+            return Err(DigitalRefusal::Fault("loop-delay").into());
+        };
+        let copies = usize::try_from(numerator / denominator)
             .unwrap_or(usize::MAX)
             .saturating_add(2);
         let mut edges = stem;
         for _ in 1..copies {
             edges.extend_from_slice(&rotated);
         }
-        let (head, _, _) = self.concrete(product, initial, &edges)?;
+        let (head, _, _) = self.concrete(product, initial, &edges, ctx)?;
         let entry = head.len();
         edges.extend_from_slice(&rotated);
-        let (prefix, _, _) = self.concrete(product, initial, &edges)?;
+        let (prefix, _, _) = self.concrete(product, initial, &edges, ctx)?;
         Ok(counterexample(
             prefix,
             Lasso {
@@ -1782,6 +2087,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         &mut self,
         product: &Product,
         undefined: UndefinedAt,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<TemporalCounterexample, Halt> {
         let UndefinedAt {
             path,
@@ -1790,28 +2096,27 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             cause,
             instance,
         } = undefined;
-        let (prefix, reached, stamp) = self.concrete(product, initial, &path)?;
-        let (discrete_key, _) = self
-            .timed()
-            .system()
-            .state_key(
-                reached.discrete(),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| DigitalRefusal::Fault("state-key"))?;
-        let clocks: Vec<Rational> = self
-            .timed()
-            .places()
-            .iter()
-            .zip(reached.clocks().values())
-            .filter(|(place, _)| self.timed().live(place, reached.discrete()))
-            .map(|(_, value)| value.clone())
-            .collect();
+        let (prefix, reached, stamp) = self.concrete(product, initial, &path, ctx)?;
+        let discrete_key = self.discrete_key(reached.discrete(), ctx)?;
+        let mut clocks: Vec<Rational> = Vec::new();
+        for (place, value) in self.timed().places().iter().zip(reached.clocks().values()) {
+            let live = self
+                .timed()
+                .live(place, reached.discrete(), ctx)
+                .map_err(|stop| self.expansion(stop, ctx))?;
+            if live {
+                clocks.push(
+                    value
+                        .checked_copy(ctx.bounds(), ctx.builder())
+                        .map_err(|stop| self.kernel_stop(stop, ctx))?,
+                );
+            }
+        }
         // The guarded transition of an undefined precondition, which a
         // replay rebuilds the site with.
         let transition = match &locus {
             UndefinedLocus::Contract(_) | UndefinedLocus::Protocol(_) => self
-                .guard_undefined(reached.discrete())?
+                .guard_undefined(reached.discrete(), ctx)?
                 .and_then(|guard| guard.guard_of),
             _ => None,
         };
@@ -1849,29 +2154,30 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         automaton: &mut PositionAutomaton,
         instance: &ModelInstance,
         start: &TimedState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, Halt> {
         if self.request.clause.fairness().is_empty() {
-            return self.diverges(start);
+            return self.diverges(start, ctx);
         }
-        let mut from = self.discrete_key(start.discrete())?;
-        push_clocks(&mut from, start.clocks());
+        let from = self.timed_key(start, ctx)?;
         if let Some(&known) = self.fair_continuation.get(&from) {
             return Ok(known);
         }
         let root = DVertex {
             state: start.clone(),
-            q: self.automaton_stop(automaton.initial())?,
-            clocks: ClockValuation::new(vec![zero(); automaton.clock_count()]),
+            q: self.automaton_stop(automaton.initial(ctx.bounds(), ctx.builder()), ctx)?,
+            clocks: zeros(automaton.clock_count(), ctx)
+                .map_err(|stop| self.kernel_stop(stop, ctx))?,
             positioned: true,
             divergent: false,
             tail: false,
             initial: None,
         };
         let found = self.indexed(|run, product| {
-            run.add_vertex(product, root, None)?;
-            run.grow(product, automaton, true, instance)?;
-            let model = run.fair_model(product, automaton, true, true)?;
-            Ok(run.fair_cycle(product, &model)?.is_some())
+            run.add_vertex(product, root, None, ctx)?;
+            run.grow(product, automaton, true, instance, ctx)?;
+            let model = run.fair_model(product, automaton, true, true, ctx)?;
+            Ok(run.fair_cycle(product, &model, ctx)?.is_some())
         })?;
         self.fair_continuation.insert(from, found);
         Ok(found)
@@ -1880,13 +2186,12 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     /// Whether `start` has a time-divergent continuation: it reaches a
     /// quiescent state, or a cycle that takes a delay. This route's evidence
     /// for the time-lock rule, searched once per state.
-    fn diverges(&mut self, start: &TimedState) -> Result<bool, Halt> {
-        let mut from = self.discrete_key(start.discrete())?;
-        push_clocks(&mut from, start.clocks());
+    fn diverges(&mut self, start: &TimedState, ctx: &mut EvalContext<'_>) -> Result<bool, Halt> {
+        let from = self.timed_key(start, ctx)?;
         if let Some(&known) = self.divergence.get(&from) {
             return Ok(known);
         }
-        let found = self.indexed(|run, product| run.search_divergence(start, product))?;
+        let found = self.indexed(|run, product| run.search_divergence(start, product, ctx))?;
         self.divergence.insert(from, found);
         Ok(found)
     }
@@ -1897,16 +2202,17 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         &mut self,
         start: &TimedState,
         product: &mut Product,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, Halt> {
         let mut states: Vec<TimedState> = Vec::new();
         let mut edges: Vec<(usize, usize, bool)> = Vec::new();
-        let key = |run: &mut Self, state: &TimedState| -> Result<Vec<u8>, Halt> {
-            let mut key = run.discrete_key(state.discrete())?;
-            push_clocks(&mut key, state.clocks());
-            Ok(run.identity(key))
-        };
+        let key =
+            |run: &mut Self, state: &TimedState, ctx: &EvalContext<'_>| -> Result<Vec<u8>, Halt> {
+                let key = run.timed_key(state, ctx)?;
+                Ok(run.identity(key))
+            };
         product.index.insert(
-            &key(self, start)?,
+            &key(self, start, ctx)?,
             0,
             self.search.ceiling,
             &mut product.scratch,
@@ -1916,21 +2222,20 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         while cursor < states.len() {
             let at = cursor;
             cursor += 1;
-            self.poll()?;
+            self.poll(ctx)?;
             let state = states[at].clone();
-            if self.quiescent(&state)? {
+            if self.quiescent(&state, ctx)? {
                 return Ok(true);
             }
-            let mut next: Vec<(TimedState, bool)> = self
-                .steps_of(&state)?
-                .into_iter()
-                .map(|(_, post)| (self.capped_state(&post), false))
-                .collect();
-            if let Some(later) = self.delayed(&state)? {
+            let mut next: Vec<(TimedState, bool)> = Vec::new();
+            for (_, post) in self.steps_of(&state, ctx)? {
+                next.push((self.capped_state(&post, ctx)?, false));
+            }
+            if let Some(later) = self.delayed(&state, ctx)? {
                 next.push((later, true));
             }
             for (post, delay) in next {
-                let found = key(self, &post)?;
+                let found = key(self, &post, ctx)?;
                 let to = match product.index.get(&found)? {
                     Some(to) => to,
                     None => {
@@ -1976,10 +2281,11 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         }
         graph.add_acceptance_set(delays).map_err(fault)?;
         let all: BTreeSet<Vertex> = graph.vertices().collect();
-        let analyses = analyze(&graph, &all, &[], self.cancel).map_err(|error| match error {
-            FairnessError::Cancelled => self.cancelled(),
-            _ => DigitalRefusal::Fault("divergence-analysis").into(),
-        })?;
+        let analyses =
+            analyze(&graph, &all, &[], ctx.bounds().cancel()).map_err(|error| match error {
+                FairnessError::Cancelled => self.cancelled(ctx),
+                _ => DigitalRefusal::Fault("divergence-analysis").into(),
+            })?;
         let found = Analysis::first_fair_in(&analyses).is_some();
         Ok(found)
     }
@@ -2011,13 +2317,25 @@ fn number(transitions: &mut Vec<ModelTransition>, transition: &ModelTransition) 
     Identity::new(u64::try_from(index).unwrap_or(u64::MAX))
 }
 
-/// Append each clock value of `clocks` to `key`.
-fn push_clocks(key: &mut Vec<u8>, clocks: &ClockValuation) {
+/// Append each clock value of `clocks` to `key`, its parts spelled in
+/// decimal under the route's bounds.
+fn push_clocks(
+    key: &mut Vec<u8>,
+    clocks: &ClockValuation,
+    ctx: &EvalContext<'_>,
+) -> Result<(), Stop> {
     for value in clocks.values() {
-        key.extend_from_slice(value.numerator().as_big().to_string().as_bytes());
+        let numerator = value
+            .numerator()
+            .to_decimal_text(ctx.bounds(), ctx.builder())?;
+        key.extend_from_slice(numerator.as_bytes());
         key.push(b'/');
-        key.extend_from_slice(value.denominator().as_big().to_string().as_bytes());
+        let denominator = value
+            .denominator()
+            .to_decimal_text(ctx.bounds(), ctx.builder())?;
+        key.extend_from_slice(denominator.as_bytes());
         key.push(b';');
     }
     key.push(b'|');
+    Ok(())
 }
