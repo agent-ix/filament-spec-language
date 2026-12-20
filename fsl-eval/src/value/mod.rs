@@ -15,6 +15,12 @@ pub mod collections;
 pub mod composite;
 mod expression;
 pub mod stop;
+
+use filament_exact::{
+    Bounds, Integer, IntegerInterval, MapValue, NumericMembershipFailure, PhysicalStop, Rational,
+    RationalDomain, StorageBudget, Stop, Value,
+};
+
 pub(crate) use expression::call_prepared_package_function;
 pub(crate) use expression::evaluate_bare_history_update;
 pub(crate) use expression::evaluate_bare_model_capture;
@@ -62,51 +68,138 @@ pub use expression::{
 
 /// FSpec FR-144 canonical key order of two map keys. Float keys use their
 /// membership identity's IEEE total order; integer and decimal keys use their
-/// mathematical ordering through `compare_keys`.
+/// mathematical ordering through `compare_keys`, under the caller's bounds.
+///
+/// # Errors
+/// The kernel stop of the bounded key comparison.
 pub(crate) fn compare_map_keys(
-    left: &filament_exact::Value,
-    right: &filament_exact::Value,
-) -> Option<std::cmp::Ordering> {
+    left: &Value,
+    right: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<std::cmp::Ordering>, Stop> {
     match (left, right) {
-        (filament_exact::Value::Float(left), filament_exact::Value::Float(right)) => {
-            Some(left.total_order_key().cmp(&right.total_order_key()))
+        (Value::Float(left), Value::Float(right)) => {
+            Ok(Some(left.total_order_key().cmp(&right.total_order_key())))
         }
-        _ => filament_exact::compare_keys(left, right, ctx.bounds(), ctx.builder()),
+        _ => filament_exact::compare_keys(left, right, bounds, storage),
     }
 }
 
 /// The value of the entry of `map` whose key equals `key` in FSpec FR-144
 /// canonical key order: an entry is located by its key's canonical key, so no
 /// member is walked or tested.
+///
+/// # Errors
+/// The kernel stop of a bounded key comparison.
 pub(crate) fn map_entry<'m>(
-    map: &'m filament_exact::MapValue,
-    key: &filament_exact::Value,
-) -> Option<&'m filament_exact::Value> {
-    map.entries()
-        .iter()
-        .find(|(held, _)| compare_map_keys(held, key) == Some(std::cmp::Ordering::Equal))
-        .map(|(_, value)| value)
+    map: &'m MapValue,
+    key: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<&'m Value>, Stop> {
+    for (held, value) in map.entries() {
+        if compare_map_keys(held, key, bounds, storage)? == Some(std::cmp::Ordering::Equal) {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
 }
 
 /// Map entries in FSpec FR-144 canonical key order. Float keys use their
 /// membership identity's IEEE total order; integer and decimal keys use their
-/// mathematical ordering through `compare_keys`.
-pub(crate) fn ordered_map_entries(
-    map: &filament_exact::MapValue,
-) -> Option<Vec<&(filament_exact::Value, filament_exact::Value)>> {
+/// mathematical ordering through `compare_keys`. `None` when two keys are
+/// incomparable.
+///
+/// # Errors
+/// The kernel stop of a bounded key comparison, or the allocation stop of
+/// the entry list.
+pub(crate) fn ordered_map_entries<'m>(
+    map: &'m MapValue,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<&'m (Value, Value)>>, Stop> {
     use std::cmp::Ordering;
 
     let mut entries = Vec::new();
-    entries.try_reserve(map.entries().len()).ok()?;
+    entries.try_reserve(map.entries().len()).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: map
+                .entries()
+                .len()
+                .saturating_mul(std::mem::size_of::<&(Value, Value)>()),
+        })
+    })?;
     entries.extend(map.entries().iter());
     let mut incomparable = false;
+    let mut stopped = None;
     entries.sort_unstable_by(|(left, _), (right, _)| {
-        compare_map_keys(left, right).unwrap_or_else(|| {
-            incomparable = true;
-            Ordering::Equal
-        })
+        if stopped.is_some() {
+            return Ordering::Equal;
+        }
+        match compare_map_keys(left, right, bounds, storage) {
+            Ok(Some(ordering)) => ordering,
+            Ok(None) => {
+                incomparable = true;
+                Ordering::Equal
+            }
+            Err(stop) => {
+                stopped = Some(stop);
+                Ordering::Equal
+            }
+        }
     });
-    (!incomparable).then_some(entries)
+    if let Some(stop) = stopped {
+        return Err(stop);
+    }
+    Ok((!incomparable).then_some(entries))
+}
+
+/// Whether `interval` holds `value`, under the route's integer-size limit
+/// and cancellation.
+///
+/// # Errors
+/// The value-limit or cancellation stop of the bounded membership test.
+pub(crate) fn interval_contains(
+    interval: &IntegerInterval,
+    value: &Integer,
+    bounds: &Bounds,
+) -> Result<bool, Stop> {
+    interval
+        .try_contains_bounded(value, bounds.limits().integer_bits, bounds.cancel())
+        .map_err(membership_stop)
+}
+
+/// Whether `domain` holds `value`, under the route's integer-size limit and
+/// cancellation.
+///
+/// # Errors
+/// The value-limit or cancellation stop of the bounded membership test.
+pub(crate) fn domain_contains(
+    domain: &RationalDomain,
+    value: &Rational,
+    bounds: &Bounds,
+) -> Result<bool, Stop> {
+    domain
+        .try_contains_bounded(value, bounds.limits().integer_bits, bounds.cancel())
+        .map_err(membership_stop)
+}
+
+/// The stop a bounded membership test reports instead of an answer.
+pub(crate) fn membership_stop(failure: NumericMembershipFailure) -> Stop {
+    use filament_exact::{LimitKind, Needed};
+    match failure {
+        NumericMembershipFailure::UnsupportedSize {
+            measured_bits,
+            limit_bits,
+            ..
+        } => Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: limit_bits,
+            needed: Needed::Exact(measured_bits),
+        },
+        NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
+    }
 }
 
 // `CheckedPackageEvaluation` is the trait that carries `call` and `evaluate`
