@@ -342,12 +342,12 @@ pub fn sample_timed_from(
             let post_state = key_of(system, &race_step.state, ctx)?;
             let step = SampledStep {
                 transition: TransitionId::Operation(race_step.transition),
-                delay: Some(Numbers::of(ctx).copy(&race_step.delay)?),
+                delay: Some(race_step.delay.clone()),
                 post_state,
                 draws: race_step.draws,
-                random: Vec::new(),
-                probability: Numbers::of(ctx).copy(&race_step.probability)?,
-                rewards,
+                random: StorageBox::admitted(Vec::new(), ctx.bounds(), ctx.builder())?,
+                probability: race_step.probability.clone(),
+                rewards: StorageBox::admitted(rewards, ctx.bounds(), ctx.builder())?,
             };
             if passes {
                 break 'run SampleEnd::Crossing(Box::new(step));
@@ -406,7 +406,7 @@ pub(crate) fn quiescent_end(
     if let Some((locked, delay)) = time_locked(system, state, remaining.as_ref(), ctx)? {
         return Ok(SampleEnd::TimeLock {
             state: key_of(system, &locked, ctx)?,
-            stamp: Numbers::of(ctx).add(stamp, &delay)?,
+            stamp: boxed(Numbers::of(ctx).add(stamp, &delay)?, ctx)?,
         });
     }
     let tail = match window_end {
@@ -656,7 +656,7 @@ fn tick_step(
     };
     let model = system.model_system();
     let key = key_of(system, state, ctx)?;
-    let taken = take_enabled_step(model, workload, &actions, &key, at)
+    let taken = take_enabled_step(model, workload, &actions, &key, at, ctx)
         .map_err(|stop| TimedSampleStop::Step(Box::new(stop)))?;
     let TransitionId::Operation(transition) = &taken.transition else {
         return Err(TimedRaceStop::StateKey.into());
@@ -672,7 +672,7 @@ fn tick_step(
     let post_state = key_of(system, &next, ctx)?;
     let sampled = SampledStep {
         transition: taken.transition,
-        delay: Some(Numbers::of(ctx).zero()?),
+        delay: Some(boxed(Numbers::of(ctx).zero()?, ctx)?),
         post_state,
         draws: taken.draws,
         random: taken.random,
@@ -740,8 +740,9 @@ pub fn sample_timed_race(
             });
         }
         let point = ChoicePoint { choice, ..at };
-        let drawn = match draw_timed_delay(distribution, &window.intervals, point, q) {
+        let drawn = match draw_timed_delay(distribution, &window.intervals, point, q, ctx) {
             Ok(drawn) => drawn,
+            Err(TimedDelayRefusal::Stopped(stop)) => return Err(stop.into()),
             Err(TimedDelayRefusal::NoMass) => continue,
             Err(TimedDelayRefusal::NoGridPoint) => return Err(TimedRaceStop::NoGridDelay),
             Err(TimedDelayRefusal::Internal(fault)) => return Err(TimedRaceStop::Internal(fault)),
@@ -765,8 +766,8 @@ pub fn sample_timed_race(
         } = drawn;
         let candidate = Candidate {
             step: window.transition,
-            delay: boxed(delay, ctx)?,
-            delay_probability: boxed(probability, ctx)?,
+            delay,
+            delay_probability: probability,
             choice: drew,
             ties: Vec::new(),
         };
@@ -815,7 +816,7 @@ pub fn sample_timed_race(
             choice: candidate.choice,
             value: DrawValue::Delay {
                 identity: candidate.step.transition().clone(),
-                delay: Numbers::of(ctx).copy(&candidate.delay)?,
+                delay: candidate.delay.clone(),
             },
         });
     }
