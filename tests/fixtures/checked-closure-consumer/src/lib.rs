@@ -2,10 +2,12 @@
 //! A CG-shaped external caller enters FSL only through fsl-replay.
 
 use filament_eval::{
-    Admission, Body, BodyFactory, BodyFailure, Evaluation, FamilyOutcome, Resume, Transition,
+    Admission, Body, BodyFactory, BodyFailure, Evaluation, Exec, FamilyOutcome, Resume,
+    StorageLimits, Transition,
 };
-use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Bounds, Cancel, Integer, Outcome, Value, ValueLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
+use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_replay::{
     acquire_checked_closure, call_site, AdmittedContext, ApplicationEnvironment, DependencyInput,
     EmittedUnit, Identifier, QualifiedName, ReplayLimits, SourceIdentity, StageLimits,
@@ -27,7 +29,7 @@ impl Body for GeneratedCall {
         &mut self,
         input: Resume,
         _context: &mut filament_eval::LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(_) => Ok(Transition::Done(Evaluation {
@@ -105,26 +107,33 @@ pub fn run() {
         Ok(Admission::Accepted)
     );
     let environment = ApplicationEnvironment::new(ObjectClosure::default());
-    let limit = 1000;
-    let mut meter = Meter::new(ScalarLimits {
-        integer_bits: limit,
-        decimal_digits: limit,
-        scale_expansion: limit,
-        text_input_bytes: limit,
-        text_scalars: limit,
-        normalized_scalars: limit,
-        unit_edges: limit,
-        value_occurrences: limit,
-        work_units: limit,
-        result_units: limit,
-        projection_bytes: limit,
-    });
+    let bounds = Bounds::new(
+        ValueLimits {
+            integer_bits: 1000,
+            decimal_digits: 1000,
+            scale_expansion: 1000,
+            text_input_bytes: 1000,
+            text_scalars: 1000,
+            normalized_scalars: 1000,
+            unit_edges: 1000,
+            value_occurrences: 1000,
+        },
+        Cancel::new(),
+    );
+    let mut ctx = EvalContext::route_root(
+        &bounds,
+        StorageLimits::default(),
+        StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
     let session = registry
         .begin_call_default(
             &selection,
             vec![Value::Integer(Integer::from(3_u64))],
             &environment,
-            &mut meter,
+            ctx.exec_mut(),
         )
         .expect("admitted call");
     let result = match session.step() {
