@@ -93,14 +93,17 @@ pub(super) fn spine_run_document(
             }
         }
         CallOutcome::Undefined { reason, .. } => types::SpineOutcome::Undefined { reason },
-        CallOutcome::Incomplete(incomplete) => {
-            let (limit, value, setting) = fsl_replay::AccountingLimits::reached(&incomplete.record);
-            types::SpineOutcome::Incomplete {
-                limit,
-                value: value.to_string(),
-                setting,
-            }
-        }
+        // The stop's cause, configured bound and raising setting, as the
+        // lifecycle document's `ResultLimit` reports them.
+        CallOutcome::Incomplete(incomplete) => types::SpineOutcome::Incomplete {
+            limit: incomplete.stop.cause.as_str(),
+            value: incomplete
+                .stop
+                .bound
+                .map(|bound| bound.to_string())
+                .unwrap_or_default(),
+            setting: incomplete.stop.setting.unwrap_or(""),
+        },
         CallOutcome::FamilyIncomplete(cause) => {
             let fields = cause
                 .projected_fields()
@@ -117,7 +120,13 @@ pub(super) fn spine_run_document(
                 .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
             let value_path = cause
                 .source_value_path()
-                .map(|path| fsl_replay::runtime_value_path_json(path, output_admission))
+                .map(|path| {
+                    fsl_replay::runtime_value_path_json(
+                        path,
+                        output_admission,
+                        &super::wire_limits(),
+                    )
+                })
                 .transpose()
                 .map_err(NativeRunResultError::Witness)
                 .map_err(RunCause::clause_output)?;

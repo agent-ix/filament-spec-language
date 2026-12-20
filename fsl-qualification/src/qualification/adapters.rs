@@ -13,12 +13,17 @@ use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{AccountingSetting, SettingLimits};
 use fsl_replay::spine;
 use fsl_replay::{Cancel, OutcomeDocument};
+use fsl_replay_base::limits::ValueLimitsExt;
 use fsl_semantics::model::observation;
 use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
+
+/// The output stage's own bound on the nodes it projects into one result:
+/// a count of the output stage, not a share of evaluation work.
+pub(super) const OUTPUT_WORK_UNITS: u64 = 1_000_000;
 
 mod composition_analysis;
 #[cfg(test)]
@@ -1045,7 +1050,7 @@ fn run(
             });
         }
     }
-    let mut accounting = fsl_replay::AccountingLimits::default();
+    let mut accounting = fsl_replay_base::limits::default_value_limits();
     for (name, value) in object(&call_input["accounting"], "/accounting")? {
         let setting = AccountingSetting::ALL
             .iter()
@@ -1054,7 +1059,12 @@ fn run(
             .ok_or_else(|| {
                 Failure::decode(format!("/accounting/{name}"), "unknown accounting counter")
             })?;
-        accounting.set_bound(setting, unsigned(value, &format!("/accounting/{name}"))?);
+        if !accounting.set_bound(setting, unsigned(value, &format!("/accounting/{name}"))?) {
+            return Err(Failure::decode(
+                format!("/accounting/{name}"),
+                "the counter bounds no value",
+            ));
+        }
     }
     for operand in overrides {
         if let Some((name, _)) = operand.split_once('=') {
@@ -1062,7 +1072,7 @@ fn run(
                 fsl_foundation::SettingName::from_name(name)
             {
                 if let Some((_, bound)) = limits
-                    .accounting
+                    .value
                     .bounds()
                     .into_iter()
                     .find(|(candidate, _)| *candidate == setting)
@@ -1075,7 +1085,7 @@ fn run(
     let mut call = spine::Call::new(
         function.to_owned(),
         arguments,
-        accounting.0,
+        accounting,
         Default::default(),
     );
     // FR-350 compares the public entry's typed result; FR-100/FR-650
@@ -1084,7 +1094,7 @@ fn run(
     call.canonical_values = true;
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: accounting.0.work_units,
+            work_units: OUTPUT_WORK_UNITS,
             output_bytes: fsl_package_base::internal::emit_limit_values(
                 &limits.spine.package.emit(),
             )

@@ -3,19 +3,19 @@
 //! route (FR-329, FR-327, FR-501). The fixed record model and formulas are
 //! checked by `run_clause`; no mock evaluator supplies the fuzz oracle.
 
-use std::collections::BTreeMap;
 use fsl_eval::temporal::evidence::TraceBinding;
+use std::collections::BTreeMap;
 
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_package::ClockConfiguration;
 use fsl_replay::spine::{
     self, ClauseDisposition, ClauseRunRequest, ClauseRunSource, RequestClocks,
     TimestampedObservation,
 };
-use fsl_replay_spine::spine::{ClauseRunSelection, TimestampedWindow, TraceInput};
-use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay::{DocumentRef, SourceIdentity};
+use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_spine::spine::{ClauseRunSelection, TimestampedWindow, TraceInput};
 use fsl_semantics::model::observation::AdmissionFailure;
 
 const MAX_POSITIONS: usize = 16;
@@ -82,7 +82,7 @@ fn timestamped(stamped: &[(u64, u8)], closed: bool) -> TraceInput {
     }
 }
 
-fn evaluate(name: &str, trace: TraceInput, work_units: u64) -> ClauseRunReport {
+fn evaluate(name: &str, trace: TraceInput, value_occurrences: u64) -> ClauseRunReport {
     let clocks = RequestClocks::new(BTreeMap::from([
         (
             "steps".to_owned(),
@@ -116,10 +116,11 @@ fn evaluate(name: &str, trace: TraceInput, work_units: u64) -> ClauseRunReport {
         },
         limits: Default::default(),
         observation_limits: Default::default(),
-        accounting: ScalarLimits {
-            work_units,
+        accounting: ValueLimits {
+            value_occurrences,
             ..crate::world::AMPLE
         },
+        cancel: filament_exact::Cancel::new(),
         clocks,
     })
     .expect("the fixed nonempty source forms a request");
@@ -147,7 +148,7 @@ fn evaluate(name: &str, trace: TraceInput, work_units: u64) -> ClauseRunReport {
 /// Generate at most sixteen positions from at most 34 bytes, mutating valid
 /// lasso and timestamped seeds. Covers empty loops, splits past the end,
 /// bounded-profile lasso refusals, finite traces, repeated and unordered stamps,
-/// open monitor scopes and exhausted evaluation budgets.
+/// open monitor scopes and reached value bounds.
 ///
 /// # Panics
 /// Panics if the real route returns internal failure, fails to reach temporal

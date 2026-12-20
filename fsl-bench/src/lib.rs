@@ -72,6 +72,7 @@ pub mod protocol_source;
 pub mod prove;
 pub mod recursion;
 pub mod request_intake;
+pub mod route;
 pub mod rss;
 // Fuzz-only harness: the `snapshot_json` fuzz target enables it through
 // `test-support`.

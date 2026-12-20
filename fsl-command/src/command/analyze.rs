@@ -594,21 +594,45 @@ fn package_composition_cause(
     _node: &fsl_package::CheckedNodeId,
     refusal: &fsl_replay::planner::PackageCompositionRefusal,
 ) -> RunCause {
-    let fsl_replay::planner::PackageCompositionRefusal::Native { denied, .. } = refusal else {
+    use filament_exact::{PhysicalStop, Stop};
+    let fsl_replay::planner::PackageCompositionRefusal::Stopped { stop, .. } = refusal else {
         return RunCause::AnalyzeFault;
     };
-    let setting = match denied.kind {
-        filament_contract_model::NativeJoinChargeKind::Work => fsl_foundation::Setting::I2WorkUnits,
-        filament_contract_model::NativeJoinChargeKind::Storage => {
-            fsl_foundation::Setting::I2NativeJoinStorage
+    let setting = match stop {
+        Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            fsl_foundation::Setting::I2NativeJoinStorage.to_string()
         }
+        Stop::ValueLimit { limit, .. } => {
+            fsl_foundation::stop_record::limit_setting(*limit).to_owned()
+        }
+        Stop::Cancelled { cause } => {
+            return RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::Cancelled,
+                cause: Some(
+                    match cause {
+                        filament_exact::CancelCause::Requested => "requested",
+                        filament_exact::CancelCause::Deadline => "deadline",
+                    }
+                    .to_owned(),
+                ),
+                pointer: None,
+                message: "composition projection cancelled".to_owned(),
+            }
+        }
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            return RunCause::NativeConstruction {
+                requested: *requested_bytes,
+                location: None,
+            }
+        }
+        _ => return RunCause::AnalyzeFault,
     };
     RunCause::AnalyzePackage {
         code: fsl_foundation::Code::StageLimitExceeded,
         cause: None,
         pointer: None,
         message: format!(
-            "stage_limit_exceeded: {setting}: composition projection exceeded its native join budget"
+            "stage_limit_exceeded: {setting}: composition projection exceeded its bound"
         ),
     }
 }
@@ -821,53 +845,46 @@ mod package_intake_tests {
     #[trace("TC-3220", "FR-1044-AC-16")]
     #[test]
     fn a_denied_world_charge_keeps_its_native_join_setting() {
-        use filament_contract_model::{
-            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-        };
+        use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
         use fsl_package_base::{
             NativeJoinCause, NativeJoinFailure, NativeJoinLimits, NativeRowError,
         };
 
-        let mut budget = NativeJoinBudget::new(3, 7);
+        let budget = NativeJoinBudget::new(3, 7);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(7),
             form: "bare-world-type-environment",
         };
-        budget
-            .accounted_charge(NativeJoinChargeKind::Work, 2, locus)
-            .unwrap();
-        let denied = budget
-            .accounted_charge(NativeJoinChargeKind::Work, 2, locus)
-            .unwrap_err();
-        let row = NativeRowError::from_budget(&budget).unwrap();
+        let held = budget.storage().reserve(2).unwrap();
+        let denied = budget.storage().reserve(6).unwrap_err();
+        let row = NativeRowError::stopped(denied.clone(), locus);
         let boxed = NativeJoinFailure::Limit(Box::new(
             NativeJoinLimits::from_budget(&budget)
-                .refusal(row, &budget)
+                .refusal(row.clone(), &budget)
                 .unwrap(),
         ));
         let inline = NativeJoinFailure::Rows(row).with_budget(&budget);
 
-        budget.resume();
-        budget
-            .accounted_charge(NativeJoinChargeKind::Storage, 8, locus)
-            .unwrap_err();
+        // A later refusal of the same owner never rewrites the attached limit.
+        drop(held);
+        budget.storage().reserve(9).unwrap_err();
         assert_eq!(inline.clone().with_budget(&budget), inline);
 
         assert_eq!(boxed.native(), inline.native());
         assert_eq!(boxed.limit(), inline.limit());
         for failure in [&boxed, &inline] {
-            assert_eq!(failure.setting(), Some(Setting::I2WorkUnits));
+            assert_eq!(failure.setting(), Some(Setting::I2NativeJoinStorage));
             let NativeJoinCause::Rows(row) = failure.native() else {
                 panic!("world charge retains the original native row");
             };
-            assert_eq!(row.denied(), Some(denied));
+            assert_eq!(row.stop(), Some(&denied));
             assert_eq!(row.locus(), Some(locus));
             let limit = failure
                 .limit()
                 .expect("world charge has a stage diagnostic");
-            assert_eq!(limit.setting(), Setting::I2WorkUnits);
-            assert_eq!(limit.configured_bound(), 3);
-            assert_eq!(limit.actual(), 4);
+            assert_eq!(limit.setting(), Setting::I2NativeJoinStorage);
+            assert_eq!(limit.configured_bound(), 7);
+            assert_eq!(limit.actual(), 8);
         }
         let unit_definitions =
             NativeJoinFailure::Limit(Box::new(fsl_package_base::NativeJoinLimitError {
@@ -876,7 +893,11 @@ mod package_intake_tests {
                 },
                 limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
             }));
-        for failure in [unit_definitions, boxed, inline] {
+        for (failure, setting, limit_cause) in [
+            (unit_definitions, "i2.work_units", "work-budget-exceeded"),
+            (boxed, "i2.native_join_storage", "logical-storage-exceeded"),
+            (inline, "i2.native_join_storage", "logical-storage-exceeded"),
+        ] {
             let cause = package_input_refusal(
                 PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
                 "test",
@@ -886,8 +907,8 @@ mod package_intake_tests {
             let RunCause::AnalyzePackage { message, cause, .. } = cause else {
                 panic!("native world work denial remains a package limit refusal");
             };
-            assert_eq!(cause.as_deref(), Some("work-budget-exceeded"));
-            assert!(message.contains("i2.work_units"), "{message}");
+            assert_eq!(cause.as_deref(), Some(limit_cause));
+            assert!(message.contains(setting), "{message}");
             assert!(!message.contains("NativeJoinFailure"), "{message}");
             assert!(
                 !message.contains('{') && !message.contains('}'),
@@ -1109,7 +1130,7 @@ mod package_intake_tests {
     #[trace("FR-1044-AC-10")]
     #[test]
     fn a_denied_composition_charge_names_its_native_join_setting() {
-        use filament_contract_model::{NativeJoinChargeKind, NativeJoinDeniedCharge};
+        use filament_exact::{LimitKind, Needed, PhysicalStop, Stop, StorageClass};
         use fsl_replay::planner::PackageCompositionRefusal;
         let node = fsl_package_base::wire_id::structural_id(
             &filament_exact::NodeKey::new(
@@ -1119,15 +1140,25 @@ mod package_intake_tests {
             )
             .expect("node"),
         );
-        for (kind, setting) in [
-            (NativeJoinChargeKind::Work, Setting::I2WorkUnits),
-            (NativeJoinChargeKind::Storage, Setting::I2NativeJoinStorage),
+        for (stop, setting) in [
+            (
+                Stop::ValueLimit {
+                    limit: LimitKind::IntegerBits,
+                    bound: 0,
+                    needed: Needed::Exact(1),
+                },
+                "value.integer_bits".to_owned(),
+            ),
+            (
+                Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    class: StorageClass::Workspace,
+                    bound: 0,
+                    requested: Needed::Exact(1),
+                }),
+                Setting::I2NativeJoinStorage.to_string(),
+            ),
         ] {
-            let refusal = PackageCompositionRefusal::Native {
-                denied: NativeJoinDeniedCharge { kind, amount: 1 },
-                locus: None,
-                configured_bound: 0,
-            };
+            let refusal = PackageCompositionRefusal::Stopped { stop, locus: None };
             let cause = package_composition_cause(&node, &refusal);
             assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
             assert_eq!(cause.category().exit_code(), 22);
@@ -1142,6 +1173,19 @@ mod package_intake_tests {
                 "{message}"
             );
         }
+        // A cancellation of the projection is the run's cancellation.
+        let cancelled = PackageCompositionRefusal::Stopped {
+            stop: Stop::Cancelled {
+                cause: filament_exact::CancelCause::Deadline,
+            },
+            locus: None,
+        };
+        let cause = package_composition_cause(&node, &cancelled);
+        assert_eq!(cause.code().as_str(), "cancelled");
+        let RunCause::AnalyzePackage { cause, .. } = cause else {
+            panic!("a cancelled projection keeps its cause");
+        };
+        assert_eq!(cause.as_deref(), Some("deadline"));
         assert!(matches!(
             package_composition_cause(&node, &PackageCompositionRefusal::Member),
             RunCause::AnalyzeFault
@@ -1834,6 +1878,7 @@ impl<'a> AnalyzeExecution<'a> {
         let (selection, execute) = self.admitted.into_parts();
         let session = std::rc::Rc::new(persisted::AnalyzeSession::new());
         let registry = selection.registry();
+        let value = self.inputs.limits.value;
         let selection = std::rc::Rc::new(selection);
         (
             AnalyzeReadContext::new(
@@ -1847,6 +1892,7 @@ impl<'a> AnalyzeExecution<'a> {
                 execute,
                 self.sources,
                 self.cancel,
+                value,
                 session,
                 registry,
                 selection,
@@ -3889,12 +3935,10 @@ pub(super) fn analyze_limits(
     request: &wire::AnalyzeRequestLimitOverrides,
     deadline_ms: Option<u64>,
 ) -> AnalyzeLimits {
+    use fsl_replay_base::limits::ValueLimitsExt as _;
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut accounting = fsl_replay::AccountingLimits(limits.subject.meter);
-    for (setting, bound) in request.accounting.entries() {
-        accounting.set_bound(setting, bound);
-    }
-    limits.subject.meter = accounting.0;
+    limits.value =
+        filament_exact::ValueLimits::with_entries(limits.value, request.accounting.entries());
     limits.subject.observation = request.observation.resolve();
     limits.subject.normalization = request.normalization.resolve();
     limits.deadline =
@@ -3945,6 +3989,17 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
             native_construction_shared_cause(outcome)
         }
         AnalyzeDocumentError::Accounting(original) => RunCause::AnalyzeAccounting(original),
+        // A bound or an interruption of the run's own work is the run's stop.
+        AnalyzeDocumentError::Stopped(record) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
+        }
+        AnalyzeDocumentError::Kernel(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation { requested_bytes },
+        )) => RunCause::NativeConstruction {
+            requested: requested_bytes,
+            location: None,
+        },
+        AnalyzeDocumentError::Kernel(_) => RunCause::AnalyzeFault,
         AnalyzeDocumentError::CauseCodec(error) => {
             RunCause::clause_output(NativeRunResultError::Witness(error))
         }

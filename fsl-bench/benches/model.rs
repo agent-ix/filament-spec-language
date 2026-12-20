@@ -39,7 +39,6 @@
 use criterion::{
     criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, SamplingMode, Throughput,
 };
-use filament_exact::Meter;
 use fsl_bench::check;
 use fsl_bench::model::{
     self, admit_offer, admit_population, admit_unchanged_invocation, admitted, chain_type, intake,
@@ -178,8 +177,9 @@ fn all_instances_of(
     binding: &fsl_semantics::model::population::PopulationBinding,
     queried: &filament_checked::key::DeclarationKey,
 ) -> AllInstancesOutcome {
-    let mut meter = Meter::new(fsl_bench::check::SCALAR_UNLIMITED);
-    all_instances(binding, queried, &mut meter)
+    let bounds = fsl_bench::route::bounds(fsl_bench::check::SCALAR_UNLIMITED);
+    let storage = fsl_bench::route::builder();
+    all_instances(binding, queried, &bounds, &storage)
 }
 
 fn conformance_depth(c: &mut Criterion) {

@@ -137,11 +137,8 @@ mod tests {
         .unwrap();
 
         let before = LIVE_BYTES.load(Ordering::Relaxed);
-        let map: RequirementMap = keys
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(index, key)| {
+        let map = RequirementMap::from_records(
+            keys.iter().cloned().enumerate().map(|(index, key)| {
                 let path_condition = guards[..index * 4].to_vec();
                 let record = RequirementRecord::model_claim(
                     Requirements::new(Capability::ValueValidity, ClaimExtent::Bounded),
@@ -152,8 +149,11 @@ mod tests {
                 .unwrap()
                 .with_path_condition(path_condition);
                 (key, record)
-            })
-            .collect();
+            }),
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let after = LIVE_BYTES.load(Ordering::Relaxed);
         (after.saturating_sub(before), map)
     }

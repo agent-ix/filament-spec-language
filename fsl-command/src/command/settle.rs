@@ -281,6 +281,7 @@ pub(super) fn admitted_read_of<'p>(
     ) else {
         return None;
     };
+    let emission = std::sync::Arc::new(emission);
     fsl_package::read_evaluation_emission(
         package,
         &emission,

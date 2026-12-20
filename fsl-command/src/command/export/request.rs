@@ -308,13 +308,12 @@ fn limits(
         let slot = match Setting::from_name(name) {
             Some(Setting::ExportOutputBytes) => &mut limits.output_bytes,
             Some(Setting::ExportNodes) => &mut limits.nodes,
-            Some(Setting::ExportWorkUnits) => &mut limits.work_units,
             _ => {
                 return Err(refuse_limit(
                     &format!("/limits/{name}"),
                     format!(
-                        "`{name}` is no export limit; the settings are export.output_bytes, \
-                         export.nodes and export.work_units"
+                        "`{name}` is no export limit; the settings are export.output_bytes \
+                         and export.nodes"
                     ),
                 ))
             }
@@ -334,11 +333,6 @@ fn limits(
             given.output_bytes,
         ),
         (Setting::ExportNodes, &mut limits.nodes, given.nodes),
-        (
-            Setting::ExportWorkUnits,
-            &mut limits.work_units,
-            given.work_units,
-        ),
     ] {
         match (own.is_some(), supplied) {
             (true, Some(_)) => {

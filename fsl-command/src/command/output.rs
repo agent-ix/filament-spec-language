@@ -272,6 +272,13 @@ impl std::fmt::Display for NativeResult {
     }
 }
 
+/// The fixed wire limits a result writer spells values under: a written
+/// result has no caller route, as the replay layer's own writers.
+pub(super) fn wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_foundation::identity_text::WireLimits::new(bounds, storage)
+}
+
 fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
     types::Diagnostic {
         phase: value.phase.as_str(),
@@ -887,7 +894,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     Some("absent-target-in-complete-population")
                 }
                 fsl_replay::spine::RunRefusal::Storage { failure, .. } => {
-                    fsl_semantics::value::environment_stage::membership_failure_cause(failure)
+                    fsl_semantics::value::environment_stage::membership_failure_cause(
+                        &failure.clone().into(),
+                    )
                 }
                 _ => None,
             },

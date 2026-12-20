@@ -3,7 +3,7 @@
 //! `replayed` result (FR-286) as one `result <index>: <arm> <settlement>` line
 //! per entry after the header, and a refused replay with no `result` line.
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_inspect::{render_outcome, RenderForm, RenderSources};
 use fsl_replay::{
@@ -38,19 +38,6 @@ fn a_replay_outcome_renders_one_result_line_per_entry() {
         Some(EvaluatedValue::Boolean(true)),
         WitnessCheck::Agrees(None),
         Vec::new(),
-        ScalarLimits {
-            integer_bits: 0,
-            decimal_digits: 0,
-            scale_expansion: 0,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 0,
-            value_occurrences: 0,
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
-        },
     );
     let document = OutcomeDocument::from_replay(&Ok(ReplayResult::Input(arm)));
     let text = text(&document);

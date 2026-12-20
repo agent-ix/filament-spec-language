@@ -91,7 +91,7 @@ fn package_axes(criterion: &mut Criterion) {
         replay_group.throughput(Throughput::Elements(widen(count)));
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request.accounting_limits.work_units,
+                work_units: fsl_bench::package::OUTPUT_WORK_UNITS,
                 output_bytes: u64::MAX,
             },
         );
@@ -108,7 +108,7 @@ fn package_axes(criterion: &mut Criterion) {
                 |request| {
                     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: request.accounting_limits.work_units,
+                            work_units: fsl_bench::package::OUTPUT_WORK_UNITS,
                             output_bytes: u64::MAX,
                         },
                     );

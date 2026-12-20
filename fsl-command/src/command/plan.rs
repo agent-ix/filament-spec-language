@@ -205,7 +205,7 @@ pub(super) fn run_selected(
 ) -> Result<RunResult> {
     let input = plan.model_input();
     if plan_request.universe_snapshot.is_some()
-        && plan_consumers(plan, &inputs, &analyze_limits)
+        && plan_consumers(plan, &inputs, &analyze_limits, settle.cancel)
             .map_err(plan_refusal)?
             .state_tester_universe
             .is_empty()
@@ -247,6 +247,10 @@ pub(super) fn run_selected(
         universe = Some(read.reference.clone());
         documents.insert(read.reference.clone(), read.bytes);
         let input = plan.model_input();
+        // The admission's route root: the run's value limits and cancel handle.
+        let bounds = fsl_replay_spine::route::route_bounds(analyze_limits.value, settle.cancel);
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         fsl_semantics::model::observation::admit_current_snapshot(
             fsl_semantics::model::observation::ModelSelections::new(
                 input.model_selections,
@@ -258,6 +262,8 @@ pub(super) fn run_selected(
             &documents,
             &read.reference,
             fsl_semantics::model::observation::ObservationLimits::default(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .map_err(|failure| match failure {
             fsl_semantics::model::observation::AdmissionFailure::Refused(record)
@@ -343,7 +349,8 @@ pub(super) fn run_selected(
             .collect(),
         ..inputs
     };
-    let consumers = plan_consumers(plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
+    let consumers =
+        plan_consumers(plan, &inputs, &analyze_limits, settle.cancel).map_err(plan_refusal)?;
     plan_request.close_by_plan(&request::Consumers {
         initial: first(&consumers.initial),
         universe: first(&consumers.state_tester_universe),

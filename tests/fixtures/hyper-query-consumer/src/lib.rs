@@ -3,7 +3,7 @@
 //! `fsl-replay` names the hyper query types and calls the identity and the
 //! encoder through it.
 
-use filament_exact::Meter;
+use filament_exact::Bounds;
 use fsl_replay::{
     encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest, SmtEncodingLimits,
     SmtEncodingRefusal, SmtQueryKind, SubjectIdentity,
@@ -12,14 +12,14 @@ use fsl_replay::{
 /// The request again, with each of its five public members set.
 pub fn reissued<'a>(
     request: &HyperQueryRequest<'a>,
-    meter: &'a mut Meter,
+    bounds: &'a Bounds,
     encoding: SmtEncodingLimits,
 ) -> HyperQueryRequest<'a> {
     HyperQueryRequest {
         clause: request.clause,
         subjects: request.subjects,
         instance: request.instance,
-        meter,
+        bounds,
         encoding,
     }
 }

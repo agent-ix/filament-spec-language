@@ -88,11 +88,11 @@ fn unsupported() -> String {
            holds(v.versionNumber @ a = 0) }\n"
 }
 
-/// The unit with more work in `ParentOrder` and the same meaning.
+/// The unit with a larger integer value in `ParentOrder` and the same meaning.
 fn heavier() -> String {
     let heavy = unit().replace(
         "present(self.parent) implies",
-        "not not present(self.parent) implies",
+        "(present(self.parent) and 1000000 > 0) implies",
     );
     assert_ne!(heavy, unit());
     heavy
@@ -496,7 +496,7 @@ fn the_pair_is_compared_in_the_direction_its_members_name() {
 }
 
 /// FR-340-AC-4: a case stating no limit sets runs with the published
-/// defaults; stating `accounting` with one work unit runs both revisions
+/// defaults; stating `accounting` with a zero value-occurrence limit runs both revisions
 /// with that budget.
 #[test]
 #[trace("TC-860", "FR-340-AC-4")]
@@ -514,7 +514,7 @@ fn a_stated_budget_reaches_both_runs_and_a_stated_nothing_uses_defaults() {
     let budget = with(
         clause_case("healthy-parent"),
         "accounting",
-        json!({"work_units": 1}),
+        json!({"value_occurrences": 0}),
     );
     let corpus_budget = corpus(&[("pair", Pair::new(unit(), unit(), vec![budget]))]);
     let report = versioning::run(corpus_budget.path(), &repository());
@@ -532,8 +532,8 @@ fn a_stated_budget_reaches_both_runs_and_a_stated_nothing_uses_defaults() {
     assert_eq!(
         entry["limits"],
         json!([
-            {"side": "prior", "name": "work_units", "bound": 1, "member": "accounting"},
-            {"side": "superseding", "name": "work_units", "bound": 1, "member": "accounting"},
+            {"side": "prior", "name": "value_occurrences", "bound": 0, "member": "accounting"},
+            {"side": "superseding", "name": "value_occurrences", "bound": 0, "member": "accounting"},
         ])
     );
     assert_eq!(report.verdict, Verdict::Incomplete);
@@ -801,7 +801,7 @@ fn an_unsupported_compile_on_either_side_is_unresolved() {
 
 /// FR-343-AC-5 (incomplete half) and FR-344-AC-4: a budget the prior run fits
 /// and the superseding run exceeds is `unresolved (incomplete)` naming the
-/// superseding run's `work_units`; a budget the prior run exceeds is
+/// superseding run's `integer_bits`; a budget the prior run exceeds is
 /// `unresolved (incomplete)`, not `not applicable`.
 #[test]
 #[trace("TC-865", "FR-343-AC-5", "FR-344-AC-4")]
@@ -810,7 +810,7 @@ fn an_exhausted_budget_is_unresolved_and_names_its_limit() {
         let case = with(
             clause_case("healthy-parent"),
             "accounting",
-            json!({"work_units": budget}),
+            json!({"integer_bits": budget}),
         );
         let corpus = corpus(&[("pair", Pair::new(unit(), heavier(), vec![case]))]);
         let report = versioning::run(corpus.path(), &repository());
@@ -833,7 +833,7 @@ fn an_exhausted_budget_is_unresolved_and_names_its_limit() {
     assert_eq!(at_charge["result"], "unresolved (incomplete)");
     assert_eq!(
         at_charge["limits"],
-        json!([{"side": "superseding", "name": "work_units", "bound": fits, "member": "accounting"}])
+        json!([{"side": "superseding", "name": "integer_bits", "bound": fits, "member": "accounting"}])
     );
     let below = run(fits - 1);
     assert_eq!(below["prior"]["class"], "incomplete");

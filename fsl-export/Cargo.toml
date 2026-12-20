@@ -10,6 +10,7 @@ description = "ADR-043 producer-side TLA+ and Lean export lowering"
 [dependencies]
 filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }
+filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 filament-walk = { workspace = true }
@@ -18,6 +19,7 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
 fsl-replay = { path = "../fsl-replay" }
+fsl-replay-spine = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
 nix = { version = "0.31.3", features = ["signal", "process", "fs"] }
 olean-export = "0.9.0"
@@ -38,6 +40,7 @@ fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-replay-spine = { workspace = true, features = ["test-support"] }
 
 [lints.rust]
 unsafe_code = "forbid"

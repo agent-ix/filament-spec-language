@@ -29,7 +29,9 @@ impl Negotiate for RefuseItems {
     }
 }
 
-struct Host(Cell<usize>);
+/// A hosted analysis that counts its invocations and, when given a cause,
+/// cancels the handle it is run under on its first invocation.
+struct Host(Cell<usize>, Option<fsl_replay::CancelCause>);
 impl NativeAnalysis for Host {
     fn classify_expected(&self, _subject: &Subject, _expected: &Expected) -> Option<bool> {
         Some(false)
@@ -51,6 +53,9 @@ impl NativeAnalysis for Host {
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
         self.0.set(self.0.get() + 1);
+        if let Some(cause) = self.1 {
+            cancel.cancel(cause);
+        }
         fsl_command::command::run(&fsl_command::command::RunRequest {
             limits,
             overrides: *overrides,
@@ -129,7 +134,7 @@ fn parity(fixture: &Fixture) -> fsl_qualification::ParityReport {
 }
 
 fn hosted(fixture: &Fixture) -> (u8, Value, usize, Vec<Vec<String>>) {
-    let host = Host(Cell::new(0));
+    let host = Host(Cell::new(0), None);
     let backend = RecordingBackend::default();
     let execution = qualify::execute_with_backends_and_analysis(
         &fixture.inputs(&[A, B]),

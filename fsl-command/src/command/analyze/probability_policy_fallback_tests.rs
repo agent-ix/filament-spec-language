@@ -10,25 +10,45 @@ use ix_trace_rs::trace;
 #[trace("FR-940-AC-67")]
 #[test]
 fn an_original_policy_preparation_stop_never_requests_source_completion() {
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
     for cancelled in [false, true] {
-        let cancel = filament_exact::Cancel::new();
-        let mut original = NativeJoinBudget::new(1, 0);
-        let mut preparation = InputPreparation::new(
-            Some(&mut original),
-            &cancel,
+        let original = NativeJoinBudget::new(1, 0);
+        let mut preparation = InputPreparation::of(
+            &original,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "timed-model-input",
             },
         );
         preparation.work(1).unwrap();
-        if cancelled {
-            cancel.cancel(filament_exact::CancelCause::Deadline);
+        // The caller's cancellation, or the owner's storage bound, stops the
+        // next step.
+        let stop = if cancelled {
+            original.bounds().cancel().cancel(CancelCause::Deadline);
+            preparation.work(1)
+        } else {
+            preparation.storage(0, 1)
         }
-        let stop = preparation.work(1).unwrap_err();
+        .unwrap_err();
+        if cancelled {
+            assert_eq!(
+                stop,
+                Stop::Cancelled {
+                    cause: CancelCause::Deadline
+                }
+            );
+        } else {
+            assert!(
+                matches!(
+                    stop,
+                    Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })
+                ),
+                "{stop:?}"
+            );
+        }
         let failure = PackageRunError::Input(
             fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(
-                InputPreparationFailure::from(stop),
+                InputPreparationFailure::from(stop.clone()),
             )),
         );
         assert!(!admitted_forms_do_not_cover(&failure));
@@ -38,12 +58,6 @@ fn an_original_policy_preparation_stop_never_requests_source_completion() {
         else {
             panic!("the original preparation owner")
         };
-        assert_eq!(retained.stop(), Some(stop));
-        assert_eq!(original.consumed().work, 1);
-        if cancelled {
-            assert_eq!(original.first_unpaid(), None);
-        } else {
-            assert!(original.first_unpaid().is_some());
-        }
+        assert_eq!(retained.stop(), Some(&stop));
     }
 }

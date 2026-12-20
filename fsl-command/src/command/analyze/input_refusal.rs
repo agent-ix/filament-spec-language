@@ -295,7 +295,7 @@ pub(in crate::command) fn preparation_cause(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_package::input_preparation::InputPreparation;
     use ix_trace_rs::trace;
@@ -339,15 +339,18 @@ mod tests {
     #[test]
     #[trace("FR-531-AC-69", "FR-940-AC-67")]
     fn imported_use_and_preparation_stops_never_retry_over_source() {
-        let cancel = filament_exact::Cancel::new();
-        let mut budget = NativeJoinBudget::new(1, 1);
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &filament_exact::Cancel::new(),
+        );
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "imported-operation-clauses",
         };
-        let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
-        input.work(1).unwrap();
-        let stop = input.work(1).unwrap_err();
+        let mut input = InputPreparation::new(&bounds, &storage, locus);
+        input.storage(0, 1).unwrap();
+        let stop = input.storage(0, 1).unwrap_err();
         let denial = PackageRunError::Input(PendingPackageForm::Preparation(Box::new(stop.into())));
         assert!(!admitted_forms_do_not_cover(&denial));
         assert_eq!(

@@ -196,8 +196,7 @@ pub fn compose(
             name_map,
             records,
             unlowered,
-            work,
-            regions_written,
+            projected_nodes: _,
         } => assembled(
             &mut export,
             metadata,
@@ -205,7 +204,6 @@ pub fn compose(
             text,
             name_map,
             unlowered.as_ref(),
-            work.saturating_add(*regions_written),
         )?,
         Mapped::Incomplete { setting, bound } => {
             incomplete(&mut export, setting, *bound);
@@ -268,7 +266,6 @@ pub(crate) fn assembled(
     text: &str,
     name_map: &[Value],
     unlowered: Option<&Unlowered>,
-    work: u64,
 ) -> Result<Category, ExportError> {
     if let Some(unlowered) = unlowered {
         if unlowered.fault {
@@ -314,10 +311,6 @@ pub(crate) fn assembled(
         });
         return Ok(Category::Unsupported);
     }
-    if work > metadata.limits.work_units {
-        incomplete(export, "export.work_units", metadata.limits.work_units);
-        return Ok(Category::Incomplete);
-    }
     if u64::try_from(text.len()).map_or(true, |length| length > metadata.limits.output_bytes) {
         incomplete(export, "export.output_bytes", metadata.limits.output_bytes);
         return Ok(Category::Incomplete);
@@ -336,7 +329,6 @@ pub(crate) fn assembled(
         "limits": {
             "export.output_bytes": metadata.limits.output_bytes,
             "export.nodes": metadata.limits.nodes,
-            "export.work_units": metadata.limits.work_units,
         },
     });
     export["module"] = json!(crate::module_name(metadata.source_identity));

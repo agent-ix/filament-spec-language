@@ -30,12 +30,11 @@ use fsl_foundation::{AccountingSetting, Setting, SettingLimits, Source, SourceId
 use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::spine::{
     classify_clause_run, read_clause_run_request, AnchorWire, Classification, ClauseRunRefusal,
-    ClauseRunRequest, ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage,
-    DependencyInput, ObservationLimitsWire, RefinementClass, SpineLimits, SuppliedLibrary,
-    SuppliedObservation,
+    ClauseRunRequest, ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage, DependencyInput,
+    ObservationLimitsWire, RefinementClass, SpineLimits, SuppliedLibrary, SuppliedObservation,
 };
+use fsl_replay_base::limits::ValueLimitsExt;
 use fsl_replay_spine::spine::ClauseRequestParts;
-use fsl_replay::AccountingLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::implements;
 use serde::Deserialize;
@@ -597,12 +596,14 @@ impl QualificationCaseLimits {
         }
         let observation = ObservationLimitsWire::resolve(case.observation_limits.as_ref())
             .map_err(|error| refused("observation_limits", error.reason))?;
+        let mut value = fsl_replay_base::limits::default_value_limits();
         let accounting = case
             .accounting
             .iter()
             .map(
                 |(name, bound)| match AccountingSetting::from_counter(name) {
-                    Some(setting) => Ok((setting, *bound)),
+                    Some(setting) if value.set_bound(setting, *bound) => Ok((setting, *bound)),
+                    Some(_) => Err(refused("accounting", format!("{name} bounds no value"))),
                     None => Err(refused("accounting", format!("{name} is not a counter"))),
                 },
             )
@@ -614,12 +615,12 @@ impl QualificationCaseLimits {
         })
     }
 
-    fn accounting(&self) -> fsl_replay::ScalarLimits {
-        let mut limits = AccountingLimits::default();
+    fn accounting(&self) -> filament_exact::ValueLimits {
+        let mut limits = fsl_replay_base::limits::default_value_limits();
         for (setting, bound) in &self.accounting {
             limits.set_bound(*setting, *bound);
         }
-        limits.0
+        limits
     }
 }
 

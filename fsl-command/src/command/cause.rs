@@ -43,7 +43,16 @@ impl RunCause {
         let ClauseOutcome::KernelRefused(refusal) = &**original else {
             return None;
         };
-        let record = fsl_foundation::diagnostic::kernel_refusal_record(refusal, None)?;
+        // The details are spelled under the fixed writer context; a refusal
+        // whose operands that context cannot spell is written without them.
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let record = fsl_foundation::diagnostic::kernel_refusal_record(
+            refusal,
+            None,
+            &fsl_foundation::diagnostic::Spelling::new(bounds, storage),
+        )
+        .ok()
+        .flatten()?;
         Some(
             record
                 .fields()

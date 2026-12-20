@@ -9,6 +9,7 @@ description = "Compile fixture: a codegen-shaped consumer that enters FSL only t
 [dependencies]
 fsl-replay = { path = "../../../fsl-replay" }
 fsl-cst = { path = "../../../fsl-cst" }
+fsl-eval = { path = "../../../fsl-eval" }
 filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }

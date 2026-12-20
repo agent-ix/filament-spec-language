@@ -38,6 +38,8 @@ impl InitialSnapshot {
 pub struct ReplayDerivation {
     /// Cancellation owned by the original run.
     pub(crate) cancel: filament_exact::Cancel,
+    /// The value limits every value of the replay fits.
+    pub(crate) accounting: filament_exact::ValueLimits,
     /// The checked program and libraries.
     pub(crate) checked: fsl_replay::spine::CheckedUnit,
     /// Admitted source model packages.
@@ -54,6 +56,7 @@ impl ReplayDerivation {
     /// Retain the checked inputs from the command's original compile pass.
     pub fn new(
         cancel: filament_exact::Cancel,
+        accounting: filament_exact::ValueLimits,
         checked: fsl_replay::spine::CheckedUnit,
         packages: fsl_semantics::model::intake::ModelPackageInput,
         initial: Option<InitialSnapshot>,
@@ -62,6 +65,7 @@ impl ReplayDerivation {
     ) -> Self {
         Self {
             cancel,
+            accounting,
             checked,
             packages,
             initial,
@@ -77,12 +81,32 @@ impl ReplayDerivation {
         self
     }
 
+    /// The bounds of the replay route: the original run's value limits over
+    /// its cancellation handle.
+    pub(crate) fn bounds(&self) -> filament_exact::Bounds {
+        fsl_replay_spine::route::route_bounds(self.accounting, &self.cancel)
+    }
+
     /// Rebuild the native model runtime from the checked package and
     /// observation bytes retained by the same re-derivation pass.
+    ///
+    /// # Errors
+    ///
+    /// The stop of the route: its bounds, storage or cancellation ended the
+    /// admission. `None` when the export retains no initial observation or
+    /// the admission refuses it.
     #[implements("FR-1022-AC-18")]
-    pub fn model_system(&self) -> Option<fsl_eval::simulation::model::ModelSystem<'_>> {
-        let initial = self.initial.as_ref()?;
-        self.model_system_for(&initial.reference, &initial.snapshots)
+    pub fn model_system(
+        &self,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<
+        Option<fsl_eval::simulation::model::ModelSystem<'_>>,
+        fsl_eval::simulation::ExpansionStop,
+    > {
+        let Some(initial) = self.initial.as_ref() else {
+            return Ok(None);
+        };
+        self.model_system_for(&initial.reference, &initial.snapshots, ctx)
     }
 
     /// Construct the same checked model system over one admitted trace state.
@@ -131,7 +155,6 @@ impl ReplayDerivation {
                 expansion: ExpansionLimits {
                     max_candidates: DEFAULT_MODEL_MAX_CANDIDATES,
                 },
-                meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
                 emit: self.limits.package.emit(),
             },
         })
@@ -142,12 +165,21 @@ impl ReplayDerivation {
         &'a self,
         reference: &fsl_semantics::model::observation::DocumentRef,
         snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
-    ) -> Option<fsl_eval::simulation::model::ModelSystem<'a>> {
-        fsl_eval::simulation::model::ModelSystem::new_with_cancel(
-            self.simulation_for(reference, snapshots)?,
-            &self.cancel,
-        )
-        .ok()
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<
+        Option<fsl_eval::simulation::model::ModelSystem<'a>>,
+        fsl_eval::simulation::ExpansionStop,
+    > {
+        let Some(request) = self.simulation_for(reference, snapshots) else {
+            return Ok(None);
+        };
+        match fsl_eval::simulation::model::ModelSystem::new(request, ctx) {
+            Ok(system) => Ok(Some(system)),
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                Err(stop.into())
+            }
+            Err(_) => Ok(None),
+        }
     }
 
     #[implements("FR-1022-AC-18")]

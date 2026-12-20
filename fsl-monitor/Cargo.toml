@@ -21,6 +21,7 @@ fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
 fsl-package-base = { workspace = true }
 fsl-replay = { path = "../fsl-replay" }
+fsl-replay-base = { workspace = true }
 fsl-replay-clause = { workspace = true }
 fsl-replay-spine = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
