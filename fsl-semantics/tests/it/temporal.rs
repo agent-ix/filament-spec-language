@@ -70,3 +70,10 @@ mod timed_declarations;
 mod timed_intervals;
 #[cfg(feature = "test-support")]
 mod timed_model;
+
+/// The canonical decimal spelling of an integer.
+pub(crate) fn int_text(value: &filament_exact::Integer) -> String {
+    kernel::built(value.to_decimal_text(&kernel::bounds(), &kernel::storage()))
+        .as_str()
+        .to_owned()
+}

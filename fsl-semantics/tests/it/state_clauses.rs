@@ -5709,9 +5709,9 @@ fn a_witnessed_post_state_value_is_admitted_and_reported_exactly() {
     assert_eq!(violation.object.object().as_str(), "child");
     assert_eq!(violation.field.name, "versionNumber");
     assert_eq!(violation.index, None);
-    assert_eq!(violation.range.lower().to_string(), "0");
-    assert_eq!(violation.range.upper().to_string(), "1000");
-    assert_eq!(violation.observed.to_string(), "-1");
+    assert_eq!(crate::int_text(violation.range.lower()), "0");
+    assert_eq!(crate::int_text(violation.range.upper()), "1000");
+    assert_eq!(crate::int_text(&violation.observed), "-1");
     let pre = admitted.pre.expect("a postcondition admits a pre snapshot");
     assert!(pre.out_of_range.is_empty());
 }

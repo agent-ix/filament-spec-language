@@ -91,3 +91,19 @@ mod source_objects;
 mod tc235_business_meanings;
 #[cfg(feature = "test-support")]
 mod type_environment_model;
+
+/// The canonical decimal spelling of an integer.
+pub(crate) fn int_text(value: &filament_exact::Integer) -> String {
+    kernel::built(value.to_decimal_text(&kernel::bounds(), &kernel::storage()))
+        .as_str()
+        .to_owned()
+}
+
+/// A rational spelled `numerator/denominator`.
+pub(crate) fn rat_text(value: &filament_exact::Rational) -> String {
+    format!(
+        "{}/{}",
+        int_text(value.numerator()),
+        int_text(value.denominator())
+    )
+}

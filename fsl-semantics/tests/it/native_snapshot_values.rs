@@ -2329,7 +2329,7 @@ fn integer_text(value: &Datum) -> String {
     let Datum::Integer(held) = value else {
         panic!("an integer, not {value:?}");
     };
-    held.to_string()
+    crate::int_text(held)
 }
 
 fn timestamp_of(value: &Datum) -> i128 {
@@ -2717,8 +2717,8 @@ fn the_frame_and_the_limits_see_collections_by_value() {
     };
     assert_eq!(violation.field.name, "counts");
     assert_eq!(violation.index, Some(1));
-    assert_eq!(violation.observed.to_string(), "10");
-    assert_eq!(violation.range.upper().to_string(), "9");
+    assert_eq!(crate::int_text(&violation.observed), "10");
+    assert_eq!(crate::int_text(violation.range.upper()), "9");
     assert!(admitted
         .pre
         .expect("a postcondition admits a pre snapshot")
@@ -2797,7 +2797,7 @@ fn magnitude_of(value: &Datum) -> String {
     let Datum::Quantity(quantity) = value else {
         panic!("a Quantity, not {value:?}");
     };
-    quantity.magnitude().to_string()
+    crate::rat_text(quantity.magnitude())
 }
 
 /// Part of FR-106-AC-59 (TC-1171): a Quantity whose magnitude is the Rational
@@ -3235,7 +3235,7 @@ fn a_bounded_rational_member_admits_its_normalized_value_or_refuses_the_pair() {
         let Datum::Rational(value) = replay.value(&found, "level") else {
             panic!("{numerator}/{denominator}: a Rational");
         };
-        assert_eq!(value.to_string(), admitted, "{numerator}/{denominator}");
+        assert_eq!(crate::rat_text(value), admitted, "{numerator}/{denominator}");
     }
     for (numerator, denominator, normalized) in [
         ("8", "1", "8/1"),

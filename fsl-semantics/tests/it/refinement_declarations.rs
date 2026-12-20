@@ -2568,7 +2568,7 @@ fn present_option_history_initials_lower_through_the_package_route() {
         .any(|value| matches!(value, LiteralValue::Enum(case) if case == "idle")));
     assert!(option_payloads.iter().any(|value| matches!(
         value,
-        LiteralValue::Integer(number) if number.to_string() == "1"
+        LiteralValue::Integer(number) if crate::int_text(number) == "1"
     )));
     assert!(option_payloads
         .iter()

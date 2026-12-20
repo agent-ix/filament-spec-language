@@ -740,7 +740,7 @@ fn many_clocks_and_a_huge_constant_check() {
     assert_eq!(model.clocks().len(), 65);
     let bound = model.guards()[0].parts()[0].clocks()[0].bound().clone();
     let expected = format!("1{}", "0".repeat(40));
-    assert_eq!(bound.numerator().to_string(), expected);
+    assert_eq!(crate::int_text(bound.numerator()), expected);
 }
 
 /// FR-230-AC-4's negative (TC-685 step 4): a guard shape AC-4 admits refuses
