@@ -4205,9 +4205,20 @@ impl<'a> ModelSystem<'a> {
         )
     }
 
-    /// The object a transition applies to, when it names one.
-    pub fn transition_receiver(transition: &ModelTransition) -> Option<ObjectReference> {
-        transition.receiver().and_then(encode::parse_reference)
+    /// The object a transition applies to, when it names one, its identities
+    /// admitted under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel stop that ended admitting the receiver's identities.
+    pub fn transition_receiver(
+        transition: &ModelTransition,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ObjectReference>, Stop> {
+        match transition.receiver() {
+            Some(text) => encode::parse_reference(text, bounds, storage),
+            None => Ok(None),
+        }
     }
 
     /// The declaration identity text of each parameter of the operation
@@ -5994,8 +6005,9 @@ impl TransitionSystem for ModelSystem<'_> {
         &self,
         state: &Self::State,
         group: &SymmetryGroup,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(Self::State, Permutation), ExpansionStop>> {
-        Some(self.canonicalise(state, group))
+        Some(self.canonicalise(state, group, ctx.bounds(), ctx.builder()))
     }
 
     fn canonical_with_identity(
@@ -6003,8 +6015,15 @@ impl TransitionSystem for ModelSystem<'_> {
         state: &Self::State,
         group: &SymmetryGroup,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<(Self::State, Permutation), ModelKeyExpansionError>> {
-        Some(self.canonicalise_with_identity(state, group, identity))
+        Some(self.canonicalise_with_identity(
+            state,
+            group,
+            identity,
+            ctx.bounds(),
+            ctx.builder(),
+        ))
     }
 
     fn holds_constraint(

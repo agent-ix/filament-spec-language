@@ -453,7 +453,9 @@ impl Restore<'_, '_, '_> {
     ) -> Result<filament_exact::ObjectReference, ModelRestoreError> {
         let bytes = self.canonical(node)?;
         let spelling = std::str::from_utf8(&bytes).map_err(|_| bad())?;
-        super::encode::parse_reference(spelling).ok_or_else(bad)
+        super::encode::parse_reference(spelling, self.ctx.bounds(), self.ctx.builder())
+            .map_err(stopped)?
+            .ok_or_else(bad)
     }
     fn clock_reference(
         &mut self,

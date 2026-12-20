@@ -510,9 +510,19 @@ impl ModelSystem<'_> {
                             );
                         }
                         if cfg!(debug_assertions) {
+                            // A debug-only self-check outside any route: the
+                            // state it renames already exists, so its copies are
+                            // bounded by that state.
+                            let ordinary = super::key_budget::OrdinaryBounds::new();
                             let comparison = match symmetry.filter(|group| !group.is_trivial()) {
                                 Some(group) => self
-                                    .canonicalise_with_identity(&generated, group, identity)
+                                    .canonicalise_with_identity(
+                                        &generated,
+                                        group,
+                                        identity,
+                                        ordinary.bounds(),
+                                        ordinary.storage(),
+                                    )
                                     .ok()
                                     .and_then(|(canonical, _)| {
                                         self.state_key(&canonical, identity).ok()
