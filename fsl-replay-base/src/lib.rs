@@ -95,10 +95,7 @@ pub use proof_result::native_prefix_refusal::{
 };
 pub use reference_codec::clone_recording_json_with_budget;
 
-#[cfg(test)]
-pub mod test_support;
-#[cfg(all(not(test), feature = "test-support"))]
-#[doc(hidden)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
 /// Certificate vocabulary shared by producers and independent readers.
