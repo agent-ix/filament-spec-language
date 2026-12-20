@@ -63,6 +63,8 @@ impl ModelSystem<'_> {
         &self,
         population: &DeclarationKey,
         identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<std::sync::Arc<PreparedPopulation>, ModelKeyExpansionError> {
         let mut populations = self
             .symmetry_populations
@@ -82,7 +84,9 @@ impl ModelSystem<'_> {
             .map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))?;
         let prepared = std::sync::Arc::new(PreparedPopulation {
             declaration_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
-            universes: self.universes_of(population),
+            universes: self
+                .universes_of(population, bounds, storage)
+                .map_err(ModelKeyError::Stopped)?,
             placeholder: Enc::Object(vec![
                 ("type", Enc::text("symmetric")),
                 ("population", Enc::text(text)),
@@ -178,7 +182,13 @@ impl Renaming<'_, '_> {
             fields: object
                 .fields
                 .iter()
-                .map(|(field, value)| Ok((field.clone(), self.value(value)?)))
+                .map(|(field, value)| {
+                    let renamed = self.value(value)?;
+                    Ok((
+                        field.clone(),
+                        filament_exact::StorageBox::admitted(renamed, self.bounds, self.storage)?,
+                    ))
+                })
                 .collect::<Result<_, ExpansionStop>>()?,
         })
     }
@@ -261,7 +271,7 @@ impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
                     Ok(Entered::Open(value))
                 }
                 None => Ok(Entered::Done(completed(OptionValue::construct_admitted(
-                    option.payload_type().clone(),
+                    option.payload_type().checked_copy(bounds, storage)?,
                     None,
                     bounds,
                     storage,
@@ -311,7 +321,7 @@ impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
         let mut kids = kids.iter_mut().map(take);
         match value {
             Value::Option(option) => completed(OptionValue::construct_admitted(
-                option.payload_type().clone(),
+                option.payload_type().checked_copy(bounds, storage)?,
                 kids.next(),
                 bounds,
                 storage,
@@ -323,15 +333,25 @@ impl<'v> Fold for Renamed<'_, '_, '_, 'v> {
                     collection.collection_type().kind(),
                     CollectionKind::Set | CollectionKind::Bag
                 ) {
-                    let mut unordered = false;
+                    let mut failed: Option<ExpansionStop> = None;
                     elements.sort_by(|left, right| {
-                        compare_keys(left, right).unwrap_or_else(|| {
-                            unordered = true;
-                            std::cmp::Ordering::Equal
-                        })
+                        if failed.is_some() {
+                            return std::cmp::Ordering::Equal;
+                        }
+                        match compare_keys(left, right, bounds, storage) {
+                            Ok(Some(order)) => order,
+                            Ok(None) => {
+                                failed = Some(stop(BROKEN));
+                                std::cmp::Ordering::Equal
+                            }
+                            Err(stopped) => {
+                                failed = Some(ExpansionStop::from(stopped));
+                                std::cmp::Ordering::Equal
+                            }
+                        }
                     });
-                    if unordered {
-                        return Err(stop(BROKEN));
+                    if let Some(failed) = failed {
+                        return Err(failed);
                     }
                 }
                 completed(form_collection(
@@ -404,24 +424,44 @@ impl ModelSystem<'_> {
 
     /// The universes the objects of `population` are referenced in: one per
     /// declared member type.
-    pub(super) fn universes_of(&self, population: &DeclarationKey) -> Vec<UniverseId> {
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of resolving a member type's reference under `bounds`.
+    pub(super) fn universes_of(
+        &self,
+        population: &DeclarationKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<UniverseId>, Stop> {
         let mut universes = Vec::new();
         let Some(declared) = self
             .populations
             .iter()
             .find(|declared| declared.key == *population)
         else {
-            return universes;
+            return Ok(universes);
         };
         for member in &declared.member_types {
-            // A reference's universe is its type's; any key names it.
-            if let Ok(reference) = self.model.object_reference(member, "k") {
-                if !universes.contains(reference.universe()) {
-                    universes.push(reference.universe().clone());
+            // A reference's universe is its type's; any key names it. A
+            // member type with no reference has no universe to add.
+            let reference = match self.model.object_reference(member, "k", bounds, storage) {
+                Ok(reference) => reference,
+                Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stopped)) => {
+                    return Err(stopped)
                 }
+                Err(_) => continue,
+            };
+            if !universes.contains(reference.universe()) {
+                universes.try_reserve(1).map_err(|_| {
+                    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: std::mem::size_of::<UniverseId>(),
+                    })
+                })?;
+                universes.push(reference.universe().clone());
             }
         }
-        universes
+        Ok(universes)
     }
 
     fn renaming<'p, 'c>(
@@ -429,16 +469,22 @@ impl ModelSystem<'_> {
         permutation: &'p Permutation,
         bounds: &'c Bounds,
         storage: &'c StorageBudget,
-    ) -> Renaming<'p, 'c> {
-        Renaming {
+    ) -> Result<Renaming<'p, 'c>, Stop> {
+        Ok(Renaming {
             moved: permutation
                 .maps()
                 .iter()
-                .map(|(population, map)| (self.universes_of(population), population, map))
-                .collect(),
+                .map(|(population, map)| {
+                    Ok((
+                        self.universes_of(population, bounds, storage)?,
+                        population,
+                        map,
+                    ))
+                })
+                .collect::<Result<_, Stop>>()?,
             bounds,
             storage,
-        }
+        })
     }
 
     /// ADR-021 SYM-1: `permutation` applied to `state`: every object of a
@@ -477,7 +523,7 @@ impl ModelSystem<'_> {
         if permutation.is_identity() {
             return Ok(state.clone());
         }
-        let renaming = self.renaming(permutation, bounds, storage);
+        let renaming = self.renaming(permutation, bounds, storage)?;
         let populations = state
             .populations
             .iter()
@@ -569,7 +615,9 @@ impl ModelSystem<'_> {
         if permutation.is_identity() {
             return Ok(transition.clone());
         }
-        let renaming = self.renaming(permutation, bounds, storage);
+        let renaming = self
+            .renaming(permutation, bounds, storage)
+            .map_err(ModelKeyError::Stopped)?;
         let limits = Limits::new(identity.input_bytes);
         let text = |enc: Enc| -> Result<String, ModelKeyExpansionError> {
             enc.canonical_text(limits).map_err(|error| {
@@ -688,7 +736,14 @@ impl ModelSystem<'_> {
             let prepared = group
                 .classes
                 .iter()
-                .map(|class| self.prepared_population_with_identity(&class.population, identity))
+                .map(|class| {
+                    self.prepared_population_with_identity(
+                        &class.population,
+                        identity,
+                        bounds,
+                        storage,
+                    )
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let placeholder = |reference: &ObjectReference| {
                 prepared

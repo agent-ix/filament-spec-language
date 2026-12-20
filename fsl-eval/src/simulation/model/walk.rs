@@ -1761,13 +1761,21 @@ pub(super) fn walk_of<'s, 'a, 'b>(
     enforcement: Option<&'s Enforcement<'s>>,
     ctx: &'s mut EvalContext<'b>,
 ) -> Result<Walk<'s, 'a, 'b>, ExpansionStop> {
-    let observation = match system.native_precheck_observation(state) {
+    let precheck = system
+        .native_precheck_observation(state, ctx.bounds(), ctx.builder())
+        .map_err(ExpansionStop::from)?;
+    let observation = match precheck {
         Some(Ok(original)) => Cow::Borrowed(original),
         Some(Err(_original)) => return Err(stop(BROKEN)),
         None => Cow::Owned(
             system
-                .observation_of_state(state)
-                .map_err(|_| stop(BROKEN))?,
+                .observation_of_state(state, ctx.bounds(), ctx.builder())
+                .map_err(|failure| match failure {
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stopped) => {
+                        ExpansionStop::from(stopped)
+                    }
+                    _ => stop(BROKEN),
+                })?,
         ),
     };
     walk_with_observation(system, state, observation, enforcement, ctx)

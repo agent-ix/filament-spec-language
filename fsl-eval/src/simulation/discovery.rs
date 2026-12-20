@@ -432,10 +432,10 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
             // that the run's cancellation forestalls, reports each invariant
             // undetermined with that stop as its cause.
             let findings = if poll() {
-                Some(system.stopped_findings(state, CANCELLED_STOP))
+                Some(system.stopped_findings(state, CANCELLED_STOP, ctx))
             } else {
                 system.state_findings(state, ctx).map(|evaluated| {
-                    evaluated.unwrap_or_else(|stop| system.stopped_findings(state, stop))
+                    evaluated.unwrap_or_else(|stop| system.stopped_findings(state, stop, ctx))
                 })
             };
             if let (Some(findings), Some(entry)) = (findings, store.states.get_mut(*at)) {

@@ -3880,6 +3880,15 @@ struct ContractSite<'a> {
     operation: &'a str,
 }
 
+/// A contract state that could not be spelled: a kernel stop stays the stop;
+/// any other cause leaves the evidence unspelled.
+fn contract_state_failure(failure: super::ContractStateError) -> ModelBasedTestError {
+    match failure {
+        super::ContractStateError::Stopped(stop) => stop.into(),
+        _ => ModelBasedTestError::Unspelled,
+    }
+}
+
 /// FSpec FR-485 "Counterexample" for the clause undefined at `pre`, applying
 /// `transition`: the states as FR-181 typed `record` values, the arguments
 /// beside their parameter declarations, and the typed result when a
@@ -3933,10 +3942,12 @@ fn contract_evidence(
             result,
             abstract_arguments: None,
             reads: &system
-                .contract_clause_reads(identity)
-                .map_err(|_| ModelBasedTestError::Unspelled)?,
-        })
-        .map_err(|_| ModelBasedTestError::Unspelled)?;
+                .contract_clause_reads(identity, ctx)
+                .map_err(contract_state_failure)?,
+        },
+        ctx,
+    )
+    .map_err(contract_state_failure)?;
     let contract = ModelBasedContractEvidence {
         operation: (declaring.clone(), operation.to_owned()),
         operation_anchor: None,
@@ -4727,10 +4738,11 @@ fn ordered_initial_states(
     max_states: usize,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<crate::simulation::order::InitialState<ModelSimState>>, ModelBasedTestError> {
-    let states = system
-        .generated_initial_for_check(max_states, None)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| match error {
+    use crate::simulation::explore::InitialStream;
+    let mut initial = system.generated_initial_for_check(max_states, None);
+    let mut states = Vec::new();
+    while let Some(state) = initial.next_with(ctx) {
+        states.push(state.map_err(|error| match error {
             crate::simulation::InitialStateRefusal::Encoding(error) => {
                 ModelBasedTestError::Key(error)
             }
@@ -4738,7 +4750,8 @@ fn ordered_initial_states(
                 ModelBasedTestError::Expansion(error)
             }
             other => ModelBasedTestError::InitialStates(other),
-        })?;
+        })?);
+    }
     crate::simulation::order::sort_initial(system, super::identity_limits(), states, ctx)
         .map_err(ModelBasedTestError::from)
 }

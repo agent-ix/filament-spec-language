@@ -1860,7 +1860,7 @@ fn over_values(
         return over_value(model, protocol, over, ctx).map(BoundedDomain::single);
     }
     if !model
-        .enumerates(input.value_type())
+        .enumerates(input.value_type(), ctx)
         .map_err(ProtocolRefusal::InitialStop)?
     {
         return Err(ProtocolRefusal::Unsupported(
@@ -1868,7 +1868,7 @@ fn over_values(
         ));
     }
     model
-        .bounded_domain(input.value_type(), &[])
+        .bounded_domain(input.value_type(), &[], ctx)
         .map_err(ProtocolRefusal::InitialStop)
 }
 
@@ -1897,7 +1897,7 @@ fn package_over_values(
         return Ok(BoundedDomain::single(Value::Reference(reference)));
     }
     if !model
-        .enumerates(&package.over_type)
+        .enumerates(&package.over_type, ctx)
         .map_err(ProtocolRefusal::InitialStop)?
     {
         return Err(ProtocolRefusal::Unsupported(
@@ -1905,7 +1905,7 @@ fn package_over_values(
         ));
     }
     model
-        .bounded_domain(&package.over_type, &[])
+        .bounded_domain(&package.over_type, &[], ctx)
         .map_err(ProtocolRefusal::InitialStop)
 }
 
@@ -2100,7 +2100,7 @@ pub fn package_load_buffering_shapes(
         Some(over) => accesses.extend(classify(over, ctx)?),
         None => {
             let domain = model
-                .bounded_domain(&program.over_type, &[])
+                .bounded_domain(&program.over_type, &[], ctx)
                 .map_err(ProtocolRefusal::InitialStop)?;
             for index in 0..domain.len() {
                 let Some(over) = domain.nth(index, ctx)? else {
