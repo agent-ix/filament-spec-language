@@ -1564,9 +1564,10 @@ mod stack_safety {
                         .collect(),
                 ),
             ),
-            CheckedTerm::Binding { name, value, .. } => {
-                (Some(name.to_string()), recursive_read(value, keys, limits).1)
-            }
+            CheckedTerm::Binding { name, value, .. } => (
+                Some(name.to_string()),
+                recursive_read(value, keys, limits).1,
+            ),
             _ => (None, Term::Other),
         }
     }
@@ -1685,15 +1686,13 @@ mod stack_safety {
                 MemberTerm::Binding(binding) => (
                     Some(binding.name.clone()),
                     match &binding.value {
-                        BindingValue::Aggregate(value) => {
-                            aggregate(
-                                value
-                                    .members
-                                    .iter()
-                                    .map(|member| recursive(member, limits))
-                                    .collect(),
-                            )
-                        }
+                        BindingValue::Aggregate(value) => aggregate(
+                            value
+                                .members
+                                .iter()
+                                .map(|member| recursive(member, limits))
+                                .collect(),
+                        ),
                         other => flat_binding_value(other, limits).expect("a value within bounds"),
                     },
                 ),

@@ -8738,13 +8738,12 @@ mod order_tests {
             unrelated.ordinal = u64::MAX - ordinal;
             imported_projections.insert(unrelated, Err(refusal.clone()));
         }
-        root.dependencies
-            .push(index_with_projections(
-                &admitted,
-                imported_projections,
-                &bounds,
-                &storage,
-            ));
+        root.dependencies.push(index_with_projections(
+            &admitted,
+            imported_projections,
+            &bounds,
+            &storage,
+        ));
         root.projection_rows = Some(Vec::new());
 
         let mut input = crate::input_preparation::InputPreparation::new(

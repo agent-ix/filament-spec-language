@@ -1343,8 +1343,8 @@ mod tests {
                     node: &root,
                     work,
                     storage,
-                bounds: &bounds,
-                owner: &owner,
+                    bounds: &bounds,
+                    owner: &owner,
                 },
                 swaps,
             )
@@ -1378,7 +1378,8 @@ mod tests {
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
         .expect("node id");
-        let original = crate::exact::original_key("test", "ConfigVersion", &bounds, &owner).unwrap();
+        let original =
+            crate::exact::original_key("test", "ConfigVersion", &bounds, &owner).unwrap();
         let effective = crate::exact::effective_id(None, original, &bounds, &owner).unwrap();
         let x = FairnessConstraint::new(
             FairnessKind::Weak,
@@ -1514,8 +1515,8 @@ mod tests {
             node: &root,
             work: 9,
             storage: 9,
-                bounds: &bounds,
-                owner: &owner,
+            bounds: &bounds,
+            owner: &owner,
         };
         assert_eq!(
             encode(b"x", &[], &mut budget).expect("exact bound").len(),

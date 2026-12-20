@@ -15,7 +15,8 @@ fn conformance_hybrid_and_timed_positive_references_close_and_units_match_dimens
     ] {
         let envelope = read_fixture(&directory.join(name));
         let nodes = envelope["semantic_graph"]["nodes"].as_array().unwrap();
-        let graph = WireGraph::of_package_value(&envelope, &bounds, &storage).expect("fixture node ids");
+        let graph =
+            WireGraph::of_package_value(&envelope, &bounds, &storage).expect("fixture node ids");
         let ids = graph
             .keys()
             .iter()
@@ -57,8 +58,8 @@ fn conformance_hybrid_and_timed_positive_references_close_and_units_match_dimens
             }
         }
         let inspection = resolved_fixture(&envelope);
-        let inspection_graph =
-            WireGraph::of_package_value(&inspection, &bounds, &storage).expect("resolved fixture graph");
+        let inspection_graph = WireGraph::of_package_value(&inspection, &bounds, &storage)
+            .expect("resolved fixture graph");
         visit(
             &inspection["semantic_graph"],
             &inspection_graph,
@@ -459,7 +460,8 @@ fn assert_admitted_binder_round_trip(
     let node = &inspection["semantic_graph"]["nodes"][node_index];
     let node_id = serde_json::from_value::<CheckedNodeId>(node["node_id"].clone())
         .expect("the timed clause node has an identity");
-    let graph = WireGraph::of_package_value(package, &bounds, &storage).expect("admitted fixture graph");
+    let graph =
+        WireGraph::of_package_value(package, &bounds, &storage).expect("admitted fixture graph");
     let native = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
         .with_execution(&bounds, &storage);
     let patched_binding = graph
@@ -482,8 +484,9 @@ fn assert_admitted_binder_round_trip(
         .collect::<Vec<_>>();
     assert!(!expected_binders.is_empty(), "{id} publishes binders");
 
-    let projected = crate::read::timed_model::TimedModelNodes::from_admitted(admitted, &bounds, &storage)
-        .unwrap_or_else(|failure| panic!("{id}: typed timed model projects: {failure}"));
+    let projected =
+        crate::read::timed_model::TimedModelNodes::from_admitted(admitted, &bounds, &storage)
+            .unwrap_or_else(|failure| panic!("{id}: typed timed model projects: {failure}"));
     let model = match id {
         "CL-57" | "CL-65" | "CL-66" => projected
             .iter()
@@ -891,7 +894,11 @@ fn sort_dependencies(envelope: &mut Value, position: usize) {
     envelope["semantic_graph"]["nodes"][position]["dependencies"]
         .as_array_mut()
         .expect("node dependencies")
-        .sort_by_key(|value| graph.key_of_value(value, &bounds, &storage).expect("dependency identity"));
+        .sort_by_key(|value| {
+            graph
+                .key_of_value(value, &bounds, &storage)
+                .expect("dependency identity")
+        });
 }
 
 /// FR-250's five temporal profiles are the only identities a temporal
@@ -1577,8 +1584,8 @@ fn conformance_node_index_vectors_refuse_malformed_wire() {
         }
         if expected == "passes_operand_and_duplicate_checks" || expected == "passes_operand_checks"
         {
-            let graph =
-                WireGraph::of_package_value(&package, &bounds, &storage).expect("published operand checks pass");
+            let graph = WireGraph::of_package_value(&package, &bounds, &storage)
+                .expect("published operand checks pass");
             let nodes = package["semantic_graph"]["nodes"].as_array().unwrap();
             if expected == "passes_operand_and_duplicate_checks" {
                 assert_eq!(nodes[4], nodes[2], "{id}: equal node bytes");
@@ -1597,7 +1604,8 @@ fn conformance_node_index_vectors_refuse_malformed_wire() {
                     "{id}: no duplicate structural key"
                 );
             } else {
-                let before = WireGraph::of_package_value(&base, &bounds, &storage).expect("base graph");
+                let before =
+                    WireGraph::of_package_value(&base, &bounds, &storage).expect("base graph");
                 for (old, node) in base["semantic_graph"]["nodes"]
                     .as_array()
                     .unwrap()
@@ -1621,8 +1629,8 @@ fn conformance_node_index_vectors_refuse_malformed_wire() {
         }
         let locus = case["locus"].as_str().expect("a refusal locus");
         if expected == "invalid_semantic_graph" {
-            let graph =
-                WireGraph::of_package_value(&package, &bounds, &storage).expect("duplicate keys pass operand checks");
+            let graph = WireGraph::of_package_value(&package, &bounds, &storage)
+                .expect("duplicate keys pass operand checks");
             let duplicate = (1..graph.keys().len())
                 .find(|at| graph.keys()[..*at].contains(&graph.keys()[*at]))
                 .expect("duplicate structural key");

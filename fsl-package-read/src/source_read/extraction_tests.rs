@@ -44,8 +44,8 @@ fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
     let package = super::tests::admitted_fixture("fixtures/positive-all-families.json", &envelope)
         .expect("the positive all-families fixture is admitted");
     let (bounds, storage) = crate::term_scan::deep::limits();
-    let read = super::read_hybrids(&package, 10_000, &bounds, &storage)
-        .expect("the fixture reads back");
+    let read =
+        super::read_hybrids(&package, 10_000, &bounds, &storage).expect("the fixture reads back");
     let name = |text: &str| {
         crate::exact::identifier(text, &bounds, &storage)
             .expect("an identifier is within bounds")

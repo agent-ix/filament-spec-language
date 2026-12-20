@@ -1111,7 +1111,13 @@ mod stack_safety {
             let (bounds, storage) = limits();
             let domain = alias_chain(10_000, ValueTypeRef::Native(NativeValueType::Integer));
             assert_eq!(
-                model_field_type(&domain, &ValueTypeRef::Package(key(0)), ONE, &bounds, &storage),
+                model_field_type(
+                    &domain,
+                    &ValueTypeRef::Package(key(0)),
+                    ONE,
+                    &bounds,
+                    &storage
+                ),
                 Ok(Some(ValueType::Integer))
             );
         });
@@ -1125,7 +1131,13 @@ mod stack_safety {
         records.truncate(3);
         let domain = package(records);
         assert_eq!(
-            model_field_type(&domain, &ValueTypeRef::Package(key(0)), ONE, &bounds, &storage),
+            model_field_type(
+                &domain,
+                &ValueTypeRef::Package(key(0)),
+                ONE,
+                &bounds,
+                &storage
+            ),
             Ok(None)
         );
     }

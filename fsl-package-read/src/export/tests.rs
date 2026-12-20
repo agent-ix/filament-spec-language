@@ -102,14 +102,22 @@ fn package(clauses: &str) -> CheckedPackage {
         &storage,
     )
     .expect("the package admits");
-    let graph = PackageDeclarations::assemble(raw, "pkg".to_owned(), built, models, Vec::new(), &bounds, &storage)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
+    let graph = PackageDeclarations::assemble(
+        raw,
+        "pkg".to_owned(),
+        built,
+        models,
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     CheckedPackage::link(graph)
 }
 
@@ -249,7 +257,11 @@ fn a_relation_checks_into_one_binding_per_key() {
     let package = package(CLAUSES);
     let relation = package
         .checker_record()
-        .check_abstraction(&[config_object(), population(), attempt_update()], &bounds, &storage)
+        .check_abstraction(
+            &[config_object(), population(), attempt_update()],
+            &bounds,
+            &storage,
+        )
         .expect("the relation checks");
     assert_eq!(relation.len(), 3);
     let keys: Vec<&AbstractionKey> = relation.iter().map(|(key, _)| key).collect();

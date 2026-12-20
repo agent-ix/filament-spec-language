@@ -261,7 +261,8 @@ fn import_view_of(exports: &[(&str, &str)]) -> (ImportView, BTreeMap<String, Nod
                 .as_str()
                 .unwrap()
                 .to_owned();
-            let key = node_key_from_json(&node["node_id"], &bounds, &storage).expect("structural node identity");
+            let key = node_key_from_json(&node["node_id"], &bounds, &storage)
+                .expect("structural node identity");
             (name, key)
         })
         .collect();
@@ -819,7 +820,8 @@ fn a_wire_nested_100000_deep_reads_without_a_depth_outcome_on_a_small_stack() {
 fn declaration_key(label: &str) -> OccurrenceKey {
     let (bounds, storage) = crate::term_scan::deep::limits();
     OccurrenceKey::new(
-        node_key_from_json(&node_ref(label), &bounds, &storage).expect("fixture declaration identity"),
+        node_key_from_json(&node_ref(label), &bounds, &storage)
+            .expect("fixture declaration identity"),
         crate::exact::origin("declaration", 0, &bounds, &storage).expect("an origin"),
     )
 }
@@ -845,8 +847,12 @@ fn a_verified_read_carries_the_wire_source_map() {
     let entries = envelope["source_map"].as_array().unwrap();
     assert_eq!(entries.len(), 2);
     for entry in entries {
-        let node = node_key_from_json(&entry["node_id"], &bounds, &storage).expect("wire node identity");
-        let key = OccurrenceKey::new(node.clone(), crate::exact::origin("declaration", 0, &bounds, &storage).expect("an origin"));
+        let node =
+            node_key_from_json(&entry["node_id"], &bounds, &storage).expect("wire node identity");
+        let key = OccurrenceKey::new(
+            node.clone(),
+            crate::exact::origin("declaration", 0, &bounds, &storage).expect("an origin"),
+        );
         let regions = source_map
             .regions(&key)
             .unwrap_or_else(|| panic!("no regions for {key:?}"));
@@ -1362,7 +1368,8 @@ fn conformance_c14_source_map_lookup_over_fspec_positive_fixtures() {
             other => panic!("{}: expected Verified, got {other:?}", path.display()),
         };
         let entries = envelope["source_map"].as_array().unwrap();
-        let graph = WireGraph::of_package_value(&envelope, &bounds, &storage).expect("the fixture graph");
+        let graph =
+            WireGraph::of_package_value(&envelope, &bounds, &storage).expect("the fixture graph");
         let mut per_node = BTreeMap::<NodeKey, usize>::new();
         for entry in entries {
             let node = graph
@@ -1425,7 +1432,8 @@ fn fspec_union_value_application_keys_are_admitted_by_i2() {
         .collect();
     let mut members = BTreeMap::new();
     let mut identities = std::collections::BTreeSet::new();
-    let graph = WireGraph::of_package_value(&envelope, &bounds, &storage).expect("the fixture graph");
+    let graph =
+        WireGraph::of_package_value(&envelope, &bounds, &storage).expect("the fixture graph");
     for node in union_values {
         let member = node["body"]["members"][0]["name"]
             .as_str()
@@ -1434,7 +1442,11 @@ fn fspec_union_value_application_keys_are_admitted_by_i2() {
         assert_eq!(id["package"], envelope["name"]);
         assert_eq!(id["path"][0], "value");
         assert_eq!(id["path"][1], "union_value");
-        assert!(identities.insert(graph.key_of_value(id, &bounds, &storage).expect("structural union identity")));
+        assert!(identities.insert(
+            graph
+                .key_of_value(id, &bounds, &storage)
+                .expect("structural union identity")
+        ));
         members.insert(member, node);
     }
     assert_eq!(members.len(), 2, "fixture has both union vectors");
@@ -1760,7 +1772,8 @@ fn a_no_clock_dense_timed_model_needs_no_integer_literal_type() {
     let mut envelope = resolved_fixture(&read_fixture(
         &directory.join("positive-timed-model-nodes.json"),
     ));
-    let graph_before = WireGraph::of_package_value(&envelope, &bounds, &storage).expect("the fixture graph");
+    let graph_before =
+        WireGraph::of_package_value(&envelope, &bounds, &storage).expect("the fixture graph");
     let nodes = envelope["semantic_graph"]["nodes"].as_array_mut().unwrap();
     let mut timed_indices = Vec::new();
     let mut source_index = None;
