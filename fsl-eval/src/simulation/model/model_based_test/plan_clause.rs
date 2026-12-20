@@ -140,7 +140,7 @@ where
         match outcome {
             TemporalOutcome::Holds => {}
             TemporalOutcome::Violated { .. }
-            | TemporalOutcome::Stopped(_)
+            | TemporalOutcome::Incomplete(_)
             | TemporalOutcome::FamilyIncomplete(_)
             | TemporalOutcome::FamilyIncompleteShared(_)
             | TemporalOutcome::WindowLimitReached(_)
