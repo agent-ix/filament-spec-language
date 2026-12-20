@@ -5,11 +5,11 @@
 //! (`it/model_operations.rs`) re-exports it.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, IntegerInterval, ValueType};
+use filament_exact::{Integer, ValueType};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
-use fsl_semantics::model::intake::{admit_unit, ModelPackageDocument, ModelPackageInput};
+use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use serde_json::{json, Value};
 
 pub(crate) fn package_input<'a>(
@@ -997,7 +997,7 @@ pub(crate) fn try_assemble_units(
     documents: &[&[u8]],
 ) -> Result<PackageDeclarations, fsl_semantics::check::AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    use filament_exact::Cancel;
+    
     use fsl_semantics::check::AssemblyLimits;
 
     let units: Vec<_> = units

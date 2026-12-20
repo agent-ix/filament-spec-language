@@ -21,9 +21,9 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, ScalarValueDomain, ValueTypeRef,
 };
-use fsl_semantics::model::intake::{admit, meaning, read_domain_package};
+use fsl_semantics::model::intake::{admit, meaning};
 use fsl_semantics::model::normalize::{
-    normalize_with_meter, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
+    ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 
 fn identity(path: &str) -> String {

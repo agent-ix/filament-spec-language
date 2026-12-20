@@ -11,7 +11,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::admit_integer_division;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
-    CheckCause, MeasureObligation, Obligation, PackageDeclarations, SemanticCheckRefusal,
+    CheckCause, MeasureObligation, Obligation, SemanticCheckRefusal,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::DefinitionRole;

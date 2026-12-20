@@ -14,12 +14,12 @@ use std::collections::BTreeSet;
 use filament_exact::RationalDomain;
 use filament_exact::{
     compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_intrinsic_identities,
-    ieee_to_exact, Decimal, ExactScalar, IeeeComparison, IeeeExact, IeeeExactLoss, IeeeFlag,
+    ieee_to_exact, ExactScalar, IeeeComparison, IeeeExact, IeeeExactLoss, IeeeFlag,
     IeeeFlags, IeeeOperand, IeeeOperation, IeeeResult, IeeeValue, IeeeWidth, IllTyped,
     IllTypedCause, Rational, RoundingMode, IEEE_DEFINITION,
 };
 use filament_exact::{
-    Bounds, Cancel, CancelCause, Integer, IntegerInterval, LimitKind, Needed, Outcome, Refusal,
+    Bounds, Cancel, CancelCause, Integer, LimitKind, Needed, Outcome, Refusal,
     SemanticStop, Stop, StorageBudget, StorageClass, Undefined, ValueLimits,
 };
 use filament_semantic_value::definition::{PackageCause, PackageRefusalCode};

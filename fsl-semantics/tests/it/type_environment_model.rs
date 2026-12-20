@@ -418,6 +418,63 @@ fn divergence_chain_past_the_ceiling_refuses_at_check_and_at_evaluation() {
     assert_eq!(limit.locus(), None);
 }
 
+/// `M::T0 <- M::T1 <- .. <- M::T{depth - 1}`, one `Integer` field per type.
+fn linear_chain(depth: usize) -> Vec<ObjectTypeDeclaration> {
+    (0..depth)
+        .map(|level| {
+            let label = format!("M::T{level}");
+            let supertypes = level
+                .checked_sub(1)
+                .map(|below| effective(&format!("M::T{below}")))
+                .into_iter()
+                .collect();
+            ObjectTypeDeclaration::new(
+                effective(&label),
+                label,
+                vec![integer_field(&format!("f{level}"))],
+            )
+            .with_supertypes(supertypes)
+        })
+        .collect()
+}
+
+/// A 1,000-type linear chain admits, and its deepest type exposes one
+/// flattened slot per type of its lineage. A storage owner too small for the
+/// flattened view stops and returns no environment.
+#[trace("TC-220", "FR-082-AC-7")]
+#[test]
+fn a_thousand_type_chain_admits_its_flattened_slots_and_a_small_owner_stops() {
+    let environment = crate::kernel::type_environment([], linear_chain(1_000)).unwrap();
+    assert_eq!(
+        environment.attributes(effective("M::T999")).unwrap().len(),
+        1_000
+    );
+
+    let small =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 10);
+    let stopped = TypeEnvironment::bounded(
+        [],
+        linear_chain(1_000),
+        TypeEnvironmentLimits::default(),
+        &crate::kernel::bounds(),
+        &small,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            stopped,
+            filament_semantic_value::declaration::EnvironmentError::Stopped(
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                    bound: 1024,
+                    ..
+                })
+            )
+        ),
+        "{stopped:?}"
+    );
+    assert_eq!(small.live(), 0, "no partial environment holds storage");
+}
+
 /// A diamond `model.d.d -> model.d.b, model.d.c, model.d.a;
 /// model.d.b -> model.d.a; model.d.c -> model.d.a` plus an unrelated
 /// `model.z`: five `supertypes` edges in `model.d.d`'s closure over four

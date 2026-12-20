@@ -3,7 +3,7 @@
 //! selects, and the interval and nonzero obligation of `div`, `rem` and
 //! `mod` checked from source.
 
-use filament_exact::{DivisionProfile, IntegerInterval, ValueType};
+use filament_exact::{DivisionProfile, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;

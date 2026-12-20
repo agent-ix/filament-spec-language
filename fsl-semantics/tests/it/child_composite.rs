@@ -16,7 +16,6 @@ use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, NodeTag, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

@@ -10,7 +10,13 @@
 //! keeps a default-feature build from compiling them at all.
 
 #[path = "../support/kernel.rs"]
-mod kernel;
+mod kernel_core;
+#[path = "../support/kernel_model.rs"]
+mod kernel_model;
+mod kernel {
+    pub(crate) use super::kernel_core::*;
+    pub(crate) use super::kernel_model::*;
+}
 #[path = "../support/reward_evaluator.rs"]
 mod reward_evaluator;
 #[cfg(feature = "test-support")]

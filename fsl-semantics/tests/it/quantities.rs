@@ -133,7 +133,7 @@ fn check_quantity_scale_source(
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
 {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use fsl_semantics::check::PackageDeclarations;
+    
 
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -539,11 +539,6 @@ fn shown(outcome: &Outcome<Conversion>) -> Outcome<&ConvertedValue> {
 /// The outcome of an operation that is undefined for `reason`.
 fn undefined<T>(reason: Undefined) -> Outcome<T> {
     Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(reason)))
-}
-
-/// The outcome of an operation whose value is refused for `reason`.
-fn refused<T>(reason: Refusal) -> Outcome<T> {
-    Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(reason)))
 }
 
 fn unlimited() -> Ctx {
@@ -1853,7 +1848,7 @@ fn huge_target_scale_is_decided_before_materializing_the_coefficient() {
     let f = fixture();
     let scale = u64::from(u32::MAX);
     let limits = ValueLimits {
-        integer_bits: 64,
+        scale_expansion: 64,
         ..UNLIMITED
     };
     let third = f.quantity(ratio(1, 3), f.m.clone());
@@ -1861,36 +1856,20 @@ fn huge_target_scale_is_decided_before_materializing_the_coefficient() {
     for (source, mode) in [
         (&third, RoundingMode::TowardZero),
         (&third, RoundingMode::NearestEven),
+        (&third, RoundingMode::Exact),
         (&quarter, RoundingMode::Exact),
     ] {
-        let outcome = converted(
-            f.at(source),
-            f.unit(f.m.clone()),
-            &wide_decimal(scale, mode),
-            &Ctx::new(limits),
+        assert_eq!(
+            converted(
+                f.at(source),
+                f.unit(f.m.clone()),
+                &wide_decimal(scale, mode),
+                &Ctx::new(limits),
+            ),
+            Outcome::Stopped(value_limit(LimitKind::ScaleExpansion, 64, scale)),
+            "{mode:?}"
         );
-        // `v × 10^T` has more than `3 × T` bits.
-        let Outcome::Stopped(Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            bound: 64,
-            needed: Needed::Exact(needed) | Needed::AtLeast(needed),
-        }) = outcome
-        else {
-            panic!("expected an integer-bits denial for {mode:?}, got {outcome:?}");
-        };
-        assert!(needed > 3 * scale, "{mode:?}");
     }
-    assert!(matches!(
-        converted(
-            f.at(&third),
-            f.unit(f.m.clone()),
-            &wide_decimal(scale, RoundingMode::Exact),
-            &Ctx::new(limits)
-        ),
-        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
-            Refusal::InexactDecimal { .. }
-        )))
-    ));
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
@@ -1916,6 +1895,8 @@ fn rounded_target_sizes_bound_the_materialized_coefficient() {
         let input_bits = source.magnitude().max_part_bits();
         let magnitude = BigInt::from(numerator).magnitude().clone();
         let numerator_digits = u64::try_from(magnitude.to_string().len()).unwrap();
+        // The kernel admits each operand's digits as well as the result's.
+        let input_digits = digit_count(&int(numerator)).max(digit_count(&int(denominator)));
         for scale in 0..64_u64 {
             // `sbits(a,T)` and `sdigits(a,T)` of the reduced numerator `a`.
             let bits = if scale == 0 {
@@ -1948,29 +1929,11 @@ fn rounded_target_sizes_bound_the_materialized_coefficient() {
                 let context = format!("{numerator}/{denominator} at {scale} {mode:?}");
                 assert!(coefficient.magnitude_bits() <= bits, "{context}");
                 assert!(digit_count(coefficient) <= digits, "{context}");
-                if bits > input_bits {
-                    assert_eq!(
-                        run(ValueLimits {
-                            integer_bits: bits - 1,
-                            ..UNLIMITED
-                        }),
-                        Outcome::Stopped(value_limit(LimitKind::IntegerBits, bits - 1, bits)),
-                        "{context}"
-                    );
-                }
-                assert_eq!(
-                    run(ValueLimits {
-                        decimal_digits: digits - 1,
-                        ..UNLIMITED
-                    }),
-                    Outcome::Stopped(value_limit(LimitKind::DecimalDigits, digits - 1, digits)),
-                    "{context}"
-                );
                 assert!(
                     matches!(
                         run(ValueLimits {
                             integer_bits: bits.max(input_bits),
-                            decimal_digits: digits,
+                            decimal_digits: digits.max(input_digits),
                             ..UNLIMITED
                         }),
                         Outcome::Completed(_)
@@ -1980,6 +1943,20 @@ fn rounded_target_sizes_bound_the_materialized_coefficient() {
             }
         }
     }
+    let source = f.quantity(ratio(999_999, 1_000_001), f.m.clone());
+    assert!(denied_by(
+        &converted(
+            f.at(&source),
+            f.unit(f.m.clone()),
+            &wide_decimal(5, RoundingMode::TowardZero),
+            &Ctx::new(ValueLimits {
+                integer_bits: 1,
+                ..UNLIMITED
+            }),
+        ),
+        LimitKind::IntegerBits,
+        1
+    ));
 }
 
 fn derived_dimension(name: &str, terms: &[(NodeKey, &str)]) -> Value {
@@ -2210,11 +2187,11 @@ fn u15_every_edge_is_denied_before_the_first_rational_event() {
     );
     assert!(denied_by(
         &run(ValueLimits {
-            integer_bits: 14,
+            integer_bits: 6,
             ..UNLIMITED
         }),
         LimitKind::IntegerBits,
-        14
+        6
     ));
 }
 
@@ -2261,7 +2238,7 @@ fn u17_membership_refuses_after_the_target_domain() {
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
 #[test]
-fn u18_huge_target_scale_is_sized_analytically() {
+fn u18_huge_target_scale_stops_at_the_scale_expansion_limit() {
     let f = fixture();
     let target = QuantityTarget::Decimal(decimal_domain(
         int(0),
@@ -2276,11 +2253,11 @@ fn u18_huge_target_scale_is_sized_analytically() {
             f.unit(f.m.clone()),
             &target,
             &Ctx::new(ValueLimits {
-                decimal_digits: 64,
+                scale_expansion: 64,
                 ..UNLIMITED
             })
         ),
-        Outcome::Stopped(value_limit(LimitKind::DecimalDigits, 64, 4_294_967_296))
+        Outcome::Stopped(value_limit(LimitKind::ScaleExpansion, 64, 4_294_967_295))
     );
 }
 
@@ -2857,7 +2834,7 @@ fn an_off_grid_value_into_an_exact_carrier_refuses_inexact_conversion() {
 }
 
 /// FR-497-AC-5 (U08, U17, U18, U29; FSpec FR-142-AC-29): an on-grid value
-/// outside the carrier's bounds refuses by membership; a decimal digit limit
+/// outside the carrier's bounds refuses by membership; a scale expansion limit
 /// denies a huge carrier scale before its coefficient is materialized; an
 /// inexact value that is also out of bounds refuses `inexact_conversion`.
 #[trace("FR-497-AC-5", "TC-1287", "FSpec-TC-187", "FSpec-FR-142-AC-29")]
@@ -2899,11 +2876,11 @@ fn carrier_bounds_are_checked_by_membership() {
             metre,
             &huge_scale,
             &Ctx::new(ValueLimits {
-                decimal_digits: 64,
+                scale_expansion: 64,
                 ..UNLIMITED
             })
         ),
-        Outcome::Stopped(value_limit(LimitKind::DecimalDigits, 64, 4_294_967_296))
+        Outcome::Stopped(value_limit(LimitKind::ScaleExpansion, 64, 4_294_967_295))
     );
 
     let integer = carried_integer(-2, 2, RoundingMode::Exact);

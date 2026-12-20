@@ -11,7 +11,6 @@ use fsl_semantics::check::{
     MemberTerm, SemanticNode, TupleMember,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -338,7 +337,7 @@ fn bounded_document(on_alias: Vec<Value>, on_type: Vec<Value>) -> Vec<u8> {
 #[trace("TC-1312", "FR-517-AC-19")]
 #[test]
 fn source_model_alias_names_preserve_nominal_units_and_member_bounds() {
-    use filament_exact::{Integer, Quantity, Rational, Value};
+    use filament_exact::{Integer, Quantity, Value};
     use fsl_semantics::model::state::StateModel;
 
     let document = bounded_document(
@@ -1788,7 +1787,7 @@ fn a_call_of_a_model_operation_from_a_function_is_refused_by_the_source_today() 
 #[trace("TC-234", "FSpec-FR-154-AC-31")]
 #[test]
 fn the_bounded_quantity_spelling_covers_a_keyed_and_an_unkeyed_unit() {
-    use filament_exact::Rational;
+    
     use fsl_semantics::model::spelling::bounded_quantity_spelling;
     let (zero, ten) = (
         crate::kernel::whole(0_i64.into()),

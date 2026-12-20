@@ -3,7 +3,7 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
 

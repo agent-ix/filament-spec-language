@@ -8,7 +8,7 @@
 //! identities, member paths and types, never message text.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Cancel, CollectionKind, IllTypedCause, Presence, ValueType};
+use filament_exact::{CollectionKind, IllTypedCause, Presence, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_forms::{build_unit, BinaryOperator, BinderQuery, Expression};
@@ -20,7 +20,6 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
-use fsl_semantics::model::intake::{admit_unit};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -1292,7 +1291,7 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
 // TC-1010: replay admission of a variant value
 // ---------------------------------------------------------------------------
 
-use filament_exact::{EnumMember, FieldValue, Value as Datum};
+use filament_exact::{FieldValue, Value as Datum};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, population_universe_for, AdmissionFailure, DocumentRef,

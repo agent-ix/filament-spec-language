@@ -4,7 +4,7 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::{build_unit, BinaryOperator};
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{AssemblyCause, CheckCause, PackageDeclarations};
+use fsl_semantics::check::{AssemblyCause, CheckCause};
 use fsl_semantics::model::intake::SelectedModels;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\

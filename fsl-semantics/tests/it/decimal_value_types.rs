@@ -7,14 +7,14 @@
 use std::collections::BTreeMap;
 
 use filament_checked::node::NodeKind;
-use filament_exact::{DecimalType, Integer, RoundingMode, ValueType};
+use filament_exact::{DecimalType, RoundingMode, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, ModelPackageInput, UnitIntakeCause};
+use fsl_semantics::model::intake::{ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, ObservationLimits,
 };
@@ -124,8 +124,7 @@ impl Checked {
             .declared_by(self.meter())
             .iter()
             .find(|operation| operation.name() == "adjust")
-            .expect("adjust is declared")
-            .clone();
+            .expect("adjust is declared");
         let by = operation
             .parameters()
             .iter()
