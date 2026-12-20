@@ -481,6 +481,12 @@ fn money_type() -> CompositeDeclaration {
 }
 
 fn money(amount: i64, currency: &str) -> Value {
+    let payload = kernel::built(TextPayload::construct(
+        currency,
+        None,
+        &kernel::bounds(),
+        &kernel::storage(),
+    ));
     kernel::type_environment([money_type()], [])
         .unwrap()
         .record(
@@ -494,12 +500,7 @@ fn money(amount: i64, currency: &str) -> Value {
                     "currency",
                     FieldValue::Present(Value::Text(
                         admit_text(
-                            &kernel::built(TextPayload::construct(
-                                currency,
-                                None,
-                                &kernel::bounds(),
-                                &kernel::storage(),
-                            )),
+                            &payload,
                             &TextType::new(0, 16, TextProfile::BinaryUtf8).unwrap(),
                             &kernel::bounds(),
                             &kernel::storage(),
