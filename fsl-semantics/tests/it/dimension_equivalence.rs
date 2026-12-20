@@ -507,7 +507,7 @@ fn dimension_equivalences_are_decided_by_fr_142_steps() {
                 retained,
             } if retained == &[
                 TopologyRetained::Unit { name: "z".to_owned(), key: None },
-                TopologyRetained::Scale(filament_exact::Rational::from_integer(filament_exact::Integer::zero())),
+                TopologyRetained::Scale(crate::kernel::whole(filament_exact::Integer::zero())),
             ]
         )),
         "{errors:?}"
@@ -586,12 +586,12 @@ fn an_equivalence_derives_one_class_with_the_least_key_as_root() {
     let [equivalence] = equivalences.as_slice() else {
         panic!("one equivalence");
     };
-    let classes = EquivalenceClasses::new(&equivalences);
+    let classes = EquivalenceClasses::new(&equivalences, &crate::kernel::bounds(), &crate::kernel::storage());
     let [least, greater] = equivalence.dimensions.clone();
     assert!(least < greater);
-    let one = filament_exact::Rational::from_integer(filament_exact::Integer::one());
-    assert_eq!(classes.class(least.clone()), (least.clone(), one.clone()));
-    assert_eq!(classes.class(greater), (least, one.clone()));
+    let one = crate::kernel::whole(filament_exact::Integer::one());
+    assert_eq!(classes.class(least.clone()), (least.clone(), one.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")));
+    assert_eq!(classes.class(greater), (least, one.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")));
     assert!(admitted("dimension Other;").is_empty());
 
     let (_, assembled) = assemble(
@@ -602,7 +602,7 @@ fn an_equivalence_derives_one_class_with_the_least_key_as_root() {
     let [q12] = package.dimension_equivalences.as_slice() else {
         panic!("one equivalence");
     };
-    let classes = EquivalenceClasses::new(&package.dimension_equivalences);
+    let classes = EquivalenceClasses::new(&package.dimension_equivalences, &crate::kernel::bounds(), &crate::kernel::storage());
     let [least, greater] = q12.dimensions.clone();
     assert_eq!(classes.class(least.clone()), (least.clone(), one));
     assert_eq!(classes.class(greater).0, least);
@@ -1302,13 +1302,12 @@ fn a_refused_unit_graph_still_resolves_package_typed_units_for_equivalences() {
 #[trace("TC-2179", "FR-480-AC-19")]
 #[test]
 fn an_empty_unit_list_breaks_the_assemblers_invariant() {
-    let refusal = PackageDeclarations::assemble_units(
+    let refusal = crate::kernel::assemble_units(
         "example".to_owned(),
         Vec::new(),
         Vec::<fsl_semantics::model::intake::SelectedModel>::new(),
         Vec::new(),
         fsl_semantics::check::AssemblyLimits::default(),
-        &filament_exact::Cancel::new(),
     )
     .expect_err("an empty unit list is refused");
     let [error] = refusal.errors() else {

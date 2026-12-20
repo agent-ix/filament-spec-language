@@ -98,7 +98,13 @@ impl ModelSystem<'_> {
                 continue;
             };
             let root = ReaderNode::root(projected.projection());
-            if let Some(values) = frames::finite_result_conjunct(root, *result_slot, result_type) {
+            if let Some(values) = frames::finite_result_conjunct(
+                root,
+                *result_slot,
+                result_type,
+                ctx.bounds(),
+                ctx.builder(),
+            )? {
                 return Ok(Some(values));
             }
         }

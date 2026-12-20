@@ -178,7 +178,7 @@ fn admit(
     let (selected, provision) = snapshot(fixture, observation, anchor, complete, objects);
     fixture
         .model
-        .admit_initial(&provision, &selected, ObservationLimits::default())
+        .admit_initial(&provision, &selected, ObservationLimits::default(), &crate::kernel::bounds(), &crate::kernel::storage())
 }
 
 fn refused(failure: Option<AdmissionFailure>) -> AdmissionRecord {
@@ -355,12 +355,12 @@ fn a_states_observation_matches_the_environment_fr106_admits_from_the_same_docum
         snapshot(&fixture, "current", initial_anchor(), true, two_objects());
     let (state, _) = fixture
         .model
-        .admit_initial(&provision, &selected, ObservationLimits::default())
+        .admit_initial(&provision, &selected, ObservationLimits::default(), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("admits");
     let identity = label("state");
     let observation = fixture
         .model
-        .observation(&state, identity.clone())
+        .observation(&state, identity.clone(), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("observation");
     assert_eq!(observation.identity, identity);
     assert_eq!(
@@ -377,6 +377,8 @@ fn a_states_observation_matches_the_environment_fr106_admits_from_the_same_docum
         &provision,
         &selected,
         ObservationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("FR-106 admits the same document");
 
@@ -385,6 +387,8 @@ fn a_states_observation_matches_the_environment_fr106_admits_from_the_same_docum
         &fixture.packages,
         ModelNormalizationLimits::default(),
         &config_version_key(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("universe derivation")
     .expect("ConfigVersion is declared");
@@ -430,13 +434,15 @@ fn a_changed_state_observes_its_changed_field() {
         .insert(field("versionNumber"), integer(5));
     let observation = fixture
         .model
-        .observation(&state, label("changed"))
+        .observation(&state, label("changed"), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("observation");
     let (_, universe) = declared_type_universe_for(
         fixture.graph.checked().model_selections(),
         &fixture.packages,
         ModelNormalizationLimits::default(),
         &config_version_key(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("universe derivation")
     .expect("declared");
@@ -461,7 +467,7 @@ fn a_state_that_lacks_a_required_field_has_no_observation() {
         .fields
         .clear();
     assert!(matches!(
-        fixture.model.observation(&state, label("broken")),
+        fixture.model.observation(&state, label("broken"), &crate::kernel::bounds(), &crate::kernel::storage()),
         Err(AdmissionFailure::Fault(_))
     ));
 }
@@ -647,11 +653,11 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
     };
     let (state, _) = fixture
         .model
-        .admit_initial(&provision, &selected, ObservationLimits::default())
+        .admit_initial(&provision, &selected, ObservationLimits::default(), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("admits");
     let observation = fixture
         .model
-        .observation(&state, label("state"))
+        .observation(&state, label("state"), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("observation");
     let (admitted, _) = admit_current_snapshot(
         fixture.graph.checked().model_selections(),
@@ -661,6 +667,8 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
         &provision,
         &selected,
         ObservationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("FR-106 admits the same document");
     let (_, universe) = declared_type_universe_for(
@@ -668,6 +676,8 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
         &fixture.packages,
         ModelNormalizationLimits::default(),
         &config_version_key(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("universe derivation")
     .expect("declared");
@@ -747,7 +757,7 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
     };
     let next = fixture
         .model
-        .observation(&empty_state, label("next-state"))
+        .observation(&empty_state, label("next-state"), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the same model observes another state");
     assert!(next.populations.is_empty());
     assert!(next.environment.population_completeness().is_empty());

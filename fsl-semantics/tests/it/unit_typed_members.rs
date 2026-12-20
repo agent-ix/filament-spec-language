@@ -23,7 +23,7 @@ use crate::model_operations::{
 
 /// A structural node key for a fixture, distinct per `tag`.
 fn fixture_key(tag: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::kernel::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(format!("node{tag}"))],
         0,
@@ -191,7 +191,7 @@ fn quantity_types_check_in_every_position_over_the_one_unit_node() {
     // The operation's parameter and result read as `Quantity<ms>`.
     let (unit_text, packages) = config_unit(&document);
     let built = parse_and_build(&unit_text);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -394,7 +394,7 @@ fn source_model_alias_names_preserve_nominal_units_and_member_bounds() {
     let unit = filament_exact::UnitId::declared(unit);
     let quantity = |magnitude: i64| {
         Value::Quantity(Quantity::new(
-            Rational::new(Integer::from(magnitude), Integer::from(1_i64)).unwrap(),
+            crate::kernel::rational(Integer::from(magnitude), Integer::from(1_i64)).unwrap(),
             unit.clone(),
         ))
     };
@@ -404,9 +404,9 @@ fn source_model_alias_names_preserve_nominal_units_and_member_bounds() {
             .find(|bound| bound.keyword() == keyword)
             .expect("each original alias constraint");
         assert_eq!(retained.constraint.node, node(&format!("D/{keyword}")));
-        assert_eq!(retained.canonical_bound(), endpoint.to_string());
-        assert!(retained.admits(&quantity(endpoint)));
-        assert!(!retained.admits(&quantity(outside)));
+        assert_eq!(retained.canonical_bound(&crate::kernel::bounds(), &crate::kernel::storage()), endpoint.to_string());
+        assert!(retained.admits(&quantity(endpoint), &crate::kernel::bounds(), &crate::kernel::storage()));
+        assert!(!retained.admits(&quantity(outside), &crate::kernel::bounds(), &crate::kernel::storage()));
     }
     assert!(
         bounds
@@ -445,7 +445,7 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
     );
     let (unit_text, packages) = config_unit(&admitted);
     let built = parse_and_build(&unit_text);
-    admit_unit(
+    crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -480,7 +480,7 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
                     .to_owned(),
                 member.constraint.node.clone(),
                 member.keyword(),
-                member.canonical_bound(),
+                member.canonical_bound(&crate::kernel::bounds(), &crate::kernel::storage()),
             )
         })
         .collect();
@@ -502,7 +502,7 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
     let ms = filament_exact::UnitId::declared(fixture_key(9));
     let quantity = |magnitude: i64| {
         filament_exact::Value::Quantity(filament_exact::Quantity::new(
-            filament_exact::Rational::new(
+            crate::kernel::rational(
                 filament_exact::Integer::from(magnitude),
                 filament_exact::Integer::from(1_i64),
             )
@@ -525,7 +525,7 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
                 member.constraint.node == constraint && member.member.node.ends_with("/ds")
             })
             .expect("a ds bound")
-            .violation(&sequence, graph.scope().types())
+            .violation(&sequence, graph.scope().types(), &crate::kernel::bounds(), &crate::kernel::storage())
     };
     assert_eq!(at(&on_d), Some(vec![PathStep::Index(1)]));
     assert_eq!(at(&on_ms), Some(vec![PathStep::Index(0)]));
@@ -534,12 +534,12 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
         .find(|member| member.member.node.ends_with("/a"))
         .expect("a's bound");
     assert_eq!(
-        on_a.violation(&quantity(3), graph.scope().types()),
+        on_a.violation(&quantity(3), graph.scope().types(), &crate::kernel::bounds(), &crate::kernel::storage()),
         None,
         "equality satisfies"
     );
     assert_eq!(
-        on_a.violation(&quantity(4), graph.scope().types()),
+        on_a.violation(&quantity(4), graph.scope().types(), &crate::kernel::bounds(), &crate::kernel::storage()),
         Some(vec![])
     );
 
@@ -547,7 +547,7 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
         let document = bounded_document(on_alias, vec![]);
         let (unit_text, packages) = config_unit(&document);
         let built = parse_and_build(&unit_text);
-        admit_unit(
+        crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
@@ -668,7 +668,7 @@ fn unit_bounds_reach_records_aliases_of_aliases_and_every_node() {
     let admitted = |document: &[u8]| {
         let (unit_text, packages) = config_unit(document);
         let built = parse_and_build(&unit_text);
-        admit_unit(
+        crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
@@ -754,7 +754,7 @@ fn unit_bounds_reach_records_aliases_of_aliases_and_every_node() {
     let ms = filament_exact::UnitId::declared(fixture_key(9));
     let quantity = |magnitude: i64| {
         filament_exact::Value::Quantity(filament_exact::Quantity::new(
-            filament_exact::Rational::new(
+            crate::kernel::rational(
                 filament_exact::Integer::from(magnitude),
                 filament_exact::Integer::from(1_i64),
             )
@@ -766,6 +766,8 @@ fn unit_bounds_reach_records_aliases_of_aliases_and_every_node() {
         filament_exact::from_admitted_slots(
             span.clone(),
             vec![filament_exact::FieldValue::Present(quantity(magnitude))].into_boxed_slice(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
     };
     let types = graph.scope().types();
@@ -1053,7 +1055,7 @@ fn a_unit_bound_reaches_inherited_record_fields_and_map_values() {
     let unit = filament_exact::UnitId::declared(fixture_key(9));
     let quantity = |magnitude: i64| {
         filament_exact::Value::Quantity(filament_exact::Quantity::new(
-            filament_exact::Rational::new(
+            crate::kernel::rational(
                 filament_exact::Integer::from(magnitude),
                 filament_exact::Integer::from(1_i64),
             )
@@ -1076,15 +1078,17 @@ fn a_unit_bound_reaches_inherited_record_fields_and_map_values() {
                     quantity(second),
                 ),
             ],
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("a map")
     };
     let types = graph.scope().types();
     assert_eq!(
-        on_map.violation(&map(4), types),
+        on_map.violation(&map(4), types, &crate::kernel::bounds(), &crate::kernel::storage()),
         Some(vec![PathStep::Index(1)])
     );
-    assert_eq!(on_map.violation(&map(3), types), None);
+    assert_eq!(on_map.violation(&map(3), types, &crate::kernel::bounds(), &crate::kernel::storage()), None);
 }
 
 /// The check of `functions` over a model whose alias `D` of `ms` is bounded
@@ -1739,19 +1743,19 @@ fn the_bounded_quantity_spelling_covers_a_keyed_and_an_unkeyed_unit() {
     use filament_exact::Rational;
     use fsl_semantics::model::spelling::bounded_quantity_spelling;
     let (zero, ten) = (
-        Rational::from_integer(0_i64.into()),
-        Rational::from_integer(10_i64.into()),
+        crate::kernel::whole(0_i64.into()),
+        crate::kernel::whole(10_i64.into()),
     );
     assert_eq!(
-        bounded_quantity_spelling("ms", Some(&zero), Some(&ten)),
+        bounded_quantity_spelling("ms", Some(&zero), Some(&ten), &crate::kernel::bounds(), &crate::kernel::storage()),
         "Quantity<ms>[0 ms, 10 ms]"
     );
     assert_eq!(
-        bounded_quantity_spelling("ms", None, Some(&ten)),
+        bounded_quantity_spelling("ms", None, Some(&ten), &crate::kernel::bounds(), &crate::kernel::storage()),
         "Quantity<ms>[*, 10 ms]"
     );
     assert_eq!(
-        bounded_quantity_spelling("", Some(&zero), None),
+        bounded_quantity_spelling("", Some(&zero), None, &crate::kernel::bounds(), &crate::kernel::storage()),
         "Quantity<>[0, *]"
     );
 }

@@ -195,14 +195,40 @@ impl V2ReadLimits {
     }
 
     /// The native-join and strict-read budget of a pass over a package read
-    /// under these limits; every join and read charge shares this value.
+    /// under these limits; every join and read charge shares this value. Its
+    /// value bounds are [`Self::value_limits`], so a pass over an admitted
+    /// package holds every value the read admitted.
     #[must_use]
     #[implements("FR-255-AC-51")]
     pub fn native_join_budget(&self) -> filament_contract_model::NativeJoinBudget {
-        filament_contract_model::NativeJoinBudget::new(
+        let budget = filament_contract_model::NativeJoinBudget::new(
             self.work,
             self.storage.saturating_add(self.read_storage_bytes),
-        )
+        );
+        let storage = budget.storage().clone();
+        let bounds =
+            filament_exact::Bounds::new(self.value_limits(), filament_exact::Cancel::new());
+        budget.with_execution(&bounds, &storage)
+    }
+
+    /// The value bounds IR's strict read derives from [`Self::for_ir`]:
+    /// text, digit and scalar limits of `i2.input_bytes`, integer bits four
+    /// times that, unit edges of `i2.edges` and value occurrences of
+    /// `i2.occurrences`.
+    #[must_use]
+    #[implements("FR-255-AC-1")]
+    pub fn value_limits(&self) -> filament_exact::ValueLimits {
+        let ir = self.for_ir();
+        filament_exact::ValueLimits {
+            integer_bits: ir.bytes.saturating_mul(4),
+            decimal_digits: ir.bytes,
+            scale_expansion: ir.bytes,
+            text_input_bytes: ir.bytes,
+            text_scalars: ir.bytes,
+            normalized_scalars: ir.bytes,
+            unit_edges: ir.edges,
+            value_occurrences: ir.occurrences,
+        }
     }
 
     /// These limits with the native-join storage ceiling set to `bound`.

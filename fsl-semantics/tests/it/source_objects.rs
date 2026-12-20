@@ -65,7 +65,7 @@ fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> 
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -120,7 +120,7 @@ fn offset(text: &str, needle: &str, occurrence: usize, skip: usize) -> usize {
 fn finish(
     mut declarations: PackageDeclarations,
 ) -> Result<SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let pending = declarations.link_dispatch(ModelNormalizationLimits::default())?;
+    let pending = declarations.link_dispatch(ModelNormalizationLimits::default(), &crate::kernel::bounds(), &crate::kernel::storage())?;
     declarations
         .check(
             CheckMode::Linked,
@@ -418,9 +418,11 @@ fn assemble_model_text(
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the model admits");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -1666,13 +1668,12 @@ fn assemble_two_units(
             (parsed.source().reference().clone(), unit)
         })
         .collect();
-    PackageDeclarations::assemble_units(
+    crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
         SelectedModels::fixture_entries(models),
         Vec::new(),
         AssemblyLimits::default(),
-        &filament_exact::Cancel::new(),
     )
 }
 
@@ -1683,6 +1684,8 @@ fn selected_as_m(package: DomainPackage) -> fsl_semantics::model::intake::Select
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the model admits");
     selected[0].clone()
@@ -1778,7 +1781,7 @@ fn two_units_selecting_different_packages_as_m_each_bind_their_own() {
         let graph = finish(declarations).expect("the units check");
         for (owner, upper) in [("A", 9_i64), ("B", 99_i64)] {
             let expected = filament_exact::ValueType::Int(
-                filament_exact::IntegerInterval::new(
+                crate::kernel::interval(
                     filament_exact::Integer::from(0_i64),
                     filament_exact::Integer::from(upper),
                 )
@@ -2074,7 +2077,7 @@ object Child extends Base { operation f(p: S): S redefines Base::f; }\n";
 #[test]
 fn source_object_operation_overrides_allow_scalar_widening_and_narrowing() {
     let bounded = filament_exact::ValueType::Int(
-        filament_exact::IntegerInterval::new(
+        crate::kernel::interval(
             filament_exact::Integer::from(0_i64),
             filament_exact::Integer::from(9_i64),
         )
@@ -2242,7 +2245,7 @@ fn a_source_object_type_name_times_the_source_model() {
         .node
         .strip_prefix(&format!("ix://{source_owner}/"))
         .expect("source-owner object type key");
-    let expected_node = filament_exact::NodeKey::new(
+    let expected_node = crate::kernel::node_key(
         source_declaration.package,
         [filament_exact::PathSegment::Text(type_name.to_owned())].to_vec(),
         0,
@@ -2353,13 +2356,13 @@ fn a_population_prints_only_its_identity_form() {
     use fsl_semantics::model::spelling::{fsl_spelling, SourceSpellings};
     let names = SourceSpellings::default();
     assert_eq!(
-        fsl_spelling(&bounded, &names, None),
+        fsl_spelling(&bounded, &names, None, &crate::kernel::bounds(), &crate::kernel::storage()),
         "resolved:Population[3]"
     );
     let nested =
-        ValueTypeRef::Resolved(Box::new(ValueType::option(ValueType::Population(Some(3)))));
+        ValueTypeRef::Resolved(Box::new(crate::kernel::option_type(ValueType::Population(Some(3)))));
     assert_eq!(
-        fsl_spelling(&nested, &names, None),
+        fsl_spelling(&nested, &names, None, &crate::kernel::bounds(), &crate::kernel::storage()),
         "Option<resolved:Population[3]>"
     );
 }
@@ -2480,7 +2483,7 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
             .expect("source field");
         let slot = MemberSlot::Field(field.key.clone());
         assert_eq!(
-            fsl_spelling(&field.value_type, spellings, Some(&slot)),
+            fsl_spelling(&field.value_type, spellings, Some(&slot), &crate::kernel::bounds(), &crate::kernel::storage()),
             expected
         );
         assert!(field.value_type.to_string().starts_with("resolved:"));
@@ -2520,7 +2523,7 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
                 "resolved:Decimal[0, 100; 2, 2; exact]"
             );
             assert_eq!(
-                fsl_spelling(&field.value_type, spellings, None),
+                fsl_spelling(&field.value_type, spellings, None, &crate::kernel::bounds(), &crate::kernel::storage()),
                 "Decimal[0, 100; 2, 2; exact]"
             );
         }
@@ -2542,7 +2545,9 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
             Some(&MemberSlot::Parameter {
                 operation: operation.key.clone(),
                 position: 0
-            })
+            }),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         "Money"
     );
@@ -2550,7 +2555,9 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
         fsl_spelling(
             &operation.result.as_ref().expect("result").value_type,
             spellings,
-            Some(&MemberSlot::Result(operation.key.clone()))
+            Some(&MemberSlot::Result(operation.key.clone())),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         "Option<Reference<Order>>"
     );
@@ -2566,7 +2573,7 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
     };
     let mut renamed = spellings.clone();
     renamed.name_node(key.clone(), "Spot".to_owned());
-    assert_eq!(fsl_spelling(&point.value_type, &renamed, None), "Spot");
+    assert_eq!(fsl_spelling(&point.value_type, &renamed, None, &crate::kernel::bounds(), &crate::kernel::storage()), "Spot");
     assert_eq!(point.value_type, original_type);
     assert_eq!(point.value_type.to_string(), original_identity);
     finish(declarations).expect("diagnostic names leave checking unchanged");
@@ -2607,6 +2614,8 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
         &mut fsl_semantics::model::accounting::NormalizationMeter::new(
             ModelNormalizationLimits::UNLIMITED,
         ),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     let ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures)) = result else {
         panic!("distinct Decimal parameter refuses: {result:?}")
@@ -2674,7 +2683,9 @@ fn an_outer_collection_alias_moves_to_multiplicity_but_a_nested_alias_remains() 
             fsl_spelling(
                 &field.value_type,
                 spellings,
-                Some(&MemberSlot::Field(field.key.clone()))
+                Some(&MemberSlot::Field(field.key.clone())),
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
             ),
             expected
         );

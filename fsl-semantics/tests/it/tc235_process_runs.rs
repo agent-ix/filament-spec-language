@@ -528,11 +528,11 @@ fn tc235_m20_run1_a_subtype_run_is_a_member_of_the_supertype_population() {
     let universe = view
         .object_universe_of(&key("Fulfilment"))
         .expect("Fulfilment has an object universe")
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("universe identity");
     assert_eq!(
         view.object_universe_of(&key("ExpressFulfilment"))
-            .map(|universe| universe.identity().expect("universe identity")),
+            .map(|universe| universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()).expect("universe identity")),
         Some(universe.clone()),
         "the subtype shares the supertype's universe"
     );
@@ -553,6 +553,8 @@ fn tc235_m20_run1_a_subtype_run_is_a_member_of_the_supertype_population() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("r3 is admitted into PF, got {other:?}"),

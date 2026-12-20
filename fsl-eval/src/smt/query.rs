@@ -460,7 +460,7 @@ pub fn encode_smt_query(
             }
             Some(
                 system
-                    .claim_instances(&clause.over().1)
+                    .claim_instances(&clause.over().1, ctx.bounds(), ctx.builder())
                     .map_err(SmtEncodingRefusal::instancing)?,
             )
         }

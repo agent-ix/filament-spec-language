@@ -292,6 +292,8 @@ pub(crate) fn check_declarations(
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the model admits");
     let built = crate::model_operations::parse_and_build(&unit);
@@ -303,7 +305,7 @@ pub(crate) fn check_declarations(
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         raw.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -344,11 +346,11 @@ fn reference(graph: &SourceCheckedGraph, name: &str) -> ValueType {
 }
 
 fn collection(kind: CollectionKind, element: ValueType, lower: u64, upper: u64) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    crate::kernel::collection_type(
         kind,
         element,
         Some(CardinalityBound::new(lower, upper).expect("a nonempty bound")),
-    ))
+    )
 }
 
 /// Each `Navigate` node of invariant `I`: its static type, relationship and
@@ -474,7 +476,7 @@ fn n01_present_of_a_zero_or_one_end_checks_as_an_option_reference() {
         "present(self.order)",
         |graph| {
             (
-                ValueType::option(reference(graph, "Order")),
+                crate::kernel::option_type(reference(graph, "Order")),
                 relationship_key("Fulfilment/order"),
                 "order",
             )
@@ -513,7 +515,7 @@ fn n03_a_subtype_receiver_navigates() {
         "present(self.order)",
         |graph| {
             (
-                ValueType::option(reference(graph, "Order")),
+                crate::kernel::option_type(reference(graph, "Order")),
                 relationship_key("Fulfilment/order"),
                 "order",
             )
@@ -611,7 +613,7 @@ fn n06_an_undirected_relationship_admits_both_traversals() {
         "present(self.peer)",
         |graph| {
             (
-                ValueType::option(reference(graph, "Person")),
+                crate::kernel::option_type(reference(graph, "Person")),
                 relationship_key("Order/peer"),
                 "peer",
             )
@@ -624,7 +626,7 @@ fn n06_an_undirected_relationship_admits_both_traversals() {
         "present(self.peerOf)",
         |graph| {
             (
-                ValueType::option(reference(graph, "Order")),
+                crate::kernel::option_type(reference(graph, "Order")),
                 relationship_key("Order/peer"),
                 "peerOf",
             )
@@ -725,7 +727,7 @@ fn n09_a_traversal_against_the_direction_is_operator_ineligible() {
         "present(self.rivalOf)",
         |graph| {
             (
-                ValueType::option(reference(graph, "Order")),
+                crate::kernel::option_type(reference(graph, "Order")),
                 relationship_key("Order/rival"),
                 "rivalOf",
             )
@@ -753,11 +755,11 @@ fn navigation_over_an_unbounded_end_follows_the_ruling() {
         "size(self.watchers) >= 0",
         |graph| {
             (
-                ValueType::collection(CollectionType::new(
+                crate::kernel::collection_type(
                     CollectionKind::Set,
                     reference(graph, "Person"),
                     None,
-                )),
+                ),
                 relationship_key("Order/watchers"),
                 "watchers",
             )
@@ -776,11 +778,11 @@ fn navigation_over_an_ordered_end_follows_the_ruling() {
         "size(self.steps) >= 0",
         |graph| {
             (
-                ValueType::collection(CollectionType::new(
+                crate::kernel::collection_type(
                     CollectionKind::OrderedSet,
                     reference(graph, "Step"),
                     Some(CardinalityBound::new(0, 3).expect("bound")),
-                )),
+                ),
                 relationship_key("Order/steps"),
                 "steps",
             )

@@ -9,13 +9,15 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, ValueType};
+use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::StatePopulation;
 
 use super::{FootprintBuildError, ModelSystem};
 use crate::model_subject::ModelInstance;
 use crate::simulation::model::domain::values::Values;
+use crate::simulation::model::key_budget::KeyBounds;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError, SelectedKeys};
 use crate::simulation::NotSimulated;
 
@@ -89,8 +91,13 @@ pub(in crate::simulation::model) trait Provision {
     }
 }
 
-pub(in crate::simulation::model) struct Legacy;
-impl Provision for Legacy {
+/// The ordinary provision: kernel queries run under the caller's bounds and
+/// storage, and its own lists and texts are plain copies.
+pub(in crate::simulation::model) struct Legacy<'b> {
+    pub(in crate::simulation::model) bounds: &'b Bounds,
+    pub(in crate::simulation::model) storage: &'b StorageBudget,
+}
+impl Provision for Legacy<'_> {
     type Error = NotSimulated;
     type Keys<'key> = BTreeSet<&'key str>;
     fn new_keys<'key>(&self) -> Self::Keys<'key> {
@@ -131,7 +138,7 @@ impl Provision for Legacy {
     ) -> Result<bool, Self::Error> {
         system
             .types
-            .conforms(left, right, system.bounds(), system.builder())
+            .conforms(left, right, self.bounds, self.storage)
             .map_err(NotSimulated::from)
     }
     fn extent(
@@ -141,15 +148,21 @@ impl Provision for Legacy {
     ) -> Result<(), Self::Error> {
         let mut unbounded = Vec::new();
         for key in keys {
-            let node = fsl_semantics::model::key::population_node_key(key)
-                .map_err(|_| extent_fault("population-root-node"))?;
+            let node =
+                fsl_semantics::model::key::population_node_key(key, self.bounds, self.storage)?;
             unbounded.push((node, ValueType::Population(None)));
         }
         let roots: Vec<_> = unbounded
             .iter()
             .map(|(key, value_type)| (key.clone(), value_type))
             .collect();
-        crate::simulation::not_simulated::check_requires_bound(&roots, system.types, u64::MAX)
+        crate::simulation::not_simulated::check_requires_bound(
+            &roots,
+            system.types,
+            u64::MAX,
+            self.bounds,
+            self.storage,
+        )
     }
 }
 
@@ -237,8 +250,12 @@ impl Provision for Paid<'_, '_> {
         let mut values = self.values.borrow_mut();
         let admitted = values.storage(8);
         values.required(admitted)?;
-        super::super::encode::declaration_text_with_budget(key, self.identity, values.ctx())
-            .map_err(Into::into)
+        super::super::encode::declaration_text_with_budget(
+            key,
+            self.identity,
+            &KeyBounds::new(values.bounds(), values.budget()),
+        )
+        .map_err(Into::into)
     }
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn conforms(
@@ -459,11 +476,12 @@ fn instances_using<'model, P: Provision, S: SelectedKeys<'model, Stop = P::Error
 pub(in crate::simulation::model) fn instances_legacy(
     system: &ModelSystem<'_>,
     parameter: &EffectiveId,
+    provision: &Legacy<'_>,
 ) -> Result<Vec<ModelInstance>, NotSimulated> {
     instances_using(
         system,
         parameter,
-        &Legacy,
+        provision,
         &mut LegacyKeys {
             keys: BTreeSet::new(),
         },
@@ -538,9 +556,10 @@ fn excluded_using<P: Provision>(
 pub(in crate::simulation::model) fn excluded_legacy(
     system: &ModelSystem<'_>,
     parameter: &EffectiveId,
+    provision: &Legacy<'_>,
 ) -> Result<Vec<String>, NotSimulated> {
-    let instances = instances_legacy(system, parameter)?;
-    excluded_using(system, parameter, &instances, &Legacy)
+    let instances = instances_legacy(system, parameter, provision)?;
+    excluded_using(system, parameter, &instances, provision)
 }
 
 /// Same original declared-universe field expansion. Native semantic inability
@@ -635,8 +654,8 @@ pub(in crate::simulation::model) trait ReferenceProvision<Input> {
     ) -> Result<bool, Self::Error>;
 }
 
-impl ReferenceProvision<EffectiveId> for Legacy {
-    type Error = std::convert::Infallible;
+impl ReferenceProvision<EffectiveId> for Legacy<'_> {
+    type Error = Stop;
     type Query<'query> = (filament_exact::UniverseId, String);
     #[implements("FR-125-AC-9")]
     fn query<'query>(
@@ -669,9 +688,16 @@ impl ReferenceProvision<EffectiveId> for Legacy {
         type_key: &DeclarationKey,
         key: &str,
     ) -> Result<Option<filament_exact::ObjectReference>, Self::Error> {
-        // The original public wrapper classifies native construction failure
-        // as its existing InternalFault; no diagnostic cause is handled here.
-        Ok(system.model.object_reference(type_key, key).ok())
+        // The public wrapper classifies a native construction refusal as its
+        // InternalFault; a kernel stop is returned as the stop it is.
+        match system
+            .model
+            .object_reference(type_key, key, self.bounds, self.storage)
+        {
+            Ok(reference) => Ok(Some(reference)),
+            Err(AdmissionFailure::Stopped(stop)) => Err(stop),
+            Err(_) => Ok(None),
+        }
     }
     #[implements("FR-125-AC-9")]
     fn population_equal(

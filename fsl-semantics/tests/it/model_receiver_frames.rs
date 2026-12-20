@@ -213,7 +213,7 @@ fn t_effect(
     let declarations = admit_and_assemble(&document).expect("the frame admits and assembles");
     let (unit, packages) = config_unit(&document);
     let built = parse_and_build(&unit);
-    let views = admit_unit(
+    let views = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),

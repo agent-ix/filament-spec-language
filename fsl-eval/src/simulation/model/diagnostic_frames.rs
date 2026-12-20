@@ -4,7 +4,7 @@
 pub(super) mod clause_set;
 
 use filament_exact::{NodeKey, ObjectReference, Value};
-use fsl_semantics::model::object_environment::{ReferenceOriginProjectionError, ReferenceOrigins};
+use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, AdmittedValueOrigins, Observation,
     OperationContractObservations, SelfKind,
@@ -406,9 +406,19 @@ pub(super) fn copied_origins(
     original: &AdmittedValueOrigins,
 ) -> Result<AdmittedValueOrigins, ExpansionStop> {
     walk.prepare_native_values(&mut |values| {
-        original
-            .try_clone_with_budget(values.budget)
-            .map_err(|original| super::ModelKeyError::Origins(original).into())
+        // A copy shares the original origin backings; it owns only its
+        // handles and its parameter-name index, reserved before it grows.
+        let room = values.storage(std::mem::size_of::<AdmittedValueOrigins>());
+        values.required(room)?;
+        for name in original.parameters.keys() {
+            let entry = name
+                .len()
+                .checked_add(std::mem::size_of::<(String, ReferenceOrigins)>())
+                .ok_or(super::ModelKeyError::SizeOverflow)?;
+            let room = values.storage(entry);
+            values.required(room)?;
+        }
+        Ok(original.clone())
     })
 }
 
@@ -416,7 +426,8 @@ pub(super) fn clone_origins(
     values: &mut Values<'_>,
     original: &ReferenceOrigins,
 ) -> Result<ReferenceOrigins, ModelKeyExpansionError> {
-    original
-        .try_clone_with_budget(values.budget)
-        .map_err(|_| super::ModelKeyError::Origins(ReferenceOriginProjectionError::Denied).into())
+    // A copy shares the original origin backing; it owns only its handle.
+    let room = values.storage(std::mem::size_of::<ReferenceOrigins>());
+    values.required(room)?;
+    Ok(original.clone())
 }

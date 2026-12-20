@@ -195,7 +195,7 @@ impl<'a> ReferenceDomains<'a> {
         for population in populations {
             self.node_copy_room(population)?;
             let ready = population.clone();
-            self.push(origins, ready)?;
+            self.push(&mut origins, ready)?;
         }
         let inner = self.boxed(inner)?;
         Some(Domain::Attributed {
@@ -480,8 +480,9 @@ pub(super) fn clock_reference_as_object(
     reference: &ClockPlaceReference,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<ObjectReference>, ModelKeyExpansionError> {
+    let target = fsl_semantics::clock_reference_target(ctx.bounds(), ctx.builder())
+        .map_err(|stop| ModelKeyExpansionError::Key(super::ModelKeyError::Stopped(stop)))?;
     let mut admission = values::Values::new(ctx);
-    let target = fsl_semantics::clock_reference_target();
     let converted = admission.clock_as_object(reference, &target);
     match admission.stopped.take() {
         Some(error) => Err(error),
@@ -651,7 +652,9 @@ impl<'t> Fold for ClockReferencePaths<'t, '_, '_, '_> {
         let mut composite = false;
         let mut children = self.capacity(0).ok_or(NoDomain)?;
         match value_type {
-            ValueType::Option(payload) => self.push(&mut children, &**payload).ok_or(NoDomain)?,
+            ValueType::Option(payload) => self
+                .push(&mut children, payload.payload())
+                .ok_or(NoDomain)?,
             ValueType::Collection(collection) => self
                 .push(&mut children, collection.element())
                 .ok_or(NoDomain)?,
@@ -890,7 +893,7 @@ enum Built {
 /// What an open [`Want`] keeps until its children are built.
 enum Building<'t> {
     /// `Domain::Option`; its child is the payload's domain.
-    Option(std::borrow::Cow<'t, Arc<ValueType>>),
+    Option(&'t ValueType),
     /// A bounded collection's domain; its child is the element's domain.
     Collection(&'t CollectionType),
     /// `Domain::Space`; its child is the enum's or composite's space.
@@ -1000,9 +1003,9 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                 self.references
                     .storage(std::mem::size_of::<Arc<ValueType>>())
                     .ok_or(NoDomain)?;
-                let payload_type = std::borrow::Cow::Borrowed(payload);
+                let payload = payload.payload();
                 kids.try_push(Want::Domain(payload)).map_err(|_| NoDomain)?;
-                Ok(Entered::Open(Building::Option(payload_type)))
+                Ok(Entered::Open(Building::Option(payload)))
             }
             ValueType::Enum(_) | ValueType::Composite(_) => {
                 kids.try_push(Want::Space(value_type))
@@ -1238,6 +1241,8 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                         for member in order {
                             let member_value = self
                                 .references
+                                .values
+                                .borrow_mut()
                                 .union_member_copy(member.member().ok_or(NoDomain)?)
                                 .ok_or(NoDomain)?;
                             self.references
@@ -1296,8 +1301,14 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
         Ok(match building {
             Building::Option(payload) => {
                 let inner = built_domain(&mut first(kids)?)?;
+                let payload_type = self
+                    .references
+                    .values
+                    .borrow_mut()
+                    .copied_type(payload)
+                    .ok_or(NoDomain)?;
                 Built::Domain(Domain::Option {
-                    payload_type: payload.into_owned(),
+                    payload_type: Arc::new(payload_type),
                     inner: self.boxed(inner).ok_or(NoDomain)?,
                 })
             }
@@ -1837,7 +1848,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 RankStep::Index(index) => PathStep::Index(index),
                 RankStep::Option => PathStep::OptionValue,
             };
-            values.push(origins.path, step).ok_or(PastEnd)?;
+            values.push(&mut origins.path, step).ok_or(PastEnd)?;
             pushed += 1;
         }
         if path.option {
@@ -1845,7 +1856,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
             origins
                 .values
                 .borrow_mut()
-                .push(origins.path, PathStep::OptionValue)
+                .push(&mut origins.path, PathStep::OptionValue)
                 .ok_or(PastEnd)?;
             pushed += 1;
         }
@@ -2468,8 +2479,9 @@ impl UnenumerablePaths<'_, '_> {
     fn record_path(&mut self) -> Result<(), ModelKeyExpansionError> {
         let copy = self.admission.capacity(self.path.len());
         let mut copy = self.require(copy)?;
-        for at in &self.path {
-            let pushed = self.admission.push(&mut copy, *at);
+        for index in 0..self.path.len() {
+            let at = self.path[index];
+            let pushed = self.admission.push(&mut copy, at);
             self.require(pushed)?;
         }
         let pushed = self.admission.push(&mut self.found, copy);
@@ -2588,10 +2600,12 @@ pub(super) fn composite_values<E: From<ModelKeyExpansionError>>(
     objects: &[ObjectReference],
     types: &TypeEnvironment,
     orders: &RecordOrders,
-    ctx: &EvalContext<'_>,
-    charge: impl FnMut() -> Result<(), E>,
+    ctx: &mut EvalContext<'_>,
+    mut charge: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
-    composite_values_with_clock_references(value_type, objects, &[], types, orders, ctx, charge)
+    composite_values_with_clock_references(value_type, objects, &[], types, orders, ctx, |_| {
+        charge()
+    })
 }
 
 pub(super) fn composite_values_with_clock_references<E: From<ModelKeyExpansionError>>(
@@ -2600,19 +2614,21 @@ pub(super) fn composite_values_with_clock_references<E: From<ModelKeyExpansionEr
     clock_references: &[ClockPlaceReference],
     types: &TypeEnvironment,
     orders: &RecordOrders,
-    ctx: &EvalContext<'_>,
-    mut charge: impl FnMut() -> Result<(), E>,
+    ctx: &mut EvalContext<'_>,
+    mut charge: impl FnMut(&mut EvalContext<'_>) -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
     let Some(space) =
         Space::of_with_clock_references(value_type, objects, clock_references, types, orders, ctx)?
     else {
         return Ok(None);
     };
-    let mut admission = values::Values::new(ctx);
     let mut values = Vec::new();
     let mut index = 0u128;
     while let Some(value) = space.nth(index, ctx)? {
-        charge()?;
+        // Each candidate is charged after it is built and before its slot is
+        // admitted; the charge needs the context mutably between reads.
+        charge(ctx)?;
+        let mut admission = values::Values::new(ctx);
         let pushed = admission.push(&mut values, value);
         admission.required(pushed)?;
         index = index.saturating_add(1);
@@ -3029,7 +3045,11 @@ impl Domain {
                             admission.required(polled)?;
                             super::probabilistic::same_value(&candidate, value)
                         }
-                        _ => super::encode::values_equal_selected(&candidate, value, Some(ctx))?,
+                        _ => {
+                            let funded =
+                                super::encode::Funded::new(ctx, Some(super::identity_limits()));
+                            super::encode::values_equal_selected(&candidate, value, Some(&funded))?
+                        }
                     };
                     if equal {
                         return Ok(Some(index));
@@ -3424,10 +3444,13 @@ fn scalar_from_rank_or_scalar(scalar: u32) -> Option<char> {
 }
 
 fn is_normalized(profile: filament_exact::TextProfile, text: &str) -> bool {
-    let Some(form) = profile.normalization() else {
-        return true;
-    };
-    form.apply(text).eq(text.chars())
+    match profile.normalization() {
+        None => true,
+        Some(filament_exact::NormalizationForm::Nfc) => unicode_normalization::is_nfc(text),
+        Some(filament_exact::NormalizationForm::Nfd) => unicode_normalization::is_nfd(text),
+        Some(filament_exact::NormalizationForm::Nfkc) => unicode_normalization::is_nfkc(text),
+        Some(filament_exact::NormalizationForm::Nfkd) => unicode_normalization::is_nfkd(text),
+    }
 }
 
 type DecomposedCounts = Vec<Vec<Integer>>;
@@ -3508,7 +3531,9 @@ fn nfd_suffix_counts(
         };
     }
     value_poll(origins)?;
-    counts[0].fill(Integer::one());
+    for cell in &mut counts[0] {
+        *cell = Integer::one();
+    }
     for remaining in 1..=max {
         value_poll(origins)?;
         for previous in 0..=u8::MAX {
@@ -3769,7 +3794,9 @@ fn composed_suffix_counts(
     }
     for starter in &mut counts[0] {
         value_poll(origins)?;
-        starter.fill(Integer::one());
+        for cell in starter.iter_mut() {
+            *cell = Integer::one();
+        }
     }
     for remaining in 1..=max {
         value_poll(origins)?;

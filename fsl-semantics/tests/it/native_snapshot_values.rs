@@ -38,7 +38,7 @@ use fixture::id;
 
 /// A structural node key for a fixture, distinct per `tag`.
 fn fixture_key(tag: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::kernel::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(format!("node{tag}"))],
         0,
@@ -179,13 +179,13 @@ fn replay_with(document: Value, base: Vec<(String, Value)>, declarations: &str) 
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let assemble = || {
         let unit = build_unit(&parsed).expect("S2 builds the source unit");
-        let selected = admit_unit(
+        let selected = crate::kernel::admit_unit(
             &unit.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
         )
         .expect("I1 admits and normalizes the fixture package");
-        PackageDeclarations::assemble(
+        crate::kernel::assemble(
             parsed.source().reference().clone(),
             crate::TEST_PACKAGE_NAME.to_owned(),
             unit,
@@ -436,6 +436,8 @@ impl Replay {
             &provision,
             &reference,
             limits,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .map(|(environment, _)| environment.objects().clone())
     }
@@ -452,6 +454,8 @@ impl Replay {
             &provision,
             &reference,
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("the document admits")
         .1
@@ -466,6 +470,8 @@ impl Replay {
             &self.packages,
             ModelNormalizationLimits::default(),
             item.clone(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("the Item universe");
         let reference = closure.find(universe, OBJECT).expect("the admitted object");
@@ -629,6 +635,8 @@ impl Replay {
                 input,
             },
             limits,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
     }
 
@@ -642,7 +650,7 @@ impl Replay {
         let snapshots = BTreeMap::from([(reference.clone(), bytes)]);
         let parameters = parameters
             .into_iter()
-            .map(|(name, value)| (Identifier::new(name).expect("an identifier"), value))
+            .map(|(name, value)| (crate::kernel::identifier(name).expect("an identifier"), value))
             .collect();
         self.select(
             operation,
@@ -701,10 +709,12 @@ impl Replay {
             },
             &invoked.call,
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .unwrap_or_else(|failure| panic!("the invocation admits: {failure:?}"));
         admitted
-            .check_frame(facts.operation.declaration.effect())
+            .check_frame(facts.operation.declaration.effect(), &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("check 11 evaluates")
     }
 }
@@ -731,7 +741,7 @@ fn default_call(operation: &str) -> (Value, Value) {
 
 /// Whether two values are one value by the kernel's canonical key order.
 fn same(left: &Datum, right: &Datum) -> bool {
-    filament_exact::compare_keys(left, right) == Some(std::cmp::Ordering::Equal)
+    filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Some(std::cmp::Ordering::Equal)
 }
 
 /// Whether `value` is the String of exactly `text`.
@@ -1355,6 +1365,8 @@ fn any_scalar_sequence_admits_as_a_string_unchanged() {
         &provision,
         &reference,
         ObservationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the escaped pair admits");
     assert!(is_string(
@@ -1671,6 +1683,8 @@ fn the_document_edge_refuses_before_any_value_is_read() {
             &provision,
             &base,
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .map(|_| ())
     };
@@ -1892,6 +1906,8 @@ fn the_base_snapshot_admits_a_text() {
         &provision,
         &plain,
         ObservationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .unwrap_or_else(|failure| panic!("the respelled document admits: {failure:?}"));
     assert!(is_text(
@@ -2099,6 +2115,8 @@ fn the_document_edge_refuses_a_title_before_any_value_is_read() {
             &provision,
             &base,
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .map(|_| ())
     };
@@ -2159,6 +2177,8 @@ fn an_eleven_byte_snapshot_refuses_at_an_input_byte_bound_of_ten() {
             &provision,
             &base,
             ObservationLimits::default().with_document_bytes(10),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .map(|_| ())
     };
@@ -3487,12 +3507,12 @@ fn bounded_quantity_replay() -> Replay {
 
 /// `magnitude` `ms` as a `PreCall` argument.
 fn pre_call_ms(magnitude: i64) -> SnapshotValue {
-    let magnitude = filament_exact::Rational::new(
+    let magnitude = crate::kernel::rational(
         filament_exact::Integer::from(magnitude),
         filament_exact::Integer::from(1_i64),
     )
     .expect("a denominator of one");
-    SnapshotValue::quantity("ms".to_owned(), &magnitude)
+    SnapshotValue::quantity("ms".to_owned(), &magnitude, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing")
 }
 
 /// The whole refusal of `meter`'s argument `q` beyond `Item`'s `max` `3` on
@@ -3584,6 +3604,8 @@ fn a_frame_run_argument_beyond_its_unit_bound_refuses() {
             },
             &invoked.call,
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .map(|_admitted| ())
     };
@@ -3623,6 +3645,8 @@ fn a_value_invariant_selection_refuses_an_argument_beyond_its_unit_bound() {
             &current,
             Some(&invoked.call),
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
     };
 
@@ -3859,7 +3883,7 @@ fn an_initial_state_field_beyond_its_unit_bound_refuses() {
         let bytes = document.to_string().into_bytes();
         let reference = document_ref("start");
         let provision = BTreeMap::from([(reference.clone(), bytes)]);
-        model.admit_initial(&provision, &reference, ObservationLimits::default())
+        model.admit_initial(&provision, &reference, ObservationLimits::default(), &crate::kernel::bounds(), &crate::kernel::storage())
     };
     admit("3").unwrap_or_else(|failure| panic!("3 ms admits: {failure:?}"));
     let record = record_of(admit("4"));

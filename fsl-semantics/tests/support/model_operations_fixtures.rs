@@ -711,7 +711,7 @@ pub(crate) fn version_number_identity() -> String {
 /// `Int[0, 1000]`.
 pub(crate) fn version_number_bound() -> ValueType {
     ValueType::Int(
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(1000_i64))
+        crate::kernel::interval(Integer::from(0_i64), Integer::from(1000_i64))
             .expect("0 <= 1000 is a nonempty interval"),
     )
 }
@@ -948,7 +948,7 @@ pub(crate) fn admit_and_assemble_with_profiles(
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, packages) = config_unit_with_profiles(document, profiles, body);
     let built = parse_and_build(&unit);
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -974,7 +974,7 @@ pub(crate) fn admit_and_assemble_with_profiles(
     .source()
     .reference()
     .clone();
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -999,7 +999,6 @@ pub(crate) fn try_assemble_units(
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_exact::Cancel;
     use fsl_semantics::check::AssemblyLimits;
-    use fsl_semantics::model::intake::admit_units_with_cancel;
 
     let units: Vec<_> = units
         .iter()
@@ -1023,20 +1022,18 @@ pub(crate) fn try_assemble_units(
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = admit_units_with_cancel(
+    let selected = crate::kernel::admit_units(
         &selections,
         &packages,
         ModelNormalizationLimits::default(),
-        &Cancel::new(),
     )
     .expect("each unit's model selection admits");
-    PackageDeclarations::assemble_units(
+    crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
         selected,
         Vec::new(),
         AssemblyLimits::default(),
-        &Cancel::new(),
     )
 }
 
@@ -1447,7 +1444,7 @@ pub(crate) fn admit(
 > {
     let (unit, packages) = config_unit(document);
     let built = parse_and_build(&unit);
-    admit_unit(
+    crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -1461,7 +1458,7 @@ pub(crate) fn admit_and_assemble(document: &[u8]) -> Result<PackageDeclarations,
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, packages) = config_unit(document);
     let built = parse_and_build(&unit);
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -1478,7 +1475,7 @@ pub(crate) fn admit_and_assemble(document: &[u8]) -> Result<PackageDeclarations,
     .source()
     .reference()
     .clone();
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,

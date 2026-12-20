@@ -3856,7 +3856,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn guard_reads(
         &self,
         model: &StateModel,
-        binders: &[(String, ValueType)],
+        binders: &[(&str, &ValueType)],
         condition: CheckedNode<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -4266,8 +4266,8 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
-        _bounds: &Bounds,
-        _storage: &StorageBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
         super::ReferenceBindings::with_hyper_clause(
             &system.reference_bindings,
@@ -4278,6 +4278,8 @@ impl ModelEvaluator for CheckedPackage {
             &system.populations,
             &system.universes,
             &system.initial_base,
+            bounds,
+            storage,
         )
         .map_err(super::LettersRefusal::ReferenceBindingsAdmission)
     }
@@ -4761,7 +4763,7 @@ impl ModelEvaluator for CheckedPackage {
     fn guard_reads(
         &self,
         model: &StateModel,
-        binders: &[(String, ValueType)],
+        binders: &[(&str, &ValueType)],
         condition: CheckedNode<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -6229,7 +6231,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn guard_reads(
         &self,
         _model: &StateModel,
-        _binders: &[(String, ValueType)],
+        _binders: &[(&str, &ValueType)],
         _condition: CheckedNode<'_>,
         _bounds: &Bounds,
         _storage: &StorageBudget,

@@ -40,7 +40,6 @@ use super::ProtocolRefusal;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc, EncOwnership};
-use crate::simulation::model::FootprintError;
 use crate::simulation::model::{Cell, ModelSimState, ModelSystem, OperationRef};
 
 /// What one instantiated attempt is (ADR-025 MA-2, MA-4).
@@ -776,7 +775,9 @@ fn classify_with(
         .into_iter()
         .flat_map(|protocol| protocol.slots().scopes().binders().iter())
     {
-        let value_type = binder.value_type().checked_copy(ctx.bounds(), ctx.builder())?;
+        let value_type = binder
+            .value_type()
+            .checked_copy(ctx.bounds(), ctx.builder())?;
         parameters.push((binder.name().to_owned(), value_type));
     }
     let constraints = program
@@ -798,49 +799,42 @@ fn classify_with(
             _ => None,
         };
         let path = program.text(*node)?;
-        let reads =
-            match (constraint, package_constraints) {
-                (None, None) => continue,
-                (Some(body), None) => model.node_reads(path, &parameters, body, over).map_err(
-                    |error| match error {
-                        FootprintError::Refused(refusal) => ProtocolRefusal::NodeFootprint {
-                            node: path.to_owned(),
-                            refusal,
-                        },
-                        FootprintError::UnknownTransition | FootprintError::UnknownConstraint => {
-                            ProtocolRefusal::fault("a-node-constraint-has-a-footprint")
-                        }
-                    },
-                )?,
-                (None, Some((over_key, controls))) => {
-                    let slot = controls
-                        .get(node)
-                        .and_then(|control| control.constraint.as_ref())
-                        .ok_or_else(|| {
-                            ProtocolRefusal::fault("a-package-message-has-a-constraint-slot")
-                        })?;
-                    let package_name = model
-                        .input()
-                        .admitted_package()
-                        .ok_or_else(|| {
-                            ProtocolRefusal::fault("a-package-footprint-has-an-admitted-package")
-                        })?
-                        .name();
-                    model
-                        .package_node_reads(path, slot, over_key, over)
-                        .map_err(|error| {
-                            super::node_read_refusal(package_name, path.to_owned(), error)
-                        })?
-                }
-                _ => {
-                    return Err(ProtocolRefusal::fault(
-                        "a-constraint-has-its-selected-route-form",
-                    ))
-                }
+        let reads = match (constraint, package_constraints) {
+            (None, None) => continue,
+            (Some(body), None) => model
+                .node_reads(path, &parameters, body, over, ctx)
+                .map_err(|error| {
+                    super::footprint_refusal(error, path, "a-node-constraint-has-a-footprint")
+                })?,
+            (None, Some((over_key, controls))) => {
+                let slot = controls
+                    .get(node)
+                    .and_then(|control| control.constraint.as_ref())
+                    .ok_or_else(|| {
+                        ProtocolRefusal::fault("a-package-message-has-a-constraint-slot")
+                    })?;
+                let package_name = model
+                    .input()
+                    .admitted_package()
+                    .ok_or_else(|| {
+                        ProtocolRefusal::fault("a-package-footprint-has-an-admitted-package")
+                    })?
+                    .name();
+                model
+                    .package_node_reads(path, slot, over_key, over, ctx)
+                    .map_err(|error| {
+                        super::node_read_refusal(package_name, path.to_owned(), error)
+                    })?
             }
-            .ok_or_else(|| {
-                ProtocolRefusal::fault("a-weak-node-model-read-has-a-reference-over-input")
-            })?;
+            _ => {
+                return Err(ProtocolRefusal::fault(
+                    "a-constraint-has-its-selected-route-form",
+                ))
+            }
+        }
+        .ok_or_else(|| {
+            ProtocolRefusal::fault("a-weak-node-model-read-has-a-reference-over-input")
+        })?;
         node_reads.insert(*node, reads);
         reader_chains.insert(*node, chain);
     }
@@ -875,15 +869,9 @@ fn classify_with(
         let path = program.text(*node)?;
         for transition in transitions {
             let footprint = model
-                .footprint_selecting(&transition, Some(&attempt.contracts))
-                .map_err(|error| match error {
-                    FootprintError::Refused(refusal) => ProtocolRefusal::NodeFootprint {
-                        node: path.to_owned(),
-                        refusal,
-                    },
-                    FootprintError::UnknownTransition | FootprintError::UnknownConstraint => {
-                        ProtocolRefusal::fault("an-attempt-transition-has-a-footprint")
-                    }
+                .footprint_selecting(&transition, Some(&attempt.contracts), ctx)
+                .map_err(|error| {
+                    super::footprint_refusal(error, path, "an-attempt-transition-has-a-footprint")
                 })?;
             let model_only = |locations: BTreeSet<Location>| -> BTreeSet<Location> {
                 locations

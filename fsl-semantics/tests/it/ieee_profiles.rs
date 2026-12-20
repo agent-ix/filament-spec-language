@@ -81,8 +81,8 @@ fn big(value: &BigInt) -> Integer {
 /// `Rational[lo, hi; dmin, dmax]`.
 fn rational_type(lo: &BigInt, hi: &BigInt, dmin: &BigInt, dmax: &BigInt) -> RationalDomain {
     RationalDomain::new(
-        IntegerInterval::new(big(lo), big(hi)).unwrap(),
-        IntegerInterval::new(big(dmin), big(dmax)).unwrap(),
+        crate::kernel::interval(big(lo), big(hi)).unwrap(),
+        crate::kernel::interval(big(dmin), big(dmax)).unwrap(),
     )
     .unwrap()
 }
@@ -103,7 +103,7 @@ fn to_rational(value: IeeeValue, domain: &RationalDomain, env: &Limited) -> Outc
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).unwrap()
 }
 
 /// The [`DefinitionReference`] for the IEEE profile role: the catalog
@@ -745,11 +745,11 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
     let half = to_exact(f32v(0xbf00_0000)).completed().unwrap();
     assert_eq!(
         half.value(),
-        &Rational::new(Integer::from(-1_i64), Integer::from(2_i64)).unwrap()
+        &crate::kernel::rational(Integer::from(-1_i64), Integer::from(2_i64)).unwrap()
     );
     assert_eq!(half.loss(), None);
     let zero = to_exact(f64v(0x8000_0000_0000_0000)).completed().unwrap();
-    assert_eq!(zero.value(), &Rational::from_integer(Integer::from(0_i64)));
+    assert_eq!(zero.value(), &crate::kernel::whole(Integer::from(0_i64)));
     assert_eq!(zero.loss(), Some(IeeeExactLoss::NegativeZeroSign));
     for undefined in [
         f32v(0x7f80_0000),
@@ -760,7 +760,7 @@ fn explicit_width_and_exact_conversions_report_loss_or_refuse() {
     }
 
     let from_exact = |numerator: BigInt, denominator: BigInt, width, mode| {
-        let value = Rational::new(
+        let value = crate::kernel::rational(
             numerator.to_string().parse().unwrap(),
             denominator.to_string().parse().unwrap(),
         )
@@ -1497,7 +1497,7 @@ fn stopped_on_bits<T>(outcome: &Outcome<T>, bound: u64, needed_bits: u64) -> boo
 #[test]
 fn a_largest_scale_decimal_source_is_sized_without_materializing_its_power() {
     // bits(10^4294967295) = floor(4294967295 × log2(10)) + 1.
-    let source = Decimal::new(Integer::from(1_i64), u32::MAX);
+    let source = crate::kernel::decimal(Integer::from(1_i64), u32::MAX);
     let env = limits(64);
     let outcome = exact_to_ieee(
         &source,
@@ -1655,7 +1655,7 @@ fn f24_conversions_stop_on_the_integer_bit_limit_of_their_stated_widths() {
     );
     assert!(stopped_on_bits(&narrowed, 32, 64), "{narrowed:?}");
 
-    let third = Rational::new(Integer::from(1_i64), Integer::from(3_i64)).unwrap();
+    let third = crate::kernel::rational(Integer::from(1_i64), Integer::from(3_i64)).unwrap();
     assert_eq!(
         bits_flags(exact_to_ieee(
             &third,
@@ -1853,7 +1853,7 @@ fn f27_ieee_to_rational_sizes_maxparts_and_admits_membership_before_retention() 
         .unwrap();
     assert_eq!(
         tiny.value(),
-        &Rational::new(Integer::from(1_i64), big(&smallest)).unwrap()
+        &crate::kernel::rational(Integer::from(1_i64), big(&smallest)).unwrap()
     );
     let tiny_stopped = to_rational(f64v(0x0000_0000_0000_0001), &tiny_type, &limits(1074));
     assert!(
@@ -1885,7 +1885,7 @@ fn f27_ieee_to_rational_sizes_maxparts_and_admits_membership_before_retention() 
 #[trace("FSpec-TC-193", "FSpec-FR-148-AC-9")]
 #[test]
 fn f28_decimal_source_is_sized_by_its_retained_representation() {
-    let decimal = Decimal::new(Integer::from(100_i64), 2);
+    let decimal = crate::kernel::decimal(Integer::from(100_i64), 2);
     let even = RoundingMode::NearestEven;
     let env = limits(32);
     assert_eq!(

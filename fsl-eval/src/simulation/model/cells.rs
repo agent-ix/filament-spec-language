@@ -80,7 +80,8 @@ impl ModelSystem<'_> {
         let mut budget = CandidateCount::new(self.limits.max_candidates);
         let mut found = Vec::new();
         for row in &walk.rows {
-            if let Some(application) = self.application_at(row, operation) {
+            let application = self.application_at(row, operation, &walk.ctx())?;
+            if let Some(application) = application {
                 frames::identities(&walk, row, application, &mut budget, &mut found)?;
             }
         }

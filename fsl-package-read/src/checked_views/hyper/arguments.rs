@@ -111,13 +111,7 @@ impl<'a, 'p> Selection<'a, 'p> {
     ) -> Result<(DeclarationKey, EffectiveId), BareClauseRefusal> {
         let bad = || malformed(self.claim);
         let alias = &self.quantifiers[trace].alias;
-        budget.charge(
-            alias
-                .len()
-                .saturating_add(1)
-                .saturating_mul(self.subjects.len()),
-            0,
-        )?;
+        budget.poll()?;
         let document = self.subjects.get(alias).ok_or_else(bad)?;
         let mut found = None;
         for row in self
@@ -126,15 +120,15 @@ impl<'a, 'p> Selection<'a, 'p> {
             .ok_or_else(bad)?
             .declaration_rows()
         {
-            budget.charge(1, 0)?;
+            budget.poll()?;
             let SelectedExactIdentity::Object(owner) = &row.exact_identity else {
                 continue;
             };
-            budget.charge(row.selected_document.len().min(document.len()), 0)?;
+            budget.poll()?;
             if row.selected_document.as_ref() != document.as_ref() {
                 continue;
             }
-            budget.charge(row.original_identity.len().saturating_mul(3), 0)?;
+            budget.poll()?;
             if fsl_semantics::model::intake::type_identity_segment(document, &row.original_identity)
                 != Some(object)
             {
@@ -183,7 +177,7 @@ impl<'a, 'p> Selection<'a, 'p> {
         let bad = || malformed(self.claim);
         let mut known = None;
         for (index, q) in self.quantifiers.iter().enumerate() {
-            budget.charge(1 + trace.len().min(q.variable.len()), 0)?;
+            budget.poll()?;
             if q.variable == trace && known.replace(index).is_some() {
                 return Err(bad().into());
             }
@@ -215,7 +209,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                 let payload = self.payload(id)?;
                 let mut current = payload;
                 while let ValueType::Option(inner) = current {
-                    budget.charge(1, 0)?;
+                    budget.poll()?;
                     current = inner;
                 }
                 if !filament_checked::model::hyper::decodable_argument(current) {
@@ -240,7 +234,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                             &operation,
                             &parameter,
                             payload,
-                            &mut |work, storage| budget.charge(work, storage),
+                            &mut |_, storage| budget.retain(storage),
                             exact,
                         )?;
                         Some(admitted.ok_or_else(shape)?)
@@ -273,11 +267,11 @@ impl<'a, 'p> Selection<'a, 'p> {
         let mut seen = BTreeSet::new();
         let mut slots = BTreeMap::new();
         let mut universal = true;
-        budget.charge(1, size_of::<&CheckedNodeId>())?;
+        budget.retain(size_of::<&CheckedNodeId>())?;
         let mut work = vec![root];
         while let Some(id) = work.pop() {
             budget.inspect(id)?;
-            budget.charge(1, size_of::<&CheckedNodeId>())?;
+            budget.retain(size_of::<&CheckedNodeId>())?;
             if !seen.insert(id) {
                 continue;
             }
@@ -291,7 +285,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                 let name = group_member(&node.body, "name")
                     .and_then(text)
                     .ok_or_else(bad)?;
-                budget.charge(name.len(), name.len().saturating_mul(2).saturating_add(32))?;
+                budget.retain(name.len().saturating_mul(2).saturating_add(32))?;
                 if let Some((trace, label)) = read_name(name) {
                     let level = group_member(&node.body, "level");
                     let level = integer(level, budget.bounds, budget.owner)
@@ -303,8 +297,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                         return Err(bad().into());
                     }
                     budget.node(id)?;
-                    budget.charge(
-                        1,
+                    budget.retain(
                         size_of::<normal::HyperNormalSlot>()
                             + size_of::<StepRead>()
                             + size_of::<NodeKey>()
@@ -326,7 +319,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                     continue;
                 }
             }
-            traversal::push_children(&node.body, root, &mut work, budget)?;
+            traversal::push_children(&node.body, &mut work, budget)?;
         }
         Ok((
             normal::Conjunct {
@@ -348,7 +341,7 @@ fn same_label(
     budget: &mut normal::Budget<'_>,
 ) -> Result<bool, BareClauseRefusal> {
     use normal::HyperNormalSlot::{Argument, Ordinary};
-    budget.charge(1, 0)?;
+    budget.poll()?;
     match (left, right) {
         (Ordinary(kind, a), Ordinary(other, b)) => Ok(kind == other && a == b),
         (
@@ -366,7 +359,7 @@ fn same_label(
             },
         ) if a == b => {
             for (x, y) in [(object, ty), (operation, op), (parameter, name)] {
-                budget.charge(1 + x.len().min(y.len()), 0)?;
+                budget.poll()?;
                 if x != y {
                     return Ok(false);
                 }

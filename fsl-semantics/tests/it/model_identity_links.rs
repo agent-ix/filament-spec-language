@@ -104,7 +104,7 @@ impl Fixture {
     }
 
     fn view(&self) -> EffectiveView {
-        match normalize(&self.package(), ModelNormalizationLimits::default()) {
+        match crate::kernel::normalize(&self.package(), ModelNormalizationLimits::default()) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("the fixture normalizes, got {other:?}"),
         }

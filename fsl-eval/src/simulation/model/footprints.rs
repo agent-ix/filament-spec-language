@@ -16,19 +16,23 @@ use std::sync::{Arc, Mutex, PoisonError};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_checked::CheckedNode;
-use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
+use filament_exact::{
+    Bounds, EffectiveId, NodeKey, ObjectReference, Stop, StorageBudget, Value, ValueType,
+};
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::footprint::{
     derive_attempt_footprint_fallback_with_reference_literals,
-    derive_selected_footprint_with_reference_literals, reference_literals_of, FootprintObject,
-    FootprintRefusal, SymbolicFootprint, SymbolicLocation,
+    derive_selected_footprint_with_reference_literals, reference_literals_of,
+    FootprintDerivationError, FootprintObject, FootprintRefusal, SymbolicFootprint,
+    SymbolicLocation,
 };
 use fsl_semantics::model::object_environment::{ObservedRead, ReadLog};
-use fsl_semantics::model::observation::AdmittedObservations;
+use fsl_semantics::model::observation::{AdmissionFailure, AdmittedObservations};
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::model_subject::ModelInstance;
 
 use super::encode::{parse_optional_reference, parse_reference};
@@ -54,6 +58,25 @@ pub enum FootprintError {
     /// The package declares no state clause of the name.
     #[error("the package declares no state constraint of that name")]
     UnknownConstraint,
+    /// Cancellation, a value limit or a storage limit stopped the derivation;
+    /// the stop is carried unchanged and is no verdict about the transition.
+    #[error("footprint derivation stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<FootprintDerivationError> for FootprintError {
+    fn from(error: FootprintDerivationError) -> Self {
+        match error {
+            FootprintDerivationError::Refused(refusal) => Self::Refused(refusal),
+            FootprintDerivationError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<Stop> for FootprintError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// A native static-footprint failure or the original diagnostic expansion stop.
@@ -133,12 +156,13 @@ impl Enforcement<'_> {
         receiver: &ObjectReference,
         arguments: &[(String, Value)],
         transition: &ModelTransition,
+        ctx: &EvalContext<'_>,
     ) -> Result<Footprint, ExpansionStop> {
         let bound: Vec<(String, Option<ObjectReference>)> = arguments
             .iter()
             .map(|(name, value)| (name.clone(), referenced(value).cloned()))
             .collect();
-        match system.footprint_for(application, receiver, &bound, None) {
+        match system.footprint_for(application, receiver, &bound, None, ctx) {
             Ok(mut footprint) => {
                 let withheld = (self.withhold)(transition);
                 for locations in [
@@ -150,9 +174,12 @@ impl Enforcement<'_> {
                 }
                 Ok(footprint)
             }
-            Err(refusal) => {
+            Err(FootprintDerivationError::Refused(refusal)) => {
                 self.fail(Fault::Footprint(FootprintError::Refused(refusal)));
                 Err(stop(BROKEN))
+            }
+            Err(FootprintDerivationError::Stopped(original)) => {
+                Err(ExpansionStop::from_stop(original))
             }
         }
     }
@@ -526,12 +553,18 @@ fn declared_target(value_type: &ValueType) -> Option<EffectiveId> {
 /// The answer does not depend on the order types are read in, so they are
 /// read from a pending list and each record is followed once, whatever the
 /// nesting depth.
-fn holds_reference<'t>(value_type: &'t ValueType, types: &'t TypeEnvironment) -> bool {
+fn holds_reference<'t>(
+    value_type: &'t ValueType,
+    types: &'t TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     let mut pending = vec![value_type];
     let mut followed: Vec<&'t NodeKey> = Vec::new();
     while let Some(value_type) = pending.pop() {
+        bounds.poll()?;
         match value_type {
-            ValueType::Reference(_) | ValueType::Population(_) => return true,
+            ValueType::Reference(_) | ValueType::Population(_) => return Ok(true),
             ValueType::Option(payload) => pending.push(payload),
             ValueType::Collection(collection) => pending.push(collection.element()),
             ValueType::Map(map) => pending.push(map.values()),
@@ -540,10 +573,10 @@ fn holds_reference<'t>(value_type: &'t ValueType, types: &'t TypeEnvironment) ->
                     continue;
                 }
                 let Some(CompositeShape::Record(fields)) = types
-                    .composite(declaration.clone())
+                    .composite(declaration, bounds, storage)?
                     .map(CompositeDeclaration::shape)
                 else {
-                    return true;
+                    return Ok(true);
                 };
                 followed.push(declaration);
                 pending.extend(fields.iter().map(|field| field.value_type()));
@@ -567,7 +600,7 @@ fn holds_reference<'t>(value_type: &'t ValueType, types: &'t TypeEnvironment) ->
             | ValueType::Enum(_) => {}
         }
     }
-    false
+    Ok(false)
 }
 
 /// Whether `value_type` holds an object reference a footprint can bind.
@@ -587,14 +620,18 @@ impl<'a> ModelSystem<'a> {
     /// arguments `arguments`, derived from the object types the identities
     /// carry (FSpec FR-383) and instantiated.
     /// With `selected`, only the clauses it names are read (ADR-027 FT-1);
-    /// with `None`, every clause of the operation.
+    /// with `None`, every clause of the operation. The derivation runs under
+    /// `ctx`'s bounds and builder storage; a stop is returned and never
+    /// cached, and a cached footprint is read only after a cancellation poll.
     pub(super) fn footprint_for(
         &self,
         application: &Application,
         receiver: &ObjectReference,
         arguments: &[(String, Option<ObjectReference>)],
         selected: Option<&Arc<BTreeSet<NodeKey>>>,
-    ) -> Result<Footprint, FootprintRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Footprint, FootprintDerivationError> {
+        ctx.bounds().poll()?;
         let types: Vec<(String, EffectiveId)> = arguments
             .iter()
             .filter_map(|(name, bound)| {
@@ -609,18 +646,53 @@ impl<'a> ModelSystem<'a> {
             types,
             selected.cloned(),
         );
-        let reference_literals = self.reference_bindings.created_for_footprints();
         let mut cache = self
             .footprints
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let symbolic = cache
-            .entry(key)
-            .or_insert_with_key(|(_, _, types, selected)| {
-                let select = |clause| selected.as_ref().is_none_or(|set| set.contains(&clause));
-                let selected = if let Some(package) = self.source_package() {
-                    derive_selected_footprint_with_reference_literals(
+        if let Some(cached) = cache.get(&key) {
+            return cached
+                .as_ref()
+                .map(|symbolic| instantiate(symbolic, receiver, arguments))
+                .map_err(|refusal| refusal.clone().into());
+        }
+        let reference_literals = self.reference_bindings.created_for_footprints();
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        let (_, _, types, selected) = &key;
+        let select = |clause| selected.as_ref().is_none_or(|set| set.contains(&clause));
+        let derived = if let Some(package) = self.source_package() {
+            derive_selected_footprint_with_reference_literals(
+                package,
+                &self.model,
+                receiver.object_type().clone(),
+                application.declaring.clone(),
+                &application.declaration,
+                types,
+                &reference_literals,
+                &select,
+                bounds,
+                storage,
+            )
+        } else {
+            self.evaluator().selected_footprint(
+                &self.model,
+                receiver.object_type().clone(),
+                application.declaring.clone(),
+                &application.declaration,
+                types,
+                &reference_literals,
+                &select,
+                bounds,
+                storage,
+            )
+        };
+        let derived = match derived {
+            Err(FootprintDerivationError::Refused(FootprintRefusal::UnsupportedForm {
+                ..
+            })) => {
+                if let Some(package) = self.source_package() {
+                    derive_attempt_footprint_fallback_with_reference_literals(
                         package,
                         &self.model,
                         receiver.object_type().clone(),
@@ -629,9 +701,11 @@ impl<'a> ModelSystem<'a> {
                         types,
                         &reference_literals,
                         &select,
+                        bounds,
+                        storage,
                     )
                 } else {
-                    self.evaluator().selected_footprint(
+                    self.evaluator().attempt_footprint_fallback(
                         &self.model,
                         receiver.object_type().clone(),
                         application.declaring.clone(),
@@ -639,40 +713,25 @@ impl<'a> ModelSystem<'a> {
                         types,
                         &reference_literals,
                         &select,
+                        bounds,
+                        storage,
                     )
-                };
-                match selected {
-                    Err(FootprintRefusal::UnsupportedForm { .. }) => {
-                        if let Some(package) = self.source_package() {
-                            derive_attempt_footprint_fallback_with_reference_literals(
-                                package,
-                                &self.model,
-                                receiver.object_type().clone(),
-                                application.declaring.clone(),
-                                &application.declaration,
-                                types,
-                                &reference_literals,
-                                &select,
-                            )
-                        } else {
-                            self.evaluator().attempt_footprint_fallback(
-                                &self.model,
-                                receiver.object_type().clone(),
-                                application.declaring.clone(),
-                                &application.declaration,
-                                types,
-                                &reference_literals,
-                                &select,
-                            )
-                        }
-                    }
-                    derived => derived,
                 }
-            });
-        symbolic
+            }
+            derived => derived,
+        };
+        // A stop is no property of the operation: it is returned, not cached.
+        let derived = match derived {
+            Ok(symbolic) => Ok(symbolic),
+            Err(FootprintDerivationError::Refused(refusal)) => Err(refusal),
+            Err(FootprintDerivationError::Stopped(stop)) => return Err(stop.into()),
+        };
+        let footprint = derived
             .as_ref()
             .map(|symbolic| instantiate(symbolic, receiver, arguments))
-            .map_err(Clone::clone)
+            .map_err(|refusal| refusal.clone().into());
+        cache.insert(key, derived);
+        footprint
     }
 
     /// The footprint of `transition` (FR-155 "Instantiation"): the operation's
@@ -688,25 +747,34 @@ impl<'a> ModelSystem<'a> {
     /// form with no footprint rule, and [`FootprintError::UnknownTransition`]
     /// when the transition names no operation of its receiver's type, or a
     /// receiver or reference argument that is no reference text.
-    pub fn footprint(&self, transition: &ModelTransition) -> Result<Footprint, FootprintError> {
-        self.footprint_selecting(transition, None)
+    pub fn footprint(
+        &self,
+        transition: &ModelTransition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Footprint, FootprintError> {
+        self.footprint_selecting(transition, None, ctx)
     }
 
     /// What enumerating the records of `value_type` reads (ADR-027 FT-3): a
     /// type that holds an object reference ranges over the objects of the
     /// state, so it reads the any-object membership of every population;
     /// any other type reads nothing.
-    pub(crate) fn record_reads(&self, value_type: &ValueType) -> BTreeSet<Location> {
-        if !holds_reference(value_type, self.types) {
-            return BTreeSet::new();
+    pub(crate) fn record_reads(
+        &self,
+        value_type: &ValueType,
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<Location>, Stop> {
+        if !holds_reference(value_type, self.types, ctx.bounds(), ctx.builder())? {
+            return Ok(BTreeSet::new());
         }
-        self.model
+        Ok(self
+            .model
             .populations()
             .into_iter()
             .map(|population| Location::AnyMembership {
                 population: population.key,
             })
-            .collect()
+            .collect())
     }
 
     /// ST-16 and ST-17 observe membership and preconditions before trying
@@ -729,12 +797,15 @@ impl<'a> ModelSystem<'a> {
         &self,
         transition: &ModelTransition,
         selected: Option<&Arc<BTreeSet<NodeKey>>>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Footprint, FootprintError> {
         let unknown = || FootprintError::UnknownTransition;
-        let receiver = transition
-            .receiver()
-            .and_then(parse_reference)
-            .ok_or_else(unknown)?;
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        let receiver = match transition.receiver() {
+            Some(text) => parse_reference(text, bounds, storage)?,
+            None => None,
+        }
+        .ok_or_else(unknown)?;
         let application = self
             .applications
             .get(receiver.object_type())
@@ -765,11 +836,11 @@ impl<'a> ModelSystem<'a> {
             if binds_object(value_type) {
                 arguments.push((
                     name.clone(),
-                    parse_optional_reference(text).ok_or_else(unknown)?,
+                    parse_optional_reference(text, bounds, storage)?.ok_or_else(unknown)?,
                 ));
             }
         }
-        Ok(self.footprint_for(application, &receiver, &arguments, selected)?)
+        Ok(self.footprint_for(application, &receiver, &arguments, selected, ctx)?)
     }
 
     /// Whether every operation of the subject has a derivable footprint, each
@@ -781,7 +852,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// [`FootprintError::Refused`] naming the first clause with no rule.
-    pub fn check_footprints_derivable(&self) -> Result<(), FootprintError> {
+    pub fn check_footprints_derivable(&self, ctx: &EvalContext<'_>) -> Result<(), FootprintError> {
         for (receiver_type, applications) in &self.applications {
             for application in applications {
                 let arguments: Vec<(String, EffectiveId)> = application
@@ -798,6 +869,8 @@ impl<'a> ModelSystem<'a> {
                     application.declaring.clone(),
                     &application.declaration,
                     &arguments,
+                    ctx.bounds(),
+                    ctx.builder(),
                 )?;
             }
         }
@@ -813,13 +886,17 @@ impl<'a> ModelSystem<'a> {
     /// [`FootprintError::UnknownConstraint`] when the package declares no
     /// such clause, and [`FootprintError::Refused`] when the clause reads
     /// through a form FSpec FR-383 gives no footprint rule.
-    pub fn constraint_reads(&self, name: &str) -> Result<BTreeSet<Location>, FootprintError> {
+    pub fn constraint_reads(
+        &self,
+        name: &str,
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<Location>, FootprintError> {
         let BodyReads {
             reads: mut symbolic,
             literals,
         } = self
             .evaluator()
-            .constraint_reads(&self.model, name)
+            .constraint_reads(&self.model, name, ctx.bounds(), ctx.builder())
             .ok_or(FootprintError::UnknownConstraint)??;
         self.add_literal_memberships(&literals, &mut symbolic);
         Ok(symbolic
@@ -844,14 +921,23 @@ impl<'a> ModelSystem<'a> {
         name: &str,
         parameters: &[(String, ValueType)],
         body: &filament_checked::CheckedBody,
+        ctx: &EvalContext<'_>,
     ) -> Result<BTreeSet<Location>, FootprintError> {
-        let symbolic = self
-            .evaluator()
-            .slot_reads(&self.model, name, parameters, body.root())?;
-        Ok(self.slot_read_locations(BodyReads {
-            reads: symbolic,
-            literals: reference_literals_of(body.root()),
-        }))
+        let symbolic = self.evaluator().slot_reads(
+            &self.model,
+            name,
+            parameters,
+            body.root(),
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
+        Ok(self.slot_read_locations(
+            BodyReads {
+                reads: symbolic,
+                literals: reference_literals_of(body.root()),
+            },
+            ctx,
+        )?)
     }
 
     /// The native predicate counterpart of source slot reads. Selection and
@@ -861,11 +947,16 @@ impl<'a> ModelSystem<'a> {
         &self,
         name: &str,
         slot: &crate::value::ProtocolSlot,
+        ctx: &EvalContext<'_>,
     ) -> Result<BTreeSet<Location>, super::ProtocolNodeReadError> {
-        let reads = self
-            .evaluator()
-            .package_protocol_slot_reads(&self.model, name, slot)?;
-        Ok(self.slot_read_locations(reads))
+        let reads = self.evaluator().package_protocol_slot_reads(
+            &self.model,
+            name,
+            slot,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
+        Ok(self.slot_read_locations(reads, ctx)?)
     }
 
     #[implements("FR-216-AC-6")]
@@ -875,25 +966,47 @@ impl<'a> ModelSystem<'a> {
             reads: mut symbolic,
             literals,
         }: BodyReads,
-    ) -> BTreeSet<Location> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<Location>, Stop> {
         self.add_literal_memberships(&literals, &mut symbolic);
-        symbolic
+        let mut found = BTreeSet::new();
+        for location in symbolic
             .iter()
             .filter_map(|location| lower(location, &|_| None))
-            .flat_map(|location| match location {
-                Location::AnyField { field } => match self.universe_declaring(&field) {
-                    Some(objects) => objects
-                        .into_iter()
-                        .map(|object| Location::Field {
+        {
+            self.insert_universe_location(location, &mut found, ctx)?;
+        }
+        Ok(found)
+    }
+
+    /// `location` into `found`, a field read on any object widened to that
+    /// field of every object of the universe whose type declares it, when
+    /// the universe lists them.
+    fn insert_universe_location(
+        &self,
+        location: Location,
+        found: &mut BTreeSet<Location>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), Stop> {
+        match location {
+            Location::AnyField { field } => {
+                match self.universe_declaring(&field, ctx.bounds(), ctx.builder())? {
+                    Some(objects) => {
+                        found.extend(objects.into_iter().map(|object| Location::Field {
                             object,
                             field: field.clone(),
-                        })
-                        .collect(),
-                    None => vec![Location::AnyField { field }],
-                },
-                other => vec![other],
-            })
-            .collect()
+                        }))
+                    }
+                    None => {
+                        found.insert(Location::AnyField { field });
+                    }
+                }
+            }
+            other => {
+                found.insert(other);
+            }
+        }
+        Ok(())
     }
 
     /// ADR-025 MA-1: the model locations the constraint `body` of a protocol
@@ -913,17 +1026,24 @@ impl<'a> ModelSystem<'a> {
         parameters: &[(String, ValueType)],
         body: &filament_checked::CheckedBody,
         over: Option<&ObjectReference>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<BTreeSet<Location>>, FootprintError> {
-        let symbolic = self
-            .evaluator()
-            .node_reads(&self.model, name, parameters, body.root())?;
+        let symbolic = self.evaluator().node_reads(
+            &self.model,
+            name,
+            parameters,
+            body.root(),
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
         Ok(self.node_read_locations(
             BodyReads {
                 reads: symbolic,
                 literals: reference_literals_of(body.root()),
             },
             over,
-        ))
+            ctx,
+        )?)
     }
 
     /// MA-1 over the package's native projected constraint and binder frame.
@@ -933,14 +1053,17 @@ impl<'a> ModelSystem<'a> {
         slot: &crate::value::ProtocolSlot,
         over_key: &NodeKey,
         over: Option<&ObjectReference>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<BTreeSet<Location>>, super::ProtocolNodeReadError> {
         let reads = self.evaluator().package_protocol_node_reads(
             &self.model,
             name,
             slot,
             Some(over_key),
+            ctx.bounds(),
+            ctx.builder(),
         )?;
-        Ok(self.node_read_locations(reads, over))
+        Ok(self.node_read_locations(reads, over, ctx)?)
     }
 
     fn node_read_locations(
@@ -950,35 +1073,22 @@ impl<'a> ModelSystem<'a> {
             literals,
         }: BodyReads,
         over: Option<&ObjectReference>,
-    ) -> Option<BTreeSet<Location>> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<BTreeSet<Location>>, Stop> {
         self.add_literal_memberships(&literals, &mut symbolic);
         if over.is_none() && !symbolic.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(
-            symbolic
-                .iter()
-                .filter_map(|location| {
-                    lower(location, &|bound| match bound {
-                        FootprintObject::Receiver => over.cloned(),
-                        FootprintObject::Param(_) => None,
-                    })
-                })
-                .flat_map(|location| match location {
-                    Location::AnyField { field } => match self.universe_declaring(&field) {
-                        Some(objects) => objects
-                            .into_iter()
-                            .map(|object| Location::Field {
-                                object,
-                                field: field.clone(),
-                            })
-                            .collect(),
-                        None => vec![Location::AnyField { field }],
-                    },
-                    other => vec![other],
-                })
-                .collect(),
-        )
+        let mut found = BTreeSet::new();
+        for location in symbolic.iter().filter_map(|location| {
+            lower(location, &|bound| match bound {
+                FootprintObject::Receiver => over.cloned(),
+                FootprintObject::Param(_) => None,
+            })
+        }) {
+            self.insert_universe_location(location, &mut found, ctx)?;
+        }
+        Ok(Some(found))
     }
 
     /// FR-156 "Atom footprints": the symbolic locations the `holds` atom
@@ -996,8 +1106,15 @@ impl<'a> ModelSystem<'a> {
         &self,
         over: &(String, ValueType),
         condition: CheckedNode<'_>,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        let mut reads = self.evaluator().atom_reads(&self.model, over, condition)?;
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        let mut reads = self.evaluator().atom_reads(
+            &self.model,
+            over,
+            condition,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
         self.add_reference_literal_memberships(condition, &mut reads);
         Ok(reads)
     }
@@ -1011,12 +1128,13 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// [`FootprintRefusal`] as [`Self::atom_reads`] refuses.
+    /// [`FootprintDerivationError`] as [`Self::atom_reads`] refuses or stops.
     pub fn state_graph_reads(
         &self,
         claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
         role: filament_checked::model::state_graph::PredicateRole,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
         use filament_checked::model::state_graph::PredicateRole;
         let (from, target) = claim.form().node_predicates();
         let predicate = match role {
@@ -1039,14 +1157,18 @@ impl<'a> ModelSystem<'a> {
                 let BodyReads {
                     reads: mut symbolic,
                     literals,
-                } = self
-                    .evaluator()
-                    .state_graph_reads(&self.model, occurrence, role)?;
+                } = self.evaluator().state_graph_reads(
+                    &self.model,
+                    occurrence,
+                    role,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )?;
                 self.add_literal_memberships(&literals, &mut symbolic);
                 Ok(symbolic)
             }
             Some(predicate) => match predicate.body() {
-                Some(body) => self.atom_reads(&parameter, body),
+                Some(body) => self.atom_reads(&parameter, body, ctx),
                 None => Ok(BTreeSet::new()),
             },
         }
@@ -1059,18 +1181,23 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// [`FootprintRefusal`] as the derivation refuses.
+    /// [`FootprintDerivationError`] as the derivation refuses or stops.
     pub fn holds_reads(
         &self,
         clause: &NodeKey,
         position: usize,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
         let BodyReads {
             reads: mut symbolic,
             literals,
-        } = self
-            .evaluator()
-            .holds_reads(&self.model, clause, position)?;
+        } = self.evaluator().holds_reads(
+            &self.model,
+            clause,
+            position,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
         self.add_literal_memberships(&literals, &mut symbolic);
         Ok(symbolic)
     }
@@ -1081,17 +1208,21 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// [`FootprintRefusal`] as the derivation refuses.
+    /// [`FootprintDerivationError`] as the derivation refuses or stops.
     pub fn activation_guard_reads(
         &self,
         clause: &NodeKey,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
         let Some(BodyReads {
             reads: mut symbolic,
             literals,
-        }) = self
-            .evaluator()
-            .activation_guard_reads(&self.model, clause)?
+        }) = self.evaluator().activation_guard_reads(
+            &self.model,
+            clause,
+            ctx.bounds(),
+            ctx.builder(),
+        )?
         else {
             return Ok(BTreeSet::new());
         };
@@ -1101,16 +1232,27 @@ impl<'a> ModelSystem<'a> {
 
     /// The symbolic reads of a package capture initializer and memberships
     /// of reference literals it names, joined into activation visibility.
+    ///
+    /// # Errors
+    ///
+    /// [`FootprintDerivationError`] as the derivation refuses or stops.
     #[implements("FR-337-AC-14")]
     pub fn capture_reads(
         &self,
         clause: &NodeKey,
         index: usize,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
         let BodyReads {
             reads: mut symbolic,
             literals,
-        } = self.evaluator().capture_reads(&self.model, clause, index)?;
+        } = self.evaluator().capture_reads(
+            &self.model,
+            clause,
+            index,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
         self.add_literal_memberships(&literals, &mut symbolic);
         Ok(symbolic)
     }
@@ -1119,20 +1261,25 @@ impl<'a> ModelSystem<'a> {
     /// expression `condition` (the `when` guard of an `on each` activation,
     /// or a capture's initializer) reads, with the `over` parameter first of
     /// `binders` as the receiver, then the trigger binder and the earlier
-    /// captures in slot order.
+    /// captures in slot order. The binders are borrowed from the clause.
     ///
     /// # Errors
     ///
-    /// [`FootprintRefusal`] when the expression reads through a form FSpec
-    /// FR-383 gives no footprint rule.
+    /// [`FootprintDerivationError`] when the expression reads through a form
+    /// FSpec FR-383 gives no footprint rule, or the derivation stops.
     pub fn guard_reads(
         &self,
         condition: CheckedNode<'_>,
-        binders: &[(String, ValueType)],
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        let mut reads = self
-            .evaluator()
-            .guard_reads(&self.model, binders, condition)?;
+        binders: &[(&str, &ValueType)],
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        let mut reads = self.evaluator().guard_reads(
+            &self.model,
+            binders,
+            condition,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
         self.add_reference_literal_memberships(condition, &mut reads);
         Ok(reads)
     }
@@ -1174,23 +1321,36 @@ impl<'a> ModelSystem<'a> {
     /// object as the receiver. An instance whose object `state` does not
     /// hold reads the field on any object and the population's membership of
     /// any object: a dependence kept, never an independence denied.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of forming the instance's reference under `ctx`.
     pub fn atom_locations(
         &self,
         reads: &BTreeSet<SymbolicLocation>,
         instance: &ModelInstance,
         state: &ModelSimState,
-    ) -> BTreeSet<Location> {
-        let object = state
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<Location>, Stop> {
+        let held = state
             .state()
             .populations
             .get(&instance.population)
-            .and_then(|objects| objects.get(instance.key.as_str()))
-            .and_then(|object| {
-                self.model
-                    .object_reference(&object.type_identity, &instance.key)
-                    .ok()
-            });
-        reads
+            .and_then(|objects| objects.get(instance.key.as_str()));
+        let object = match held {
+            Some(object) => match self.model.object_reference(
+                &object.type_identity,
+                &instance.key,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Ok(reference) => Some(reference),
+                Err(AdmissionFailure::Stopped(stop)) => return Err(stop),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        Ok(reads
             .iter()
             .filter_map(|location| match (location, &object) {
                 (
@@ -1216,7 +1376,7 @@ impl<'a> ModelSystem<'a> {
                     FootprintObject::Param(_) => None,
                 }),
             })
-            .collect()
+            .collect())
     }
 
     /// Expand `state` for a partial-order run (FR-155 "Read enforcement"):
@@ -1231,10 +1391,14 @@ impl<'a> ModelSystem<'a> {
     pub fn successors_enforced(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, ExpansionStop> {
-        self.successors_within(state, &|_| BTreeSet::new())
+        self.successors_within(state, &|_| BTreeSet::new(), ctx)
             .map_err(|stopped| match stopped {
                 WithinStop::Expansion(stop) => stop,
+                WithinStop::Footprint(FootprintError::Stopped(original)) => {
+                    ExpansionStop::from_stop(original)
+                }
                 WithinStop::Footprint(_) | WithinStop::Violation(_) => stop(BROKEN),
             })
     }
@@ -1255,12 +1419,13 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         withhold: &dyn Fn(&ModelTransition) -> BTreeSet<Location>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, WithinStop> {
         let enforcement = Enforcement {
             withhold,
             fault: RefCell::new(None),
         };
-        match super::walk::expand_state(self, state, Some(&enforcement)) {
+        match super::walk::expand_state(self, state, Some(&enforcement), ctx) {
             Ok(expansion) => Ok(expansion),
             Err(stopped) => Err(match enforcement.fault.into_inner() {
                 Some(Fault::Footprint(error)) => WithinStop::Footprint(error),
@@ -1284,7 +1449,15 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_holds_no_object_reference() {
         let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-        assert!(!holds_reference(&ValueType::ClockReference, &types));
+        let bounds = crate::simulation::test_route::bounds();
+        let ctx = crate::simulation::test_route::root(&bounds);
+        assert!(!holds_reference(
+            &ValueType::ClockReference,
+            &types,
+            ctx.bounds(),
+            ctx.builder()
+        )
+        .expect("the type walk completes"));
         assert!(!binds_object(&ValueType::ClockReference));
     }
 }
@@ -1307,17 +1480,21 @@ mod walk_tests {
         value_type: &ValueType,
         types: &TypeEnvironment,
         visiting: &mut Vec<NodeKey>,
+        ctx: &crate::context::EvalContext<'_>,
     ) -> bool {
         match value_type {
             ValueType::Reference(_) | ValueType::Population(_) => true,
-            ValueType::Option(payload) => recursive(payload, types, visiting),
-            ValueType::Collection(collection) => recursive(collection.element(), types, visiting),
+            ValueType::Option(payload) => recursive(payload, types, visiting, ctx),
+            ValueType::Collection(collection) => {
+                recursive(collection.element(), types, visiting, ctx)
+            }
             ValueType::Composite(declaration) => {
                 if visiting.contains(declaration) {
                     return false;
                 }
                 let Some(CompositeShape::Record(fields)) = types
-                    .composite(declaration.clone())
+                    .composite(declaration, ctx.bounds(), ctx.builder())
+                    .expect("the composite lookup completes")
                     .map(CompositeDeclaration::shape)
                 else {
                     return true;
@@ -1325,11 +1502,11 @@ mod walk_tests {
                 visiting.push(declaration.clone());
                 let holds = fields
                     .iter()
-                    .any(|field| recursive(field.value_type(), types, visiting));
+                    .any(|field| recursive(field.value_type(), types, visiting, ctx));
                 visiting.pop();
                 holds
             }
-            ValueType::Map(map) => recursive(map.values(), types, visiting),
+            ValueType::Map(map) => recursive(map.values(), types, visiting, ctx),
             _ => false,
         }
     }
@@ -1397,13 +1574,19 @@ mod walk_tests {
     #[test]
     fn holds_reference_matches_the_recursive_body() {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        let bounds = crate::simulation::test_route::bounds();
+        let ctx = crate::simulation::test_route::root(&bounds);
         let (mut held, mut not_held) = (0, 0);
         for _ in 0..2000 {
             let types = environment(&mut rng);
             let depth = 1 + rng.below(5);
             let value_type = random_type(&mut rng, depth);
-            let expected = recursive(&value_type, &types, &mut Vec::new());
-            assert_eq!(holds_reference(&value_type, &types), expected);
+            let expected = recursive(&value_type, &types, &mut Vec::new(), &ctx);
+            assert_eq!(
+                holds_reference(&value_type, &types, ctx.bounds(), ctx.builder())
+                    .expect("the type walk completes"),
+                expected
+            );
             if expected {
                 held += 1;
             } else {
@@ -1420,6 +1603,8 @@ mod walk_tests {
     #[test]
     fn type_walks_take_a_100000_deep_type_on_a_small_stack() {
         on_small_stack(|| {
+            let bounds = crate::simulation::test_route::bounds();
+            let ctx = crate::simulation::test_route::root(&bounds);
             let target = crate::test_ids::effective_id(b"Thing");
             let types = TypeEnvironment::new([], []).expect("an empty environment admits");
             let mut optional = ValueType::Reference(target.clone());
@@ -1428,7 +1613,10 @@ mod walk_tests {
             }
             assert!(binds_object(&optional));
             assert_eq!(declared_target(&optional), Some(target));
-            assert!(holds_reference(&optional, &types));
+            assert!(
+                holds_reference(&optional, &types, ctx.bounds(), ctx.builder())
+                    .expect("the type walk completes")
+            );
 
             let mut nested = ValueType::Boolean;
             for level in 0..DEPTH {
@@ -1447,7 +1635,10 @@ mod walk_tests {
             }
             assert!(!binds_object(&nested));
             assert_eq!(declared_target(&nested), None);
-            assert!(!holds_reference(&nested, &types));
+            assert!(
+                !holds_reference(&nested, &types, ctx.bounds(), ctx.builder())
+                    .expect("the type walk completes")
+            );
         });
     }
 }
