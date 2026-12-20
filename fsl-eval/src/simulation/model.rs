@@ -32,13 +32,9 @@ pub use contract_state::{
 };
 mod contracts;
 #[cfg(feature = "test-support")]
-pub use crate::value::with_history_update_allocation_probe;
-#[cfg(feature = "test-support")]
 pub use contracts::operation_clause_probe;
 mod diagnostic_frames;
 mod finite_replay;
-#[cfg(feature = "test-support")]
-pub mod finite_replay_probe;
 pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
 pub use domain::{finite_record_domain, FiniteRecordDomain};
@@ -48,7 +44,7 @@ mod environment_owner_tests;
 mod origin_custody_tests;
 pub(crate) mod encode;
 mod footprints;
-pub(crate) use footprints::{universe::UniverseError, FootprintBuildError};
+pub(crate) use footprints::universe::UniverseError;
 mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
@@ -170,7 +166,7 @@ mod timed;
 mod walk;
 pub(crate) use walk::{
     DiagnosticOutcome, DiagnosticRecommendation, DiagnosticValueAdmission, DiagnosticValueBuild,
-    DiagnosticValueConstructor, StateOriginWritesBuilder, TypeArcBuilder,
+    DiagnosticValueConstructor,
 };
 
 use ix_trace_rs::implements;
@@ -306,9 +302,10 @@ impl<'k> SelectedKeys<'k> for MeteredKeys<'k, '_, '_> {
     }
 }
 
+pub use application::OperationRef;
 pub(crate) use application::{
     DiagnosticOperationInputs, DiagnosticValueInputs, FirstApplication, Observed,
-    ObservedIdentities, OperationRef,
+    ObservedIdentities,
 };
 pub use cells::Cell;
 pub use contract::{
@@ -3233,11 +3230,13 @@ impl<'a> ModelSystem<'a> {
         let reference_bindings = if let Some(package) = input.source_package() {
             match ReferenceBindings::bind(
                 package.checked(),
-                &model,
-                types,
-                &populations,
-                &universes,
-                &initial,
+                reference_bindings::ReferenceLiteralContext {
+                    model: &model,
+                    types,
+                    populations: &populations,
+                    universes: &universes,
+                    initial: &initial,
+                },
                 bounds,
                 storage,
             ) {
@@ -3667,9 +3666,23 @@ impl<'a> ModelSystem<'a> {
         identity: IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<ModelSimState, ModelKeyError> {
-        let scope = key_budget::KeyScope::new(identity, ctx);
-        let result = key_budget::admit_state_clone(state, Some(&scope)).map(|()| state.clone());
-        scope.finish_key(result)
+        clone_state_in(state, identity, ctx)
+    }
+
+    /// [`Self::clone_state_with_budget`] under the caller's bounds and a
+    /// handle on its builder storage, for a caller whose context is lent to
+    /// a running walk.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    pub fn clone_state_within(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ModelSimState, ModelKeyError> {
+        clone_state_in(state, identity, &key_budget::KeyBounds::new(bounds, storage))
     }
 
     /// Write an admitted typed value using this model's original typing owner.
@@ -3984,10 +3997,23 @@ impl<'a> ModelSystem<'a> {
         identity: IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
-        let scope = key_budget::KeyScope::new(identity, ctx);
-        let result = key_budget::admit_transition_clone(transition, Some(&scope))
-            .map(|()| transition.clone());
-        scope.finish_key(result)
+        clone_transition_in(transition, identity, ctx)
+    }
+
+    /// [`Self::clone_transition_with_budget`] under the caller's bounds and a
+    /// handle on its builder storage, for a caller whose context is lent to
+    /// a running walk.
+    ///
+    /// # Errors
+    /// Original caller storage, work and cancellation refusals.
+    pub fn clone_transition_within(
+        &self,
+        transition: &filament_semantic_value::model_transition::ModelTransition,
+        identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
+        clone_transition_in(transition, identity, &key_budget::KeyBounds::new(bounds, storage))
     }
 
     /// Start an invocation-local encoder for immutable native key fragments.
@@ -6958,8 +6984,7 @@ pub fn sample_model(
         system,
         position_limit,
         sampler,
-        seed,
-        trace,
+        (seed, trace),
         max_steps,
         None,
         ctx,
@@ -6972,8 +6997,7 @@ pub(super) fn sample_model_with_omitted_clause(
     system: &ModelSystem<'_>,
     position_limit: u64,
     sampler: &DefinitionRef,
-    seed: u64,
-    trace: u64,
+    (seed, trace): (u64, u64),
     max_steps: usize,
     omitted_clause: Option<NodeKey>,
     ctx: &mut EvalContext<'_>,
@@ -8428,3 +8452,26 @@ mod staged_tests {
 
 #[cfg(test)]
 mod key_purpose_tests;
+
+/// Copy `state` under `route`'s bounds and builder storage.
+fn clone_state_in<'a>(
+    state: &ModelSimState,
+    identity: IdentityLimits,
+    route: &impl key_budget::KeyRoute<'a>,
+) -> Result<ModelSimState, ModelKeyError> {
+    let scope = key_budget::KeyScope::new(identity, route);
+    let result = key_budget::admit_state_clone(state, Some(&scope)).map(|()| state.clone());
+    scope.finish_key(result)
+}
+
+/// Copy `transition` under `route`'s bounds and builder storage.
+fn clone_transition_in<'a>(
+    transition: &filament_semantic_value::model_transition::ModelTransition,
+    identity: IdentityLimits,
+    route: &impl key_budget::KeyRoute<'a>,
+) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
+    let scope = key_budget::KeyScope::new(identity, route);
+    let result =
+        key_budget::admit_transition_clone(transition, Some(&scope)).map(|()| transition.clone());
+    scope.finish_key(result)
+}

@@ -5,32 +5,20 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    admit_text, IllTypedCause, Integer, Meter, Outcome, ScalarLimits, TextPayload, TextProfile,
-    TextType, Value,
+    admit_text, IllTypedCause, Integer, Outcome, TextPayload, TextProfile, TextType, Value,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{CheckCause, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, storage};
+use crate::support::route;
 
 /// `declarations` as one unit, checked.
 fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
@@ -49,7 +37,7 @@ fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusa
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -88,21 +76,19 @@ fn size_of(package: &CheckedPackage, text: &str) -> Integer {
     let text_type = TextType::new(0, 8, TextProfile::Nfc).unwrap();
     let argument = Value::Text(
         admit_text(
-            &TextPayload::from_utf8(text.as_bytes()).unwrap(),
+            &kernel::built(TextPayload::construct(text, None, &bounds(), &storage())),
             &text_type,
-            &mut Meter::new(UNLIMITED),
+            &bounds(),
+            &storage(),
         )
         .completed()
         .unwrap(),
     );
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("n").expect("an identifier"),
-            vec![argument],
-            &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
-        )
-        .expect("the call runs");
+    let name = QualifiedName::unqualified("n", &bounds(), &storage()).expect("an identifier");
+    let evaluation = route::with_ctx(|ctx| {
+        package.call(&name, vec![argument], &ObjectEnvironment::default(), ctx)
+    })
+    .expect("the call runs");
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(size))) = evaluation.outcome
     else {
         panic!("a completed integer, not {:?}", evaluation.outcome);

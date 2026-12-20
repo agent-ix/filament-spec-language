@@ -14,9 +14,39 @@ use super::reachability::lower_with;
 use super::temporal_clause::{admit, compile, unit, EVENT, INFINITE};
 use super::*;
 use crate::checked_views::{
-    checked_predicate, temporal_subject, ActivationArgument, CheckedPredicateView,
-    ClauseOccurrence, PredicateKind, PredicateSelection, ViewRefusal,
+    ActivationArgument, CheckedPredicateView, ClauseOccurrence, PredicateKind, PredicateSelection,
+    TemporalSubjectView, ViewRefusal,
 };
+
+/// [`crate::checked_views::temporal_subject`] under [`execution`], whose
+/// bounds no fixture reaches.
+pub(super) fn temporal_subject<'p>(
+    package: &'p CheckedPackageV2,
+    clause: &CheckedNodeId,
+) -> Result<TemporalSubjectView<'p>, ViewRefusal> {
+    let (bounds, storage) = execution();
+    crate::checked_views::temporal_subject(package, clause, &bounds, &storage)
+        .expect("the walk does not stop")
+}
+
+fn temporal_subject_within<'p>(
+    package: &'p CheckedPackageV2,
+    clause: &CheckedNodeId,
+    visits: u64,
+) -> Result<TemporalSubjectView<'p>, ViewRefusal> {
+    let (bounds, storage) = execution();
+    crate::checked_views::temporal_subject_within(package, clause, visits, &bounds, &storage)
+        .expect("the walk does not stop")
+}
+
+fn checked_predicate<'p>(
+    package: &'p CheckedPackageV2,
+    selection: &PredicateSelection,
+) -> Result<CheckedPredicateView<'p>, ViewRefusal> {
+    let (bounds, storage) = execution();
+    crate::checked_views::checked_predicate(package, selection, &bounds, &storage)
+        .expect("the read does not stop")
+}
 
 const FIXED: &str = "filament.temporal.fixed-sample.false-extension/v1";
 const TIMESTAMPED: &str = "filament.temporal.timestamped-event.finite-window/v1";
@@ -116,9 +146,10 @@ type Bounds = Option<(String, Option<String>)>;
 /// The integer bounds of `interval`, rendered.
 fn bounds(interval: &Option<CheckedOperationInterval>) -> Bounds {
     match interval.as_ref()? {
-        CheckedOperationInterval::Integer { lower, upper } => {
-            Some((lower.to_string(), upper.as_ref().map(ToString::to_string)))
-        }
+        CheckedOperationInterval::Integer { lower, upper } => Some((
+            (**lower).to_string(),
+            upper.as_ref().map(|upper| (**upper).to_string()),
+        )),
         timed => panic!("an integer interval: {timed:?}"),
     }
 }
@@ -382,8 +413,15 @@ fn compared_literal(package: &CheckedPackageV2, leaf: &CheckedNodeId) -> String 
         panic!("a reference operand");
     };
     let literal = package.term(target).expect("the operand node");
-    match literal.literal_read().expect("a literal").value {
-        filament_contract_model::CheckedLiteralValue::Integer(value) => value.to_string(),
+    let (bounds, storage) = execution();
+    let read = literal
+        .literal_read(&bounds, &storage)
+        .expect("the read does not stop")
+        .expect("a literal");
+    match read.value {
+        filament_contract_model::CheckedLiteralValue::Integer(value) => {
+            value.to_u64().expect("a small literal").to_string()
+        }
         other => panic!("an integer literal: {other:?}"),
     }
 }
@@ -1107,7 +1145,14 @@ fn a_clause_leaf_without_a_source_entry_is_refused() {
         .collect();
     assert!(without.len() < package.source_map().len());
     assert_eq!(
-        crate::checked_views::predicate::read_predicate(&package, &without, &selection).err(),
+        {
+            let (bounds, storage) = execution();
+            crate::checked_views::predicate::read_predicate(
+                &package, &without, &selection, &bounds, &storage,
+            )
+            .expect("the read does not stop")
+            .err()
+        },
         Some(ViewRefusal::LeafHasNoSource)
     );
 }
@@ -1279,9 +1324,9 @@ fn a_formula_whose_expansion_exceeds_the_budget_is_refused() {
     let view = temporal_subject(&package, &id).unwrap();
     assert_eq!(view.formula().len(), 8, "each shared use is listed");
     assert_eq!(view.predicate_leaves().len(), 4);
-    assert!(crate::checked_views::temporal_subject_within(&package, &id, 8).is_ok());
+    assert!(temporal_subject_within(&package, &id, 8).is_ok());
     assert_eq!(
-        crate::checked_views::temporal_subject_within(&package, &id, 7).err(),
+        temporal_subject_within(&package, &id, 7).err(),
         Some(ViewRefusal::FormulaTooLarge)
     );
 }
@@ -1526,7 +1571,7 @@ fn the_owner_reads_take_no_budget_and_return_no_receipt() {
     // The work bound is the view's: one expansion past it refuses at view
     // construction, not in `mapping_support`.
     assert_eq!(
-        crate::checked_views::temporal_subject_within(&package, &id, 0).err(),
+        temporal_subject_within(&package, &id, 0).err(),
         Some(ViewRefusal::FormulaTooLarge)
     );
 }

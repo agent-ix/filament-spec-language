@@ -34,7 +34,7 @@ pub use refinement::{MappingRowRef, ObjectKey, RefinementFailure, StepArgument, 
 /// model subject, ADR-027 TS-2's for a protocol subject) and its
 /// post-state's complete canonical state key, which selects the successor
 /// among the post-states of that identity.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ModelStep<T = ModelTransition> {
     /// The step's transition identity.
     pub transition: T,
@@ -104,7 +104,7 @@ pub struct MappingSite {
 }
 
 /// FSpec FR-364's `where` of an undefined evaluation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct UndefinedSite {
     /// The trace position: the prefix's last position.
     pub position: u64,
@@ -121,7 +121,7 @@ pub struct UndefinedSite {
 
 /// A position's time over a timed subject: its time stamp and the exact
 /// value of each present clock place, in the subject's place order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TimedPoint {
     /// The time stamp.
     pub stamp: Rational,
@@ -130,7 +130,7 @@ pub struct TimedPoint {
 }
 
 /// ADR-018 UE-2: where an evaluation was undefined, and why.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct UndefinedEvaluation {
     /// Where.
     pub site: UndefinedSite,
@@ -208,7 +208,7 @@ pub struct LoopProofCounterexample {
 }
 
 /// What a counterexample refutes (ADR-018 DL-4).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum CounterexampleKind {
     /// An authored clause on which the evaluator returns false.
     Formula,
@@ -240,7 +240,7 @@ pub enum CounterexampleKind {
 /// A loop that is the one closure stutter (FSpec FR-364 "Closure stutter")
 /// likewise has no model step: `entry` is the prefix's length and
 /// [`TemporalCounterexample::closure_stutters`] lists the step.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Lasso {
     /// The position the loop re-enters, in `0..=prefix.len()`.
     pub entry: usize,
@@ -282,7 +282,7 @@ impl StepSite {
 /// [`TemporalCounterexample::closure_loop`]: its lasso's `entry` is the
 /// prefix's length, so the loop's state is the prefix's last state. Any other
 /// listed step is refused before replay, by its site.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ClosureStutter {
     /// Where the step stands on the wire.
     pub site: StepSite,
@@ -297,7 +297,7 @@ pub struct ClosureStutter {
 /// A counterexample over a model subject, or over a protocol subject with
 /// protocol transition identities (ADR-027 PX-1): a finite prefix, or with
 /// a [`Lasso`] the stem and loop of a liveness refutation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TemporalCounterexample<T: SubjectTransition = ModelTransition> {
     /// The index of the behaviour's initial state in the subject's ordered
     /// list of initial states.
@@ -546,7 +546,7 @@ pub struct ObservedTemporalCounterexample {
 }
 
 /// A clause run's refutation, retaining the trace arm it actually evaluated.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ClauseRunCounterexample {
     /// A supplied snapshot or record-sample trace.
     Observed(ObservedTemporalCounterexample),
@@ -563,7 +563,7 @@ impl From<ObservedTemporalCounterexample> for ClauseRunCounterexample {
 /// FSpec FR-364's existing model payload beside the native clause report's
 /// actual activation position and interval. No reconstructed state becomes
 /// an observed document.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ModelClauseCounterexample {
     /// The model behaviour already re-executed by the owning replay engine.
     pub behaviour: TemporalCounterexample,
@@ -701,11 +701,8 @@ mod tests {
         .measured_bytes();
         assert!(one > none, "{one} > {none}");
         assert_eq!(two - one, one - none);
-        let zero = Rational::new(
-            filament_exact::Integer::from(0_i64),
-            filament_exact::Integer::from(1_i64),
-        )
-        .expect("a nonzero denominator");
+        let zero = crate::shared_wire::whole_rational(&filament_exact::Integer::from(0_i64))
+            .expect("an integer is a rational");
         let delayed = payload(vec![step(StepSite::Loop(0), Some(zero))]).measured_bytes();
         assert!(delayed > one, "{delayed} > {one}");
     }

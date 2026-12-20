@@ -155,16 +155,26 @@ pub(crate) fn lookup_driver_context(
         .expect("Gadget has a universe")
         .identity()
         .expect("a universe identity");
-    let present = filament_exact::ObjectReference::new(
-        universe.clone(),
-        type_identity.clone(),
-        filament_exact::ObjectId::new("g1").unwrap(),
-    );
-    let absent = filament_exact::ObjectReference::new(
-        universe,
-        type_identity,
-        filament_exact::ObjectId::new("missing").unwrap(),
-    );
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let reference = |object: &str| {
+        let object = filament_exact::ObjectId::construct(
+            object.to_owned(),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .expect("a fixture object identity is nonempty");
+        filament_exact::ObjectReference::construct(
+            universe.clone(),
+            type_identity.clone(),
+            object,
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .expect("a fixture object reference is well formed")
+    };
+    let present = reference("g1");
+    let absent = reference("missing");
     let world = ObjectClosure::new(
         checked.package().checked().scope().types(),
         [

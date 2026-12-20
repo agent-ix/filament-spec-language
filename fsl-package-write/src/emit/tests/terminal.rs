@@ -42,7 +42,7 @@ struct Compiled {
 
 fn compile(declarations: &str) -> Compiled {
     let text = unit(declarations);
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let graph = assemble_with_models(text.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -128,9 +128,10 @@ fn node_with<'w>(wire: &'w Value, key: &Value) -> &'w Value {
 }
 
 fn key(wire: &Value, value: &Value) -> NodeKey {
-    crate::wire_id::WireGraph::of_package_value(wire)
+    let (bounds, storage) = crate::emit::tests::execution();
+    crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
         .unwrap()
-        .key_of_value(value)
+        .key_of_value(value, &bounds, &storage)
         .expect("a structural node key")
 }
 
@@ -143,6 +144,7 @@ fn key(wire: &Value, value: &Value) -> NodeKey {
 #[trace("TC-1142", "FR-411-AC-1")]
 #[test]
 fn a_terminal_declaration_emits_its_node_and_the_i2_read_returns_it() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let when = compile(WHEN);
     let node = terminal_node(&when.wire);
     assert_eq!(node["node_tag"], "temporal");
@@ -229,7 +231,9 @@ fn a_terminal_declaration_emits_its_node_and_the_i2_read_returns_it() {
 
     let model_of = |compiled: &Compiled| {
         let package = admit(compiled);
-        let terminals = read_terminals(&package).expect("the terminals read");
+        let terminals = read_terminals(&package, &bounds, &storage)
+            .expect("the terminals read")
+            .expect("no internal fault in the terminal read");
         let model = terminals.first().map(|terminal| terminal.model.clone());
         (package, terminals, model)
     };
@@ -254,8 +258,8 @@ fn a_terminal_declaration_emits_its_node_and_the_i2_read_returns_it() {
         }
     );
     assert_eq!(
-        read_terminal(&package, &model, 0),
-        Ok(read.declaration.clone())
+        read_terminal(&package, &model, 0, &bounds, &storage),
+        Ok(Ok(read.declaration.clone()))
     );
 
     let (package, terminals, any_model) = model_of(&any);
@@ -264,15 +268,24 @@ fn a_terminal_declaration_emits_its_node_and_the_i2_read_returns_it() {
     };
     assert_eq!(read.declaration, ReadTerminalDeclaration::Any);
     assert_eq!(
-        read_terminal(&package, &any_model.expect("one terminal"), 0),
-        Ok(ReadTerminalDeclaration::Any)
+        read_terminal(
+            &package,
+            &any_model.expect("one terminal"),
+            0,
+            &bounds,
+            &storage
+        ),
+        Ok(Ok(ReadTerminalDeclaration::Any))
     );
 
     let package = admit(&none);
-    assert_eq!(read_terminals(&package), Ok(Vec::new()));
     assert_eq!(
-        read_terminal(&package, &model, 0),
-        Ok(ReadTerminalDeclaration::None)
+        read_terminals(&package, &bounds, &storage),
+        Ok(Ok(Vec::new()))
+    );
+    assert_eq!(
+        read_terminal(&package, &model, 0, &bounds, &storage),
+        Ok(Ok(ReadTerminalDeclaration::None))
     );
 }
 
@@ -282,8 +295,9 @@ fn refusal_after(
     compiled: &Compiled,
     edit: impl FnOnce(&mut Value),
 ) -> filament_contract_model::CheckedPackageRefusal {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut envelope = compiled.wire.clone();
-    let graph = crate::wire_id::WireGraph::of_package_value(&envelope).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&envelope, &bounds, &storage).unwrap();
     let node = envelope["semantic_graph"]["nodes"]
         .as_array_mut()
         .expect("nodes")
@@ -306,7 +320,7 @@ fn refusal_after(
             }
         })
         .collect();
-    targets.sort_by_key(|value| graph.key_of_value(value).unwrap());
+    targets.sort_by_key(|value| graph.key_of_value(value, &bounds, &storage).unwrap());
     node["dependencies"] = Value::Array(targets);
     match read_envelope(&envelope, &compiled.wire) {
         Read::Refused(V2ReadRefusal::Envelope { refusal, .. }) => *refusal,
@@ -371,7 +385,7 @@ fn a_packages_terminals_resolve_through_their_emitted_nodes() {
 
     let resolved = |declaration: &str| {
         let text = unit(declaration);
-        let packages = fsl_model_intake::package_input([document()]).unwrap();
+        let packages = crate::emit::tests::model_input([document()]).unwrap();
         let graph = assemble_with_models(text.as_bytes(), &packages)
             .expect("the unit assembles")
             .check(
@@ -413,7 +427,7 @@ fn a_packages_terminals_resolve_through_their_emitted_nodes() {
 fn resolution_follows_the_node_not_the_checked_declaration() {
     use crate::read::{resolve_terminals, TerminalResolveRefusal};
 
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let checked = || {
         assemble_with_models(unit(WHEN).as_bytes(), &packages)
             .expect("the unit assembles")

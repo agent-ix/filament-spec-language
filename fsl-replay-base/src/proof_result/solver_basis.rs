@@ -12,26 +12,58 @@ use std::collections::BTreeSet;
 pub use crate::proof_result::bound_dimension::BoundDimension;
 
 /// A non-negative time horizon, an exact rational number of seconds.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct SolverHorizon(Rational);
+#[derive(Debug, Eq, Hash, PartialEq)]
+pub struct SolverHorizon(Box<HorizonParts>);
 
-/// A negative horizon was offered.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NegativeHorizon;
+/// A horizon's seconds and their canonical decimal spellings, made under the
+/// constructing route's bounds so the basis writes without a second bounded
+/// pass.
+#[derive(Debug, Eq, Hash, PartialEq)]
+struct HorizonParts {
+    seconds: Rational,
+    numerator: String,
+    denominator: String,
+}
+
+/// Why a horizon was not constructed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NegativeHorizon {
+    /// A negative horizon was offered.
+    Negative,
+    /// The caller's bounds stopped spelling the horizon.
+    Stopped(filament_exact::Stop),
+}
 
 impl SolverHorizon {
-    /// `seconds` as a horizon; a negative number is refused.
-    pub fn new(seconds: Rational) -> Result<Self, NegativeHorizon> {
+    /// `seconds` as a horizon, spelled under the caller's bounds; a negative
+    /// number is refused.
+    ///
+    /// # Errors
+    /// [`NegativeHorizon::Negative`], or the stop spelling the parts raised.
+    pub fn new(
+        seconds: Rational,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, NegativeHorizon> {
         if seconds.numerator().is_negative() {
-            Err(NegativeHorizon)
-        } else {
-            Ok(Self(seconds))
+            return Err(NegativeHorizon::Negative);
         }
+        let spell = |value: &filament_exact::Integer| {
+            value
+                .to_decimal_text(bounds, storage)
+                .map(|text| text.as_str().to_owned())
+                .map_err(NegativeHorizon::Stopped)
+        };
+        Ok(Self(Box::new(HorizonParts {
+            numerator: spell(seconds.numerator())?,
+            denominator: spell(seconds.denominator())?,
+            seconds,
+        })))
     }
 
     /// The horizon in seconds.
     pub const fn seconds(&self) -> &Rational {
-        &self.0
+        &self.0.seconds
     }
 }
 
@@ -40,8 +72,8 @@ impl Serialize for SolverHorizon {
     /// numerator beyond 2^53 keeps its precision for JSON consumers.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_struct("SolverHorizon", 2)?;
-        object.serialize_field("numerator", &self.0.numerator().to_string())?;
-        object.serialize_field("denominator", &self.0.denominator().to_string())?;
+        object.serialize_field("numerator", &self.0.numerator)?;
+        object.serialize_field("denominator", &self.0.denominator)?;
         object.end()
     }
 }
@@ -94,7 +126,7 @@ pub enum SolverStop {
 
 /// A provider's outcome (FR-250 Inputs). The outcomes that report a possible
 /// violation carry the path the solver reports to it, if any.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum SolverOutcome {
     /// The unsafe set is unreachable.
     Unsat,
@@ -126,7 +158,7 @@ impl SolverOutcome {
 
 /// The clock and horizon of the checked hybrid claim whose proof is being
 /// settled. A missing horizon names an unbounded claim.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ClaimHorizon {
     /// A duration in exact seconds under `model-time`.
     ModelTime(Option<SolverHorizon>),
@@ -138,23 +170,36 @@ impl ClaimHorizon {
     /// The clock and horizon of `claim`, as S3 recorded them (FR-447
     /// "Horizon"); coverage is decided from nothing else. A horizon whose
     /// kind does not fit the clock, which S3 never records, reads as
-    /// unbounded, which no bounded proof covers.
-    pub fn of(claim: &CheckedHybridClaim) -> Self {
-        match (claim.clock, &claim.horizon) {
+    /// unbounded, which no bounded proof covers. The horizon is copied and
+    /// spelled under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop copying or spelling the horizon raised.
+    pub fn of(
+        claim: &CheckedHybridClaim,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(match (claim.clock, &claim.horizon) {
             (HybridClock::ModelTime, Some(HybridHorizon::Seconds(seconds))) => {
-                Self::ModelTime(SolverHorizon::new(seconds.clone()).ok())
+                let seconds = seconds.checked_copy(bounds, storage)?;
+                match SolverHorizon::new(seconds, bounds, storage) {
+                    Ok(horizon) => Self::ModelTime(Some(horizon)),
+                    Err(NegativeHorizon::Negative) => Self::ModelTime(None),
+                    Err(NegativeHorizon::Stopped(stop)) => return Err(stop),
+                }
             }
             (HybridClock::ModelSteps, Some(HybridHorizon::Positions(positions))) => {
                 Self::ModelSteps(Some(*positions))
             }
             (HybridClock::ModelSteps, _) => Self::ModelSteps(None),
             (HybridClock::ModelTime, _) => Self::ModelTime(None),
-        }
+        })
     }
 }
 
 /// The part of a hybrid behavior a solver result established (FR-250).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub enum SolverCoverage {
     /// A finite time and jump bound, with the dimensions established complete.
     Bounded {

@@ -14,8 +14,8 @@ use crate::proof_result::{ProofBasis, TerminalValue};
 pub enum Stop {
     /// A setting's configured bound was exceeded.
     Limit(fsl_foundation::diagnostic::LimitExceeded),
-    /// A scalar accounting counter was denied.
-    Meter(filament_exact::Incomplete),
+    /// A value, storage or search bound stopped the evaluation.
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// The caller cancelled, or its deadline ended the run.
     Cancelled(filament_exact::CancelCause),
 }
@@ -148,12 +148,23 @@ pub struct ResultLimit {
 
 impl From<&CallIncomplete> for ResultLimit {
     fn from(incomplete: &CallIncomplete) -> Self {
+        use filament_exact::Needed;
+        let stop = &incomplete.stop;
+        let counter = match stop.needed.map(|needed| needed.amount) {
+            Some(Needed::Exact(amount) | Needed::AtLeast(amount)) => amount.to_string(),
+            Some(Needed::Unrepresentable) => "unrepresentable".to_owned(),
+            None => String::new(),
+        };
+        let setting = stop.setting.unwrap_or("");
         Self {
-            kind: incomplete.record.limit_kind.as_str(),
-            bound: incomplete.record.limit.to_string(),
-            counter: incomplete.counter().to_string(),
-            field: incomplete.limits_field(),
-            setting: incomplete.setting_name(),
+            kind: stop.cause.as_str(),
+            bound: stop
+                .bound
+                .map(|bound| bound.to_string())
+                .unwrap_or_default(),
+            counter,
+            field: setting,
+            setting,
         }
     }
 }

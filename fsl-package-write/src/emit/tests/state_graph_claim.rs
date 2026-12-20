@@ -54,15 +54,14 @@ pub(super) struct Compiled {
 }
 
 pub(super) fn compile(unit: &str) -> Compiled {
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let (graph, owner) = check_prepared(
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
         CheckMode::Linked,
         CheckingLimits::default(),
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
@@ -147,9 +146,10 @@ pub(super) fn claim_of<'w>(wire: &'w Value, kind: &str) -> &'w Value {
 }
 
 pub(super) fn key(wire: &Value, node: &Value) -> NodeKey {
-    crate::wire_id::WireGraph::of_package_value(wire)
+    let (bounds, storage) = crate::emit::tests::execution();
+    crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
         .unwrap()
-        .key_of_value(&node["node_id"])
+        .key_of_value(&node["node_id"], &bounds, &storage)
         .expect("a structural node key")
 }
 
@@ -165,6 +165,7 @@ fn is_empty_aggregate(term: &Value) -> bool {
 #[trace("TC-1140", "FR-410-AC-1")]
 #[test]
 fn the_three_forms_emit_claim_nodes_the_i2_read_admits() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let compiled = compile(&unit(&format!(
         "{REACHES_TWO}\n{CAN_STILL_WIN}\n{IN_ONE_WAY}"
     )));
@@ -211,7 +212,9 @@ fn the_three_forms_emit_claim_nodes_the_i2_read_admits() {
     assert!(!is_empty_aggregate(binding(&unique["body"], "from")));
 
     let admitted = admit(&compiled);
-    let roots = state_graph_roots(&admitted).expect("the roots read");
+    let roots = state_graph_roots(&admitted, &bounds, &storage)
+        .unwrap()
+        .expect("the roots read");
     assert_eq!(roots.len(), 3);
     let root_of = |kind| {
         roots
@@ -229,17 +232,21 @@ fn the_three_forms_emit_claim_nodes_the_i2_read_admits() {
     assert_eq!(
         unique_root.from(),
         Some(
-            &crate::wire_id::WireGraph::of_package_value(wire)
+            &crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
                 .unwrap()
-                .key_of_value(target(binding(&unique["body"], "from")))
+                .key_of_value(target(binding(&unique["body"], "from")), &bounds, &storage)
                 .unwrap()
         )
     );
     assert_eq!(
         unique_root.target(),
-        &crate::wire_id::WireGraph::of_package_value(wire)
+        &crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
             .unwrap()
-            .key_of_value(target(binding(&unique["body"], "target")))
+            .key_of_value(
+                target(binding(&unique["body"], "target")),
+                &bounds,
+                &storage
+            )
             .unwrap()
     );
 }
@@ -327,6 +334,7 @@ fn a_true_target_reuses_the_true_literal_node() {
 #[trace("TC-1140", "FR-410-AC-3")]
 #[test]
 fn the_i2_lookup_resolves_the_triple_and_each_lookup_takes_only_its_own_form() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let text = unit(&format!(
         "{REACHES_TWO}\n\
          temporal Liveness using t over (c: Config::ConfigVersion) clock \"model-steps\" \
@@ -335,7 +343,8 @@ fn the_i2_lookup_resolves_the_triple_and_each_lookup_takes_only_its_own_form() {
     let compiled = compile(&text);
     let admitted = admit(&compiled);
     let claim = claim_of(&compiled.wire, "possible");
-    let [root] = state_graph_roots(&admitted)
+    let [root] = state_graph_roots(&admitted, &bounds, &storage)
+        .unwrap()
         .expect("the roots read")
         .try_into()
         .unwrap_or_else(|roots: Vec<StateGraphRoot>| panic!("one root: {roots:?}"));
@@ -344,33 +353,47 @@ fn the_i2_lookup_resolves_the_triple_and_each_lookup_takes_only_its_own_form() {
     assert_eq!(triple.origin().role().as_str(), "claim");
 
     let recompiled = admit(&compile(&text));
-    assert_eq!(resolve_state_graph_root(&recompiled, &triple), Ok(Ok(root)));
+    assert_eq!(
+        resolve_state_graph_root(&recompiled, &triple, &bounds, &storage).unwrap(),
+        Ok(Ok(root))
+    );
 
-    let claim_at =
-        |node, ordinal| OccurrenceKey::new(node, Origin::new(Role::new("claim"), ordinal));
+    let claim_at = |node, ordinal| {
+        OccurrenceKey::new(
+            node,
+            Origin::construct(
+                Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
+                ordinal,
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
+        )
+    };
     let ordinal = triple.origin().ordinal();
     for foreign in [
         claim_at(
-            NodeKey::new("pkg", vec![PathSegment::Text("missing".into())], 0).unwrap(),
+            crate::emit::tests::node_key("pkg", vec![PathSegment::Text("missing".into())], 0),
             ordinal,
         ),
         claim_at(triple.node().clone(), ordinal + 1),
     ] {
         assert_eq!(
-            resolve_state_graph_root(&recompiled, &foreign),
+            resolve_state_graph_root(&recompiled, &foreign, &bounds, &storage).unwrap(),
             Ok(Err(ClauseRootUnresolved {
                 root: foreign.clone()
             })),
-            "{foreign}"
+            "{foreign:?}"
         );
     }
     assert_eq!(
-        resolve_clause_root(&recompiled, &triple),
+        resolve_clause_root(&recompiled, &triple, &bounds, &storage).unwrap(),
         Err(ClauseRootUnresolved {
             root: triple.clone()
         })
     );
-    assert!(clause_roots(&recompiled)
+    assert!(clause_roots(&recompiled, &bounds, &storage)
+        .unwrap()
         .expect("the roots read")
         .iter()
         .all(|clause| clause.occurrence() != &triple));

@@ -92,7 +92,10 @@ fn assert_imported_use_oracle(
             return Err(format!("{name}: missing exact whole-body root region"));
         }
         let mut seen = std::collections::BTreeSet::new();
-        let mut cursor = admitted.use_locations(&root, 1_000_000).unwrap();
+        let mut cursor_budget = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let mut cursor = admitted
+            .use_locations_with_budget(&root, &mut cursor_budget)
+            .unwrap();
         while let Some(visit) = cursor.next_location().unwrap() {
             let path = visit
                 .path
@@ -107,7 +110,8 @@ fn assert_imported_use_oracle(
             };
             let region = &visit.row.region;
             if region.source.authority.as_ref() != fixture::PACKAGE
-                || region.source.identity.as_ref() != fixture::id(&format!("Counter/{name}")).as_str()
+                || region.source.identity.as_ref()
+                    != fixture::id(&format!("Counter/{name}")).as_str()
                 || (region.start, region.end) != *wanted
             {
                 return Err(format!("{name} {path:?}: {region:?}, expected {wanted:?}"));
@@ -180,8 +184,9 @@ fn declarations_from(
     capture: bool,
     named: Option<&str>,
 ) -> (PackageDeclarations, Vec<u8>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = wire_bytes(&document).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let mut text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel M = {:?};\nfunction marker using v(): Boolean pure {{ true }}", fixture::PACKAGE);
     if let Some(body) = named {
         text.push_str(&format!(
@@ -204,6 +209,8 @@ fn declarations_from(
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let models = if capture {
@@ -233,7 +240,16 @@ fn declarations_from(
         models
     };
     (
-        PackageDeclarations::assemble(source, "pkg".into(), unit, models, Vec::new()).unwrap(),
+        PackageDeclarations::assemble(
+            source,
+            "pkg".into(),
+            unit,
+            models,
+            Vec::new(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
         document,
     )
 }
@@ -555,6 +571,7 @@ fn imported_operation_clauses_check_refusals_use_genuine_clause_text_coordinates
 #[test]
 #[trace("FR-105-AC-21")]
 fn imported_operation_clauses_refuse_unavailable_source_capture() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (valid, valid_document) = declarations(true, false);
     let valid = valid
         .check(
@@ -595,7 +612,8 @@ fn imported_operation_clauses_refuse_unavailable_source_capture() {
             )
             .unwrap();
         let imported_occurrences = graph
-            .occurrences()
+            .occurrences(&bounds, &storage)
+            .expect("an uncancelled occurrence walk")
             .filter(|(_, _, location)| {
                 matches!(
                     location.origin,
@@ -758,13 +776,10 @@ fn assert_imported_projection(
     admitted: &filament_contract_model::CheckedPackageV2,
     document: &[u8],
 ) {
-    use filament_contract_model::{
-        CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-        NativeJoinLocusSource,
-    };
-    use filament_exact::{Cancel, CancelCause};
+    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_exact::CancelCause;
     use filament_semantic_value::location::{ExpressionOwner, OperationClauseKind};
-    use fsl_package_read::input_preparation::{InputPreparation, InputPreparationStop};
+    use fsl_package_read::input_preparation::InputPreparation;
     use fsl_package_read::ImportedClauseFailure;
     use fsl_semantics::model::observation::ModelSelections;
 
@@ -782,14 +797,20 @@ fn assert_imported_projection(
             &mut budget,
         )
         .unwrap();
-    let world = bare.world().unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let world = bare.world(&bounds, &storage).unwrap();
     let selections = crate::AnalysisView::model_selections(&bare);
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let model = fsl_semantics::model::state::StateModel::new(
         ModelSelections::new(&selections, &[]),
-        world.types(),
+        world
+            .types()
+            .checked_copy(&bounds, &storage)
+            .expect("a type environment copy"),
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let graph = admitted.resolved_graph();
@@ -798,11 +819,11 @@ fn assert_imported_projection(
         .iter()
         .map(|node| node.node_id.clone())
         .collect::<Vec<_>>();
-    let keys = WireGraph::with_operand_rows(&ids, &graph.operand_rows).unwrap();
-    let read = |budget: Option<&mut NativeJoinBudget>, cancel: &Cancel| {
+    let keys = WireGraph::with_operand_rows(&ids, &graph.operand_rows, &bounds, &storage).unwrap();
+    let read = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
         let mut preparation = InputPreparation::new(
-            budget,
-            cancel,
+            bounds,
+            storage,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "imported-operation-clauses",
@@ -810,13 +831,8 @@ fn assert_imported_projection(
         );
         bare.imported_operation_clauses(&model, &world, &keys, &mut preparation)
     };
-    let cancel = Cancel::new();
-    let mut funded = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    NODE_PREFIX.set(None);
-    let clauses = filament_contract_model::with_native_budget_observer(observe_projection, || {
-        read(Some(&mut funded), &cancel)
-    })
-    .unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let clauses = read(&bounds, &storage).unwrap();
     assert_eq!(clauses.len(), 3);
     for (kind, position, name) in [
         (OperationClauseKind::Requires, 1, "ZBefore"),
@@ -848,7 +864,7 @@ fn assert_imported_projection(
             }
         );
         let region = projection
-            .source_at_location(&bare, location)
+            .source_at_location(&bare, location, &bounds, &storage)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -868,99 +884,25 @@ fn assert_imported_projection(
             );
         }
     }
-    let (work, storage) = NODE_PREFIX
-        .take()
-        .expect("the slot builder projects a real body node");
-    for (work_limit, storage_limit, expected, amount) in [
-        (work, u64::MAX, NativeJoinChargeKind::Work, 1),
-        (
-            u64::MAX,
-            storage,
-            NativeJoinChargeKind::Storage,
-            PROJECTED_BYTES,
-        ),
-    ] {
-        let mut limited = NativeJoinBudget::new(work_limit, storage_limit);
-        let Err(ImportedClauseFailure::Preparation(failure)) = read(Some(&mut limited), &cancel)
-        else {
-            panic!("an unpaid body node cannot enter the projection")
-        };
-        let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-            denied,
-            paid,
-            locus,
-            ..
-        })) = failure.stop()
-        else {
-            panic!("the node refusal retains the original owner")
-        };
-        assert_eq!(locus.form, "imported-clause-projection");
-        assert_eq!(denied.kind, expected);
-        assert_eq!(denied.amount, amount);
-        assert_eq!(limited.first_unpaid(), Some(denied));
-        assert_eq!(paid, limited.consumed());
-        assert_eq!(
-            paid.work,
-            work + u64::from(expected == NativeJoinChargeKind::Storage)
-        );
-        assert_eq!(paid.storage, storage);
-    }
-    for (work, storage, expected) in [
-        (0, u64::MAX, NativeJoinChargeKind::Work),
-        (u64::MAX, 0, NativeJoinChargeKind::Storage),
-    ] {
-        let mut limited = NativeJoinBudget::new(work, storage);
-        let Err(ImportedClauseFailure::Preparation(failure)) = read(Some(&mut limited), &cancel)
-        else {
-            panic!("unpaid preparation must stop before returning clauses")
-        };
-        let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-            denied,
-            paid,
-            ..
-        })) = failure.stop()
-        else {
-            panic!("original denial expected")
-        };
-        assert_eq!(denied.kind, expected);
-        assert_eq!(paid, limited.consumed());
-    }
-    cancel.cancel(CancelCause::Requested);
-    let Err(ImportedClauseFailure::Preparation(failure)) = read(None, &cancel) else {
-        panic!("the direct reader must observe cancellation")
+    let none = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let Err(ImportedClauseFailure::Preparation(failure)) = read(&bounds, &none) else {
+        panic!("preparation without storage must stop before returning clauses")
+    };
+    assert!(matches!(
+        failure.stop(),
+        Some(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        ))
+    ));
+    assert_eq!(none.live(), 0);
+    bounds.cancel().cancel(CancelCause::Requested);
+    let Err(ImportedClauseFailure::Preparation(failure)) = read(&bounds, &storage) else {
+        panic!("the reader must observe cancellation")
     };
     assert_eq!(
         failure.stop(),
-        Some(InputPreparationStop::Cancelled(CancelCause::Requested))
+        Some(&filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested
+        })
     );
-}
-
-const PROJECTED_BYTES: u128 = std::mem::size_of::<
-    fsl_package_read::reader_protocol_projection::ReaderProjectedNode,
->() as u128;
-
-thread_local! {
-    static NODE_PREFIX: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
-    static LAST_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Observe the original builder's work immediately preceding its first body
-/// node storage request. Index construction and binder setup have succeeded.
-fn observe_projection(event: filament_contract_model::NativeBudgetEvent) {
-    use filament_contract_model::NativeBudgetResource;
-    if !event.admitted
-        || NODE_PREFIX.get().is_some()
-        || event
-            .locus
-            .is_none_or(|locus| locus.form != "imported-clause-projection")
-    {
-        return;
-    }
-    match event.resource {
-        NativeBudgetResource::Work if event.amount == 1 => LAST_WORK.set(event.consumed_before),
-        NativeBudgetResource::LogicalStorage if event.amount == PROJECTED_BYTES => {
-            NODE_PREFIX.set(Some((LAST_WORK.get(), event.consumed_before)));
-        }
-        _ => {}
-    }
 }

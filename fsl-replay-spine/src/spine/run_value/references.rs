@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Canonical conversion borrows the invocation's actual accounting owners.
+//! Canonical conversion borrows the invocation's actual route resources.
 
-use filament_exact::{IntegerDecimalBudget, Reservation, ReservationDenied};
-use fsl_eval::simulation::model::ModelKeyError;
+use std::cell::{Cell, RefCell};
 
-use crate::reference_budget::{NormalizationReferenceBudget, PhysicalReferenceBudget};
+use crate::reference_budget::{NormalizationReferenceBudget, ReferenceResources};
 use crate::reference_codec::ReferenceCodecError;
 
 pub(crate) fn catalog_refusal(
@@ -38,43 +37,15 @@ type RunValueDeclarations<'a> = (
     Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
 );
 
-/// With no catalog a run can encode plain values but must reject every reference.
-#[derive(Default)]
-struct PlainValueBudget(PhysicalReferenceBudget);
-
-impl Reservation for PlainValueBudget {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0.reserve(bytes)
-    }
-}
-
-impl IntegerDecimalBudget for PlainValueBudget {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.0.work(units)
-    }
-}
-
-impl fsl_eval::simulation::model::ModelKeyBudget for PlainValueBudget {
-    fn integer(&mut self, _: &filament_exact::Integer) -> Result<(), ReservationDenied> {
-        self.work(1)
-    }
-}
-
-impl fsl_eval::simulation::model::RunValueBudget for PlainValueBudget {
-    fn begin_reference(&mut self, _: &filament_exact::ObjectReference) -> Result<(), ModelKeyError> {
-        Err(ModelKeyError::Unsupported("reference has no admitted normalization owner"))
-    }
-    fn end_reference(&mut self) {}
-}
-
+/// Write `value` as its run value under the route's context `ctx`. With no
+/// codec a run encodes plain values only; a reference then refuses.
 pub(crate) fn write_run_value(
     value: &filament_exact::Value,
     declarations: RunValueDeclarations<'_>,
     codec: Option<&crate::reference_codec::ReferenceCodec<'_, '_, '_>>,
-    mut admission: Option<NormalizationReferenceBudget<'_>>,
-    cancel: &filament_exact::Cancel,
+    admission: Option<NormalizationReferenceBudget<'_>>,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<serde_json::Value, super::WriteStop> {
-    let mut plain = PlainValueBudget::default();
     let (types, enums, variants, enum_members) = declarations;
     let written = fsl_eval::simulation::model::run_value_bytes(
         value,
@@ -87,22 +58,9 @@ pub(crate) fn write_run_value(
                 input_bytes: u64::MAX,
             },
         ),
-        match &mut admission {
-            Some(owner) => owner,
-            None => &mut plain,
-        },
-        cancel,
-    );
-    cancel.poll();
-    if let Some(cause) = cancel.tripped() {
-        return Err(super::WriteStop::Refusal(Box::new(
-            super::super::RunRefusal::Cancelled(cause),
-        )));
-    }
-    if let Some(refusal) = admission.as_mut().and_then(take_normalization_refusal) {
-        return Err(super::WriteStop::Refusal(refusal));
-    }
-    let written = written.map_err(|source| {
+        ctx,
+    )
+    .map_err(|source| {
         super::WriteStop::Refusal(Box::new(super::super::RunRefusal::Reference(Box::new(
             ReferenceCodecError::Key {
                 pointer: String::new(),
@@ -110,34 +68,25 @@ pub(crate) fn write_run_value(
             },
         ))))
     })?;
-    let budget: &mut dyn IntegerDecimalBudget = match &mut admission {
-        Some(owner) => owner,
-        None => &mut plain,
-    };
-    let result = match codec {
-        Some(codec) => codec.encode_value_bytes(&written, budget, cancel, usize::MAX),
-        None => {
-            crate::reference_codec::admit_native_value_bytes(&written, budget, cancel, usize::MAX)
-        }
-    };
-    cancel.poll();
-    if let Some(cause) = cancel.tripped() {
-        return Err(super::WriteStop::Refusal(Box::new(
-            super::super::RunRefusal::Cancelled(cause),
-        )));
+    let mut resources = ReferenceResources::new(ctx.bounds(), ctx.builder());
+    if let Some(owner) = admission {
+        resources = resources.charging(owner);
     }
-    if let Some(refusal) = admission.as_mut().and_then(take_normalization_refusal) {
-        return Err(super::WriteStop::Refusal(refusal));
+    match codec {
+        Some(codec) => codec.encode_value_bytes(&written, resources, usize::MAX),
+        None => crate::reference_codec::admit_native_value_bytes(&written, resources, usize::MAX),
     }
-    result.map_err(|cause| super::WriteStop::Refusal(reference_refusal(cause)))
+    .map_err(|cause| super::WriteStop::Refusal(reference_refusal(cause)))
 }
 
+/// A supplied argument's reference conversion charges each unit of codec work
+/// to the call's supplied run as a descriptor query. The run's own stop is
+/// kept here and reported in place of the codec's refusal.
 pub(crate) struct SuppliedReferenceAdmission<'a> {
-    run: &'a mut filament_semantic_value::supplied_stop::SuppliedRun,
+    run: RefCell<&'a mut filament_semantic_value::supplied_stop::SuppliedRun>,
     argument: usize,
     node: u64,
-    pub(crate) stopped: Option<Box<filament_semantic_value::supplied_stop::SuppliedStop>>,
-    physical: PhysicalReferenceBudget,
+    stopped: Cell<Option<Box<filament_semantic_value::supplied_stop::SuppliedStop>>>,
 }
 
 impl<'a> SuppliedReferenceAdmission<'a> {
@@ -147,24 +96,25 @@ impl<'a> SuppliedReferenceAdmission<'a> {
         node: u64,
     ) -> Self {
         Self {
-            run,
+            run: RefCell::new(run),
             argument,
             node,
-            stopped: None,
-            physical: PhysicalReferenceBudget::default(),
+            stopped: Cell::new(None),
         }
     }
-}
-impl Reservation for SuppliedReferenceAdmission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.physical.reserve(bytes)
-    }
-}
-impl IntegerDecimalBudget for SuppliedReferenceAdmission<'_> {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+
+    /// Charge `units` of conversion work to the supplied run; `false` once the
+    /// run stopped, its stop kept.
+    pub(crate) fn charge(&self, units: u64) -> bool {
         use filament_semantic_value::supplied_stop::{SuppliedEvent, SuppliedLocus};
+        let stopped = self.stopped.take();
+        if stopped.is_some() {
+            self.stopped.set(stopped);
+            return false;
+        }
+        let mut run = self.run.borrow_mut();
         for _ in 0..units {
-            if let Err(stop) = self.run.charge_conversion(
+            if let Err(stop) = run.charge_conversion(
                 self.argument,
                 SuppliedEvent::DescriptorQuery,
                 SuppliedLocus::Witness {
@@ -172,22 +122,17 @@ impl IntegerDecimalBudget for SuppliedReferenceAdmission<'_> {
                     position: self.node,
                 },
             ) {
-                self.stopped = Some(stop);
-                return Err(ReservationDenied);
+                self.stopped.set(Some(stop));
+                return false;
             }
         }
-        Ok(())
+        true
     }
-}
 
-pub(crate) fn take_normalization_refusal(
-    budget: &mut NormalizationReferenceBudget<'_>,
-) -> Option<Box<super::super::RunRefusal>> {
-    budget.take_normalization_failure().map(|cause| {
-        Box::new(super::super::RunRefusal::ObjectEnvironment(Box::new(
-            fsl_semantics::model::observation::normalization_limit_record(&cause),
-        )))
-    })
+    /// The supplied run's stop, if conversion work stopped it.
+    pub(crate) fn into_stopped(self) -> Option<Box<filament_semantic_value::supplied_stop::SuppliedStop>> {
+        self.stopped.into_inner()
+    }
 }
 
 #[doc(hidden)]

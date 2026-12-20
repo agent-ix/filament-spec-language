@@ -312,7 +312,6 @@ pub(super) const B13: &[&str] = &[
     "fsl_eval::semantic_incomplete::snapshot",
     "fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions",
     "fsl_eval::value::collections::ValueCollectionHalt::from",
-    "fsl_eval::value::collections::retain_accumulator",
     "fsl_eval::value::collections::sum_exact",
     "fsl_eval::value::expression::evaluate_plan_node",
     "fsl_eval::value::expression::evaluate::plan_classification::is_field",

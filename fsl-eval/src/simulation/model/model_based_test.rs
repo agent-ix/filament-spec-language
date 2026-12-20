@@ -752,7 +752,7 @@ pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 #[derive(Clone)]
 pub enum ModelBasedTestInput<'a> {
     /// An S4 source package.
-    Source(ModelCheckInput<'a>),
+    Source(Box<ModelCheckInput<'a>>),
     /// A model input prepared from admitted package facts and original supply.
     Package(&'a super::PackageModelInput<'a>),
 }
@@ -760,7 +760,7 @@ pub enum ModelBasedTestInput<'a> {
 impl ModelBasedTestInput<'_> {
     fn input(&self) -> ModelCheckInput<'_> {
         match self {
-            Self::Source(input) => input.clone(),
+            Self::Source(input) => ModelCheckInput::clone(input),
             Self::Package(package) => package.input(),
         }
     }
@@ -808,7 +808,14 @@ fn run_model_based_test_with_model(
     let mut record = match &package {
         ModelBasedTestInput::Source(input) => {
             let source = source_owner(input).map_err(request_error)?;
-            run_selected_clause(source, input.clone(), request, model, admission, ctx)?
+            run_selected_clause(
+                source,
+                ModelCheckInput::clone(input),
+                request,
+                model,
+                admission,
+                ctx,
+            )?
         }
         ModelBasedTestInput::Package(input) => {
             run_selected_package_clause(input, request, model, admission, ctx)?
@@ -2941,7 +2948,6 @@ fn run_model_based_contract_clause(
     let partitions = match contract_partition_cases(
         system,
         clause,
-        &identity,
         max_trace_length,
         reachability_limits,
         admission,
@@ -3181,8 +3187,7 @@ where
                 system,
                 position_limit,
                 sampler,
-                seed,
-                current_case,
+                (seed, current_case),
                 max_trace_length,
                 omitted_clause.clone(),
                 ctx,
@@ -4075,13 +4080,13 @@ struct PartitionPath {
 fn contract_partition_cases(
     system: &ModelSystem<'_>,
     clause: &ContractClause,
-    identity: &NodeKey,
     max_trace_length: usize,
     limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<PartitionRunCase>, ModelBasedTestError> {
+    let identity = &clause.identity;
     let mut cases = Vec::new();
     for mut partition in system.boundary_partitions(ctx)? {
         let refusal = matches!(
@@ -4186,7 +4191,13 @@ fn contract_partition_cases(
                 };
                 let attempt = |state: &ModelSimState, ctx: &mut EvalContext<'_>| {
                     partition_attempt(
-                        system, state, identity, &operation, parameter, &partition, stops, ctx,
+                        system,
+                        state,
+                        identity,
+                        (&operation, parameter),
+                        &partition,
+                        stops,
+                        ctx,
                     )
                 };
                 let result = if clause.kind == ContractClauseKind::Precondition {
@@ -4960,8 +4971,7 @@ fn partition_attempt(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     clause: &NodeKey,
-    operation: &str,
-    parameter: usize,
+    (operation, parameter): (&str, usize),
     partition: &ModelBoundaryPartition,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
@@ -6055,8 +6065,7 @@ fn first_sampled_cut(
             system,
             sampled.position_limit,
             sampled.sampler,
-            sampled.seed,
-            case,
+            (sampled.seed, case),
             max_depth,
             sampled.omitted_clause.cloned(),
             ctx,

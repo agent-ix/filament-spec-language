@@ -6,9 +6,8 @@
 use super::{ModelKeyError, ModelKeyExpansionError};
 use crate::context::EvalContext;
 use filament_exact::{
-    ClockPlaceReference, CollectionKind, CollectionType, EnumMember, FieldValue, Integer, MapType,
-    NodeKey, ObjectReference, OptionValue, Presence, TextType, UnionMember, UnionValue, Value,
-    ValueType,
+    ClockPlaceReference, CollectionKind, CollectionType, FieldValue, Integer, MapType, NodeKey,
+    ObjectReference, Presence, TextType, UnionMember, Value, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{
@@ -25,6 +24,7 @@ use std::sync::Arc;
 
 #[path = "domain/arrangements.rs"]
 mod arrangements_impl;
+#[cfg(any(test, kani))]
 use arrangements_impl::arrangements;
 #[cfg(kani)]
 use arrangements_impl::arrangements_multiply_step;
@@ -162,11 +162,6 @@ impl<'a> ReferenceDomains<'a> {
         sup: &filament_exact::EffectiveId,
     ) -> Option<bool> {
         self.values.borrow_mut().conforms(types, sub, sup)
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn room<T>(&self, values: &mut Vec<T>, additional: usize) -> Option<()> {
-        self.values.borrow_mut().room(values, additional)
     }
 
     /// The first stop the construction met, or the value when it met none.
@@ -1317,12 +1312,13 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
                     .boxed(built_domain(&mut first(kids)?)?)
                     .ok_or(NoDomain)?;
                 let bound = collection.bound().ok_or(NoDomain)?;
-                let collection = self
-                    .references
-                    .values
-                    .borrow_mut()
-                    .copied_collection(collection)
-                    .ok_or(NoDomain)?;
+                let collection = Box::new(
+                    self.references
+                        .values
+                        .borrow_mut()
+                        .copied_collection(collection)
+                        .ok_or(NoDomain)?,
+                );
                 let (min, max) = (bound.minimum(), bound.maximum());
                 Built::Domain(match collection.kind() {
                     CollectionKind::Sequence => Domain::Sequence {
@@ -2688,7 +2684,7 @@ pub(super) enum Domain {
     Reference(Vec<ObjectReference>),
     ClockReference(Vec<ClockPlaceReference>),
     Sequence {
-        collection: CollectionType,
+        collection: Box<CollectionType>,
         element: Box<Domain>,
         min: u64,
         max: u64,
@@ -2698,7 +2694,7 @@ pub(super) enum Domain {
     /// count's combinations of ascending element indices, the smallest
     /// element most significant.
     Combinations {
-        collection: CollectionType,
+        collection: Box<CollectionType>,
         element: Box<Domain>,
         min: u64,
         max: u64,
@@ -2708,7 +2704,7 @@ pub(super) enum Domain {
     /// length, then each length's sequences of distinct elements in
     /// lexicographic element order, the first element most significant.
     Arrangements {
-        collection: CollectionType,
+        collection: Box<CollectionType>,
         element: Box<Domain>,
         min: u64,
         max: u64,

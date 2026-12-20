@@ -29,7 +29,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::source::{HyperClauseFacts, RelationFacts};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -1040,7 +1040,11 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
         },
     };
     let bound = graph
-        .check_abstraction(&[binding], &crate::kernel::bounds(), &crate::kernel::storage())
+        .check_abstraction(
+            &[binding],
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("the binding checks");
     let code =
         relation_code_claim(det.0.executions(), &det.1, &bound).expect("every operation is bound");
@@ -1793,7 +1797,10 @@ fn an_atom_lowers_to_a_condition_over_per_trace_parameter_slots() {
     );
     let (first_condition, _) = noninterference.condition(atom).expect("lowered");
     let (second_condition, _) = again.condition(the_atom(&again)).expect("lowered");
-    assert_eq!(first_condition.body(), second_condition.body());
+    assert_eq!(
+        format!("{:?}", first_condition.body()),
+        format!("{:?}", second_condition.body())
+    );
     assert_eq!(
         noninterference.component_reads(atom),
         again.component_reads(the_atom(&again))

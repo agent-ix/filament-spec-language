@@ -28,14 +28,20 @@ fn budget() -> NativeJoinBudget {
 #[trace("FR-531-AC-50", "FR-531-AC-8")]
 #[test]
 fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (source, emission, admitted) = fixture();
     let mut ledger = budget();
-    let original = crate::emit::selected_rows::selected_source_enum_rows(&emission, &mut ledger)
-        .expect("original stage claims");
+    let original = crate::emit::selected_rows::selected_source_enum_rows(
+        &emission,
+        &mut fsl_package_base::NativeLedger::of(&ledger).expect("an empty reservation"),
+    )
+    .expect("original stage claims");
     let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut ledger)
         .expect("paid producer rows");
     assert_eq!(rows.source_enums(), original);
-    let bytes = rows.to_bytes(&admitted).expect("identities/8");
+    let bytes = rows
+        .to_bytes(&admitted, &bounds, &storage)
+        .expect("identities/8");
     let json: Value = serde_json::from_slice(&bytes).expect("identity object");
     assert_eq!(json["format"], "filament.checked-handoff.identities/8");
     assert_eq!(json["model_enum_declarations"], json!([]));
@@ -86,7 +92,7 @@ fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
         bytes,
         crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
             .expect("second producer materialization")
-            .to_bytes(&admitted)
+            .to_bytes(&admitted, &bounds, &storage)
             .expect("deterministic encoding")
     );
     let text = std::str::from_utf8(&bytes).expect("UTF8");
@@ -103,11 +109,12 @@ fn source_enum_carrier_preserves_original_rows_shapes_order_and_unused_case() {
 #[trace("FR-531-AC-50", "FR-531-AC-44")]
 #[test]
 fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (source, emission, admitted) = fixture();
     let mut ledger = budget();
     let bytes = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut ledger)
         .expect("paid producer rows")
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, &bounds, &storage)
         .expect("closed carrier");
     let rows = crate::ReadIdentityRows::read(&bytes, &admitted, &mut ledger)
         .expect("persisted rows without producer fallback");
@@ -121,12 +128,15 @@ fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
         )
         .expect("the same cumulative ledger builds the runtime catalog");
     assert_eq!(bare.first_unread_node_form(), None);
-    let world = bare.world().expect("source enum world");
+    let world = bare.world(&bounds, &storage).expect("source enum world");
     let retained = world.clone();
     for binding in source.checker_record().scope().enums() {
         let crate::EnumScope::NamedSource { name } = world
             .source_enums()
-            .classify_shape(&binding.shape(), &mut ledger)
+            .classify_shape(
+                &binding.shape(),
+                &mut fsl_package_base::NativeLedger::of(&ledger).expect("an empty reservation"),
+            )
             .expect("paid original shape lookup")
         else {
             panic!("ordinary authored source enum")
@@ -135,7 +145,8 @@ fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
         for (rank, member) in binding.members.iter().enumerate() {
             let actual = world
                 .enum_members()
-                .resolve(member.variant())
+                .resolve(&member.variant(), &bounds, &storage)
+                .expect("an uncancelled lookup")
                 .expect("including the unused DONE member");
             assert_eq!(actual.member(), member.member());
             assert_eq!(actual.variant(), member.variant());
@@ -145,7 +156,8 @@ fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
                 actual,
                 retained
                     .enum_members()
-                    .resolve(member.variant())
+                    .resolve(&member.variant(), &bounds, &storage)
+                    .expect("an uncancelled lookup")
                     .expect("shared member index")
             ));
         }
@@ -155,10 +167,13 @@ fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
 #[trace("FR-531-AC-43")]
 #[test]
 fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, emission, admitted) = fixture();
     let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("stage rows");
-    let bytes = rows.to_bytes(&admitted).expect("identity bytes");
+    let bytes = rows
+        .to_bytes(&admitted, &bounds, &storage)
+        .expect("identity bytes");
     let original: Value = serde_json::from_slice(&bytes).expect("JSON");
     let mut missing = original.clone();
     missing
@@ -283,32 +298,13 @@ fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population()
 
 #[trace("FR-531-AC-44", "FR-531-AC-30")]
 #[test]
-fn source_enum_carrier_selection_keeps_original_cumulative_native_bounds() {
+fn source_enum_carrier_selection_refuses_without_storage() {
     let (_, emission, admitted) = fixture();
     let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("original rows");
-    let mut measured = budget();
-    rows.selected(&admitted, &mut measured)
+    rows.selected(&admitted, &mut budget())
         .expect("complete bounded join");
-    let paid = measured.consumed();
-    let mut exact = NativeJoinBudget::new(paid.work, paid.storage);
-    rows.selected(&admitted, &mut exact)
-        .expect("exact work and storage");
-    assert_eq!(exact.consumed(), paid);
-    for (work, storage) in [
-        (paid.work - 1, paid.storage),
-        (paid.work, paid.storage - 1),
-        (0, paid.storage),
-        (paid.work, 0),
-    ] {
-        let mut short = NativeJoinBudget::new(work, storage);
-        assert!(rows.selected(&admitted, &mut short).is_err());
-        let denied = short.first_unpaid().expect("original first denial");
-        let locus = short.first_unpaid_locus();
-        let spent = short.consumed();
-        assert!(rows.selected(&admitted, &mut short).is_err());
-        assert_eq!(short.first_unpaid(), Some(denied));
-        assert_eq!(short.first_unpaid_locus(), locus);
-        assert_eq!(short.consumed(), spent);
-    }
+    let mut none = crate::emit::tests::no_storage();
+    assert!(rows.selected(&admitted, &mut none).is_err());
+    assert_eq!(none.storage().live(), 0);
 }

@@ -9,7 +9,7 @@ use super::bindings::Binding;
 use super::driver::{self, Stop};
 use super::native;
 use super::producer::ProducerIndex;
-use crate::simulation::protocol::identity::{PathStep, ThreadPath};
+use crate::simulation::protocol::identity::ThreadPath;
 use crate::simulation::protocol::{
     AttemptFact, Compensating, InstanceLifecycle, Registered, Registration,
 };

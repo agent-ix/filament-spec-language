@@ -304,7 +304,7 @@ impl PackageLetters<'_> {
                 .timed_window_trace(&*ctx)
                 .map_err(|_| fault("duration-aggregate-timestamps-are-ordered"))?,
         };
-        let aggregate = AggregateAtom::of_checked(checked, threshold, &Numbers::of(&*ctx))
+        let aggregate = AggregateAtom::of_checked(checked, threshold, ctx.bounds(), ctx.builder())
             .map_err(|error| match error {
                 TermError::Stopped(stop) => LetterStop::of_kernel(&*ctx, stop),
                 TermError::Refused(_) => fault("checked-aggregate-term-is-valid"),

@@ -124,3 +124,22 @@ fn native_ordered_inverse_index_retains_the_original_deadline_before_a_compariso
     assert!(index.is_empty());
     assert_eq!(ordered, [(seed.clone(), 0)]);
 }
+
+#[test]
+#[trace("FR-940-AC-67")]
+fn native_ordered_inverse_index_refuses_an_entry_a_short_owner_cannot_hold() {
+    let (_, graph) = original_graph();
+    let (bounds, _) = limits();
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let mut index = HashMap::new();
+    let mut ordered = Vec::new();
+    let result = Native::new(&mut CheckedNativeTraversalBudget::new(&bounds, &empty))
+        .unwrap()
+        .add_index(&mut index, &mut ordered, &graph.keys()[0], 0);
+    assert!(matches!(
+        result,
+        Err(NativeWireGraphError::Funding(Stop::Physical(_)))
+    ));
+    assert!(ordered.is_empty());
+    assert_eq!(empty.live(), 0);
+}

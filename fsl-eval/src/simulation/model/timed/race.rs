@@ -211,8 +211,7 @@ pub fn sample_timed(
     workload: &Workload,
     at: ChoicePoint,
     q: u32,
-    horizon: &Rational,
-    max_sample_steps: u64,
+    (horizon, max_sample_steps): (&Rational, u64),
     ctx: &mut EvalContext<'_>,
 ) -> Result<TimedSample, TimedSampleStop> {
     sample_timed_from(
@@ -887,7 +886,7 @@ pub fn sample_timed_race(
             .get(identity_index)
             .ok_or(TimedRaceStop::DrawRange)?;
         let count = u64::try_from(identities.len()).map_err(|_| TimedRaceStop::DrawRange)?;
-        let count = Numbers::of(ctx).from_count(count)?;
+        let count = Numbers::of(ctx).count(count)?;
         tie_factors.push(quotient(&op_probability, &count, ctx)?);
         let identities = identities.len();
         let mut candidate = tied.remove(index);

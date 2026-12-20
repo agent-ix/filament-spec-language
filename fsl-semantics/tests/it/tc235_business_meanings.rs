@@ -12,10 +12,9 @@ use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationMeter,
 };
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ProcessStepKind};
-use fsl_semantics::model::intake::{admit, admit_unit, meaning, read_domain_package, read_records};
+use fsl_semantics::model::intake::{admit, meaning};
 use fsl_semantics::model::normalize::{
-    normalize_with_meter, EffectiveView, MemberPath, ModelRefusal, ModelRefusalCause,
-    NormalizeOutcome,
+    EffectiveView, MemberPath, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -147,7 +146,8 @@ fn tc213_retained_map(
             )
         })
         .collect::<BTreeMap<_, _>>();
-    let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+    let (outcome, _) =
+        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("TC-213 fixture normalizes: {outcome:?}");
     };
@@ -190,7 +190,8 @@ fn tc213_type_identities(
     document: &Value,
 ) -> BTreeMap<DeclarationKey, fsl_semantics::model::key::EffectiveId> {
     let package = read_k2(document).expect("TC-213 fixture admits");
-    let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+    let (outcome, _) =
+        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("TC-213 fixture normalizes: {outcome:?}");
     };
@@ -350,13 +351,20 @@ fn admitted_original_keys_survive_normalization() {
         IntakeLimits::default(),
     )
     .expect("S1 admits K2");
-    let admitted_records = crate::kernel::read_records(PACKAGE, &admitted).expect("reader admits K2 records");
+    let admitted_records =
+        crate::kernel::read_records(PACKAGE, &admitted).expect("reader admits K2 records");
     let admitted_keys: BTreeSet<_> = admitted_records
         .iter()
         .map(|record| record.key().clone())
         .collect();
-    let package = crate::kernel::read_domain_package(selection, &admitted).expect("reader retains K2 origins");
-    let view = match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED).0 {
+    let package = crate::kernel::read_domain_package(selection, &admitted)
+        .expect("reader retains K2 origins");
+    let view = match crate::kernel::normalize_with_meter(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+    )
+    .0
+    {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("K2 normalization must complete: {other:?}"),
     };
@@ -456,7 +464,8 @@ fn scalar_original_has_no_effective_entry_or_extra_charge() {
             ))
         );
     }
-    let (outcome, meter) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("phase-2 fixture must normalize: {outcome:?}");
     };
@@ -681,7 +690,8 @@ fn record_charges(
     document: &DomainPackage,
     expected: usize,
 ) -> fsl_semantics::model::normalize::EffectiveView {
-    let (outcome, meter) = crate::kernel::normalize_with_meter(document, ModelNormalizationLimits::default());
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(document, ModelNormalizationLimits::default());
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("normalization must complete, got {outcome:?}");
     };
@@ -740,7 +750,14 @@ fn tc235_m01_literal_k2_is_admitted_as_declared() {
     let DomainPackageRecord::FieldMember(occurrence) = record("OrderPlaced/occurred_at") else {
         panic!("M01 event occurrence remains an authored field");
     };
-    assert_eq!(occurrence.value_type.to_string(), id("Instant"));
+    assert_eq!(
+        crate::kernel::built(
+            occurrence
+                .value_type
+                .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+        ),
+        id("Instant")
+    );
     let DomainPackageRecord::ScalarType(instant) = record("Instant") else {
         panic!("M01 Instant remains a scalar alias");
     };
@@ -948,7 +965,8 @@ fn tc235_m01_literal_k2_is_admitted_as_declared() {
             DomainPackageRecord::RecordValueType(record) if record.key.node == id("Money"))),
         "Money is a record value type"
     );
-    let (outcome, meter) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("M01 K2 normalization must admit, got {outcome:?}");
     };
@@ -1023,7 +1041,8 @@ fn tc235_m03_record_shape_and_clause_meanings() {
         type_named_mut(document, "Money")["identityFields"] = json!([id("Money/currency")]);
     });
     let package = read_k2(&identity_document).expect("reader retains the identity field");
-    let (outcome, meter) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     assert_record_charge_count(&meter, 21);
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("M03 run 1 must refuse during normalization, got {outcome:?}");
@@ -1036,7 +1055,8 @@ fn tc235_m03_record_shape_and_clause_meanings() {
         type_named_mut(document, "Money")["operations"] = json!([operation("Money", "add")]);
     });
     let package = read_k2(&operation_document).expect("reader retains the operation");
-    let (outcome, meter) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     assert_record_charge_count(&meter, 22);
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("M03 run 2 must refuse during normalization, got {outcome:?}");
@@ -1801,7 +1821,8 @@ fn relationship_intake_refusals(document: &Value, expected: &[(&str, &str)]) {
 /// `expected_charges` `normalize.record` charges.
 fn normalized_refusals(document: &Value, expected_charges: usize) -> Vec<ModelRefusal> {
     let package = read_k2(document).expect("the semantic-IR reader admits the document");
-    let (outcome, meter) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     assert_record_charge_count(&meter, expected_charges);
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("the TC-235 mutation must be refused, got {outcome:?}");
@@ -1816,7 +1837,9 @@ fn specialization_cycles(document: &Value) -> Vec<(DeclarationKey, Vec<Declarati
     let refusals: Vec<ModelRefusal> = match read_k2(document) {
         Err(refusals) => refusals,
         Ok(package) => {
-            match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default()).0 {
+            match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default())
+                .0
+            {
                 NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
                 other => panic!("the cycle must be refused, got {other:?}"),
             }

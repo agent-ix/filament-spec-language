@@ -144,19 +144,19 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn key(package: &str, alias: &str, ordinal: u64) -> NodeKey {
-        NodeKey::new(package, vec![PathSegment::Text(alias.into())], ordinal).unwrap()
+        crate::emit::tests::node_key(package, vec![PathSegment::Text(alias.into())], ordinal)
     }
 
     #[test]
     #[trace("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
     fn original_roots_share_only_unchanged_complete_candidate_headers() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let child = key("child", "Value", 0);
-        let original = NodeKey::new(
+        let original = crate::emit::tests::node_key(
             "one",
             vec![PathSegment::Text("Alias".into()), PathSegment::Node(child)],
             0,
-        )
-        .unwrap();
+        );
         let keys = [
             original,
             key("two", "Alias", 0),
@@ -191,15 +191,25 @@ mod tests {
         let mut changed = original.clone();
         changed.ordinal += 10;
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
-        let expected = NodeKey::new("one", keys[0].path(), 10).unwrap();
-        assert_eq!(StructuralKeys::default().key(&changed).unwrap(), expected);
+        let expected = crate::emit::tests::node_key("one", segments(keys[0].view()), 10);
+        assert_eq!(
+            StructuralKeys::default()
+                .key(&changed, &bounds, &storage)
+                .unwrap(),
+            expected
+        );
         changed = original.clone();
         changed.package = Arc::from(original.package.as_ref());
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
         changed = original.clone();
         changed.path[0] = CheckedNodePathSegment::Name(Arc::from("Alias"));
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
-        assert_eq!(StructuralKeys::default().key(&changed).unwrap(), keys[0]);
+        assert_eq!(
+            StructuralKeys::default()
+                .key(&changed, &bounds, &storage)
+                .unwrap(),
+            keys[0]
+        );
         changed = original.clone();
         changed.path.swap(0, 1);
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
@@ -209,11 +219,21 @@ mod tests {
         };
         changed.path[1] = CheckedNodePathSegment::Node(Arc::new((**operand).clone()));
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
-        assert_eq!(StructuralKeys::default().key(&changed).unwrap(), keys[0]);
+        assert_eq!(
+            StructuralKeys::default()
+                .key(&changed, &bounds, &storage)
+                .unwrap(),
+            keys[0]
+        );
         let unseeded = key("unknown", "Unseeded", 0);
         let unknown = ids.id(&unseeded);
         assert!(roots.key(&unknown, &mut budget, locus).unwrap().is_none());
-        assert_eq!(StructuralKeys::default().key(&unknown).unwrap(), unseeded);
+        assert_eq!(
+            StructuralKeys::default()
+                .key(&unknown, &bounds, &storage)
+                .unwrap(),
+            unseeded
+        );
         for (segment, expected) in [
             (
                 CheckedNodePathSegment::Index(3),
@@ -238,7 +258,9 @@ mod tests {
             changed.path[0] = segment;
             assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
             assert_eq!(
-                StructuralKeys::default().key(&changed).unwrap_err(),
+                StructuralKeys::default()
+                    .key(&changed, &bounds, &storage)
+                    .unwrap_err(),
                 expected
             );
         }
@@ -311,5 +333,23 @@ mod tests {
                 .err()
                 .expect("a cancelled handle refuses the setup")
         ));
+    }
+
+    /// The owned direct path of `key`, rebuilt from its borrowed view.
+    fn segments(key: filament_exact::NodeKeyView<'_>) -> Vec<filament_exact::PathSegment> {
+        key.path()
+            .map(|segment| match segment {
+                filament_exact::PathSegmentView::Text(text) => {
+                    filament_exact::PathSegment::Text(text.to_owned())
+                }
+                filament_exact::PathSegmentView::Node(operand) => {
+                    filament_exact::PathSegment::Node(crate::emit::tests::node_key(
+                        operand.package(),
+                        segments(operand),
+                        operand.ordinal(),
+                    ))
+                }
+            })
+            .collect()
     }
 }

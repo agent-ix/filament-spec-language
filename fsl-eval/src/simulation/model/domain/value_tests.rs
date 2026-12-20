@@ -186,13 +186,6 @@ impl fsl_foundation::budget::DiagnosticPreparationBudget for Admission<'_> {
     }
 }
 impl DiagnosticValueAdmission for Admission<'_> {
-    fn preserve_environment_failure(
-        &mut self,
-        _: filament_semantic_value::declaration::EnvironmentFailure,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        panic!("this scalar fixture invokes no environment query")
-    }
-
     fn retain_state_inputs(
         &mut self,
         _original: &fsl_semantics::model::state::ModelState,
@@ -205,36 +198,6 @@ impl DiagnosticValueAdmission for Admission<'_> {
         _constructed: &fsl_semantics::model::state::ModelState,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         panic!("this scalar fixture invokes no state/type constructor")
-    }
-    fn construct_type_arc(
-        &mut self,
-        _build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<
-            std::sync::Arc<filament_exact::ValueType>,
-            crate::simulation::model::ModelKeyExpansionError,
-        >,
-    ) -> Result<
-        std::sync::Arc<filament_exact::ValueType>,
-        crate::simulation::model::ModelKeyExpansionError,
-    > {
-        panic!("this scalar fixture invokes no state/type constructor")
-    }
-
-    fn retain_state_origin_inputs(
-        &mut self,
-        _indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
-        _writes: Option<
-            &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-        >,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        panic!("this scalar fixture invokes no state-origin construction")
-    }
-    fn validate_origin_environment(
-        &mut self,
-        _environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        panic!("this scalar fixture invokes no state-origin construction")
     }
     fn construct_origin_delta(
         &mut self,
@@ -250,95 +213,6 @@ impl DiagnosticValueAdmission for Admission<'_> {
         filament_exact::ReservationDenied,
     > {
         panic!("this scalar fixture invokes no state-origin construction")
-    }
-    fn construct_state_origin_writes(
-        &mut self,
-        _original: Option<
-            &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-        >,
-        _build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<
-            std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-            crate::simulation::model::ModelKeyExpansionError,
-        >,
-    ) -> Result<
-        std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-        crate::simulation::model::ModelKeyExpansionError,
-    > {
-        panic!("this scalar fixture invokes no state-origin construction")
-    }
-
-    fn preserve_observation_failure(
-        &mut self,
-        _: fsl_semantics::model::observation::ObservationPreparationError,
-    ) -> ModelKeyExpansionError {
-        panic!("this copy fixture performs no observation preparation")
-    }
-    fn preserve_clock_identity_failure(
-        &mut self,
-        _: fsl_semantics::model::clock_reference::identity::IdentityError<
-            core::convert::Infallible,
-        >,
-    ) -> ModelKeyExpansionError {
-        panic!("Boolean Option fixture performs no Clock codec")
-    }
-    fn preserve_identity_copy_failure(
-        &mut self,
-        _: filament_exact::IdentityCopyError<core::convert::Infallible>,
-    ) -> ModelKeyExpansionError {
-        panic!("Boolean Option fixture performs no Clock native copy")
-    }
-    fn preserve_noncanonical_integer(
-        &mut self,
-        _: filament_exact::NonCanonicalInteger,
-    ) -> ModelKeyExpansionError {
-        panic!("Boolean fixture performs no native integer parse")
-    }
-    fn preserve_integer_decimal_failure(
-        &mut self,
-        _: filament_exact::IntegerDecimalError,
-    ) -> ModelKeyExpansionError {
-        panic!("Boolean fixture performs no native integer decimal rendering")
-    }
-    fn preserve_universe_identity_failure(
-        &mut self,
-        _: fsl_semantics::model::normalize::UniverseIdentityError,
-    ) -> ModelKeyExpansionError {
-        panic!("Boolean fixture performs no universe normalization")
-    }
-    fn preserve_empty_object_identity(
-        &mut self,
-        _: filament_exact::EmptyObjectIdentity,
-    ) -> ModelKeyExpansionError {
-        panic!("Boolean fixture constructs no object identity")
-    }
-    fn nodes_equal(
-        &mut self,
-        _: &filament_exact::NodeKey,
-        _: &filament_exact::NodeKey,
-    ) -> Result<bool, ModelKeyExpansionError> {
-        panic!("Boolean Option fixture compares no identity nodes")
-    }
-    fn borrowed_value(&mut self, value: &Value) -> Result<(), ModelKeyExpansionError> {
-        let (Value::Option(actual), Value::Option(source)) = (value, self.source) else {
-            panic!("this fixture's shared seed is its original Option");
-        };
-        assert!(
-            ValueArc::ptr_eq(actual, source),
-            "the chooser passes original backing before copying it"
-        );
-        self.borrowed.set(true);
-        // This external admission decision is made on the original backing,
-        // before the native clone. Full backing-graph retention is tested by
-        // the production retainer's own controls.
-        self.reserve(256).map_err(|_| ModelKeyError::Denied.into())
-    }
-    fn borrowed_type(&mut self, _: &ValueType) -> Result<(), ModelKeyExpansionError> {
-        panic!("Boolean has no borrowed type backing")
-    }
-    fn borrowed_node(&mut self, _: &filament_exact::NodeKey) -> Result<(), ModelKeyExpansionError> {
-        panic!("this fixture contains no identity handle")
     }
 }
 

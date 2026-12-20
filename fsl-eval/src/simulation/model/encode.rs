@@ -22,7 +22,7 @@ use filament_exact::{
     Bounds, EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, Stop,
     StorageBudget, UniverseId, Value, ValueType,
 };
-use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
+use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_foundation::node_wire::node_key_from_json;
 use serde_json::Value as Json;
 
@@ -1163,7 +1163,7 @@ impl<'a> RunValueContext<'a> {
 pub fn run_value_bytes<'k>(
     value: &Value,
     context: RunValueContext<'_>,
-    ctx: &impl KeyRoute<'k>,
+    ctx: &crate::context::EvalContext<'k>,
 ) -> Result<Vec<u8>, super::ModelKeyError> {
     let RunValueContext {
         types,
@@ -2368,7 +2368,7 @@ enum OwnershipTask<'a> {
 #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
 pub fn admit_json_payload_ownership<'k>(
     value: &Json,
-    ctx: &impl KeyRoute<'k>,
+    ctx: &crate::context::EvalContext<'k>,
 ) -> Result<(), super::ModelKeyError> {
     let scope = super::OwnershipScope::new(ctx);
     admit_owned_payload(OwnershipTask::Json(value), &scope)

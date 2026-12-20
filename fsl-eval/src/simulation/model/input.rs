@@ -1297,6 +1297,21 @@ struct TraceInputRequest<'package, 'request> {
     ordinary_item_scope: bool,
 }
 
+/// The reader protocol parameters retained per value world: the world's
+/// index, the occurrence they were read for, and the parameters.
+type ValueParameterFacts = Vec<(
+    usize,
+    OccurrenceKey,
+    std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>,
+)>;
+
+/// A temporal clause's encoded reference literals by effective id, and the
+/// literal keys they cover.
+pub(crate) type TemporalReferenceLiterals = (
+    Vec<(EffectiveId, Vec<u8>)>,
+    BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+);
+
 /// The package route's model-check input, built once from a
 /// [`BarePackage`]'s admitted nodes (FR-940): it owns the tables it read and
 /// lends them as a [`ModelCheckInput`].
@@ -1305,8 +1320,9 @@ pub struct PackageModelInput<'p> {
     imported_clauses: Vec<fsl_package_read::BareImportedOperationClause>,
     world: std::sync::Arc<fsl_package_read::BareWorld>,
     value_worlds: std::sync::Mutex<Vec<std::sync::Arc<fsl_package_read::BareWorld>>>,
-    value_parameters: std::sync::Mutex<Vec<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>)>>,
-    pub(in crate::simulation::model) model_test_preparation: std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
+    value_parameters: std::sync::Mutex<ValueParameterFacts>,
+    pub(in crate::simulation::model) model_test_preparation:
+        std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
@@ -1497,9 +1513,6 @@ impl<'p> PackageModelInput<'p> {
         self.reference_budget.as_ref().filter(|_| self.original_binding_valid())
     }
 
-    pub(in crate::simulation::model) fn model_test_reference_budget(&self) -> Option<&ReferenceBudget> {
-        self.reference_budget.as_ref()
-    }
     /// Borrow the world constructed by this input's original admission.
     /// No declaration, type environment or budget is rebuilt for mapping rows.
     pub fn refinement_world(&self) -> &fsl_package_read::BareWorld {
@@ -3050,13 +3063,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         key: &NodeKey,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<
-        (
-            Vec<(EffectiveId, Vec<u8>)>,
-            BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
-        ),
-        Stop,
-    >;
+    ) -> Result<TemporalReferenceLiterals, Stop>;
 
     /// FR-940: `invocation` against the operation frame `frame`, keyed by
     /// its node, on either route. The package route reads the frame's
@@ -3727,8 +3734,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         model: &StateModel,
         receiver_type: EffectiveId,
-        declaring: EffectiveId,
-        operation: &OperationDeclaration,
+        operation: (EffectiveId, &OperationDeclaration),
         arguments: &[(String, EffectiveId)],
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -4164,13 +4170,7 @@ impl ModelEvaluator for CheckedPackage {
         key: &NodeKey,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<
-        (
-            Vec<(EffectiveId, Vec<u8>)>,
-            BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
-        ),
-        Stop,
-    > {
+    ) -> Result<TemporalReferenceLiterals, Stop> {
         let mut literals = BTreeSet::new();
         if let Some(node) = self
             .checked()
@@ -4515,7 +4515,12 @@ impl ModelEvaluator for CheckedPackage {
         InternalFault,
     > {
         crate::value::evaluate_protocol_slot_diagnostic(
-            self, body, frame, current, ctx, session, identity, owner,
+            self,
+            body,
+            frame,
+            current,
+            (ctx, session, identity),
+            owner,
         )
     }
 
@@ -4670,8 +4675,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         model: &StateModel,
         receiver_type: EffectiveId,
-        declaring: EffectiveId,
-        operation: &OperationDeclaration,
+        (declaring, operation): (EffectiveId, &OperationDeclaration),
         arguments: &[(String, EffectiveId)],
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -5217,13 +5221,7 @@ impl ModelEvaluator for BarePackage<'_> {
         key: &NodeKey,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<
-        (
-            Vec<(EffectiveId, Vec<u8>)>,
-            BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
-        ),
-        Stop,
-    > {
+    ) -> Result<TemporalReferenceLiterals, Stop> {
         let mut literals = BTreeSet::new();
         let mut collect = |term: &fsl_package_read::BareClauseTerm| {
             collect_bare_temporal_literals(term, &mut literals);
@@ -5790,8 +5788,7 @@ impl ModelEvaluator for BarePackage<'_> {
             world.types(),
             model,
             name,
-            &parameters,
-            &receivers,
+            (&parameters, &receivers),
             bounds,
             storage,
         )
@@ -5854,8 +5851,7 @@ impl ModelEvaluator for BarePackage<'_> {
                 world.types(),
                 model,
                 name,
-                &parameters,
-                &receivers,
+                (&parameters, &receivers),
                 bounds,
                 storage,
             )
@@ -6016,8 +6012,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         model: &StateModel,
         receiver_type: EffectiveId,
-        declaring: EffectiveId,
-        operation: &OperationDeclaration,
+        (declaring, operation): (EffectiveId, &OperationDeclaration),
         arguments: &[(String, EffectiveId)],
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -6334,8 +6329,7 @@ fn package_footprint(
         }
     }
     crate::value::package_operation_footprint(
-        world.types(),
-        model,
+        (world.types(), model),
         &clauses,
         reference_literals,
         fsl_semantics::model::footprint::PackageOperation {

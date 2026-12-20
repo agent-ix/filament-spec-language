@@ -18,9 +18,7 @@ use ix_trace_rs::implements;
 /// independent of each producer's traversal (ADR-026 CF-6).
 #[implements("FR-245-AC-2")]
 #[doc(hidden)]
-pub fn clock_constraints<'a>(
-    timed: &'a TimedSystem<'_, '_>,
-) -> Vec<&'a CheckedClockConstraint> {
+pub fn clock_constraints<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a CheckedClockConstraint> {
     clock_constraints_with_budget(timed, &mut |_, _| Ok::<(), std::convert::Infallible>(()))
         .unwrap_or_else(|never| match never {})
 }

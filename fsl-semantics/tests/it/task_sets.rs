@@ -542,7 +542,8 @@ fn causes(declarations: &str) -> Vec<TemporalCause> {
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("a denominator")
+    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator))
+        .expect("a denominator")
 }
 
 /// The three declarations are timed: without `filament.temporal.complete/v1`

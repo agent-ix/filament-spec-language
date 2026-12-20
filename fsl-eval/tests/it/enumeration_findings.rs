@@ -5,15 +5,17 @@
 //! never changes how the walk ended.
 
 use filament_canonical::FixedShape;
-use filament_exact::{Meter, NodeKey, ScalarLimits, ValueType};
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     enumerate_request, EnumerationBounds, EnumerationEnd, EnumerationRequest, Expansion,
-    ExpansionStop, TransitionSystem, CANCELLED_STOP,
+    ExpansionStop, InitialStream, Plain, TransitionSystem, CANCELLED_STOP,
 };
 use ix_trace_rs::trace;
 use serde::Serialize;
+
+use crate::support::{kernel, route};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, FixedShape)]
 struct Step {
@@ -28,7 +30,7 @@ struct Step {
 struct Chain {
     evaluate: bool,
     /// The stop `state_findings` returns instead of findings, when set.
-    stops: Option<ExpansionStop>,
+    stops: Option<fn() -> ExpansionStop>,
 }
 
 impl TransitionSystem for Chain {
@@ -39,15 +41,19 @@ impl TransitionSystem for Chain {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        std::iter::once(Ok(0))
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(std::iter::once(Ok(0)))
     }
 
     fn key(&self, state: &u64) -> u64 {
         *state
     }
 
-    fn successors(&self, state: &u64) -> Result<Expansion<Step, u64, String>, ExpansionStop> {
+    fn successors(
+        &self,
+        state: &u64,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Result<Expansion<Step, u64, String>, ExpansionStop> {
         let next = match state {
             0 => 1,
             _ => (1u64 << 53) + 1,
@@ -65,31 +71,26 @@ impl TransitionSystem for Chain {
         })
     }
 
-    fn state_findings(&self, state: &u64) -> Option<Result<Vec<String>, ExpansionStop>> {
+    fn state_findings(
+        &self,
+        state: &u64,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<Vec<String>, ExpansionStop>> {
         self.evaluate.then(|| match self.stops {
-            Some(stop) => Err(stop),
+            Some(stop) => Err(stop()),
             None => Ok(vec![format!("evaluated {state}")]),
         })
     }
 
-    fn stopped_findings(&self, state: &u64, stop: ExpansionStop) -> Vec<String> {
-        vec![format!("undetermined {state}: {}", stop.cause.code())]
+    fn stopped_findings(
+        &self,
+        state: &u64,
+        stop: ExpansionStop,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<String>, ExpansionStop> {
+        Ok(vec![format!("undetermined {state}: {}", stop.cause.code())])
     }
 }
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 fn walk(system: &Chain, max_steps: usize) -> fsl_eval::simulation::Enumeration<Step, String> {
     walk_polled(system, max_steps, || false)
@@ -101,24 +102,25 @@ fn walk_polled(
     poll: impl FnMut() -> bool,
 ) -> fsl_eval::simulation::Enumeration<Step, String> {
     let domains: [(NodeKey, &ValueType); 0] = [];
-    let types = TypeEnvironment::new([], []).expect("an empty type environment admits");
-    let mut meter = Meter::new(UNLIMITED);
-    enumerate_request(
-        system,
-        EnumerationRequest {
-            domains: &domains,
-            types: &types,
-            position_limit: 1000,
-            bounds: EnumerationBounds {
-                max_states: 100,
-                max_steps,
-                max_state_key_bytes: 1 << 20,
+    let types = kernel::type_environment([], []).expect("an empty type environment admits");
+    route::with_ctx(|ctx| {
+        enumerate_request(
+            system,
+            EnumerationRequest {
+                domains: &domains,
+                types: &types,
+                position_limit: 1000,
+                bounds: EnumerationBounds {
+                    max_states: 100,
+                    max_steps,
+                    max_state_key_bytes: 1 << 20,
+                },
+                identity: IdentityLimits::default(),
             },
-            identity: IdentityLimits::default(),
-        },
-        &mut meter,
-        poll,
-    )
+            poll,
+            ctx,
+        )
+    })
     .expect("a hostile key past the horizon is never encoded")
 }
 
@@ -165,15 +167,17 @@ fn the_state_at_the_horizon_is_evaluated_without_expanding_it() {
 #[trace("TC-2976", "FR-634-AC-6")]
 #[test]
 fn a_stopped_or_cancelled_horizon_evaluation_is_reported_undetermined() {
-    let broken = ExpansionStop {
-        allocation_requested: None,
-        cause: filament_semantic_value::catalog::CatalogCode::new(
-            "runtime_invariant",
-            "established-invariant-broken",
-        ),
-        limit: None,
-        kernel: None,
-    };
+    fn broken() -> ExpansionStop {
+        ExpansionStop {
+            allocation_requested: None,
+            cause: filament_semantic_value::catalog::CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ),
+            limit: None,
+            kernel: None,
+        }
+    }
     let run = walk(
         &Chain {
             evaluate: true,

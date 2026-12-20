@@ -2,7 +2,7 @@
 //! Exact native timing constraints over the timestamps of one plan prefix.
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Integer, ObjectReference, Rational, Value};
+use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
@@ -216,8 +216,7 @@ pub fn advance_native_plan_frontier(
     timed: &TimedSystem<'_, '_>,
     current: &[TimedState],
     invocation: &ModelTransition,
-    receiver: &ObjectReference,
-    arguments: &[Value],
+    (receiver, arguments): (&ObjectReference, &[Value]),
     post: &ModelSimState,
     delay: &Rational,
     ctx: &mut EvalContext<'_>,

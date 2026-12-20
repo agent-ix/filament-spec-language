@@ -83,7 +83,7 @@ pub(super) mod private {
 ///         package: &CheckedPackage,
 ///         limits: EmitLimits,
 ///         admitted: Option<&fsl_package_read::AdmittedPackages>,
-///     ) -> Result<BTreeMap<LibraryName, Emission>, fsl_package_read::ImportViewRefusal> { unreachable!() }
+///     ) -> Result<BTreeMap<LibraryName, std::sync::Arc<Emission>>, fsl_package_read::ImportViewRefusal> { unreachable!() }
 /// }
 /// #[trace("FR-1051-AC-4")]
 /// fn caller() {
@@ -149,7 +149,7 @@ pub trait SourceWriter: Sized + private::WriterBinding {
         package: &CheckedPackage,
         limits: EmitLimits,
         admitted: Option<&fsl_package_read::AdmittedPackages>,
-    ) -> Result<BTreeMap<LibraryName, Emission>, fsl_package_read::ImportViewRefusal>;
+    ) -> Result<BTreeMap<LibraryName, std::sync::Arc<Emission>>, fsl_package_read::ImportViewRefusal>;
 }
 
 #[cfg(any(test, feature = "fsl-package"))]
@@ -223,7 +223,8 @@ impl SourceWriter for fsl_package::UseEmissionBudget {
         package: &CheckedPackage,
         limits: EmitLimits,
         admitted: Option<&fsl_package_read::AdmittedPackages>,
-    ) -> Result<BTreeMap<LibraryName, Emission>, fsl_package_read::ImportViewRefusal> {
+    ) -> Result<BTreeMap<LibraryName, std::sync::Arc<Emission>>, fsl_package_read::ImportViewRefusal>
+    {
         Self::dependencies(package, limits, admitted)
     }
 }

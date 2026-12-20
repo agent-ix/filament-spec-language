@@ -235,7 +235,7 @@ impl TimestampedTrace {
         let stamps = self
             .positions
             .iter()
-            .map(|position| numbers.from_count(position.stamp))
+            .map(|position| numbers.count(position.stamp))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|stop| LetterStop::of_kernel(ctx, stop))?;
         WindowTrace::timed(stamps, ctx)

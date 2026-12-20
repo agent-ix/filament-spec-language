@@ -163,7 +163,7 @@ pub struct PreparedClauseLetters<'s, 'a> {
 }
 
 enum Preparation<'s, 'a> {
-    Owned(PreparedClauseLetters<'s, 'a>),
+    Owned(Box<PreparedClauseLetters<'s, 'a>>),
     Borrowed(&'s PreparedClauseLetters<'s, 'a>),
 }
 
@@ -334,7 +334,7 @@ impl<'a> ModelSystem<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseLetters<'s, 'a>, LettersPreparationError> {
         self.prepare_clause_letters_with_context(node, ctx)
-            .map(|prepared| ClauseLetters::from_preparation(Preparation::Owned(prepared)))
+            .map(|prepared| ClauseLetters::from_preparation(Preparation::Owned(Box::new(prepared))))
     }
 
     /// Retain immutable source bindings under the caller's execution context.
@@ -702,7 +702,7 @@ impl<'a> ModelSystem<'a> {
             }
         }
         let step_reads = self.source_step_reads(node, ctx)?;
-        Ok(ClauseLetters::from_preparation(Preparation::Owned(
+        Ok(ClauseLetters::from_preparation(Preparation::Owned(Box::new(
             PreparedClauseLetters {
                 identity,
                 system: self,
@@ -715,7 +715,7 @@ impl<'a> ModelSystem<'a> {
                 overlapping,
                 step_reads,
             },
-        )))
+        ))))
     }
 }
 

@@ -1255,4 +1255,52 @@ mod tests {
             ))
         ));
     }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_original_graph_stops_on_a_small_storage_budget() {
+        let ids = [
+            id("root", vec![CheckedNodePathSegment::Index(1)]),
+            id("leaf", Vec::new()),
+        ];
+        let (bounds, funded) = limits();
+        WireGraph::try_new_with(
+            ids.iter(),
+            &mut CheckedNativeTraversalBudget::new(&bounds, &funded),
+        )
+        .expect("a funded owner builds the graph");
+        let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+        let result = WireGraph::try_new_with(
+            ids.iter(),
+            &mut CheckedNativeTraversalBudget::new(&bounds, &empty),
+        );
+        assert!(matches!(
+            result,
+            Err(WireGraphPreparationError::Stopped(
+                filament_exact::Stop::Physical(_)
+            ))
+        ));
+        assert_eq!(empty.live(), 0);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_wire_graph_key_comparison_stops_before_the_index_changes() {
+        let key = node("duplicate", Vec::new());
+        let (bounds, storage) =
+            crate::wire_id::test_limits::limits_cancelled(filament_exact::CancelCause::Deadline);
+        let budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
+        let mut index = GraphIndex::from([(graph_index_hash(&key), vec![(key.clone(), 7)])]);
+        let result = CallerKey::of(&budget)
+            .and_then(|mut provision| provision.add_index(&mut index, &mut Vec::new(), &key, 9));
+        assert!(matches!(
+            result,
+            Err(WireGraphPreparationError::Stopped(
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Deadline
+                }
+            ))
+        ));
+        assert_eq!(index[&graph_index_hash(&key)], [(key.clone(), 7)]);
+    }
 }

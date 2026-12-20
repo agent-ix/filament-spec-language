@@ -364,14 +364,6 @@ impl<'owner> NativeValues<'owner> {
         Ok(Some(raw))
     }
 
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub(super) fn with_admission<T>(
-        &mut self,
-        build: impl FnOnce(&mut dyn crate::simulation::model::DiagnosticValueAdmission) -> T,
-    ) -> Result<T, ProjectionStop> {
-        self.with_admission_using(OriginAdmission::ValueOnly, build)
-    }
-
     fn with_admission_using<T>(
         &mut self,
         origins: OriginAdmission<'_, 'owner>,
@@ -630,41 +622,6 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         let result = self.retained.adopt_constructed_state(original, constructed);
         self.borrowed(result)
     }
-    fn construct_type_arc(
-        &mut self,
-        build: crate::simulation::model::TypeArcBuilder<'_>,
-    ) -> Result<Arc<ValueType>, Unwind> {
-        self.live()?;
-        // The descriptor's own storage is leased from the owner's workspace
-        // by its constructor; the ledger records it as a known root.
-        let payload = build(self.owner.bounds(), self.owner.workspace())?;
-        let known = self.retained.borrowed_type(&payload);
-        self.borrowed(known)?;
-        Ok(payload)
-    }
-
-    fn retain_state_origin_inputs(
-        &mut self,
-        indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
-        writes: Option<&Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>>,
-    ) -> Result<(), Unwind> {
-        self.with_origins(|admission, origins| {
-            let result =
-                origins.register_indices_with_retainer(indices, writes, admission.retained);
-            admission.borrowed(result)
-        })
-    }
-
-    fn validate_origin_environment(
-        &mut self,
-        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
-    ) -> Result<(), Unwind> {
-        self.with_origins(|admission, origins| {
-            let result = origins.validate_environment_inputs(environment, admission.retained);
-            admission.borrowed(result)
-        })
-    }
-
     fn construct_origin_delta(
         &mut self,
         original: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
@@ -695,115 +652,6 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
             admission.borrowed(adopted)?;
             Ok(constructed)
         })
-    }
-
-    fn construct_state_origin_writes(
-        &mut self,
-        original: Option<&Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>>,
-        build: crate::simulation::model::StateOriginWritesBuilder<'_>,
-    ) -> Result<Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>, Unwind> {
-        let (bounds, storage) = (self.owner.bounds(), self.owner.workspace());
-        self.with_origins(|admission, origins| {
-            let checked = origins.validate_state_writes_inputs(original, admission.retained);
-            admission.borrowed(checked)?;
-            let constructed = build(bounds, storage)?;
-            let adopted =
-                origins.adopt_constructed_state_writes(original, &constructed, admission.retained);
-            admission.borrowed(adopted)?;
-            Ok(constructed)
-        })
-    }
-
-    fn preserve_environment_failure(
-        &mut self,
-        original: filament_semantic_value::declaration::EnvironmentFailure,
-    ) -> Unwind {
-        self.unwind(ProjectionStop::Environment(original))
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_observation_failure(
-        &mut self,
-        original: fsl_semantics::model::observation::ObservationPreparationError,
-    ) -> Unwind {
-        self.unwind(ProjectionStop::ObservationPreparation(original))
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_clock_identity_failure(
-        &mut self,
-        original: fsl_semantics::model::clock_reference::identity::IdentityError,
-    ) -> Unwind {
-        self.unwind(ProjectionStop::ClockIdentity(original))
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_noncanonical_integer(
-        &mut self,
-        original: filament_exact::NonCanonicalInteger,
-    ) -> Unwind {
-        self.unwind(ProjectionStop::NonCanonicalInteger(original))
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_integer_decimal_failure(
-        &mut self,
-        original: filament_exact::IntegerDecimalError,
-    ) -> Unwind {
-        self.unwind(ProjectionStop::IntegerDecimal(original))
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_universe_identity_failure(
-        &mut self,
-        original: fsl_semantics::model::normalize::UniverseIdentityError,
-    ) -> Unwind {
-        self.unwind(ProjectionStop::UniverseIdentity(original))
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_empty_object_identity(
-        &mut self,
-        original: filament_exact::EmptyObjectIdentity,
-    ) -> Unwind {
-        self.unwind(ProjectionStop::EmptyObjectIdentity(original))
-    }
-
-    fn nodes_equal(&mut self, left: &NodeKey, right: &NodeKey) -> Result<bool, Unwind> {
-        self.live()?;
-        match crate::value::native_frame_keys_equal(left, right, self.owner) {
-            Ok(equal) => Ok(equal),
-            Err(error) => {
-                use fsl_foundation::diagnostic::DiagnosticFrameError;
-                let original = match error {
-                    DiagnosticFrameError::Budget(original) => ProjectionStop::Owned(original),
-                    DiagnosticFrameError::Allocation { requested } => ProjectionStop::Native(
-                        ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }),
-                    ),
-                    DiagnosticFrameError::SizeOverflow => size_overflow(),
-                    DiagnosticFrameError::Fault(original) => ProjectionStop::Fault(original),
-                };
-                Err(self.unwind(original))
-            }
-        }
-    }
-
-    fn borrowed_value(&mut self, value: &Value) -> Result<(), Unwind> {
-        self.live()?;
-        let result = self.retained.borrowed_value(value);
-        self.borrowed(result)
-    }
-
-    fn borrowed_type(&mut self, value: &filament_exact::ValueType) -> Result<(), Unwind> {
-        self.live()?;
-        let result = self.retained.borrowed_type(value);
-        self.borrowed(result)
-    }
-
-    fn borrowed_node(&mut self, value: &NodeKey) -> Result<(), Unwind> {
-        self.live()?;
-        let result = self.retained.borrowed_node(value);
-        self.borrowed(result)
     }
 }
 

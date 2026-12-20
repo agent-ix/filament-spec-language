@@ -1137,17 +1137,6 @@ enum ReadStep<'s> {
     Attribute(&'s str),
 }
 
-/// Which value family a [`Machine`] evaluates (SR-750 FND-011 round 2):
-/// set once by the constructor, never inferred from `reads.is_some()` at
-/// each call to [`Machine::is_protocol_clause`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum EvaluationFamily {
-    /// [`Machine::new`]: the `Value` family, no state-clause observations.
-    Value,
-    /// [`Machine::with_pre`]: FR-107's `ProtocolClause` family (S6a).
-    Protocol,
-}
-
 pub(crate) struct Machine<'a, 'm, 'b, N> {
     /// The package the body evaluates against: a checked package's scope
     /// and function table, or a bytes-only package's own world (FR-533).
@@ -1187,14 +1176,6 @@ pub(crate) struct Machine<'a, 'm, 'b, N> {
     /// The declared refinement row whose value is being evaluated, when
     /// supplied by the refinement mapping evaluator.
     enclosing_row: Option<String>,
-    /// Which family this `Machine` evaluates (SR-750 FND-011 round 2): set
-    /// once, explicitly, by whichever constructor built it, rather than
-    /// inferred from `reads.is_some()`. [`Self::new`] always builds
-    /// [`EvaluationFamily::Value`]; [`Self::with_pre`] always builds
-    /// [`EvaluationFamily::Protocol`], since every call site of
-    /// `with_pre` (`s6a::protocol_clause` and this module's own tests)
-    /// supplies a `reads` map.
-    family: EvaluationFamily,
     /// Plan objectives compare their integer literal goal against the full
     /// mathematical integer domain. A model field may be bounded more
     /// narrowly; that does not make an out-of-range target a conversion.
@@ -1371,7 +1352,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             },
             ctx,
             &[],
-            EvaluationFamily::Value,
         )
     }
 
@@ -1415,7 +1395,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             },
             ctx,
             dispatch_tables,
-            EvaluationFamily::Value,
         )
     }
 
@@ -1554,7 +1533,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             observation,
             ctx,
             dispatch_tables,
-            EvaluationFamily::Protocol,
         )
     }
 
@@ -1581,7 +1559,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             PreObservation { pre_objects, reads },
             ctx,
             dispatch_tables,
-            EvaluationFamily::Protocol,
         )
     }
 
@@ -1594,7 +1571,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         observation: PreObservation<'a, 'a>,
         ctx: &'m mut EvalContext<'b>,
         dispatch_tables: &'a [DispatchTable],
-        family: EvaluationFamily,
     ) -> Self {
         let PreObservation { pre_objects, reads } = observation;
         let enum_members = world.enum_member_index();
@@ -1616,7 +1592,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             prepared_pre_reads: None,
             reads,
             enclosing_row: None,
-            family,
             plan_objective_evaluation: false,
             ctx,
             base_frame_height,
@@ -6620,15 +6595,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             #[allow(clippy::wildcard_enum_match_arm)]
             _ => Err(invariant("navigate-result-type-unexpected")),
         }
-    }
-
-    /// Whether this `Machine` is running a `ProtocolClause` (FR-107):
-    /// `self.family` is set once, explicitly, by whichever constructor
-    /// built it (SR-750 FND-011 round 2), never inferred per-call from
-    /// `self.reads.is_some()`. Consulted to apply protocol-specific model
-    /// read accounting.
-    fn is_protocol_clause(&self) -> bool {
-        self.family == EvaluationFamily::Protocol
     }
 
     /// Walks outside a clause preflight still enforce their own authored bound.

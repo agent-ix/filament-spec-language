@@ -11,7 +11,7 @@ use ix_trace_rs::implements;
 /// satisfied job ends with its fixpoint repeated, as `5, 9, 12, 12`; a job
 /// that misses ends with the first iterate whose response time exceeds its
 /// bound.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct JobIterates(pub Vec<Rational>);
 
 impl JobIterates {
@@ -24,7 +24,7 @@ impl JobIterates {
 /// One task's evidence: the iterates of each job of its level-`i` busy
 /// period, job 0 first. A task whose busy period ends with its first job
 /// holds one entry.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskFixpoint {
     /// The task.
     pub task: Identifier,
@@ -34,7 +34,7 @@ pub struct TaskFixpoint {
 
 /// The failing high-mode criterion of an AMC-rtb test: the iterates of a
 /// `HI` task's high-mode recurrence, ending past its bound.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HighModeMiss {
     /// The `HI` task.
     pub task: Identifier,
@@ -43,7 +43,7 @@ pub struct HighModeMiss {
 }
 
 /// AMC-rtb's evidence (RT-6).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct AmcEvidence {
     /// Every task's low-mode fixpoint.
     pub low: Vec<TaskFixpoint>,
@@ -54,7 +54,7 @@ pub struct AmcEvidence {
 }
 
 /// The evidence of a result that is not a miss (RT-7).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ClosedFormEvidence {
     /// Fixed priority: each analysed task's fixpoints.
     FixedPoints(Vec<TaskFixpoint>),
@@ -70,7 +70,7 @@ pub enum ClosedFormEvidence {
 }
 
 /// An EDF demand miss: a `t` with `dbf(t) > t`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DemandWitness {
     /// The point.
     pub t: Rational,
@@ -79,7 +79,7 @@ pub struct DemandWitness {
 }
 
 /// The evidence of a miss (RT-7).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum MissEvidence {
     /// A fixed-priority miss (low mode, for AMC): the task, the job `q` of
     /// its level-`i` busy period that misses, and that job's iterates up to

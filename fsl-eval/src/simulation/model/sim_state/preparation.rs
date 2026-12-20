@@ -5,24 +5,15 @@ use super::super::domain::values::Values;
 use super::super::{ModelKeyError, ModelKeyExpansionError};
 use super::{ModelSimState, ModelStateProvenance};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{ObjectReference, StorageBox, Value};
-use fsl_semantics::model::state::{
-    visit_state_objects_storage, ModelState, StateMutationAdmission, StateObject, StateObjects,
-    StateStorageSink,
-};
+use filament_exact::{ObjectReference, Value};
+use fsl_semantics::model::state::{ModelState, StateObject, StateObjects, StateStorageSink};
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-/// Select which ORIGINAL owned data the next native Clone actually copies.
-/// Shared children are handles here; their payload registration is separate.
-enum CopyPart {
-    Top,
-    Population,
-    Object,
-}
+/// The native Clone of a whole state: shared children are handles here; their
+/// payload registration is separate.
 struct Copies<'borrow, 'owner> {
     values: &'borrow mut Values<'owner>,
-    part: CopyPart,
 }
 impl Copies<'_, '_> {
     #[implements("FR-226-AC-13")]
@@ -44,16 +35,8 @@ impl StateStorageSink for Copies<'_, '_> {
     type Error = ModelKeyExpansionError;
     #[implements("FR-226-AC-13")]
     fn enter_population(&mut self, _: &Arc<StateObjects>) -> Result<bool, Self::Error> {
-        match self.part {
-            CopyPart::Top => {
-                self.handle()?;
-                Ok(false)
-            }
-            CopyPart::Population => Ok(true),
-            CopyPart::Object => Err(ModelKeyExpansionError::Expansion(super::super::walk::stop(
-                super::super::BROKEN,
-            ))),
-        }
+        self.handle()?;
+        Ok(false)
     }
     #[implements("FR-226-AC-13")]
     fn enter_object_key(&mut self, _: &Arc<str>) -> Result<bool, Self::Error> {
@@ -91,70 +74,6 @@ impl StateStorageSink for Copies<'_, '_> {
     }
 }
 
-pub(super) struct Mutation<'borrow, 'owner>(pub(super) &'borrow mut Values<'owner>);
-impl Mutation<'_, '_> {
-    #[implements("FR-226-AC-13")]
-    fn lookup(&mut self) -> Result<(), ModelKeyExpansionError> {
-        let result = self.0.poll();
-        self.0.required(result)
-    }
-}
-impl StateMutationAdmission for Mutation<'_, '_> {
-    type Error = ModelKeyExpansionError;
-    #[implements("FR-226-AC-13")]
-    fn before_population_lookup(
-        &mut self,
-        _: &ModelState,
-        _: &DeclarationKey,
-    ) -> Result<(), Self::Error> {
-        self.lookup()
-    }
-    #[implements("FR-226-AC-13")]
-    fn before_object_lookup(&mut self, _: &StateObjects, _: &str) -> Result<(), Self::Error> {
-        self.lookup()
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn before_population(&mut self, objects: &Arc<StateObjects>) -> Result<(), Self::Error> {
-        let mut copies = Copies {
-            values: self.0,
-            part: CopyPart::Population,
-        };
-        copies.poll()?;
-        // Registered originals have a stable ledger strong pin. New parents
-        // remain private to this serial builder until its final adoption;
-        // an external weak upgrade cannot race this native COW decision.
-        if Arc::strong_count(objects) > 1 {
-            copies.bytes(256)?;
-            copies.bytes(8)?;
-            visit_state_objects_storage(objects, &mut copies)?;
-        } else if Arc::weak_count(objects) != 0 {
-            // Native weak-only detachment moves the original map; it does
-            // not clone its keys, entries, children or retained payload.
-            copies.bytes(256)?;
-            copies.bytes(8)?;
-        }
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn before_object(&mut self, object: &Arc<StateObject>) -> Result<(), Self::Error> {
-        let mut copies = Copies {
-            values: self.0,
-            part: CopyPart::Object,
-        };
-        copies.poll()?;
-        if Arc::strong_count(object) > 1 {
-            copies.bytes(256)?;
-            copies.bytes(8)?;
-            object.visit_retained_storage(&mut copies)?;
-        } else if Arc::weak_count(object) != 0 {
-            copies.bytes(256)?;
-            copies.bytes(8)?;
-        }
-        Ok(())
-    }
-}
-
 impl ModelSimState {
     /// Prepare the exact native initial-state Clone; no arbitrary reached
     /// state's StepEffect is discarded or treated as an initial producer.
@@ -180,10 +99,7 @@ impl ModelSimState {
                 super::super::BROKEN,
             )));
         }
-        let mut copies = Copies {
-            values,
-            part: CopyPart::Top,
-        };
+        let mut copies = Copies { values };
         self.state.visit_retained_storage(&mut copies)?;
         let state = self.state.clone();
         if let ModelStateProvenance::Anchored { anchor, .. } = &self.provenance {
@@ -224,10 +140,7 @@ impl ModelSimState {
         &mut self,
         values: &mut Values<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
-        let mut copies = Copies {
-            values,
-            part: CopyPart::Top,
-        };
+        let mut copies = Copies { values };
         copies.poll()?;
         copies.bytes(256)?;
         copies.bytes(8)?;
@@ -295,142 +208,6 @@ impl Choice for PlainChoice {
     }
 }
 
-struct FundedChoice<'borrow, 'model, 'constructor> {
-    system: &'borrow super::super::ModelSystem<'model>,
-    construct: &'borrow super::super::walk::DiagnosticValueConstructor<'constructor>,
-}
-impl StateMutationAdmission for FundedChoice<'_, '_, '_> {
-    type Error = crate::simulation::expansion::ExpansionStop;
-    #[implements("FR-226-AC-13")]
-    fn before_population_lookup(
-        &mut self,
-        state: &ModelState,
-        population: &DeclarationKey,
-    ) -> Result<(), Self::Error> {
-        super::super::walk::prepare_native_values(self.system, self.construct, &mut |values| {
-            Mutation(values).before_population_lookup(state, population)
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn before_object_lookup(
-        &mut self,
-        objects: &StateObjects,
-        key: &str,
-    ) -> Result<(), Self::Error> {
-        super::super::walk::prepare_native_values(self.system, self.construct, &mut |values| {
-            Mutation(values).before_object_lookup(objects, key)
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn before_population(&mut self, objects: &Arc<StateObjects>) -> Result<(), Self::Error> {
-        super::super::walk::prepare_native_values(self.system, self.construct, &mut |values| {
-            Mutation(values).before_population(objects)
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn before_object(&mut self, object: &Arc<StateObject>) -> Result<(), Self::Error> {
-        super::super::walk::prepare_native_values(self.system, self.construct, &mut |values| {
-            Mutation(values).before_object(object)
-        })
-    }
-}
-impl Choice for FundedChoice<'_, '_, '_> {
-    type Error = crate::simulation::expansion::ExpansionStop;
-    #[implements("FR-226-AC-13")]
-    fn reset(&mut self, state: &mut ModelSimState) -> Result<(), Self::Error> {
-        super::super::walk::prepare_native_values(self.system, self.construct, &mut |values| {
-            state.reset_key_memo_with_values(values)
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn object_mut<'a>(
-        &mut self,
-        state: &'a mut ModelState,
-        population: &DeclarationKey,
-        object: &str,
-    ) -> Result<Option<&'a mut StateObject>, Self::Error> {
-        state.object_mut_with_admission(population, object, self)
-    }
-    #[implements("FR-226-AC-13")]
-    fn prepare_write(
-        &mut self,
-        row: &StateObject,
-        field: &DeclarationKey,
-        present: bool,
-    ) -> Result<(), Self::Error> {
-        super::super::walk::prepare_native_values(self.system, self.construct, &mut |values| {
-            let mut copies = Copies {
-                values,
-                part: CopyPart::Object,
-            };
-            copies.visit()?;
-            if present {
-                let new = !row.fields.contains_key(field);
-                if new {
-                    copies.bytes(256)?;
-                }
-                copies.declaration(field)?;
-            }
-            Ok(())
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn shadow(
-        &mut self,
-        state: &mut ModelSimState,
-        population: &DeclarationKey,
-        object: &str,
-        field: &DeclarationKey,
-    ) -> Result<(), Self::Error> {
-        if state.origin_indices.is_none() {
-            return Ok(());
-        }
-        let original = state.origin_writes.as_ref();
-        let mut built = None;
-        (self.construct)(&mut |_, _, admission| {
-            let writes =
-                admission.construct_state_origin_writes(original, &mut |bounds, storage| {
-                    let mut values = Values::over(bounds, storage);
-                    let writes = construct_writes(original, population, object, field, &mut values);
-                    match values.stopped.take() {
-                        Some(error) => Err(error),
-                        None => writes,
-                    }
-                })?;
-            built = Some(writes);
-            Ok(None)
-        })?;
-        let writes = built.ok_or_else(|| super::super::walk::stop(super::super::BROKEN))?;
-        state.origin_writes = Some(writes);
-        Ok(())
-    }
-}
-
-impl ModelSimState {
-    /// SAME detach-before-chooser recipe. Metadata loans end before nth, so
-    /// the native chooser never recursively borrows its own construction owner.
-    #[implements("FR-226-AC-13")]
-    pub(in crate::simulation::model) fn choose_field_with_constructor(
-        &mut self,
-        system: &super::super::ModelSystem<'_>,
-        construct: &super::super::walk::DiagnosticValueConstructor<'_>,
-        population: &DeclarationKey,
-        object: &str,
-        field: &DeclarationKey,
-        choose: impl FnOnce() -> Result<
-            Option<Option<StorageBox<Value>>>,
-            crate::simulation::expansion::ExpansionStop,
-        >,
-    ) -> Result<Option<()>, crate::simulation::expansion::ExpansionStop> {
-        self.choose_field_using(
-            population,
-            object,
-            field,
-            &mut FundedChoice { system, construct },
-            choose,
-        )
-    }
-}
 
 trait MaskAdmission {
     type Error;
@@ -512,140 +289,5 @@ pub(super) fn shadow_plain(
     match shadow_using(writes, population, object, field, &mut PlainMask) {
         Ok(()) => {}
         Err(never) => match never {},
-    }
-}
-struct FundedMask<'a, 'owner>(&'a mut Values<'owner>);
-impl FundedMask<'_, '_> {
-    #[implements("FR-226-AC-13")]
-    fn poll(&mut self) -> Result<(), ModelKeyExpansionError> {
-        let result = self.0.poll();
-        self.0.required(result)
-    }
-    #[implements("FR-226-AC-13")]
-    fn bytes(&mut self, bytes: usize) -> Result<(), ModelKeyExpansionError> {
-        let result = self.0.storage(bytes);
-        self.0.required(result)
-    }
-    #[implements("FR-226-AC-13")]
-    fn text(&mut self, text: &str) -> Result<(), ModelKeyExpansionError> {
-        self.bytes(text.len())
-    }
-    #[implements("FR-226-AC-13")]
-    fn declaration(&mut self, key: &DeclarationKey) -> Result<(), ModelKeyExpansionError> {
-        self.text(&key.package)?;
-        self.text(&key.node)
-    }
-}
-impl MaskAdmission for FundedMask<'_, '_> {
-    type Error = ModelKeyExpansionError;
-    #[implements("FR-226-AC-13")]
-    fn new_root(&mut self) -> Result<(), Self::Error> {
-        self.poll()?;
-        self.bytes(256)?;
-        self.bytes(8)
-    }
-    #[implements("FR-226-AC-13")]
-    fn cow(
-        &mut self,
-        writes: &Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-    ) -> Result<(), Self::Error> {
-        self.poll()?;
-        if Arc::strong_count(writes) > 1 {
-            self.bytes(256)?;
-            self.bytes(8)?;
-            self.bytes(
-                writes
-                    .len()
-                    .checked_mul(256)
-                    .ok_or(ModelKeyError::SizeOverflow)?,
-            )?;
-            self.poll()?;
-            let mut rows = writes.iter();
-            loop {
-                self.poll()?;
-                let Some((population, owner, field)) = rows.next() else {
-                    break;
-                };
-                self.declaration(population)?;
-                self.text(owner)?;
-                self.declaration(field)?;
-            }
-        } else if Arc::weak_count(writes) != 0 {
-            self.bytes(256)?;
-            self.bytes(8)?;
-        }
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn row(
-        &mut self,
-        population: &DeclarationKey,
-        object: &str,
-        field: &DeclarationKey,
-    ) -> Result<(DeclarationKey, String, DeclarationKey), Self::Error> {
-        self.declaration(population)?;
-        self.text(object)?;
-        self.declaration(field)?;
-        Ok((population.clone(), object.to_owned(), field.clone()))
-    }
-    #[implements("FR-226-AC-13")]
-    fn insert(
-        &mut self,
-        writes: &fsl_semantics::model::object_environment::ReferenceOriginWrites,
-        row: &(DeclarationKey, String, DeclarationKey),
-    ) -> Result<(), Self::Error> {
-        self.poll()?;
-        let exists = writes.contains(row);
-        if !exists {
-            self.bytes(256)?;
-        }
-        Ok(())
-    }
-}
-#[implements("FR-226-AC-13")]
-fn construct_writes(
-    original: Option<&Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>>,
-    population: &DeclarationKey,
-    object: &str,
-    field: &DeclarationKey,
-    values: &mut Values<'_>,
-) -> Result<
-    Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-    ModelKeyExpansionError,
-> {
-    let mut admission = FundedMask(values);
-    // The immutable original/ledger root stays alive until successful output
-    // adoption. This transient native handle is real, not another payload.
-    let mut writes = match original {
-        Some(original) => {
-            admission.poll()?;
-            admission.bytes(8)?;
-            Some(Arc::clone(original))
-        }
-        None => None,
-    };
-    shadow_using(&mut writes, population, object, field, &mut admission)?;
-    writes.ok_or_else(|| {
-        ModelKeyExpansionError::Expansion(super::super::walk::stop(super::super::BROKEN))
-    })
-}
-
-impl ModelSimState {
-    #[implements("FR-226-AC-13")]
-    pub(in crate::simulation::model) fn initial_holder_exists(
-        &self,
-        system: &super::super::ModelSystem<'_>,
-        construct: &super::super::walk::DiagnosticValueConstructor<'_>,
-        population: &DeclarationKey,
-        key: &str,
-    ) -> Result<bool, crate::simulation::expansion::ExpansionStop> {
-        super::super::walk::prepare_native_values(system, construct, &mut |values| {
-            Mutation(values).before_population_lookup(&self.state, population)?;
-            let Some(objects) = self.state.populations.get(population) else {
-                return Ok(false);
-            };
-            Mutation(values).lookup()?;
-            Ok(objects.contains_key(key))
-        })
     }
 }

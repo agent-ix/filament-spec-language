@@ -165,7 +165,8 @@ pub(super) fn lower_package(
     profiles: &str,
     clauses: &str,
 ) -> Lowered {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{profiles}\
@@ -268,11 +269,11 @@ pub(super) fn lower_package(
                 })
         }))
         .collect::<Vec<_>>();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let selected_exact_declarations = package.selected_rows().declarations().to_vec();
     let selected_exact_fields = package.selected_rows().fields().to_vec();
-    let activation_rows = fsl_package_read::protocol_activation::protocol_activation_relation(&package);
+    let activation_rows =
+        fsl_package_read::protocol_activation::protocol_activation_relation(&package);
     let emission = super::temporal_clause::emit_selected(
         &package,
         &temporal_selections,
@@ -280,7 +281,9 @@ pub(super) fn lower_package(
     )
     .expect("the package emits");
     assert_eq!(emission.omitted(), []);
-    let occurrences = fsl_package_read::protocol_occurrence::protocol_occurrence_schemas(&package);
+    let occurrences = fsl_package_read::protocol_occurrence::protocol_occurrence_schemas(
+        &package, &bounds, &storage,
+    );
     let mut evidence = read_evidence(&emission);
     evidence
         .insert_domain_package_document(package_identity(&document[..]), &document[..])

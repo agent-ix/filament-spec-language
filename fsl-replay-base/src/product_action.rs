@@ -52,7 +52,7 @@ impl ProbabilityProductKey {
 /// the scheduler's delay for every free racing identity after that draw.
 /// Given delays count the route's LCD units; free entries name ticks on the
 /// digital route and classes on the region route.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct FreeDelayRow {
     /// Each racing identity whose delay a `discrete` distribution gives, with
     /// its drawn delay.
@@ -133,11 +133,11 @@ impl Schedule {
     pub fn read_pending_with_budget(
         bytes: &[u8],
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
-        let scope = key_scope::ModelKeyScope::new(identity, budget, cancel);
+        let scope = key_scope::ModelKeyScope::new(identity, bounds, storage);
         let document = scope.read(bytes)?;
         let Node::Array(mut parts) = document.root().node() else {
             return Err(ModelKeyError::Unsupported("drawn pending Schedule"));
@@ -166,10 +166,10 @@ impl Schedule {
     pub fn read_canonical_with_budget(
         bytes: &[u8],
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
-        let scope = key_scope::ModelKeyScope::new(identity, budget, cancel);
+        let scope = key_scope::ModelKeyScope::new(identity, bounds, storage);
         let document = scope.read(bytes)?;
         Self::from_node_with_scope(document.root(), &scope)
     }
@@ -496,23 +496,42 @@ impl ProductAction {
     /// ascending schedule order.
     #[ix_trace_rs::string_edge]
     #[implements("FR-204-AC-9", "FR-204-AC-11")]
-    pub fn parse(bytes: &[u8]) -> Result<Self, ProductActionRefusal> {
+    ///
+    /// The outer error is the kernel stop reading a post-state key's receiver
+    /// reference under the caller's bounds.
+    pub fn parse(
+        bytes: &[u8],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Result<Self, ProductActionRefusal>, filament_exact::Stop> {
+        match Self::parse_bounded(bytes, bounds, storage) {
+            Ok(action) => Ok(Ok(action)),
+            Err(ParseFailure::Refused(refusal)) => Ok(Err(refusal)),
+            Err(ParseFailure::Stopped(stop)) => Err(stop),
+        }
+    }
+
+    fn parse_bounded(
+        bytes: &[u8],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, ParseFailure> {
         let document = read_document(bytes).ok_or(ProductActionRefusal::NotCanonical)?;
         if to_vec(&document.root(), LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?
             != bytes
         {
-            return Err(ProductActionRefusal::NotCanonical);
+            return Err(ProductActionRefusal::NotCanonical.into());
         }
         let items = array(document.root())?;
         let Some((tag, members)) = items.split_first() else {
-            return Err(ProductActionRefusal::Shape);
+            return Err(ProductActionRefusal::Shape.into());
         };
         let Node::String(tag) = tag.node() else {
-            return Err(ProductActionRefusal::Shape);
+            return Err(ProductActionRefusal::Shape.into());
         };
         Ok(match (tag, members) {
             ("identity", [schedule]) => Self::Identity(Schedule::from_node(*schedule)?),
-            ("post-state", [key]) => Self::PostState(product_key(*key)?),
+            ("post-state", [key]) => Self::PostState(product_key(*key, bounds, storage)??),
             ("reset", []) => Self::Reset,
             ("terminal-stutter", []) => Self::TerminalStutter,
             ("delay", []) => Self::UnitDelay,
@@ -536,9 +555,47 @@ impl ProductAction {
                     })
                     .collect::<Result<_, _>>()?,
             ),
-            _ => return Err(ProductActionRefusal::Shape),
+            _ => return Err(ProductActionRefusal::Shape.into()),
         })
     }
+}
+
+/// One admitted row: its given and its free racing identities, borrowed from
+/// the race.
+type AdmittedRow<'s> = (
+    Vec<(&'s ScheduledIdentity, u64)>,
+    Vec<(&'s ScheduledIdentity, FreeDelay)>,
+);
+
+/// Owned copies of admitted racing identities, made under the caller's bounds.
+fn copy_racers<T>(
+    racers: Vec<(&ScheduledIdentity, T)>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<(ScheduledIdentity, T)>, filament_exact::Stop> {
+    let mut copies = Vec::with_capacity(racers.len());
+    for (identity, delay) in racers {
+        copies.push((copy_identity(identity, bounds, storage)?, delay));
+    }
+    Ok(copies)
+}
+
+/// An owned copy of `identity`: its argument values are copied under the
+/// caller's bounds.
+fn copy_identity(
+    identity: &ScheduledIdentity,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<ScheduledIdentity, filament_exact::Stop> {
+    let mut arguments = Vec::with_capacity(identity.arguments.len());
+    for value in &identity.arguments {
+        arguments.push(value.checked_copy(bounds, storage)?);
+    }
+    Ok(ScheduledIdentity {
+        operation: identity.operation.clone(),
+        receiver: identity.receiver.clone(),
+        arguments,
+    })
 }
 
 /// The given delays of a row, in `given` order.
@@ -631,14 +688,48 @@ fn free_pairs(node: NodeRef<'_>) -> Result<Vec<(Schedule, FreeDelay)>, ProductAc
 /// A `post-state` member: a product-key array under its version tag.
 #[ix_trace_rs::string_edge]
 #[implements("FR-196-AC-15")]
-fn product_key(node: NodeRef<'_>) -> Result<ProbabilityProductKey, ProductActionRefusal> {
+/// A body read's refusal, or the kernel stop reading a receiver reference.
+enum ParseFailure {
+    Refused(ProductActionRefusal),
+    Stopped(filament_exact::Stop),
+}
+
+impl From<ProductActionRefusal> for ParseFailure {
+    fn from(refusal: ProductActionRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<filament_exact::Stop> for ParseFailure {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+fn product_key(
+    node: NodeRef<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Result<ProbabilityProductKey, ProductActionRefusal>, filament_exact::Stop> {
+    match product_key_bounded(node, bounds, storage) {
+        Ok(key) => Ok(Ok(key)),
+        Err(ParseFailure::Refused(refusal)) => Ok(Err(refusal)),
+        Err(ParseFailure::Stopped(stop)) => Err(stop),
+    }
+}
+
+fn product_key_bounded(
+    node: NodeRef<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<ProbabilityProductKey, ParseFailure> {
     let items = array(node)?;
     let tagged = matches!(
         items.first().map(NodeRef::node),
         Some(Node::String(PRODUCT_KEY_TAG))
     );
     if !tagged || items.len() != 8 {
-        return Err(ProductActionRefusal::Shape);
+        return Err(ProductActionRefusal::Shape.into());
     }
     let instance = match items[2].node() {
         Node::Null | Node::Array(_) => true,
@@ -648,7 +739,7 @@ fn product_key(node: NodeRef<'_>) -> Result<ProbabilityProductKey, ProductAction
             let bytes =
                 to_vec(&items[2], LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?;
             let text = std::str::from_utf8(&bytes).map_err(|_| ProductActionRefusal::Shape)?;
-            fsl_eval::simulation::model::parse_reference(text).is_some()
+            fsl_eval::simulation::model::parse_reference(text, bounds, storage)?.is_some()
         }
         _ => false,
     };
@@ -659,7 +750,7 @@ fn product_key(node: NodeRef<'_>) -> Result<ProbabilityProductKey, ProductAction
     // FR-196 pairs the `on each` instance with its activation phase.
     let paired = matches!(items[2].node(), Node::Null) == matches!(items[3].node(), Node::Null);
     if !instance || !activation || !paired {
-        return Err(ProductActionRefusal::Shape);
+        return Err(ProductActionRefusal::Shape.into());
     }
     let bytes = to_vec(&node, LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
@@ -759,7 +850,7 @@ fn write_pairs<S: Sink + ?Sized>(
 }
 
 /// Why a body could not be written.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProductActionError {
     /// A scheduled identity has no canonical schedule in the system.
     #[error("a scheduled identity has no canonical schedule")]
@@ -842,7 +933,7 @@ impl ProductActionRefusal {
 }
 
 /// A racing identity whose delay a `discrete` distribution gives.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct GivenRacer {
     /// The identity.
     pub identity: ScheduledIdentity,
@@ -853,7 +944,7 @@ pub struct GivenRacer {
 }
 
 /// A racing identity whose delay no distribution gives.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct FreeRacer {
     /// The identity.
     pub identity: ScheduledIdentity,
@@ -866,7 +957,7 @@ pub struct FreeRacer {
 /// A mixed given/free workload race state as the checker rederived it
 /// (FR-204): its given racers with their conditioned supports and its free
 /// racers with their windows.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct FreeDelaysRace {
     given: Vec<GivenRacer>,
     free: Vec<FreeRacer>,
@@ -911,8 +1002,35 @@ impl FreeDelaysRace {
     ///
     /// # Errors
     ///
-    /// [`ProductActionRefusal`] naming the first failed condition.
-    pub fn admit(&self, body: &ProductAction) -> Result<Vec<FreeDelayRow>, ProductActionRefusal> {
+    /// [`ProductActionRefusal`] naming the first failed condition; the outer
+    /// error is the kernel stop copying the admitted identities under the
+    /// caller's bounds.
+    pub fn admit(
+        &self,
+        body: &ProductAction,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Result<Vec<FreeDelayRow>, ProductActionRefusal>, filament_exact::Stop> {
+        let rows = match self.admitted_rows(body) {
+            Ok(rows) => rows,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let mut admitted = Vec::with_capacity(rows.len());
+        for (given, free) in rows {
+            admitted.push(FreeDelayRow {
+                given: copy_racers(given, bounds, storage)?,
+                free: copy_racers(free, bounds, storage)?,
+            });
+        }
+        Ok(Ok(admitted))
+    }
+
+    /// The rows of `body` that [`Self::admit`] admits, borrowing the racing
+    /// identities.
+    fn admitted_rows<'s>(
+        &'s self,
+        body: &ProductAction,
+    ) -> Result<Vec<AdmittedRow<'s>>, ProductActionRefusal> {
         let ProductAction::FreeDelays(rows) = body else {
             return Err(ProductActionRefusal::Disabled);
         };
@@ -920,7 +1038,7 @@ impl FreeDelaysRace {
         for (index, row) in rows.iter().enumerate() {
             let given = self.given_row(index, &row.given)?;
             let free = self.free_row(index, &row.free)?;
-            admitted.push(FreeDelayRow { given, free });
+            admitted.push((given, free));
         }
         let vectors: Vec<Vec<u64>> = rows.iter().map(|row| delays(&row.given)).collect();
         let mut seen = BTreeSet::new();
@@ -948,7 +1066,7 @@ impl FreeDelaysRace {
         &self,
         row: usize,
         pairs: &[(Schedule, u64)],
-    ) -> Result<Vec<(ScheduledIdentity, u64)>, ProductActionRefusal> {
+    ) -> Result<Vec<(&ScheduledIdentity, u64)>, ProductActionRefusal> {
         if pairs.len() != self.given.len() {
             return Err(ProductActionRefusal::GivenIdentities { row });
         }
@@ -962,7 +1080,7 @@ impl FreeDelaysRace {
                 if !racer.support.contains(delay) {
                     return Err(ProductActionRefusal::GivenOutsideSupport { row });
                 }
-                Ok((racer.identity.clone(), *delay))
+                Ok((&racer.identity, *delay))
             })
             .collect()
     }
@@ -972,7 +1090,7 @@ impl FreeDelaysRace {
         &self,
         row: usize,
         pairs: &[(Schedule, FreeDelay)],
-    ) -> Result<Vec<(ScheduledIdentity, FreeDelay)>, ProductActionRefusal> {
+    ) -> Result<Vec<(&ScheduledIdentity, FreeDelay)>, ProductActionRefusal> {
         if pairs.len() != self.free.len() {
             return Err(ProductActionRefusal::FreeIdentities { row });
         }
@@ -989,7 +1107,7 @@ impl FreeDelaysRace {
                 if !racer.window.contains(ticks) {
                     return Err(ProductActionRefusal::FreeOutsideWindow { row });
                 }
-                Ok((racer.identity.clone(), *delay))
+                Ok((&racer.identity, *delay))
             })
             .collect()
     }

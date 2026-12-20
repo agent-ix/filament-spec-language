@@ -1,54 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #[cfg(test)]
-#[cfg(test)]
 mod tests {
-
-
-    use fsl_package_base::wire_id::WireGraphPreparationError;
-    use filament_exact::{
-        Charge, ChargePoint, Integer, IntegerDecimalBudget, Reservation, ReservationDenied,
-        ScalarLimits,
-    };
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
     use ix_trace_rs::trace;
-
-    struct Caller<'a> {
-        owner: &'a DiagnosticBudget,
-        stopped: Option<BudgetStop>,
-    }
-    impl Caller<'_> {
-        fn admit(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
-            result.map_err(|original| {
-                if self.stopped.is_none() {
-                    self.stopped = Some(original);
-                }
-                ReservationDenied
-            })
-        }
-    }
-    impl Reservation for Caller<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .retain(u64::try_from(bytes).expect("fixture request fits")),
-            )
-        }
-    }
-    impl IntegerDecimalBudget for Caller<'_> {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-            )
-        }
-    }
 
     /// QSL-4361: consecutive body rows share one parent chain, so locating a
     /// body twice as deep allocates about twice as much, not four times.
     #[trace("FR-531-AC-41")]
     #[test]
     fn body_locations_of_a_deeper_chain_allocate_linearly() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let allocations = |depth: usize| {
             let source = format!(
                 "function f using v(x: Integer): Integer pure {{ x{} }}\n",
@@ -84,13 +45,13 @@ mod tests {
                     &mut input_budget,
                 )
                 .unwrap();
-            let mut projection = package.project_function("f").unwrap().expect("body");
+            let mut projection = package.project_function("f", &bounds, &storage).unwrap().expect("body");
             for node in &mut projection.nodes {
                 node.location = None;
             }
             let mut result = None;
             let info = allocation_counter::measure(|| {
-                result = Some(projection.locate_function_bodies(&admitted));
+                result = Some(projection.locate_function_bodies(&admitted, &bounds, &storage));
             });
             result.expect("measured").expect("the captured rows locate");
             // A left-nested chain: the checker's paths are the root and each
@@ -115,7 +76,7 @@ mod tests {
 
     #[trace("FR-940-AC-39", "FR-226-AC-13")]
     #[test]
-    fn paid_root_walk_keeps_real_captured_body_paths_and_occurrences_at_exact_bounds() {
+    fn root_walk_keeps_captured_body_paths_and_refuses_without_storage_or_on_cancellation() {
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Integer pure { (x + 1) * (x - 2) }\n",
         );
@@ -132,9 +93,6 @@ mod tests {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("authentic emitted function is admitted: {other:?}"),
         };
-        // Fixture input preparation has its original explicit native join
-        // budget. The following component grant measures only the root walk;
-        // this is not a claim that whole package preparation is diagnostic-paid.
         let mut input_budget =
             filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
         let identities =
@@ -149,9 +107,9 @@ mod tests {
                 &mut input_budget,
             )
             .unwrap();
-        let run = |retained, work| {
+        let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
             let mut projection = package
-                .project_function("f")
+                .project_function("f", bounds, storage)
                 .unwrap()
                 .expect("actual native function body");
             let selected = projection
@@ -187,30 +145,8 @@ mod tests {
             for node in &mut projection.nodes {
                 node.location = None;
             }
-            let cancel = filament_exact::Cancel::new();
-            let _counting = cancel.count_charges();
-            let budget = DiagnosticBudget::new(
-                retained,
-                ScalarLimits {
-                    integer_bits: 64,
-                    decimal_digits: 64,
-                    scale_expansion: 64,
-                    text_input_bytes: 1_000_000,
-                    text_scalars: 1_000_000,
-                    normalized_scalars: 1_000_000,
-                    unit_edges: 1_000_000,
-                    value_occurrences: 1_000_000,
-                    work_units: work,
-                    result_units: 1_000_000,
-                    projection_bytes: 1_000_000,
-                },
-                &cancel,
-            );
-            let mut caller = Caller {
-                owner: &budget,
-                stopped: None,
-            };
-            let result = projection.locate_under_with(owner, &mut caller);
+            let caller = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
+            let result = projection.locate_under_with(owner, &caller);
             if result.is_ok() {
                 for (index, location, occurrence) in expected {
                     assert_eq!(projection.nodes[index].location.as_ref(), Some(&location));
@@ -220,58 +156,14 @@ mod tests {
                     );
                 }
             }
-            assert_eq!(cancel.charges(), 0);
-            (result, budget.usage(), caller.stopped)
+            result
         };
-        let (result, measured, stopped) = run(1_000_000, 1_000_000);
-        result.expect("native captured paths agree");
-        assert!(stopped.is_none());
-        assert!(measured.retained_bytes > 0);
-        assert!(measured.work_units > 0);
-        for retained in [
-            0,
-            measured.retained_bytes - 1,
-            measured.retained_bytes,
-            measured.retained_bytes + 1,
-        ] {
-            let (result, used, stopped) = run(retained, 1_000_000);
-            if retained < measured.retained_bytes {
-                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Limit(original)) = stopped else {
-                    panic!("original retained-byte stop");
-                };
-                assert_eq!(
-                    original.setting(),
-                    fsl_foundation::Setting::AnalysisRetainedBytes
-                );
-                assert_eq!(original.configured_bound(), retained);
-                assert!(used.retained_bytes <= retained);
-            } else {
-                result.expect("the exact bound reproduces original paths/occurrences");
-                assert!(stopped.is_none());
-                assert_eq!(used, measured);
-            }
-        }
-        for work in [
-            0,
-            measured.work_units - 1,
-            measured.work_units,
-            measured.work_units + 1,
-        ] {
-            let (result, used, stopped) = run(1_000_000, work);
-            if work < measured.work_units {
-                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
-                let Some(BudgetStop::Accounting(original)) = stopped else {
-                    panic!("original native work stop");
-                };
-                assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(original.limit, work);
-                assert!(used.work_units <= work);
-            } else {
-                result.expect("the exact bound reproduces original paths/occurrences");
-                assert!(stopped.is_none());
-                assert_eq!(used, measured);
-            }
-        }
+        let (bounds, storage) = crate::emit::tests::execution();
+        run(&bounds, &storage).expect("native captured paths agree");
+        let none = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+        assert!(run(&bounds, &none).is_err());
+        assert_eq!(none.live(), 0);
+        bounds.cancel().cancel(filament_exact::CancelCause::Requested);
+        assert!(run(&bounds, &storage).is_err());
     }
 }

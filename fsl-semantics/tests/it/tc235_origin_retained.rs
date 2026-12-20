@@ -518,7 +518,8 @@ fn tc235_m10_run_10_population_of_a_namespace_refuses_at_members_zero() {
         }]);
     });
     let package = read_k2(&document).expect("K2 plus PA reads");
-    let (outcome, meter) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     assert_record_charge_count(&meter, 22);
     let NormalizeOutcome::Refused(found) = outcome else {
         panic!("run 10 must refuse, got {outcome:?}");

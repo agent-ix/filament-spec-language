@@ -16,11 +16,10 @@ use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
-use super::numbers::Numbers;
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, TemporalProfile};
-use filament_eval::{FamilyOutcome, FamilyResult};
+use filament_eval::FamilyOutcome;
 use filament_exact::{ObjectReference, Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_base::CheckedPackage;
@@ -1497,7 +1496,7 @@ impl ObservedLetters<'_> {
             Err(LetterStop::Refused) => return Err(self.refuse(refused, position)),
             Err(other) => return Err(other),
         };
-        let aggregate = AggregateAtom::of_checked(checked, threshold, &Numbers::of(&*ctx))
+        let aggregate = AggregateAtom::of_checked(checked, threshold, ctx.bounds(), ctx.builder())
             .map_err(|error| match error {
                 TermError::Stopped(stop) => LetterStop::of_kernel(&*ctx, stop),
                 TermError::Refused(_) => stop("checked-aggregate-term-is-valid"),
@@ -2391,7 +2390,7 @@ impl PackageLetters<'_> {
                 .timed_window_trace(&*ctx)
                 .map_err(|_| fault("duration-aggregate-timestamps-are-ordered"))?,
         };
-        let aggregate = AggregateAtom::of_checked(checked, threshold, &Numbers::of(&*ctx))
+        let aggregate = AggregateAtom::of_checked(checked, threshold, ctx.bounds(), ctx.builder())
             .map_err(|error| match error {
                 TermError::Stopped(stop) => LetterStop::of_kernel(&*ctx, stop),
                 TermError::Refused(_) => fault("checked-aggregate-term-is-valid"),

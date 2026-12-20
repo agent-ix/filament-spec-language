@@ -68,7 +68,7 @@ fn kernel(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> Stop {
         Kernel::Allocation(requested) => Stop::Refused(TemporalRefusal::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         )),
-        Kernel::Refused(_) => Stop::Refused(TemporalRefusal::Fault(fault(
+        Kernel::Refused => Stop::Refused(TemporalRefusal::Fault(fault(
             "kernel-operation-refused-an-admitted-operand",
         ))),
     }
@@ -115,7 +115,7 @@ impl Reader<'_, '_> {
                 "position-has-a-stamp",
             ))))?;
         let shifted = self.number(|numbers| {
-            let shift = numbers.mul(&looping.delay, &numbers.from_count(repetitions)?)?;
+            let shift = numbers.mul(&looping.delay, &numbers.count(repetitions)?)?;
             numbers.add(stamp, &shift)
         })?;
         Ok(Some((image, shifted)))
@@ -298,7 +298,7 @@ pub fn timed_steps(
             match between(&mut reader, activation, from, until, horizon)? {
                 Ok((first, last)) => {
                     let steps = u64::try_from(last - first).unwrap_or(u64::MAX);
-                    MeasureReading::Value(reader.number(|numbers| numbers.from_count(steps))?)
+                    MeasureReading::Value(reader.number(|numbers| numbers.count(steps))?)
                 }
                 Err(reading) => reading,
             },

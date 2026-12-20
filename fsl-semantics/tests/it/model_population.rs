@@ -35,7 +35,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome, OfferedSelection,
+    EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome, OfferedSelection,
 };
 use fsl_semantics::model::population::{
     admit_binding, admit_invocation, admit_invocation_bound, all_instances, decide_frame, lookup,
@@ -624,7 +624,12 @@ fn all_instances_requires_declared_subtype_closure() {
     };
     let reordered = PopulationDocument {
         model_identity: complete_document.model_identity.clone(),
-        members: complete_document.members.iter().rev().cloned().collect(),
+        members: complete_document
+            .members
+            .iter()
+            .rev()
+            .map(copy_member)
+            .collect(),
     };
     let complete_binding = |document: &PopulationDocument| match admit_binding(
         &view,
@@ -1096,7 +1101,7 @@ fn l03_lookup_refused_mode() {
             assert_eq!(
                 refusal.cause,
                 ModelRefusalCause::AbsentKey {
-                    binding: binding.population_id().node().to_string(),
+                    binding: node_text(binding.population_id().node()),
                     key: b"c9".to_vec(),
                 }
             );
@@ -1224,6 +1229,8 @@ fn l04_lookup_foreign_universe_refuses() {
                 ModelRefusalCause::ForeignUniverse {
                     actual: foreign_universe.root_type().clone(),
                     expected: binding.universe().clone(),
+                    required: root_text(binding.universe()),
+                    supplied: root_text(&foreign_universe),
                 }
             );
         }
@@ -1313,6 +1320,8 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
                 ModelRefusalCause::ForeignUniverse {
                     actual: e_binding.universe().root_type().clone(),
                     expected: ab_binding.universe().clone(),
+                    required: root_text(ab_binding.universe()),
+                    supplied: root_text(e_binding.universe()),
                 }
             );
         }
@@ -1468,7 +1477,7 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
     assert_eq!(actual, BTreeSet::from(["a1", "a2", "b1"]));
 
     for foreign_tail in [false, true] {
-        let mut input = document.clone();
+        let mut input = copy_document(&document);
         if foreign_tail {
             input.members[3] = member("foreign", "model.Missing");
         }
@@ -4516,7 +4525,8 @@ fn a_frame_holding_both_scopes_adds_them_up() {
                 };
                 write(object, type_identity, field, value)
             })
-            .to_vec()
+            .into_iter()
+            .collect()
         };
         run_frame(
             &domain_package,
@@ -4617,7 +4627,8 @@ fn one_type_with_a_receiver_scoped_and_an_every_object_field_adds_them_up() {
                         ],
                     )
                 })
-                .to_vec()
+                .into_iter()
+                .collect()
         };
         run_frame(
             &domain_package,
@@ -4832,5 +4843,50 @@ fn decide_frame_scopes_a_modifies_entry_to_the_receiver() {
             panic!("`modifies value` grants the write for receiver {receiver}");
         };
         assert_eq!(empty(delta), (true, true), "receiver {receiver}");
+    }
+}
+
+fn node_text(key: &filament_exact::NodeKey) -> String {
+    crate::kernel::built(key.to_identity_text(&crate::kernel::bounds(), &crate::kernel::storage()))
+        .as_str()
+        .to_owned()
+}
+
+fn root_text(universe: &filament_exact::UniverseId) -> String {
+    node_text(universe.root_type())
+}
+
+fn copy_member(member: &PopulationMember) -> PopulationMember {
+    PopulationMember {
+        object: member.object.clone(),
+        type_identity: member.type_identity.clone(),
+        field_values: member
+            .field_values
+            .iter()
+            .map(
+                |values| fsl_semantics::model::population::MemberFieldValues {
+                    field: values.field.clone(),
+                    values: values
+                        .values
+                        .iter()
+                        .map(|value| {
+                            crate::kernel::built(
+                                value.checked_copy(
+                                    &crate::kernel::bounds(),
+                                    &crate::kernel::storage(),
+                                ),
+                            )
+                        })
+                        .collect(),
+                },
+            )
+            .collect(),
+    }
+}
+
+fn copy_document(document: &PopulationDocument) -> PopulationDocument {
+    PopulationDocument {
+        model_identity: document.model_identity.clone(),
+        members: document.members.iter().map(copy_member).collect(),
     }
 }

@@ -531,13 +531,6 @@ impl Bound {
         })
     }
 
-    /// The binding of the retained value `value`, shared, encoded as `enc`.
-    fn shared(value: &StorageBox<Value>, enc: Enc) -> Self {
-        Self {
-            value: Some(value.clone()),
-            enc,
-        }
-    }
 }
 
 /// A FIFO key's value: its encoding, ordered by its JCS bytes.
@@ -1979,8 +1972,10 @@ pub fn classify_accesses(
             protocol,
             &program,
             &governing,
-            first_model,
-            &over,
+            access::Over {
+                initial: first_model,
+                value: &over,
+            },
             mode,
             ctx,
         )?);
@@ -2059,7 +2054,16 @@ pub fn classify_package_accesses(
             break;
         };
         accesses.extend(access::classify_package(
-            model, &runtime, program, &governing, first, &value, mode, ctx,
+            model,
+            &runtime,
+            program,
+            &governing,
+            access::Over {
+                initial: first,
+                value: &value,
+            },
+            mode,
+            ctx,
         )?);
     }
     Ok(accesses)
@@ -2093,8 +2097,10 @@ pub fn package_load_buffering_shapes(
             &runtime,
             program,
             &governing,
-            model.precheck_observation(ctx)?,
-            over,
+            access::Over {
+                initial: model.precheck_observation(ctx)?,
+                value: over,
+            },
             ClassificationMode::Contracted,
             ctx,
         )
@@ -2662,8 +2668,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         protocol,
                         program,
                         governing,
-                        first_model,
-                        &over,
+                        access::Over {
+                            initial: first_model,
+                            value: &over,
+                        },
                         ClassificationMode::Contracted,
                         ctx,
                     )?);
@@ -2672,8 +2680,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         protocol,
                         program,
                         governing,
-                        first_model,
-                        &over,
+                        access::Over {
+                            initial: first_model,
+                            value: &over,
+                        },
                         access::ClassificationMode::Potential,
                         ctx,
                     )?);
@@ -2956,8 +2966,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         program,
                         package,
                         governing,
-                        first_model,
-                        &over,
+                        access::Over {
+                            initial: first_model,
+                            value: &over,
+                        },
                         ClassificationMode::Contracted,
                         ctx,
                     )?);
@@ -2966,8 +2978,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         program,
                         package,
                         governing,
-                        first_model,
-                        &over,
+                        access::Over {
+                            initial: first_model,
+                            value: &over,
+                        },
                         access::ClassificationMode::Potential,
                         ctx,
                     )?);
@@ -3189,11 +3203,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         over: &StorageBox<Value>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolState<M>, ProtocolRefusal> {
-        #[cfg(feature = "test-support")]
-        {
-            use super::model::finite_replay_probe::{visit, ReplayWorkEvent};
-            visit(&self.model, ReplayWorkEvent::Initial);
-        }
         #[cfg(feature = "test-support")]
         let _ = self.constructed_initial.try_update(
             std::sync::atomic::Ordering::Relaxed,
@@ -3648,6 +3657,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     pub fn enabled_accesses_at(
         &self,
         state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<EnabledObservations, ExpansionStop> {
         let accesses = self.state_accesses(state, &mut self.model.budget(), ctx)?;
         let observations = accesses
