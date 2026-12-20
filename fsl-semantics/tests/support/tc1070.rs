@@ -22,18 +22,18 @@ protocol Refunds using P over (view: M::Node)
   role Service on M::Node;
   compensate Refund for Main::Applied as (forward: M::Receipt)
       by Service on M::Node::step using E clock "refund-clock" {
-    capture target: M::Total = forward.total;
+    capture wanted: M::Total = forward.total;
     activate first (trigger: M::Flag)
-        when { not trigger.ready and target >= 0 } {
+        when { not trigger.ready and wanted >= 0 } {
       capture activated: Boolean = trigger.ready;
     }
     within [0,30]; attempts 3 of M::Attempt;
     retry (earlier: M::Attempt, later: M::Attempt) {
       earlier.tally < 3 and later.tally = earlier.tally + 1
-      and target >= 0 and not activated
+      and wanted >= 0 and not activated
     };
     commit Main::Committed;
-    recover (recovered: M::Receipt) { recovered.total = target and not activated };
+    recover (recovered: M::Receipt) { recovered.total = wanted and not activated };
   }
   compensate Partial for Main::Applied as (partialForward: M::Receipt)
       by Service on M::Node::step using E clock "partial-clock" {
