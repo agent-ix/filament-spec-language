@@ -11,6 +11,7 @@ use fsl_foundation::source::provenance::PackageSourceMap;
 
 use super::*;
 use crate::wire_id::WireGraph;
+use filament_checked::node::{CheckedBody, NodeKind};
 use filament_contract_model::CheckedNodePathSegment;
 
 /// The key of the sum `x + x + ...` of `depth` additions: each key nests the
@@ -444,8 +445,31 @@ fn canonical_record_field_debug_keeps_complete_keys_as_the_body_grows() {
         );
         assert_eq!(text.matches("Node { kind: ").count(), body.len());
         assert_eq!(
-            text.matches("RecordField { declaration: NodeKey(fixture:[\"N\",]:0), name: \"v\" }")
-                .count(),
+            text.matches("RecordField { declaration: ").count(),
+            depth + 1,
+            "each field node prints its declared identity"
+        );
+        // Outside the kernel's own tests a key's `Debug` names only its
+        // shape, so the complete identity is read through the kernel's
+        // bounded debug spelling of each field node's declaration.
+        let (bounds, storage) = crate::emit::tests::execution();
+        let complete = (0..body.len())
+            .filter_map(|index| match body.node(CheckedBody::id_at(index)).kind() {
+                NodeKind::Field { field, .. } => Some(field),
+                _ => None,
+            })
+            .filter(|field| {
+                field.name() == "v"
+                    && field
+                        .declaration()
+                        .to_debug_text(&bounds, &storage)
+                        .expect("the roomy test limits stop nothing")
+                        .as_str()
+                        == "NodeKey(fixture:[\"N\",]:0)"
+            })
+            .count();
+        assert_eq!(
+            complete,
             depth + 1,
             "each field retains its complete declared identity"
         );

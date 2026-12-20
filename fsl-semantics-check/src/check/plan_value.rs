@@ -408,8 +408,14 @@ pub(crate) fn declare(
                     "optional parameter {parameter} of operation {name}"
                 ))
             } else if !carried(value_type) {
+                let spelled = crate::model::spelling::structural_spelling(
+                    value_type,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(stop)?;
                 Some(format!(
-                    "operation {name} parameter {parameter} of type {value_type:?}; source planning currently carries Boolean, finite Int, Reference and enum parameters"
+                    "operation {name} parameter {parameter} of type {spelled}; source planning currently carries Boolean, finite Int, Reference and enum parameters"
                 ))
             } else {
                 None
@@ -498,7 +504,11 @@ pub(crate) fn declare(
                 .iter()
                 .map(|(name, value_type)| {
                     let presence = argument_presence(&operations, &randoms, name);
-                    Ok(FieldDeclaration::new(name.as_str(), copy(value_type)?, presence))
+                    Ok(FieldDeclaration::new(
+                        name.as_str(),
+                        copy(value_type)?,
+                        presence,
+                    ))
                 })
                 .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?,
         ),
@@ -537,9 +547,7 @@ pub(crate) fn declare(
     if let Some(time_source) = time_source {
         step_fields.push(FieldDeclaration::new(
             "delay",
-            ValueType::Quantity(UnitId::Declared(
-                time_source.unit_node.clone(),
-            )),
+            ValueType::Quantity(UnitId::Declared(time_source.unit_node.clone())),
             Presence::Required,
         ));
     }
@@ -550,7 +558,11 @@ pub(crate) fn declare(
     ));
     let plan = plan_key(&[synthesis, "plan"], location, exact)?;
     let probability = if randoms.iter().any(|random| !random.is_empty()) {
-        Some(plan_key(&[synthesis, "plan", "probability"], location, exact)?)
+        Some(plan_key(
+            &[synthesis, "plan", "probability"],
+            location,
+            exact,
+        )?)
     } else {
         None
     };
@@ -575,9 +587,7 @@ pub(crate) fn declare(
     if let Some(time_source) = time_source {
         plan_fields.push(FieldDeclaration::new(
             "elapsed",
-            ValueType::Quantity(UnitId::Declared(
-                time_source.unit_node.clone(),
-            )),
+            ValueType::Quantity(UnitId::Declared(time_source.unit_node.clone())),
             Presence::Required,
         ));
     }
@@ -864,8 +874,7 @@ fn operation_enum(
             return Ok(None);
         };
         let member_key = member.key(bounds, storage)?;
-        let Some(value) =
-            admitted(declaration.admit_member(&member, member_key, bounds, storage))?
+        let Some(value) = admitted(declaration.admit_member(&member, member_key, bounds, storage))?
         else {
             return Ok(None);
         };

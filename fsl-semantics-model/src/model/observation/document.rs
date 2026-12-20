@@ -6474,7 +6474,11 @@ pub(super) fn check_population_subsetting(
                 super::population_document::elements_equal(left, right, bounds, storage)
                     .map_err(AdmissionFailure::Stopped)
             },
-            |value| format!("{value:?}"),
+            |value| {
+                fsl_foundation::diagnostic::Spelling::new(bounds, storage)
+                    .value(value)
+                    .map_err(AdmissionFailure::Stopped)
+            },
         )? {
             None => {}
             Some(AdmissionOutcome::Incomplete(incomplete)) => {

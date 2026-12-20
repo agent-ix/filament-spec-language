@@ -113,7 +113,12 @@ fn check_reward(
                 values: random
                     .support()
                     .iter()
-                    .map(|support| support.value().0.checked_copy(exact.bounds(), exact.storage()))
+                    .map(|support| {
+                        support
+                            .value()
+                            .0
+                            .checked_copy(exact.bounds(), exact.storage())
+                    })
                     .collect::<Result<_, _>>()
                     .map_err(stopped)?,
                 index: 0,
@@ -142,14 +147,24 @@ fn check_reward(
             .collect::<Result<Vec<_>, _>>()
             .map_err(stopped)?;
         match evaluator
-            .evaluate(&graph.checked, reward, copied, exec.bounds(), exec.storage())
+            .evaluate(
+                &graph.checked,
+                reward,
+                copied,
+                exec.bounds(),
+                exec.storage(),
+            )
             .map_err(stopped)?
         {
             Ok(Value::Integer(value)) if value.is_negative() => {
-                return Err(vec![negative_refusal(reward, &arguments)]);
+                return Err(vec![
+                    negative_refusal(reward, &arguments, exact).map_err(stopped)?
+                ]);
             }
             Ok(Value::Quantity(value)) if value.magnitude().numerator().is_negative() => {
-                return Err(vec![negative_refusal(reward, &arguments)]);
+                return Err(vec![
+                    negative_refusal(reward, &arguments, exact).map_err(stopped)?
+                ]);
             }
             Ok(_) => {}
             Err(failure) => {
@@ -236,14 +251,21 @@ fn representative(ty: &ValueType, exact: Exact<'_>) -> Result<Value, Stop> {
     })
 }
 
-fn negative_refusal(reward: &CheckedReward, arguments: &[Value]) -> SemanticCheckRefusal {
+/// The refusal of a negative reward, naming each argument by its complete
+/// value spelling under the stage bounds.
+fn negative_refusal(
+    reward: &CheckedReward,
+    arguments: &[Value],
+    exact: Exact<'_>,
+) -> Result<SemanticCheckRefusal, Stop> {
+    let spelling = fsl_foundation::diagnostic::Spelling::new(exact.bounds(), exact.storage());
     let values = reward
         .parameters()
         .iter()
         .zip(arguments)
-        .map(|((name, _), value)| (name.clone(), format!("{value:?}")))
-        .collect();
-    SemanticCheckRefusal {
+        .map(|((name, _), value)| Ok((name.clone(), spelling.value(value)?)))
+        .collect::<Result<_, Stop>>()?;
+    Ok(SemanticCheckRefusal {
         location: crate::check::probabilistic::evaluation_location(reward.declared()),
         cause: Box::new(CheckCause::Probabilistic(Box::new(
             super::ProbabilisticCause::NegativeReward {
@@ -252,5 +274,5 @@ fn negative_refusal(reward: &CheckedReward, arguments: &[Value]) -> SemanticChec
                 arguments: values,
             },
         ))),
-    }
+    })
 }

@@ -525,8 +525,14 @@ fn the_capture_types_without_an_initializer_refuse_where_written() {
         panic!("one obligation refusal for the Text capture");
     };
     assert!(
-        matches!(&**cause, ObligationCause::CaptureType { capture, .. } if capture == "c")
-            && format!("{cause:?}").contains("actual: String"),
+        matches!(
+            &**cause,
+            ObligationCause::CaptureType {
+                capture,
+                actual: filament_exact::ValueType::String,
+                ..
+            } if capture == "c"
+        ),
         "{cause:?}"
     );
     let float = capture_of(
