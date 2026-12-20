@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::{Integer, Meter, Rational, ScalarLimits, Undefined};
+use filament_exact::{Integer, Rational, Undefined};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::temporal::evidence::{
@@ -12,7 +12,7 @@ use fsl_package::{
     read_evaluation_emission, ClockConfiguration,
     V2ReadLimits,
 };
-use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
@@ -297,7 +297,7 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                 .aggregate_samples
                 .insert(0, AggregateSample::Holds(true));
             wrong_kind.limits.valuations = 0;
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let mut meter = crate::ctx();
             let refused = routes.from_read.evaluate_temporal_evidence(
                 &crate::temporal_activation::producer(),
                 clause,
@@ -378,41 +378,6 @@ fn false_aggregate_result_matches_all_package_routes() {
                 assert!(route_result.incomplete.is_none());
                 assert_eq!(route_meter.admitted_charges(), charges);
             }
-        },
-    );
-}
-
-/// FR-523-AC-9: a denied aggregate-window visit leaves its counters at the
-/// successful prefix, including the evaluator's valuation and visit totals.
-#[trace("FR-523-AC-9", "FR-516-AC-50", "NFR-008-AC-5")]
-#[test]
-fn denied_aggregate_window_visit_keeps_counters_at_the_successful_prefix() {
-    with_routes(
-        "always[0,4] (sum of e over past[0,4] <= 100)",
-        |routes, clause, env| {
-            let mut meter = Meter::new(ScalarLimits {
-                work_units: 12,
-                ..SCALAR_LIMITS_UNLIMITED
-            });
-            let result = routes
-                .from_read
-                .evaluate_temporal_evidence(
-                    &crate::temporal_activation::producer(),
-                    clause,
-                    &asked(env, &values(&[3, 4, 5, 6, 7])),
-                    &mut meter,
-                )
-                .expect("a denied window visit is an incomplete result");
-            let result = result.result();
-
-            assert_eq!(result.truth, None);
-            assert!(matches!(
-                result.incomplete,
-                Some(EvidenceIncomplete::Meter { .. })
-            ));
-            assert_eq!(result.usage.get(EvidenceCounter::Valuations), 17);
-            assert_eq!(result.usage.get(EvidenceCounter::EvaluationSteps), 24);
-            assert_eq!(result.usage.get(EvidenceCounter::Visited), 24);
         },
     );
 }

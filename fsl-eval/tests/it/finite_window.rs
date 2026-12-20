@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
+use filament_exact::{LimitKind, Undefined};
 use fsl_eval::temporal::{
     evaluate, evaluate_finite_window, Assessment, AtomReading, Basis, CaptureReading, ClockCover,
     Containment, IndeterminateReason, LetterStop, LowerBoundary, OrderKey, StampInterval,
@@ -21,7 +21,6 @@ use fsl_eval::temporal::{
     WindowProgress, WindowVerdict,
 };
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
@@ -286,7 +285,7 @@ impl TemporalLetters for Letters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         match self.valuation(atom, position, _meter)? {
             Valuation::True => Ok(AtomReading::True),
@@ -299,7 +298,7 @@ impl TemporalLetters for Letters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<Valuation, LetterStop> {
         let name = self.name(atom).to_owned();
         let word = self
@@ -331,7 +330,7 @@ impl TemporalLetters for Letters<'_> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         match self.guard {
             Some(true) => Ok(AtomReading::True),
@@ -421,7 +420,7 @@ impl TemporalLetters for GuardProvenanceLetters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(self.reading(atom, position))
     }
@@ -430,7 +429,7 @@ impl TemporalLetters for GuardProvenanceLetters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<Valuation, LetterStop> {
         Ok(match self.reading(atom, position) {
             AtomReading::True => Valuation::True,
@@ -442,7 +441,7 @@ impl TemporalLetters for GuardProvenanceLetters<'_> {
     fn activation(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         if position.index() == self.refused_at {
             Err(LetterStop::Refused)
@@ -454,7 +453,7 @@ impl TemporalLetters for GuardProvenanceLetters<'_> {
     fn captures(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
         if self.refuse_capture && position.index() == self.refused_at {
             Err(LetterStop::Refused)
@@ -488,7 +487,7 @@ fn a_same_position_guard_refusal_wins_over_an_unreached_lower_class_undefined() 
             refused_at,
             refuse_capture: false,
         };
-        let mut event_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut event_meter = crate::ctx();
         let event_result = evaluate(
             &source.clause,
             TemporalTrace::Finite { len: 3 },
@@ -518,7 +517,7 @@ fn a_same_position_guard_refusal_wins_over_an_unreached_lower_class_undefined() 
             refused_at,
             refuse_capture: false,
         };
-        let mut window_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut window_meter = crate::ctx();
         let window_result = evaluate_finite_window(
             &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause),
             &trace,
@@ -554,7 +553,7 @@ fn a_same_position_capture_refusal_wins_over_an_unreached_lower_class_undefined(
         refused_at,
         refuse_capture: true,
     };
-    let mut event_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut event_meter = crate::ctx();
     let event_result = evaluate(
         &source.clause,
         TemporalTrace::Finite { len: 3 },
@@ -572,7 +571,7 @@ fn a_same_position_capture_refusal_wins_over_an_unreached_lower_class_undefined(
         refused_at,
         refuse_capture: true,
     };
-    let mut window_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut window_meter = crate::ctx();
     let window_result = evaluate_finite_window(
         &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause),
         &trace,
@@ -676,7 +675,7 @@ fn an_established_window_adds_no_synthetic_atom() {
     let request_control = request(vec![p(0, "T")], 1, Some(1));
     let trace = request_control.admit(&control).expect("admits");
     let mut letters = Letters::new(&control, &request_control, &trace);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let outcome = evaluate(
         &control.clause,
         TemporalTrace::Finite { len: 1 },
@@ -1737,7 +1736,7 @@ fn a_clause_under_another_profile_is_refused() {
     let request = request(vec![p(0, "T")], 1, Some(1));
     let trace = request.admit(&control).expect("admits");
     let mut letters = Letters::new(&control, &request, &trace);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let refused = evaluate_finite_window(
         &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&control.clause),
         &trace,
@@ -2177,7 +2176,7 @@ fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosur
         prefix.scope = progress.scope;
         prefix.execution = progress.execution;
         let batch = run_with(fixture, &prefix, SCALAR_LIMITS_UNLIMITED).0;
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let carried = state.evaluate(&facts, &[], progress, progress, &mut letters, &mut meter);
         match (&batch, &carried) {
             (Ok(batch), Ok(carried)) => assert_members(carried, batch, &mut oracle),
@@ -2516,7 +2515,7 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
             let batch = {
                 let whole = prefix.admit(&fixture).expect("the prefix admits");
                 let mut letters = Letters::new(&fixture, &prefix, &whole).guarded(false);
-                let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+                let mut meter = crate::ctx();
                 fsl_eval::temporal::evaluate_finite_window(&facts, &whole, &mut letters, &mut meter)
                     .expect("the batch run evaluates")
             };
@@ -2528,7 +2527,7 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
                 })
                 .into_iter()
                 .collect();
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let mut meter = crate::ctx();
             let carried = state
                 .evaluate(
                     &facts,

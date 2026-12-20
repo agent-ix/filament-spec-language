@@ -235,7 +235,7 @@ fn checker_built_window_corpus_matches_timed_reference() {
             levels: levels.to_vec(),
             undefined_at: None,
         };
-        let mut meter = filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let mut read = |atom, position: usize| {
             letters
                 .atom(

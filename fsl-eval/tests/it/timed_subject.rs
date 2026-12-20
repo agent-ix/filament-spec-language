@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use crate::temporal_laws::assert_temporal_outcome;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, Rational, ScalarLimits};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{

@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use filament_exact::Meter;
 use fsl_eval::temporal::evidence::SubjectOccurrence;
 use fsl_eval::temporal::evidence::{
     activate, evaluate_temporal_evidence, ActivationInput, ActivationRow, ActivationState,
@@ -24,11 +23,10 @@ use fsl_eval::temporal::evidence::{
     SemanticTriggerIdentity, TemporalEvidenceLimits, TemporalEvidenceSettlement, TriggerDelivery,
     TriggerEvidence, TriggerRecord, TriggerScope, Truth,
 };
-use fsl_eval::temporal::evidence::{CallMeter, ClauseFacts, ClauseShape, TraceBinding};
+use fsl_eval::temporal::evidence::{CallCounters, ClauseFacts, ClauseShape, TraceBinding};
 use fsl_eval::temporal::{ClockCover, Valuation};
 use fsl_foundation::progress::{LedgerBinding, ProgressClosure, ProgressCompleteness};
 use fsl_package::{CheckedNodeId, CheckedSelection, ClockConfiguration, TemporalBinding};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -380,8 +378,8 @@ pub(crate) fn delivery(
     }
 }
 
-pub(crate) fn unlimited() -> Meter {
-    Meter::new(SCALAR_LIMITS_UNLIMITED)
+pub(crate) fn unlimited() -> fsl_eval::context::EvalContext<'static> {
+    crate::ctx()
 }
 
 pub(crate) fn producer() -> filament_observation::AdmittedStaticBundle {
@@ -424,7 +422,7 @@ pub(crate) fn run(
     input: ActivationInput,
 ) -> Result<fsl_eval::temporal::evidence::ActivationResult, ActivationStop> {
     let mut meter = unlimited();
-    let mut call = CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
+    let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
         &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause)),
         &env.obligation(),
@@ -847,7 +845,7 @@ fn an_evicted_capture_of_a_retained_instance_is_a_missing_fault_and_recomputes_n
 
 pub(crate) fn charges(env: &Env, input: ActivationInput) -> [u64; 4] {
     let mut meter = unlimited();
-    let mut call = CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
+    let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
         &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause)),
         &env.obligation(),

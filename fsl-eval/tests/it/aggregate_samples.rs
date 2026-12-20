@@ -6,7 +6,7 @@
 //! values of FR-516-AC-47 and AC-48 give the same results.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::temporal::evidence::ClauseFacts;
 use fsl_eval::temporal::{
@@ -56,7 +56,7 @@ fn read(
         &mut SampledWindow::new(samples, atom.kind()),
         DEFAULT_MAX_WINDOW_VALUES,
         TemporalPosition::new(position),
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the window reads")
 }
@@ -288,7 +288,7 @@ fn the_evaluator_asks_the_letter_for_the_aggregate_node() {
             &mut self,
             atom: FormulaNodeId,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             self.0.push(atom);
             Ok(AtomReading::True)
@@ -296,7 +296,7 @@ fn the_evaluator_asks_the_letter_for_the_aggregate_node() {
         fn activation(
             &mut self,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             Ok(AtomReading::True)
         }
@@ -312,7 +312,7 @@ fn the_evaluator_asks_the_letter_for_the_aggregate_node() {
         &fx.clause,
         TemporalTrace::Finite { len: 2 },
         &mut asked,
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the trace is readable");
     assert!(matches!(outcome, TemporalOutcome::Holds));
@@ -378,7 +378,7 @@ fn a_duration_window_reads_the_checked_terms_bounds_in_order() {
                             &mut SampledWindow::new(&samples, atom.kind()),
                             DEFAULT_MAX_WINDOW_VALUES,
                             TemporalPosition::new(3),
-                            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                            &mut crate::ctx(),
                         )
                         .expect("the window reads"),
                 )
@@ -425,7 +425,7 @@ fn an_unsupplied_position_and_a_sample_of_another_kind_are_faults() {
             &mut SampledWindow::new(samples, atom.kind()),
             DEFAULT_MAX_WINDOW_VALUES,
             TemporalPosition::new(position),
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            &mut crate::ctx(),
         )
     };
     let counted = [AggregateSample::Counted, AggregateSample::Counted];
@@ -463,7 +463,7 @@ fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
             &mut self,
             _: FormulaNodeId,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             panic!("the aggregate atom is read from the letter");
         }
@@ -471,14 +471,14 @@ fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
             &mut self,
             _: FormulaNodeId,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<Valuation, LetterStop> {
             panic!("the aggregate atom is read from the valuation map");
         }
         fn activation(
             &mut self,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             Ok(AtomReading::True)
         }
@@ -514,7 +514,7 @@ fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
         ),
         &trace,
         &mut Never,
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     );
     assert!(
         matches!(refused, Err(TemporalRefusal::Fault(_))),
@@ -588,7 +588,7 @@ fn read_clause(
         &mut SampledWindow::new(samples, atom.kind()),
         DEFAULT_MAX_WINDOW_VALUES,
         TemporalPosition::new(position),
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the window reads")
 }

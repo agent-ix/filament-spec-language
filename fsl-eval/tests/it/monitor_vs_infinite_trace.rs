@@ -9,13 +9,12 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNode;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::temporal::{
     evaluate_at, TemporalOutcome, TemporalPosition, TickBound, TickMonitorReference,
     TickMonitorSpec, TickOutcome, TickStep,
 };
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{counter, counters, finite, Fixture, Letters, INFINITE};
@@ -104,7 +103,7 @@ fn agree(body: &str, levels: &[i64]) {
     // `Holds` and `Pending` both read as true here and `Violated` as false.
     for (at, holds) in definite {
         let mut letters = Letters::new(&fixture, counters(levels));
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let batch = evaluate_at(
             &fixture.clause,
             finite(u64::try_from(levels.len()).expect("a length")),
@@ -217,7 +216,7 @@ fn monitor_and_batch(
         monitor.step(&step).expect("the reading applies");
     }
     let mut letters = Letters::new(&fixture, counters(levels));
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let batch = fsl_eval::temporal::evaluate(
         &fixture.clause,
         finite(u64::try_from(levels.len()).expect("a length")),

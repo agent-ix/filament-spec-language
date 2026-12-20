@@ -55,3 +55,16 @@ mod timed_recorded_trace;
 mod timed_subject;
 mod timed_trace;
 mod window_aggregates;
+
+/// Bounds over the test route's limits that nothing cancels, shared by every
+/// evaluation of this binary that is not about a bound or a cancellation.
+fn shared_bounds() -> &'static filament_exact::Bounds {
+    static BOUNDS: std::sync::OnceLock<filament_exact::Bounds> = std::sync::OnceLock::new();
+    BOUNDS.get_or_init(support::route::bounds)
+}
+
+/// A fresh route-root context over the shared bounds and the test route's
+/// storage, for one evaluation that is not about a bound.
+pub(crate) fn ctx() -> fsl_eval::context::EvalContext<'static> {
+    support::route::root(shared_bounds())
+}

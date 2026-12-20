@@ -455,11 +455,9 @@ fn an_each_key_has_a_clock_without_a_remaining_distance() {
 #[test]
 #[trace("FSpec-FR-803")]
 fn source_policy_keys_match_the_shared_canonical_translations() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{
         ContextBinding, PolicyContext, PolicyState, SafetyTranslation, StepPolicy,
     };
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     let root = crate::support::ids::node_key([0xab]);
     let parameter = crate::support::ids::node_key([0xcd]);
     let claim = Origin::new(Role::new("temporal"), 0);
@@ -481,7 +479,7 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
             vec![ContextBinding::instance(parameter.clone(), "c")],
         );
         for holds in [false, true] {
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let mut meter = crate::ctx();
             let state = policy.advance(None, holds, &mut meter).unwrap();
             let expected = match state {
                 PolicyState::Safety(state) => {
@@ -527,10 +525,8 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
 #[trace("FSpec-FR-803")]
 fn source_policy_terminal_stutter_matches_the_batch_lasso() {
     use crate::temporal_trace::{counters, outcome};
-    use filament_exact::Meter;
     use fsl_eval::automaton::StepPolicy;
     use fsl_eval::temporal::{TemporalOutcome, TemporalTrace};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     for formula in [
         "always holds(c.level >= 1)",
         "eventually[0,4] holds(c.level >= 1)",
@@ -541,7 +537,7 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
         let fixture = fixture(INFINITE, "c: Counter", "on origin", formula);
         let policy = StepPolicy::new(&fixture.clause).unwrap();
         for value in [0, 1] {
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let mut meter = crate::ctx();
             let state = policy.advance(None, value >= 1, &mut meter).unwrap();
             let expected = outcome(
                 &fixture,
@@ -565,9 +561,8 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
 #[test]
 #[trace("FSpec-FR-803")]
 fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
-    use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Meter, ScalarLimits};
+    use filament_exact::{Cancel, CancelCause, LimitKind};
     use fsl_eval::automaton::{PolicyContext, PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     let fixture = fixture(
         INFINITE,
         "c: Counter",
@@ -585,9 +580,9 @@ fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
         instance: "c",
     }];
     let state = policy
-        .advance(None, true, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+        .advance(None, true, &mut crate::ctx())
         .unwrap();
-    let mut ample = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut ample = crate::ctx();
     let expected = policy.encode(&contexts, &[state], &mut ample).unwrap();
     for counter in [LimitKind::WorkUnits, LimitKind::ResultUnits] {
         let exact = ample.consumed(counter);
@@ -634,13 +629,12 @@ fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
 /// Trace: .
 #[test]
 fn source_policy_comparisons_admit_actual_prefix_bytes_and_original_cancellation() {
-    use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Meter};
+    use filament_exact::{Cancel, CancelCause, LimitKind};
     use fsl_eval::automaton::{PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     use std::cmp::Ordering;
     let left = [b"same-prefix-a".to_vec(), b"unvisited".to_vec()];
     let right = [b"same-prefix-b".to_vec(), b"unvisited-other".to_vec()];
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     assert_eq!(
         StepPolicy::compare_states(&left, &right, &mut meter).unwrap(),
         Ordering::Less
@@ -677,9 +671,7 @@ fn source_policy_comparisons_admit_actual_prefix_bytes_and_original_cancellation
 #[test]
 #[trace("FR-1012-AC-1", "FSpec-FR-803-AC-2")]
 fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{PolicyState, PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     let fixture = fixture(
         INFINITE,
@@ -692,7 +684,7 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
         PolicyState::Eventually(false),
         PolicyState::Eventually(true),
     ];
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let bytes = policy
         .encode_source_monitor(2, &states, &mut meter)
         .unwrap();
@@ -703,7 +695,7 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
     assert_eq!(bytes, expected);
     assert_eq!(
         policy
-            .admit_source_monitor(2, &bytes, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .admit_source_monitor(2, &bytes, &mut crate::ctx())
             .unwrap(),
         states
     );
@@ -711,32 +703,32 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
     let reversed = [states[1], states[0]];
     assert_ne!(
         policy
-            .encode_source_monitor(2, &reversed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .encode_source_monitor(2, &reversed, &mut crate::ctx())
             .unwrap(),
         bytes,
         "instance order contributes to monitor identity"
     );
     assert!(matches!(
-        policy.encode_source_monitor(1, &states, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        policy.encode_source_monitor(1, &states, &mut crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
 
     let mut malformed = bytes.clone();
     malformed[0] ^= 1;
     assert!(matches!(
-        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        policy.admit_source_monitor(2, &malformed, &mut crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
     let mut malformed = bytes.clone();
     malformed[header.len()] = 3;
     assert!(matches!(
-        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        policy.admit_source_monitor(2, &malformed, &mut crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
     let mut malformed = bytes;
     *malformed.last_mut().unwrap() = 2;
     assert!(matches!(
-        policy.admit_source_monitor(2, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+        policy.admit_source_monitor(2, &malformed, &mut crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
 }
@@ -746,11 +738,9 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
 #[test]
 #[trace("FR-1012-AC-8", "FR-1012-AC-10")]
 fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{
         PolicyContext, PolicyState, PolicyStateError, SafetyState, StepPolicy,
     };
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     let fixture = fixture(
         INFINITE,
@@ -760,7 +750,7 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
     );
     let policy = StepPolicy::new(&fixture.clause).unwrap();
     assert!(policy.uses_compact_source_monitor());
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let safe = policy.advance(None, true, &mut meter).unwrap();
     let rejected = policy.advance(None, false, &mut meter).unwrap();
     assert_eq!(safe, PolicyState::Safety(SafetyState::Carried));
@@ -783,9 +773,9 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
         parameter: &parameter,
         instance,
     });
-    let mut full_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut full_meter = crate::ctx();
     let full = policy.encode(&contexts, &states, &mut full_meter).unwrap();
-    let mut compact_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut compact_meter = crate::ctx();
     assert_eq!(
         policy
             .encode_source_monitor(2, &states, &mut compact_meter)
@@ -848,9 +838,7 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
 #[test]
 #[trace("FR-1012-AC-1", "FR-1012-AC-8")]
 fn compact_source_monitor_kinds_are_not_interchangeable() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{PolicyState, PolicyStateError, SafetyState, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     let safety = fixture(INFINITE, "c: Counter", "on origin", "always holds(true)");
     let eventual = fixture(
@@ -861,7 +849,7 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
     );
     let safety = StepPolicy::new(&safety.clause).unwrap();
     let eventual = StepPolicy::new(&eventual.clause).unwrap();
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let safety_bytes = safety
         .encode_source_monitor(1, &[PolicyState::Safety(SafetyState::Carried)], &mut meter)
         .unwrap();
@@ -904,14 +892,13 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
 #[test]
 #[trace("FR-1011-AC-2", "FR-1012-AC-1", "FR-1012-AC-8")]
 fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
-    use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Meter};
+    use filament_exact::{Cancel, CancelCause, LimitKind};
     use fsl_eval::automaton::{PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     for formula in ["always holds(true)", "eventually holds(true)"] {
         let fixture = fixture(INFINITE, "c: Counter", "on origin", formula);
         let policy = StepPolicy::new(&fixture.clause).unwrap();
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let states = [
             policy.advance(None, true, &mut meter).unwrap(),
             policy.advance(None, false, &mut meter).unwrap(),
@@ -920,7 +907,7 @@ fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
             .encode_source_monitor(2, &states, &mut meter)
             .unwrap();
         for admit in [false, true] {
-            let run = |meter: &mut Meter| {
+            let run = |meter: &mut fsl_eval::context::EvalContext<'_>| {
                 if admit {
                     policy
                         .admit_source_monitor(2, &bytes, meter)
@@ -931,7 +918,7 @@ fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
                         .map(|actual| assert_eq!(actual, bytes))
                 }
             };
-            let mut ample = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let mut ample = crate::ctx();
             run(&mut ample).unwrap();
             for counter in [LimitKind::WorkUnits, LimitKind::ResultUnits] {
                 let exact = ample.consumed(counter);
@@ -980,9 +967,7 @@ fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
 #[test]
 #[trace("FR-1012-AC-1", "FSpec-FR-803-AC-2")]
 fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{PolicyState, PolicyStateError, StepPolicy};
-    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
     let fixture = fixture(
         INFINITE,
@@ -999,7 +984,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
         PolicyState::Bounded(BoundedState::Open { remaining: 0 }),
     ];
     let bytes = policy
-        .encode_source_monitor(4, &states, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+        .encode_source_monitor(4, &states, &mut crate::ctx())
         .unwrap();
     let header = b"fsl-bounded-monitor/v1";
     let mut expected = header.to_vec();
@@ -1008,7 +993,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
     assert_eq!(bytes, expected);
     assert_eq!(
         policy
-            .admit_source_monitor(4, &bytes, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .admit_source_monitor(4, &bytes, &mut crate::ctx())
             .unwrap(),
         states
     );
@@ -1017,7 +1002,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
         let mut malformed = bytes.clone();
         *malformed.last_mut().unwrap() = tag;
         assert!(matches!(
-            policy.admit_source_monitor(4, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+            policy.admit_source_monitor(4, &malformed, &mut crate::ctx()),
             Err(PolicyStateError::Invalid)
         ));
     }
@@ -1025,7 +1010,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
         policy.encode_source_monitor(
             1,
             &[PolicyState::Bounded(BoundedState::Open { remaining: 3 })],
-            &mut Meter::new(SCALAR_LIMITS_UNLIMITED)
+            &mut crate::ctx()
         ),
         Err(PolicyStateError::Invalid)
     ));

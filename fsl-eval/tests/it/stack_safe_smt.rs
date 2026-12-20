@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Integer, ScalarLimits};
+use filament_exact::Integer;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
@@ -233,20 +233,6 @@ fn world(formula: &str) -> World {
     }
 }
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
 impl World {
     fn query(&self, kind: SmtQueryKind) -> String {
         let subject = ModelSubject {
@@ -271,7 +257,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },

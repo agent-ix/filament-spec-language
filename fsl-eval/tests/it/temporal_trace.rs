@@ -12,7 +12,7 @@
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
+use filament_exact::{LimitKind, Undefined};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -23,7 +23,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{check_clauses, PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::{check_clauses, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, SelectedModels};
 use ix_trace_rs::trace;
@@ -292,7 +292,7 @@ impl TemporalLetters for Letters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         self.reads.push(position.index());
         if self.refused.contains(&position.index()) {
@@ -341,7 +341,7 @@ impl TemporalLetters for Letters<'_> {
     fn activation(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         if self.refused_guards.contains(&position.index()) {
             return Err(LetterStop::Refused);
@@ -352,7 +352,7 @@ impl TemporalLetters for Letters<'_> {
     fn captures(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
         if self.refused_captures.contains(&position.index()) {
             return Err(LetterStop::Refused);
@@ -463,7 +463,7 @@ fn counted(fixture: &Fixture) -> TemporalOutcome {
         &fixture.clause,
         finite(5),
         &mut letters,
-        &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the trace is readable")
 }
@@ -557,7 +557,7 @@ fn a_lasso_with_an_uncounted_step_is_read_in_counted_steps() {
             &fixture.clause,
             lasso,
             &mut letters,
-            &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+            &mut crate::ctx(),
         )
         .expect("the lasso is readable")
     };
@@ -629,7 +629,7 @@ fn a_loop_without_a_counted_step_meets_no_interval_that_needs_one() {
             &fixture.clause,
             lasso,
             &mut letters,
-            &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+            &mut crate::ctx(),
         )
         .expect("the lasso is readable")
     };
@@ -667,7 +667,7 @@ fn zero_loop(fixture: &Fixture) -> TemporalOutcome {
         &fixture.clause,
         lasso(1, 2),
         &mut letters,
-        &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the lasso is readable")
 }
@@ -1156,7 +1156,7 @@ fn a_past_operator_on_a_lasso_reads_back_into_the_prefix() {
 fn a_lasso_with_an_empty_loop_and_an_empty_finite_trace_are_refused() {
     let fx = config("always holds(a.versionNumber = 0)");
     let mut letters = Letters::new(&fx, Vec::new());
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let refused = evaluate(&fx.clause, lasso(2, 0), &mut letters, &mut meter);
     assert!(matches!(&(refused), Err(TemporalRefusal::EmptyLoop)));
     assert_eq!(
@@ -1271,7 +1271,7 @@ fn a_fairness_set_over_an_observed_lasso_is_a_missing_premise_and_evaluates_noth
 fn a_formula_is_read_at_a_position_by_wrapping_and_by_false_before_the_origin() {
     let at = |fx: &Fixture, position: u64| {
         let mut letters = Letters::new(fx, versions(&[0, 1, 2]));
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let settled = evaluate_at(
             &fx.clause,
             lasso(0, 3),
@@ -1325,7 +1325,7 @@ fn the_unrolling_follows_the_past_reach_and_reads_past_it_by_congruence() {
     let conjunction = config("holds(a.versionNumber = 0) and once[1,1] holds(a.versionNumber = 2)");
     let at = |position: u64| {
         let mut letters = Letters::new(&conjunction, versions(&[0, 1, 2]));
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         evaluate_at(
             &conjunction.clause,
             lasso(0, 3),
@@ -1423,7 +1423,7 @@ fn an_open_window_reads_from_its_lower_bound_on_or_back_from_it() {
     let earlier = config(&format!("once[2,*] {wanted}"));
     let at = |position: u64, values: &[i64]| {
         let mut letters = Letters::new(&earlier, versions(values));
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         evaluate_at(
             &earlier.clause,
             lasso(4, 1),
@@ -1449,7 +1449,7 @@ fn an_open_window_reads_from_its_lower_bound_on_or_back_from_it() {
 fn a_lasso_under_a_bounded_profile_is_refused() {
     let fx = counter(EVENT, "eventually[0,2] holds(c.level = 2)");
     let mut letters = Letters::new(&fx, counters(&[0, 1, 2]));
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let refused = evaluate(&fx.clause, lasso(0, 3), &mut letters, &mut meter);
     let refusal = refused.expect_err("an observed bounded-profile lasso has no truth value");
     assert!(matches!(
@@ -1546,7 +1546,7 @@ fn an_open_since_requires_its_left_operand_up_to_the_lower_bound_back_from_the_a
     let at = |body: &str| {
         let fx = config(body);
         let mut letters = Letters::new(&fx, versions(&[0, 1, 2]));
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         evaluate_at(
             &fx.clause,
             lasso(0, 3),
@@ -1863,7 +1863,7 @@ fn run_refusing(
 ) -> (Result<TemporalOutcome, TemporalRefusal>, Vec<u64>) {
     let mut letters = Letters::new(fixture, observations);
     letters.refused = refused.to_vec();
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let result = evaluate(&fixture.clause, trace, &mut letters, &mut meter);
     (result, letters.reads)
 }
@@ -2048,7 +2048,7 @@ fn run_forced(
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     let mut letters = Letters::new(fixture, observations);
     letters.forced = forced.to_vec();
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     evaluate(&fixture.clause, finite(3), &mut letters, &mut meter)
 }
 
@@ -2143,7 +2143,7 @@ fn a_refused_when_guard_is_a_refused_condition_at_its_position() {
     let run = |values: &[i64]| {
         let mut letters = Letters::new(&fx, counters(values));
         letters.refused_guards = vec![1];
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         evaluate(&fx.clause, finite(3), &mut letters, &mut meter)
     };
     {
@@ -2179,7 +2179,7 @@ fn a_refused_capture_is_a_refused_condition_at_its_position() {
     let run = |values: &[i64]| {
         let mut letters = Letters::new(&fx, counters(values));
         letters.refused_captures = vec![1];
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         evaluate(&fx.clause, finite(3), &mut letters, &mut meter)
     };
     {

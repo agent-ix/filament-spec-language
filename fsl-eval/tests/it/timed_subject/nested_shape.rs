@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Synthetic clock rows, kept separately from the snapshot's data fields.
 use super::*;
-use filament_exact::{Cancel, CancelCause, Meter, Value};
+use filament_exact::{Cancel, CancelCause, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, ModelRestoreError};
 use std::num::NonZeroU64;

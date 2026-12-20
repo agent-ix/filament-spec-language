@@ -10,7 +10,7 @@
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, CancelCause, LimitKind, Meter, ScalarLimits, Undefined};
+use filament_exact::{CancelCause, Undefined};
 use fsl_eval::smt::{MonitorTable, SmtEncodingLimits};
 use fsl_eval::temporal::{
     evaluate_projected_prefix, evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace,
@@ -20,14 +20,12 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
     admit_integer_division, check_hyper_clauses, CheckCause, CheckedHyper, PackageDeclarations,
-    SCALAR_LIMITS_UNLIMITED,
+    
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::value::DefinitionRole;
 use ix_trace_rs::trace;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use crate::model_simulation::{acquire, counters_document, increment, PACKAGE};
 
@@ -201,7 +199,7 @@ impl TupleLetters for Letters<'_> {
         atom: FormulaNodeId,
         joint: TemporalPosition,
         components: &[ComponentPosition],
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         self.joints.push(joint.index());
         self.reads.push((atom, joint.index()));
@@ -251,7 +249,7 @@ fn run<'a>(
     observations: Vec<Vec<i64>>,
 ) -> (TemporalOutcome, Letters<'a>) {
     let mut letters = Letters::new(fixture, observations);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let outcome = evaluate_tuple(&fixture.clause, components, &mut letters, &mut meter)
         .expect("the tuple is readable");
     (outcome, letters)
@@ -418,48 +416,35 @@ fn a_past_operator_gives_the_same_outcome_at_a_loop_position_and_its_unrolled_co
     }
 }
 
-/// FR-175 "Work": one unit per (node, joint position) visit, whether the
-/// tuple holds or is violated, so locating `trace_position` costs the caller
-/// nothing more; and each atom is read once per represented joint position.
+/// FR-175 "Work": locating `trace_position` reads nothing the evaluation did
+/// not: each atom is read once per represented joint position, whether the
+/// tuple holds or is violated.
 #[trace("TC-600")]
 #[test]
-fn locating_the_false_position_costs_no_more_work_than_the_evaluation() {
+fn locating_the_false_position_reads_each_atom_once_per_joint_position() {
     let fixture = fixture(ALWAYS_EQUAL);
     let shape = [lasso(0, 8), lasso(0, 8)];
     let holding = vec![vec![5; 8], vec![5; 8]];
     let mut differing = holding.clone();
     differing[1][6] = 6;
-    let consumed = |limits: ScalarLimits, values: Vec<Vec<i64>>| {
+    let read = |values: Vec<Vec<i64>>| {
         let mut letters = Letters::new(&fixture, values);
-        let mut meter = Meter::new(limits);
-        let outcome =
-            evaluate_tuple(&fixture.clause, &shape, &mut letters, &mut meter).expect("readable");
-        (outcome, meter.consumed(LimitKind::WorkUnits), letters.reads)
+        let outcome = evaluate_tuple(&fixture.clause, &shape, &mut letters, &mut crate::ctx())
+            .expect("readable");
+        (outcome, letters.reads)
     };
-    let (held, held_work, _) = consumed(SCALAR_LIMITS_UNLIMITED, holding);
+    let (held, _) = read(holding);
     assert_decision(&held, &TemporalOutcome::Holds);
-    let (violated_outcome, work, reads) = consumed(SCALAR_LIMITS_UNLIMITED, differing.clone());
+    let (violated_outcome, reads) = read(differing);
     assert_decision(&violated_outcome, &violated(6));
-    assert_eq!(work, held_work);
     let distinct: std::collections::BTreeSet<_> = reads.iter().collect();
     assert_eq!(distinct.len(), reads.len());
     assert!(reads.iter().all(|(_, joint)| *joint < 8));
-    let within = |work_units| ScalarLimits {
-        work_units,
-        ..SCALAR_LIMITS_UNLIMITED
-    };
-    // Headroom above what the evaluation needs still gives the verdict.
-    assert_decision(
-        &consumed(within(work + 2), differing.clone()).0,
-        &violated(6),
-    );
-    let (short, _, _) = consumed(within(work - 1), differing);
-    assert!(matches!(short, TemporalOutcome::Incomplete(_)), "{short:?}");
 }
 
-/// FR-276: the position search polls the caller's cancel handle, so a
-/// cancellation after the evaluation's own charges stops the search with no
-/// position.
+/// FR-276: the evaluation and its position search poll the caller's cancel
+/// handle, so a cancelled handle stops the evaluation with no position and
+/// no verdict.
 #[trace("TC-600")]
 #[test]
 fn a_cancellation_during_the_position_search_stops_the_evaluation() {
@@ -467,35 +452,20 @@ fn a_cancellation_during_the_position_search_stops_the_evaluation() {
     let shape = [lasso(0, 8), lasso(0, 8)];
     let mut values = vec![vec![5; 8], vec![5; 8]];
     values[1][6] = 6;
-    // The charges the evaluation itself polls, with a handle that never trips.
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED).with_cancel(Cancel::new());
-    let mut letters = Letters::new(&fixture, values.clone());
-    evaluate_tuple(&fixture.clause, &shape, &mut letters, &mut meter).expect("readable");
-    let own = meter.admission_count();
-
-    // A handle that cancels at the first poll after those.
-    let polls = Arc::new(AtomicU64::new(0));
-    let handle: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let cancel = {
-        let (polls, handle) = (polls.clone(), handle.clone());
-        Cancel::observing(move || {
-            if polls.fetch_add(1, Ordering::Relaxed) == own {
-                if let Some(cancel) = handle.get() {
-                    cancel.cancel(CancelCause::Deadline);
-                }
-            }
-        })
-    };
-    handle.set(cancel.clone()).expect("set once");
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED).with_cancel(cancel.clone());
+    let bounds = crate::support::route::cancelled(CancelCause::Deadline);
     let mut letters = Letters::new(&fixture, values);
-    let outcome =
-        evaluate_tuple(&fixture.clause, &shape, &mut letters, &mut meter).expect("readable");
+    let outcome = evaluate_tuple(
+        &fixture.clause,
+        &shape,
+        &mut letters,
+        &mut crate::support::route::root(&bounds),
+    )
+    .expect("readable");
     assert!(
         matches!(outcome, TemporalOutcome::Incomplete(_)),
         "{outcome:?}"
     );
-    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
+    assert_eq!(bounds.cancel().tripped(), Some(CancelCause::Deadline));
 }
 
 /// A violation at the last unrolled position whose bounded-future part reads
@@ -543,7 +513,7 @@ fn a_clause_with_align_skip_is_refused_in_lockstep() {
         ALWAYS_EQUAL,
     );
     let mut letters = Letters::new(&fixture, vec![vec![0], vec![0]]);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let refusal = evaluate_tuple(
         &fixture.clause,
         &[lasso(0, 1), lasso(0, 1)],
@@ -633,7 +603,7 @@ fn a_terminal_component_stutters_at_its_terminal_state_and_intervals_count_joint
 fn a_tuple_of_the_wrong_size_or_with_an_empty_component_is_refused() {
     let fixture = fixture(ALWAYS_EQUAL);
     let mut letters = Letters::new(&fixture, vec![vec![0]]);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     assert!(matches!(
         evaluate_tuple(&fixture.clause, &[lasso(0, 1)], &mut letters, &mut meter,),
         Err(TemporalRefusal::TupleArity {
@@ -660,7 +630,7 @@ fn prefix<'a>(
     observations: Vec<Vec<i64>>,
 ) -> (TemporalOutcome, Letters<'a>) {
     let mut letters = Letters::new(fixture, observations);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let outcome = evaluate_projected_prefix(&fixture.clause, len, &mut letters, &mut meter)
         .expect("the prefix is readable");
     (outcome, letters)
@@ -743,7 +713,7 @@ fn a_projected_atom_with_an_unproved_divisor_is_refused_at_s3() {
 fn a_prefix_of_no_position_is_refused() {
     let fixture = projected(ALWAYS_EQUAL);
     let mut letters = Letters::new(&fixture, vec![vec![], vec![]]);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let refusal = evaluate_projected_prefix(&fixture.clause, 0, &mut letters, &mut meter)
         .expect_err("an empty prefix");
     assert!(matches!(refusal, TemporalRefusal::EmptyTrace));
@@ -757,7 +727,7 @@ fn a_prefix_of_no_position_is_refused() {
 fn a_clause_without_align_skip_is_refused_a_projected_prefix() {
     let fixture = fixture(ALWAYS_EQUAL);
     let mut letters = Letters::new(&fixture, vec![vec![0], vec![0]]);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let refusal = evaluate_projected_prefix(&fixture.clause, 1, &mut letters, &mut meter)
         .expect_err("a lockstep clause has no projection");
     assert!(matches!(refusal, TemporalRefusal::NotProjectionAligned));

@@ -7,8 +7,8 @@ use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
-    Charge, ChargePoint, ComparisonOperator, EffectiveId, FieldValue, Integer, IntegerInterval,
-    LimitKind, Meter, ObjectId, ObjectReference, Presence, Rational, RationalDomain, ScalarLimits,
+    ComparisonOperator, EffectiveId, FieldValue, Integer, IntegerInterval,
+    CancelCause, ObjectId, ObjectReference, Presence, Rational, RationalDomain,
     Undefined, Value, ValueType,
 };
 use filament_semantic_value::catalog::Category;
@@ -26,8 +26,9 @@ use fsl_eval::temporal::{
 };
 use fsl_forms::{BinaryOperator, Expression};
 use fsl_foundation::SourceIdentity;
+use fsl_foundation::stop_record::StopCause;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{check_clauses, PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::{check_clauses, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
@@ -88,7 +89,7 @@ impl WindowSource for Rows {
     fn admits(
         &mut self,
         position: TemporalPosition,
-        _: &mut Meter,
+        _: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         self.visited.push(position.index());
         Ok(WindowRead::Defined(row(&self.admit, position)))
@@ -97,7 +98,7 @@ impl WindowSource for Rows {
     fn value(
         &mut self,
         position: TemporalPosition,
-        _: &mut Meter,
+        _: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<WindowRead<Rational>, LetterStop> {
         if self.divides_by_zero.contains(&position.index()) {
             return Ok(WindowRead::Undefined(UndefinedCause::Kernel(
@@ -110,7 +111,7 @@ impl WindowSource for Rows {
     fn predicate(
         &mut self,
         position: TemporalPosition,
-        _: &mut Meter,
+        _: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         Ok(WindowRead::Defined(row(&self.predicate, position)))
     }
@@ -134,7 +135,7 @@ fn read(
     limit: u64,
     position: u64,
 ) -> Result<AtomReading, LetterStop> {
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     atom.evaluate(
         trace,
         rows,
@@ -403,34 +404,11 @@ fn a_window_one_value_over_the_limit_stops() {
     assert_eq!(DEFAULT_MAX_WINDOW_VALUES, 1_048_576);
 }
 
-/// FR-194-AC-3: one evaluation over 20 values charges 20 work units. A
-/// filter that admits 10 of 20 positions still charges 20: the unit is the
-/// window position visited, not the value gathered.
+/// FR-194-AC-3: a cancelled handle stops the aggregate `Incomplete`, with no
+/// value.
 #[trace("TC-629", "FR-194-AC-3")]
 #[test]
-fn each_window_position_visited_charges_one_work_unit() {
-    let atom = AggregateAtom::new(
-        term(AggregateKind::Sum, PastWindow::Positions { a: 0, b: 19 }, 1),
-        ComparisonOperator::GreaterOrEqual,
-        whole(0),
-    );
-    let trace = WindowTrace::positions(20);
-    let work = |mut rows: Rows| {
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        atom.evaluate(&trace, &mut rows, 20, TemporalPosition::new(19), &mut meter)
-            .expect("the window is within the limit");
-        meter.consumed(LimitKind::WorkUnits)
-    };
-    assert_eq!(work(Rows::values(&[1; 20])), 20);
-    let half: Vec<bool> = (0..20).map(|position| position % 2 == 0).collect();
-    let filtered = Rows::new(half, vec![whole(1); 20], vec![false; 20]);
-    assert_eq!(work(filtered), 20);
-}
-
-/// FR-194-AC-3: an exhausted work budget stops the aggregate `Incomplete`.
-#[trace("TC-629", "FR-194-AC-3")]
-#[test]
-fn an_exhausted_budget_stops_the_aggregate_without_a_value() {
+fn a_cancelled_handle_stops_the_aggregate_without_a_value() {
     let atom = AggregateAtom::new(
         term(
             AggregateKind::Count,
@@ -441,26 +419,18 @@ fn an_exhausted_budget_stops_the_aggregate_without_a_value() {
         whole(0),
     );
     let mut rows = Rows::values(&[1; 20]);
-    let mut meter = Meter::new(ScalarLimits {
-        work_units: 5,
-        ..SCALAR_LIMITS_UNLIMITED
-    });
+    let bounds = crate::support::route::cancelled(CancelCause::Deadline);
     let stop = atom
         .evaluate(
             &WindowTrace::positions(20),
             &mut rows,
             UNLIMITED,
             TemporalPosition::new(19),
-            &mut meter,
+            &mut crate::support::route::root(&bounds),
         )
-        .expect_err("five units cannot visit twenty values");
+        .expect_err("a cancelled handle visits no value");
     assert!(
-        matches!(&stop, LetterStop::Incomplete(record) if record.limit_kind == LimitKind::WorkUnits),
-        "{stop:?}"
-    );
-    // The per-window-position charge is named `temporal.visit` (FR-414-AC-8).
-    assert!(
-        matches!(&stop, LetterStop::Incomplete(record) if record.charge_point == ChargePoint::TemporalVisit),
+        matches!(&stop, LetterStop::Incomplete(record) if record.cause == StopCause::Deadline),
         "{stop:?}"
     );
 }
@@ -593,9 +563,6 @@ struct Derived<'a, S> {
     rows: S,
     limit: u64,
     readings: Vec<AtomReading>,
-    /// The work units the aggregate itself charged, apart from the
-    /// evaluator's node-visit and letter-read units.
-    window_units: u64,
 }
 
 impl<'a, S: WindowSource> Derived<'a, S> {
@@ -606,7 +573,6 @@ impl<'a, S: WindowSource> Derived<'a, S> {
             rows,
             limit,
             readings: Vec::new(),
-            window_units: 0,
         }
     }
 }
@@ -616,13 +582,11 @@ impl<S: WindowSource> TemporalLetters for Derived<'_, S> {
         &mut self,
         _: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
-        let before = meter.consumed(LimitKind::WorkUnits);
-        let reading =
-            self.atom
-                .evaluate(self.trace, &mut self.rows, self.limit, position, meter)?;
-        self.window_units += meter.consumed(LimitKind::WorkUnits) - before;
+        let reading = self
+            .atom
+            .evaluate(self.trace, &mut self.rows, self.limit, position, ctx)?;
         self.readings.push(reading.clone());
         Ok(reading)
     }
@@ -630,7 +594,7 @@ impl<S: WindowSource> TemporalLetters for Derived<'_, S> {
     fn activation(
         &mut self,
         _: TemporalPosition,
-        _: &mut Meter,
+        _: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(AtomReading::True)
     }
@@ -640,7 +604,7 @@ fn run(
     atom: &AggregateAtom,
     errors: Vec<bool>,
     limit: u64,
-    budget: ScalarLimits,
+    bounds: &filament_exact::Bounds,
 ) -> (TemporalOutcome, Vec<AtomReading>) {
     let len = errors.len();
     let trace = WindowTrace::positions(u64::try_from(len).expect("small"));
@@ -650,21 +614,21 @@ fn run(
         Rows::new(errors, vec![whole(0); len], vec![false; len]),
         limit,
     );
-    let mut meter = Meter::new(budget);
+    let mut ctx = crate::support::route::root(bounds);
     let outcome = evaluate(
         &clause(),
         TemporalTrace::Finite {
             len: u64::try_from(len).expect("small"),
         },
         &mut letters,
-        &mut meter,
+        &mut ctx,
     )
     .expect("the trace is readable");
     (outcome, letters.readings)
 }
 
 fn settle(atom: &AggregateAtom, errors: Vec<bool>) -> (TemporalOutcome, Vec<AtomReading>) {
-    run(atom, errors, UNLIMITED, SCALAR_LIMITS_UNLIMITED)
+    run(atom, errors, UNLIMITED, &crate::support::route::bounds())
 }
 
 /// FR-194-AC-4: the temporal evaluator receives the aggregate as a Boolean
@@ -755,7 +719,7 @@ fn a_window_over_the_limit_settles_the_run_with_the_limit_record() {
         whole(0),
     );
     // The window at position 2 holds 3 values, one more than the limit 2.
-    let (outcome, _) = run(&count, vec![true; 20], 2, SCALAR_LIMITS_UNLIMITED);
+    let (outcome, _) = run(&count, vec![true; 20], 2, &crate::support::route::bounds());
     let TemporalOutcome::WindowLimitReached(limit) = &outcome else {
         panic!("the oversized window reaches its configured limit")
     };
@@ -771,20 +735,17 @@ fn a_window_over_the_limit_settles_the_run_with_the_limit_record() {
     assert_eq!(outcome.category(), Category::Incomplete);
 
     // A limit that admits every window the clause reads does not stop it.
-    let (outcome, _) = run(&count, vec![true; 20], 20, SCALAR_LIMITS_UNLIMITED);
+    let (outcome, _) = run(&count, vec![true; 20], 20, &crate::support::route::bounds());
     assert!(matches!(outcome, TemporalOutcome::Holds));
 
     let (outcome, _) = run(
         &count,
         vec![true; 20],
         UNLIMITED,
-        ScalarLimits {
-            work_units: 3,
-            ..SCALAR_LIMITS_UNLIMITED
-        },
+        &crate::support::route::cancelled(CancelCause::Deadline),
     );
     assert!(
-        matches!(&outcome, TemporalOutcome::Incomplete(record) if record.limit_kind == LimitKind::WorkUnits),
+        matches!(&outcome, TemporalOutcome::Incomplete(record) if record.cause == StopCause::Deadline),
         "{outcome:?}"
     );
 }
@@ -894,7 +855,7 @@ impl Observed {
         position: u64,
     ) -> AtomReading {
         let mut source = self.source(expressions);
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         atom.evaluate(
             trace,
             &mut source,
@@ -1006,7 +967,7 @@ fn an_undefined_value_filter_or_predicate_stops_the_window_at_its_first_position
         &clause(),
         TemporalTrace::Finite { len: 4 },
         &mut letters,
-        &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the trace is readable");
     let TemporalOutcome::Undefined(undefined) = &outcome else {
@@ -1100,7 +1061,7 @@ fn an_undefined_value_filter_or_predicate_stops_the_window_at_its_first_position
         &clause(),
         TemporalTrace::Finite { len: 4 },
         &mut letters,
-        &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the trace is readable");
     // The guarded sum holds one value at position 0, the first position the
@@ -1148,14 +1109,13 @@ fn an_undefined_value_filter_or_predicate_stops_the_window_at_its_first_position
 
 /// FR-194-AC-6: over `x` values `1, 0, 2, 3` the window is read oldest
 /// position first and stops at position 1: the atom at position 3 is
-/// undefined and charges 2 visit units (a newest-first visit would charge
-/// 3), the clause is undefined at position 1 having charged 3 visit units
-/// over positions 0 and 1, and `max_window_values` 2 does not turn the
-/// atom `Incomplete`, because the third admitted value is not reached. A
-/// filter that rejects 10 of 20 positions charges 20 visit units.
+/// undefined having visited positions 0 and 1 (a newest-first visit would
+/// visit 3), the clause is undefined at position 1, and `max_window_values`
+/// 2 does not turn the atom `Incomplete`, because the third admitted value
+/// is not reached.
 #[trace("TC-629", "FR-194-AC-6")]
 #[test]
-fn the_window_is_read_oldest_first_and_charges_only_the_positions_visited() {
+fn the_window_is_read_oldest_first_and_visits_only_the_positions_it_needs() {
     let sum = atom_of(
         AggregateKind::Sum,
         PastWindow::Positions { a: 0, b: 3 },
@@ -1175,7 +1135,7 @@ fn the_window_is_read_oldest_first_and_charges_only_the_positions_visited() {
 
     for limit in [UNLIMITED, 2] {
         let mut source = rows();
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let reading = sum.evaluate(
             &trace,
             &mut source,
@@ -1188,7 +1148,6 @@ fn the_window_is_read_oldest_first_and_charges_only_the_positions_visited() {
             division_by_zero(),
             "limit {limit}"
         );
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 2, "limit {limit}");
         assert_eq!(source.visited, vec![0, 1], "limit {limit}");
     }
 
@@ -1197,7 +1156,7 @@ fn the_window_is_read_oldest_first_and_charges_only_the_positions_visited() {
         &clause(),
         TemporalTrace::Finite { len: 4 },
         &mut letters,
-        &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the trace is readable");
     let TemporalOutcome::Undefined(undefined) = &outcome else {
@@ -1212,7 +1171,6 @@ fn the_window_is_read_oldest_first_and_charges_only_the_positions_visited() {
         letters.readings,
         vec![AtomReading::True, division_by_zero()]
     );
-    assert_eq!(letters.window_units, 3);
 
     let wide = atom_of(
         AggregateKind::Sum,
@@ -1223,29 +1181,28 @@ fn the_window_is_read_oldest_first_and_charges_only_the_positions_visited() {
     );
     let half: Vec<bool> = (0..20).map(|position| position % 2 == 0).collect();
     let mut filtered = Rows::new(half, vec![whole(1); 20], vec![false; 20]);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
     wide.evaluate(
         &WindowTrace::positions(20),
         &mut filtered,
         20,
         TemporalPosition::new(19),
-        &mut meter,
+        &mut crate::ctx(),
     )
     .expect("the window is within the limit");
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 20);
+    assert_eq!(filtered.visited, (0..20).collect::<Vec<u64>>());
 }
 
 /// `ObservedWindowSource` reads each kind of expression result at a trace
 /// position: an integer value is a number, a non-Boolean condition is a
 /// fault and not a `false`, a missing expression is a fault, a position
 /// without an environment is a fault, a failed call or a refused result
-/// stops the run with its record kept, and an exhausted budget is
+/// stops the run with its record kept, and a cancelled handle is
 /// `Incomplete`.
 #[trace("TC-629")]
 #[test]
 fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
     let at = TemporalPosition::new;
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let observed = Observed::new(&[2, 1, 0, 4]);
     let integer = observed.check(&x(), None);
 
@@ -1352,7 +1309,7 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
     assert_fault(source.value(at(1), &mut meter), "window-expression-refused");
     assert!(matches!(source.stopped(), Some(HoldsStop::Refused { .. })));
 
-    // An exhausted budget is `Incomplete`, not a value.
+    // A cancelled handle is `Incomplete`, not a value.
     let sum = observed.check(
         &Expression::binary(BinaryOperator::Add, x(), Expression::integer(1_i64)),
         None,
@@ -1361,16 +1318,13 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
         value: Some(&sum),
         ..ObservedWindowExpressions::default()
     };
-    let mut broke = Meter::new(ScalarLimits {
-        work_units: 0,
-        ..SCALAR_LIMITS_UNLIMITED
-    });
+    let cancelled = crate::support::route::cancelled(CancelCause::Deadline);
     let stop = observed
         .source(adding)
-        .value(at(0), &mut broke)
-        .expect_err("no budget to add");
+        .value(at(0), &mut crate::support::route::root(&cancelled))
+        .expect_err("a cancelled handle adds nothing");
     assert!(
-        matches!(&stop, LetterStop::Incomplete(record) if record.limit_kind == LimitKind::WorkUnits),
+        matches!(&stop, LetterStop::Incomplete(record) if record.cause == StopCause::Deadline),
         "{stop:?}"
     );
 }
@@ -1405,82 +1359,6 @@ fn an_undefined_position_at_the_limit_is_undefined_and_not_an_overflow() {
             position: TemporalPosition::new(2),
         }
     ));
-}
-
-/// A source that charges one work unit for each value it reads.
-struct Charging(Rows);
-
-impl WindowSource for Charging {
-    fn admits(
-        &mut self,
-        position: TemporalPosition,
-        meter: &mut Meter,
-    ) -> Result<WindowRead<bool>, LetterStop> {
-        self.0.admits(position, meter)
-    }
-
-    fn value(
-        &mut self,
-        position: TemporalPosition,
-        meter: &mut Meter,
-    ) -> Result<WindowRead<Rational>, LetterStop> {
-        meter.charge(Charge::new(ChargePoint::CollectionVisit))?;
-        self.0.value(position, meter)
-    }
-
-    fn predicate(
-        &mut self,
-        position: TemporalPosition,
-        meter: &mut Meter,
-    ) -> Result<WindowRead<bool>, LetterStop> {
-        self.0.predicate(position, meter)
-    }
-}
-
-/// The value past `max_window_values` is read before the limit is checked,
-/// so an undefined one can win over the overflow. That read is charged, and
-/// when it exhausts the work budget the run stops on the budget
-/// (`Incomplete`, work units), not on the limit. FR-194 is silent on that
-/// order; this pins the behaviour.
-#[trace("TC-629")]
-#[test]
-fn the_read_past_the_limit_is_charged_and_the_budget_stops_before_the_limit() {
-    let sum = atom_of(
-        AggregateKind::Sum,
-        PastWindow::Positions { a: 0, b: 2 },
-        1,
-        ComparisonOperator::GreaterOrEqual,
-        whole(0),
-    );
-    let trace = WindowTrace::positions(3);
-    // Three visits and three value reads: two admitted values and the one
-    // past the limit 2.
-    let outcome = |work_units: u64| {
-        let mut meter = Meter::new(ScalarLimits {
-            work_units,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
-        sum.evaluate(
-            &trace,
-            &mut Charging(Rows::values(&[1, 1, 1])),
-            2,
-            TemporalPosition::new(2),
-            &mut meter,
-        )
-    };
-    let stop = outcome(6).expect_err("the third value exceeds the limit");
-    assert!(matches!(
-        stop,
-        LetterStop::WindowLimit(record) if record == WindowLimitReached {
-            limit: 2,
-            value: 3,
-            setting: MAX_WINDOW_VALUES_SETTING,
-            position: TemporalPosition::new(2),
-        }
-    ));
-    assert!(
-        matches!(outcome(5), Err(LetterStop::Incomplete(record)) if record.limit_kind == LimitKind::WorkUnits)
-    );
 }
 
 fn stamped(stamps: &[i64]) -> (WindowTrace, Rows) {

@@ -8,14 +8,12 @@
 //! compared are the ones the call returns, not ones a test builds.
 
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use filament_exact::{Meter, ScalarLimits};
 use fsl_eval::temporal::evidence::{
     evaluate_temporal_evidence, CaptureFact, EvaluatedEvidence, Evicted, EvidenceCounter,
     EvidenceRequest, Payload, Receipt, Relation, TemporalEvidenceLimits,
 };
 use fsl_eval::temporal::{ClockCover, OrderKey, ProgressLedger, Valuation};
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -362,22 +360,6 @@ fn each_member_of_a_request_changes_its_result_identity_and_leaves_the_first_res
             identity_of(&base_env, &one),
         ));
     }
-    // The meter's work-unit ceiling.
-    let metered = |work_units: u64| {
-        let mut meter = Meter::new(ScalarLimits {
-            work_units,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
-        let result = evaluate_temporal_evidence(
-            &crate::temporal_activation::producer(),
-            &base_env.subject(&[]),
-            &base,
-            &mut meter,
-        )
-        .expect("a result");
-        result.result().result_identity.as_bytes().to_vec()
-    };
-    variants.push(("meter ceiling".to_owned(), metered(1_000_000)));
 
     for (name, identity) in &variants {
         assert_ne!(identity, &reference, "{name}");

@@ -14,7 +14,7 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use fsl_semantics::source::{ClauseCheck, TemporalClauseFacts};
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Rational};
 use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TimedTrace,
@@ -22,7 +22,7 @@ use fsl_eval::temporal::{
 use fsl_foundation::SourceIdentity;
 use fsl_package::ClockConfiguration;
 use fsl_semantics::check::{
-    check_clauses, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
+    check_clauses, PackageDeclarations, 
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
@@ -106,7 +106,7 @@ impl TemporalLetters for Samples<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let Some(FormulaNode::Holds) = self.clause.formula().nodes().get(atom.index()) else {
             panic!("the letter reads only holds atoms");
@@ -132,7 +132,7 @@ impl TemporalLetters for Samples<'_> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("no `when` condition");
     }
@@ -171,7 +171,7 @@ fn a_timed_clause_over_a_record_trace_subject_is_checked_and_evaluated_pointwise
             facts: &facts,
             samples,
         };
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         evaluate_timed_at(
             &clause,
             &trace,
@@ -242,7 +242,7 @@ fn timed_intervals_compare_rational_stamps_exactly() {
             facts: &facts,
             samples: vec![(false, false), (false, true)],
         };
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         evaluate_timed_at(
             &clause,
             &trace,
@@ -280,7 +280,7 @@ fn a_later_stamp_completes_a_timed_window_without_through() {
             facts: &facts,
             samples,
         };
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         evaluate_timed_at(
             &clause,
             &TimedTrace::new(stamps).unwrap(),
@@ -333,7 +333,7 @@ fn a_role_clock_clause_reads_its_bounds_in_its_binding_unit() {
             facts: &facts,
             samples: vec![(false, false), (false, true)],
         };
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         evaluate_timed_at(
             &clause,
             &TimedTrace::new(stamps).unwrap(),

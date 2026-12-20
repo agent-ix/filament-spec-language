@@ -14,12 +14,11 @@ use filament_checked::model::temporal::{
     Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId,
     TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{Integer, Meter, NodeKey, PathSegment, Rational, ValueType};
+use filament_exact::{Integer, NodeKey, PathSegment, Rational, ValueType};
 use fsl_eval::temporal::{
     AtomReading, ClauseStream, LetterStop, TemporalLetters, TemporalOutcome, TemporalOutcomeView,
     TemporalPosition, TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep,
 };
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 const DEPTH: usize = 100_000;
@@ -213,7 +212,7 @@ impl TemporalLetters for Fixed {
         &mut self,
         atom: FormulaNodeId,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(match self.0.get(&atom.index()) {
             Some(true) => AtomReading::True,
@@ -224,7 +223,7 @@ impl TemporalLetters for Fixed {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(AtomReading::True)
     }
@@ -283,7 +282,7 @@ fn alternating_scans(depth: usize) -> Vec<FormulaNode> {
 /// The stream's outcome after one position where both atoms are false.
 fn stream_outcome(depth: usize) -> TemporalOutcomeView {
     let clause = clause(formula(alternating_scans(depth)));
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let mut stream = ClauseStream::open(&clause, &mut meter)
         .expect("a position profile")
         .expect("an unlimited meter");

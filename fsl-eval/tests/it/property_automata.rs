@@ -13,7 +13,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Meter;
 use fsl_eval::automaton::{
     translate, translate_counted, translate_negation, Atom, AtomSymmetry, AutomatonError,
     AutomatonKind, Gba, GbaBuilder, Guard, Letter, Monitor, PropertyAutomaton, StateId,
@@ -22,7 +21,6 @@ use fsl_eval::temporal::{
     evaluate, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalTrace,
 };
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
@@ -47,7 +45,7 @@ fn subject_with(profile: &str, activation: &str, body: &str) -> Subject {
     let mut property = translate(
         &fixture.clause,
         LIMIT,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|why| panic!("{body}: {why}"));
     let gba = property
@@ -76,7 +74,7 @@ fn counted(body: &str) -> Subject {
     let mut property = translate_counted(
         &fixture.clause,
         LIMIT,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|why| panic!("{body}: {why}"));
     let gba = property
@@ -95,7 +93,7 @@ fn counted_infinite(body: &str) -> Subject {
     let mut property = translate_counted(
         &fixture.clause,
         LIMIT,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|why| panic!("{body}: {why}"));
     let gba = property
@@ -113,7 +111,7 @@ fn translation_of(body: &str) -> Result<PropertyAutomaton, AutomatonError> {
     translate(
         &fixture(INFINITE, "c: Counter", ORIGIN, body).clause,
         LIMIT,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
 }
 
@@ -142,7 +140,7 @@ impl TemporalLetters for WordLetters<'_> {
         &mut self,
         node: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = self
             .property
@@ -156,7 +154,7 @@ impl TemporalLetters for WordLetters<'_> {
     fn activation(
         &mut self,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let when = self.property.when().expect("the clause has a `when`");
         Ok(reading(self.letter(position).holds(when)))
@@ -195,7 +193,7 @@ fn evaluator_holds(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> 
         word,
         loop_edge_counts,
     };
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     match evaluate(&subject.fixture.clause, trace, &mut letters, &mut meter) {
         Ok(TemporalOutcome::Holds) => true,
         Ok(TemporalOutcome::Violated { .. }) => false,
@@ -564,7 +562,7 @@ fn a_counted_lasso_answers_to_counted_distance() {
         let mut property = translate_counted(
             &fixture.clause,
             LIMIT,
-            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            filament_exact::Cancel::new(),
         )
         .unwrap_or_else(|why| panic!("{body}: {why}"));
         let gba = property
@@ -732,7 +730,7 @@ fn a_safety_monitor_rejects_exactly_the_bad_prefixes() {
             translate(
                 &subject.fixture.clause,
                 LIMIT,
-                filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                filament_exact::Cancel::new(),
             )
             .expect("the clause translates"),
             LIMIT,
@@ -884,7 +882,7 @@ fn the_automaton_state_limit_counts_the_states_the_product_reaches() {
     let mut property = translate(
         &fixture.clause,
         100,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .expect("translation reaches no state");
     assert_eq!(property.reached_states(), 0);
@@ -912,7 +910,7 @@ fn the_automaton_state_limit_counts_the_states_the_product_reaches() {
     let mut whole = translate(
         &fixture.clause,
         100,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .expect("translation reaches no state");
     assert_eq!(
@@ -1140,7 +1138,7 @@ fn lassos_agree_in(form: &Form, stem: usize, looped: usize, mode: Mode) -> (usiz
             subject.fixture.clause.profile(),
             LIMIT,
             normal.then_some(&symmetry),
-            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            filament_exact::Cancel::new(),
         )
         .unwrap_or_else(|why| panic!("{body}: {why}"));
         subject.gba = subject
@@ -1751,14 +1749,6 @@ fn loose(subject: &Subject, longest: usize) {
     assert!(agree_on(subject, longest, false) > 0);
 }
 
-/// The scalar limits with only `work_units` bounded.
-fn work_limited(work_units: u64) -> filament_exact::ScalarLimits {
-    filament_exact::ScalarLimits {
-        work_units,
-        ..SCALAR_LIMITS_UNLIMITED
-    }
-}
-
 /// QSL-4271 FND-007 control: a translation whose caller's handle is already
 /// cancelled stops at the translation as `Cancelled`, not after it. No
 /// criterion states cancellation or work accounting for the property
@@ -1768,33 +1758,10 @@ fn translate_under_a_fired_cancel_is_cancelled() {
     let fixture = fixture(INFINITE, "c: Counter", ORIGIN, "always holds(a0)");
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let meter = Meter::new(SCALAR_LIMITS_UNLIMITED).with_cancel(cancel);
     assert_eq!(
-        translate(&fixture.clause, LIMIT, meter).err(),
+        translate(&fixture.clause, LIMIT, cancel).err(),
         Some(AutomatonError::Cancelled(
             filament_exact::CancelCause::Requested
         ))
-    );
-}
-
-/// QSL-4271 FND-007 control: a work limit of one unit admits the initial
-/// configuration and stops the next configuration the construction expands
-/// with the work refusal naming `work_units`, at the producer.
-#[test]
-fn translate_under_a_tiny_work_limit_stops_with_the_work_refusal() {
-    let fixture = fixture(
-        INFINITE,
-        "c: Counter",
-        ORIGIN,
-        "always (holds(a0) implies eventually holds(a1))",
-    );
-    let mut property = translate(&fixture.clause, LIMIT, Meter::new(work_limited(1)))
-        .expect("the initial configuration is one work unit");
-    assert_eq!(
-        property.explore().err(),
-        Some(AutomatonError::Work {
-            limit_kind: filament_exact::LimitKind::WorkUnits,
-            limit: 1,
-        })
     );
 }

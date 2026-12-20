@@ -16,14 +16,13 @@
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Integer, Meter, Rational, Undefined};
+use filament_exact::{Integer, Rational, Undefined};
 use filament_semantic_value::catalog::Category;
 use fsl_eval::temporal::{
     evaluate, AggregateAtom, AggregateSample, AtomReading, InsufficientData, LetterStop,
     SampledWindow, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace,
     UndefinedCause, UndefinedEvaluation, WindowTrace, DEFAULT_MAX_WINDOW_VALUES,
 };
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_laws::assert_temporal_outcome;
@@ -84,7 +83,7 @@ impl TemporalLetters for Counters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let at = usize::try_from(position.index()).expect("a small position");
         let level = self.levels[at];
@@ -158,7 +157,7 @@ impl TemporalLetters for Counters<'_> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("these clauses have no `when` condition");
     }
@@ -175,7 +174,7 @@ fn settle(activation: &str, body: &str, levels: &[i64]) -> (Fixture, TemporalOut
         &fx.clause,
         TemporalTrace::Finite { len },
         &mut letters,
-        &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the trace is readable");
     (fx, outcome)

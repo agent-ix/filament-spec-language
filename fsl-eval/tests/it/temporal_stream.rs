@@ -5,14 +5,13 @@
 //! dual, under the closed (event-position) and prefix (infinite-trace)
 //! readings, `on origin` and `on each`.
 
-use filament_exact::{LimitKind, Meter};
+use filament_exact::LimitKind;
 use fsl_eval::temporal::{
     evaluate, ClauseStream, TemporalOutcome, TemporalOutcomeView, TemporalPosition,
     TemporalRefusal, TemporalTrace,
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding;
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+use fsl_foundation::runtime_value_path::semantic_incomplete_equal;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{counters, fixture, Fixture, Forced, Letters, EVENT, INFINITE};
@@ -34,7 +33,7 @@ fn assert_stream_matches_batch(
                 output_bytes: 1_000_000,
             });
             assert!(
-                semantic_incomplete_equal_with_funding(&actual, &expected, &mut owner)
+                semantic_incomplete_equal(&actual, &expected, crate::shared_bounds(), &crate::support::route::builder(1 << 24), &mut owner)
                     .expect("finite retained-cause comparison funding")
             );
         }
@@ -70,7 +69,7 @@ fn batch(
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     let mut letters = Letters::new(fixture, counters(levels));
     letters.forced = forced.to_vec();
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let len = u64::try_from(levels.len()).expect("a short trace");
     evaluate(
         &fixture.clause,
@@ -84,7 +83,7 @@ fn batch(
 /// position that its outcome is the batch outcome over that prefix, and
 /// return the most residuals it held after any position.
 fn agree(fixture: &Fixture, levels: &[i64], forced: &[(u64, &'static str, Forced)]) -> u64 {
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let mut stream = ClauseStream::open(&fixture.clause, &mut meter)
         .expect("the profile is a position profile")
         .expect("an unlimited meter");
@@ -199,7 +198,7 @@ fn stopped_readings_stream_equal_the_batch_run() {
 #[trace("FR-820-AC-2", "TC-2320")]
 fn each_position_charges_its_own_work() {
     let fixture = fixture(INFINITE, "c: Counter", ORIGIN, "always holds(c.level <= 2)");
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let mut stream = ClauseStream::open(&fixture.clause, &mut meter)
         .expect("a position profile")
         .expect("an unlimited meter");
@@ -207,7 +206,7 @@ fn each_position_charges_its_own_work() {
     let mut letters = Letters::new(&fixture, counters(&levels));
     let mut charges = Vec::new();
     for index in 0..200 {
-        let mut step = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut step = crate::ctx();
         stream
             .push(
                 &fixture.clause,
@@ -331,7 +330,7 @@ fn a_stream_restored_from_its_state_form_reads_on_as_the_original() {
     ] {
         let fixture = fixture(INFINITE, "c: Counter", EACH, body);
         for levels in sequences(4) {
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let mut meter = crate::ctx();
             let mut letters = Letters::new(&fixture, counters(&levels));
             let mut whole = ClauseStream::open(&fixture.clause, &mut meter)
                 .expect("a position profile")
@@ -371,7 +370,7 @@ fn a_stream_restored_from_its_state_form_reads_on_as_the_original() {
                         output_bytes: 1_000_000,
                     });
                     assert!(
-                        semantic_incomplete_equal_with_funding(&resumed, &whole, &mut owner)
+                        semantic_incomplete_equal(&resumed, &whole, crate::shared_bounds(), &crate::support::route::builder(1 << 24), &mut owner)
                             .expect("finite retained-cause comparison funding")
                     );
                 }

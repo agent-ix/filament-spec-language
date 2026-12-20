@@ -1161,7 +1161,7 @@ fn property_automaton_keys_are_independent_of_state_numbering() {
         let mut automaton = fsl_eval::automaton::translate(
             &fixture.clause,
             256,
-            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            filament_exact::Cancel::new(),
         )
         .expect("the clause translates");
         let initial = automaton.initial().expect("initial state fits");
@@ -1288,12 +1288,12 @@ fn reached_tp4_engine_states_resolve_to_fr338_keys() {
                 SubjectKind::Ordinary => fsl_eval::automaton::translate(
                     &fixture.clause,
                     256,
-                    filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                    filament_exact::Cancel::new(),
                 ),
                 SubjectKind::Protocol => fsl_eval::automaton::translate_counted(
                     &fixture.clause,
                     256,
-                    filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                    filament_exact::Cancel::new(),
                 ),
             }
             .expect("the clause translates");
@@ -1334,12 +1334,12 @@ fn reached_tp4_engine_states_resolve_to_fr338_keys() {
                 SubjectKind::Ordinary => fsl_eval::automaton::translate(
                     &fixture.clause,
                     256,
-                    filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                    filament_exact::Cancel::new(),
                 ),
                 SubjectKind::Protocol => fsl_eval::automaton::translate_counted(
                     &fixture.clause,
                     256,
-                    filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                    filament_exact::Cancel::new(),
                 ),
             }
             .expect("the clause translates");
@@ -1413,7 +1413,7 @@ fn reached_tp3_monitor_states_resolve_to_fr338_keys() {
         let automaton = fsl_eval::automaton::translate(
             &fixture.clause,
             256,
-            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            filament_exact::Cancel::new(),
         )
         .expect("the clause translates");
         let mut monitor = Monitor::bad_prefix(automaton, 256).expect("a safety automaton");
@@ -1477,7 +1477,7 @@ fn reached_on_each_tp3_monitor_states_resolve_to_fr338_keys() {
         let automaton = fsl_eval::automaton::translate(
             &fixture.clause,
             256,
-            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            filament_exact::Cancel::new(),
         )
         .expect("the clause translates");
         let mut monitor = Monitor::bad_prefix(automaton, 256).expect("a safety automaton");
@@ -1546,7 +1546,7 @@ fn reached_protocol_tp3_monitor_states_resolve_to_normal_form_keys() {
         let automaton = fsl_eval::automaton::translate_counted(
             &fixture.clause,
             256,
-            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            filament_exact::Cancel::new(),
         )
         .expect("the clause translates");
         let mut monitor = Monitor::bad_prefix(automaton, 256).expect("a safety automaton");
@@ -1593,7 +1593,7 @@ fn monitor_key(body: &str, positions: &[&[usize]]) -> String {
     let automaton = fsl_eval::automaton::translate(
         &fixture.clause,
         256,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .expect("the clause translates");
     let mut monitor = Monitor::bad_prefix(automaton, 256).expect("a safety automaton");
@@ -2788,7 +2788,7 @@ fn sibling_state_algebras_apply_the_same_explicit_identity_allowance() {
     let mut automaton = fsl_eval::automaton::translate(
         &live.clause,
         256,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .unwrap();
     let initial = automaton.initial().unwrap();

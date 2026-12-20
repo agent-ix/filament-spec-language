@@ -5,7 +5,7 @@
 
 use ix_trace_rs::trace;
 
-use filament_exact::{Integer, Meter, Rational, ScalarLimits};
+use filament_exact::{Integer, Rational};
 use fsl_eval::temporal::{
     timed_accumulate, timed_delay_fraction, timed_elapsed, timed_fraction, timed_steps,
     timed_weighted_fraction, MeasureReading, TemporalPosition, TimedTrace,
@@ -33,29 +33,13 @@ fn only(length: usize, at: &[usize]) -> Vec<bool> {
     (0..length).map(|position| at.contains(&position)).collect()
 }
 
-fn meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: 256,
-        decimal_digits: 256,
-        scale_expansion: 256,
-        text_input_bytes: 4096,
-        text_scalars: 4096,
-        normalized_scalars: 4096,
-        unit_edges: 256,
-        value_occurrences: 4096,
-        work_units: 4096,
-        result_units: 4096,
-        projection_bytes: 4096,
-    })
-}
-
 fn fraction(trace: &TimedTrace, from: u64, holds: &[bool], horizon: u64) -> MeasureReading {
     timed_fraction(
         trace,
         TemporalPosition::new(from),
         holds,
         &number(horizon),
-        &mut meter(),
+        &mut crate::ctx(),
     )
     .expect("a represented position")
 }
@@ -67,7 +51,7 @@ fn steps(trace: &TimedTrace, from: &[bool], until: &[bool], horizon: u64) -> Mea
         from,
         until,
         &number(horizon),
-        &mut meter(),
+        &mut crate::ctx(),
     )
     .expect("a represented position")
 }
@@ -79,7 +63,7 @@ fn elapsed(trace: &TimedTrace, from: &[bool], until: &[bool], horizon: u64) -> M
         from,
         until,
         &number(horizon),
-        &mut meter(),
+        &mut crate::ctx(),
     )
     .expect("a represented position")
 }
@@ -171,7 +155,7 @@ fn accumulate_sums_the_rewards_of_the_steps_between_the_two_positions() {
             until,
             &rewards,
             &number(5),
-            &mut meter(),
+            &mut crate::ctx(),
         )
         .expect("a represented position")
     };
@@ -191,7 +175,7 @@ fn a_weighted_fraction_weighs_the_step_or_the_delay_that_leaves_a_position() {
             holds,
             &stamps(weights),
             &number(5),
-            &mut meter(),
+            &mut crate::ctx(),
         )
         .expect("a represented position")
     };
@@ -208,7 +192,7 @@ fn a_weighted_fraction_weighs_the_step_or_the_delay_that_leaves_a_position() {
             TemporalPosition::new(0),
             &only(2, &[0]),
             &number(4),
-            &mut meter(),
+            &mut crate::ctx(),
         )
         .expect("a represented position"),
         value(1, 4)
@@ -235,7 +219,7 @@ fn a_delay_weight_clips_the_step_that_crosses_the_horizon() {
             TemporalPosition::new(0),
             holds,
             &number(4),
-            &mut meter(),
+            &mut crate::ctx(),
         )
         .expect("a represented position")
     };
@@ -299,7 +283,7 @@ fn a_time_lock_before_the_window_completes_counts_zero() {
             &holds,
             &stamps(&[1, 0]),
             &number(horizon),
-            &mut meter(),
+            &mut crate::ctx(),
         )
         .expect("a represented position")
     };
@@ -309,7 +293,7 @@ fn a_time_lock_before_the_window_completes_counts_zero() {
             TemporalPosition::new(0),
             &holds,
             &number(horizon),
-            &mut meter(),
+            &mut crate::ctx(),
         )
         .expect("a represented position")
     };
@@ -341,7 +325,7 @@ fn a_window_of_no_weight_has_no_value_but_its_unweighted_fraction_does() {
             &holds,
             &stamps(&[0, 0]),
             &number(1),
-            &mut meter(),
+            &mut crate::ctx(),
         )
         .expect("a represented position"),
         NoWeight

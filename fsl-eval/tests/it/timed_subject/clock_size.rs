@@ -3,10 +3,10 @@
 
 use super::*;
 use filament_exact::{
-    Cancel, Charge, ChargePoint, LimitKind, Meter, ReservationDenied, Value, WorkScope,
+    Cancel, LimitKind, Value, 
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{GuardedStep, ModelKeyBudget, ModelRestoreBudget, ModelSimState};
+use fsl_eval::simulation::model::{GuardedStep, ModelSimState};
 use fsl_eval::simulation::StateKey;
 use fsl_semantics::model::observation::{AdmissionFailure, PathStep};
 use std::collections::BTreeSet;
@@ -1124,7 +1124,6 @@ fn clock_size_reads_the_frame_granted_successor_on_both_routes() {
 #[test]
 #[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
 fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
-    use filament_exact::ChargeAdmission;
     use fsl_eval::simulation::{model::ModelKeyError, ExpansionLimit};
 
     let world = dynamic_size_world(1, vec![timer(0, Some(0)), timer(1, Some(1))], true)

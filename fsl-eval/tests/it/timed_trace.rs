@@ -19,7 +19,7 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{ChargePoint, Integer, Meter, Rational, ScalarLimits, Undefined};
+use filament_exact::{Integer, Rational, Undefined};
 use fsl_eval::automaton::{translate_position_negation, Atom, Letter, TimedClaim};
 use fsl_eval::temporal::{
     evaluate, evaluate_timed_at, AtomReading, LetterStop, PositionRefusal, TemporalLetters,
@@ -27,7 +27,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, ModelTimeSource, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
+    check_clauses, ModelTimeSource, PackageDeclarations, 
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
@@ -223,7 +223,7 @@ impl TemporalLetters for Levels<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let Some(FormulaNode::Holds) = self
             .fixture
@@ -261,7 +261,7 @@ impl TemporalLetters for Levels<'_> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("these clauses have no `when` condition");
     }
@@ -282,7 +282,11 @@ fn timed_population_denial_cannot_be_replaced_by_formula_work() {
     }
 
     impl TemporalLetters for Denied<'_> {
-        fn begin_position(&mut self, at: TemporalPosition) -> Result<(), LetterStop> {
+        fn begin_position(
+            &mut self,
+            at: TemporalPosition,
+            _: &fsl_eval::context::EvalContext<'_>,
+        ) -> Result<(), LetterStop> {
             if at.index() == 1 {
                 return Err(LetterStop::PopulationRefused {
                     at,
@@ -296,7 +300,7 @@ fn timed_population_denial_cannot_be_replaced_by_formula_work() {
             &mut self,
             atom: FormulaNodeId,
             at: TemporalPosition,
-            meter: &mut Meter,
+            meter: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             assert_eq!(at.index(), 0, "only the admitted position reads atoms");
             self.letters.atom(atom, at, meter)
@@ -305,7 +309,7 @@ fn timed_population_denial_cannot_be_replaced_by_formula_work() {
         fn activation(
             &mut self,
             at: TemporalPosition,
-            meter: &mut Meter,
+            meter: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             self.letters.activation(at, meter)
         }
@@ -318,10 +322,10 @@ fn timed_population_denial_cannot_be_replaced_by_formula_work() {
         count: 2,
     };
     let trace = TimedTrace::through(vec![ms(0), ms(2)], ms(2)).unwrap();
-    for (body, work_units, earlier_violation) in [
-        ("true", 1, false),
-        ("eventually[2 ms, 2 ms] holds(c.level = 1)", 100, false),
-        ("always holds(c.level = 1)", 100, true),
+    for (body, earlier_violation) in [
+        ("true", false),
+        ("eventually[2 ms, 2 ms] holds(c.level = 1)", false),
+        ("always holds(c.level = 1)", true),
     ] {
         let fixture = timed(body);
         let mut letters = Denied {
@@ -332,10 +336,7 @@ fn timed_population_denial_cannot_be_replaced_by_formula_work() {
             },
             refusal: refusal.clone(),
         };
-        let mut meter = Meter::new(ScalarLimits {
-            work_units,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
+        let mut meter = crate::ctx();
         let result = evaluate_timed_at(
             &fixture.clause,
             &trace,
@@ -367,7 +368,7 @@ fn at_fixture(fixture: &Fixture, stamps: &[u64], levels: &[i64], position: u64) 
         levels: levels.to_vec(),
         undefined_at: None,
     };
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     evaluate_timed_at(
         &fixture.clause,
         &trace,
@@ -501,7 +502,7 @@ fn timed_traces_and_timed_clauses_are_read_by_the_timed_evaluator_only() {
         levels: vec![0],
         undefined_at: None,
     };
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     assert!(matches!(
         evaluate_timed_at(
             &fixture.clause,
@@ -549,7 +550,7 @@ fn lasso_at(
         levels: levels.to_vec(),
         undefined_at: None,
     };
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     evaluate_timed_at(
         &fixture.clause,
         &trace,
@@ -631,13 +632,13 @@ fn a_timed_lasso_refuses_a_loop_that_is_not_time_divergent() {
 }
 
 /// One run of `body` on a timed lasso, with the stamps in `ms`, a loop
-/// delay of `delay`, the work budget `limits` and an optional undefined atom.
+/// delay of `delay`, the bounds `bounds` and an optional undefined atom.
 fn lasso_run(
     body: &str,
     (stamps, levels): (&[u64], &[i64]),
     (loop_start, delay): (u64, Rational),
     position: u64,
-    limits: ScalarLimits,
+    bounds: &filament_exact::Bounds,
     undefined_at: Option<usize>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     let fixture = timed(body);
@@ -648,7 +649,7 @@ fn lasso_run(
         levels: levels.to_vec(),
         undefined_at,
     };
-    let mut meter = Meter::new(limits);
+    let mut meter = crate::support::route::root(bounds);
     evaluate_timed_at(
         &fixture.clause,
         &trace,
@@ -690,27 +691,23 @@ fn a_bounded_until_reads_its_window_in_the_tail() {
     );
 }
 
-/// A work budget that runs out while a lasso is unrolled or scanned is
+/// A cancellation observed while a lasso is unrolled or scanned is
 /// `Incomplete`, not a truth value.
 #[trace("TC-686")]
 #[test]
-fn a_timed_lasso_stops_when_the_meter_runs_out() {
-    let limits = ScalarLimits {
-        work_units: 3,
-        ..SCALAR_LIMITS_UNLIMITED
-    };
+fn a_timed_lasso_stops_on_a_cancelled_handle() {
+    let bounds = crate::support::route::cancelled(filament_exact::CancelCause::Deadline);
     let outcome = lasso_run(
         "always eventually holds(c.level = 2)",
         (&[0, 1], &[0, 2]),
         (0, ms(2)),
         0,
-        limits,
+        &bounds,
         None,
     )
     .expect("the lasso is readable");
     assert!(
-        matches!(&outcome, TemporalOutcome::Incomplete(record)
-            if record.charge_point == ChargePoint::TemporalVisit),
+        matches!(&outcome, TemporalOutcome::Incomplete(_)),
         "{outcome:?}"
     );
 }
@@ -731,7 +728,7 @@ fn a_timed_lasso_refuses_an_unrolling_that_overflows() {
             (&[0], &[0]),
             (0, tiny),
             0,
-            SCALAR_LIMITS_UNLIMITED,
+            &crate::support::route::bounds(),
             None,
         ),
         Err(TemporalRefusal::TraceTooLong)
@@ -749,7 +746,7 @@ fn an_undefined_atom_on_a_timed_lasso_is_reported_at_its_position() {
         (&[0, 1, 2], &[0, 2, 0]),
         (0, ms(3)),
         0,
-        SCALAR_LIMITS_UNLIMITED,
+        &crate::support::route::bounds(),
         Some(1),
     )
     .expect("the lasso is readable");
@@ -785,7 +782,7 @@ fn the_position_negation_answers_to_the_timed_evaluator() {
         let mut property = translate_position_negation(
             &fixture.clause,
             1 << 16,
-            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            filament_exact::Cancel::new(),
         )
         .unwrap_or_else(|why| panic!("{body}: {why}"));
         let gba = property
@@ -848,7 +845,7 @@ fn the_position_negation_answers_to_the_timed_evaluator() {
                         &trace,
                         TemporalPosition::new(0),
                         &mut letters,
-                        &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+                        &mut crate::ctx(),
                     )
                     .expect("the lasso is readable");
                     let refuted = match outcome {
@@ -1248,7 +1245,7 @@ fn the_timed_claim_automaton_agrees_with_the_evaluator_on_random_lassos() {
                 &trace,
                 TemporalPosition::new(0),
                 &mut letters,
-                &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+                &mut crate::ctx(),
             )
             .expect("the lasso is readable");
             let refuted = match outcome {
@@ -1346,7 +1343,7 @@ fn the_repeated_interval_forms_agree_with_the_evaluator() {
                 &trace,
                 TemporalPosition::new(0),
                 &mut letters,
-                &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+                &mut crate::ctx(),
             )
             .expect("the lasso is readable")
             {
@@ -1446,7 +1443,7 @@ fn the_mitl_vectors_agree_with_the_evaluator() {
                 &trace,
                 TemporalPosition::new(0),
                 &mut letters,
-                &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+                &mut crate::ctx(),
             )
             .expect("the lasso is readable")
             {
@@ -1552,7 +1549,7 @@ fn evaluator_refutes(
             &trace,
             TemporalPosition::new(u64::try_from(position).expect("small")),
             &mut letters,
-            &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
+            &mut crate::ctx(),
         )
         .expect("the lasso is readable")
         {

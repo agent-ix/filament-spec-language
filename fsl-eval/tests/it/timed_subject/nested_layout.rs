@@ -2,7 +2,7 @@
 //! Nested record snapshots retain the full path of each clock across rank changes.
 
 use super::*;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
 use std::num::NonZeroU64;
 
 /// One clock per Timer and no other clocks. Open paths have two unbounded
@@ -183,7 +183,7 @@ fn sparse_snapshot_guards_and_arguments_use_original_paths() {
 #[trace("FR-230-AC-78")]
 fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
     use filament_exact::{CancelCause, ReservationDenied};
-    use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+    use fsl_eval::simulation::model::ModelKeyError;
 
     const ROWS: usize = 37;
     // The used bitmap is the only ROWS-wide charge immediately followed

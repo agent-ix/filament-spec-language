@@ -4,7 +4,7 @@
 use super::*;
 use filament_exact::{Cancel, CancelCause, ReservationDenied, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelKeyExpansionError};
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 
 pub(super) struct Budget {
     pub(super) requests: usize,
