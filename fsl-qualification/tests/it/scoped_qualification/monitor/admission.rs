@@ -59,7 +59,7 @@ impl fsl_qualification::qualification::runtime_i11::NativeI11Caller for Caller {
 
 fn assert_corpus_refusal(fixture: &Fixture, message: &str) {
     for reference in [false, true] {
-        let host = Host(Cell::new(0));
+        let host = Host(Cell::new(0), None);
         let caller = Caller(Cell::new(0));
         let mut inputs = fixture.inputs(&[A, B]);
         if reference {

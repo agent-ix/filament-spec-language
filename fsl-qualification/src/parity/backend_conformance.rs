@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared execution-contract assertions for every linked execution backend.
 
-use super::{compile_sources_with_models, UNMETERED};
+use super::{compile_sources_with_models, PARITY_VALUES};
 use filament_eval::{
-    CallFailure, ExecutionBackendChoice, FamilyOutcome, SessionLimits, UnsupportedCause,
+    CallFailure, ExecutionBackendChoice, FamilyOutcome, SessionLimits, StorageLimits,
+    UnsupportedCause,
 };
-use filament_exact::{Cancel, CancelCause, Integer, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Cancel, CancelCause, Integer, LimitKind, Outcome, Stop, Value, ValueLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     execute, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection, Executed,
@@ -13,6 +14,7 @@ use fsl_eval::execution::{
 };
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_replay_spine::route::{route_bounds, route_ctx};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 const SOURCE: &[u8] = br#"language "ix:native" edition "1-draft";
@@ -90,12 +92,14 @@ fn call(
     backend: &dyn SuppliedBackend,
     function: &str,
     arguments: Vec<Value>,
-    accounting: ScalarLimits,
+    accounting: ValueLimits,
     session: SessionLimits,
 ) -> Result<Executed, CallFailure> {
     let cancel = Cancel::new();
     let mut run =
         SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("contract run");
+    let bounds = route_bounds(accounting, &cancel);
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     execute(
         package,
         &ExecuteRequest {
@@ -111,7 +115,7 @@ fn call(
             prepare: PrepareLimits::default(),
             session,
         },
-        &mut Meter::new(accounting).with_cancel(cancel.clone()),
+        &mut ctx,
         &mut run,
         &cancel,
     )
@@ -143,7 +147,7 @@ pub fn scalar(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend) {
             backend,
             function,
             arguments,
-            UNMETERED,
+            PARITY_VALUES,
             SessionLimits::default(),
         )
         .expect("required common scalar executes");
@@ -179,6 +183,8 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
         .expect("backend prepares");
     let mut run =
         SuppliedRun::new(SuppliedLimits::default(), cancelled.clone()).expect("contract run");
+    let cancelled_bounds = route_bounds(PARITY_VALUES, &cancelled);
+    let mut cancelled_ctx = route_ctx(&cancelled_bounds, StorageLimits::default());
     let cancelled_call = prepared.call(fsl_eval::execution::PreparedCall {
         entry: &name("seven"),
         arguments: &[],
@@ -186,7 +192,7 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
         limits: &fsl_eval::execution::CallLimits {
             session: SessionLimits::default(),
         },
-        meter: &mut Meter::new(UNMETERED).with_cancel(cancelled.clone()),
+        ctx: &mut cancelled_ctx,
         run: &mut run,
         cancel: &cancelled,
     });
@@ -194,9 +200,9 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
         cancelled_call,
         Err(CallFailure::Cancelled(CancelCause::Requested))
     ));
-    let mut accounting = UNMETERED;
-    accounting.work_units = 0;
-    let work = call(
+    let mut accounting = PARITY_VALUES;
+    accounting.integer_bits = 0;
+    let bounded = call(
         package,
         choice,
         backend,
@@ -207,7 +213,16 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
     )
     .expect("bound stop is an evaluation");
     assert!(
-        matches!(work.evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(ref stop)) if stop.limit_kind == filament_exact::LimitKind::WorkUnits)
+        matches!(
+            bounded.evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound: 0,
+                ..
+            }))
+        ),
+        "{:?}",
+        bounded.evaluation.outcome
     );
     let live = call(
         package,
@@ -215,7 +230,7 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
         backend,
         "seven",
         vec![],
-        UNMETERED,
+        PARITY_VALUES,
         SessionLimits {
             live_occurrences: 0,
             held: 0,
@@ -223,9 +238,20 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
     )
     .expect("live bound stop is an evaluation");
     assert!(
-        matches!(live.evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(ref stop)) if stop.limit_kind == filament_exact::LimitKind::LiveOccurrences && stop.consumed == 0)
+        matches!(
+            live.evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::LiveOccurrences,
+                bound: 0,
+                ..
+            }))
+        ),
+        "{:?}",
+        live.evaluation.outcome
     );
     nested_bounds(package, choice, backend);
+    let missing_bounds = route_bounds(PARITY_VALUES, &Cancel::new());
+    let mut missing_ctx = route_ctx(&missing_bounds, StorageLimits::default());
     let missing = execute(
         package,
         &ExecuteRequest {
@@ -241,7 +267,7 @@ pub fn operational(choice: ExecutionBackendChoice, backend: &dyn SuppliedBackend
             prepare: PrepareLimits::default(),
             session: SessionLimits::default(),
         },
-        &mut Meter::new(UNMETERED),
+        &mut missing_ctx,
         &mut SuppliedRun::new(SuppliedLimits::default(), Cancel::new()).expect("contract run"),
         &Cancel::new(),
     );
@@ -295,24 +321,28 @@ fn nested_bounds(
         backend,
         "nested",
         arguments(),
-        UNMETERED,
+        PARITY_VALUES,
         SessionLimits {
             live_occurrences: 3,
             held: 0,
         },
     )
     .expect("nested bound gives an evaluation");
-    assert!(
-        matches!(under.evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(ref stop))
-        if stop.limit_kind == filament_exact::LimitKind::LiveOccurrences && stop.consumed == 2 && stop.next_charge == Integer::from(2_i64))
-    );
+    assert!(matches!(
+        under.evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound: 3,
+            ..
+        }))
+    ));
     let exact = call(
         package,
         choice,
         backend,
         "nested",
         arguments(),
-        UNMETERED,
+        PARITY_VALUES,
         SessionLimits {
             live_occurrences: 4,
             held: 0,
@@ -341,6 +371,8 @@ invariant Code using v on M::Widget at current { self.code = 7 }
     let package = compiled.checked.package();
     for (clause, reads_object) in [("Always", false), ("Code", true)] {
         let cancel = Cancel::new();
+        let bounds = route_bounds(PARITY_VALUES, &cancel);
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
         let result = execute(
             package,
             &ExecuteRequest {
@@ -355,7 +387,7 @@ invariant Code using v on M::Widget at current { self.code = 7 }
                 prepare: PrepareLimits::default(),
                 session: SessionLimits::default(),
             },
-            &mut Meter::new(UNMETERED),
+            &mut ctx,
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("contract run"),
             &cancel,
         );

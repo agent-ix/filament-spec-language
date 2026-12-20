@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The matrix vocabulary (FR-564, FR-565): verbs, outcome kinds and cases.
 
-use filament_exact::{CancelCause, ScalarLimits};
+use filament_exact::{CancelCause, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::DeadlineSupply;
 use fsl_replay::ToolFailure;
@@ -344,9 +344,8 @@ pub struct RequestParameters {
     pub source_identity: &'static str,
     /// The package name the unit is checked under.
     pub package_name: &'static str,
-    /// The `filament.value.accounting/v1` limits the operation charges under;
-    /// `work_units` is the call's limit for `execute`.
-    pub accounting: ScalarLimits,
+    /// The value limits every value of the operation fits.
+    pub accounting: ValueLimits,
     /// `monitor`'s `max_window_values`.
     pub max_window_values: u64,
     /// An EN-4 item's deterministic sample seed.

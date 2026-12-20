@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The matrix table (FR-564): each cell's inputs, as this crate's own bytes.
 
-use filament_exact::{CancelCause, ScalarLimits};
+use filament_exact::{CancelCause, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::DeadlineSupply;
 use fsl_replay::ToolFailure;
@@ -14,7 +14,7 @@ use crate::matrix::{
 };
 
 /// Ample accounting for every fixture of the matrix.
-const AMPLE: ScalarLimits = ScalarLimits {
+const AMPLE: ValueLimits = ValueLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -23,9 +23,6 @@ const AMPLE: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
 
 /// The parameters every case runs under unless its cell says otherwise.
@@ -49,16 +46,16 @@ const fn under(cell: MatrixCell, parameters: RequestParameters) -> MatrixCell {
     }
 }
 
-/// FR-283-AC-12's `work_units` 0.
-const NO_WORK: RequestParameters = RequestParameters {
-    accounting: ScalarLimits {
-        work_units: 0,
+/// FR-283-AC-12: a value limit no value fits, so the first value built is refused.
+const NO_VALUE_ROOM: RequestParameters = RequestParameters {
+    accounting: ValueLimits {
+        value_occurrences: 0,
         ..AMPLE
     },
     ..PARAMETERS
 };
 
-/// FR-100-AC-6's `work_units` 0 and FR-281-AC-6 (a)'s `max_states` 1.
+/// FR-100-AC-6 and FR-281-AC-6 (a)'s `max_states` 1.
 const ONE_STATE: RequestParameters = RequestParameters {
     max_states: Some(1),
     ..PARAMETERS
@@ -492,7 +489,7 @@ static MATRIX: &[MatrixCell] = &[
             Category::Incomplete,
             22,
         ),
-        NO_WORK,
+        NO_VALUE_ROOM,
     ),
     case(
         Verb::Execute,
@@ -649,7 +646,7 @@ static MATRIX: &[MatrixCell] = &[
             Category::Incomplete,
             22,
         ),
-        NO_WORK,
+        NO_VALUE_ROOM,
     ),
     not_applicable(Verb::Monitor, OutcomeKind::ToolFailure, NO_BACKEND),
     // prove (FSL half)
