@@ -1271,10 +1271,10 @@ fn partial_value_bounds_serialize_positive_infinity_and_exploration() {
 #[test]
 fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
     let reference = |identity| {
-        ObjectReference::new(
+        crate::test_support::fixture_object_reference(
             crate::test_support::fixture_universe(1),
             crate::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new(identity).unwrap(),
+            identity,
         )
     };
     let mut entry = ExactEntry {

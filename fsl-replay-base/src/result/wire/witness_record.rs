@@ -760,10 +760,10 @@ mod recording_protocol_trace_tests {
                 authority: "test".to_owned(),
                 identity: "selected-origin-claim".to_owned(),
             },
-            subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+            subject: ValuePathSubject::Object(crate::test_support::fixture_object_reference(
                 crate::test_support::fixture_universe(1),
                 crate::test_support::fixture_effective(2),
-                filament_exact::ObjectId::new("core").unwrap(),
+                "core",
             )),
             steps: Vec::new(),
         };
@@ -797,10 +797,10 @@ mod recording_protocol_trace_tests {
                     authority: "test".to_owned(),
                     identity: "syntax-only".to_owned(),
                 },
-                subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+                subject: ValuePathSubject::Object(crate::test_support::fixture_object_reference(
                     crate::test_support::fixture_universe(1),
                     crate::test_support::fixture_effective(2),
-                    filament_exact::ObjectId::new("object").unwrap(),
+                    "object",
                 )),
                 steps: Vec::new(),
             },

@@ -664,10 +664,10 @@ fn a_scheduled_identity_writes_operation_by_the_one_rule() {
     for (identity, written) in [(object, "ix://a/b/C/d"), (r#""tick""#, "tick")] {
         let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
             operation: identity.to_owned(),
-            receiver: filament_exact::ObjectReference::new(
+            receiver: crate::test_support::fixture_object_reference(
                 crate::test_support::fixture_universe(1),
                 crate::test_support::fixture_effective(2),
-                filament_exact::ObjectId::new("n").expect("a key"),
+                "n",
             ),
             arguments: Vec::new(),
         };
@@ -684,10 +684,10 @@ fn a_scheduled_identity_writes_operation_by_the_one_rule() {
 #[test]
 fn probabilistic_bindings_write_the_actual_reference_identity_as_hex() {
     for (identity, expected) in [("m", "6d"), ("é", "c3a9"), ("6d", "3664")] {
-        let bound = ObjectReference::new(
+        let bound = crate::test_support::fixture_object_reference(
             crate::test_support::fixture_universe(1),
             crate::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new(identity).unwrap(),
+            identity,
         );
         let raw = engine_reference(&bound).unwrap();
         let written = binding_wire(Some(&bound)).unwrap();
@@ -706,15 +706,15 @@ fn probabilistic_bindings_write_the_actual_reference_identity_as_hex() {
 fn a_scheduled_receiver_is_written_as_the_hex_reference() {
     let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
         operation: r#""tick""#.to_owned(),
-        receiver: filament_exact::ObjectReference::new(
+        receiver: crate::test_support::fixture_object_reference(
             crate::test_support::fixture_universe(1),
             crate::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new("n").expect("a key"),
+            "n",
         ),
-        arguments: vec![Value::Reference(filament_exact::ObjectReference::new(
+        arguments: vec![Value::Reference(crate::test_support::fixture_object_reference(
             crate::test_support::fixture_universe(1),
             crate::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new("o").expect("a key"),
+            "o",
         ))],
     };
     let wire = serde_json::to_value(
@@ -724,10 +724,10 @@ fn a_scheduled_receiver_is_written_as_the_hex_reference() {
     .expect("JSON");
     assert_eq!(wire["receiver"]["type"], "reference", "{wire}");
     assert_eq!(wire["receiver"]["identity"], "6e", "{wire}");
-    let typed = typed_reference(&ObjectReference::new(
+    let typed = typed_reference(&crate::test_support::fixture_object_reference(
         crate::test_support::fixture_universe(1),
         crate::test_support::fixture_effective(2),
-        filament_exact::ObjectId::new("n").expect("a key"),
+        "n",
     ))
     .expect("spelled");
     assert_eq!(wire["receiver"], typed, "{wire}");
