@@ -5056,6 +5056,23 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         .to_vec(canonical, memory.as_deref(), limits)
         .map_err(|error| EncodingRefusal::of(&error, identity))
     }
+
+    /// FR-941: the canonical key of `state`, the one
+    /// [`SubjectSystem::canonical_state_key`] gives. It reads no route value,
+    /// so an observer the expansion calls back while it holds the route's
+    /// context keys a candidate the same way.
+    ///
+    /// # Errors
+    ///
+    /// The identity writer's encoding refusal.
+    #[implements("FR-941-AC-3")]
+    pub fn replay_state_key(
+        &self,
+        state: &ProtocolState<M>,
+    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        self.key_bytes(state)
+            .map(crate::simulation::StateKey::from_canonical_bytes)
+    }
 }
 
 // Codec-only scratch. It borrows native values and identity coordinates;

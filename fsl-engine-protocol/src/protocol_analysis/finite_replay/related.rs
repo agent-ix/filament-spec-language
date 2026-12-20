@@ -2,19 +2,12 @@
 //! Distinguish a fully reproduced but unrelated observation from a stale step.
 
 use super::{
-    pay, poll, protocol_send_record_wire, protocol_transition_wire, Formula, MemoryModel,
+    poll, protocol_send_record_wire, protocol_transition_wire, Formula, MemoryModel,
     ProtocolSystem, ProtocolTransition, ReplayFault, ReplayVerdict, SuppliedStep,
 };
-use fsl_eval::simulation::{protocol::ProtocolState, SubjectSystem};
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::protocol::ProtocolState;
 use ix_trace_rs::implements;
-
-#[cfg(feature = "test-support")]
-fn diagnostic_event(ledger: &super::PlanLedger, event: fn(u64) -> super::Event) {
-    let used = ledger
-        .meter()
-        .consumed(filament_exact::LimitKind::WorkUnits);
-    super::visit(event(used));
-}
 
 impl SuppliedStep {
     #[implements("FR-731-AC-3", "FR-941-AC-3")]
@@ -31,7 +24,7 @@ pub(super) fn stale_step<S, M: MemoryModel>(
     state: &ProtocolState<M>,
     step: &SuppliedStep,
     position: usize,
-    formula: &Formula<'_, '_>,
+    (formula, ctx): (&Formula<'_, '_>, &mut EvalContext<'_>),
 ) -> Result<ReplayVerdict, ReplayFault<S>> {
     let mut related = None;
     if let Some(node) = step.transition.get("node").and_then(|value| value.as_str()) {
@@ -42,21 +35,19 @@ pub(super) fn stale_step<S, M: MemoryModel>(
             || {
                 attempted = true;
                 #[cfg(feature = "test-support")]
-                diagnostic_event(formula.ledger, super::Event::Diagnosing);
-                pay(formula.ledger, 1, 0)?;
+                super::visit(super::Event::Diagnosing);
                 #[cfg(feature = "test-support")]
                 super::visit(super::Event::Enumerating);
                 Ok(())
             },
             |candidate, post| {
                 #[cfg(feature = "test-support")]
-                diagnostic_event(formula.ledger, super::Event::Matching);
-                pay(formula.ledger, 1, 0)?;
+                super::visit(super::Event::Matching);
                 if !step.matches_transition(candidate) {
                     return Ok(false);
                 }
                 let key = system
-                    .canonical_state_key(post)
+                    .replay_state_key(post)
                     .map_err(ReplayFault::Identity)?;
                 Ok(step.post_state.key() == &key)
             },
@@ -69,25 +60,25 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                     }
                     None => ReplayFault::expansion(stop, formula),
                 },
-                ReplayFault::Accounting,
+                ReplayFault::kernel,
             ),
+            ctx,
         );
         // The evaluator retains the original denial before lowering it to
         // an expansion stop. Neither that denial nor a failed observer charge
         // may be displaced by cancellation at the next poll.
         if let Some(stop) = system.model().finite_replay_stop() {
-            return Err(ReplayFault::Accounting(stop.clone()));
+            return Err(ReplayFault::kernel(stop.clone()));
         }
         #[cfg(feature = "test-support")]
-        if matches!(&failure, Err(ReplayFault::Accounting(_))) {
-            diagnostic_event(formula.ledger, super::Event::DiagnosticDenied);
+        if matches!(&failure, Err(ReplayFault::Kernel(_))) {
+            super::visit(super::Event::DiagnosticDenied);
         }
         let failure = failure?;
         if attempted {
-            poll(formula.ledger)?;
+            poll(ctx)?;
         }
         if let Some((name, clause)) = failure {
-            pay(formula.ledger, 2, name.len().saturating_add(clause.len()))?;
             related = Some((name.to_owned(), clause.to_owned()));
         }
     }
