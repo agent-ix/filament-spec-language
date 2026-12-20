@@ -37,6 +37,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::NodeWalk;
 use ix_trace_rs::trace;
 
+use crate::collection_algebra::same_value;
 use crate::support::{kernel, route};
 
 /// A copy of `value` under the roomy fixture bounds.
@@ -333,9 +334,17 @@ fn evaluate_checked(
     objects: &ObjectEnvironment,
 ) -> Run {
     let mut ctx = route::root(&bounds);
-    let evaluation = package
-        .evaluate(checked, arguments, objects, &mut ctx)
-        .unwrap();
+    // A handle cancelled before the evaluation stops it before admission;
+    // the call failure carries the cause the kernel stop names.
+    let evaluation = match package.evaluate(checked, arguments, objects, &mut ctx) {
+        Ok(evaluation) => evaluation,
+        Err(filament_eval::CallFailure::Cancelled(cause)) => {
+            return Run {
+                outcome: Outcome::Stopped(Stop::Cancelled { cause }),
+            };
+        }
+        Err(failure) => panic!("the evaluation is admitted: {failure:?}"),
+    };
     let outcome = match evaluation.outcome {
         FamilyOutcome::Evaluated(outcome) => outcome,
         other => panic!("expected FamilyOutcome::Evaluated(_), got {other:?}"),
@@ -367,10 +376,7 @@ fn index_reads_ordered_collection_elements_and_returns_no_element_out_of_range()
             vec![collection(&collection_type, ints(&values))],
             route::bounds(),
         );
-        assert_eq!(
-            format!("{:?}", completed(&good)),
-            format!("{:?}", int(expected))
-        );
+        assert!(same_value(&completed(&good), &int(expected)));
 
         for bad_index in bad_indexes {
             let checked = check(
@@ -622,7 +628,7 @@ fn q04_empty_fold_uses_identity_and_empty_reduce_is_undefined_or_refused() {
             empty(),
             route::bounds(),
         );
-        assert_eq!(format!("{:?}", completed(&folded)), format!("{:?}", int(0)));
+        assert!(same_value(&completed(&folded), &int(0)));
 
         let checked = check(&package, &[("e", copy_type(&source))], &reduce).unwrap();
         let bounds = route::bounds();
@@ -731,7 +737,7 @@ fn q05_set_and_bag_steps_must_be_in_the_syntactic_catalog() {
         vec![collection(&set, ints(&[1, 2, 3]))],
         route::bounds(),
     );
-    assert_eq!(format!("{:?}", completed(&result)), format!("{:?}", int(6)));
+    assert!(same_value(&completed(&result), &int(6)));
     check(
         &package,
         &parameters,
@@ -841,10 +847,7 @@ fn fold_over_a_set_of_non_integer_elements_follows_the_ruling() {
             )],
             route::bounds(),
         );
-        assert_eq!(
-            format!("{:?}", completed(&result)),
-            format!("{:?}", Value::Boolean(false))
-        );
+        assert!(matches!(&completed(&result), Value::Boolean(false)));
     }
 }
 
@@ -960,10 +963,7 @@ fn q08_exists_stops_at_the_first_witness_and_filter_exposes_no_partial_result() 
         binary(BinaryOperator::Equal, name("x"), literal(2)),
     );
     let result = run(&package, &parameters, &exists, arguments(), route::bounds());
-    assert_eq!(
-        format!("{:?}", completed(&result)),
-        format!("{:?}", Value::Boolean(true))
-    );
+    assert!(matches!(&completed(&result), Value::Boolean(true)));
 
     let filter = query(
         BinderQuery::Filter,
@@ -1070,8 +1070,6 @@ fn q10_contains_stops_at_the_first_equal_member_and_size_only_retains() {
         ]
     };
     let contains = |item: &str| Expression::contains(name("hs"), name(item));
-    let true_value = format!("{:?}", Value::Boolean(true));
-
     let second = run_in(
         &package,
         &parameters,
@@ -1080,7 +1078,7 @@ fn q10_contains_stops_at_the_first_equal_member_and_size_only_retains() {
         route::bounds(),
         &objects,
     );
-    assert_eq!(format!("{:?}", completed(&second)), true_value);
+    assert!(matches!(completed(&second), Value::Boolean(true)));
 
     let first = run_in(
         &package,
@@ -1090,7 +1088,7 @@ fn q10_contains_stops_at_the_first_equal_member_and_size_only_retains() {
         route::bounds(),
         &objects,
     );
-    assert_eq!(format!("{:?}", completed(&first)), true_value);
+    assert!(matches!(completed(&first), Value::Boolean(true)));
 
     let limited = run_in(
         &package,
@@ -1110,7 +1108,7 @@ fn q10_contains_stops_at_the_first_equal_member_and_size_only_retains() {
         route::bounds(),
         &objects,
     );
-    assert_eq!(format!("{:?}", completed(&size)), format!("{:?}", int(2)));
+    assert!(same_value(&completed(&size), &int(2)));
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
@@ -1128,7 +1126,7 @@ fn q11_fold_charges_visit_step_and_one_accumulator_retain() {
     );
     let arguments = || vec![collection(&sequence, ints(&[1, 2]))];
     let result = run(&package, &parameters, &fold, arguments(), route::bounds());
-    assert_eq!(format!("{:?}", completed(&result)), format!("{:?}", int(3)));
+    assert!(same_value(&completed(&result), &int(3)));
 
     let limited = run(&package, &parameters, &fold, arguments(), cancelled());
     assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
@@ -1178,7 +1176,7 @@ fn q12_sum_charges_visits_additions_and_one_scalar_retain() {
         vec![collection(&sequence, ints(&[1, 2]))],
         route::bounds(),
     );
-    assert_eq!(format!("{:?}", completed(&result)), format!("{:?}", int(3)));
+    assert!(same_value(&completed(&result), &int(3)));
     // Two visits, one integer addition, then the scalar retain.
 
     let empty = run(
@@ -1188,7 +1186,7 @@ fn q12_sum_charges_visits_additions_and_one_scalar_retain() {
         vec![collection(&sequence, Vec::new())],
         route::bounds(),
     );
-    assert_eq!(format!("{:?}", completed(&empty)), format!("{:?}", int(0)));
+    assert!(same_value(&completed(&empty), &int(0)));
 
     let limited = run(
         &package,
@@ -1401,10 +1399,7 @@ fn forall_over_a_bounded_collection_still_enumerates() {
         )],
         route::bounds(),
     );
-    assert_eq!(
-        format!("{:?}", completed(&result)),
-        format!("{:?}", Value::Boolean(true))
-    );
+    assert!(matches!(&completed(&result), Value::Boolean(true)));
 }
 
 #[trace("FSpec-FR-145-AC-10")]
@@ -1667,7 +1662,7 @@ fn tc_500_a_running_total_inside_the_domain_completes() {
     let run = run_three_sum(of(CollectionKind::Sequence, int_type(0, 3), 0, 2), &[1, 2]);
     match run.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
-            assert_eq!(format!("{value:?}"), format!("{:?}", int(3)));
+            assert!(same_value(&value, &int(3)), "{value:?}");
         }
         other => panic!("a completed 3, not {other:?}"),
     }
@@ -1963,9 +1958,9 @@ fn fr041_decisive_forms_stop_and_the_rest_reach_every_occurrence() {
         Expression::if_then_else(condition, then, otherwise)
     };
     let no_element = format!("{:?}", undefined(Undefined::NoElement));
-    let outcome = |expression: &Expression, values: &[i64]| {
-        format!("{:?}", run_amounts(expression, values).outcome)
-    };
+    let outcome = |expression: &Expression, values: &[i64]| run_amounts(expression, values).outcome;
+    let rendered =
+        |expression: &Expression, values: &[i64]| format!("{:?}", outcome(expression, values));
     // `exists` stops at its first witness: the poisoned 3s after a leading 2
     // are never read, while a leading 3 is.
     let exists = query(
@@ -1973,22 +1968,22 @@ fn fr041_decisive_forms_stop_and_the_rest_reach_every_occurrence() {
         "q",
         when(is_two(), Expression::boolean(true), poison()),
     );
-    assert_eq!(
+    assert!(matches!(
         outcome(&exists, &[2, 3, 3]),
-        format!("{:?}", Outcome::Completed(Value::Boolean(true)))
-    );
-    assert_eq!(outcome(&exists, &[3, 3, 2]), no_element);
+        Outcome::Completed(Value::Boolean(true))
+    ));
+    assert_eq!(rendered(&exists, &[3, 3, 2]), no_element);
     // `forall` stops at its first false occurrence.
     let forall = query(
         BinderQuery::Forall,
         "q",
         when(is_two(), Expression::boolean(false), poison()),
     );
-    assert_eq!(
+    assert!(matches!(
         outcome(&forall, &[2, 3, 3]),
-        format!("{:?}", Outcome::Completed(Value::Boolean(false)))
-    );
-    assert_eq!(outcome(&forall, &[3, 3, 2]), no_element);
+        Outcome::Completed(Value::Boolean(false))
+    ));
+    assert_eq!(rendered(&forall, &[3, 3, 2]), no_element);
     // filter, map, count and sum retain every reached occurrence, duplicates
     // included, each read through its own binding of `x`.
     let values = [2, 2, 3];
@@ -2045,7 +2040,7 @@ fn fr041_decisive_forms_stop_and_the_rest_reach_every_occurrence() {
         ),
     ];
     for expression in &reaching {
-        assert_eq!(outcome(expression, &[2, 2, 3]), no_element);
+        assert_eq!(rendered(expression, &[2, 2, 3]), no_element);
         assert!(matches!(
             run_amounts(expression, &[2, 2]).outcome,
             Outcome::Completed(_)
@@ -2229,14 +2224,24 @@ fn run_carried(alias: &str, values: &[(i64, i64)], bounds: Bounds) -> CarriedRun
         .completed()
         .expect("the carried sequence forms");
     let mut ctx = route::root(&bounds);
-    let evaluation = package
-        .evaluate(
-            &checked,
-            vec![argument],
-            &ObjectEnvironment::default(),
-            &mut ctx,
-        )
-        .unwrap_or_else(|failure| panic!("{alias} over {values_debug:?}: {failure:?}"));
+    let evaluation = package.evaluate(
+        &checked,
+        vec![argument],
+        &ObjectEnvironment::default(),
+        &mut ctx,
+    );
+    let evaluation = match evaluation {
+        Ok(evaluation) => evaluation,
+        // A handle cancelled before the evaluation stops it before admission.
+        Err(filament_eval::CallFailure::Cancelled(cause)) => {
+            return CarriedRun {
+                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause })),
+                location: None,
+                sum: checked.term().body().root().location().clone(),
+            };
+        }
+        Err(failure) => panic!("{alias} over {values_debug:?}: {failure:?}"),
+    };
     CarriedRun {
         outcome: evaluation.outcome,
         location: evaluation.location,
@@ -2258,8 +2263,9 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 }
 
 /// FR-142-AC-34 (TC-187 U46): `2 m, -1 m, 3 m` over `Li` is `4 m`; an
-/// integer-bit bound of 3 stops the fold naming that bound, and a cancelled
-/// handle stops it with the cause and no value.
+/// integer-bit bound of 2 admits the operands and stops the fold at the
+/// `4 m` total naming that bound, and a cancelled handle stops it with the
+/// cause and no value.
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-34")]
 #[trace("FR-517-AC-20", "TC-1312")]
 #[test]
@@ -2269,7 +2275,7 @@ fn a_carried_fold_adds_and_stops_on_the_callers_bounds() {
     assert_eq!(completed_quantity(&run), &ratio(4, 1));
 
     let narrow = route::bounds_of(filament_exact::ValueLimits {
-        integer_bits: 3,
+        integer_bits: 2,
         ..route::LIMITS
     });
     let bits = run_carried("Li", &values, narrow).outcome;
@@ -2278,7 +2284,7 @@ fn a_carried_fold_adds_and_stops_on_the_callers_bounds() {
             bits,
             FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
                 limit: filament_exact::LimitKind::IntegerBits,
-                bound: 3,
+                bound: 2,
                 ..
             }))
         ),

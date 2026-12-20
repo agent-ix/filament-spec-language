@@ -39,6 +39,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionReference, DefinitionRole};
 use ix_trace_rs::trace;
 
+use crate::collection_algebra::same_outcome;
 use crate::support::{kernel, route};
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:
@@ -670,7 +671,7 @@ fn last_of(
 /// Every nested self-call runs on the caller's context: `last` over a
 /// three-node chain recurses twice more than over one node, so it dispatches
 /// more steps on that context, and a cancelled caller handle stops the call
-/// at its function root with the cause and no value.
+/// before admission with the cause and no value.
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-6")]
 #[test]
@@ -687,32 +688,31 @@ fn p06_each_call_runs_on_the_callers_context() {
     // dependency closure -- this fixture declares no import.
     let package = CheckedPackage::link(graph);
     let (three, three_steps) = last_of(&package, &types, &[1, 2, 3], &route::bounds());
-    assert_eq!(
-        format!("{three:?}"),
-        format!("{:?}", Outcome::Completed(int(3)))
+    assert!(
+        same_outcome(&three, &Outcome::Completed(int(3))),
+        "{three:?}"
     );
     let (one, one_steps) = last_of(&package, &types, &[7], &route::bounds());
-    assert_eq!(
-        format!("{one:?}"),
-        format!("{:?}", Outcome::Completed(int(7)))
-    );
+    assert!(same_outcome(&one, &Outcome::Completed(int(7))), "{one:?}");
     assert!(
         three_steps > one_steps,
         "the nested calls dispatch on the caller's context: {three_steps} vs {one_steps}"
     );
 
-    let (cancelled, _) = last_of(
-        &package,
-        &types,
-        &[1, 2, 3],
-        &route::cancelled(CancelCause::Requested),
+    let bounds = route::cancelled(CancelCause::Requested);
+    let mut ctx = route::root(&bounds);
+    let cancelled = package.call(
+        &name_of("last"),
+        vec![chain(&types, &[1, 2, 3])],
+        &ObjectEnvironment::default(),
+        &mut ctx,
     );
     assert!(
         matches!(
             cancelled,
-            Outcome::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            })
+            Err(filament_eval::CallFailure::Cancelled(
+                CancelCause::Requested
+            ))
         ),
         "{cancelled:?}"
     );
@@ -772,13 +772,10 @@ fn call_observation_is_recorded_only_after_the_callee_returns() {
     );
     let observed = &result.observed;
 
-    assert_eq!(
-        format!(
-            "{:?}",
-            evaluated(result.evaluation.expect("the call evaluates"))
-        ),
-        format!("{:?}", Outcome::Completed(Value::Integer(integer(106))))
-    );
+    assert!(same_outcome(
+        &evaluated(result.evaluation.expect("the call evaluates")),
+        &Outcome::Completed(Value::Integer(integer(106)))
+    ));
     let observed_values: Vec<_> = observed
         .iter()
         .map(|(_, value)| match value {
@@ -1207,15 +1204,12 @@ fn p10_stable_paths_ieee_conversion_references_duplicates_and_node_limits() {
         ),
         "{twenty:?}"
     );
-    assert_eq!(
-        format!("{:?}", convert(0x3FE0_0000_0000_0000)),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Rational(
-                kernel::rational(integer(1), integer(2)).unwrap()
-            ))
-        )
-    );
+    assert!(same_outcome(
+        &convert(0x3FE0_0000_0000_0000),
+        &Outcome::Completed(Value::Rational(
+            kernel::rational(integer(1), integer(2)).unwrap()
+        ))
+    ));
 
     let dereference = package(if_then(
         present(name("ro")),
@@ -1469,21 +1463,15 @@ fn p11_evaluation_runs_calls_orderings_arithmetic_and_skips_operands_under_the_b
     let package = CheckedPackage::link(graph);
     let objects = ObjectEnvironment::default();
 
-    assert_eq!(
-        format!(
-            "{:?}",
-            invoke_under(&package, "down", vec![int(2)], &route::bounds()).0
-        ),
-        format!("{:?}", Outcome::Completed(int(0)))
-    );
+    assert!(same_outcome(
+        &invoke_under(&package, "down", vec![int(2)], &route::bounds()).0,
+        &Outcome::Completed(int(0))
+    ));
     let half = Value::Rational(kernel::rational(integer(3), integer(2)).unwrap());
-    assert_eq!(
-        format!(
-            "{:?}",
-            invoke_under(&package, "q", vec![int(3), int(2)], &route::bounds()).0
-        ),
-        format!("{:?}", Outcome::Completed(half))
-    );
+    assert!(same_outcome(
+        &invoke_under(&package, "q", vec![int(3), int(2)], &route::bounds()).0,
+        &Outcome::Completed(half)
+    ));
     let narrow = route::bounds_of(ValueLimits {
         integer_bits: 2,
         ..route::LIMITS
@@ -1525,10 +1513,10 @@ fn p11_evaluation_runs_calls_orderings_arithmetic_and_skips_operands_under_the_b
         let evaluation = package
             .evaluate(&checked, vec![int(a), int(2)], &objects, &mut ctx)
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(evaluation)),
-            format!("{:?}", Outcome::Completed(Value::Boolean(true)))
-        );
+        assert!(same_outcome(
+            &evaluated(evaluation),
+            &Outcome::Completed(Value::Boolean(true))
+        ));
         ctx.stop_record(None).steps
     };
     let (evaluated_both, skipped) = (steps(3), steps(-1));
@@ -1641,14 +1629,14 @@ fn s6a_returns_kernel_outcomes_unchanged_in_evaluated() {
         float(0x3FE0_0000_0000_0000),
         &route::bounds(),
     );
-    assert_eq!(
-        format!("{half:?}"),
-        format!(
-            "{:?}",
-            Outcome::<Value>::Completed(Value::Rational(
+    assert!(
+        same_outcome(
+            &half,
+            &Outcome::<Value>::Completed(Value::Rational(
                 kernel::rational(integer(1), integer(2)).unwrap()
             ))
-        )
+        ),
+        "{half:?}"
     );
     assert_eq!(location, None);
     assert!(losses.is_empty());
@@ -1682,39 +1670,60 @@ fn s6a_returns_kernel_outcomes_unchanged_in_evaluated() {
     assert!(location.is_some());
     assert!(losses.is_empty());
 
-    let (denied, location, losses) = call_evaluated(
+    // A value bound the conversion result exceeds is the kernel's stop,
+    // returned unchanged inside `Evaluated` with its location.
+    let (bounded, location, losses) = call_evaluated(
         &package,
         "f",
         float(0x3FE0_0000_0000_0000),
-        &route::cancelled(CancelCause::Requested),
+        &route::bounds_of(filament_exact::ValueLimits {
+            integer_bits: 0,
+            ..route::LIMITS
+        }),
+    );
+    assert!(
+        matches!(
+            bounded,
+            Outcome::Stopped(Stop::ValueLimit {
+                limit: filament_exact::LimitKind::IntegerBits,
+                bound: 0,
+                ..
+            })
+        ),
+        "an integer-bit bound of zero stops the conversion: {bounded:?}"
+    );
+    assert!(location.is_some());
+    assert!(losses.is_empty());
+
+    // A handle cancelled before the call stops it before admission: the
+    // call failure carries the cause, and no value.
+    let bounds = route::cancelled(CancelCause::Requested);
+    let mut ctx = route::root(&bounds);
+    let denied = package.call(
+        &name_of("f"),
+        float(0x3FE0_0000_0000_0000),
+        &ObjectEnvironment::default(),
+        &mut ctx,
     );
     assert!(
         matches!(
             denied,
-            Outcome::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            })
+            Err(filament_eval::CallFailure::Cancelled(
+                CancelCause::Requested
+            ))
         ),
-        "a cancelled handle stops the call at its root: {denied:?}"
+        "a cancelled handle stops the call: {denied:?}"
     );
-    assert_eq!(
-        location,
-        Some(Location::root(Origin::Body {
-            function: "f".to_owned(),
-            index: 0,
-        }))
-    );
-    assert!(losses.is_empty());
 
     let decimal = |coefficient: i64| Value::Decimal(kernel::decimal(integer(coefficient), 0));
     let (third, location, losses) =
         call_evaluated(&package, "divide", vec![decimal(1)], &route::bounds());
-    assert_eq!(
-        format!("{third:?}"),
-        format!(
-            "{:?}",
-            Outcome::<Value>::Completed(Value::Decimal(kernel::decimal(integer(33), 2)))
-        )
+    assert!(
+        same_outcome(
+            &third,
+            &Outcome::<Value>::Completed(Value::Decimal(kernel::decimal(integer(33), 2)))
+        ),
+        "{third:?}"
     );
     assert_eq!(location, None);
     assert_eq!(losses.len(), 1, "{losses:?}");

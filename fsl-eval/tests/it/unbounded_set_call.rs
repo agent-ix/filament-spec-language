@@ -2,7 +2,7 @@
 //! TC-845 (FR-335-AC-5): S6a evaluates a function over an unbounded set of
 //! any size, stopping only on the caller's bounds.
 
-use filament_eval::FamilyOutcome;
+use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     construct_collection, form_collection, CancelCause, CollectionKind, CollectionType, Deferred,
     Integer, LimitKind, Needed, Outcome, Stop, Value, ValueLimits, ValueType,
@@ -70,13 +70,15 @@ fn set_of(count: i64, bounds: &filament_exact::Bounds) -> Outcome<Value> {
     form_collection(&collection, members, bounds, &kernel::storage())
 }
 
-fn call(
+/// The kernel outcome of `name` called with `arguments` under `bounds`, or the
+/// call failure that stopped it before evaluation.
+fn call_result(
     package: &CheckedPackage,
     name: &str,
     arguments: Vec<Value>,
     bounds: &filament_exact::Bounds,
-) -> Outcome<Value> {
-    let evaluation = package
+) -> Result<Outcome<Value>, CallFailure> {
+    package
         .call(
             &QualifiedName::unqualified(name, &kernel::bounds(), &kernel::storage())
                 .expect("a function name is an identifier"),
@@ -84,11 +86,19 @@ fn call(
             &ObjectEnvironment::default(),
             &mut route::root(bounds),
         )
-        .expect("the call runs");
-    match evaluation.outcome {
-        FamilyOutcome::Evaluated(outcome) => outcome,
-        other => panic!("a kernel outcome, not {other:?}"),
-    }
+        .map(|evaluation| match evaluation.outcome {
+            FamilyOutcome::Evaluated(outcome) => outcome,
+            other => panic!("a kernel outcome, not {other:?}"),
+        })
+}
+
+fn call(
+    package: &CheckedPackage,
+    name: &str,
+    arguments: Vec<Value>,
+    bounds: &filament_exact::Bounds,
+) -> Outcome<Value> {
+    call_result(package, name, arguments, bounds).expect("the call runs")
 }
 
 fn occurrences(bound: u64) -> filament_exact::Bounds {
@@ -114,12 +124,10 @@ fn an_unbounded_set_of_any_size_evaluates_and_stops_only_on_the_bounds() {
     let Outcome::Completed(set) = set_of(1_000, &route::bounds()) else {
         panic!("the set forms under roomy bounds");
     };
-    assert_eq!(
-        format!("{:?}", call(&package, "f", vec![set], &route::bounds())),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Integer(Integer::from(1_001_i64)))
-        )
+    let completed = call(&package, "f", vec![set], &route::bounds());
+    assert!(
+        matches!(&completed, Outcome::Completed(Value::Integer(n)) if *n == Integer::from(1_001_i64)),
+        "{completed:?}"
     );
 
     let short = set_of(1_000, &occurrences(999));
@@ -138,31 +146,24 @@ fn an_unbounded_set_of_any_size_evaluates_and_stops_only_on_the_bounds() {
     let Outcome::Completed(set) = set_of(1_000, &route::bounds()) else {
         panic!("the set forms under roomy bounds");
     };
-    let deadline = call(
+    let deadline = call_result(
         &package,
         "f",
         vec![set],
         &route::cancelled(CancelCause::Deadline),
     );
     assert!(
-        matches!(
-            deadline,
-            Outcome::Stopped(Stop::Cancelled {
-                cause: CancelCause::Deadline
-            })
-        ),
+        matches!(deadline, Err(CallFailure::Cancelled(CancelCause::Deadline))),
         "a deadline stop returns its cause and no value: {deadline:?}"
     );
 
     // A set built inside `g` is bounded by the caller's bounds, so `g` itself
     // stops when the occurrence bound is too small, and completes with the
     // same count under roomy bounds.
-    assert_eq!(
-        format!("{:?}", call(&package, "g", Vec::new(), &route::bounds())),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Integer(Integer::from(13_i64)))
-        )
+    let completed = call(&package, "g", Vec::new(), &route::bounds());
+    assert!(
+        matches!(&completed, Outcome::Completed(Value::Integer(n)) if *n == Integer::from(13_i64)),
+        "{completed:?}"
     );
     let scarce = call(&package, "g", Vec::new(), &occurrences(6));
     assert!(

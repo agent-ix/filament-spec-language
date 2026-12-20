@@ -20,13 +20,10 @@
 
 use filament_eval::FamilyOutcome;
 use filament_eval::{CallFailure, Evaluation};
-use filament_exact::{CancelCause, Integer, Outcome, Stop};
+use filament_exact::{CancelCause, Integer, Outcome};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use filament_semantic_value::location::{
-    ExpressionLocation as Location, ExpressionOwner as Origin,
-};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration};
 use fsl_foundation::QualifiedName;
@@ -36,6 +33,7 @@ use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+use crate::collection_algebra::same_outcome;
 use crate::support::route;
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:
@@ -254,13 +252,10 @@ fn call_resolves_by_name_regardless_of_declaration_order() {
                 &mut ctx,
             )
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(one)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(5_i64)))
-            )
-        );
+        assert!(same_outcome(
+            &evaluated(one),
+            &Outcome::Completed(Value::Integer(Integer::from(5_i64)))
+        ));
         let bounds = route::bounds();
         let mut ctx = route::root(&bounds);
         let two = package
@@ -279,13 +274,10 @@ fn call_resolves_by_name_regardless_of_declaration_order() {
                 &mut ctx,
             )
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(two)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(7_i64)))
-            )
-        );
+        assert!(same_outcome(
+            &evaluated(two),
+            &Outcome::Completed(Value::Integer(Integer::from(7_i64)))
+        ));
     }
 }
 
@@ -340,13 +332,10 @@ fn evaluated_call_slots_are_stable_across_declaration_order() {
         let one = package
             .evaluate(&call_one, Vec::new(), &objects, &mut ctx)
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(one)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(5_i64)))
-            )
-        );
+        assert!(same_outcome(
+            &evaluated(one),
+            &Outcome::Completed(Value::Integer(Integer::from(5_i64)))
+        ));
 
         let bounds = route::bounds();
 
@@ -354,13 +343,10 @@ fn evaluated_call_slots_are_stable_across_declaration_order() {
         let two = package
             .evaluate(&call_two, Vec::new(), &objects, &mut ctx)
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(two)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(7_i64)))
-            )
-        );
+        assert!(same_outcome(
+            &evaluated(two),
+            &Outcome::Completed(Value::Integer(Integer::from(7_i64)))
+        ));
     }
 }
 
@@ -451,13 +437,10 @@ fn call_runs_the_top_level_function_call_on_the_callers_context() {
                 &mut ctx,
             )
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(one)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(5_i64)))
-            )
-        );
+        assert!(same_outcome(
+            &evaluated(one),
+            &Outcome::Completed(Value::Integer(Integer::from(5_i64)))
+        ));
         let after = ctx.stop_record(None).steps;
         assert!(after > steps, "the call dispatches on the caller's context");
         steps = after;
@@ -465,12 +448,12 @@ fn call_runs_the_top_level_function_call_on_the_callers_context() {
 }
 
 /// The caller's cancellation handle reaches the top-level call. The first
-/// call of `one(5)` completes; after the handle is cancelled, the second call
-/// on the same context stops with the cause before any node runs, located at
-/// the function's root.
+/// call of `one(5)` completes with 5; after the handle is cancelled, the
+/// second call on the same context stops with the cause before admission and
+/// returns no value.
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
 #[test]
-fn a_second_call_after_cancellation_stops_at_its_function_root() {
+fn a_second_call_after_cancellation_stops_with_the_cause() {
     let objects = ObjectEnvironment::default();
     let package = link(
         declarations(vec![function_one()])
@@ -484,47 +467,30 @@ fn a_second_call_after_cancellation_stops_at_its_function_root() {
     let bounds = route::bounds();
     let mut ctx = route::root(&bounds);
     let call = |ctx: &mut fsl_eval::context::EvalContext<'_>| {
-        package
-            .call(
-                &QualifiedName::unqualified(
-                    "one",
-                    &crate::support::kernel::bounds(),
-                    &crate::support::kernel::storage(),
-                )
-                .unwrap(),
-                vec![Value::Integer(Integer::from(5_i64))],
-                &objects,
-                ctx,
+        package.call(
+            &QualifiedName::unqualified(
+                "one",
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage(),
             )
-            .unwrap()
-    };
-    let first = call(&mut ctx);
-    assert_eq!(first.location, None);
-    assert_eq!(
-        format!("{:?}", evaluated(first)),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Integer(Integer::from(5_i64)))
+            .unwrap(),
+            vec![Value::Integer(Integer::from(5_i64))],
+            &objects,
+            ctx,
         )
+    };
+    let first = call(&mut ctx).unwrap();
+    assert_eq!(first.location, None);
+    let outcome = evaluated(first);
+    assert!(
+        matches!(&outcome, Outcome::Completed(Value::Integer(five)) if *five == Integer::from(5_i64)),
+        "{outcome:?}"
     );
     bounds.cancel().cancel(CancelCause::Requested);
     let second = call(&mut ctx);
-    assert_eq!(
-        second.location,
-        Some(Location::root(Origin::Body {
-            function: "one".to_owned(),
-            index: 0,
-        }))
-    );
-    let outcome = evaluated(second);
     assert!(
-        matches!(
-            outcome,
-            Outcome::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            })
-        ),
-        "expected the cancellation stop, got {outcome:?}"
+        matches!(second, Err(CallFailure::Cancelled(CancelCause::Requested))),
+        "expected the cancellation stop, got {second:?}"
     );
 }
 

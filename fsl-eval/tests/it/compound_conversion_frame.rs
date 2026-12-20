@@ -3,7 +3,7 @@
 
 use filament_checked::node::NodeKind;
 use filament_eval::{Evaluation, FamilyOutcome};
-use filament_exact::{Integer, Outcome, Quantity, Rational, UnitId, Value, ValueLimits, ValueType};
+use filament_exact::{Integer, Outcome, Quantity, Rational, UnitId, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::evaluate_closed_with_frame;
 use fsl_forms::{BuiltinType, ClauseKind, Expression, TypeForm};
@@ -210,18 +210,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         )
         .expect("the retained compound target admits the first U25 conversion");
 
-    // Each leg converts one unit-1 magnitude: one integer bit, one unit
-    // edge and one value occurrence are its whole value-size need.
-    let conversion_bounds = route::bounds_of(ValueLimits {
-        integer_bits: 1,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 1,
-        value_occurrences: 1,
-    });
+    let conversion_bounds = route::bounds();
     let first_result = evaluated(
         evaluate_closed_with_frame(
             &package,

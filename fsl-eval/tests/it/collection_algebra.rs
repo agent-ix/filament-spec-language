@@ -11,8 +11,8 @@ use filament_exact::{
     TextProfile, TextType,
 };
 use filament_exact::{
-    construct_collection, form_collection, CollectionType, Deferred, FieldValue, OptionValue,
-    Value, ValueType,
+    construct_collection, form_collection, member_equal, CollectionType, Deferred, FieldValue,
+    OptionValue, Value, ValueType,
 };
 use filament_exact::{
     Bounds, CardinalityBound, CollectionKind, Integer, LimitKind, ObjectReference, Outcome,
@@ -172,9 +172,38 @@ fn only(limit: LimitKind, bound: u64) -> Bounds {
     route::bounds_of(limits)
 }
 
-/// `Debug` comparison: completed values carry no `PartialEq`.
+/// Whether `left` and `right` are the same value under the kernel member
+/// equality. A value's `Debug` names only its kind, so no rendering
+/// comparison tells two values of one kind apart.
+pub(crate) fn same_value(left: &Value, right: &Value) -> bool {
+    matches!(
+        member_equal(left, right, &kernel::bounds(), &kernel::storage()),
+        Outcome::Completed(true)
+    )
+}
+
+/// Whether `left` and `right` hold the same values in the same order.
+pub(crate) fn same_values(left: &[Value], right: &[Value]) -> bool {
+    left.len() == right.len() && left.iter().zip(right).all(|(l, r)| same_value(l, r))
+}
+
+/// Whether two outcomes are the same: completed values under
+/// [`same_value`], stops by their record.
+pub(crate) fn same_outcome(left: &Outcome<Value>, right: &Outcome<Value>) -> bool {
+    match (left, right) {
+        (Outcome::Completed(left), Outcome::Completed(right)) => same_value(left, right),
+        (Outcome::Stopped(left), Outcome::Stopped(right)) => {
+            format!("{left:?}") == format!("{right:?}")
+        }
+        _ => false,
+    }
+}
+
 fn assert_outcome(actual: &Outcome<Value>, expected: &Outcome<Value>) {
-    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+    assert!(
+        same_outcome(actual, expected),
+        "{actual:?} is not {expected:?}"
+    );
 }
 
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-1")]
@@ -202,28 +231,15 @@ fn c01_permutation_changes_only_sequence_and_ordered_set_equality() {
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-2")]
 #[test]
 fn c02_duplicates_are_kept_by_sequence_and_bag_and_coalesced_by_sets() {
-    let represented = |kind, occurrences: &[i64]| {
+    let represents = |kind, occurrences: &[i64], list: &[i64]| {
         let value = completed(&integers(kind, 3), values(occurrences));
-        format!("{:?}", elements(&value))
+        same_values(elements(&value), &values(list))
     };
-    let expect = |list: &[i64]| format!("{:?}", values(list));
-    assert_eq!(
-        represented(CollectionKind::Sequence, &[1, 1, 2]),
-        expect(&[1, 1, 2])
-    );
-    assert_eq!(
-        represented(CollectionKind::Set, &[1, 1, 2]),
-        expect(&[1, 2])
-    );
+    assert!(represents(CollectionKind::Sequence, &[1, 1, 2], &[1, 1, 2]));
+    assert!(represents(CollectionKind::Set, &[1, 1, 2], &[1, 2]));
     // A bag lists each occurrence: `1` twice, `2` once.
-    assert_eq!(
-        represented(CollectionKind::Bag, &[1, 1, 2]),
-        expect(&[1, 1, 2])
-    );
-    assert_eq!(
-        represented(CollectionKind::OrderedSet, &[2, 1, 2]),
-        expect(&[2, 1])
-    );
+    assert!(represents(CollectionKind::Bag, &[1, 1, 2], &[1, 1, 2]));
+    assert!(represents(CollectionKind::OrderedSet, &[2, 1, 2], &[2, 1]));
 }
 
 #[trace("FSpec-TC-189", "FSpec-FR-144-AC-3")]
@@ -305,10 +321,10 @@ fn integer_option(payload: Option<i64>) -> Value {
 fn c04_canonical_order_is_key_order() {
     let set = integers(CollectionKind::Set, 3);
     for source in [[3, 1, 2], [2, 3, 1]] {
-        assert_eq!(
-            format!("{:?}", elements(&completed(&set, values(&source)))),
-            format!("{:?}", values(&[1, 2, 3]))
-        );
+        assert!(same_values(
+            elements(&completed(&set, values(&source))),
+            &values(&[1, 2, 3])
+        ));
     }
 
     let options = collection_type(
@@ -317,16 +333,13 @@ fn c04_canonical_order_is_key_order() {
         0,
         2,
     );
-    assert_eq!(
-        format!(
-            "{:?}",
-            elements(&completed(
-                &options,
-                vec![integer_option(Some(1)), integer_option(None)]
-            ))
-        ),
-        format!("{:?}", [integer_option(None), integer_option(Some(1))])
-    );
+    assert!(same_values(
+        elements(&completed(
+            &options,
+            vec![integer_option(Some(1)), integer_option(None)]
+        )),
+        &[integer_option(None), integer_option(Some(1))]
+    ));
 
     let text_type = || TextType::new(0, 4, TextProfile::BinaryUtf8).unwrap();
     let text = |payload: &str| {
@@ -338,13 +351,10 @@ fn c04_canonical_order_is_key_order() {
         }
     };
     let texts = collection_type(CollectionKind::Set, ValueType::Text(text_type()), 0, 2);
-    assert_eq!(
-        format!(
-            "{:?}",
-            elements(&completed(&texts, vec![text("b"), text("a")]))
-        ),
-        format!("{:?}", [text("a"), text("b")])
-    );
+    assert!(same_values(
+        elements(&completed(&texts, vec![text("b"), text("a")])),
+        &[text("a"), text("b")]
+    ));
 }
 
 fn holder_environment() -> TypeEnvironment {
@@ -422,10 +432,7 @@ fn c06_reference_holders_and_ieee_elements_are_admitted() {
     );
     let h = |identity| holder(&env, "u1", identity);
     let hs = completed(&holders, vec![h("h2"), h("h1")]);
-    assert_eq!(
-        format!("{:?}", elements(&hs)),
-        format!("{:?}", [h("h1"), h("h2")])
-    );
+    assert!(same_values(elements(&hs), &[h("h1"), h("h2")]));
     let hs_type = collection_value_type(holders);
     assert!(admits_type(&env, &hs_type));
     assert!(equal(&env, &hs_type, &hs, &hs));
@@ -518,10 +525,7 @@ fn c07_set_construction_keeps_each_member_once() {
     let Outcome::Completed(value) = outcome else {
         panic!("construction completes");
     };
-    assert_eq!(
-        format!("{:?}", elements(&value)),
-        format!("{:?}", values(&[1, 2]))
-    );
+    assert!(same_values(elements(&value), &values(&[1, 2])));
 }
 
 /// A construction stopped by the caller's bounds exposes no collection: a
@@ -593,10 +597,7 @@ fn c10_reference_holder_sets_coalesce_and_refuse_foreign_universes() {
     else {
         panic!("construction completes");
     };
-    assert_eq!(
-        format!("{:?}", elements(&value)),
-        format!("{:?}", [h("h1"), h("h2")])
-    );
+    assert!(same_values(elements(&value), &[h("h1"), h("h2")]));
 
     let hx = holder(&env, "u2", "hx");
     // `coalesce` tests each later candidate (`hx`, universe `u2`) against an
@@ -874,21 +875,18 @@ mod checked {
         ];
         // A set's members are held, and so visited, in key order: `Color`
         // by case-identifier bytes, `Level` by declaration position.
-        assert_eq!(
-            format!("{:?}", elements(&c)),
-            format!(
-                "{:?}",
-                [
-                    member(&color, "blue"),
-                    member(&color, "green"),
-                    member(&color, "red")
-                ]
-            )
-        );
-        assert_eq!(
-            format!("{:?}", elements(&l)),
-            format!("{:?}", [member(&level, "high"), member(&level, "low")])
-        );
+        assert!(same_values(
+            elements(&c),
+            &[
+                member(&color, "blue"),
+                member(&color, "green"),
+                member(&color, "red")
+            ]
+        ));
+        assert!(same_values(
+            elements(&l),
+            &[member(&level, "high"), member(&level, "low")]
+        ));
         for (source, case) in [
             ("c", "Color::blue"),
             ("c", "Color::red"),
@@ -902,11 +900,7 @@ mod checked {
                 vec![copy(&c), copy(&l)],
                 &ObjectEnvironment::default(),
             );
-            assert_eq!(
-                format!("{value:?}"),
-                format!("{:?}", Value::Boolean(true)),
-                "{case}"
-            );
+            assert!(matches!(&value, Value::Boolean(true)), "{case}");
         }
 
         // Reordering the source cases leaves one admitted declaration: an
@@ -991,14 +985,14 @@ mod checked {
             )
             .0
         };
-        let ordered = format!("{:?}", [copy(&h1), copy(&h2)]);
+        let ordered = [copy(&h1), copy(&h2)];
         let mapped = run(Expression::query(
             BinderQuery::Map,
             "x".to_owned(),
             name("hs"),
             name("x"),
         ));
-        assert_eq!(format!("{:?}", elements(&mapped)), ordered);
+        assert!(same_values(elements(&mapped), &ordered));
         let converted = run(Expression::convert(
             TypeForm::collection(CollectionKind::Sequence, crate::support::type_form::SPAN)
                 .with_arguments(vec![crate::support::type_form::named_type_form("Holder")])
@@ -1009,19 +1003,16 @@ mod checked {
             panic!("a collection");
         };
         assert_eq!(sequence.collection_type().kind(), CollectionKind::Sequence);
-        assert_eq!(format!("{:?}", sequence.elements()), ordered);
-        assert_eq!(
-            format!("{:?}", run(Expression::size(name("hs"), None))),
-            format!("{:?}", int(2))
-        );
+        assert!(same_values(sequence.elements(), &ordered));
+        assert!(same_value(
+            &run(Expression::size(name("hs"), None)),
+            &int(2)
+        ));
         for expression in [
             Expression::contains(name("hs"), name("h1")),
             equal(name("hs"), name("hs")),
         ] {
-            assert_eq!(
-                format!("{:?}", run(expression)),
-                format!("{:?}", Value::Boolean(true))
-            );
+            assert!(matches!(&run(expression), Value::Boolean(true)));
         }
     }
 
@@ -1145,7 +1136,7 @@ mod checked {
             ],
             &ObjectEnvironment::default(),
         );
-        assert_eq!(format!("{value:?}"), format!("{:?}", Value::Boolean(true)));
+        assert!(matches!(&value, Value::Boolean(true)), "{value:?}");
     }
 
     #[trace("FSpec-TC-189", "FSpec-FR-144-AC-10")]
@@ -1192,7 +1183,7 @@ mod checked {
             vec![formed(&s_type, values(&[1, 2]))],
             &ObjectEnvironment::default(),
         );
-        assert_eq!(format!("{value:?}"), format!("{:?}", Value::Boolean(true)));
+        assert!(matches!(&value, Value::Boolean(true)), "{value:?}");
         assert_eq!(
             ill_typed(
                 &package,

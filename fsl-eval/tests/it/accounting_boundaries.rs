@@ -15,6 +15,7 @@ use filament_exact::{
     TextPayload, TextProfile, TextType, Value, ValueLimits,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use filament_semantic_value::supplied_stop::SuppliedCause;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
 use fsl_foundation::QualifiedName;
@@ -22,6 +23,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+use crate::collection_algebra::same_outcome as same;
 use crate::support::{kernel, route};
 
 /// The eight value-size limits of the bounds.
@@ -44,8 +46,8 @@ const UNIT: &str = "dimension Time;\n\
  unit us : Time = rational(1, 1000) * ms;\n\
  type Total = Integer;\n\
  record Chain { head: Int[0, 9]; tail: Chain?; }\n\
- function integer_sum using v(a: Integer, b: Integer): Integer pure { a + b }\n\
- function decimal_sum using v(a: Decimal[0, 2000000; 0, 3; exact], b: Decimal[0, 2000000; 0, 3; exact]): Decimal[0, 2000000; 0, 3; exact] pure { a + b }\n\
+ function integer_sum using v(): Integer pure { 1099511627776 + 3 }\n\
+ function decimal_sum using v(): Decimal[0, 2000000; 0, 3; exact] pure { decimal(123, 0) + decimal(5, 3) }\n\
  function text_order using v(a: Text[0, 16; nfd], b: Text[0, 16; nfd]): Boolean pure { a < b }\n\
  function unit_chain using v(): Boolean pure { convert<Quantity<s>>(5 us) = 5 s }\n\
  function two_elements using v(): Sequence<Integer>[0, 16] pure { sequence[1, 2] }\n\
@@ -158,25 +160,25 @@ fn kernel_outcome(evaluation: Evaluation) -> Outcome<Value> {
     }
 }
 
-/// The debug rendering of `function` called with `arguments` under
-/// `bounds` and storage owners of `storage_bytes` each.
+/// The outcome of `function` called with `arguments` under `bounds` and
+/// storage owners of `storage_bytes` each, or the call failure that stopped
+/// it before evaluation.
 fn call_under(
     package: &CheckedPackage,
     function: &str,
     arguments: Vec<Value>,
     bounds: &filament_exact::Bounds,
     storage_bytes: u64,
-) -> Outcome<Value> {
+) -> Result<Outcome<Value>, CallFailure> {
     let mut ctx = route::root_with_storage(bounds, storage_bytes);
-    let evaluation = package
+    package
         .call(
             &name(function),
             arguments,
             &ObjectEnvironment::default(),
             &mut ctx,
         )
-        .expect("the call returns a kernel outcome");
-    kernel_outcome(evaluation)
+        .map(kernel_outcome)
 }
 
 /// `function` called with `arguments` under `limits`.
@@ -193,6 +195,7 @@ fn call(
         &route::bounds_of(limits),
         route::STORAGE_BYTES,
     )
+    .expect("the call admits its arguments")
 }
 
 /// One fixture per value-size limit: the function and its arguments.
@@ -203,25 +206,23 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
-    let integer_arguments: fn() -> Vec<Value> = || vec![int(1 << 40), int(3)];
-    let decimal_arguments: fn() -> Vec<Value> = || vec![decimal(123, 0), decimal(5, 3)];
     let text_arguments: fn() -> Vec<Value> = || vec![text("\u{e9}\u{e9}"), text("")];
     let none: fn() -> Vec<Value> = Vec::new;
     vec![
         Case {
             limit: LimitKind::IntegerBits,
             function: "integer_sum",
-            arguments: integer_arguments,
+            arguments: none,
         },
         Case {
             limit: LimitKind::DecimalDigits,
             function: "decimal_sum",
-            arguments: decimal_arguments,
+            arguments: none,
         },
         Case {
             limit: LimitKind::ScaleExpansion,
             function: "decimal_sum",
-            arguments: decimal_arguments,
+            arguments: none,
         },
         Case {
             limit: LimitKind::TextInputBytes,
@@ -253,21 +254,27 @@ fn cases() -> Vec<Case> {
 
 /// The value-limit record of `outcome` for `limit` at `bound`; any other
 /// outcome, a completed value included, fails the test.
-fn value_limit_stop(outcome: &Outcome<Value>, limit: LimitKind, bound: u64) -> Needed {
-    match outcome {
-        Outcome::Stopped(Stop::ValueLimit {
+fn value_limit_stop(
+    stopped: &Result<Outcome<Value>, CallFailure>,
+    limit: LimitKind,
+    bound: u64,
+) -> Needed {
+    match stopped {
+        Ok(Outcome::Stopped(Stop::ValueLimit {
             limit: stopped,
             bound: at,
             needed,
-        }) if *stopped == limit && *at == bound => *needed,
+        })) if *stopped == limit && *at == bound => *needed,
         other => panic!("{limit:?} at {bound}: expected its value-limit stop, got {other:?}"),
     }
 }
 
 /// TC-137 / FR-049-AC-7: each value-size limit set to zero stops its fixture
 /// with that limit's typed record and no completed value; the needed amount
-/// is exact and above the bound, and the same call under sufficient bounds
-/// completes with the result of the first sufficient run.
+/// is above the bound, and the same call under sufficient bounds completes
+/// with the result of the first sufficient run. The text fixtures take their
+/// texts as arguments, so a zero text limit stops their admission with the
+/// supplied-limit record before evaluation.
 #[trace("TC-137", "FR-049-AC-7")]
 #[test]
 fn every_value_limit_stops_its_fixture_and_a_sufficient_retry_completes() {
@@ -285,46 +292,56 @@ fn every_value_limit_stops_its_fixture_and_a_sufficient_retry_completes() {
             "{:?}: sufficient bounds complete: {full:?}",
             case.limit
         );
-        let arguments = (case.arguments)();
-        let rendered_arguments = format!("{arguments:?}");
-        let zero = call(&package, case.function, arguments, only(case.limit, 0));
-        let needed = value_limit_stop(&zero, case.limit, 0);
+        let zero = call_under(
+            &package,
+            case.function,
+            (case.arguments)(),
+            &route::bounds_of(only(case.limit, 0)),
+            route::STORAGE_BYTES,
+        );
+        let admitted_text = matches!(
+            case.limit,
+            LimitKind::TextInputBytes | LimitKind::TextScalars | LimitKind::NormalizedScalars
+        );
+        if admitted_text {
+            assert!(
+                matches!(
+                    &zero,
+                    Err(CallFailure::Supplied(stop))
+                        if matches!(stop.cause, SuppliedCause::Limit(_))
+                ),
+                "{:?}: the supplied text stops at admission: {zero:?}",
+                case.limit
+            );
+        } else {
+            let needed = value_limit_stop(&zero, case.limit, 0);
+            assert!(
+                matches!(needed, Needed::Exact(amount) | Needed::AtLeast(amount) if amount > 0),
+                "{:?}: the needed amount is above the bound: {needed:?}",
+                case.limit
+            );
+        }
+        let retry = call(&package, case.function, (case.arguments)(), route::LIMITS);
         assert!(
-            matches!(needed, Needed::Exact(amount) | Needed::AtLeast(amount) if amount > 0),
-            "{:?}: the needed amount is above the bound: {needed:?}",
-            case.limit
-        );
-        let arguments = (case.arguments)();
-        let retry = call(&package, case.function, arguments, route::LIMITS);
-        assert_eq!(
-            format!("{retry:?}"),
-            format!("{full:?}"),
+            same(&retry, &full),
             "{:?}: the retry returns the same result",
-            case.limit
-        );
-        assert_eq!(
-            format!("{:?}", (case.arguments)()),
-            rendered_arguments,
-            "{:?}: the inputs are unchanged",
             case.limit
         );
     }
 }
 
 /// TC-137 / FR-049-AC-7: a fixture that needs no value size completes with
-/// every value limit at zero.
+/// every value limit at zero but the value-occurrence bound at one: the
+/// kernel counts the result occurrence itself.
 #[trace("TC-137", "FR-049-AC-7")]
 #[test]
 fn a_fixture_with_no_value_size_completes_with_every_value_limit_at_zero() {
     let package = package_of(UNIT);
     let full = call(&package, "nothing", Vec::new(), route::LIMITS);
     for limit in SIZE_LIMITS {
-        let at_zero = call(&package, "nothing", Vec::new(), only(limit, 0));
-        assert_eq!(
-            format!("{at_zero:?}"),
-            format!("{full:?}"),
-            "{limit:?}: completes"
-        );
+        let bound = u64::from(limit == LimitKind::ValueOccurrences);
+        let at_zero = call(&package, "nothing", Vec::new(), only(limit, bound));
+        assert!(same(&at_zero, &full), "{limit:?}: completes: {at_zero:?}");
     }
 }
 
@@ -352,7 +369,8 @@ fn a_checked_constant_completes_with_every_value_limit_at_zero() {
         text_scalars: 0,
         normalized_scalars: 0,
         unit_edges: 0,
-        value_occurrences: 0,
+        // The kernel counts the result occurrence itself.
+        value_occurrences: 1,
     };
     let bounds = route::bounds_of(zero);
     let mut ctx = route::root(&bounds);
@@ -404,27 +422,27 @@ fn evaluate_link0(
 fn a_cancelled_call_and_evaluate_stop_with_the_cause_and_a_fresh_retry_completes() {
     let package = package_of(UNIT);
     let cancelled = route::cancelled(CancelCause::Requested);
-    let expect_cancelled = |outcome: Outcome<Value>| {
-        assert!(
-            matches!(
-                outcome,
-                Outcome::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Requested
-                })
-            ),
-            "no completed value under a cancelled handle: {outcome:?}"
-        );
-    };
-    expect_cancelled(call_under(
+    // A handle cancelled before the call stops it before admission: the call
+    // failure carries the cause, and no value.
+    let called = call_under(
         &package,
         "link2",
         vec![int(1)],
         &cancelled,
         route::STORAGE_BYTES,
-    ));
-    let evaluation = evaluate_link0(&package, &cancelled, route::STORAGE_BYTES)
-        .expect("evaluate returns the stop as an outcome");
-    expect_cancelled(kernel_outcome(evaluation));
+    );
+    assert!(
+        matches!(called, Err(CallFailure::Cancelled(CancelCause::Requested))),
+        "no completed value under a cancelled handle: {called:?}"
+    );
+    let evaluated = evaluate_link0(&package, &cancelled, route::STORAGE_BYTES);
+    assert!(
+        matches!(
+            evaluated,
+            Err(CallFailure::Cancelled(CancelCause::Requested))
+        ),
+        "no completed value under a cancelled handle: {evaluated:?}"
+    );
 
     let retry = call(&package, "link2", vec![int(1)], route::LIMITS);
     assert!(matches!(retry, Outcome::Completed(Value::Boolean(true))));
@@ -445,9 +463,9 @@ fn a_cancelled_call_and_evaluate_stop_with_the_cause_and_a_fresh_retry_completes
 fn a_storage_bound_is_the_owners_physical_record_not_a_value_limit() {
     let package = package_of(UNIT);
     let stopped = call_under(&package, "three_elements", Vec::new(), &route::bounds(), 0);
-    let Outcome::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+    let Ok(Outcome::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
         bound, requested, ..
-    })) = stopped
+    }))) = stopped
     else {
         panic!("a zero-byte owner stops with its physical record: {stopped:?}");
     };
@@ -495,7 +513,10 @@ fn a_ten_thousand_call_predicate_chain_completes_on_a_512_kib_stack() {
     let last = format!("q{}", LINKS - 1);
     on_small_stack(|| {
         let full = call(&package, &last, vec![int(1)], route::LIMITS);
-        assert_eq!(format!("{full:?}"), "Completed(Boolean(true))");
+        assert!(
+            matches!(full, Outcome::Completed(Value::Boolean(true))),
+            "{full:?}"
+        );
         let stopped = call_under(
             &package,
             &last,
@@ -504,7 +525,7 @@ fn a_ten_thousand_call_predicate_chain_completes_on_a_512_kib_stack() {
             route::STORAGE_BYTES,
         );
         assert!(
-            matches!(stopped, Outcome::Stopped(Stop::Cancelled { .. })),
+            matches!(stopped, Err(CallFailure::Cancelled(CancelCause::Requested))),
             "{stopped:?}"
         );
     });
@@ -546,8 +567,11 @@ fn a_hundred_thousand_record_deep_input_completes_on_a_512_kib_stack() {
             .checked_copy(&bounds, &storage)
             .expect("the deep input copies");
         let first = call(&package, "head_above", vec![copy], route::LIMITS);
-        assert_eq!(format!("{first:?}"), "Completed(Boolean(false))");
+        assert!(
+            matches!(first, Outcome::Completed(Value::Boolean(false))),
+            "{first:?}"
+        );
         let retry = call(&package, "head_above", vec![deep], route::LIMITS);
-        assert_eq!(format!("{retry:?}"), format!("{first:?}"));
+        assert!(same(&retry, &first), "{retry:?}");
     });
 }

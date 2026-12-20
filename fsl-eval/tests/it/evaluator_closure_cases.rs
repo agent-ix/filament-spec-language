@@ -66,14 +66,8 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_results() {
         ) else {
             panic!("the direct kernel addition completes");
         };
-        let expected = format!("{:?}", Outcome::Completed(Value::Integer(expected)));
-        assert_eq!(
-            expected,
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(sum)))
-            )
-        );
+        assert_eq!(expected, Integer::from(sum));
+        let is_expected = |outcome: &Outcome<Value>| matches!(outcome, Outcome::Completed(Value::Integer(n)) if *n == expected);
         let bounds = route::bounds();
         let closed = evaluate_closed_with_frame(
             &package,
@@ -84,7 +78,8 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_results() {
             &mut route::root(&bounds),
         )
         .expect("the checked closed body runs");
-        assert_eq!(format!("{:?}", completed(closed)), expected);
+        let closed = completed(closed);
+        assert!(is_expected(&closed), "{closed:?}");
         let protocol = evaluate_protocol_slot(
             &package,
             expression.term().body(),
@@ -93,7 +88,8 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_results() {
             &mut route::root(&bounds),
         )
         .expect("the checked protocol body runs");
-        assert_eq!(format!("{:?}", completed(protocol)), expected);
+        let protocol = completed(protocol);
+        assert!(is_expected(&protocol), "{protocol:?}");
         let public = package
             .evaluate(
                 &expression,
@@ -102,7 +98,8 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_results() {
                 &mut route::root(&bounds),
             )
             .expect("the checked expression admits its arguments");
-        assert_eq!(format!("{:?}", completed(public)), expected);
+        let public = completed(public);
+        assert!(is_expected(&public), "{public:?}");
         // Negative control: a changed argument changes the observed result.
         let changed = package
             .evaluate(
@@ -112,7 +109,8 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_results() {
                 &mut route::root(&bounds),
             )
             .expect("the checked expression admits its arguments");
-        assert_ne!(format!("{:?}", completed(changed)), expected);
+        let changed = completed(changed);
+        assert!(!is_expected(&changed), "{changed:?}");
     }
 }
 

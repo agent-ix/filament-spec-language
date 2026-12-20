@@ -120,7 +120,7 @@ fn boolean(outcome: &Outcome<Value>) -> Option<bool> {
 
 /// FR-335-AC-6: `forall` and `exists` over a concrete value of an unbounded
 /// set type are decided by visiting the value's occurrences, and a cancelled
-/// handle stops the visits with its cause.
+/// handle stops the call with its cause before any visit.
 #[trace("TC-1909", "FR-335-AC-6")]
 #[trace("FSpec-TC-1402", "FSpec-FR-346-AC-7")]
 #[test]
@@ -132,16 +132,21 @@ fn a_quantifier_over_a_concrete_unbounded_value_visits_it() {
     );
     assert_eq!(boolean(&call(&package, "p", vec![set_of(100)])), Some(true));
     assert_eq!(boolean(&call(&package, "e", vec![set_of(100)])), Some(true));
-    let stopped = call_in(
-        &package,
-        "p",
+    let bounds = route::cancelled(CancelCause::Requested);
+    let stopped = package.call(
+        &name("p"),
         vec![set_of(100)],
-        &route::cancelled(CancelCause::Requested),
-        route::STORAGE_BYTES,
+        &ObjectEnvironment::default(),
+        &mut route::root(&bounds),
     );
     assert!(
-        matches!(stopped, Outcome::Stopped(Stop::Cancelled { .. })),
-        "a cancelled handle stops the visits: {stopped:?}"
+        matches!(
+            stopped,
+            Err(filament_eval::CallFailure::Cancelled(
+                CancelCause::Requested
+            ))
+        ),
+        "a cancelled handle stops the call before its visits: {stopped:?}"
     );
 }
 
@@ -192,7 +197,10 @@ fn a_deep_recursion_stops_only_on_the_live_occurrence_bound() {
         "at least one live occurrence per frame: {peak}"
     );
     let (at_peak, _) = recurse(&package, 200_000, peak);
-    assert_eq!(format!("{at_peak:?}"), format!("{outcome:?}"));
+    assert!(
+        matches!(&at_peak, Outcome::Completed(Value::Integer(zero)) if *zero == Integer::from(0_i64)),
+        "{at_peak:?}"
+    );
     let (short, _) = recurse(&package, 200_000, peak - 1);
     let Outcome::Stopped(Stop::ValueLimit {
         limit: LimitKind::LiveOccurrences,
@@ -243,7 +251,16 @@ fn a_retained_result_completes_at_its_storage_bound_and_stops_one_byte_below() {
         }
     }
     let at_bound = call_in(&package, "c", Vec::new(), &bounds, enough);
-    assert_eq!(format!("{at_bound:?}"), format!("{full:?}"));
+    let (Outcome::Completed(at_bound), Outcome::Completed(full)) = (&at_bound, &full) else {
+        panic!("both runs complete: {at_bound:?}, {full:?}");
+    };
+    assert!(
+        matches!(
+            filament_exact::member_equal(at_bound, full, &kernel::bounds(), &kernel::storage()),
+            Outcome::Completed(true)
+        ),
+        "the run at the bound returns the same collection"
+    );
     let below = call_in(&package, "c", Vec::new(), &bounds, enough - 1);
     let Outcome::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
         bound, requested, ..
