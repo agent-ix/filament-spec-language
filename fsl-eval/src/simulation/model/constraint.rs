@@ -112,12 +112,16 @@ impl ModelSystem<'_> {
         let mut boundary = false;
         for row in order {
             let reference = &walk.rows[row].reference;
-            if !self.types.conforms(
-                reference.object_type(),
-                &clause.context,
-                walk.ctx().bounds(),
-                walk.ctx().builder(),
-            )? {
+            let conforms = {
+                let ctx = walk.ctx();
+                self.types.conforms(
+                    reference.object_type(),
+                    &clause.context,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )?
+            };
+            if !conforms {
                 continue;
             }
             let observations = invariant_observations(&walk, clause, row);
