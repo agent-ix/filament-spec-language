@@ -1511,7 +1511,8 @@ fn literal_text(
 mod tests {
     use super::*;
     use filament_checked::node::ConnectiveOrigin;
-    use filament_exact::{IeeeValue, Integer, IntegerInterval, Quantity, Rational, UnitId};
+    use filament_exact::{IeeeValue, Integer, IntegerInterval, Quantity, UnitId};
+    use fsl_replay_base::test_support::prelude::*;
     use fsl_semantics::value::{ModelSubject, NodeOwner, OwnerSubject};
     use ix_trace_rs::trace;
 
@@ -1650,7 +1651,7 @@ mod tests {
             });
             let unit = UnitId::declared(owner.nominal_key("unit", &["ms".to_owned()], 2).unwrap());
             let quantity = Quantity::new(
-                Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap(),
+                fixture_rational(numerator, denominator),
                 unit.clone(),
             );
             let mut nodes = Vec::new();
@@ -1677,7 +1678,7 @@ mod tests {
                 .unwrap(),
         );
         let value = Value::Quantity(Quantity::new(
-            Rational::from_integer(Integer::from(3_i64)),
+            fixture_rational(3_i64, 1_i64),
             unit,
         ));
         assert_eq!(

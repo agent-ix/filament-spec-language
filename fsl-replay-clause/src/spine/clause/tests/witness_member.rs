@@ -122,12 +122,11 @@ fn tc_740_a_member_domain_records_the_stored_member() {
         Some(std::cmp::Ordering::Equal)
     );
     assert!(
-        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-            &(witness.value_path),
-            &(history_path(&report, "member-current")),
-            &mut comparison_owner
+        fixture_path_equal(
+            &witness.value_path,
+            &history_path(&report, "member-current"),
+            &mut comparison_owner,
         )
-        .expect("the fixture path compares within the supplied owner")
     );
 }
 
@@ -148,12 +147,11 @@ fn tc_740_a_converted_member_keeps_the_stored_position() {
     let witness = report.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(2));
     assert!(
-        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-            &(witness.value_path),
-            &(history_path(&report, "member-current")),
-            &mut comparison_owner
+        fixture_path_equal(
+            &witness.value_path,
+            &history_path(&report, "member-current"),
+            &mut comparison_owner,
         )
-        .expect("the fixture path compares within the supplied owner")
     );
 }
 
@@ -174,12 +172,11 @@ fn tc_740_a_precondition_names_the_pre_observation_in_both_forms() {
     let witness = pre_call.witness.as_ref().expect("the forall is refuted");
     assert_eq!(witness.index, Some(1));
     assert!(
-        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-            &(witness.value_path),
-            &(history_path(&pre_call, "member-pre")),
-            &mut comparison_owner
+        fixture_path_equal(
+            &witness.value_path,
+            &history_path(&pre_call, "member-pre"),
+            &mut comparison_owner,
         )
-        .expect("the fixture path compares within the supplied owner")
     );
     assert!(super::witness::records_equal(
         (invocation.witness).as_ref(),
@@ -210,11 +207,6 @@ fn tc_740_an_optional_member_domain_records_the_option_value_step() {
         ValuePathStep::OptionValue,
     ];
     assert!(
-        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-            &(witness.value_path),
-            &(expected),
-            &mut comparison_owner
-        )
-        .expect("the fixture path compares within the supplied owner")
+        fixture_path_equal(&witness.value_path, &expected, &mut comparison_owner)
     );
 }

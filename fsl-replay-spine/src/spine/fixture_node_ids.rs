@@ -5,8 +5,8 @@ use filament_exact::{NodeKey, PathSegment};
 
 /// A distinct fixture node under the package `fixture`.
 pub(crate) fn node(seed: u8) -> NodeKey {
-    let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     NodeKey::construct(
         "fixture".to_owned(),
         vec![PathSegment::Text(format!("n{seed}"))],
@@ -19,8 +19,8 @@ pub(crate) fn node(seed: u8) -> NodeKey {
 
 /// A distinct fixture universe.
 pub(crate) fn universe(seed: u8) -> UniverseId {
-    let bounds = crate::route::test_bounds();
-    let exec = crate::route::route_exec(&bounds);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     UniverseId::construct(node(seed), exec.bounds(), exec.storage().budget())
         .expect("a fixture universe is well formed")
 }
