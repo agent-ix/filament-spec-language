@@ -369,10 +369,7 @@ fn composition_original_allowance_continues_after_binding_and_admission() {
             .unwrap();
             let mut caller = CommandLimits::analyze();
             caller
-                .set(
-                    fsl_foundation::SettingName::Stage(fsl_foundation::Setting::I2WorkUnits),
-                    consumed,
-                )
+                .set(fsl_foundation::Setting::I2WorkUnits, consumed)
                 .unwrap();
             command::with_analyze_execution(
                 &path,
@@ -511,10 +508,7 @@ fn composition_graph_preparation_respects_the_already_spent_original_allowance()
         .unwrap();
         let mut caller = CommandLimits::analyze();
         caller
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::I2WorkUnits),
-                consumed,
-            )
+            .set(fsl_foundation::Setting::I2WorkUnits, consumed)
             .unwrap();
         command::with_analyze_execution(
             &path,

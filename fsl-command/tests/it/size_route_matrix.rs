@@ -9,7 +9,7 @@ use std::{
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, RequestOverrides, RunLimits};
-use fsl_foundation::{Setting, SettingName};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -295,7 +295,7 @@ fn analyze_package_read_refuses_naming_the_callers_i2_input_bytes() {
     let path = analyze_request(directory.path(), &analyze_source(""));
     let mut limits = analyze_size_limits();
     limits
-        .set(SettingName::Stage(Setting::I2InputBytes), 1_000)
+        .set(Setting::I2InputBytes, 1_000)
         .expect("analyze exposes i2.input_bytes");
     let request_bytes = usize::try_from(std::fs::metadata(&path).expect("request metadata").len())
         .expect("request size fits usize");

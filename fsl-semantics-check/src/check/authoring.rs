@@ -1725,12 +1725,6 @@ impl State {
         self.cancel.poll() || self.limit.is_some()
     }
 
-    pub(crate) fn remaining_work(&self) -> u64 {
-        self.budget
-            .work_limit()
-            .saturating_sub(self.budget.work_units())
-    }
-
     /// Run a native step under the query's cancellation and the bounded
     /// exact arithmetic its values are admitted under.
     pub(crate) fn observe_native<T>(

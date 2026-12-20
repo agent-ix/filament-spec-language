@@ -28,15 +28,15 @@ enum Expected {
     Refused { stage: ClauseRunStage, code: Code },
     /// `admit`, `incomplete`, `incomplete_population`, exit 22.
     IncompletePopulation,
-    /// `evaluate`, `incomplete`, `work_units`, exit 22.
-    ExhaustedWork,
+    /// `evaluate`, `incomplete`, `value.integer_bits`, exit 22.
+    ValueLimitStop,
 }
 
 fn expected(case: Case) -> Expected {
     use Case::{
         AboveRange, Absent, Advanced, BelowRange, BoundaryMax, BoundaryZero, Changed, Cycle,
-        Dangling, Distinct, Exhausted, ForbiddenParent, Healthy, Incomplete, MissingModel,
-        SelfLoop, Unchanged, Violating,
+        Dangling, Distinct, ForbiddenParent, Healthy, Incomplete, MissingModel,
+        SelfLoop, Unchanged, ValueLimit, Violating,
     };
     match case {
         Healthy | Absent | Unchanged | Advanced | BoundaryZero | BoundaryMax => Expected::Success,
@@ -50,7 +50,7 @@ fn expected(case: Case) -> Expected {
             stage: ClauseRunStage::Compile,
             code: Code::MissingImport,
         },
-        Exhausted => Expected::ExhaustedWork,
+        ValueLimit => Expected::ValueLimitStop,
         ForbiddenParent => Expected::Refused {
             stage: ClauseRunStage::Admit,
             code: Code::FrameViolation,
@@ -132,7 +132,7 @@ fn assert_expected(case: Case, report: &fsl_replay_clause::spine::clause::Clause
                 case.id()
             );
         }
-        Expected::ExhaustedWork => {
+        Expected::ValueLimitStop => {
             assert_eq!(
                 disposition.stage(),
                 ClauseRunStage::Evaluate,
@@ -147,7 +147,7 @@ fn assert_expected(case: Case, report: &fsl_replay_clause::spine::clause::Clause
             );
             match disposition {
                 ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
-                    assert_eq!(incomplete.limits_field(), "work_units", "{}", case.id());
+                    assert_eq!(incomplete.limits_field(), "integer_bits", "{}", case.id());
                 }
                 other => panic!(
                     "{}: expected Evaluate(Incomplete), got {other:?}",
@@ -877,7 +877,7 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
             .expect("omitted accounting uses the published defaults");
     assert_eq!(
         decoded_defaults.accounting,
-        fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS)
+        fsl_replay::spine::default_accounting()
     );
 
     let mut request = current_clause_request();

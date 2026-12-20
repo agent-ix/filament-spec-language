@@ -390,7 +390,7 @@ fn run_incomplete_outcome(
     let mut call = Call::new(
         function.to_owned(),
         Vec::new(),
-        fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
+        fsl_replay::spine::default_accounting(),
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
     );
     call.wire_arguments = raw_arguments

@@ -51,7 +51,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: default_accounting(1_000_000),
+        accounting: default_accounting(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,

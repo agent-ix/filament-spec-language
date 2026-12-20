@@ -16,7 +16,7 @@ use filament_eval_corpus::{
 use filament_exact::{Cancel, Integer, LimitKind, NodeKey, ScalarLimits, Value};
 use fsl_replay::spine::{
     self, default_accounting, CheckedUnit, DependencyInput, ParseRequest, SpineLimits,
-    SuppliedLibrary, DEFAULT_WORK_UNITS,
+    SuppliedLibrary,
 };
 use fsl_replay::WitnessValue;
 use fsl_replay::{compile_package, CompileUnit, ReplayLimits, SourceIdentity, StageLimits};
@@ -200,7 +200,7 @@ fn wire(value: &WitnessValue) -> serde_json::Value {
 /// The limits of a case: FR-100's defaults for every counter, with the
 /// case's own entries applied.
 pub(crate) fn scalar_limits(case: &BTreeMap<LimitKind, u64>) -> ScalarLimits {
-    let mut limits = default_accounting(DEFAULT_WORK_UNITS);
+    let mut limits = default_accounting();
     for (kind, amount) in case {
         let slot = match kind {
             LimitKind::IntegerBits => &mut limits.integer_bits,

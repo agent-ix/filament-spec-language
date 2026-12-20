@@ -22,7 +22,7 @@ use fsl_command::package_inputs::Request;
 use fsl_eval::model_subject::{ModelInstance, RoleBinding};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal};
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
 use fsl_replay::protocol_analysis::{AssessedRootDraft, BoundsDraft, RunBudget};
 use fsl_replay::{
@@ -323,10 +323,9 @@ fn a_package_that_arrives_only_as_a_handoff_reaches_realizability() {
     let handoff = checked_handoff::compile(&directory).expect("the directory compiles back");
     let (snapshots, initial) = snapshots();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: limits.subject.meter.work_units,
-        output_bytes: limits.subject.emit.output_bytes,
-    });
+    let mut output_admission = OutputAdmission::new(
+        fsl_package_base::internal::output_admission_limits(&limits.subject.emit),
+    );
     let records = analyze_items(
         &Engines::fsl().expect("they register"),
         vec![realizability_item(

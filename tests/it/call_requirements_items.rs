@@ -42,7 +42,7 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: default_accounting(1_000_000),
+        accounting: default_accounting(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -206,7 +206,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         Call::new(
             function.to_owned(),
             Vec::new(),
-            default_accounting(1_000_000),
+            default_accounting(),
             SuppliedLimits::default(),
         )
     };
@@ -1133,7 +1133,7 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         ("queryCount", ExpectedValue::Integer(0)),
         ("querySum", ExpectedValue::Integer(0)),
     ] {
-        let mut meter = filament_exact::Meter::new(default_accounting(1_000_000));
+        let mut meter = filament_exact::Meter::new(default_accounting());
         let evaluation = fsl_eval::value::CheckedPackageEvaluation::call(
             checked.package(),
             &fsl_foundation::QualifiedName::unqualified(function).unwrap(),
@@ -1248,7 +1248,7 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
     let accounting = |work_units, result_units| filament_exact::ScalarLimits {
         work_units,
         result_units,
-        ..default_accounting(u64::MAX)
+        ..default_accounting()
     };
     let evaluate = |work_units, result_units| {
         let mut meter = Meter::new(accounting(work_units, result_units));
@@ -1390,7 +1390,7 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
             .collect(),
     );
     let evaluate = |function: &str, value: Value| {
-        let mut meter = Meter::new(default_accounting(1_000_000));
+        let mut meter = Meter::new(default_accounting());
         CheckedPackageEvaluation::call(
             checked.package(),
             &QualifiedName::unqualified(function).unwrap(),

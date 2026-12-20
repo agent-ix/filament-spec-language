@@ -1159,6 +1159,52 @@ mod tests {
         );
     }
 
+    /// The row is the earlier bound: the run ends on `export_evidence.max_wall_time`
+    /// and the route's deadline, set long after, never trips.
+    #[test]
+    #[trace("FR-255-AC-1")]
+    fn a_wall_row_shorter_than_the_route_deadline_ends_the_run_on_the_row() {
+        let sandbox = Sandbox::new().unwrap();
+        let route = filament_exact::Cancel::new();
+        let sleeping = vec![OsString::from("-c"), OsString::from("/bin/sleep 10 & wait")];
+        let ended = run_with_cancel(
+            &shell(),
+            &sleeping,
+            &sandbox,
+            bounds(Duration::from_millis(100), 1024),
+            &route,
+        );
+        assert_eq!(ended, RunEnd::WallExceeded);
+        assert_eq!(route.cause(), None);
+    }
+
+    /// The route deadline is the earlier bound: the run ends on the deadline
+    /// stop, never on the row's wall limit.
+    #[test]
+    #[trace("FR-255-AC-1")]
+    fn a_route_deadline_shorter_than_the_wall_row_ends_the_run_on_the_deadline() {
+        let sandbox = Sandbox::new().unwrap();
+        let route = filament_exact::Cancel::new();
+        let sleeping = vec![OsString::from("-c"), OsString::from("/bin/sleep 10 & wait")];
+        let expire = route.clone();
+        let timer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            expire.cancel(filament_exact::CancelCause::Deadline);
+        });
+        let ended = run_with_cancel(
+            &shell(),
+            &sleeping,
+            &sandbox,
+            bounds(Duration::from_secs(30), 1024),
+            &route,
+        );
+        timer.join().unwrap();
+        assert_eq!(
+            ended,
+            RunEnd::Cancelled(filament_exact::CancelCause::Deadline)
+        );
+    }
+
     #[test]
     #[trace("FR-276-AC-7", "FR-620-AC-6")]
     fn a_cancelled_route_does_not_dispatch_an_external_tool() {

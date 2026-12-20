@@ -4,8 +4,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_exact::ValueLimits;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::{Setting, SettingName, AccountingSetting};
+use fsl_foundation::Setting;
 use fsl_semantics::check::AssemblyLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::implements;
@@ -284,6 +285,9 @@ pub struct PackageEmissionLimits {
     /// Inclusive canonical bytes of one emitted package, set by
     /// `emit.output_bytes`. Defaults to 16777216.
     pub output_bytes: u64,
+    /// Projected nodes of one request's checked authoring output, set by
+    /// `output.projected_nodes`. Defaults to 1048576.
+    pub projected_nodes: u64,
     /// Cumulative work of one consuming-use metadata producer.
     pub use_location_work_units: u64,
     /// Cumulative logical ownership of its rows and scratch state.
@@ -294,6 +298,7 @@ impl Default for PackageEmissionLimits {
     fn default() -> Self {
         Self {
             output_bytes: EMIT_OUTPUT_BYTES_DEFAULT,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
             use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
         }
@@ -312,11 +317,13 @@ impl PackageEmissionLimits {
     #[must_use]
     pub const fn emit(self) -> fsl_package_base::EmitLimits {
         fsl_package_base::EmitLimits::new(self.output_bytes)
+            .with_projected_nodes(self.projected_nodes)
             .with_use_location_limits(self.use_location_work_units, self.use_location_storage)
     }
 }
 
-/// FR-255: the `emit.output_bytes` setting, mapped through the emit limits.
+/// FR-255: the `emit.output_bytes` and `output.projected_nodes` settings,
+/// mapped through the emit limits.
 impl fsl_foundation::SettingLimits for PackageEmissionLimits {
     fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
         self.emit().bounds()
@@ -328,10 +335,18 @@ impl fsl_foundation::SettingLimits for PackageEmissionLimits {
         let (output_bytes, use_location_work_units, use_location_storage) =
             fsl_package_base::internal::emit_limit_values(&emit);
         self.output_bytes = output_bytes;
+        self.projected_nodes = emit.projected_nodes;
         self.use_location_work_units = use_location_work_units;
         self.use_location_storage = use_location_storage;
         changed
     }
+}
+
+/// The value limits a call runs under when a request names none: the
+/// published `value.*` defaults of FR-255.
+#[must_use]
+pub fn default_accounting() -> ValueLimits {
+    fsl_foundation::default_value_limits()
 }
 
 /// The S1 limit a request names that is above this executor's reader
@@ -408,13 +423,11 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
 /// name (FR-255) to the bound the proving run configured, so a request never
 /// silently substitutes FSL's own compiled-in defaults for the proving run's
 /// actual limits (TC-185). A setting with no entry runs at its published
-/// default. Decode admits only settings replay can consume. An entry named for
-/// an value counter replaces the request's value limit for that
-/// counter (FR-255 Behavior 10).
+/// default. Decode admits only settings replay can consume. A `value.*` entry
+/// replaces the request's value limit of that name (FR-255 Behavior 10).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StageLimits {
     stages: BTreeMap<Setting, u64>,
-    value: BTreeMap<AccountingSetting, u64>,
 }
 
 impl StageLimits {
@@ -425,18 +438,13 @@ impl StageLimits {
             .map(|(setting, bound)| (*setting, *bound))
     }
 
-    /// The value-counter entries as `(setting, bound)`, in table order.
-    pub fn value_entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> + '_ {
-        self.value.iter().map(|(setting, bound)| (*setting, *bound))
-    }
-
     /// The bound the request gives the stage `setting`, if it carries an
     /// entry.
     pub fn bound(&self, setting: Setting) -> Option<u64> {
         self.stages.get(&setting).copied()
     }
 
-    /// These limits with the stage or value limit named `name` (FR-255's
+    /// These limits with the limit named `name` (FR-255's
     /// dotted name, such as `s1.input_bytes`) set to `bound`, replacing an
     /// earlier entry of that name (FR-399). Refuses, returning no limits, a
     /// name that is no setting of FR-255's tables, and a setting a request
@@ -455,14 +463,9 @@ impl StageLimits {
     /// `emit.output_bytes` default (16 MiB) raises that limit by name too.
     #[implements("FR-255-AC-24", "FR-255-AC-59")]
     pub fn with_named(mut self, name: &str, bound: u64) -> Result<Self, StageLimitNameRefusal> {
-        match SettingName::from_name(name) {
-            Some(SettingName::Stage(setting)) if is_replay_wire_stage_setting(setting) => {
+        match Setting::from_name(name) {
+            Some(setting) if is_replay_wire_stage_setting(setting) => {
                 self.stages.insert(setting, bound);
-            }
-            Some(SettingName::Accounting(setting))
-                if crate::limits::value_setting_bounds_a_value(setting) =>
-            {
-                self.value.insert(setting, bound);
             }
             _ => {
                 return Err(StageLimitNameRefusal {
@@ -496,20 +499,12 @@ impl StageLimitsExt for StageLimits {
         entries
             .into_iter()
             .try_fold(Self::default(), |limits, (name, bound)| {
-                if model_graph_certificate
-                    && matches!(
-                        SettingName::from_name(&name),
-                        Some(SettingName::Stage(
-                            Setting::CertificateCheckMaxCertificateEdges
-                                | Setting::CertificateCheckMaxCertificateBytes
-                                | Setting::ZoneCheckMaxCheckWork
-                        ))
-                    )
+                if let Some(
+                    setting @ (Setting::CertificateCheckMaxCertificateEdges
+                    | Setting::CertificateCheckMaxCertificateBytes
+                    | Setting::ZoneCheckMaxCheckWork),
+                ) = Setting::from_name(&name).filter(|_| model_graph_certificate)
                 {
-                    let setting = match SettingName::from_name(&name) {
-                        Some(SettingName::Stage(setting)) => setting,
-                        _ => return Err(StageLimitNameRefusal { name }),
-                    };
                     let mut limits = limits;
                     limits.stages.insert(setting, bound);
                     Ok(limits)
@@ -519,15 +514,10 @@ impl StageLimitsExt for StageLimits {
             })
     }
     fn to_wire(&self) -> BTreeMap<String, u64> {
-        let stages = self
-            .stages
+        self.stages
             .iter()
-            .map(|(setting, bound)| (setting.name().to_owned(), *bound));
-        let value = self
-            .value
-            .iter()
-            .map(|(setting, bound)| (setting.name().to_owned(), *bound));
-        stages.chain(value).collect()
+            .map(|(setting, bound)| (setting.name().to_owned(), *bound))
+            .collect()
     }
 }
 
@@ -544,7 +534,6 @@ impl FromIterator<(Setting, u64)> for StageLimits {
     fn from_iter<T: IntoIterator<Item = (Setting, u64)>>(entries: T) -> Self {
         Self {
             stages: entries.into_iter().collect(),
-            value: BTreeMap::new(),
         }
     }
 }

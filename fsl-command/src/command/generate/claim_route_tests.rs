@@ -295,7 +295,7 @@ fn the_package(directory: &Path) -> filament_contract_model::CheckedPackageV2 {
 #[trace("FR-255-AC-19", "FR-285-AC-3")]
 fn function_claim_join_limit() {
     use filament_contract_model::NativeJoinChargeKind;
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
     let directory = tempfile::tempdir().unwrap();
     compile(directory.path(), SMALL, json!({}));
     let path = write_request(directory.path(), package_items(json!([item("Small")])));
@@ -318,7 +318,7 @@ fn function_claim_join_limit() {
         ),
     ] {
         let mut caller = crate::command::CommandLimits::generate();
-        caller.set(SettingName::Stage(setting), bound).unwrap();
+        caller.set(setting, bound).unwrap();
         let mut recorder = Recorder::default();
         let result = generate_from_path(
             &path,

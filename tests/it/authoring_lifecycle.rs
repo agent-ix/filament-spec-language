@@ -488,7 +488,7 @@ fn position_inputs_with_models<'a>(
             PositionCheckOptions {
                 package_name: HOST_PACKAGE.into(),
                 limits: limits.spine,
-                output_work_units: limits.accounting.0.work_units,
+                output_work_units: limits.spine.package.projected_nodes,
                 cancel: cancel.clone(),
                 integer_division: None,
                 execution_points: None,
@@ -499,7 +499,7 @@ fn position_inputs_with_models<'a>(
             source,
             failure,
             OutputAdmissionLimits {
-                work_units: limits.accounting.0.work_units,
+                work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                 output_bytes: limits.spine.package.output_bytes,
             },
             cancel.clone(),

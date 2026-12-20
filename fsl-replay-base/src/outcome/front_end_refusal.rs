@@ -597,7 +597,18 @@ impl CompileRefusal {
                 // OutcomeStage::S0 on the native-fence route, not by a
                 // front-end compile refusal.
                 | Setting::ExtractionSourceBytes
-                | Setting::ExtractionLines => {
+                | Setting::ExtractionLines
+                // Output admission is a request-level refusal, never a compile one.
+                | Setting::OutputProjectedNodes
+                // Kernel value refusals use the typed execution stop record.
+                | Setting::ValueIntegerBits
+                | Setting::ValueDecimalDigits
+                | Setting::ValueScaleExpansion
+                | Setting::ValueTextInputBytes
+                | Setting::ValueTextScalars
+                | Setting::ValueNormalizedScalars
+                | Setting::ValueUnitEdges
+                | Setting::ValueValueOccurrences => {
                     unreachable!(
                         "format, render, export and prepare limits are not compile refusals"
                     )

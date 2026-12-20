@@ -489,7 +489,7 @@ fn run(run: Run) -> Result<Observed, String> {
             .map_err(|refusal| format!("the model package: {refusal:?}"))?,
         None => ModelPackageInput::new(),
     };
-    let mut accounting = default_accounting(run.work);
+    let mut accounting = default_accounting();
     accounting.integer_bits = 1 << 30;
     accounting.decimal_digits = 1 << 30;
     accounting.scale_expansion = 1 << 30;

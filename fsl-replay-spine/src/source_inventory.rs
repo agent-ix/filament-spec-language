@@ -107,7 +107,10 @@ fn dimension(kind: LimitKind) -> Option<SourceTypeWorkDimension> {
         }
         LimitKind::WorkBudget => Some(SourceTypeWorkDimension::Constraints),
         LimitKind::RationalBits => Some(SourceTypeWorkDimension::Normalization),
-        LimitKind::LineCount | LimitKind::TickCount | LimitKind::LogicalStorage => None,
+        LimitKind::LineCount
+        | LimitKind::TickCount
+        | LimitKind::ElapsedTime
+        | LimitKind::LogicalStorage => None,
     }
 }
 

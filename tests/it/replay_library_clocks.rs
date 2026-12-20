@@ -182,7 +182,7 @@ fn refused(package: &Value, program: &str, cause: ClockSelectionCause, pointer: 
     let wire = request(package, program);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: u64::MAX,
         },
     );
@@ -224,7 +224,7 @@ fn replay_recovers_a_library_only_clock_from_the_proving_package() {
     let wire = request(&package, PROGRAM);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: u64::MAX,
         },
     );

@@ -240,7 +240,7 @@ fn assert_false_replay(wire: ReplayRequestWire) {
     let packages = crate::support::replay_model_packages(&wire);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: u64::MAX,
         },
     );
@@ -283,7 +283,7 @@ fn unresolved_internal_class_keeps_its_native_cause_and_request_locus() {
     let packages = crate::support::replay_model_packages(&wire);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: u64::MAX,
         },
     );
@@ -339,7 +339,7 @@ fn each_supplied_list_reaches_only_its_root_or_dependency_refinement() {
     let packages = crate::support::replay_model_packages(&misassigned);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: misassigned.accounting_limits.work_units,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: u64::MAX,
         },
     );
