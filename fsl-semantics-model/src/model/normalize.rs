@@ -697,10 +697,12 @@ impl EffectiveView {
             let at = declaration.id_ref();
             if previous.is_some_and(|previous| previous > at) {
                 let at = at.to_owned(bounds, storage)?;
+                let spelled = at.to_debug_text(bounds, storage)?;
                 return Err(ViewOrderFailure::Refused(ModelRefusal {
                     code: Code::InvalidModelBinding,
                     detail: format!(
-                        "view declarations are not sorted ascending by effective identity at {at:?}"
+                        "view declarations are not sorted ascending by effective identity at {}",
+                        spelled.as_str()
                     ),
                     cause: ModelRefusalCause::UnsortedView { at },
                 }));
@@ -756,7 +758,9 @@ impl ObjectUniverse {
         storage: &StorageBudget,
     ) -> Result<filament_exact::UniverseId, UniverseIdentityError> {
         let root = self.identity_view()?.to_node_key(bounds, storage)?;
-        Ok(filament_exact::UniverseId::construct(root, bounds, storage)?)
+        Ok(filament_exact::UniverseId::construct(
+            root, bounds, storage,
+        )?)
     }
 
     /// Borrow this universe's structural node identity without constructing an
@@ -1960,7 +1964,10 @@ pub(crate) fn malformed_at(
 fn origin_of(
     package: &DomainPackage,
     key: &DeclarationKey,
-) -> (Option<String>, Option<fsl_foundation::source::SourceCoordinates>) {
+) -> (
+    Option<String>,
+    Option<fsl_foundation::source::SourceCoordinates>,
+) {
     package.original(key).map_or((None, None), |original| {
         crate::model::intake::origin_locus(&original.origin)
     })

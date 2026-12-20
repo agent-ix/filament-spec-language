@@ -2,6 +2,7 @@
 //! Scalar requirement facts survive emission and strict native admission.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::wire_id::WireGraph;
 use filament_contract_model::{
@@ -16,7 +17,7 @@ use crate::CheckedPackage;
 
 const GUARDED: &str = "function Guarded using v(x: Int[0, 9], p: Boolean): Integer pure { if p then x + 1 else x * 2 }";
 
-fn admitted_package(declarations: &str) -> (CheckedPackage, Emission, CheckedPackageV2) {
+fn admitted_package(declarations: &str) -> (CheckedPackage, Arc<Emission>, CheckedPackageV2) {
     let (_, package) = crate::emit::tests::package_from_text(declarations);
     let emission = emit(
         &package,
@@ -31,7 +32,6 @@ fn admitted_package(declarations: &str) -> (CheckedPackage, Emission, CheckedPac
         CheckedPackageV2ReadResult::Admitted(admitted) => admitted,
         failure => panic!("the strict reader admits the scalar records: {failure:?}"),
     };
-    let emission = std::sync::Arc::into_inner(emission).expect("one emission owner");
     (package, emission, *admitted)
 }
 
@@ -39,7 +39,7 @@ fn emitted_records(
     declarations: &str,
 ) -> (
     CheckedPackage,
-    Emission,
+    Arc<Emission>,
     CheckedPackageV2,
     Vec<ValueValidityRecord>,
 ) {
@@ -100,7 +100,8 @@ fn bare_parameter_guard_is_one_shared_frame_per_outcome() {
     let (bounds, storage) = crate::emit::tests::execution();
     let (package, emission, admitted, records) = emitted_records(GUARDED);
     let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-    let identities = WireGraph::of_package_value(&wire, &bounds, &storage).expect("the emitted graph has identities");
+    let identities = WireGraph::of_package_value(&wire, &bounds, &storage)
+        .expect("the emitted graph has identities");
     let frames = admitted.path_condition_frames();
     assert_eq!(frames.len(), 2, "one frame per outcome of the one guard");
     assert_eq!(frames[0].parent, None);
@@ -310,7 +311,7 @@ type AdmittedChain = (u64, Vec<(String, u64, bool)>);
 
 /// The emission of `declarations` and its records as the strict reader admits
 /// them, in ascending order.
-fn admitted_chains(declarations: &str) -> (Emission, Vec<AdmittedChain>) {
+fn admitted_chains(declarations: &str) -> (Arc<Emission>, Vec<AdmittedChain>) {
     let (_, emission, admitted, records) = emitted_records(declarations);
     let nodes = crate::emit::tests::typed_nodes(&emission);
     let mut chains = records
@@ -468,8 +469,9 @@ fn package_order_sorts_by_claim_key_then_role_ordinal_and_kind() {
 
     let text = |value: &str| PathSegment::Text(value.to_owned());
     let leaf = |name: &str, ordinal| crate::emit::tests::node_key("p", vec![text(name)], ordinal);
-    let nested =
-        |inner: NodeKey| crate::emit::tests::node_key("p", vec![text("b"), PathSegment::Node(inner)], 0);
+    let nested = |inner: NodeKey| {
+        crate::emit::tests::node_key("p", vec![text("b"), PathSegment::Node(inner)], 0)
+    };
     let keys = [
         nested(leaf("z", 0)),
         leaf("b", 1),
@@ -809,7 +811,8 @@ fn bounded_mutual_recursion_emits_guarded_range_records() {
          function b using v(n: Int[0, 9]): Integer pure decreases(n) { if n > 0 then a(n - 1) else 0 }\n";
     let (package, emission, admitted, records) = emitted_records(declarations);
     let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-    let identities = WireGraph::of_package_value(&wire, &bounds, &storage).expect("the emitted graph has identities");
+    let identities = WireGraph::of_package_value(&wire, &bounds, &storage)
+        .expect("the emitted graph has identities");
     let subtraction_node = crate::emit::tests::typed_nodes(&emission)
         .iter()
         .find(|node| {
@@ -1124,7 +1127,8 @@ fn mutual_recursion_preserves_repeated_syntax_owner_regions() {
          function b using v(n: Int[0, 9]): Integer pure decreases(n) { if n > 0 then a(n - 1) + a(n - 1) else 0 }\n";
     let (package, emission, admitted, records) = emitted_records(declarations);
     let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-    let identities = WireGraph::of_package_value(&wire, &bounds, &storage).expect("the emitted graph has identities");
+    let identities = WireGraph::of_package_value(&wire, &bounds, &storage)
+        .expect("the emitted graph has identities");
     let subtraction_node = crate::emit::tests::typed_nodes(&emission)
         .iter()
         .find(|node| {
@@ -1368,7 +1372,3 @@ fn rename_moved_records_updates_the_node_body_and_source_map() {
     assert_eq!(nodes[0].body, body(5, 6));
     assert_eq!(source_map[0].node_id, id("new"));
 }
-
-
-
-
