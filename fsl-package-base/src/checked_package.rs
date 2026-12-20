@@ -382,25 +382,30 @@ impl CheckedPackage {
     /// through `check` and linked, does compile and succeed.
     /// ```no_run
     /// use fsl_package_base::CheckedPackage;
-    /// use filament_exact::{NodeKey, PathSegment, Presence, ValueType};
+    /// use filament_exact::{Bounds, NodeKey, PathSegment, Presence, StorageBudget, ValueType};
     /// use fsl_semantics::check::PackageDeclarations;
     /// use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     /// use filament_semantic_value::declaration::{
     ///     CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+    ///     TypeEnvironmentLimits,
     /// };
     /// fn build(
     ///     source: fsl_foundation::source::provenance::RawSourceRef,
+    ///     bounds: &Bounds,
+    ///     storage: &StorageBudget,
     /// ) -> CheckedPackage {
-    ///     let key = NodeKey::new(
-    ///         "test/package",
+    ///     let key = NodeKey::construct(
+    ///         "test/package".to_owned(),
     ///         vec![PathSegment::Text("Marker".to_owned())],
     ///         0,
+    ///         bounds,
+    ///         storage,
     ///     )
     ///     .expect("the fixture type has a structural key");
     ///     let mut declarations =
     ///         PackageDeclarations::new(source, "test/package", filament_semantic_value::identity_limits::IdentityLimits::default());
-    ///     declarations.types = TypeEnvironment::new(
-    ///         [CompositeDeclaration::new(
+    ///     declarations.types = TypeEnvironment::bounded(
+    ///         vec![CompositeDeclaration::new(
     ///             key,
     ///             "Marker",
     ///             CompositeShape::Record(vec![FieldDeclaration::new(
@@ -410,6 +415,9 @@ impl CheckedPackage {
     ///             )]),
     ///         )],
     ///         [],
+    ///         TypeEnvironmentLimits::default(),
+    ///         bounds,
+    ///         storage,
     ///     )
     ///     .expect("the minimal type fixture is admitted");
     ///     let graph = declarations
