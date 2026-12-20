@@ -1761,7 +1761,7 @@ fn copy_value(ctx: &EvalContext<'_>, value: &Value) -> Result<Value, Stop> {
 }
 
 /// A bounded copy of a local frame, slot by slot.
-fn copy_frame(
+pub(super) fn copy_frame(
     ctx: &EvalContext<'_>,
     frame: &[Option<Value>],
 ) -> Result<Vec<Option<Value>>, CallFailure> {
@@ -1780,7 +1780,7 @@ fn copy_frame(
 /// The call failure of a stop that interrupted the copy of the argument at
 /// `parameter`: a cancellation keeps its cause, every other stop names the
 /// argument whose admission it interrupted.
-fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
+pub(super) fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
     match stop {
         Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
         stop => CallFailure::Storage { parameter, stop },
@@ -1984,7 +1984,7 @@ fn run_state_clause(
         reference_origins,
         mut trail,
         receiver_path,
-    } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
+    } = super::bind_clause(clause.observation(), &names, binds_result, observations, ctx)?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
     let bounds = match population::projected(clause, observations).map_err(CallFailure::Fault)? {
         Preflight::Passed(bounds) => bounds,
@@ -2174,7 +2174,8 @@ pub(crate) fn post_targets(
     let binds_result = clause.observation() == Observation::Post
         && names.len() > 1
         && observations.result.is_some();
-    let binding = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
+    let binding =
+        super::bind_clause(clause.observation(), &names, binds_result, observations, ctx)?;
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()
@@ -3126,10 +3127,18 @@ pub(crate) fn evaluate_model_relation_tuple(
         .resolved_graph()
         .nodes
         .iter()
-        .find(|node| package.node_key(&node.node_id, ctx.bounds(), ctx.builder()).as_ref() == Some(relation.occurrence().node()))
-        .ok_or_else(fault)?
-        .node_id
-        .clone();
+        .find_map(|node| {
+            match package.node_key(&node.node_id, ctx.bounds(), ctx.builder()) {
+                Ok(Some(key)) if &key == relation.occurrence().node() => Some(Ok(node)),
+                Ok(_) => None,
+                Err(stop) => Some(Err(stop)),
+            }
+        });
+    let declaration = match declaration {
+        Some(Ok(node)) => node.node_id.clone(),
+        Some(Err(stop)) => return super::RelationBindHalt::Stopped(stop).settle(),
+        None => return Err(fault()),
+    };
     let claim = fsl_package_read::analysis_view::ClaimOccurrence {
         declaration,
         occurrence: filament_contract_model::CheckedOccurrence {
@@ -3137,8 +3146,18 @@ pub(crate) fn evaluate_model_relation_tuple(
             ordinal: relation.occurrence().origin().ordinal(),
         },
     };
-    let form = package.model_relation_form(&claim, ctx.bounds(), ctx.builder()).map_err(|_| fault())?;
-    let body = package.project_model_relation(&form, ctx.bounds(), ctx.builder()).map_err(|_| fault())?;
+    let form = match package.model_relation_form(&claim, ctx.bounds(), ctx.builder()) {
+        Ok(form) => form,
+        Err(fsl_package_read::model_relation_form::ModelRelationFormRefusal::Stopped(
+            stop,
+        )) => {
+            return super::RelationBindHalt::Stopped(stop).settle();
+        }
+        Err(_) => return Err(fault()),
+    };
+    let body = package
+        .project_model_relation(&form, ctx.bounds(), ctx.builder())
+        .map_err(|_| fault())?;
     if body.executions() != relation.executions()
         || body.parameters() != relation.parameters()
         || tuple.pre.len() != relation.executions().len()
@@ -3146,14 +3165,20 @@ pub(crate) fn evaluate_model_relation_tuple(
     {
         return Err(fault());
     }
-    let arguments = super::bind_model_relation_transitions(
+    let arguments = match super::bind_model_relation_transitions(
         relation.executions(),
         body.parameters(),
         tuple.transitions,
         tuple.results,
-    )?;
+        ctx,
+    ) {
+        Ok(arguments) => arguments,
+        Err(halt) => return halt.settle(),
+    };
     let current = tuple.post.first().copied().ok_or_else(fault)?;
-    let world = package.world(ctx.bounds(), ctx.builder()).map_err(|_| fault())?;
+    let world = package
+        .world(ctx.bounds(), ctx.builder())
+        .map_err(|_| fault())?;
     let observations = body
         .projection()
         .pre_read_locations()

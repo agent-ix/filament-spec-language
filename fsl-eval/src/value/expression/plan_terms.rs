@@ -120,7 +120,7 @@ impl<'a> PlanTerms<'a> for &'a BareSynthesis {
                 "package-node-and-world-belong-to-selected-synthesis",
             ));
         }
-        frame.resize(node.frame_slots(), None);
+        frame.resize_with(node.frame_slots(), || None);
         let objects = ObjectEnvironment::default();
         let reads = BTreeMap::new();
         Machine::with_world(

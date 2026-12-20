@@ -1177,6 +1177,10 @@ pub(crate) struct Machine<'a, 'm, 'b, N> {
     /// The package's quantity units, then every compound unit a product or
     /// quotient formed during this evaluation.
     units: UnitScope<'a>,
+    /// The kernel stop met while preparing this run (seeding its formed units
+    /// or copying its root arguments); the run reports it at its root through
+    /// the ordinary halt path before any step.
+    entry_stop: Option<Stop>,
     /// ADR-013 T-6 (last sentence): the checked `VariantId -> EnumValue`
     /// index, built once with the `Scope` and borrowed here,
     /// consulted by the `Enum` equality schedule and `OrderedKind::Enums`
@@ -1330,15 +1334,33 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// Retain compound units formed by the checker for this exact checked
     /// body. Evaluation may read those identities at conversion boundaries.
     ///
-    /// # Errors
-    ///
-    /// The kernel stop of the bounds or storage a copied row met; a stopped
-    /// seed never returns a machine that can run a partial scope.
-    pub(crate) fn with_formed_units(mut self, formed: &FormedUnits) -> Result<Self, Stop> {
+    /// A seed that meets a kernel stop of the bounds or storage is held, and
+    /// the run reports that stop at its root before evaluating anything, so
+    /// a partial scope is never read.
+    pub(crate) fn with_formed_units(mut self, formed: &FormedUnits) -> Self {
         let original =
             std::mem::replace(&mut self.units, UnitScope::new(self.world.types().units()));
-        self.units = original.seed(formed.units(), self.ctx.bounds(), self.ctx.builder())?;
-        Ok(self)
+        match original.seed(formed.units(), self.ctx.bounds(), self.ctx.builder()) {
+            Ok(units) => self.units = units,
+            Err(stop) => self.entry_stop = Some(stop),
+        }
+        self
+    }
+
+    /// The root arguments of a preparation that may have stopped. A stop is
+    /// held and reported at the root before any step; its run binds no
+    /// argument.
+    pub(crate) fn with_entry(
+        mut self,
+        arguments: Result<Vec<Value>, Stop>,
+    ) -> (Self, Vec<Value>) {
+        match arguments {
+            Ok(arguments) => (self, arguments),
+            Err(stop) => {
+                self.entry_stop = Some(stop);
+                (self, Vec::new())
+            }
+        }
     }
 
     /// Reuse bounds already checked across this clause's admitted observations.
@@ -1529,6 +1551,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             losses: Some(Vec::new()),
             anchor: Anchor::Post,
             units: UnitScope::new(world.types().units()),
+            entry_stop: None,
             enum_members,
             imported: Vec::new(),
             trail: None,
@@ -2236,12 +2259,17 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         slots: usize,
         arguments: Vec<Value>,
     ) -> Result<(Evaluation, Trail), InternalFault> {
-        self.enter_frame(slots, arguments, false, false)
-            .map_err(|halt| match halt {
-                Halt::Fault(fault) => fault,
-                _ => InternalFault::new("S6a", "traced-root-frame-unexpected-limit"),
-            })?;
-        let evaluation = self.drive(root)?;
+        let evaluation = match self.enter_frame(slots, arguments, false, false) {
+            Ok(()) => self.drive(root)?,
+            Err(Halt::Stop(stop)) => self.stopped(stop, root.location())?,
+            Err(Halt::Fault(fault)) => return Err(fault),
+            Err(_) => {
+                return Err(InternalFault::new(
+                    "S6a",
+                    "traced-root-frame-unexpected-limit",
+                ))
+            }
+        };
         let trail = self
             .trail
             .take()
@@ -2467,9 +2495,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     )
             );
             let on_clause_frame = self.trail.is_some() && self.frames.len() == 1;
-            let stepped = match self.ctx.begin_dispatch() {
-                Ok(_) => self.step(task),
-                Err(stop) => Err(Halt::Stop(stop)),
+            let stepped = match self.entry_stop.take() {
+                Some(stop) => Err(Halt::Stop(stop)),
+                None => match self.ctx.begin_dispatch() {
+                    Ok(_) => self.step(task),
+                    Err(stop) => Err(Halt::Stop(stop)),
+                },
             };
             // FR-269 (TC-3121): a call the clause's own frame makes into a
             // function body, kept so a stop inside it names the clause's call.

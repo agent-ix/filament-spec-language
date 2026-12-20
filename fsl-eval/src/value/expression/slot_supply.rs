@@ -594,7 +594,7 @@ fn admit_slot_supply_with(
                             host.storage(),
                         )
                     {
-                        return Err(protocol_reference_failure(observation, key, failure));
+                        return Err(protocol_reference_failure(observation, index, key, failure));
                     }
                     // These paths were already owned by the existing typed
                     // admission walk. Move them once after validation; every
