@@ -639,7 +639,11 @@ impl Iteration {
                     if let ValueType::Int(domain) = spec.value_type {
                         if !spec.value_type.admits(&count, bounds, storage)? {
                             return Err(refused(Refusal::IntegerOutOfDomain {
-                                target: Box::new(domain.checked_copy(bounds, storage)?),
+                                target: filament_exact::StorageBox::admitted(
+                                    domain.checked_copy(bounds, storage)?,
+                                    bounds,
+                                    storage,
+                                )?,
                             })
                             .into());
                         }

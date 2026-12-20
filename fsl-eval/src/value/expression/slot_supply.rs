@@ -244,6 +244,9 @@ fn admit_slot_supply_with(
                             required,
                             supplied_universe,
                             CallAdmissionLocus::Binder(key.clone()),
+                            index,
+                            host.bounds(),
+                            host.storage(),
                         ));
                     }
                 }
@@ -260,13 +263,17 @@ fn admit_slot_supply_with(
                         )),
                     })?;
                 if !admitted {
+                    let shaped = protocol_slot::resolve::shape_matches(
+                        source.value_type,
+                        value,
+                        host.types(),
+                        host.bounds(),
+                        host.storage(),
+                    )
+                    .map_err(|stop| bare::call_stop(index, stop))?;
                     return Err(protocol_slot::resolve::refused(
                         "invalid_runtime_input",
-                        if protocol_slot::resolve::shape_matches(
-                            source.value_type,
-                            value,
-                            host.types(),
-                        ) {
+                        if shaped {
                             "invalid-value"
                         } else {
                             "wrong-value-kind"
@@ -583,6 +590,9 @@ fn admit_slot_supply_with(
                                 required,
                                 reference.universe(),
                                 CallAdmissionLocus::Binder(key),
+                                index,
+                                host.bounds(),
+                                host.storage(),
                             ));
                         }
                         seeds.push((reference, metadata.population.clone(), path));
@@ -625,7 +635,11 @@ fn admit_slot_supply_with(
                             .collect::<Vec<_>>(),
                     );
                 }
-                frame[index] = Some(value.clone());
+                frame[index] = Some(
+                    value
+                        .checked_copy(host.bounds(), host.storage())
+                        .map_err(|stop| bare::call_stop(index, stop))?,
+                );
             }
             SuppliedValue::Unavailable(cause) => {
                 if let Some(metadata) = supplied.references.first() {

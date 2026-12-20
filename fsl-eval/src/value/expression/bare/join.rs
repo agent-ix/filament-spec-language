@@ -76,7 +76,6 @@ pub(crate) fn evaluate_prepared_package_join_with_points_diagnostic(
     owner.retain(24).map_err(DiagnosticFrameError::Budget)?;
     let declarations = declarations.clone();
     let objects = ObjectEnvironment::default();
-    let prepared_points = points.0;
     let mut ctx = diagnostic_context(owner);
     let result = run_prepared_package_protocol_frame(
         world,
@@ -92,7 +91,7 @@ pub(crate) fn evaluate_prepared_package_join_with_points_diagnostic(
         &result,
         Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Completed { .. })
     ) {
-        prepared_points.clear_invocation();
+        points.clear_invocation();
     }
     result
 }

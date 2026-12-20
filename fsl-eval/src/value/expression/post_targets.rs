@@ -24,7 +24,7 @@ use super::evaluate::node_source::NodeSource;
 use super::CallFailure;
 
 /// What one conjunct of a postcondition says about a field of `self`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum PostTarget {
     /// `self.field = e`: `value` is `e`'s value, `None` when its evaluation
     /// was not `Completed`.
@@ -54,7 +54,7 @@ pub enum PostTarget {
 }
 
 /// What a postcondition says about the receiver's fields.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct PostTargets {
     /// Whether the clause names `result`: an application with such a clause
     /// is enumerated (FR-120 "Eligible").

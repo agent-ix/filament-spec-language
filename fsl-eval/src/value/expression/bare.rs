@@ -326,7 +326,7 @@ pub fn evaluate_bare_source_operation_clause(
                 BareSourceOperationEvaluationFailure::Call(refusal(package, failure))
             }
             fsl_package_read::BareSourceOperationFailure::NativeJoin(failure) => {
-                BareSourceOperationEvaluationFailure::NativeJoin(failure)
+                BareSourceOperationEvaluationFailure::NativeJoin(*failure)
             }
         })?;
     let selected = projection
@@ -338,11 +338,8 @@ pub fn evaluate_bare_source_operation_clause(
             ))
         })
         .map_err(BareSourceOperationEvaluationFailure::Call)?;
-    let parameters = selected
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-        .collect::<Vec<_>>();
+    let parameters = selected_parameters(selected.parameters, ctx)
+        .map_err(BareSourceOperationEvaluationFailure::Call)?;
     let world = package
         .world_with_source_objects(ctx.bounds(), ctx.builder())
         .map_err(|failure| BareSourceOperationEvaluationFailure::Call(refusal(package, failure)))?;
@@ -379,6 +376,9 @@ pub enum BareValueInvariantFailure {
     Call(CallFailure),
     /// Ordering the original typed value paths stopped under the output owner.
     PathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
+    /// Walking or copying the reachable values stopped under the context's
+    /// bounds or storage, with the kernel's original stop.
+    Stopped(Stop),
 }
 
 /// FR-652, FR-940: the no-clause value-invariant selection over the admitted
@@ -429,6 +429,9 @@ pub fn evaluate_bare_value_invariant_selection(
         super::ValueInvariantEvaluationFailure::PathComparison(failure) => {
             BareValueInvariantFailure::PathComparison(failure)
         }
+        super::ValueInvariantEvaluationFailure::Stopped(stop) => {
+            BareValueInvariantFailure::Stopped(stop)
+        }
     })
 }
 
@@ -476,6 +479,7 @@ fn clock_declarations(
                     locus: CallAdmissionLocus::Package,
                 }),
             )),
+            AdmissionFailure::Stopped(stop) => package_stop(stop),
         })
 }
 
@@ -541,10 +545,15 @@ fn evaluate_package_step_predicate(
             .position(|quantifier| quantifier.variable() == trace)
             .and_then(|index| labels.get(index))
             .ok_or_else(|| fault("step-predicate-label-of-a-trace"))?;
-        values.push(
-            crate::hyper::slot_value(read, label)
-                .map_err(|_| fault("step-label-decodes-at-its-type"))?,
-        );
+        match crate::hyper::slot_value(read, label, ctx) {
+            Ok(value) => values.push(value),
+            Err(crate::hyper::SlotFailure::Stopped(stop)) => {
+                return Err(call_stop(values.len(), stop));
+            }
+            Err(crate::hyper::SlotFailure::Undecodable) => {
+                return Err(fault("step-label-decodes-at-its-type"));
+            }
+        }
     }
     let (condition, count) = predicate.condition();
     if count != values.len() {
@@ -562,6 +571,7 @@ fn evaluate_package_step_predicate(
                     refusal(package, failure)
                 }
                 fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+                fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
             })?;
     let world = package
         .world(ctx.bounds(), ctx.builder())
@@ -639,6 +649,7 @@ fn evaluate_hyper_holds_inner(
                     refusal(package, failure)
                 }
                 fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+                fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
             })?;
     let world = package
         .world(ctx.bounds(), ctx.builder())
@@ -1788,6 +1799,37 @@ pub(super) fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
     }
 }
 
+/// A stop reading the package before any argument is admitted or any
+/// evaluation runs: [`call_stop`] at parameter 0, the first position the call
+/// would have admitted. The stop is carried unchanged, never a refusal.
+pub(super) fn package_stop(stop: Stop) -> CallFailure {
+    call_stop(0, stop)
+}
+
+/// The selected function's parameters as argument admission reads them, each
+/// type a bounded copy under `ctx`; a stop names the parameter it copied.
+pub(super) fn selected_parameters(
+    parameters: &[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<(String, filament_exact::ValueType)>, CallFailure> {
+    let mut copied = Vec::new();
+    copied.try_reserve_exact(parameters.len()).map_err(|_| {
+        package_stop(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: parameters
+                .len()
+                .saturating_mul(std::mem::size_of::<(String, filament_exact::ValueType)>()),
+        }))
+    })?;
+    for (index, parameter) in parameters.iter().enumerate() {
+        let value_type = parameter
+            .value_type
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .map_err(|stop| call_stop(index, stop))?;
+        copied.push((parameter.name.clone(), value_type));
+    }
+    Ok(copied)
+}
+
 /// The operation table a package-route model-check input carries (FR-940;
 /// the seam QSL-2404's input struct implements): the declared frame effect of
 /// an operation by its declaring object type's effective identity and its
@@ -1998,7 +2040,12 @@ fn run_state_clause(
     let bounds = match population::projected(clause, observations).map_err(CallFailure::Fault)? {
         Preflight::Passed(bounds) => bounds,
         Preflight::Refused(refusal) => {
-            return Ok(population::clause_refusal(refusal, trail, receiver_path))
+            return Ok(population::clause_refusal(
+                ctx,
+                refusal,
+                trail,
+                receiver_path,
+            ))
         }
     };
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
@@ -2240,7 +2287,12 @@ impl ProjectedReward {
         let selected = projection.selected_function().ok_or_else(|| {
             fsl_package_read::SlotSelectionFailure::MalformedNode(reward.function().clone())
         })?;
-        let (slots, value_type) = (selected.slots, selected.result_type.clone());
+        let (slots, value_type) = (
+            selected.slots,
+            selected.result_type.checked_copy(bounds, storage).map_err(
+                BareSelectionFailure::stopped("reward-result-type"),
+            )?,
+        );
         Ok(Self {
             projection,
             slots,
@@ -2392,11 +2444,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     "bare-call-has-selected-function",
                 ))
             })?;
-            let parameters = selected
-                .parameters
-                .iter()
-                .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-                .collect::<Vec<_>>();
+            let parameters = selected_parameters(selected.parameters, ctx)?;
             let body_location = selected
                 .body_location
                 .or_else(|| projection.location(selected.body));

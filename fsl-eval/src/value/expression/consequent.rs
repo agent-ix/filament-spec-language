@@ -5,7 +5,7 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{NodeKey, Origin};
 use filament_semantic_value::provenance::OccurrenceKey;
 pub use fsl_foundation::consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
@@ -225,13 +225,10 @@ impl ConsequentObservation {
         &mut self,
         (node, origin): OccurrenceParts<'_>,
     ) -> Result<OccurrenceKey, ConsequentObservationRefusal> {
-        let role = origin.role().as_str();
-        self.admit_output(role.len(), 0)?;
-        let role = self.copy_admitted_text(role)?;
-        Ok(OccurrenceKey::new(
-            node.clone(),
-            Origin::new(Role::new(role), origin.ordinal()),
-        ))
+        // The published key shares the source origin's retained role text;
+        // its length still counts toward the observation's output.
+        self.admit_output(origin.role().as_str().len(), 0)?;
+        Ok(OccurrenceKey::new(node.clone(), origin.clone()))
     }
 
     /// Admit both document labels before fallibly copying either one.
