@@ -19,7 +19,7 @@ mod tests {
             "fixture",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = TypeEnvironment::new(
+        declarations.types = TypeEnvironment::bounded(
             [CompositeDeclaration::new(
                 crate::fixture_node(1),
                 "StringHolder",
@@ -30,6 +30,9 @@ mod tests {
                 )]),
             )],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
         )
         .expect("the String holder type is valid");
         CheckedPackage::link(
@@ -113,7 +116,7 @@ mod tests {
         let [money, taxed, pair] = [1, 2, 3].map(crate::fixture_node);
         let field =
             |name: &str, value_type| FieldDeclaration::new(name, value_type, Presence::Required);
-        let types = TypeEnvironment::new(
+        let types = TypeEnvironment::bounded(
             [
                 CompositeDeclaration::new(
                     money.clone(),
@@ -139,6 +142,9 @@ mod tests {
                 ),
             ],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
         )
         .expect("the records admit");
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(

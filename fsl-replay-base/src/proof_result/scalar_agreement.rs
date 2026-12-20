@@ -620,7 +620,7 @@ mod value_tests {
             package: crate::request::package::ReplayPackage::read(b"{}", 2)
                 .expect("raw claim metadata is readable"),
             function: Some(
-                QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
+                QualifiedName::new(vec![crate::test_support::fixture_identifier("f")]).unwrap(),
             ),
             occurrence_key: None,
             source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),

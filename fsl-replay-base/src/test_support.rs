@@ -182,3 +182,25 @@ pub fn fixture_boxed_rational(
     )
     .expect("a fixture rational box is admissible")
 }
+
+/// The value bounds every replay unit-test fixture runs under.
+pub fn fixture_bounds() -> &'static filament_exact::Bounds {
+    &crate::shared_wire::serde_context().0
+}
+
+/// The byte owner every replay unit-test fixture reserves from.
+pub fn fixture_storage() -> &'static filament_exact::StorageBudget {
+    &crate::shared_wire::serde_context().1
+}
+
+/// A lexical identifier under the fixture limits.
+pub fn fixture_identifier(text: &str) -> filament_exact::Identifier {
+    filament_exact::Identifier::construct(text.to_owned(), fixture_bounds(), fixture_storage())
+        .expect("a fixture identifier is admissible")
+}
+
+/// The integer a canonical decimal `text` spells, under the fixture limits.
+pub fn fixture_integer(text: &str) -> filament_exact::Integer {
+    filament_exact::Integer::parse_canonical(text, fixture_bounds(), fixture_storage())
+        .expect("a fixture integer is admissible")
+}

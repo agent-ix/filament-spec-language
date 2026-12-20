@@ -62,7 +62,13 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
         }
     }
     let types = Plain(
-        filament_semantic_value::declaration::TypeEnvironment::new(Vec::new(), Vec::new())
+        filament_semantic_value::declaration::TypeEnvironment::bounded(
+            Vec::new(),
+            Vec::new(),
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
+        )
             .expect("the empty environment is valid"),
     );
     let identity = |name: &str| {
@@ -102,14 +108,14 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
         random: Vec::new(),
         probability: rational(1, 1),
         rewards: vec![(
-            Identifier::new("cost".to_owned()).expect("a reward name"),
+            crate::test_support::fixture_identifier("cost"),
             Value::Integer(Integer::from(0_i64)),
         )],
     };
     let mut rewarded = raced.clone();
     rewarded.draws[1].choice = None;
     rewarded.rewards = vec![(
-        Identifier::new("cost".to_owned()).expect("a reward name"),
+        crate::test_support::fixture_identifier("cost"),
         Value::Integer(Integer::from(1_i64)),
     )];
     let witness = |steps: Vec<SampledStep>, end: Option<SampleEnd>| SampledWitness {
