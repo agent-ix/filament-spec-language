@@ -15,6 +15,7 @@
 mod arith;
 mod box_arithmetic;
 mod model_kernel;
+mod numeric;
 mod options;
 mod refute;
 mod solver;
@@ -24,6 +25,8 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
+#[cfg(test)]
+use fsl_replay_base::test_support::prelude::*;
 
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_replay::{
@@ -69,7 +72,7 @@ impl HybridProvider for ReferenceProvider {
             // leaves the class unestablished: nothing is proved or refuted.
             Err(model_kernel::Stop::Cancelled(cause)) => solver::cancelled(cause, cancel),
             Err(model_kernel::Stop::Deadline) => solver::stopped(SolverStop::Time),
-            Err(model_kernel::Stop::Native(_)) => HybridAnswer::solved(SolverResult {
+            Err(model_kernel::Stop::Native(_) | model_kernel::Stop::Bounded(_)) => HybridAnswer::solved(SolverResult {
                 method: SolverMethod::Unclassified,
                 outcome: SolverOutcome::Unknown(None),
                 coverage: SolverCoverage::Inductive,
@@ -140,6 +143,8 @@ pub enum ScheduleFailure {
     GridExhausted,
     /// The model or candidate could not be admitted by this producer.
     Unsupported,
+    /// A bounded kernel operation stopped before the candidate was decided.
+    Inconclusive,
     /// The original caller stopped preparation with this cause.
     Cancelled(CancelCause),
 }
@@ -162,25 +167,24 @@ pub fn one_step_schedule(
         return Err(ScheduleFailure::Unsupported);
     }
     let initial_mode = reader.initial_mode(0);
-    let state = schedule_initial_point(graph, model, cancel)?;
+    let state = schedule_initial_point(&mut reader)?;
     let box_state = state
         .iter()
-        .cloned()
-        .map(|value| fsl_replay::HybridInterval {
-            lower: Some(value.clone()),
-            upper: Some(value),
-        })
-        .collect::<Vec<_>>();
+        .map(|value| -> Result<_, model_kernel::Stop> { Ok(fsl_replay::HybridInterval {
+            lower: Some(reader.resources().numbers().copy_rational(value)?),
+            upper: Some(reader.resources().numbers().copy_rational(value)?),
+        }) }).collect::<Result<Vec<_>, _>>().map_err(schedule_read_failure)?;
     let rates = reader
         .rates(initial_mode, &box_state)
         .map_err(schedule_read_failure)?;
     let rates = rates
         .iter()
-        .map(|rate| match (&rate.lower, &rate.upper) {
-            (Some(lower), Some(upper)) if lower == upper => Some(lower.clone()),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()
+        .map(|rate| -> Result<Option<Rational>, model_kernel::Stop> { match (&rate.lower, &rate.upper) {
+            (Some(lower), Some(upper)) if reader.resources().numbers().equal(lower, upper)? => Ok(Some(reader.resources().numbers().copy_rational(lower)?)),
+            _ => Ok(None),
+        } })
+        .collect::<Result<Vec<_>, _>>().map_err(schedule_read_failure)?
+        .into_iter().collect::<Option<Vec<_>>>()
         .ok_or(ScheduleFailure::Unsupported)?;
     let mode = model
         .modes
@@ -224,7 +228,10 @@ pub fn one_step_schedule(
             unsupported = true;
             continue;
         };
-        let Some(dwell) = threshold.sub(start).div(rate) else {
+        let difference = reader.resources().numbers().rational_arithmetic(
+            filament_exact::RationalArithmetic::Subtract(threshold, start),
+        ).map_err(schedule_exact_failure)?;
+        let Ok(dwell) = reader.resources().numbers().divide_rational(&difference, rate) else {
             unsupported = true;
             continue;
         };
@@ -234,17 +241,17 @@ pub fn one_step_schedule(
         }
         let crosses = match operator {
             CompareOp::Ge => {
-                !rate.numerator().is_negative() && !rate.numerator().is_zero() && start < threshold
+                !rate.numerator().is_negative() && !rate.numerator().is_zero() && reader.resources().numbers().compare(start, threshold, filament_exact::OrderingOperator::Less).map_err(schedule_exact_failure)?
             }
-            CompareOp::Le => rate.numerator().is_negative() && start > threshold,
-            CompareOp::Eq => !rate.numerator().is_zero() && start != threshold,
+            CompareOp::Le => rate.numerator().is_negative() && reader.resources().numbers().compare(start, threshold, filament_exact::OrderingOperator::Greater).map_err(schedule_exact_failure)?,
+            CompareOp::Eq => !rate.numerator().is_zero() && !reader.resources().numbers().equal(start, threshold).map_err(schedule_exact_failure)?,
             CompareOp::Ne | CompareOp::Lt | CompareOp::Gt => false,
         };
         if !crosses {
             unsupported = true;
             continue;
         }
-        let Some(grid_count) = dwell.div(grid) else {
+        let Ok(grid_count) = reader.resources().numbers().divide_rational(&dwell, grid) else {
             unsupported = true;
             continue;
         };
@@ -262,7 +269,7 @@ pub fn one_step_schedule(
         };
     };
     Ok(fsl_replay::HybridPlanSchedule {
-        dwells: vec![dwell.clone()],
+        dwells: vec![reader.resources().numbers().copy_rational(dwell).map_err(schedule_exact_failure)?],
         target_modes: vec![goal],
     })
 }
@@ -271,6 +278,7 @@ pub fn one_step_schedule(
 fn schedule_read_failure(stop: model_kernel::Stop) -> ScheduleFailure {
     match stop {
         model_kernel::Stop::Cancelled(cause) => ScheduleFailure::Cancelled(cause),
+        model_kernel::Stop::Bounded(_) => ScheduleFailure::Inconclusive,
         // Preparation has no solver deadline. Native denials retain priority
         // without consulting a cancellation that might have arrived later.
         model_kernel::Stop::Native(_) | model_kernel::Stop::Deadline => {
@@ -279,14 +287,14 @@ fn schedule_read_failure(stop: model_kernel::Stop) -> ScheduleFailure {
     }
 }
 
+fn schedule_exact_failure(stop: filament_exact::Stop) -> ScheduleFailure {
+    schedule_read_failure(model_kernel::Stop::from(stop))
+}
+
 #[implements("FR-1021-AC-4", "FR-276-AC-7")]
 fn schedule_initial_point(
-    graph: &SourceCheckedGraph,
-    model: &CheckedHybridModel,
-    cancel: &Cancel,
+    reader: &mut model_kernel::Reader<'_, '_>,
 ) -> Result<Vec<Rational>, ScheduleFailure> {
-    let mut reader =
-        model_kernel::Reader::new(graph, model, cancel, None).map_err(schedule_read_failure)?;
     let initial = reader
         .initial_hull(0)
         .map_err(schedule_read_failure)?
@@ -294,24 +302,14 @@ fn schedule_initial_point(
     if !initial.defined {
         return Err(ScheduleFailure::Unsupported);
     }
-    let zero = Rational::from_integer(Integer::zero());
-    let point = initial
-        .hull
-        .iter()
-        .map(|interval| {
-            let contains_zero = interval.lower.as_ref().is_none_or(|lower| lower <= &zero)
-                && interval.upper.as_ref().is_none_or(|upper| upper >= &zero);
-            if contains_zero {
-                zero.clone()
-            } else if let Some(lower) = &interval.lower {
-                lower.clone()
-            } else if let Some(upper) = &interval.upper {
-                upper.clone()
-            } else {
-                zero.clone()
-            }
-        })
-        .collect::<Vec<_>>();
+    let zero = reader.resources().numbers().from_integer(&Integer::zero()).map_err(schedule_exact_failure)?;
+    let mut point = Vec::with_capacity(initial.hull.len());
+    for interval in &initial.hull {
+        let contains_zero = match &interval.lower { Some(lower) => reader.resources().numbers().compare(lower, &zero, filament_exact::OrderingOperator::LessOrEqual).map_err(schedule_exact_failure)?, None => true }
+            && match &interval.upper { Some(upper) => reader.resources().numbers().compare(upper, &zero, filament_exact::OrderingOperator::GreaterOrEqual).map_err(schedule_exact_failure)?, None => true };
+        let value = if contains_zero { &zero } else if let Some(lower) = &interval.lower { lower } else if let Some(upper) = &interval.upper { upper } else { &zero };
+        point.push(reader.resources().numbers().copy_rational(value).map_err(schedule_exact_failure)?);
+    }
     if reader
         .satisfies_initial(0, &point)
         .map_err(schedule_read_failure)?
@@ -336,6 +334,7 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> SourceCheckedG
          }}\n"
     );
     let cancel = Cancel::new();
+    let context = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let dependencies = fsl_replay::spine::DependencyInput::default();
@@ -350,7 +349,13 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> SourceCheckedG
     )
     .expect("the authored hybrid source parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
         .expect("the hybrid source needs no external model")
         .into_value();
     fsl_replay::spine::check(
@@ -360,7 +365,8 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> SourceCheckedG
             &models,
             &dependencies,
             limits,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         ),
     )
     .expect("the authored hybrid model checks")
@@ -374,7 +380,7 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> SourceCheckedG
 #[trace("FR-1021-AC-4")]
 #[test]
 fn one_step_producer_preserves_exact_crossings_initial_choices_and_grid() {
-    let grid = Rational::from_integer(Integer::from(1_i64));
+    let grid = fixture_rational(1, 1);
     for (initial, rate, guard, expected) in [
         ("h <= 10", "1", "h >= 8", 8_i64),
         ("h >= 2 and h <= 10", "2", "8 <= h", 3),
@@ -390,11 +396,11 @@ fn one_step_producer_preserves_exact_crossings_initial_choices_and_grid() {
             });
         assert_eq!(
             schedule.dwells,
-            vec![Rational::from_integer(Integer::from(expected))],
+            vec![fixture_rational(expected, 1)],
             "{initial}; {rate}; {guard}"
         );
         assert_eq!(schedule.target_modes, vec![goal]);
-        let missed_grid = Rational::from_integer(Integer::from(expected + 1));
+        let missed_grid = fixture_rational(expected + 1, 1);
         assert!(matches!(
             one_step_schedule(&graph, model, goal, &missed_grid, &Cancel::new()),
             Err(ScheduleFailure::GridExhausted)
@@ -435,7 +441,7 @@ fn one_step_producer_preserves_exact_crossings_initial_choices_and_grid() {
 #[test]
 fn one_step_producer_preserves_original_preparation_cancellation() {
     let graph = schedule_test_graph("h <= 10", "1", "h >= 8");
-    let grid = Rational::from_integer(Integer::from(1_i64));
+    let grid = fixture_rational(1, 1);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);

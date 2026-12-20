@@ -1,93 +1,119 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned exact enclosure arithmetic for FR-1019's Picard steps.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, OrderingOperator, Rational, RationalArithmetic};
 use fsl_replay::{HybridBox, HybridInterval};
 use ix_trace_rs::implements;
+use crate::model_kernel::{Resources, Stop};
 
 /// Enclose each paired coordinate of `bx + [0, h] * rates`.
 #[implements("FSpec-FR-652-AC-10")]
-pub(crate) fn box_tube(bx: &HybridBox, h: &Rational, rates: &[HybridInterval]) -> HybridBox {
+pub(crate) fn box_tube(bx: &HybridBox, h: &Rational, rates: &[HybridInterval], resources: &Resources<'_>) -> Result<HybridBox, Stop> {
+    let numbers = resources.numbers();
     let elapsed = HybridInterval {
-        lower: Some(Rational::from_integer(Integer::zero())),
-        upper: Some(h.clone()),
+        lower: Some(numbers.from_integer(&Integer::zero())?),
+        upper: Some(numbers.copy_rational(h)?),
     };
     bx.iter()
         .zip(rates)
-        .map(|(value, rate)| add(value, &multiply(&elapsed, rate)))
+        .map(|(value, rate)| add(value, &multiply(&elapsed, rate, resources)?, resources))
         .collect()
 }
 
 /// Advance each paired coordinate by the exact interval `h * rates`.
 #[implements("FSpec-FR-652-AC-10")]
-pub(crate) fn box_advance(bx: &HybridBox, h: &Rational, rates: &[HybridInterval]) -> HybridBox {
+pub(crate) fn box_advance(bx: &HybridBox, h: &Rational, rates: &[HybridInterval], resources: &Resources<'_>) -> Result<HybridBox, Stop> {
+    let numbers = resources.numbers();
     let elapsed = HybridInterval {
-        lower: Some(h.clone()),
-        upper: Some(h.clone()),
+        lower: Some(numbers.copy_rational(h)?),
+        upper: Some(numbers.copy_rational(h)?),
     };
     bx.iter()
         .zip(rates)
-        .map(|(value, rate)| add(value, &multiply(&elapsed, rate)))
+        .map(|(value, rate)| add(value, &multiply(&elapsed, rate, resources)?, resources))
         .collect()
 }
 
 /// The coordinate-wise hull over the coordinates both boxes carry.
 #[implements("FSpec-FR-652-AC-8")]
-pub(crate) fn box_hull(a: &[HybridInterval], b: &[HybridInterval]) -> HybridBox {
+pub(crate) fn box_hull(a: &[HybridInterval], b: &[HybridInterval], resources: &Resources<'_>) -> Result<HybridBox, Stop> {
+    let numbers = resources.numbers();
     a.iter()
         .zip(b)
-        .map(|(left, right)| HybridInterval {
+        .map(|(left, right)| -> Result<HybridInterval, Stop> { Ok(HybridInterval {
             lower: left
                 .lower
                 .as_ref()
                 .zip(right.lower.as_ref())
-                .map(|(left, right)| left.min(right).clone()),
+                .map(|(left, right)| -> Result<Rational, Stop> {
+                    if numbers.compare(left, right, OrderingOperator::LessOrEqual)? {
+                        Ok(numbers.copy_rational(left)?)
+                    } else {
+                        Ok(numbers.copy_rational(right)?)
+                    }
+                }).transpose()?,
             upper: left
                 .upper
                 .as_ref()
                 .zip(right.upper.as_ref())
-                .map(|(left, right)| left.max(right).clone()),
-        })
-        .collect()
+                .map(|(left, right)| -> Result<Rational, Stop> {
+                    if numbers.compare(left, right, OrderingOperator::GreaterOrEqual)? {
+                        Ok(numbers.copy_rational(left)?)
+                    } else {
+                        Ok(numbers.copy_rational(right)?)
+                    }
+                }).transpose()?,
+        }) })
+        .collect::<Result<HybridBox, Stop>>()
 }
 
 /// Whether every paired coordinate of `a` lies within that coordinate of `b`.
 #[implements("FSpec-FR-652-AC-8")]
-pub(crate) fn box_within(a: &[HybridInterval], b: &[HybridInterval]) -> bool {
-    a.iter().zip(b).all(|(value, bound)| {
+pub(crate) fn box_within(a: &[HybridInterval], b: &[HybridInterval], resources: &Resources<'_>) -> Result<bool, Stop> {
+    let numbers = resources.numbers();
+    for (value, bound) in a.iter().zip(b) {
         let lower = match &bound.lower {
-            Some(lower) => value.lower.as_ref().is_some_and(|value| value >= lower),
+            Some(lower) => match value.lower.as_ref() {
+                Some(value) => numbers.compare(value, lower, OrderingOperator::GreaterOrEqual)?,
+                None => false,
+            },
             None => true,
         };
         let upper = match &bound.upper {
-            Some(upper) => value.upper.as_ref().is_some_and(|value| value <= upper),
+            Some(upper) => match value.upper.as_ref() {
+                Some(value) => numbers.compare(value, upper, OrderingOperator::LessOrEqual)?,
+                None => false,
+            },
             None => true,
         };
-        lower && upper
-    })
+        if !(lower && upper) { return Ok(false); }
+    }
+    Ok(true)
 }
 
 #[implements("FSpec-FR-652-AC-10")]
-pub(crate) fn add(left: &HybridInterval, right: &HybridInterval) -> HybridInterval {
-    HybridInterval {
+pub(crate) fn add(left: &HybridInterval, right: &HybridInterval, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
+    let numbers = resources.numbers();
+    Ok(HybridInterval {
         lower: left
             .lower
             .as_ref()
             .zip(right.lower.as_ref())
-            .map(|(left, right)| left.add(right)),
+            .map(|(left, right)| numbers.rational_arithmetic(RationalArithmetic::Add(left, right))).transpose()?,
         upper: left
             .upper
             .as_ref()
             .zip(right.upper.as_ref())
-            .map(|(left, right)| left.add(right)),
-    }
+            .map(|(left, right)| numbers.rational_arithmetic(RationalArithmetic::Add(left, right))).transpose()?,
+    })
 }
 
 /// Examine all endpoint products. An absent lower end denotes negative
 /// infinity and an absent upper end denotes positive infinity; either times
 /// a finite zero contributes exactly zero.
 #[implements("FSpec-FR-652-AC-10")]
-pub(crate) fn multiply(left: &HybridInterval, right: &HybridInterval) -> HybridInterval {
+pub(crate) fn multiply(left: &HybridInterval, right: &HybridInterval, resources: &Resources<'_>) -> Result<HybridInterval, Stop> {
+    let numbers = resources.numbers();
     let mut minimum: Option<Rational> = None;
     let mut maximum: Option<Rational> = None;
     let mut unbounded_below = false;
@@ -95,18 +121,24 @@ pub(crate) fn multiply(left: &HybridInterval, right: &HybridInterval) -> HybridI
     for (a, a_negative) in [(&left.lower, true), (&left.upper, false)] {
         for (b, b_negative) in [(&right.lower, true), (&right.upper, false)] {
             let finite = match (a, b) {
-                (Some(a), Some(b)) => Some(a.mul(b)),
+                (Some(a), Some(b)) => Some(numbers.rational_arithmetic(RationalArithmetic::Multiply(a, b))?),
                 (Some(value), None) | (None, Some(value)) if value.is_zero() => {
-                    Some(Rational::from_integer(Integer::zero()))
+                    Some(numbers.from_integer(&Integer::zero())?)
                 }
                 _ => None,
             };
             if let Some(value) = finite {
-                if minimum.as_ref().is_none_or(|minimum| &value < minimum) {
-                    minimum = Some(value.clone());
+                if match minimum.as_ref() {
+                    Some(minimum) => numbers.compare(&value, minimum, OrderingOperator::Less)?,
+                    None => true,
+                } {
+                    minimum = Some(numbers.copy_rational(&value)?);
                 }
-                if maximum.as_ref().is_none_or(|maximum| &value > maximum) {
-                    maximum = Some(value);
+                if match maximum.as_ref() {
+                    Some(maximum) => numbers.compare(&value, maximum, OrderingOperator::Greater)?,
+                    None => true,
+                } {
+                    maximum = Some(numbers.copy_rational(&value)?);
                 }
             } else {
                 let negative_a = a
@@ -123,21 +155,21 @@ pub(crate) fn multiply(left: &HybridInterval, right: &HybridInterval) -> HybridI
             }
         }
     }
-    HybridInterval {
+    Ok(HybridInterval {
         lower: if unbounded_below { None } else { minimum },
         upper: if unbounded_above { None } else { maximum },
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     use super::*;
 
     fn number(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator))
-            .expect("nonzero literal denominator")
+        fixture_rational(numerator, denominator)
     }
 
     fn interval(lower: i64, upper: i64) -> HybridInterval {
