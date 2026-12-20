@@ -21,7 +21,8 @@ use crate::context::EvalContext;
 mod copy;
 pub(super) use copy::{
     admit_object_mut, admit_state_clone, admit_transition_clone,
-    declaration as admit_declaration_clone, text as admit_text_clone,
+    declaration as admit_declaration_clone, rational as copy_rational,
+    reference as admit_reference_copy, text as admit_text_clone, value as copy_value,
 };
 
 /// A model identity construction stopped before the refused operation.

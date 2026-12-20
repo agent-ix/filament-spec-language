@@ -36,7 +36,8 @@ use std::marker::PhantomData;
 
 use super::{
     body_reference_targets, checked_literal_json, claim_aggregate, claim_binding,
-    node_id, push_scalar_type, source_artifact, CheckedNodeTag, EmitRefusal, Location, GRAPH_V2,
+    node_id, push_scalar_type, source_artifact, Admission, CheckedNodeTag, EmitRefusal, Location,
+    GRAPH_V2,
 };
 
 /// A written node with its declaration occurrence's `region`.
@@ -194,9 +195,9 @@ fn scalar_type(
     source_map: &mut Vec<CheckedSourceMapEntry>,
     scalar: BuiltinScalar,
     region: &CheckedSourceRegion,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    admission: Admission<'_>,
 ) -> Result<CheckedNodeId, EmitRefusal> {
+    let Admission { bounds, storage } = admission;
     let form = scalar.form();
     let key = fsl_semantics::check::builtin_scalar_type_key(
         graph.checked().package_name(),
@@ -289,8 +290,7 @@ fn random_parameter_node(
         source_map,
         BuiltinScalar::Text,
         &region,
-        bounds,
-        storage,
+        Admission { bounds, storage },
     )?;
     let rational = scalar_type(
         ids,
@@ -299,8 +299,7 @@ fn random_parameter_node(
         source_map,
         BuiltinScalar::Rational,
         &region,
-        bounds,
-        storage,
+        Admission { bounds, storage },
     )?;
     let mut rows = Vec::with_capacity(random.support().len());
     for support in random.support() {
@@ -313,8 +312,7 @@ fn random_parameter_node(
                     source_map,
                     BuiltinScalar::Boolean,
                     &region,
-                    bounds,
-                    storage,
+                    Admission { bounds, storage },
                 )?;
                 literal(&type_id, LiteralKind::Boolean, &value)?
             }
@@ -326,8 +324,7 @@ fn random_parameter_node(
                     source_map,
                     BuiltinScalar::Integer,
                     &region,
-                    bounds,
-                    storage,
+                    Admission { bounds, storage },
                 )?;
                 literal(
                     &type_id,
@@ -411,8 +408,7 @@ fn workload_node(
         source_map,
         BuiltinScalar::Text,
         &region,
-        bounds,
-        storage,
+        Admission { bounds, storage },
     )?;
     let rational = scalar_type(
         ids,
@@ -421,8 +417,7 @@ fn workload_node(
         source_map,
         BuiltinScalar::Rational,
         &region,
-        bounds,
-        storage,
+        Admission { bounds, storage },
     )?;
     let model_key = workload_model_node_key(workload, graph.checked().package_name(), bounds, storage)?
         .ok_or_else(unwritable)?;
@@ -610,8 +605,7 @@ fn delay_node(
         source_map,
         BuiltinScalar::Text,
         &region,
-        bounds,
-        storage,
+        Admission { bounds, storage },
     )?;
     let rational = scalar_type(
         ids,
@@ -620,8 +614,7 @@ fn delay_node(
         source_map,
         BuiltinScalar::Rational,
         &region,
-        bounds,
-        storage,
+        Admission { bounds, storage },
     )?;
     let time = |value: &Rational| -> Result<CheckedTerm, EmitRefusal> {
         literal(
@@ -742,8 +735,7 @@ fn reward_node(
         source_map,
         BuiltinScalar::Text,
         &region,
-        bounds,
-        storage,
+        Admission { bounds, storage },
     )?;
     let body = claim_aggregate(vec![
         claim_binding("declaring", reference(declaring)),
@@ -923,8 +915,7 @@ pub(super) fn write_claim_bodies(
             source_map,
             BuiltinScalar::Text,
             &region,
-            bounds,
-            storage,
+            Admission { bounds, storage },
         )?;
         // Each node the claim reads is emitted before it.
         let emitted = |key: &NodeKey| {

@@ -73,8 +73,7 @@ pub(super) fn append_time_source_nodes(
             },
             text_type.clone(),
             rational_type.clone(),
-            bounds,
-            storage,
+            Admission { bounds, storage },
         )?;
         let source_region = SourceRegion::new(
             unit_source.clone(),
@@ -92,11 +91,12 @@ pub(super) fn append_time_source_nodes(
             source_map,
             existing_node_ids,
             keys,
-            text_type,
-            "text",
-            &generated,
-            bounds,
-            storage,
+            ScalarTypeNode {
+                id: text_type,
+                form: "text",
+                region: &generated,
+            },
+            Admission { bounds, storage },
         )?;
         if matches!(
             &source.source,
@@ -107,11 +107,12 @@ pub(super) fn append_time_source_nodes(
                 source_map,
                 existing_node_ids,
                 keys,
-                rational_type,
-                "rational",
-                &generated,
-                bounds,
-                storage,
+                ScalarTypeNode {
+                    id: rational_type,
+                    form: "rational",
+                    region: &generated,
+                },
+                Admission { bounds, storage },
             )?;
         }
         // FSpec FR-322 "Timed-model nodes": the template `clock_place`
@@ -254,12 +255,13 @@ pub(super) fn append_time_source_nodes(
                 ids,
                 &mut model,
                 clauses,
-                &places,
-                &unit,
+                ClockPlaces {
+                    places: &places,
+                    unit: &unit,
+                },
                 &placeholder,
                 &mut regions_of,
-                bounds,
-                storage,
+                Admission { bounds, storage },
             )?;
         }
         if let Some(timed) = timed_models_of(graph, source).next() {
@@ -278,11 +280,12 @@ pub(super) fn append_time_source_nodes(
                 source_map,
                 existing_node_ids,
                 keys,
-                &integer_type,
-                "integer",
-                &generated,
-                bounds,
-                storage,
+                ScalarTypeNode {
+                    id: &integer_type,
+                    form: "integer",
+                    region: &generated,
+                },
+                Admission { bounds, storage },
             )?;
             model.literal_types.integer = Some(integer_type);
         }
@@ -294,8 +297,7 @@ pub(super) fn append_time_source_nodes(
                 &source_region,
                 nodes,
                 source_map,
-                bounds,
-                storage,
+                Admission { bounds, storage },
             )?;
         }
         for node in super::timed_model::write_nodes(&model).map_err(|error| {

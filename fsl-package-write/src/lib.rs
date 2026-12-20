@@ -106,8 +106,6 @@ pub(crate) use fsl_package_read::reader_protocol_projection::{ReaderSlot, Unsupp
 pub(crate) use fsl_package_read::source_enum_catalog::EnumScope;
 
 #[cfg(feature = "std")]
-pub(crate) use fsl_package_base::internal::native_row;
-#[cfg(feature = "std")]
 pub(crate) use fsl_package_base::internal::native_row::NativeRowError;
 #[cfg(feature = "std")]
 pub use fsl_package_base::{CheckedPackage, EmitLimits, EmittedPackage, ResolvedDependency};

@@ -24,8 +24,8 @@ use ix_trace_rs::implements;
 
 use super::{
     body_reference_targets, checked_literal_json, checked_occurrence, claim_aggregate,
-    claim_binding, claim_literal, encoding, node_id, push_scalar_type, source_artifact,
-    EmitRefusal, OmissionCause, OmittedNode, GRAPH_V2,
+    claim_binding, claim_literal, node_id, push_scalar_type, source_artifact,
+    Admission, EmitRefusal, OmissionCause, OmittedNode, GRAPH_V2,
 };
 
 mod frames;
@@ -36,6 +36,13 @@ type OperationRecords = HashMap<OccurrenceKey, OperationContractRecord>;
 
 /// The omitted graph nodes, each with its omission cause.
 type Omitted = HashMap<NodeKey, OmissionCause>;
+
+/// The nodes the package omits and the keys timed-model emission renamed.
+#[derive(Clone, Copy)]
+pub(super) struct Omissions<'a> {
+    pub(super) omitted: &'a Omitted,
+    pub(super) renamed: &'a [(NodeKey, NodeKey)],
+}
 
 /// The record nodes [`append`] writes, by claim, and the record nodes it
 /// omits because their owner function is omitted.
@@ -612,11 +619,11 @@ pub(super) fn append(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     regions: &impl Fn(&OccurrenceKey) -> Option<fsl_foundation::source::provenance::SourceRegion>,
-    omitted: &Omitted,
-    renamed: &[(NodeKey, NodeKey)],
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    omissions: Omissions<'_>,
+    admission: Admission<'_>,
 ) -> Result<Appended, EmitRefusal> {
+    let Admission { bounds, storage } = admission;
+    let Omissions { omitted, renamed } = omissions;
     let mut records = HashMap::new();
     let mut operation_records = HashMap::new();
     let mut omissions = Vec::new();
@@ -931,11 +938,11 @@ pub(super) fn rows(
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     appended: &Appended,
     existing: &[RequirementItemRow],
-    omitted: &Omitted,
-    renamed: &[(NodeKey, NodeKey)],
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    omissions: Omissions<'_>,
+    admission: Admission<'_>,
 ) -> Result<Vec<RequirementItemRow>, EmitRefusal> {
+    let Admission { bounds, storage } = admission;
+    let Omissions { omitted, renamed } = omissions;
     let Appended {
         records,
         operation_records,

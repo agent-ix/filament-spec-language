@@ -11,14 +11,14 @@ use filament_contract_model::{
     CheckedNodeTag, CheckedSelectedFunctionName, CheckedSemanticNodeV2, CheckedTerm,
     ExpressionForm, ValueForm,
 };
-use filament_exact::{Bounds, NodeKey, StorageBudget};
+use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::location_paths::Paths;
 use super::protocol_locations::{applications_at, ordered, term_rows, PendingRow};
-use super::EmitRefusal;
+use super::{Admission, EmitRefusal};
 #[cfg(test)]
 use filament_contract_model::CheckedKeyOrdinal;
 
@@ -122,8 +122,7 @@ pub(super) fn checked_body_locations(
     dispatch_tables: &[CheckedDispatchCandidateTable],
     source_keys: &super::SourceDeclarationKeys,
     meter: &mut super::OutputMeter,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    admission: Admission<'_>,
 ) -> Result<
     (
         Vec<CheckedBodySemanticLocation>,
@@ -131,6 +130,7 @@ pub(super) fn checked_body_locations(
     ),
     EmitRefusal,
 > {
+    let Admission { bounds, storage } = admission;
     let nodes: BTreeMap<_, _> = nodes.iter().map(|node| (&node.node_id, node)).collect();
     let package = graph.checked().package_name();
     let selected: BTreeSet<_> = dispatch_tables

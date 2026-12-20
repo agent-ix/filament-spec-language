@@ -6,7 +6,9 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, ObjectReference, Rational, UnitId, Value};
+use filament_exact::{
+    Bounds, Integer, ObjectReference, Rational, Stop, StorageBudget, UnitId, Value,
+};
 use fsl_semantics::model::state::{StateObject, StateObjects};
 use ix_trace_rs::implements;
 
@@ -48,6 +50,56 @@ pub(in crate::simulation::model) fn declaration(
 ) -> Result<(), ExpansionStop> {
     text(&value.package, policy)?;
     text(&value.node, policy)
+}
+
+/// Admit the owned object text a reference copy allocates; its universe and
+/// type identity stay shared.
+#[implements("FR-204-AC-45")]
+pub(in crate::simulation::model) fn reference(
+    value: &ObjectReference,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<(), ExpansionStop> {
+    text(reference_text(value), policy)
+}
+
+/// Run `copy` under the policy's bounds and storage, or, with no policy, under
+/// ordinary bounds: the value already exists, so its copy is bounded by its
+/// own size.
+fn bounded<T>(
+    policy: Option<&dyn KeyPolicy>,
+    copy: impl FnOnce(&Bounds, &StorageBudget) -> Result<T, Stop>,
+) -> Result<T, ExpansionStop> {
+    match policy {
+        Some(policy) => {
+            copy(policy.bounds(), policy.storage()).map_err(|stop| policy.fail(ModelKeyError::Stopped(stop)))
+        }
+        None => {
+            let ordinary = super::OrdinaryBounds::new();
+            copy(ordinary.bounds(), ordinary.storage()).map_err(ExpansionStop::from_stop)
+        }
+    }
+}
+
+/// A copy of `value` reserved under the policy.
+#[implements("FR-204-AC-45")]
+pub(in crate::simulation::model) fn value(
+    value: &Value,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<Value, ExpansionStop> {
+    bounded(policy, |bounds, storage| {
+        value.checked_copy(bounds, storage)
+    })
+}
+
+/// A copy of `value` reserved under the policy.
+#[implements("FR-204-AC-45")]
+pub(in crate::simulation::model) fn rational(
+    value: &Rational,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<Rational, ExpansionStop> {
+    bounded(policy, |bounds, storage| {
+        value.checked_copy(bounds, storage)
+    })
 }
 
 #[implements("FR-204-AC-45")]

@@ -26,8 +26,8 @@ struct Copies<'borrow, 'owner> {
 }
 impl Copies<'_, '_> {
     #[implements("FR-226-AC-13")]
-    fn work(&mut self, units: u64) -> Result<(), ModelKeyExpansionError> {
-        let result = self.values.work(units);
+    fn poll(&mut self) -> Result<(), ModelKeyExpansionError> {
+        let result = self.values.poll();
         self.values.required(result)
     }
     #[implements("FR-226-AC-13")]
@@ -37,7 +37,6 @@ impl Copies<'_, '_> {
     }
     #[implements("FR-226-AC-13")]
     fn handle(&mut self) -> Result<(), ModelKeyExpansionError> {
-        self.work(1)?;
         self.bytes(8)
     }
 }
@@ -67,18 +66,12 @@ impl StateStorageSink for Copies<'_, '_> {
         Ok(false)
     }
     #[implements("FR-226-AC-13")]
-    fn value(&mut self, value: &Value) -> Result<(), Self::Error> {
-        self.values
-            .budget
-            .retain_value_input(value)
-            .map_err(|_| ModelKeyError::Denied.into())
+    fn value(&mut self, _: &Value) -> Result<(), Self::Error> {
+        self.poll()
     }
     #[implements("FR-226-AC-13")]
-    fn reference(&mut self, reference: &ObjectReference) -> Result<(), Self::Error> {
-        self.values
-            .budget
-            .retain_reference_input(reference)
-            .map_err(|_| ModelKeyError::Denied.into())
+    fn reference(&mut self, _: &ObjectReference) -> Result<(), Self::Error> {
+        self.poll()
     }
     #[implements("FR-226-AC-13")]
     fn entries(&mut self, len: usize, entry_bytes: usize) -> Result<(), Self::Error> {
@@ -94,39 +87,16 @@ impl StateStorageSink for Copies<'_, '_> {
     }
     #[implements("FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        self.work(1)
+        self.poll()
     }
 }
 
 pub(super) struct Mutation<'borrow, 'owner>(pub(super) &'borrow mut Values<'owner>);
 impl Mutation<'_, '_> {
     #[implements("FR-226-AC-13")]
-    fn object_lookup(
-        &mut self,
-        objects: &StateObjects,
-        key: &str,
-        lookups: usize,
-    ) -> Result<(), ModelKeyExpansionError> {
-        let mut copies = Copies {
-            values: self.0,
-            part: CopyPart::Population,
-        };
-        copies.visit()?;
-        let mut keys = objects.keys();
-        loop {
-            copies.visit()?;
-            let Some(previous) = keys.next() else {
-                break;
-            };
-            let bytes = key
-                .len()
-                .checked_add(previous.len())
-                .and_then(|n| n.checked_add(1))
-                .and_then(|n| n.checked_mul(lookups))
-                .ok_or(ModelKeyError::SizeOverflow)?;
-            copies.work(u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?)?;
-        }
-        Ok(())
+    fn lookup(&mut self) -> Result<(), ModelKeyExpansionError> {
+        let result = self.0.poll();
+        self.0.required(result)
     }
 }
 impl StateMutationAdmission for Mutation<'_, '_> {
@@ -134,41 +104,14 @@ impl StateMutationAdmission for Mutation<'_, '_> {
     #[implements("FR-226-AC-13")]
     fn before_population_lookup(
         &mut self,
-        state: &ModelState,
-        population: &DeclarationKey,
+        _: &ModelState,
+        _: &DeclarationKey,
     ) -> Result<(), Self::Error> {
-        let mut copies = Copies {
-            values: self.0,
-            part: CopyPart::Top,
-        };
-        copies.visit()?;
-        let mut keys = state.populations.keys();
-        loop {
-            copies.visit()?;
-            let Some(key) = keys.next() else {
-                break;
-            };
-            // One original BTree lookup compares each visited native key at
-            // most once. Fund both actual byte strings before that lookup.
-            let bytes = population
-                .package
-                .len()
-                .checked_add(population.node.len())
-                .and_then(|n| n.checked_add(key.package.len()))
-                .and_then(|n| n.checked_add(key.node.len()))
-                .and_then(|n| n.checked_add(2))
-                .ok_or(ModelKeyError::SizeOverflow)?;
-            copies.work(u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?)?;
-        }
-        Ok(())
+        self.lookup()
     }
     #[implements("FR-226-AC-13")]
-    fn before_object_lookup(
-        &mut self,
-        objects: &StateObjects,
-        key: &str,
-    ) -> Result<(), Self::Error> {
-        self.object_lookup(objects, key, 2)
+    fn before_object_lookup(&mut self, _: &StateObjects, _: &str) -> Result<(), Self::Error> {
+        self.lookup()
     }
 
     #[implements("FR-226-AC-13")]
@@ -177,7 +120,7 @@ impl StateMutationAdmission for Mutation<'_, '_> {
             values: self.0,
             part: CopyPart::Population,
         };
-        copies.work(1)?;
+        copies.poll()?;
         // Registered originals have a stable ledger strong pin. New parents
         // remain private to this serial builder until its final adoption;
         // an external weak upgrade cannot race this native COW decision.
@@ -199,7 +142,7 @@ impl StateMutationAdmission for Mutation<'_, '_> {
             values: self.0,
             part: CopyPart::Object,
         };
-        copies.work(1)?;
+        copies.poll()?;
         if Arc::strong_count(object) > 1 {
             copies.bytes(256)?;
             copies.bytes(8)?;
@@ -244,7 +187,7 @@ impl ModelSimState {
         self.state.visit_retained_storage(&mut copies)?;
         let state = self.state.clone();
         if let ModelStateProvenance::Anchored { anchor, .. } = &self.provenance {
-            copies.work(1)?;
+            copies.poll()?;
             copies.owned_text(&anchor.name)?;
         }
         let provenance = self.provenance.clone();
@@ -252,15 +195,8 @@ impl ModelSimState {
         // owner clone below supplies its own Work and outgoing reference8.
         let origin_indices = match &self.origin_indices {
             Some(indices) => {
-                copies
-                    .values
-                    .budget
-                    .retain_state_origin_inputs(indices, self.origin_writes.as_ref())?;
-                Some(
-                    indices
-                        .try_clone_with_budget(copies.values.budget)
-                        .map_err(|_| ModelKeyError::Denied)?,
-                )
+                copies.handle()?;
+                Some(indices.clone())
             }
             None => None,
         };
@@ -292,7 +228,7 @@ impl ModelSimState {
             values,
             part: CopyPart::Top,
         };
-        copies.work(1)?;
+        copies.poll()?;
         copies.bytes(256)?;
         copies.bytes(8)?;
         // SAME original reset, after the actual new memo admission.
@@ -428,23 +364,6 @@ impl Choice for FundedChoice<'_, '_, '_> {
                 part: CopyPart::Object,
             };
             copies.visit()?;
-            let mut keys = row.fields.keys();
-            loop {
-                copies.visit()?;
-                let Some(previous) = keys.next() else {
-                    break;
-                };
-                let bytes = field
-                    .package
-                    .len()
-                    .checked_add(field.node.len())
-                    .and_then(|n| n.checked_add(previous.package.len()))
-                    .and_then(|n| n.checked_add(previous.node.len()))
-                    .and_then(|n| n.checked_add(2))
-                    .and_then(|n| n.checked_mul(if present { 2 } else { 1 }))
-                    .ok_or(ModelKeyError::SizeOverflow)?;
-                copies.work(u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?)?;
-            }
             if present {
                 let new = !row.fields.contains_key(field);
                 if new {
@@ -466,24 +385,22 @@ impl Choice for FundedChoice<'_, '_, '_> {
         if state.origin_indices.is_none() {
             return Ok(());
         }
-        let writes = super::super::walk::prepare_native_values(
-            self.system,
-            self.construct,
-            &mut |values| {
-                values.budget.construct_state_origin_writes(
-                    state.origin_writes.as_ref(),
-                    &mut |budget| {
-                        construct_writes(
-                            state.origin_writes.as_ref(),
-                            population,
-                            object,
-                            field,
-                            budget,
-                        )
-                    },
-                )
-            },
-        )?;
+        let original = state.origin_writes.as_ref();
+        let mut built = None;
+        (self.construct)(&mut |_, _, admission| {
+            let writes =
+                admission.construct_state_origin_writes(original, &mut |bounds, storage| {
+                    let mut values = Values::over(bounds, storage);
+                    let writes = construct_writes(original, population, object, field, &mut values);
+                    match values.stopped.take() {
+                        Some(error) => Err(error),
+                        None => writes,
+                    }
+                })?;
+            built = Some(writes);
+            Ok(None)
+        })?;
+        let writes = built.ok_or_else(|| super::super::walk::stop(super::super::BROKEN))?;
         state.origin_writes = Some(writes);
         Ok(())
     }
@@ -597,21 +514,20 @@ pub(super) fn shadow_plain(
         Err(never) => match never {},
     }
 }
-struct FundedMask<'a>(&'a mut dyn fsl_foundation::budget::DiagnosticPreparationBudget);
-impl FundedMask<'_> {
+struct FundedMask<'a, 'owner>(&'a mut Values<'owner>);
+impl FundedMask<'_, '_> {
     #[implements("FR-226-AC-13")]
-    fn work(&mut self, work: u64) -> Result<(), ModelKeyExpansionError> {
-        self.0.work(work).map_err(|_| ModelKeyError::Denied.into())
+    fn poll(&mut self) -> Result<(), ModelKeyExpansionError> {
+        let result = self.0.poll();
+        self.0.required(result)
     }
     #[implements("FR-226-AC-13")]
     fn bytes(&mut self, bytes: usize) -> Result<(), ModelKeyExpansionError> {
-        self.0
-            .reserve(bytes)
-            .map_err(|_| ModelKeyError::Denied.into())
+        let result = self.0.storage(bytes);
+        self.0.required(result)
     }
     #[implements("FR-226-AC-13")]
     fn text(&mut self, text: &str) -> Result<(), ModelKeyExpansionError> {
-        self.work(u64::try_from(text.len()).map_err(|_| ModelKeyError::SizeOverflow)?)?;
         self.bytes(text.len())
     }
     #[implements("FR-226-AC-13")]
@@ -620,11 +536,11 @@ impl FundedMask<'_> {
         self.text(&key.node)
     }
 }
-impl MaskAdmission for FundedMask<'_> {
+impl MaskAdmission for FundedMask<'_, '_> {
     type Error = ModelKeyExpansionError;
     #[implements("FR-226-AC-13")]
     fn new_root(&mut self) -> Result<(), Self::Error> {
-        self.work(1)?;
+        self.poll()?;
         self.bytes(256)?;
         self.bytes(8)
     }
@@ -633,7 +549,7 @@ impl MaskAdmission for FundedMask<'_> {
         &mut self,
         writes: &Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
     ) -> Result<(), Self::Error> {
-        self.work(1)?;
+        self.poll()?;
         if Arc::strong_count(writes) > 1 {
             self.bytes(256)?;
             self.bytes(8)?;
@@ -643,10 +559,10 @@ impl MaskAdmission for FundedMask<'_> {
                     .checked_mul(256)
                     .ok_or(ModelKeyError::SizeOverflow)?,
             )?;
-            self.work(1)?;
+            self.poll()?;
             let mut rows = writes.iter();
             loop {
-                self.work(1)?;
+                self.poll()?;
                 let Some((population, owner, field)) = rows.next() else {
                     break;
                 };
@@ -678,33 +594,7 @@ impl MaskAdmission for FundedMask<'_> {
         writes: &fsl_semantics::model::object_environment::ReferenceOriginWrites,
         row: &(DeclarationKey, String, DeclarationKey),
     ) -> Result<(), Self::Error> {
-        let (population, object, field) = row;
-        let query = population
-            .package
-            .len()
-            .checked_add(population.node.len())
-            .and_then(|n| n.checked_add(object.len()))
-            .and_then(|n| n.checked_add(field.package.len()))
-            .and_then(|n| n.checked_add(field.node.len()))
-            .ok_or(ModelKeyError::SizeOverflow)?;
-        self.work(1)?;
-        let mut rows = writes.iter();
-        loop {
-            self.work(1)?;
-            let Some((population, owner, field)) = rows.next() else {
-                break;
-            };
-            let bytes = query
-                .checked_add(population.package.len())
-                .and_then(|n| n.checked_add(population.node.len()))
-                .and_then(|n| n.checked_add(owner.len()))
-                .and_then(|n| n.checked_add(field.package.len()))
-                .and_then(|n| n.checked_add(field.node.len()))
-                .and_then(|n| n.checked_add(5))
-                .and_then(|n| n.checked_mul(2))
-                .ok_or(ModelKeyError::SizeOverflow)?;
-            self.work(u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?)?;
-        }
+        self.poll()?;
         let exists = writes.contains(row);
         if !exists {
             self.bytes(256)?;
@@ -718,17 +608,17 @@ fn construct_writes(
     population: &DeclarationKey,
     object: &str,
     field: &DeclarationKey,
-    budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    values: &mut Values<'_>,
 ) -> Result<
     Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
     ModelKeyExpansionError,
 > {
-    let mut admission = FundedMask(budget);
+    let mut admission = FundedMask(values);
     // The immutable original/ledger root stays alive until successful output
     // adoption. This transient native handle is real, not another payload.
     let mut writes = match original {
         Some(original) => {
-            admission.work(1)?;
+            admission.poll()?;
             admission.bytes(8)?;
             Some(Arc::clone(original))
         }
@@ -754,7 +644,7 @@ impl ModelSimState {
             let Some(objects) = self.state.populations.get(population) else {
                 return Ok(false);
             };
-            Mutation(values).object_lookup(objects, key, 1)?;
+            Mutation(values).lookup()?;
             Ok(objects.contains_key(key))
         })
     }
