@@ -2125,11 +2125,12 @@ fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosur
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
-    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder());
+    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder())
+        .expect("admitted");
     let whole = full.admit(fixture).expect("the trace admits");
     let mut letters = Letters::new(fixture, full, &whole);
     let mut state =
-        fsl_eval::temporal::WindowState::open(&facts.expect("admitted"), fixture.clause.name(), whole.clock().clone())
+        fsl_eval::temporal::WindowState::open(&facts, fixture.clause.name(), whole.clock().clone())
             .expect("the state opens");
     let positions = whole.positions();
     let mut held = 0;
@@ -2175,7 +2176,7 @@ fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosur
         prefix.execution = progress.execution;
         let batch = run_with(fixture, &prefix, None).0;
         let mut meter = crate::ctx();
-        let carried = state.evaluate(&facts.expect("admitted"), &[], progress, progress, &mut letters, &mut meter);
+        let carried = state.evaluate(&facts, &[], progress, progress, &mut letters, &mut meter);
         match (&batch, &carried) {
             (Ok(batch), Ok(carried)) => assert_members(carried, batch, &mut oracle),
             (
@@ -2472,14 +2473,15 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
         "on each (q: Counter) when (q.value = 1)",
         "eventually[0,2] holds(p)",
     );
-    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder());
+    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder())
+        .expect("admitted");
     let rows: Vec<Row> = (0..8).map(|index| p(index * 3, "F")).collect();
     let full = request(rows, 0, None);
     for scope in [ProgressClosure::Open, ProgressClosure::Closed] {
         let whole = full.admit(&fixture).expect("the trace admits");
         let mut letters = Letters::new(&fixture, &full, &whole).guarded(false);
         let mut state = fsl_eval::temporal::WindowState::open(
-            &facts.expect("admitted"),
+            &facts,
             fixture.clause.name(),
             whole.clock().clone(),
         )
@@ -2513,7 +2515,7 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
                 let whole = prefix.admit(&fixture).expect("the prefix admits");
                 let mut letters = Letters::new(&fixture, &prefix, &whole).guarded(false);
                 let mut meter = crate::ctx();
-                fsl_eval::temporal::evaluate_finite_window(&facts.expect("admitted"), &whole, &mut letters, &mut meter)
+                fsl_eval::temporal::evaluate_finite_window(&facts, &whole, &mut letters, &mut meter)
                     .expect("the batch run evaluates")
             };
             let silent: Vec<TimestampedObservation> = (!last)
@@ -2527,7 +2529,7 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
             let mut meter = crate::ctx();
             let carried = state
                 .evaluate(
-                    &facts.expect("admitted"),
+                    &facts,
                     &silent,
                     progress,
                     progress,

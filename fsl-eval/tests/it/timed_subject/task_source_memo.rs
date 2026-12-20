@@ -45,6 +45,7 @@ fn equal_key_and_anchor_do_not_transfer_original_origin_custody_through_task_cac
     assert_eq!(timed.task_source_memo_entries(), 1);
     let original_candidates = timed
         .task_source_cached_candidates(initial.discrete(), &crate::ctx())
+        .expect("a canonical key")
         .expect("actual candidate prefix");
 
     // Public raw reconstruction is deliberately unauthenticated. It has the
@@ -81,7 +82,9 @@ fn equal_key_and_anchor_do_not_transfer_original_origin_custody_through_task_cac
     );
     assert_eq!(timed.task_source_memo_entries(), 2);
     assert_eq!(
-        timed.task_source_cached_candidates(&other, &crate::ctx()),
+        timed
+            .task_source_cached_candidates(&other, &crate::ctx())
+            .expect("a canonical key"),
         Some(original_candidates)
     );
     let repeated = timed
@@ -313,6 +316,7 @@ fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
     let needed = baseline_product
         .source()
         .task_source_cached_candidates(initial.discrete(), &crate::ctx())
+        .expect("a canonical key")
         .expect("stable counted entry");
     assert!(needed > 0);
     for bound in [needed - 1, needed] {

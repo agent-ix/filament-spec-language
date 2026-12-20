@@ -367,7 +367,7 @@ fn a_duration_window_reads_the_checked_terms_bounds_in_order() {
             &format!("always[0,3] (count over {window} = {expected})"),
             |clause| {
                 let (_, checked) = clause.aggregates().iter().next().expect("an aggregate");
-                let samples = vec![AggregateSample::Counted; 4];
+                let samples = (0..4).map(|_| AggregateSample::Counted).collect::<Vec<_>>();
                 let stamps = [0_i64, 100, 200, 400]
                     .map(|stamp| crate::support::kernel::whole(Integer::from(stamp)))
                     .to_vec();
@@ -512,7 +512,10 @@ fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
     let refused = evaluate_finite_window(
         &timestamped(
             "always[0,2] (count over past[0 ms, 1 ms] min_count 5 >= 1)",
-            ClauseFacts::of_checked,
+            |clause| {
+                ClauseFacts::of_checked(clause, crate::shared_bounds(), &crate::builder())
+                    .expect("admitted")
+            },
         ),
         &trace,
         &mut Never,

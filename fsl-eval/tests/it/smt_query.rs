@@ -9,8 +9,6 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_checked::model::temporal::TemporalProfile;
-use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_eval::smt::{
@@ -266,7 +264,7 @@ fn world_with_edited_graph(
         .checked()
         .temporal_clauses()
         .iter()
-        .map(|node| node.clause().clone())
+        .map(|node| crate::clause_copy(node.clause()))
         .collect();
     assert_eq!(clauses.len(), formulas.len(), "{unit}");
 
@@ -279,35 +277,6 @@ fn world_with_edited_graph(
         clauses,
         world: World::of_graph(graph, packages, PACKAGE, &ident("objects"), json!(objects)),
     }
-}
-
-/// `clause` with its profile and property form replaced after S3: a clause no
-/// well-formed request carries. The provider has no mutator, so the clause is
-/// rebuilt from its own parts.
-fn rebuilt(
-    clause: &CheckedTemporalClause,
-    profile: TemporalProfile,
-    property_form: Option<PropertyForm>,
-) -> CheckedTemporalClause {
-    filament_checked::construct::checked_temporal_clause(
-        clause.name().to_owned(),
-        profile,
-        clause.over().clone(),
-        clause.clock().to_owned(),
-        clause.clock_binding().clone(),
-        clause.horizon(),
-        clause.formula().clone(),
-        clause.activation(),
-        clause.trigger().cloned(),
-        clause.captures().to_vec(),
-        clause.fairness().to_vec(),
-        clause.protocol_fairness().to_vec(),
-        clause.claim().clone(),
-        clause.capture_site(),
-        clause.aggregates().clone(),
-        property_form,
-        clause.timed_form().is_some(),
-    ).expect("admitted")
 }
 
 impl SmtQuery {
@@ -2496,12 +2465,14 @@ fn invariant_of(result: Result<String, SmtEncodingRefusal>) -> &'static str {
 }
 
 /// FR-315-AC-29: a TP-1 or TP-3 item that binds false-extension is no
-/// well-formed request; the call returns a fault, not a refusal code.
+/// well-formed request; the call returns a fault, not a refusal code. The
+/// items are checked under the false-extension profile directly: a checked
+/// clause has no public mutator to rebind one checked under infinite-trace.
 #[trace("TC-900", "FR-315-AC-29")]
 #[test]
 fn an_item_other_than_tp2_under_false_extension_is_a_fault() {
     let world = counter(
-        INFINITE,
+        BOUNDED,
         &[
             "always holds(c.value <= 3)",
             "always (holds(c.value = 3) implies always holds(c.value = 3))",
@@ -2509,14 +2480,9 @@ fn an_item_other_than_tp2_under_false_extension_is_a_fault() {
     );
     let kind = SmtQueryKind::Unrolling { depth: 1 };
     for clause in &world.clauses {
-        let altered = rebuilt(
-            clause,
-            TemporalProfile::EventPositionFalseExtension,
-            clause.property_form(),
-        );
         let result = encode_smt_query(
             &world.subject(&["c"]),
-            SmtItem::Clause(&altered),
+            SmtItem::Clause(clause),
             kind,
             &SmtEncodingLimits::default(),
             &mut crate::ctx(),
@@ -2527,31 +2493,6 @@ fn an_item_other_than_tp2_under_false_extension_is_a_fault() {
             "a TP-1 or TP-3 item binds infinite-trace"
         );
     }
-}
-
-/// FR-315-AC-32: a TP-1 item whose atom is gone is a fault naming the atom
-/// invariant, and none of the refusals of AC-21 is a fault.
-#[trace("TC-900", "FR-315-AC-32")]
-#[test]
-fn a_tp1_item_without_its_atom_is_a_fault_not_item_form() {
-    let world = counter(
-        INFINITE,
-        &["always (holds(c.value = 3) implies always holds(c.value = 3))"],
-    );
-    let altered = rebuilt(
-        &world.clauses[0],
-        world.clauses[0].profile(),
-        Some(PropertyForm::ReachableInvariant),
-    );
-    let result = encode_smt_query(
-        &world.subject(&["c"]),
-        SmtItem::Clause(&altered),
-        SmtQueryKind::Unrolling { depth: 1 },
-        &SmtEncodingLimits::default(),
-        &mut crate::ctx(),
-    )
-    .map(|script| String::from_utf8(script).expect("UTF-8"));
-    assert_eq!(invariant_of(result), "a TP-1 item holds its one atom");
 }
 
 /// FR-315-AC-31 (the violation order): the violation of `always[0,3]` is

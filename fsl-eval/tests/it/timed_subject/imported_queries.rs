@@ -3,7 +3,7 @@
 
 use super::{
     model_request, option_bits, option_sequence_world, system, with_bare, ModelSystem, TimedSystem,
-    World, METER,
+    World,
 };
 use ix_trace_rs::trace;
 
@@ -18,6 +18,7 @@ pub(super) fn with_timed_system(
             &bare,
             &world.packages,
             super::ModelNormalizationLimits::default(),
+            &mut fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX),
         )
         .expect("dense model input");
         let mut request = model_request(world, &["c"], 1_000_000);
@@ -230,5 +231,10 @@ fn assert_domain(bare: &fsl_package::BarePackage<'_>, model: &ModelSystem<'_>, e
     let [CheckedTerm::Reference { target }, _] = arguments.as_slice() else {
         panic!("expected place and owner, got {arguments:?}")
     };
-    assert_eq!(bare.node_key(target, crate::shared_bounds(), &crate::builder()).as_ref(), Some(place));
+    assert_eq!(
+        bare.node_key(target, crate::shared_bounds(), &crate::builder())
+            .expect("admitted")
+            .as_ref(),
+        Some(place)
+    );
 }

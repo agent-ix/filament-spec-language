@@ -20,7 +20,9 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Integer, Rational, Undefined};
-use fsl_eval::automaton::{translate_position_negation, Atom, Letter, TimedClaim};
+use fsl_eval::automaton::{
+    translate_position_negation, Atom, AutomatonError, Letter, TimedClaim, TimedClaimError,
+};
 use fsl_eval::temporal::{
     evaluate, evaluate_timed_at, AtomReading, LetterStop, PositionRefusal, TemporalLetters,
     TemporalOutcome, TemporalPosition, TemporalRefusal, TemporalTrace, TimedTrace, UndefinedCause,
@@ -123,7 +125,7 @@ pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
     assert_eq!(clause.profile(), TemporalProfile::Timed);
-    let evaluator_clause = clause.clone();
+    let evaluator_clause = crate::clause_copy(&clause);
     Fixture {
         text,
         clause: evaluator_clause,
@@ -1013,6 +1015,7 @@ fn claim_accepts(
     };
     let ceiling = claim
         .all_constants(crate::shared_bounds(), &crate::builder())
+        .expect("admitted constants")
         .iter()
         .map(in_quarters)
         .max()
@@ -1208,8 +1211,8 @@ fn the_timed_claim_automaton_agrees_with_the_evaluator_on_random_lassos() {
         let fixture = timed(&body);
         let mut claim = match TimedClaim::new(&fixture.clause, 1 << 20, crate::shared_bounds(), &crate::builder()) {
             Ok(claim) => claim,
-            Err(fsl_eval::automaton::AutomatonError::ProfileNotTranslated { .. }) => continue,
-            Err(fsl_eval::automaton::AutomatonError::RepeatedPunctualInterval) => {
+            Err(TimedClaimError::Automaton(AutomatonError::ProfileNotTranslated { .. })) => continue,
+            Err(TimedClaimError::Automaton(AutomatonError::RepeatedPunctualInterval)) => {
                 assert!(body.contains("[1 ms, 1 ms]"), "{body}");
                 refused += 1;
                 continue;
@@ -1379,7 +1382,7 @@ fn the_repeated_interval_forms_agree_with_the_evaluator() {
     ] {
         assert_eq!(
             TimedClaim::new(&timed(body).clause, 1 << 20, crate::shared_bounds(), &crate::builder()).err(),
-            Some(fsl_eval::automaton::AutomatonError::RepeatedPunctualInterval),
+            Some(TimedClaimError::Automaton(AutomatonError::RepeatedPunctualInterval)),
             "{body}"
         );
     }
@@ -1393,7 +1396,7 @@ fn the_repeated_interval_forms_agree_with_the_evaluator() {
     ] {
         assert_eq!(
             TimedClaim::new(&timed(body).clause, 1 << 20, crate::shared_bounds(), &crate::builder()).err(),
-            Some(fsl_eval::automaton::AutomatonError::ClockLimit { clocks, limit: 64 }),
+            Some(TimedClaimError::Automaton(AutomatonError::ClockLimit { clocks, limit: 64 })),
             "{body}"
         );
     }
@@ -1656,10 +1659,10 @@ fn the_timed_claim_automaton_agrees_under_each_activation() {
         let fixture = timed_on("on each (q: M::Counter)", &body);
         match TimedClaim::new(&fixture.clause, 1 << 20, crate::shared_bounds(), &crate::builder()) {
             Ok(_) => {}
-            Err(
-                fsl_eval::automaton::AutomatonError::ProfileNotTranslated { .. }
-                | fsl_eval::automaton::AutomatonError::RepeatedPunctualInterval,
-            ) => continue,
+            Err(TimedClaimError::Automaton(
+                AutomatonError::ProfileNotTranslated { .. }
+                | AutomatonError::RepeatedPunctualInterval,
+            )) => continue,
             Err(why) => panic!("{body}: {why}"),
         }
         formulas += 1;
@@ -1738,7 +1741,13 @@ fn an_open_upper_interval_takes_one_clock_with_its_lower_bound() {
             .unwrap_or_else(|why| panic!("{body}: {why}"));
         assert_eq!(claim.clock_count(), 1, "{body}");
         assert_eq!(claim.constants(crate::shared_bounds(), &crate::builder()), vec![ms(2)], "{body}");
-        assert_eq!(claim.all_constants(crate::shared_bounds(), &crate::builder()), vec![ms(2)], "{body}");
+        assert_eq!(
+            claim
+                .all_constants(crate::shared_bounds(), &crate::builder())
+                .expect("admitted constants"),
+            vec![ms(2)],
+            "{body}"
+        );
     }
 }
 

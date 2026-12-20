@@ -38,7 +38,7 @@ fn atom_level(fixture: &Fixture, index: usize, node: &FormulaNode) -> i64 {
 fn agree(body: &str, levels: &[i64]) {
     let fixture = counter(INFINITE, body);
     let source_formula = fixture.source_clause.formula();
-    let evaluator_clause = fixture.clause.clone();
+    let evaluator_clause = crate::clause_copy(&fixture.clause);
     let formula = evaluator_clause.formula();
     let mut bounds = BTreeMap::new();
     for operator in fixture.facts.operators() {
@@ -175,7 +175,7 @@ fn monitor_and_batch(
 ) -> (Option<TickOutcome>, TemporalOutcome) {
     let fixture = counter(INFINITE, body);
     let source_formula = fixture.source_clause.formula();
-    let evaluator_clause = fixture.clause.clone();
+    let evaluator_clause = crate::clause_copy(&fixture.clause);
     let formula = evaluator_clause.formula();
     let root = formula.root().index();
     let mut capacities = BTreeMap::new();

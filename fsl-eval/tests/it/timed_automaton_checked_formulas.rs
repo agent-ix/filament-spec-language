@@ -3,7 +3,7 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_eval::automaton::{
-    bounded_formula_verdict, AutomatonError, Letter, TimedClaim, WindowRefusal,
+    bounded_formula_verdict, AutomatonError, Letter, TimedClaim, TimedClaimError, WindowRefusal,
 };
 use fsl_eval::temporal::{AtomReading, TemporalLetters, TemporalOutcome};
 use fsl_eval_kernel::automaton::test_support::{
@@ -327,11 +327,11 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
                 assert_eq!(held + violated, 1, "{body}");
                 compared += 1;
             }
-            Err(
+            Err(TimedClaimError::Automaton(
                 AutomatonError::ProfileNotTranslated { .. }
                 | AutomatonError::RepeatedPunctualInterval
                 | AutomatonError::PastOverFuture,
-            ) => refused += 1,
+            )) => refused += 1,
             Err(other) => panic!("{body}: unexpected timed-claim refusal {other:?}"),
         }
     }
@@ -345,7 +345,7 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
         crate::timed_trace::timed("once[0 ms, 1 ms] eventually[0 ms, 1 ms] holds(c.level = 1)");
     assert!(matches!(
         TimedClaim::new(&past_over_future.source_clause, 64, crate::shared_bounds(), &crate::builder()),
-        Err(AutomatonError::PastOverFuture)
+        Err(TimedClaimError::Automaton(AutomatonError::PastOverFuture))
     ));
 
     let repeated_punctual = crate::timed_trace::timed(
@@ -353,7 +353,7 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
     );
     assert!(matches!(
         TimedClaim::new(&repeated_punctual.source_clause, 64, crate::shared_bounds(), &crate::builder()),
-        Err(AutomatonError::RepeatedPunctualInterval)
+        Err(TimedClaimError::Automaton(AutomatonError::RepeatedPunctualInterval))
     ));
 
     let nested_window =

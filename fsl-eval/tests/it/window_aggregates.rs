@@ -189,15 +189,17 @@ fn a_timestamped_quantile_takes_the_nearest_rank_value_in_either_prescaled_unit(
     for (unit, threshold) in [(1, whole(5)), (1000, ratio(5, 1000))] {
         for (q, expected) in [(ratio(95, 100), false), (ratio(9, 10), true)] {
             let atom = AggregateAtom::new(
-                term(AggregateKind::Quantile(q.clone()), seconds(0, 300), 1),
+                term(AggregateKind::Quantile(crate::num::copy(&q)), seconds(0, 300), 1),
                 ComparisonOperator::LessOrEqual,
-                threshold.clone(),
+                crate::num::copy(&threshold),
             );
             let (trace, mut rows) = responses(unit);
             assert_eq!(
                 truth(read(&atom, &trace, &mut rows, UNLIMITED, at_last)),
                 expected,
-                "quantile {q} against {threshold}"
+                "quantile {} against {}",
+                crate::num::text(&q),
+                crate::num::text(&threshold)
             );
         }
     }
@@ -235,14 +237,14 @@ fn an_event_position_window_reads_back_from_the_current_position_only() {
         whole(2),
     );
     let errors: Vec<bool> = (0..16).map(|position| position % 5 == 0).collect();
-    let mut rows = Rows::new(errors, vec![whole(0); 16], vec![false; 16]);
+    let mut rows = Rows::new(errors, (0..16).map(|_| whole(0)).collect::<Vec<_>>(), vec![false; 16]);
     // Errors at 0 and 5 within 0..=4 and 0..=5: count 1 at position 4.
     assert!(truth(read(&atom, &trace, &mut rows, UNLIMITED, 4)));
     assert_eq!(rows.visited, [0, 1, 2, 3, 4]);
 
     let mut rows = Rows::new(
         (0..16).map(|position| position % 5 == 0).collect(),
-        vec![whole(0); 16],
+        (0..16).map(|_| whole(0)).collect::<Vec<_>>(),
         vec![false; 16],
     );
     // Errors at 10 and 15 within 6..=15: count 2.
@@ -290,7 +292,7 @@ fn fraction_sum_min_and_max_are_exact() {
     let window = || PastWindow::Positions { a: 0, b: 3 };
     let mut ok = Rows::new(
         vec![true; 4],
-        vec![whole(0); 4],
+        (0..4).map(|_| whole(0)).collect::<Vec<_>>(),
         vec![true, false, true, true],
     );
     let fraction = |operator| {
@@ -322,8 +324,9 @@ fn fraction_sum_min_and_max_are_exact() {
         // ceil(1/2 * 3) = 2: the second smallest of 1, 2, 4.
         (AggregateKind::Quantile(ratio(1, 2)), 2),
     ] {
+        let label = format!("{kind:?}");
         let atom = AggregateAtom::new(
-            term(kind.clone(), PastWindow::Positions { a: 0, b: 2 }, 1),
+            term(kind, PastWindow::Positions { a: 0, b: 2 }, 1),
             ComparisonOperator::Equal,
             whole(expected),
         );
@@ -336,7 +339,7 @@ fn fraction_sum_min_and_max_are_exact() {
                 UNLIMITED,
                 2
             )),
-            "{kind:?} of 1, 4, 2 is {expected}"
+            "{label} of 1, 4, 2 is {expected}"
         );
     }
 }
@@ -357,7 +360,7 @@ fn a_sparse_window_is_undefined_with_insufficient_data() {
     );
     let mut rows = Rows::new(
         vec![true, false, true, false, true, false],
-        vec![whole(0); 6],
+        (0..6).map(|_| whole(0)).collect::<Vec<_>>(),
         vec![false; 6],
     );
     assert_eq!(
@@ -615,7 +618,7 @@ fn run(
     let mut letters = Derived::new(
         atom,
         &trace,
-        Rows::new(errors, vec![whole(0); len], vec![false; len]),
+        Rows::new(errors, (0..len).map(|_| whole(0)).collect::<Vec<_>>(), vec![false; len]),
         limit,
     );
     let mut ctx = crate::support::route::root(bounds);
@@ -776,7 +779,7 @@ impl Observed {
                 FieldDeclaration::new("one", quotient(), Presence::Required),
             ],
         );
-        let types = TypeEnvironment::new([], vec![declaration]).expect("one object type");
+        let types = crate::support::kernel::type_environment([], vec![declaration]).expect("one object type");
         // The complete value profile, which `/` needs, is selected by a
         // function declaration.
         let text = "language \"ix:native\" edition \"1-draft\";\n\
@@ -809,10 +812,10 @@ impl Observed {
                 &fsl_eval::value::S6aRewardEvaluator,
             )
             .expect("the package checks");
-        let over = ObjectReference::new(
+        let over = crate::support::kernel::object_reference(
             crate::support::ids::universe_id([0x42]),
             effective.clone(),
-            ObjectId::new("e1").expect("an object id"),
+            crate::support::kernel::object_id("e1").expect("an object id"),
         );
         let environments = xs
             .iter()
@@ -885,10 +888,10 @@ impl Observed {
 /// The rational type of `6 / e.x`.
 fn quotient() -> ValueType {
     let interval = |lower: i64, upper: i64| {
-        IntegerInterval::new(Integer::from(lower), Integer::from(upper)).expect("an interval")
+        crate::support::kernel::interval(Integer::from(lower), Integer::from(upper)).expect("an interval")
     };
     ValueType::Rational(
-        RationalDomain::new(interval(-100, 100), interval(1, 100)).expect("a domain"),
+        RationalDomain::construct(interval(-100, 100), interval(1, 100), crate::shared_bounds(), &crate::builder()).expect("a domain"),
     )
 }
 
@@ -1091,7 +1094,7 @@ fn an_undefined_value_filter_or_predicate_stops_the_window_at_its_first_position
     let behind = positions(2, 3);
     let sum_behind = atom_of(
         AggregateKind::Sum,
-        behind.clone(),
+        positions(2, 3),
         1,
         ComparisonOperator::Equal,
         whole(9),
@@ -1099,7 +1102,7 @@ fn an_undefined_value_filter_or_predicate_stops_the_window_at_its_first_position
     assert_eq!(read_at(&sum_behind, unguarded, 3), AtomReading::True);
     let count_behind = atom_of(
         AggregateKind::Count,
-        behind.clone(),
+        positions(2, 3),
         1,
         ComparisonOperator::Equal,
         whole(2),
@@ -1188,7 +1191,7 @@ fn the_window_is_read_oldest_first_and_visits_only_the_positions_it_needs() {
         whole(0),
     );
     let half: Vec<bool> = (0..20).map(|position| position % 2 == 0).collect();
-    let mut filtered = Rows::new(half, vec![whole(1); 20], vec![false; 20]);
+    let mut filtered = Rows::new(half, (0..20).map(|_| whole(1)).collect::<Vec<_>>(), vec![false; 20]);
     wide.evaluate(
         &WindowTrace::positions(20),
         &mut filtered,
@@ -1296,10 +1299,10 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
     // A result the kernel refuses: 6 / 1 is outside the rational domain
     // [-5, 5] / [1, 5].
     let interval = |lower: i64, upper: i64| {
-        IntegerInterval::new(Integer::from(lower), Integer::from(upper)).expect("an interval")
+        crate::support::kernel::interval(Integer::from(lower), Integer::from(upper)).expect("an interval")
     };
     let narrow = ValueType::Rational(
-        RationalDomain::new(interval(-5, 5), interval(1, 5)).expect("a domain"),
+        RationalDomain::construct(interval(-5, 5), interval(1, 5), crate::shared_bounds(), &crate::builder()).expect("a domain"),
     );
     let quotient = observed.check(&six_over_x(), Some(&narrow));
     let refusing = ObservedWindowExpressions {

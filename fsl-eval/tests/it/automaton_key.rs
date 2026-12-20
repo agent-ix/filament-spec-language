@@ -308,7 +308,7 @@ fn captured_open_shift_and_current_keys_drop_boolean_source_aliases() {
     use filament_exact::{NodeKey, PathSegment};
     use fsl_eval::automaton::{CaptureVector, CapturedLane};
     let capture_node =
-        NodeKey::new("fixture", vec![PathSegment::Text("capture".into())], 0).unwrap();
+        crate::support::kernel::node_key("fixture", vec![PathSegment::Text("capture".into())], 0).unwrap();
     let keys = states("not eventually[1,*] holds(c.level = 1)")
         .with_capture_nodes(vec![capture_node.clone()]);
     let mut lanes = vec![CapturedLane {

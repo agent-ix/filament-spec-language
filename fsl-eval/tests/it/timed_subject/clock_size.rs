@@ -40,6 +40,7 @@ fn with_routes<R: Eq + std::fmt::Debug>(
             &bare,
             &world.packages,
             ModelNormalizationLimits::default(),
+            &mut fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX),
         )
         .expect("the strict package supplies the clock-size subject");
         let package = run(
@@ -279,6 +280,7 @@ fn clock_size_selected_inner_lower_bound_without_maximum() {
             &bare,
             &empty.packages,
             ModelNormalizationLimits::default(),
+            &mut fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX),
         )
         .unwrap();
         refuse(ModelSystem::new(
@@ -560,6 +562,7 @@ fn clock_size_missing_selected_record_shape_refuses_at_the_nested_member() {
             &bare,
             &world.packages,
             ModelNormalizationLimits::default(),
+            &mut fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX),
         )
         .expect("strict package admission precedes snapshot admission");
         assert_refusal(ModelSystem::new(
@@ -837,7 +840,7 @@ fn a_frame_granted_clock_map_requires_bound_on_both_routes() {
         "",
         &guards("size(self.keyed)", ""),
     );
-    with_routes(&world, false, |system, _, _| {
+    with_routes(&world, false, |system, _| {
         let Err(NotSimulated::RequiresBound(bound)) = check_model_bounds(system, BOUND_POSITIONS, &crate::ctx())
         else {
             panic!("a frame cannot generate a clock-bearing Map");
@@ -930,12 +933,12 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
     );
     let written = [fsl_eval::simulation::model::WrittenSlots {
         field: "ts".into(),
-        provenance: [1, 2]
-            .map(|slot| fsl_eval::value::Provenance::Carried {
+        provenance: crate::boxed(Vec::from([1, 2].map(|slot| {
+            fsl_eval::value::Provenance::Carried {
                 field: "ts".into(),
                 slot,
-            })
-            .into(),
+            }
+        }))),
     }];
     assert_eq!(timed.live_clocks(state.discrete(), &crate::ctx()).expect("admitted"), 12);
     for candidate in &expansion.steps {

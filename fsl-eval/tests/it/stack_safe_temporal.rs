@@ -230,7 +230,7 @@ impl TemporalLetters for Fixed {
 }
 
 fn clause(formula: CheckedFormula) -> CheckedTemporalClause {
-    let key = NodeKey::new("fixture", vec![PathSegment::Text("c".into())], 0).expect("a key");
+    let key = crate::support::kernel::node_key("fixture", vec![PathSegment::Text("c".into())], 0).expect("a key");
     construct::checked_temporal_clause(
         "deep".into(),
         TemporalProfile::EventPositionFalseExtension,

@@ -32,7 +32,7 @@ struct Plan {
 impl Plan {
     fn new(body: &str, uncertainty: Rational) -> Self {
         let fixture = timed(body);
-        let evaluator_clause = fixture.clause.clone();
+        let evaluator_clause = crate::clause_copy(&fixture.clause);
         Self {
             fixture,
             evaluator_clause,
@@ -353,7 +353,8 @@ fn tick_cover_vectors_decide_by_the_endpoint_rule() {
                     i128::from(case["ack_tick"].as_i64().unwrap()),
                     crate::shared_bounds(),
                     &crate::builder(),
-                );
+                )
+                .expect("an admitted comparison");
                 let want = match case["expected"].as_str().unwrap() {
                     "true" => Some(true),
                     "false" => Some(false),
@@ -368,7 +369,8 @@ fn tick_cover_vectors_decide_by_the_endpoint_rule() {
                     i128::from(case["b_tick"].as_i64().unwrap()),
                     crate::shared_bounds(),
                     &crate::builder(),
-                ),
+                )
+                .expect("an admitted comparison"),
                 case["expected"].as_bool().unwrap(),
                 "{}",
                 case["id"]

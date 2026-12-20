@@ -63,7 +63,7 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
                 .expect("the same owner admits local liveness work");
             assert_eq!(
                 live,
-                timed.live(place, state.discrete(), &crate::ctx()),
+                timed.live(place, state.discrete(), &crate::ctx()).expect("admitted"),
                 "same existing live-place relation"
             );
             if timed.model().clock(place.clock()).expect("a clock").name() == "q" {
@@ -232,7 +232,7 @@ fn paid_urgency_reuses_complete_steps_and_preserves_rpc_waiting_urgency() {
             .initial(&crate::ctx())
             .expect("the fixture initial domain constructs")
             .remove(0), &crate::ctx()).expect("admitted");
-    let send = transition(&timed, &behaviour.expect("admitted"), "send");
+    let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send at zero");

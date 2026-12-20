@@ -107,7 +107,7 @@ pub(crate) fn try_fixture_within(
         Some(Err(StageFailure::Refused(refusal))) => panic!("{body}: refused: {refusal:?}"),
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
-    let evaluator_clause = clause.clone();
+    let evaluator_clause = crate::clause_copy(&clause);
     Ok(Fixture {
         text,
         clause: evaluator_clause,
@@ -168,7 +168,7 @@ fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
         Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
-    let evaluator_clause = clause.clone();
+    let evaluator_clause = crate::clause_copy(&clause);
     Fixture {
         text,
         clause: evaluator_clause,

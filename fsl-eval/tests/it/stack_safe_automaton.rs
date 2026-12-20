@@ -70,7 +70,7 @@ impl Arena {
 /// What `claim` reads from its initial state through three positions of
 /// every letter over one atom: each state reached in order, whether it is
 /// accepting, and its edges under each letter.
-fn explored(claim: &mut TimedClaim) -> Vec<(bool, Vec<Vec<fsl_eval::automaton::ClockedEdge>>)> {
+fn explored(claim: &mut TimedClaim) -> Vec<(bool, Vec<Vec<crate::EdgeView>>)> {
     let mut seen = Vec::new();
     let mut frontier = vec![claim.initial(crate::shared_bounds(), &crate::builder()).expect("the initial state")];
     for _ in 0..3 {
@@ -78,9 +78,16 @@ fn explored(claim: &mut TimedClaim) -> Vec<(bool, Vec<Vec<fsl_eval::automaton::C
         for state in frontier {
             let edges: Vec<_> = [Letter::from_bits(0), Letter::from_bits(1)]
                 .into_iter()
-                .map(|letter| claim.successors(state, letter, crate::shared_bounds(), &crate::builder()).expect("a position reads"))
+                .map(|letter| {
+                    claim
+                        .successors(state, letter, crate::shared_bounds(), &crate::builder())
+                        .expect("a position reads")
+                        .iter()
+                        .map(crate::edge_view)
+                        .collect::<Vec<_>>()
+                })
                 .collect();
-            next.extend(edges.iter().flatten().map(|edge| edge.target));
+            next.extend(edges.iter().flatten().map(|edge| edge.0));
             seen.push((claim.is_accepting_in(0, state), edges));
         }
         next.sort();
@@ -91,7 +98,7 @@ fn explored(claim: &mut TimedClaim) -> Vec<(bool, Vec<Vec<fsl_eval::automaton::C
 }
 
 fn timed_clause(formula: CheckedFormula) -> CheckedTemporalClause {
-    let binding = NodeKey::new(
+    let binding = crate::support::kernel::node_key(
         "stack-safe-automaton",
         vec![PathSegment::Text("clock".to_owned())],
         0,

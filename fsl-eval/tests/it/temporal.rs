@@ -155,3 +155,46 @@ pub(crate) mod num {
 pub(crate) fn boxed<T>(value: T) -> filament_exact::StorageBox<T> {
     filament_exact::StorageBox::admitted(value, shared_bounds(), &builder()).expect("admitted")
 }
+
+/// An admitted copy of a checked temporal clause.
+pub(crate) fn clause_copy(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+) -> filament_checked::model::temporal::CheckedTemporalClause {
+    clause
+        .checked_copy(shared_bounds(), &builder())
+        .expect("an admitted clause copy")
+}
+
+/// A comparable reading of a clock constraint: its place, operator and bound.
+pub(crate) fn constraint_view(
+    constraint: &fsl_eval_kernel::PlaceConstraint,
+) -> (usize, String, String) {
+    (
+        constraint.place(),
+        format!("{:?}", constraint.op()),
+        num::text(constraint.bound()),
+    )
+}
+
+/// A comparable reading of a clock-guarded edge.
+pub(crate) type EdgeView = (
+    fsl_eval::automaton::StateId,
+    Vec<(usize, String, String)>,
+    Vec<usize>,
+);
+
+/// The comparable reading of `edge`.
+pub(crate) fn edge_view(edge: &fsl_eval::automaton::ClockedEdge) -> EdgeView {
+    (
+        edge.target,
+        edge.guard.iter().map(constraint_view).collect(),
+        edge.resets.to_vec(),
+    )
+}
+
+/// An admitted copy of a kernel value.
+pub(crate) fn value_copy(value: &filament_exact::Value) -> filament_exact::Value {
+    value
+        .checked_copy(shared_bounds(), &builder())
+        .expect("an admitted value copy")
+}

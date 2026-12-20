@@ -212,7 +212,7 @@ fn world(formula: &str) -> World {
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let clause = graph.checked().temporal_clauses()[0].clause().clone();
+    let clause = crate::clause_copy(graph.checked().temporal_clauses()[0].clause());
     let header = json!({"identity": PACKAGE});
     let snapshot = json!({
         "format": "filament.state.snapshot/v1",
@@ -328,9 +328,13 @@ fn deep_term(levels: usize) -> Term {
 fn a_100000_deep_term_prints_clones_compares_and_drops_on_a_small_stack() {
     on_small_stack(|| {
         let term = deep_term(DEPTH);
-        let text = term.text(crate::shared_bounds(), &crate::builder());
+        let text = term
+            .text(crate::shared_bounds(), &crate::builder())
+            .expect("an admitted text");
         assert_eq!(text.matches("(+ ").count(), DEPTH.div_ceil(3));
-        let copy = term.clone();
+        let copy = term
+            .checked_copy(crate::shared_bounds(), &crate::builder())
+            .expect("an admitted copy");
         assert_eq!(copy, term);
         assert_ne!(copy, deep_term(DEPTH - 1));
         let shown = format!("{term:?}");
@@ -349,9 +353,16 @@ fn a_100000_deep_term_prints_clones_compares_and_drops_on_a_small_stack() {
 fn a_100000_deep_term_normalizes_on_a_small_stack() {
     on_small_stack(|| {
         let levels = 6 * (DEPTH / 6);
-        let normal = deep_term(levels).normal(crate::shared_bounds(), &crate::builder());
+        let normal = deep_term(levels)
+            .normal(crate::shared_bounds(), &crate::builder())
+            .expect("an admitted normal form");
         // Every six levels, `-(-(x + 1) + 1)` is `x`.
-        assert_eq!(normal.text(), "x");
+        assert_eq!(
+            normal
+                .text(crate::shared_bounds(), &crate::builder())
+                .expect("an admitted text"),
+            "x"
+        );
     });
 }
 

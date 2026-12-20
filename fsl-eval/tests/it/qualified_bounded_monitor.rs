@@ -371,10 +371,10 @@ fn over_instance_keys_and_ordinary_reference_arguments_have_distinct_context_for
         "eventually[0,2] holds(true)",
     );
     let parameter = node_key([0xcd]);
-    let reference = ObjectReference::new(
+    let reference = crate::support::kernel::object_reference(
         universe_id([1]),
         effective_id([2]),
-        ObjectId::new("c").unwrap(),
+        crate::support::kernel::object_id("c").unwrap(),
     );
     let mut instance = context(&fixture.clause, 0);
     instance.binding.push(ContextBinding::instance(
