@@ -3,10 +3,7 @@
 
 use filament_checked::node::NodeKind;
 use filament_eval::{Evaluation, FamilyOutcome};
-use filament_exact::{
-    ChargePoint, Integer, Meter, Outcome, Quantity, Rational, ScalarLimits, UnitId, Value,
-    ValueType,
-};
+use filament_exact::{Integer, Outcome, Quantity, Rational, UnitId, Value, ValueLimits, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::evaluate_closed_with_frame;
 use fsl_forms::{BuiltinType, ClauseKind, Expression, TypeForm};
@@ -14,20 +11,44 @@ use fsl_semantics::check::CheckCause;
 use ix_trace_rs::trace;
 
 use super::quantity_literals::package_with;
+use crate::support::{kernel, route};
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+fn one() -> Rational {
+    kernel::whole(Integer::one())
+}
+
+/// A copy of `unit` under the roomy fixture bounds.
+fn unit_copy(unit: &UnitId) -> UnitId {
+    match unit {
+        UnitId::Declared(key) => UnitId::Declared(key.clone()),
+        UnitId::Compound(terms) => kernel::built(UnitId::from_compound_terms(
+            terms
+                .iter()
+                .map(|(key, exponent)| {
+                    (
+                        key.clone(),
+                        kernel::built(exponent.checked_copy(&kernel::bounds(), &kernel::storage())),
+                    )
+                })
+                .collect(),
+            &kernel::bounds(),
+            &kernel::storage(),
+        )),
+    }
+}
+
+/// A copy of the parameter list `parameters`.
+fn parameters_copy(parameters: &[(String, ValueType)]) -> Vec<(String, ValueType)> {
+    parameters
+        .iter()
+        .map(|(name, value_type)| {
+            (
+                name.clone(),
+                kernel::built(value_type.checked_copy(&kernel::bounds(), &kernel::storage())),
+            )
+        })
+        .collect()
+}
 
 const SOURCE: &str = "\
     dimension Time;\n\
@@ -69,8 +90,8 @@ fn convert_from_to(name: &str, source: &str) -> Expression {
 }
 
 /// TC-187 U25's full pivot sequence uses two checker-produced conversion
-/// nodes in the original parameter frame. Each leg spends only its own U25
-/// conversion charges.
+/// nodes in the original parameter frame. Each leg completes under the value
+/// bounds of its own U25 conversion.
 #[trace("FR-497-AC-9", "TC-1287", "FSpec-FR-142-AC-10", "FSpec-TC-187")]
 #[test]
 fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
@@ -133,36 +154,21 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         ),
     ];
     expected_terms.sort_by(|left, right| left.0.cmp(&right.0));
-    assert_eq!(compound_terms.as_ref(), expected_terms);
+    assert_eq!(compound_terms.as_slice(), expected_terms.as_slice());
     let arguments = || {
         vec![
-            Value::Quantity(Quantity::new(
-                Rational::from_integer(1_i64.into()),
-                n_m.clone(),
-            )),
-            Value::Quantity(Quantity::new(
-                Rational::from_integer(1_i64.into()),
-                metre.clone(),
-            )),
-            Value::Quantity(Quantity::new(
-                Rational::from_integer(1_i64.into()),
-                kilogram.clone(),
-            )),
-            Value::Quantity(Quantity::new(
-                Rational::from_integer(1_i64.into()),
-                second.clone(),
-            )),
-            Value::Quantity(Quantity::new(
-                Rational::from_integer(1_i64.into()),
-                joule.clone(),
-            )),
+            Value::Quantity(Quantity::new(one(), unit_copy(n_m))),
+            Value::Quantity(Quantity::new(one(), unit_copy(metre))),
+            Value::Quantity(Quantity::new(one(), unit_copy(kilogram))),
+            Value::Quantity(Quantity::new(one(), unit_copy(second))),
+            Value::Quantity(Quantity::new(one(), unit_copy(joule))),
         ]
     };
 
     let named_dimension_mismatch = package
         .checker_record()
         .check_clause_expression(
-            vec![("n".to_owned(), ValueType::Quantity(n_m.clone()))],
+            vec![("n".to_owned(), ValueType::Quantity(unit_copy(n_m)))],
             &convert_from_to("J", "n"),
             None,
             ClauseKind::Body,
@@ -175,7 +181,6 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         CheckCause::IllTyped(_)
     ));
 
-    let mut literal_meter = Meter::new(UNLIMITED);
     let literal_result = evaluated(
         evaluate_closed_with_frame(
             &package,
@@ -183,7 +188,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
             function.slots(),
             arguments(),
             function.formed_units(),
-            &mut literal_meter,
+            &mut route::root(&route::bounds()),
         )
         .expect("the checked compound quantity literal evaluates in the genuine function frame"),
     );
@@ -191,39 +196,32 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         panic!("the compound quantity literal evaluates: {literal_result:?}");
     };
     assert_eq!(compound_literal.unit(), compound_unit);
-    assert_eq!(
-        compound_literal.magnitude(),
-        &Rational::from_integer(1_i64.into())
-    );
+    assert_eq!(compound_literal.magnitude(), &one());
 
     let first_conversion = package
         .checker_record()
         .check_quantity_conversion(
-            callable.parameters().to_vec(),
+            parameters_copy(callable.parameters()),
             &Expression::name("n".to_owned()),
-            compound_unit.clone(),
+            unit_copy(compound_unit),
             ClauseKind::Body,
             CheckMode::Linked,
             CheckingLimits::default(),
         )
         .expect("the retained compound target admits the first U25 conversion");
 
-    let conversion_meter = || {
-        Meter::new(ScalarLimits {
-            integer_bits: 1,
-            decimal_digits: 0,
-            scale_expansion: 0,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 1,
-            value_occurrences: 1,
-            work_units: 3,
-            result_units: 1,
-            projection_bytes: 1,
-        })
-    };
-    let mut first_meter = conversion_meter();
+    // Each leg converts one unit-1 magnitude: one integer bit, one unit
+    // edge and one value occurrence are its whole value-size need.
+    let conversion_bounds = route::bounds_of(ValueLimits {
+        integer_bits: 1,
+        decimal_digits: 0,
+        scale_expansion: 0,
+        text_input_bytes: 0,
+        text_scalars: 0,
+        normalized_scalars: 0,
+        unit_edges: 1,
+        value_occurrences: 1,
+    });
     let first_result = evaluated(
         evaluate_closed_with_frame(
             &package,
@@ -231,7 +229,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
             first_conversion.term().slots(),
             arguments(),
             first_conversion.term().formed_units(),
-            &mut first_meter,
+            &mut route::root(&conversion_bounds),
         )
         .expect("N_m converts to the checked compound pivot in the bound frame"),
     );
@@ -239,28 +237,15 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         panic!("the first conversion returns the compound pivot: {first_result:?}");
     };
     assert_eq!(compound_value.unit(), compound_unit);
-    assert_eq!(
-        compound_value.magnitude(),
-        &Rational::from_integer(1_i64.into())
-    );
-    let expected_charges = vec![
-        ChargePoint::UnitIdentityRead,
-        ChargePoint::UnitTargetDomain,
-        ChargePoint::UnitResultRetain,
-    ];
-    let charge_points = |meter: &Meter| {
-        meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(charge_points(&first_meter), expected_charges);
+    assert_eq!(compound_value.magnitude(), &one());
 
     let second_conversion = package
         .checker_record()
         .check_clause_expression(
-            vec![("q".to_owned(), ValueType::Quantity(compound_unit.clone()))],
+            vec![(
+                "q".to_owned(),
+                ValueType::Quantity(unit_copy(compound_unit)),
+            )],
             &convert_to("J"),
             None,
             ClauseKind::Body,
@@ -268,7 +253,6 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
             CheckingLimits::default(),
         )
         .expect("the retained compound source admits the second U25 conversion");
-    let mut second_meter = conversion_meter();
     let second_result = evaluated(
         evaluate_closed_with_frame(
             &package,
@@ -276,7 +260,7 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
             second_conversion.term().slots(),
             vec![Value::Quantity(compound_value)],
             second_conversion.term().formed_units(),
-            &mut second_meter,
+            &mut route::root(&conversion_bounds),
         )
         .expect("the compound pivot converts to J in its bound frame"),
     );
@@ -288,17 +272,17 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
         panic!("the checked second conversion targets a quantity");
     };
     assert_eq!(joule.unit(), joule_unit);
-    assert_eq!(joule.magnitude(), &Rational::from_integer(1_i64.into()));
-    assert_eq!(charge_points(&second_meter), expected_charges);
+    assert_eq!(joule.magnitude(), &one());
 
-    let unknown_compound = UnitId::compound(vec![(
-        crate::support::ids::node_key([0xAB]),
-        Integer::one(),
-    )]);
+    let unknown_compound = kernel::built(UnitId::from_compound_terms(
+        vec![(crate::support::ids::node_key([0xAB]), Integer::one())],
+        &kernel::bounds(),
+        &kernel::storage(),
+    ));
     let unknown = package
         .checker_record()
         .check_quantity_conversion(
-            callable.parameters().to_vec(),
+            parameters_copy(callable.parameters()),
             &Expression::name("n".to_owned()),
             unknown_compound,
             ClauseKind::Body,
@@ -311,9 +295,9 @@ fn checked_conversions_run_the_compound_pivot_in_the_retained_frame() {
     let mismatch = package
         .checker_record()
         .check_quantity_conversion(
-            callable.parameters().to_vec(),
+            parameters_copy(callable.parameters()),
             &Expression::name("n".to_owned()),
-            metre.clone(),
+            unit_copy(metre),
             ClauseKind::Body,
             CheckMode::Linked,
             CheckingLimits::default(),

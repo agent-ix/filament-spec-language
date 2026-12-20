@@ -1,44 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-845 (FR-335-AC-5): S6a evaluates a function over an unbounded set of
-//! any size, stopping only on the caller's meter.
+//! any size, stopping only on the caller's bounds.
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    construct_collection, form_collection, ChargePoint, CollectionKind, CollectionType, Deferred,
-    Integer, IntegerInterval, Meter, Outcome, ScalarLimits, Value, ValueType,
+    construct_collection, form_collection, CancelCause, CollectionKind, CollectionType, Deferred,
+    Integer, LimitKind, Needed, Outcome, Stop, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
+
+use crate::support::{kernel, route};
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     function f using v(s: Set<Int[0, 9999]>): Integer pure { size(s) + 1 }\n\
     function g using v(): Integer pure { f(set[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) }\n";
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 fn package() -> CheckedPackage {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+        &parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         UNIT.as_bytes(),
@@ -47,7 +34,7 @@ fn package() -> CheckedPackage {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -66,30 +53,36 @@ fn package() -> CheckedPackage {
     )
 }
 
-/// The unbounded `Set<Int[0, 9999]>` holding `0..count`, formed on `meter`.
-fn set_of(count: i64, meter: &mut Meter) -> Outcome<Value> {
-    let element = ValueType::Int(
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(9999_i64)).unwrap(),
-    );
-    let collection = CollectionType::new(CollectionKind::Set, element, None);
+fn element() -> ValueType {
+    ValueType::Int(kernel::built(kernel::interval(
+        Integer::from(0_i64),
+        Integer::from(9999_i64),
+    )))
+}
+
+/// The unbounded `Set<Int[0, 9999]>` holding `0..count`, formed under
+/// `bounds`.
+fn set_of(count: i64, bounds: &filament_exact::Bounds) -> Outcome<Value> {
+    let collection = CollectionType::new(CollectionKind::Set, element(), None);
     let members = (0..count)
         .map(|n| Value::Integer(Integer::from(n)))
         .collect();
-    form_collection(&collection, members, meter).expect("every member is in the element type")
+    form_collection(&collection, members, bounds, &kernel::storage())
 }
 
 fn call(
     package: &CheckedPackage,
     name: &str,
     arguments: Vec<Value>,
-    meter: &mut Meter,
+    bounds: &filament_exact::Bounds,
 ) -> Outcome<Value> {
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(name).expect("a function name is an identifier"),
+            &QualifiedName::unqualified(name, &kernel::bounds(), &kernel::storage())
+                .expect("a function name is an identifier"),
             arguments,
             &ObjectEnvironment::default(),
-            meter,
+            &mut route::root(bounds),
         )
         .expect("the call runs");
     match evaluation.outcome {
@@ -98,108 +91,113 @@ fn call(
     }
 }
 
+fn occurrences(bound: u64) -> filament_exact::Bounds {
+    route::bounds_of(ValueLimits {
+        value_occurrences: bound,
+        ..route::LIMITS
+    })
+}
+
 /// `fsl-eval` has no request writer, so the AC-1 item is not read here: the
-/// observable results are `f`'s outcomes and the meter's state, and the
-/// evaluation takes no request item as input.
+/// observable results are `f`'s outcomes, and the evaluation takes no
+/// request item as input.
 ///
-/// A 1,000-member set is below no declared bound and `f` returns 1,001; a
-/// meter too small to form it stops at the member walk, and one too small
-/// for the call stops at `function.call`.
+/// A 1,000-member set is below no declared bound and `f` returns 1,001;
+/// forming it under a value-occurrence bound of 999 stops naming that bound
+/// and the 1,000 occurrences it needs, and a deadline stop returns its cause
+/// and no value.
 #[trace("TC-845", "FR-335-AC-5")]
 #[trace("FSpec-TC-246", "FSpec-FR-144-AC-12")]
 #[test]
-fn an_unbounded_set_of_any_size_evaluates_and_stops_only_on_the_meter() {
+fn an_unbounded_set_of_any_size_evaluates_and_stops_only_on_the_bounds() {
     let package = package();
-    let mut meter = Meter::new(UNLIMITED);
-    let Outcome::Completed(set) = set_of(1_000, &mut meter) else {
-        panic!("the set forms on an unlimited meter");
+    let Outcome::Completed(set) = set_of(1_000, &route::bounds()) else {
+        panic!("the set forms under roomy bounds");
     };
-    let formed = set.clone();
-    let mut meter = Meter::new(UNLIMITED);
     assert_eq!(
-        format!("{:?}", call(&package, "f", vec![set], &mut meter)),
+        format!("{:?}", call(&package, "f", vec![set], &route::bounds())),
         format!(
             "{:?}",
             Outcome::Completed(Value::Integer(Integer::from(1_001_i64)))
         )
     );
 
-    // Forming a set of 1,000 members charges `collection.member-walk` for
-    // each membership comparison before `collection.bound`, so a 10-unit
-    // meter stops at the member walk.
-    let mut small = Meter::new(ScalarLimits {
-        work_units: 10,
-        ..UNLIMITED
-    });
-    let Outcome::Incomplete(stopped) = set_of(1_000, &mut small) else {
-        panic!("a 10-unit meter cannot build 1,000 members");
-    };
-    assert_eq!(stopped.charge_point, ChargePoint::CollectionMemberWalk);
+    let short = set_of(1_000, &occurrences(999));
+    assert!(
+        matches!(
+            short,
+            Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::ValueOccurrences,
+                bound: 999,
+                needed: Needed::Exact(1_000) | Needed::AtLeast(1_000),
+            })
+        ),
+        "a 999-occurrence bound cannot form 1,000 members: {short:?}"
+    );
 
-    // `f` itself on a meter with no work left stops at `function.call`.
-    let mut spent = Meter::new(ScalarLimits {
-        work_units: 0,
-        ..UNLIMITED
-    });
-    let Outcome::Incomplete(stopped) = call(&package, "f", vec![formed], &mut spent) else {
-        panic!("a spent meter denies the call");
+    let Outcome::Completed(set) = set_of(1_000, &route::bounds()) else {
+        panic!("the set forms under roomy bounds");
     };
-    assert_eq!(stopped.charge_point, ChargePoint::FunctionCall);
+    let deadline = call(
+        &package,
+        "f",
+        vec![set],
+        &route::cancelled(CancelCause::Deadline),
+    );
+    assert!(
+        matches!(
+            deadline,
+            Outcome::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            })
+        ),
+        "a deadline stop returns its cause and no value: {deadline:?}"
+    );
 
-    // A set built inside `g` is charged on the caller's meter, so `g` itself
-    // returns `Incomplete` when the meter is too small, and completes with
-    // the same count on an ample one.
-    let mut ample = Meter::new(UNLIMITED);
+    // A set built inside `g` is bounded by the caller's bounds, so `g` itself
+    // stops when the occurrence bound is too small, and completes with the
+    // same count under roomy bounds.
     assert_eq!(
-        format!("{:?}", call(&package, "g", Vec::new(), &mut ample)),
+        format!("{:?}", call(&package, "g", Vec::new(), &route::bounds())),
         format!(
             "{:?}",
             Outcome::Completed(Value::Integer(Integer::from(13_i64)))
         )
     );
-    let mut scarce = Meter::new(ScalarLimits {
-        work_units: 6,
-        ..UNLIMITED
-    });
+    let scarce = call(&package, "g", Vec::new(), &occurrences(6));
     assert!(
         matches!(
-            call(&package, "g", Vec::new(), &mut scarce),
-            Outcome::Incomplete(_)
+            scarce,
+            Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::ValueOccurrences,
+                bound: 6,
+                ..
+            })
         ),
-        "a 6-unit meter cannot build the 12-member set inside g"
+        "a 6-occurrence bound cannot build the 12-member set inside g: {scarce:?}"
     );
-    assert!(scarce.consumed(filament_exact::LimitKind::WorkUnits) <= 6);
 }
 
-/// `collection.element` and `collection.bound` are reached through
-/// `construct_collection`, where a set coalesces first but an element is
-/// charged before it runs and a sequence goes straight to the bound.
+/// `construct_collection` under a cancelled handle stops before its first
+/// element for a set and before its bound for a sequence.
 #[trace("TC-845", "FR-335-AC-5")]
 #[test]
-fn construct_collection_stops_at_the_element_and_bound_charge_points() {
-    let element =
-        ValueType::Int(IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap());
-    let set = CollectionType::new(CollectionKind::Set, element.clone(), None);
+fn construct_collection_stops_on_a_cancelled_handle() {
+    let cancelled = route::cancelled(CancelCause::Requested);
+    let set = CollectionType::new(CollectionKind::Set, element(), None);
     let one: Vec<Deferred<'_>> = vec![Box::new(|_| {
         Outcome::Completed(Value::Integer(Integer::from(1_i64)))
     })];
-    let mut spent = Meter::new(ScalarLimits {
-        work_units: 0,
-        ..UNLIMITED
-    });
-    let Outcome::Incomplete(stopped) = construct_collection(&set, one, &mut spent) else {
-        panic!("a spent meter denies the first element");
-    };
-    assert_eq!(stopped.charge_point, ChargePoint::CollectionElement);
+    let stopped = construct_collection(&set, one, &cancelled, &kernel::storage());
+    assert!(
+        matches!(stopped, Outcome::Stopped(Stop::Cancelled { .. })),
+        "{stopped:?}"
+    );
 
-    let sequence = CollectionType::new(CollectionKind::Sequence, element, None);
-    let mut spent = Meter::new(ScalarLimits {
-        work_units: 0,
-        ..UNLIMITED
-    });
-    let Outcome::Incomplete(stopped) = construct_collection(&sequence, Vec::new(), &mut spent)
-    else {
-        panic!("a spent meter denies the bound charge");
-    };
-    assert_eq!(stopped.charge_point, ChargePoint::CollectionBound);
+    let sequence = CollectionType::new(CollectionKind::Sequence, element(), None);
+    let stopped = construct_collection(&sequence, Vec::new(), &cancelled, &kernel::storage());
+    assert!(
+        matches!(stopped, Outcome::Stopped(Stop::Cancelled { .. })),
+        "{stopped:?}"
+    );
 }

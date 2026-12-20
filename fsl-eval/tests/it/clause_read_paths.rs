@@ -11,9 +11,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_exact::{
-    EffectiveId, FieldValue, Integer, Meter, ObjectId, ObjectReference, Presence, Value,
-};
+use filament_exact::{EffectiveId, FieldValue, Integer, Presence, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{
@@ -26,7 +24,6 @@ use filament_semantic_value::value_path::{
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
@@ -117,6 +114,8 @@ fn orders_package() -> CheckedPackage {
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &crate::support::kernel::bounds(),
+        &crate::support::kernel::storage(),
     )
     .expect("the model admits");
     let parsed = fsl_cst::parse(
@@ -128,7 +127,7 @@ fn orders_package() -> CheckedPackage {
     )
     .expect("S1 admits the unit");
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::support::kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         built,
@@ -174,10 +173,10 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
             .key()
     };
     let at = |name: &str, object: &str| {
-        ObjectReference::new(
+        crate::support::kernel::object_reference(
             crate::support::ids::universe_id([9]),
             id(name),
-            ObjectId::new(object.to_owned()).unwrap(),
+            crate::support::kernel::object_id(object).unwrap(),
         )
     };
     let (p1, t1) = (at("Pump", "p1"), at("Tank", "t1"));
@@ -196,7 +195,14 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
             multi_valued: false,
         },
     }];
-    let rows = vec![PopulationEntry::try_new(key("Q"), [id("Pump"), id("Tank")], true).unwrap()];
+    let rows = vec![PopulationEntry::try_new(
+        key("Q"),
+        [id("Pump"), id("Tank")],
+        true,
+        &crate::support::kernel::bounds(),
+        &crate::support::kernel::storage(),
+    )
+    .unwrap()];
     let extents = RelationshipExtents::admit(
         types,
         navigation,
@@ -213,6 +219,8 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
         }],
         &mut Rows(rows.into_iter()),
         1,
+        &crate::support::kernel::bounds(),
+        &crate::support::kernel::storage(),
     )
     .expect("the extents admit");
     let closure = ObjectClosure::new(
@@ -228,6 +236,8 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
             ),
         ],
         &[],
+        &crate::support::kernel::bounds(),
+        &crate::support::kernel::storage(),
     )
     .expect("the objects close");
     let current = Observation {
@@ -264,9 +274,14 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
     };
     let evaluation = package
         .evaluate_clause(
-            &QualifiedName::unqualified("TankLevel").unwrap(),
+            &QualifiedName::unqualified(
+                "TankLevel",
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage(),
+            )
+            .unwrap(),
             &observations,
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            &mut crate::support::route::root(&crate::support::route::bounds()),
         )
         .expect("the clause evaluates");
     assert!(matches!(
@@ -297,8 +312,12 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
         },
     );
     assert!(
-        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-            actual, &expected, &mut owner
+        fsl_foundation::runtime_value_path::runtime_value_path_equal(
+            actual,
+            &expected,
+            &crate::support::kernel::bounds(),
+            &crate::support::kernel::storage(),
+            &mut owner,
         )
         .expect("fixture path comparison is funded")
     );
