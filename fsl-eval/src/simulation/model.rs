@@ -7583,7 +7583,7 @@ pub fn sample_model_runs(
                 }
             },
             |state, _, ctx| expand(system, state, identity_limits(), ctx),
-            |observation| {
+            |observation, _| {
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
                     &observation.expansion
                 {
@@ -7854,7 +7854,8 @@ pub fn sample_model_walk_keyed(
 
 /// FR-166's incremental model walk with memoized canonical expansions. The
 /// observer sees every visited state after its expansion and before the next
-/// successor is selected.
+/// successor is selected, and reads it under the walk's `ctx`, passed to each
+/// call.
 pub fn sample_model_walk_observed_keyed(
     system: &ModelSystem<'_>,
     initial: &ModelSimState,
@@ -7862,6 +7863,7 @@ pub fn sample_model_walk_observed_keyed(
     memo: &WalkMemo,
     observer: impl FnMut(
         &SampleObservation<'_, ModelSimState, ModelTransition, ModelFinding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedSample<ModelTransition, ModelFinding>, NotSimulated> {
