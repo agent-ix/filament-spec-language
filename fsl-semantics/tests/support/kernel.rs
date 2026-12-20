@@ -273,3 +273,22 @@ pub(crate) fn type_environment(
         &storage(),
     )
 }
+
+/// The canonical decimal spelling of an integer.
+pub(crate) fn integer_text(value: &Integer) -> String {
+    built(value.to_decimal_text(&bounds(), &storage())).to_string()
+}
+
+/// The integer a canonical decimal spelling names.
+pub(crate) fn parse_integer(text: &str) -> Integer {
+    built(Integer::parse_canonical(text, &bounds(), &storage()))
+}
+
+/// A rational spelled `numerator/denominator`.
+pub(crate) fn rational_text(value: &Rational) -> String {
+    format!(
+        "{}/{}",
+        integer_text(value.numerator()),
+        integer_text(value.denominator())
+    )
+}
