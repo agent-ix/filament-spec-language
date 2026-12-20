@@ -258,10 +258,19 @@ pub(super) fn append_time_source_nodes(
                 &unit,
                 &placeholder,
                 &mut regions_of,
+                bounds,
+                storage,
             )?;
         }
         if let Some(timed) = timed_models_of(graph, source).next() {
-            list_claim_constraints(ids, &mut model, timed.claim_constraints(), &unit_node)?;
+            list_claim_constraints(
+                ids,
+                &mut model,
+                timed.claim_constraints(),
+                &unit_node,
+                bounds,
+                storage,
+            )?;
         }
         if !model.clock_places.is_empty() {
             push_scalar_type_indexed(
@@ -278,7 +287,16 @@ pub(super) fn append_time_source_nodes(
             model.literal_types.integer = Some(integer_type);
         }
         for nominal in &source.nominal_nodes {
-            write_time_nominal(ids, graph, nominal, &source_region, nodes, source_map)?;
+            write_time_nominal(
+                ids,
+                graph,
+                nominal,
+                &source_region,
+                nodes,
+                source_map,
+                bounds,
+                storage,
+            )?;
         }
         for node in super::timed_model::write_nodes(&model).map_err(|error| {
             fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())

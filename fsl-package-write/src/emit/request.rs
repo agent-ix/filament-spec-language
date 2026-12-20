@@ -422,7 +422,17 @@ impl purpose::Run for Package<'_> {
                 if remembers {
                     require_protocol_results_for_refusals(package)?;
                     if let Some(emission) = remembered_emission(package) {
-                        return remembered_within(&emission, limits, package.checker_record());
+                        let (bounds, storage) = execution(&UseEmissionBudget::new(
+                            limits,
+                            &Cancel::new(),
+                        ));
+                        return remembered_within(
+                            &emission,
+                            limits,
+                            package.checker_record(),
+                            &bounds,
+                            &storage,
+                        );
                     }
                 }
                 own = source_emission_cancel(package, limits)?;
@@ -501,7 +511,14 @@ impl purpose::Run for Linked<'_> {
         let selected = checked_data::selections(package).get(identity)?;
         let graph = checked_data::selected_package(selected).checker_record();
         let emission = dependency_emission(package, identity)?;
-        Some(remembered_within(emission, request.limits, graph))
+        let (bounds, storage) = execution(&UseEmissionBudget::new(request.limits, &Cancel::new()));
+        Some(remembered_within(
+            emission,
+            request.limits,
+            graph,
+            &bounds,
+            &storage,
+        ))
     }
 
     fn within<'p>(
