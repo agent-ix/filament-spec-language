@@ -23,7 +23,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-use crate::collection_algebra::same_outcome as same;
+use crate::support::kernel::same_outcome as same;
 use crate::support::{kernel, route};
 
 /// The eight value-size limits of the bounds.

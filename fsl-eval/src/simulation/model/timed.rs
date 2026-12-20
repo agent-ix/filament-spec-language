@@ -1245,9 +1245,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
         }
         let tick = match (source.source(), source.tick_operation_key()) {
-            (TimeSourceKind::Tick { period, .. }, Some(key)) => {
-                Some((text(key)?, period.checked_copy(ctx.bounds(), ctx.builder())?))
-            }
+            (TimeSourceKind::Tick { period, .. }, Some(key)) => Some((
+                text(key)?,
+                period.checked_copy(ctx.bounds(), ctx.builder())?,
+            )),
             _ => None,
         };
         let conforming = conforming_types(system, &places, &holders, &objects, ctx)?;
@@ -1865,9 +1866,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 self.live_in_policy(place, state, scope)?,
             );
         }
-        if let Some(observations) = self
-            .system
-            .clock_size_observations(state, slots.len(), scope)?
+        if let Some(observations) =
+            self.system
+                .clock_size_observations(state, slots.len(), scope)?
         {
             slots.insert(
                 ClockSlotKey::SelectedSizes,
@@ -1890,12 +1891,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         writes: &[usize],
         policy: &dyn KeyPolicy,
     ) -> Result<bool, ExpansionStop> {
-        let bits = |state: &ModelSimState, place: &ClockPlace, field: &DeclarationKey| {
-            match &**place.stored(state)?.fields.get(field)? {
+        let bits =
+            |state: &ModelSimState, place: &ClockPlace, field: &DeclarationKey| match &**place
+                .stored(state)?
+                .fields
+                .get(field)?
+            {
                 filament_exact::Value::Collection(bits) => Some(bits.elements().len()),
                 _ => None,
-            }
-        };
+            };
         for (at, place) in self.places.iter().enumerate() {
             visit(Some(policy))?;
             let Some(field) = self
@@ -3217,8 +3221,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         super::ModelKeyExpansionError,
     > {
         let scope = super::key_budget::KeyScope::new(identity, ctx);
-        let post_presence =
-            |candidate: &ModelState| self.place_presences_in(candidate, &scope);
+        let post_presence = |candidate: &ModelState| self.place_presences_in(candidate, &scope);
         let selectors = scope.finish(self.selectors_at(state, Some(&scope), ctx))?;
         scope.finish(self.system.actions_with_timed_context(
             state,
@@ -3250,8 +3253,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         super::ModelKeyExpansionError,
     > {
         let scope = super::key_budget::KeyScope::new(identity, ctx);
-        let post_presence =
-            |candidate: &ModelState| self.place_presences_in(candidate, &scope);
+        let post_presence = |candidate: &ModelState| self.place_presences_in(candidate, &scope);
         let selectors = scope.finish(self.selectors_at(state, Some(&scope), ctx))?;
         scope.finish(self.system.actions_with_timed_context_and_findings(
             state,
@@ -3283,7 +3285,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             state,
             &super::key_budget::KeyScope::new(Default::default(), ctx),
         )?;
-        let Some(memo) = self.task_guarded.as_ref() else {
+        // A probability worker expands every source itself (FR-191-AC-8).
+        let Some(memo) = self
+            .task_guarded
+            .as_ref()
+            .filter(|_| !self.system.is_probability_worker())
+        else {
             return self.compute_guarded_expansion(state, None, None, ctx);
         };
         self.poll_source_cancel(ctx)?;
@@ -3300,14 +3307,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let candidates = std::cell::Cell::new(0);
         let steps = self.compute_guarded_expansion(state, Some(&candidates), None, ctx)?;
         if steps.undefined.is_none() && steps.refused.is_none() {
-            memo.retain(
-                self.system,
-                key,
-                state,
-                &steps,
-                candidates.get(),
-                ctx,
-            )?;
+            memo.retain(self.system, key, state, &steps, candidates.get(), ctx)?;
         }
         Ok(steps)
     }
@@ -3390,7 +3390,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .iter()
                 .zip(arguments)
                 .map(|((name, _), value)| {
-                    Ok((name.clone(), value.checked_copy(ctx.bounds(), ctx.builder())?))
+                    Ok((
+                        name.clone(),
+                        value.checked_copy(ctx.bounds(), ctx.builder())?,
+                    ))
                 })
                 .collect::<Result<_, Stop>>()?,
             successors: 0..1,
@@ -3501,8 +3504,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
 
         let mut resets = Vec::new();
-        let mut carries =
-            self.written(&vector.receiver, post, &mut resets, (before, after), policy, ctx)?;
+        let mut carries = self.written(
+            &vector.receiver,
+            post,
+            &mut resets,
+            (before, after),
+            policy,
+            ctx,
+        )?;
         let (whole, unwritten) = (resets.len(), {
             self.matched(
                 &vector.receiver,
@@ -3711,12 +3720,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ) -> Result<Vec<TaskReleaseBinding>, TimedStop> {
         let mut releases = Vec::new();
         for release in &self.task_releases {
-            let identity =
-                declaration_text_with_budget(&release.operation, self.system.identity_limits(), ctx)
-                    .map_err(|error| match subject_key_stop(error) {
-                        TimedSubjectRefusal::Construction(stop) => TimedStop::Expansion(stop),
-                        _ => TimedStop::Expansion(stop(BROKEN)),
-                    })?;
+            let identity = declaration_text_with_budget(
+                &release.operation,
+                self.system.identity_limits(),
+                ctx,
+            )
+            .map_err(|error| match subject_key_stop(error) {
+                TimedSubjectRefusal::Construction(stop) => TimedStop::Expansion(stop),
+                _ => TimedStop::Expansion(stop(BROKEN)),
+            })?;
             if identity == operation {
                 releases.push(release.clone());
             }
@@ -4400,8 +4412,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 ClockSlotRef::Held(slot) => slot,
                 ClockSlotRef::Family => family.ok_or_else(|| stop(BROKEN))?,
             };
-            let Some(value) =
-                self.element(state, &vector.receiver, element.path(), slot, ctx)?
+            let Some(value) = self.element(state, &vector.receiver, element.path(), slot, ctx)?
             else {
                 return Ok(false);
             };
@@ -5199,8 +5210,14 @@ fn conjoined(
             let mut joined = Vec::new();
             for constraint in left.iter().chain(right) {
                 ctx.bounds().poll()?;
-                let bound = constraint.bound().checked_copy(ctx.bounds(), ctx.builder())?;
-                joined.push(PlaceConstraint::new(constraint.place(), constraint.op(), bound));
+                let bound = constraint
+                    .bound()
+                    .checked_copy(ctx.bounds(), ctx.builder())?;
+                joined.push(PlaceConstraint::new(
+                    constraint.place(),
+                    constraint.op(),
+                    bound,
+                ));
             }
             product.push(joined);
         }

@@ -168,7 +168,7 @@ fn stack_safe_post_routes_match_recursive() {
             else {
                 panic!("one initial state")
             };
-            let run = || format!("{:?}", timed.steps(initial, &mut crate::ctx()));
+            let run = || stepped_text(timed.steps(initial, &mut crate::ctx()));
             let walk = run();
             let (recursive, sites) = chain_oracle::reached(run);
             assert_eq!(walk, recursive, "{body}");

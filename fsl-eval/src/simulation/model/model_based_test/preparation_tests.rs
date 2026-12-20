@@ -451,15 +451,10 @@ fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
                     .err()
                     .unwrap()
             } else {
-                // The stop lands on the cached lookup, as the original
-                // native bound did, not on selecting the target.
+                // The whole preparation under a stopped handle: wherever it
+                // stops, selection or cached lookup, no tuple stays.
                 input
-                    .prepare_selected_model_based_target(
-                        &request,
-                        &selected,
-                        &cancelled().0,
-                        &cancelled().1,
-                    )
+                    .prepare_model_based_target(&request, &cancelled().0, &cancelled().1)
                     .unwrap_err()
             };
             native_denial(error);
@@ -474,4 +469,99 @@ fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
             );
         });
     }
+}
+
+/// A root admission that counts its callbacks: a fault before root
+/// admission reaches none.
+#[derive(Default)]
+struct CountAdmission(std::cell::Cell<u64>);
+
+impl RootAdmission for CountAdmission {
+    fn parameter(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.0.set(self.0.get() + 1);
+        NativeAdmission.parameter(value_type, value, bounds, storage)
+    }
+
+    fn value(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.0.set(self.0.get() + 1);
+        NativeAdmission.value(value_type, value, bounds, storage)
+    }
+}
+
+/// FR-752-AC-25: after a genuine target is warmed, a panic while the
+/// preparation cache is held poisons it; the sole-entry call then returns
+/// the typed `Fault` naming the lock and the poison cause, before any root
+/// admission, and never a request refusal or a panic.
+#[trace("FR-752-AC-25", "FR-752-AC-26")]
+#[test]
+fn a_poisoned_preparation_cache_is_a_fault_before_root_admission() {
+    use filament_semantic_value::catalog::{CatalogCode, Category};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    with_callable(u64::MAX, |input, request, _| {
+        input
+            .prepare_model_based_target(&request, &kernel().0, &kernel().1)
+            .unwrap();
+        let unwind = catch_unwind(AssertUnwindSafe(|| {
+            let _held = input.model_test_preparation.lock().unwrap();
+            panic!("test-induced panic while the preparation cache is held");
+        }));
+        assert!(unwind.is_err());
+        let poison_cause = match input.model_test_preparation.lock() {
+            Ok(_) => panic!("the preparation cache must be poisoned by the unwind"),
+            Err(poisoned) => poisoned.to_string(),
+        };
+        let admission = CountAdmission::default();
+        let (bounds, _) = kernel();
+        let mut ctx = crate::context::EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 30,
+                builder_bytes: 1 << 30,
+            },
+            crate::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            run_model_based_test(
+                ModelBasedTestInput::Package(&input),
+                &request,
+                &admission,
+                &mut ctx,
+            )
+        }))
+        .expect("the sole entry returns the typed cache fault without another panic");
+        let ModelBasedTestError::Fault(fault) = result.expect_err("no record is published") else {
+            panic!("a poisoned preparation cache is not a request refusal");
+        };
+        assert_eq!(fault.stage(), "model-input");
+        assert_eq!(fault.invariant(), "original-input-lock-is-available");
+        assert_eq!(
+            fault.catalog_code(),
+            CatalogCode::new("runtime_invariant", "established-invariant-broken")
+        );
+        assert_eq!(fault.category(), Category::InternalFailure);
+        assert!(fault
+            .named()
+            .iter()
+            .any(|(name, value)| *name == "lock" && value == "model-based-targets"));
+        assert!(fault
+            .named()
+            .iter()
+            .any(|(name, value)| *name == "source" && value == &poison_cause));
+        assert_eq!(admission.0.get(), 0, "no root admission runs");
+    });
 }

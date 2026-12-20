@@ -1204,7 +1204,8 @@ mod tests {
             .values()
             .map(|mapping| (universes.clone(), mapping.clone()))
             .collect();
-        let funded = super::super::encode::Funded::new(&ctx, None);
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let funded = super::super::encode::Funded::new(&ctx, Some(identity));
         let projected = super::super::encode::with_initial_model_key(
             &system.model,
             state.state(),
@@ -1367,8 +1368,58 @@ mod renaming_walk_tests {
         }
     }
 
-    /// The renamed value, and the refusal of a set or bag with no key order
-    /// (a set of maps), equal the recursive body's on random nested values.
+    /// Whether two generated values have the same content, position by
+    /// position. A value's `Debug` names only its kind.
+    fn same(left: &Value, right: &Value) -> bool {
+        let all = |left: &[Value], right: &[Value]| {
+            left.len() == right.len() && left.iter().zip(right).all(|(l, r)| same(l, r))
+        };
+        match (left, right) {
+            (Value::Boolean(left), Value::Boolean(right)) => left == right,
+            (Value::Integer(left), Value::Integer(right)) => left == right,
+            (Value::Reference(left), Value::Reference(right)) => left == right,
+            (Value::Option(left), Value::Option(right)) => {
+                match (left.payload(), right.payload()) {
+                    (Some(left), Some(right)) => same(left, right),
+                    (None, None) => true,
+                    _ => false,
+                }
+            }
+            (Value::Collection(left), Value::Collection(right)) => {
+                left.collection_type().kind() == right.collection_type().kind()
+                    && all(left.elements(), right.elements())
+            }
+            (Value::Composite(left), Value::Composite(right)) => {
+                left.declaration() == right.declaration()
+                    && left.slots().len() == right.slots().len()
+                    && left
+                        .slots()
+                        .iter()
+                        .zip(right.slots())
+                        .all(|pair| match pair {
+                            (FieldValue::Present(left), FieldValue::Present(right)) => {
+                                same(left, right)
+                            }
+                            (FieldValue::Absent, FieldValue::Absent)
+                            | (FieldValue::Null, FieldValue::Null) => true,
+                            _ => false,
+                        })
+            }
+            (Value::Map(left), Value::Map(right)) => {
+                left.entries().len() == right.entries().len()
+                    && left
+                        .entries()
+                        .iter()
+                        .zip(right.entries())
+                        .all(|(left, right)| same(&left.0, &right.0) && same(&left.1, &right.1))
+            }
+            _ => false,
+        }
+    }
+
+    /// The renamed value equals the recursive body's on random nested values.
+    /// Construction admits no set or bag of a type with no key order, so the
+    /// generator makes none to refuse.
     #[trace("FR-152-AC-2", "TC-902")]
     #[test]
     fn renaming_matches_the_recursive_body() {
@@ -1380,7 +1431,7 @@ mod renaming_walk_tests {
             storage: &storage,
         };
         let mut rng = Rng(0x0123_4567_89AB_CDEF);
-        let (mut refused, mut renamed) = (0, 0);
+        let mut renamed = 0;
         for _ in 0..2000 {
             let depth = 1 + rng.below(7);
             let value = shapes::value(&mut rng, depth, &mut leaf);
@@ -1388,17 +1439,12 @@ mod renaming_walk_tests {
             let actual = renaming.value(&value);
             match (&actual, &expected) {
                 (Ok(actual), Ok(expected)) => {
-                    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
-                    renamed += usize::from(format!("{actual:?}") != format!("{value:?}"));
+                    assert!(same(actual, expected), "the walk and the recursion differ");
+                    renamed += usize::from(!same(actual, &value));
                 }
                 _ => assert_eq!(actual.as_ref().err(), expected.as_ref().err()),
             }
-            refused += usize::from(expected.is_err());
         }
-        assert!(
-            refused > 50,
-            "the generator makes unordered sets: {refused}"
-        );
         assert!(renamed > 500, "the generator renames references: {renamed}");
     }
 

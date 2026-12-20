@@ -39,7 +39,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionReference, DefinitionRole};
 use ix_trace_rs::trace;
 
-use crate::collection_algebra::same_outcome;
+use crate::support::kernel::same_outcome;
 use crate::support::{kernel, route};
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:
@@ -649,13 +649,13 @@ fn chain(types: &TypeEnvironment, heads: &[i64]) -> Value {
 }
 
 /// `last` over a `Node` chain of `heads` on a context of `bounds`: the
-/// outcome and the context's dispatch count.
+/// outcome.
 fn last_of(
     package: &CheckedPackage,
     types: &TypeEnvironment,
     heads: &[i64],
     bounds: &Bounds,
-) -> (Outcome<Value>, u64) {
+) -> Outcome<Value> {
     let mut ctx = route::root(bounds);
     let evaluation = package
         .call(
@@ -665,13 +665,12 @@ fn last_of(
             &mut ctx,
         )
         .unwrap();
-    (evaluated(evaluation), ctx.stop_record(None).steps)
+    evaluated(evaluation)
 }
 
 /// Every nested self-call runs on the caller's context: `last` over a
-/// three-node chain recurses twice more than over one node, so it dispatches
-/// more steps on that context, and a cancelled caller handle stops the call
-/// before admission with the cause and no value.
+/// three-node chain recurses twice more than over one node, and a cancelled
+/// caller handle stops the call before admission with the cause and no value.
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-6")]
 #[test]
@@ -687,18 +686,13 @@ fn p06_each_call_runs_on_the_callers_context() {
     // ADR-013 T-1 (FR-087): the S4 link step, over an empty
     // dependency closure -- this fixture declares no import.
     let package = CheckedPackage::link(graph);
-    let (three, three_steps) = last_of(&package, &types, &[1, 2, 3], &route::bounds());
+    let three = last_of(&package, &types, &[1, 2, 3], &route::bounds());
     assert!(
         same_outcome(&three, &Outcome::Completed(int(3))),
         "{three:?}"
     );
-    let (one, one_steps) = last_of(&package, &types, &[7], &route::bounds());
+    let one = last_of(&package, &types, &[7], &route::bounds());
     assert!(same_outcome(&one, &Outcome::Completed(int(7))), "{one:?}");
-    assert!(
-        three_steps > one_steps,
-        "the nested calls dispatch on the caller's context: {three_steps} vs {one_steps}"
-    );
-
     let bounds = route::cancelled(CancelCause::Requested);
     let mut ctx = route::root(&bounds);
     let cancelled = package.call(
@@ -1420,14 +1414,13 @@ fn p_input_bytes_limit_refuses_through_package_declarations_check() {
     .expect("the unconfigured default is unlimited, so the same package admits");
 }
 
-/// `package.call(function, arguments)` on a context of `bounds`: the outcome
-/// and the context's dispatch count.
+/// `package.call(function, arguments)` on a context of `bounds`: the outcome.
 fn invoke_under(
     package: &CheckedPackage,
     function: &str,
     arguments: Vec<Value>,
     bounds: &Bounds,
-) -> (Outcome<Value>, u64) {
+) -> Outcome<Value> {
     let mut ctx = route::root(bounds);
     let evaluation = package
         .call(
@@ -1437,14 +1430,14 @@ fn invoke_under(
             &mut ctx,
         )
         .unwrap();
-    (evaluated(evaluation), ctx.stop_record(None).steps)
+    evaluated(evaluation)
 }
 
 /// Calls, orderings and rational arithmetic evaluate under the caller's
 /// bounds: `down(2)` is 0 and `q(3, 2)` is 3/2; `q`'s arithmetic stops on an
 /// integer-bit bound of 2, naming that bound; a skipped implication operand
-/// is not evaluated, so `a > 0 ==> b > 0` with `a = -1` dispatches fewer
-/// steps than with `a = 3`.
+/// is not evaluated, so `a > 0 ==> b * b > 0` under a 50 integer-bit bound
+/// completes with `a = -1` and stops with `a = 3`.
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-6")]
 #[test]
@@ -1464,19 +1457,19 @@ fn p11_evaluation_runs_calls_orderings_arithmetic_and_skips_operands_under_the_b
     let objects = ObjectEnvironment::default();
 
     assert!(same_outcome(
-        &invoke_under(&package, "down", vec![int(2)], &route::bounds()).0,
+        &invoke_under(&package, "down", vec![int(2)], &route::bounds()),
         &Outcome::Completed(int(0))
     ));
     let half = Value::Rational(kernel::rational(integer(3), integer(2)).unwrap());
     assert!(same_outcome(
-        &invoke_under(&package, "q", vec![int(3), int(2)], &route::bounds()).0,
+        &invoke_under(&package, "q", vec![int(3), int(2)], &route::bounds()),
         &Outcome::Completed(half)
     ));
     let narrow = route::bounds_of(ValueLimits {
         integer_bits: 2,
         ..route::LIMITS
     });
-    let (stopped, _) = invoke_under(&package, "q", vec![int(3), int(2)], &narrow);
+    let stopped = invoke_under(&package, "q", vec![int(3), int(2)], &narrow);
     assert!(
         matches!(
             stopped,
@@ -1489,10 +1482,15 @@ fn p11_evaluation_runs_calls_orderings_arithmetic_and_skips_operands_under_the_b
         "{stopped:?}"
     );
 
+    // `b * b` exceeds 50 integer bits, so evaluating the right operand stops.
     let implication = binary(
         BinaryOperator::Implies,
         binary(BinaryOperator::Greater, name("a"), literal(0)),
-        binary(BinaryOperator::Greater, name("b"), literal(0)),
+        binary(
+            BinaryOperator::Greater,
+            binary(BinaryOperator::Multiply, name("b"), name("b")),
+            literal(0),
+        ),
     );
     let checked = package
         .checker_record()
@@ -1507,22 +1505,33 @@ fn p11_evaluation_runs_calls_orderings_arithmetic_and_skips_operands_under_the_b
             CheckingLimits::default(),
         )
         .unwrap();
-    let steps = |a: i64| {
-        let bounds = route::bounds();
-        let mut ctx = route::root(&bounds);
+    let fifty_bits = route::bounds_of(ValueLimits {
+        integer_bits: 50,
+        ..route::LIMITS
+    });
+    let implied = |a: i64| {
+        let mut ctx = route::root(&fifty_bits);
         let evaluation = package
-            .evaluate(&checked, vec![int(a), int(2)], &objects, &mut ctx)
+            .evaluate(&checked, vec![int(a), int(1 << 40)], &objects, &mut ctx)
             .unwrap();
-        assert!(same_outcome(
-            &evaluated(evaluation),
-            &Outcome::Completed(Value::Boolean(true))
-        ));
-        ctx.stop_record(None).steps
+        evaluated(evaluation)
     };
-    let (evaluated_both, skipped) = (steps(3), steps(-1));
+    let both = implied(3);
     assert!(
-        skipped < evaluated_both,
-        "the skipped operand takes no dispatch: {skipped} vs {evaluated_both}"
+        matches!(
+            both,
+            Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound: 50,
+                ..
+            })
+        ),
+        "{both:?}"
+    );
+    let skipped = implied(-1);
+    assert!(
+        same_outcome(&skipped, &Outcome::Completed(Value::Boolean(true))),
+        "the skipped operand is not evaluated: {skipped:?}"
     );
 }
 

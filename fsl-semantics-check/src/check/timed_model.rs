@@ -6671,6 +6671,41 @@ mod tests {
         }
     }
 
+    /// The literal values of every data predicate under `part`, in order.
+    fn literals<'p>(part: &'p CheckedClockGuardPart, out: &mut Vec<&'p filament_exact::Value>) {
+        use filament_checked::model::state_graph::StatePredicate;
+        let mut nodes: Vec<_> = part
+            .data()
+            .and_then(StatePredicate::body)
+            .into_iter()
+            .collect();
+        while let Some(node) = nodes.pop() {
+            if let filament_checked::node::NodeKind::Literal(literal) = node.kind() {
+                out.push(&literal.0);
+            }
+            nodes.extend(node.children());
+        }
+        for family in part.families() {
+            for inner in family.parts() {
+                literals(inner, out);
+            }
+        }
+    }
+
+    fn assert_same_literals(old: &CheckedClockGuardPart, new: &CheckedClockGuardPart) {
+        let (mut old_values, mut new_values) = (Vec::new(), Vec::new());
+        literals(old, &mut old_values);
+        literals(new, &mut new_values);
+        assert_eq!(old_values.len(), new_values.len());
+        let exact = crate::check::test_exact::exact();
+        for (old, new) in old_values.iter().zip(&new_values) {
+            assert!(matches!(
+                filament_exact::member_equal(old, new, exact.bounds(), exact.storage()),
+                filament_exact::Outcome::Completed(true)
+            ));
+        }
+    }
+
     /// FR-356-AC-11: the stack-safe `check_part` types what the recursive
     /// body does, refusing at the same element, over parts of up to three
     /// levels. A family's parts are typed against the declarations of the
@@ -6706,6 +6741,11 @@ mod tests {
                     &mut new_used,
                 );
                 assert_eq!(format!("{old:?}"), format!("{new:?}"));
+                // A literal's `Value` prints its kind only, so the literals
+                // are compared as values.
+                if let (Ok((old, _)), Ok((new, _))) = (&old, &new) {
+                    assert_same_literals(old, new);
+                }
                 assert_eq!(old_used, new_used);
                 most_nodes = most_nodes.max(new_used);
                 if part.data.is_some() && old.is_err() {

@@ -14,6 +14,23 @@ use super::roomy::{self, composite, copy, interval, run};
 use super::values::Values;
 use super::*;
 
+/// Whether two generated values are one value under the kernel member
+/// equality: a value's `Debug` names only its kind.
+fn same_member(left: Option<&Value>, right: Option<&Value>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => matches!(
+            filament_exact::member_equal(
+                left,
+                right,
+                &super::values::tests::roomy_bounds(filament_exact::Cancel::new()),
+                &filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
+            ),
+            filament_exact::Outcome::Completed(true)
+        ),
+        (left, right) => left.is_none() && right.is_none(),
+    }
+}
+
 /// `index` as mixed-radix digits over `radices`, the first most
 /// significant; `None` when `index` is out of range or a radix is zero.
 fn product_digits(
@@ -727,9 +744,8 @@ fn domain_walks_match_the_recursive_bodies() {
                     .nth_with_cache(index, &mut cache, ctx)
                     .expect("roomy bounds");
                 let oracle = domain_nth_recursive(&expected, index, &mut cache, ctx);
-                assert_eq!(
-                    format!("{value:?}"),
-                    format!("{oracle:?}"),
+                assert!(
+                    same_member(value.as_ref(), oracle.as_ref()),
                     "{value_type:?} at {index}"
                 );
                 values += usize::from(value.is_some());

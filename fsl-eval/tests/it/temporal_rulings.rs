@@ -1356,6 +1356,19 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         }
         rows.sort_by_key(|row| row["occurrence"].as_u64());
     }
+    // The clause population rows are keyed by the clause and its claim
+    // occurrence, ascending, like the binding rows.
+    for table in ["clause_population_bounds", "clause_population_domains"] {
+        if let Some(rows) = wire["checked_term_data"]
+            .get_mut(table)
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for row in rows.iter_mut().filter(|row| is_clause(&row["clause"])) {
+                row["occurrence"]["ordinal"] = renumber(&row["occurrence"]["ordinal"]);
+            }
+            rows.sort_by_key(|row| row["occurrence"]["ordinal"].as_u64());
+        }
+    }
     // Use-location roots name the same claim occurrences. Their separate
     // expression occurrences and captured source facts keep their original keys.
     let uses = wire["checked_term_data"]["use_locations"]

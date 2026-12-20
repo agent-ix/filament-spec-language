@@ -10,6 +10,7 @@
 //! keeps a default-feature build from compiling them at all.
 
 #[path = "../support/kernel.rs"]
+#[allow(dead_code, reason = "shared by several test binaries")]
 mod kernel;
 #[path = "../../../tests/support/cargo_artifacts.rs"]
 mod cargo_artifacts;

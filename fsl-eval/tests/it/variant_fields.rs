@@ -21,7 +21,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::kernel::{self, bounds, built, same_value, storage};
 use crate::support::route;
 
 #[path = "../../../fsl-semantics/tests/support/variant_fields.rs"]
@@ -304,16 +304,6 @@ fn copy(value: &Value) -> Value {
 /// A copy of `value_type` under the roomy fixture limits.
 fn copy_type(value_type: &ValueType) -> ValueType {
     built(value_type.checked_copy(&bounds(), &storage()))
-}
-
-/// Whether two values are one value by the kernel's canonical key order.
-fn same_value(left: &Value, right: &Value) -> bool {
-    built(filament_exact::compare_keys(
-        left,
-        right,
-        &bounds(),
-        &storage(),
-    )) == Some(std::cmp::Ordering::Equal)
 }
 
 fn settings(package: &CheckedPackage, tier: Value, size: i64) -> Value {

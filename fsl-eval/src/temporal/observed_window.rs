@@ -103,6 +103,9 @@ impl<'a> ObservedWindowSource<'a> {
         ) {
             Ok(evaluation) => evaluation,
             Err(failure) => {
+                if let Some(stop) = crate::temporal::letters::call_stop(&*ctx, &failure) {
+                    return Err(stop);
+                }
                 self.stopped = Some(HoldsStop::Failed(failure));
                 return Err(crate::temporal::letters::letter_stop(
                     "temporal.observed-window",

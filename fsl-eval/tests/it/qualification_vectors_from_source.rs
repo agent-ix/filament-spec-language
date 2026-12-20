@@ -88,6 +88,13 @@ enum Expected {
         bound: u64,
         needed: Needed,
     },
+    /// The same portable value-limit stop, met while the call admits an
+    /// argument under the caller's bounds, before the body runs.
+    ArgumentStopped {
+        limit_kind: LimitKind,
+        bound: u64,
+        needed: Needed,
+    },
     Undefined,
     Admitted,
 }
@@ -1026,7 +1033,6 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
             ValueLimits {
                 integer_bits: 5,
                 decimal_digits: 2,
-                scale_expansion: 0,
                 value_occurrences: 1,
                 ..UNLIMITED
             },
@@ -1637,10 +1643,10 @@ fn float_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase
                         body,
                         operands(),
                         limits(width, 0),
-                        Expected::Stopped {
+                        Expected::ArgumentStopped {
                             limit_kind: LimitKind::ValueOccurrences,
                             bound: 0,
-                            needed: Needed::Exact(2),
+                            needed: Needed::Exact(1),
                         },
                     ));
                 }
@@ -1884,7 +1890,7 @@ fn float_extended_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>>
         }
         "F28" => vec![
             limited_function_with("Float32[nearest-even]", "d: Decimal[0, 100; 0, 2; exact]", "convert<Float32[nearest-even]>(d)", vec![Value::Decimal(kernel::decimal(Integer::from(100_i64), 2))], limits(32, 1), float(0x3f800000, &[])),
-            limited_function_with("Float32[nearest-even]", "d: Decimal[0, 100; 0, 2; exact]", "convert<Float32[nearest-even]>(d)", vec![Value::Decimal(kernel::decimal(Integer::from(100_i64), 2))], limits(6, 1), Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 6, needed: Needed::Exact(7) }),
+            limited_function_with("Float32[nearest-even]", "d: Decimal[0, 100; 0, 2; exact]", "convert<Float32[nearest-even]>(d)", vec![Value::Decimal(kernel::decimal(Integer::from(100_i64), 2))], limits(6, 1), Expected::ArgumentStopped { limit_kind: LimitKind::IntegerBits, bound: 6, needed: Needed::Exact(7) }),
         ],
         "F29" => vec![
             function("Float32[nearest-even]", "float32(bits: 0x7f7fffff) + float32(bits: 0x72800000)", float(0x7f7fffff, &["inexact"])),
@@ -2468,7 +2474,7 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 "q: Quantity<m ^ 2>",
                 "convert<Quantity<m2>>(q)",
                 4,
-                unit_limits(3, 0, 0, 0, 1),
+                unit_limits(17, 0, 0, 1, 1),
                 quantity_expected(4, 1, quantity)),
             accounting_unit_case_with_quantity_parameter(
                 "Quantity<cm2>",
@@ -2541,14 +2547,16 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<kg*m^2*s^-2>",
                 "convert<Quantity<kg*m^2*s^-2>>(1 N_m)",
-                unit_limits(1, 0, 0, 1, 1),
+                // FSpec U25 names no limits.
+                UNLIMITED,
                 quantity_expected(1, 1, compound)),
             accounting_unit_case_with_quantity_parameter(
                 "Quantity<J>",
                 "q: Quantity<kg*m^2*s^-2>",
                 "convert<Quantity<J>>(q)",
                 1,
-                unit_limits(1, 0, 0, 1, 1),
+                // FSpec U25 names no limits; the argument is admitted under none.
+                UNLIMITED,
                 quantity_expected(1, 1, quantity)),
         ],
         "U26" => vec![
@@ -2858,15 +2866,19 @@ fn observed(case: &mut SourceCase) -> Expected {
         arguments.push(Value::Quantity(Quantity::new(magnitude, unit.clone())));
     }
     let bounds = route::bounds_of(case.limits);
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("f", &kernel::bounds(), &kernel::storage())
-                .expect("function name"),
-            arguments,
-            &ObjectEnvironment::default(),
-            &mut route::root(&bounds),
-        )
-        .expect("checked function invocation");
+    let evaluation = match package.call(
+        &QualifiedName::unqualified("f", &kernel::bounds(), &kernel::storage())
+            .expect("function name"),
+        arguments,
+        &ObjectEnvironment::default(),
+        &mut route::root(&bounds),
+    ) {
+        Ok(evaluation) => evaluation,
+        Err(filament_eval::CallFailure::Supplied(stop)) => {
+            return argument_stopped(&stop);
+        }
+        Err(failure) => panic!("checked function invocation: {failure:?}"),
+    };
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("value outcome: {:?}", evaluation.outcome);
     };
@@ -2948,6 +2960,30 @@ fn observed(case: &mut SourceCase) -> Expected {
         },
         Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))) => Expected::Undefined,
         other => panic!("qualification result has an unexpected shape: {other:?}"),
+    }
+}
+
+/// An argument admission stop as a qualification result: the portable
+/// value-limit stop of the caller's setting, its bound and the size the
+/// argument needed. Any other admission stop is not a vector outcome.
+fn argument_stopped(stop: &filament_semantic_value::supplied_stop::SuppliedStop) -> Expected {
+    use filament_semantic_value::supplied_stop::SuppliedLimitKind;
+    let Some(limit) = stop.limit() else {
+        panic!("argument admission stopped without a value limit: {stop:?}");
+    };
+    let limit_kind = match limit.limit_kind {
+        SuppliedLimitKind::Value(kind) => kind,
+        SuppliedLimitKind::ValueOccurrences => LimitKind::ValueOccurrences,
+        SuppliedLimitKind::ScaleExpansion => LimitKind::ScaleExpansion,
+        SuppliedLimitKind::NumericMagnitudeBits => LimitKind::IntegerBits,
+        SuppliedLimitKind::AdmissionWorkUnits | SuppliedLimitKind::ConversionWorkUnits => {
+            panic!("argument admission stopped on a work allowance: {stop:?}")
+        }
+    };
+    Expected::ArgumentStopped {
+        limit_kind,
+        bound: limit.limit,
+        needed: Needed::Exact(limit.next_charge),
     }
 }
 
@@ -3082,7 +3118,7 @@ fn f32_negation_source_vectors_cover_each_profile_and_occurrence_bound() {
                         &body,
                         value(),
                         limits(32 * operations, 0),
-                        Expected::Stopped {
+                        Expected::ArgumentStopped {
                             limit_kind: LimitKind::ValueOccurrences,
                             bound: 0,
                             needed: Needed::Exact(1),
@@ -3409,9 +3445,9 @@ fn qsl3060_members_have_explicit_source_qualification_status() {
     ];
     let tuple_members = [
         "D09", "D14", "D15", "D16", "D17", "D20", "D21", "D22", "D23", "T11", "T14", "T15", "U10",
-        "U13", "U14", "U15", "U16", "U17", "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U25",
-        "U26", "U27", "U28", "U29", "DIV-08", "DIV-10", "DIV-11", "DIV-13", "F17", "F18", "F19",
-        "F20", "F21", "F22", "F24", "F25", "F26", "F27", "F28", "F30", "F31", "F33",
+        "U13", "U14", "U15", "U16", "U17", "U18", "U19", "U20", "U21", "U22", "U23", "U24", "U26",
+        "U27", "U28", "U29", "DIV-08", "DIV-10", "DIV-11", "DIV-13", "F17", "F18", "F19", "F20",
+        "F21", "F22", "F24", "F25", "F26", "F27", "F28", "F30", "F31", "F33",
     ];
     for id in members {
         match member_qualification_status(id) {

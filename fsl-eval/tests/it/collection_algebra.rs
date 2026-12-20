@@ -11,8 +11,8 @@ use filament_exact::{
     TextProfile, TextType,
 };
 use filament_exact::{
-    construct_collection, form_collection, member_equal, CollectionType, Deferred, FieldValue,
-    OptionValue, Value, ValueType,
+    construct_collection, form_collection, CollectionType, Deferred, FieldValue, OptionValue,
+    Value, ValueType,
 };
 use filament_exact::{
     Bounds, CardinalityBound, CollectionKind, Integer, LimitKind, ObjectReference, Outcome,
@@ -26,6 +26,7 @@ use filament_semantic_value::enumeration::EnumMemberIndex;
 use fsl_semantics::source::NodeWalk;
 use ix_trace_rs::trace;
 
+use crate::support::kernel::{same_outcome, same_value, same_values};
 use crate::support::{kernel, route};
 
 fn key(label: &str) -> NodeKey {
@@ -170,33 +171,6 @@ fn only(limit: LimitKind, bound: u64) -> Bounds {
         other => panic!("no fixture sets {other:?}"),
     }
     route::bounds_of(limits)
-}
-
-/// Whether `left` and `right` are the same value under the kernel member
-/// equality. A value's `Debug` names only its kind, so no rendering
-/// comparison tells two values of one kind apart.
-pub(crate) fn same_value(left: &Value, right: &Value) -> bool {
-    matches!(
-        member_equal(left, right, &kernel::bounds(), &kernel::storage()),
-        Outcome::Completed(true)
-    )
-}
-
-/// Whether `left` and `right` hold the same values in the same order.
-pub(crate) fn same_values(left: &[Value], right: &[Value]) -> bool {
-    left.len() == right.len() && left.iter().zip(right).all(|(l, r)| same_value(l, r))
-}
-
-/// Whether two outcomes are the same: completed values under
-/// [`same_value`], stops by their record.
-pub(crate) fn same_outcome(left: &Outcome<Value>, right: &Outcome<Value>) -> bool {
-    match (left, right) {
-        (Outcome::Completed(left), Outcome::Completed(right)) => same_value(left, right),
-        (Outcome::Stopped(left), Outcome::Stopped(right)) => {
-            format!("{left:?}") == format!("{right:?}")
-        }
-        _ => false,
-    }
 }
 
 fn assert_outcome(actual: &Outcome<Value>, expected: &Outcome<Value>) {
@@ -730,14 +704,14 @@ mod checked {
         }
     }
 
-    /// The completed value of one evaluation and the dispatch steps it took.
+    /// The completed value of one evaluation.
     fn evaluate(
         package: &CheckedPackage,
         parameters: &[(&str, ValueType)],
         expression: &Expression,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-    ) -> (Value, u64) {
+    ) -> Value {
         let checked = check(package, parameters, expression).unwrap();
         let bounds = route::bounds();
         let mut ctx = route::root(&bounds);
@@ -745,9 +719,7 @@ mod checked {
             .evaluate(&checked, arguments, objects, &mut ctx)
             .unwrap();
         match evaluation.outcome {
-            FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)) => {
-                (value, ctx.stop_record(None).steps)
-            }
+            FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)) => value,
             other => panic!("a completed value, not {other:?}"),
         }
     }
@@ -893,7 +865,7 @@ mod checked {
             ("l", "Level::high"),
             ("l", "Level::low"),
         ] {
-            let (value, _) = evaluate(
+            let value = evaluate(
                 &package,
                 &parameters,
                 &exists(source, equal(name("x"), name(case))),
@@ -983,7 +955,6 @@ mod checked {
                 vec![copy(&hs), copy(&h1)],
                 &objects,
             )
-            .0
         };
         let ordered = [copy(&h1), copy(&h2)];
         let mapped = run(Expression::query(
@@ -1126,7 +1097,7 @@ mod checked {
         let losses = checked.term().body().root().losses();
         assert_eq!(losses.len(), 1);
         assert!(losses[0].discarded.is_empty());
-        let (value, _) = evaluate(
+        let value = evaluate(
             &package,
             &parameters,
             &widened,
@@ -1176,7 +1147,7 @@ mod checked {
 
         let s_type = collection_type(CollectionKind::Set, ValueType::Integer, 0, 2);
         let parameters = [("s", collection_value_type(copy_collection_type(&s_type)))];
-        let (value, _) = evaluate(
+        let value = evaluate(
             &package,
             &parameters,
             &equal(name("s"), set()),

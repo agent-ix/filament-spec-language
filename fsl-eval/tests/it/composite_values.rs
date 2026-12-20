@@ -628,7 +628,10 @@ fn r10_record_construction_holds_its_bytes_on_the_callers_owner() {
             below = middle;
         }
     }
-    assert!(needed >= held, "construction needs at least the bytes it keeps");
+    assert!(
+        needed >= held,
+        "construction needs at least the bytes it keeps"
+    );
     let exact = route::builder(needed);
     assert!(matches!(
         run(&route::bounds(), &exact),
@@ -1011,9 +1014,9 @@ mod checked {
     }
 
     fn assert_completed(outcome: &Outcome<Value>, expected: Value) {
-        assert_eq!(
-            format!("{outcome:?}"),
-            format!("{:?}", Outcome::Completed(expected))
+        assert!(
+            kernel::same_outcome(outcome, &Outcome::Completed(expected)),
+            "{outcome:?}"
         );
     }
 

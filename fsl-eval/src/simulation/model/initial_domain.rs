@@ -314,6 +314,12 @@ pub(super) fn first_with_constructor(
     construct: &DiagnosticValueConstructor<'_>,
 ) -> Result<Option<ModelSimState>, ExpansionStop> {
     constructed(construct, |ctx, admission| {
+        // Register the base's shared backing before any copy of it is made.
+        if let Some(original) = system.initial_base.first() {
+            admission
+                .retain_state_inputs(original.state())
+                .map_err(construction_stop)?;
+        }
         let Some(recipe) = recipes(system).next_with(ctx).transpose()? else {
             return Ok(None);
         };
