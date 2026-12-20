@@ -3600,8 +3600,8 @@ mod float_members {
                         );
                     } else {
                         assert!(
-                            operand_types.contains("Integer")
-                                || operand_types.contains("Binary32"),
+                            operand_types.contains("Int")
+                                || operand_types.matches("Float").count() == 2,
                             "both float and exact/narrow float types are retained: {clause}: {operand_types}"
                         );
                     }

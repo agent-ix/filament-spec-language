@@ -1171,10 +1171,13 @@ pub(super) fn shown(node: CheckedNode<'_>) -> String {
         NodeKind::Attribute { field, .. } => field.name.clone(),
         NodeKind::Field { field, .. } => format!("{}.{}", child(0), field.name()),
         NodeKind::Coerce(..) => child(0),
-        NodeKind::Literal(literal) => format!("{literal:?}")
-            .chars()
-            .filter(char::is_ascii_digit)
-            .collect(),
+        NodeKind::Literal(literal) => match &literal.0 {
+            filament_exact::Value::Integer(value) => crate::kernel::integer_text(value),
+            other => format!("{other:?}")
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect(),
+        },
         other => format!("{other:?}")
             .chars()
             .take_while(|c| c.is_alphanumeric())

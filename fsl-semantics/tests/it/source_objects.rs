@@ -739,14 +739,47 @@ fn a_supertype_cycle_is_one_definition_cycle_naming_both_edges() {
 
 /// Every checked node type under `node`, with the package identity written
 /// `P`, so that the source and model routes compare equal.
-fn type_names(node: filament_checked::CheckedNode<'_>, out: &mut Vec<String>) {
-    out.push(
-        format!("{:?}", node.value_type())
-            .replace("source/fsl-semantics-integration-tests", "P")
-            .replace("test/orders", "P"),
-    );
+/// A checked type written out: an `Int` with its bounds, a reference with its
+/// object type's name, a collection with its kind, element and bound.
+fn type_text(graph: &SourceCheckedGraph, ty: &filament_exact::ValueType) -> String {
+    use filament_exact::ValueType;
+    match ty {
+        ValueType::Int(interval) => format!(
+            "Int[{}, {}]",
+            crate::kernel::integer_text(interval.lower()),
+            crate::kernel::integer_text(interval.upper())
+        ),
+        ValueType::Reference(id) => {
+            let name = graph
+                .scope()
+                .types()
+                .object_type_ref(id)
+                .expect("a reference names a declared object type")
+                .name();
+            format!(
+                "Reference({})",
+                name.rsplit("::").next().unwrap_or_default()
+            )
+        }
+        ValueType::Collection(collection) => format!(
+            "Collection(kind: {:?}, element: {}, bound: {:?})",
+            collection.kind(),
+            type_text(graph, collection.element()),
+            collection.bound()
+        ),
+        ValueType::Population(maximum) => format!("Population({maximum:?})"),
+        other => format!("{other:?}"),
+    }
+}
+
+fn type_names(
+    graph: &SourceCheckedGraph,
+    node: filament_checked::CheckedNode<'_>,
+    out: &mut Vec<String>,
+) {
+    out.push(type_text(graph, node.value_type()));
     for child in node.children() {
-        type_names(child, out);
+        type_names(graph, child, out);
     }
 }
 
@@ -754,6 +787,7 @@ fn type_names(node: filament_checked::CheckedNode<'_>, out: &mut Vec<String>) {
 fn clause_types(graph: &SourceCheckedGraph, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     type_names(
+        graph,
         graph
             .checked()
             .state_clause(name)
@@ -773,14 +807,23 @@ fn function_types(graph: &SourceCheckedGraph, name: &str) -> Vec<String> {
         .find(|function| function.name() == name)
         .expect("the function")
         .body();
-    type_names(body, &mut out);
+    type_names(graph, body, &mut out);
     out
 }
 
 /// A checked expression's node kinds, package identities written `P`.
 fn shape_of(node: filament_checked::CheckedNode<'_>, out: &mut String) {
+    let kind = match node.kind() {
+        filament_checked::node::NodeKind::Literal(literal) => match &literal.0 {
+            filament_exact::Value::Integer(value) => {
+                format!("Literal({})", crate::kernel::integer_text(value))
+            }
+            other => format!("Literal({other:?})"),
+        },
+        other => format!("{other:?}"),
+    };
     out.push_str(
-        &format!("{:?};", node.kind())
+        &format!("{kind};")
             .replace("source/fsl-semantics-integration-tests", "P")
             .replace("test/orders", "P"),
     );
@@ -828,12 +871,15 @@ fn tables(graph: &SourceCheckedGraph) -> Vec<Vec<CandidateShape<Declared>>> {
                 .entries()
                 .iter()
                 .map(|(receiver, candidate)| {
-                    let receiver = format!("{receiver:?}");
-                    let name = receiver
-                        .rsplit("/")
+                    let name = graph
+                        .scope()
+                        .types()
+                        .object_type_ref(receiver)
+                        .expect("a receiver is a declared object type")
+                        .name()
+                        .rsplit("::")
                         .next()
                         .unwrap_or_default()
-                        .trim_end_matches("\" }])")
                         .to_owned();
                     let mut clauses: Vec<_> = candidate
                         .precondition_clauses()
@@ -956,11 +1002,11 @@ fn the_source_and_model_twins_link_equal_tables_and_check_equal_types() {
     let [order, sub] = &bodies[0][..] else {
         panic!("two candidates: {bodies:?}");
     };
-    assert!(order.1.contains("Integer(1)"), "C: {}", order.1);
-    assert!(sub.1.contains("Integer(7)"), "B: {}", sub.1);
+    assert!(order.1.contains("Literal(1)"), "C: {}", order.1);
+    assert!(sub.1.contains("Literal(7)"), "B: {}", sub.1);
     let order_precondition = order.2.as_deref().expect("Order.size has one");
     assert!(
-        order_precondition.contains("Integer(0)"),
+        order_precondition.contains("Literal(0)"),
         "Qs: {order_precondition}"
     );
     assert!(
@@ -974,7 +1020,7 @@ fn the_source_and_model_twins_link_equal_tables_and_check_equal_types() {
         "{sub_precondition}"
     );
     assert!(
-        sub_precondition.find("Integer(1)").unwrap() < sub_precondition.find("Integer(0)").unwrap(),
+        sub_precondition.find("Literal(1)").unwrap() < sub_precondition.find("Literal(0)").unwrap(),
         "Qs2 first: {sub_precondition}"
     );
 
@@ -987,23 +1033,24 @@ fn the_source_and_model_twins_link_equal_tables_and_check_equal_types() {
         function_types(&model, "totalOf")
     );
     let cap = clause_types(&source, "Cap");
-    assert!(
-        cap.contains(&"Int(IntegerInterval { lower: Integer(0), upper: Integer(3) })".to_owned())
-    );
+    assert!(cap.contains(&"Int[0, 3]".to_owned()));
     assert!(cap.iter().any(|t| t.contains("kind: Set")
         && t.contains("bound: Some(CardinalityBound { minimum: 0, maximum: 3 })")
-        && t.contains("ix://P/Order")));
+        && t.contains("Reference(Order)")));
     assert!(cap.contains(&"Population(Some(3))".to_owned()));
     let every = clause_types(&source, "Every");
     assert!(every
         .iter()
-        .any(|t| t.contains("kind: Set") && t.contains("ix://P/Order")));
+        .any(|t| t.contains("kind: Set") && t.contains("Reference(Order)")));
     let total_of = function_types(&source, "totalOf");
     assert_eq!(
-        total_of[0], "Int(IntegerInterval { lower: Integer(0), upper: Integer(9) })",
+        total_of[0], "Int[0, 9]",
         "deref(s).total is the field's Int[0, 9]"
     );
-    assert!(total_of[1].contains("ix://P/Sub"), "s is a Reference<Sub>");
+    assert!(
+        total_of[1].contains("Reference(Sub)"),
+        "s is a Reference<Sub>"
+    );
 }
 
 /// FR-569-AC-5 (S-R'): `Sub` redefines `bump` and also modifies `note`, which

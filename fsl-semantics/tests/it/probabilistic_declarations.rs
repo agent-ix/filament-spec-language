@@ -3766,13 +3766,14 @@ fn a_cancelled_check_ends_cancelled() {
         );
         assert!(!refusals.is_empty(), "{when}");
         for refusal in &refusals {
-            let CheckCause::ResourceExhausted(limit) = refusal.cause.as_ref() else {
-                panic!("{when}: a cancelled refusal: {refusal:?}");
-            };
-            assert_eq!(
-                (limit.kind, limit.limit, limit.actual),
-                (CheckingLimitKind::WorkBudget, 0, 0),
-                "{when}: {refusal:?}"
+            assert!(
+                matches!(
+                    refusal.cause.as_ref(),
+                    CheckCause::Stopped(filament_exact::Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Requested
+                    })
+                ),
+                "{when}: a cancelled refusal: {refusal:?}"
             );
         }
     }
