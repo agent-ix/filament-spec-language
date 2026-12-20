@@ -4,7 +4,9 @@
 use filament_checked::model::operation::OperationLookup;
 use std::collections::BTreeSet;
 
-pub(crate) use crate::analyze::package_input::{OperationContractFact, PackageSimulationInput};
+pub(crate) use crate::analyze::package_input::{
+    OperationContractFact, PackageInputError, PackageSimulationInput,
+};
 use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedOccurrenceRole, CheckedTerm};
 use filament_exact::Stop;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -201,7 +203,8 @@ impl<'a> PackageOperationContractInput<'a> {
         occurrence: OccurrenceKey,
         abstract_initial: Vec<DocumentRef>,
         position_limit: u64,
-    ) -> Result<Self, OperationContractFact> {
+        exec: &EvalContext<'_>,
+    ) -> Result<Result<Self, OperationContractFact>, Stop> {
         let simulation = PackageSimulationInput::from_package(
             package,
             input,
@@ -209,14 +212,21 @@ impl<'a> PackageOperationContractInput<'a> {
             &occurrence,
             abstract_initial,
             position_limit,
-        )?;
+            exec.bounds(),
+            exec.builder(),
+        );
+        let simulation = match simulation {
+            Ok(simulation) => simulation,
+            Err(PackageInputError::Fact(fact)) => return Ok(Err(fact)),
+            Err(PackageInputError::Stopped(stop)) => return Err(stop),
+        };
         let extent = ExtentClassification::of(simulation.extent());
         let claim = package_simulation_claim(occurrence);
-        Ok(Self::Simulation {
+        Ok(Ok(Self::Simulation {
             claim,
             simulation: Box::new(simulation),
             extent,
-        })
+        }))
     }
 }
 
@@ -241,7 +251,9 @@ fn relation_operation_contract_extent(
             model_input.types,
             selected_type,
             operation_key.operation.as_str(),
-        ) else {
+            exec.bounds(),
+            exec.builder(),
+        )? else {
             return Ok(Err(OperationContractFact::RelationOperationSignature));
         };
         roots.extend(
@@ -251,7 +263,7 @@ fn relation_operation_contract_extent(
                 .map(|(_, value_type)| value_type.clone()),
         );
     }
-    let root_refs: Vec<_> = roots.iter().collect();
+    let root_refs: Vec<_> = roots.iter().copied().collect();
     let domains = match fsl_semantics::family::classify_domains(
         &root_refs,
         model_input.types,
@@ -260,7 +272,6 @@ fn relation_operation_contract_extent(
         exec.builder(),
     ) {
         Ok(domains) => domains,
-        Err(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => return Err(stop),
         Err(_) => return Ok(Err(OperationContractFact::RelationOperationContractExtent)),
     };
     if domains.is_empty() {
@@ -354,6 +365,15 @@ pub fn simulation_extents(
     input: &PackageModelInput<'_>,
     refinement: &PackageRefinement<'_>,
     position_limit: u64,
-) -> Result<Vec<fsl_semantics::family::ClaimExtent>, impl std::error::Error> {
-    crate::analyze::package_input::simulation_extents(view, input, refinement, position_limit)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<fsl_semantics::family::ClaimExtent>, PackageInputError> {
+    crate::analyze::package_input::simulation_extents(
+        view,
+        input,
+        refinement,
+        position_limit,
+        bounds,
+        storage,
+    )
 }

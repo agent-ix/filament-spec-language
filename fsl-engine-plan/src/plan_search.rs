@@ -1070,7 +1070,11 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             enabled
                 .entry(candidate.key.0.clone())
                 .or_default()
-                .push(candidate.step.clone());
+                .push(
+                    self.ops
+                        .copy_step(self.ctx, &candidate.step)
+                        .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?,
+                );
         }
         for step in identities {
             let step = self.ops.wrap_transition(step);
@@ -1133,7 +1137,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                                 self.ctx,
                             )
                             .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
-                        let (states, steps) = self.prefix_of(parent);
+                        let (states, steps) = self
+                            .prefix_of(parent)
+                            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
                         let prefix = PlanPrefix {
                             states: &states,
                             steps: &steps,
@@ -1246,7 +1252,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 .ops
                 .retain_action_step(action, draw, self.system, self.ctx)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
-            let (states, steps) = self.prefix_of(parent);
+            let (states, steps) = self
+                .prefix_of(parent)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             let prefix = PlanPrefix {
                 states: &states,
                 steps: &steps,
@@ -1688,7 +1696,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             return Ok(());
         };
         let dense_regions = if self.ops.dense_timed_system(self.rules).is_some() {
-            let (states, steps) = self.prefix_with(parent, &step, &state);
+            let (states, steps) = self
+                .prefix_with(parent, &step, &state)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             let bounds = self.ops.timed_goal_bounds(self.rules)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             let Some(regions) = self.native_word_regions(&states, &steps, &bounds)? else {
@@ -1769,7 +1779,11 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                                 let words = dense_policies::weighted_histories(&cell.support, self.ctx).map_err(convert)?;
                                 weighted_regions = Some((regions, words));
                             } else if dense_regions.is_some() {
-                                let prefix = states.get_or_init(|| self.prefix_with(parent, &step, &state).0);
+                                if states.get().is_none() {
+                                    let prefix = self.prefix_states(parent);
+                                    let _ = states.set(prefix);
+                                }
+                                let prefix = states.get().expect("representative prefix was cached");
                                 histories = Some([dense_policies::history(self.ctx, prefix.iter()).map_err(convert)?]);
                             }
                         }
@@ -1826,7 +1840,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let mut prefix = self.nodes[parent].prefix.clone();
         prefix.push(step_key);
         let (accumulated, cost) = if self.kind == ObjectiveKind::StepSum {
-            let (states, steps) = self.prefix_with(parent, &step, &state);
+            let (states, steps) = self
+                .prefix_with(parent, &step, &state)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             let view = PlanPrefix {
                 states: &states,
                 steps: &steps,
@@ -1904,7 +1920,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             // before anything is written: a denial leaves the previous
             // representative, its edge and its goal value as they were.
             let replacement_goal = if better && self.nodes[existing].goal.is_some() {
-                let (states, steps) = self.prefix_with(parent, &step, &state);
+                let (states, steps) = self
+                    .prefix_with(parent, &step, &state)
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
                 let scenarios =
                     copy::scenarios(&self.nodes[existing].scenarios, self.system, self.ctx)
                         .map_err(|stop| self.policy_stop(stop))?;
@@ -1928,7 +1946,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             } else {
                 None
             };
-            self.nodes[parent].successors.push((step.clone(), existing, cost));
+            let successor_step = self
+                .ops
+                .copy_step(self.ctx, &step)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+            self.nodes[parent]
+                .successors
+                .push((successor_step, existing, cost));
             if better {
                 // Cost dominance: the strictly better prefix becomes the
                 // representative.
@@ -1956,7 +1980,12 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             scenarios,
             depth,
             accumulated,
-            parent: Some((parent, step.clone())),
+            parent: Some((
+                parent,
+                self.ops
+                    .copy_step(self.ctx, &step)
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?,
+            )),
             prefix,
             goal: None,
             timed_witness: None,
@@ -1994,16 +2023,43 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         parent: usize,
         step: &O::Step,
         state: &ModelSimState,
-    ) -> (Vec<ModelSimState>, Vec<O::Step>) {
-        let (mut states, mut steps) = self.prefix_of(parent);
+    ) -> Result<(Vec<ModelSimState>, Vec<O::Step>), O::Stop> {
+        let (mut states, mut steps) = self.prefix_of(parent)?;
         states.push(state.clone());
-        steps.push(step.clone());
-        (states, steps)
+        steps.push(
+            self.ops
+                .copy_step(self.ctx, step)
+                ?,
+        );
+        Ok((states, steps))
     }
 
     /// The representative prefix that admitted node `index`.
-    pub(crate) fn prefix_of(&self, index: usize) -> (Vec<ModelSimState>, Vec<O::Step>) {
-        prefix_of(&self.nodes, index)
+    fn prefix_states(&self, mut index: usize) -> Vec<ModelSimState> {
+        let mut states = vec![self.nodes[index].state.clone()];
+        while let Some((parent, _)) = &self.nodes[index].parent {
+            index = *parent;
+            states.push(self.nodes[index].state.clone());
+        }
+        states.reverse();
+        states
+    }
+
+    /// The representative prefix that admitted node `index`.
+    pub(crate) fn prefix_of(
+        &self,
+        mut index: usize,
+    ) -> Result<(Vec<ModelSimState>, Vec<O::Step>), O::Stop> {
+        let states = self.prefix_states(index);
+        let mut steps = Vec::new();
+        while let Some((parent, step)) = &self.nodes[index].parent {
+            steps.push(
+                self.ops.copy_step(self.ctx, step)?,
+            );
+            index = *parent;
+        }
+        steps.reverse();
+        Ok((states, steps))
     }
 
     /// The goal evaluation of a node whose step count is in `D`, and its
@@ -2025,7 +2081,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
     fn goal_holds(&mut self, index: usize) -> Result<bool, Stop<O::Stop, O::Retained>> {
-        let (states, steps) = self.prefix_of(index);
+        let (states, steps) = self
+            .prefix_of(index)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         let scenarios = std::mem::take(&mut self.nodes[index].scenarios);
         let holds = self.goal_holds_for(&states, &steps, &scenarios);
         self.nodes[index].scenarios = scenarios;
@@ -2085,7 +2143,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         scenarios: &[PlanScenario],
     ) -> Result<(), Stop<O::Stop, O::Retained>> {
         use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
-        let (states, steps) = self.prefix_of(index);
+        let (states, steps) = self
+            .prefix_of(index)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         let weighted = self.nodes[index].weighted.clone();
         let timed_stop = |failure| Stop::Cause(self.ops.timed_region_stop(failure));
         let states = match &weighted {
@@ -2171,12 +2231,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 self.ctx,
             )
             .map_err(|original| Stop::Cause(self.ops.timed_region_stop(original.into())))?;
-            retained.extend(
-                steps
-                    .iter()
-                    .zip(delays)
-                    .map(|(step, delay)| self.ops.with_delay(step, delay)),
-            );
+            for (step, delay) in steps.iter().zip(delays) {
+                let step = self
+                    .ops
+                    .with_delay(self.ctx, step, delay)
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+                retained.push(step);
+            }
             if !self.goal_holds_for(&states, &retained, scenarios)? {
                 continue;
             }
@@ -2295,7 +2356,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     }
 
     fn evaluate_goal_value(&mut self, index: usize) -> Result<(), Stop<O::Stop, O::Retained>> {
-        let (states, steps) = self.prefix_of(index);
+        let (states, steps) = self
+            .prefix_of(index)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         let scenarios = std::mem::take(&mut self.nodes[index].scenarios);
         let value = self.goal_value(index, &states, &steps, &scenarios);
         self.nodes[index].scenarios = scenarios;
@@ -2462,17 +2525,34 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 self.kind,
             )?,
             _ => {
-                let (states, steps) = self.prefix_of(index);
+                let (states, steps) = self
+                    .prefix_of(index)
+                    .map_err(PlanSearchError::rule_stopped)?;
                 let states = if let Some(cell) = &self.nodes[index].weighted {
                     weighted_timed::representative_states(self.system, cell, self.ctx)
                         .map_err(|original| PlanSearchError::rule_stopped(self.ops.timed_read_stop(original)))?
                 } else {
                     states
                 };
-                let steps = self.nodes[index]
-                    .timed_witness
-                    .as_ref()
-                    .map_or(steps, |witness| witness.steps.clone());
+                let steps = if let Some(witness) = self.nodes[index].timed_witness.as_ref() {
+                    let mut copied = Vec::new();
+                    fsl_eval::automaton::grow_policy_storage(
+                        &mut copied,
+                        witness.steps.len(),
+                        self.ctx,
+                    )
+                    .map_err(|original| PlanSearchError::rule_stopped(O::Stop::from(original)))?;
+                    for step in &witness.steps {
+                        copied.push(
+                            self.ops
+                                .copy_step(self.ctx, step)
+                                .map_err(PlanSearchError::rule_stopped)?,
+                        );
+                    }
+                    copied
+                } else {
+                    steps
+                };
                 let plan = ReportedPlan {
                     states,
                     scenarios: copy::scenarios(&self.nodes[index].scenarios, self.system, self.ctx)
@@ -2724,22 +2804,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             negative_step: self.negative_step,
         })
     }
-}
-
-pub(crate) fn prefix_of<K, S: Clone>(
-    nodes: &[Node<K, S>],
-    mut index: usize,
-) -> (Vec<ModelSimState>, Vec<S>) {
-    let mut states = vec![nodes[index].state.clone()];
-    let mut steps = Vec::new();
-    while let Some((parent, step)) = &nodes[index].parent {
-        steps.push(step.clone());
-        index = *parent;
-        states.push(nodes[index].state.clone());
-    }
-    states.reverse();
-    steps.reverse();
-    (states, steps)
 }
 
 /// The rational zero, built under the context's bounds.

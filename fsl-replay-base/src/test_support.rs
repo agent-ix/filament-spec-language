@@ -149,6 +149,26 @@ pub fn fixture_path_equal(
     })
 }
 
+/// Compare two kernel values under generous fixture bounds.
+///
+/// ```
+/// use fsl_replay_base::test_support::prelude::*;
+/// use filament_exact::Value;
+/// assert!(fixture_value_equal(&Value::Boolean(true), &Value::Boolean(true)));
+/// ```
+#[track_caller]
+pub fn fixture_value_equal(left: &filament_exact::Value, right: &filament_exact::Value) -> bool {
+    let context = FixtureContext::new();
+    crate::result::same_element(
+        left,
+        right,
+        &fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.storage()),
+    )
+    .unwrap_or_else(|stop| {
+        panic!("fixture value comparison for {left:?} and {right:?} completes: {stop:?}")
+    })
+}
+
 /// Construct a bounded integer literal for a test fixture.
 ///
 /// ```
@@ -373,6 +393,13 @@ impl FixtureCheckedCopy for crate::result::SeparatingWitnessRecord {
     }
 }
 
+impl FixtureCheckedCopy for RuntimeValuePath {
+    fn fixture_copy(&self) -> Self {
+        let context = FixtureContext::new();
+        fixture_value_path_copy(self, context.bounds(), context.storage())
+    }
+}
+
 #[track_caller]
 fn fixture_value_path_copy(
     path: &RuntimeValuePath,
@@ -476,8 +503,8 @@ pub fn fixture_less(left: &Rational, right: &Rational) -> bool {
 #[cfg(test)]
 mod fixture_helper_tests {
     use super::{
-        fixture_add, fixture_integer_value, fixture_less, fixture_rational, FixtureCheckedCopy,
-        FixtureNumberExt,
+        fixture_add, fixture_integer_value, fixture_less, fixture_rational, fixture_value_equal,
+        FixtureCheckedCopy, FixtureNumberExt,
     };
 
     #[test]
@@ -497,6 +524,10 @@ mod fixture_helper_tests {
         assert!(matches!(
             crate::witness::WitnessValue::Boolean(true).fixture_copy(),
             crate::witness::WitnessValue::Boolean(true)
+        ));
+        assert!(fixture_value_equal(
+            &filament_exact::Value::Boolean(true),
+            &filament_exact::Value::Boolean(true)
         ));
     }
 }
@@ -556,7 +587,7 @@ pub mod prelude {
         fixture_add, fixture_integer, fixture_integer_add, fixture_integer_less,
         fixture_integer_mul, fixture_integer_neg, fixture_integer_sub, fixture_integer_value,
         fixture_less, fixture_mul, fixture_neg, fixture_path_equal, fixture_rational, fixture_sub,
-        scalar_limits, FixtureCheckedCopy, FixtureContext, FixtureNumberExt,
+        fixture_value_equal, scalar_limits, FixtureCheckedCopy, FixtureContext, FixtureNumberExt,
     };
     pub use filament_exact::{Cancel, CancelCause, ValueLimits};
 }

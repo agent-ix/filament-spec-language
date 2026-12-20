@@ -122,8 +122,11 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
         step.native_values()
     }
-    fn with_delay(&self, step: &PlanStep, delay: Rational) -> PlanStep {
-        step.clone().with_delay(delay)
+    fn copy_step(&self, exec: &EvalContext<'_>, step: &PlanStep) -> Result<PlanStep, RuleStop> {
+        step.checked_copy(exec)
+    }
+    fn set_delay(&self, step: PlanStep, delay: Rational) -> PlanStep {
+        step.with_delay(delay)
     }
     fn minimizes_elapsed(&self, rules: &CheckedPlanReader<'a, T>) -> bool {
         rules.minimizes_elapsed()
@@ -572,6 +575,7 @@ pub(crate) fn checker_stop_cause(
             setting,
         },
         Stop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
+        Stop::Stopped(stop) => return kernel_cause(stop, exec),
         Stop::ContractUndefined { clause, state } => {
             PlanStopCause::ContractUndefined { clause, state }
         }

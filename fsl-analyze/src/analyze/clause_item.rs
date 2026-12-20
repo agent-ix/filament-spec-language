@@ -23,6 +23,7 @@ use filament_exact::Identifier;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
@@ -113,21 +114,6 @@ fn letters_refusal(refusal: fsl_eval::simulation::model::LettersRefusal) -> Refu
             super::items::kernel_stop_refusal(stop)
         }
         _ => Refusal::Failed(BROKEN),
-    }
-}
-
-/// The reference a counterexample's `over` binding writes, or the refusal of
-/// the kernel stop that ended writing it.
-pub(super) fn over_reference(
-    letters: &fsl_eval::simulation::model::ClauseLetters<'_, '_>,
-    instance: Option<&fsl_eval::simulation::model::ModelInstance>,
-    exec: &EvalContext<'_>,
-) -> Result<Option<filament_exact::ObjectReference>, Refusal> {
-    match instance {
-        Some(instance) => letters
-            .instance_reference(instance, exec)
-            .map_err(super::items::kernel_stop_refusal),
-        None => Ok(None),
     }
 }
 
@@ -385,13 +371,13 @@ impl<'a> ClauseSubject<'a> {
                 )?;
                 Ok(report.map_report(|report| match report {
                     EngineReport::Model(model) => {
-                        let over = match over_reference(
-                            &letters,
-                            model
-                                .counterexample()
-                                .and_then(|found| found.over_binding.as_ref()),
-                            &exec,
-                        ) {
+                        let over = match model
+                            .counterexample()
+                            .and_then(|found| found.over_binding.as_ref())
+                            .map(|instance| letters.instance_reference(instance, &exec))
+                            .transpose()
+                            .map_err(super::items::kernel_stop_refusal)
+                        {
                             Ok(over) => over,
                             Err(refusal) => return EngineReport::Refused(refusal),
                         };
@@ -1139,7 +1125,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         profile_selections: Vec::new(),
         dependencies,
         replay_target: shape.target.clone(),
-        source: ReplaySource::Witness(transcript()?),
+        source: ReplaySource::Witness(transcript()?).into(),
         invocation: shape
             .members
             .function
@@ -1166,7 +1152,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         obligation_identity: ObligationIdentity::new(shape.node.clone(), None, 0),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.value,
+        value_limits: limits.value,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -1220,14 +1206,14 @@ pub(crate) fn request_and_envelope_model_subject<
         profile_selections: Vec::new(),
         dependencies,
         replay_target: RequestTargetWire::default(),
-        source: ReplaySource::ModelTrace,
+        source: ReplaySource::ModelTrace.into(),
         invocation: None,
         observation: None,
         source_invocation: None,
         obligation_identity: identity.clone(),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.value,
+        value_limits: limits.value,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -1719,13 +1705,13 @@ impl<'a> PackageClauseSubject<'a> {
                 };
                 Ok(report.map_report(|report| match report {
                     EngineReport::Model(model) => {
-                        let over = match over_reference(
-                            &letters,
-                            model
-                                .counterexample()
-                                .and_then(|found| found.over_binding.as_ref()),
-                            &exec,
-                        ) {
+                        let over = match model
+                            .counterexample()
+                            .and_then(|found| found.over_binding.as_ref())
+                            .map(|instance| letters.instance_reference(instance, &exec))
+                            .transpose()
+                            .map_err(super::items::kernel_stop_refusal)
+                        {
                             Ok(over) => over,
                             Err(refusal) => return EngineReport::Refused(refusal),
                         };
