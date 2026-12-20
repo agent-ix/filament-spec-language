@@ -116,10 +116,6 @@ fn int(value: i64) -> Value {
     Value::Integer(Integer::from(value))
 }
 
-fn decimal(coefficient: i64, scale: u32) -> Value {
-    Value::Decimal(kernel::decimal(Integer::from(coefficient), scale))
-}
-
 /// A `Text[0, 16; nfd]` value holding `payload`.
 fn text(payload: &str) -> Value {
     let (bounds, storage) = (kernel::bounds(), kernel::storage());
@@ -435,11 +431,18 @@ fn a_cancelled_call_and_evaluate_stop_with_the_cause_and_a_fresh_retry_completes
         matches!(called, Err(CallFailure::Cancelled(CancelCause::Requested))),
         "no completed value under a cancelled handle: {called:?}"
     );
-    let evaluated = evaluate_link0(&package, &cancelled, route::STORAGE_BYTES);
+    // `evaluate` of the argument-free `link0(1)` has nothing to admit: the
+    // cancellation stops its evaluation, returned as the kernel stop.
+    let evaluated = kernel_outcome(
+        evaluate_link0(&package, &cancelled, route::STORAGE_BYTES)
+            .expect("evaluate returns the stop as an outcome"),
+    );
     assert!(
         matches!(
             evaluated,
-            Err(CallFailure::Cancelled(CancelCause::Requested))
+            Outcome::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
         ),
         "no completed value under a cancelled handle: {evaluated:?}"
     );

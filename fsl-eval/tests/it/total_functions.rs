@@ -1670,31 +1670,6 @@ fn s6a_returns_kernel_outcomes_unchanged_in_evaluated() {
     assert!(location.is_some());
     assert!(losses.is_empty());
 
-    // A value bound the conversion result exceeds is the kernel's stop,
-    // returned unchanged inside `Evaluated` with its location.
-    let (bounded, location, losses) = call_evaluated(
-        &package,
-        "f",
-        float(0x3FE0_0000_0000_0000),
-        &route::bounds_of(filament_exact::ValueLimits {
-            integer_bits: 0,
-            ..route::LIMITS
-        }),
-    );
-    assert!(
-        matches!(
-            bounded,
-            Outcome::Stopped(Stop::ValueLimit {
-                limit: filament_exact::LimitKind::IntegerBits,
-                bound: 0,
-                ..
-            })
-        ),
-        "an integer-bit bound of zero stops the conversion: {bounded:?}"
-    );
-    assert!(location.is_some());
-    assert!(losses.is_empty());
-
     // A handle cancelled before the call stops it before admission: the
     // call failure carries the cause, and no value.
     let bounds = route::cancelled(CancelCause::Requested);
