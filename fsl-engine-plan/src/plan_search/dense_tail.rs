@@ -5,7 +5,7 @@ use super::plan_matrix::{Matrix, PlanClockBound};
 use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
 use fsl_eval::automaton::{
-    plan_clock_bound, AutomatonError, ClockedEdge, Letter, PolicyStateError, StateId, TimedClaim,
+    AutomatonError, ClockedEdge, Letter, PolicyStateError, StateId, TimedClaim,
 };
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlaceConstraint, PlanRegionFailure};
 use ix_trace_rs::implements;
@@ -21,12 +21,7 @@ fn native_edges(
     letter: Letter,
 ) -> Result<Vec<ClockedEdge>, Stop> {
     native
-        .plan_successors(
-            state,
-            letter,
-            owner.system.exec().bounds(),
-            owner.system.exec().storage().budget(),
-        )
+        .plan_successors(state, letter, owner.exec.bounds(), owner.exec.storage())
         .map_err(PolicyStateError::from)
         .map_err(Into::into)
 }
@@ -229,7 +224,7 @@ fn clock_guard(
     later: usize,
     earlier: usize,
 ) -> Result<(), Stop> {
-    let (_, _, value) = plan_clock_bound(owner.system, owner.scale, 0, 0, 0, guard.bound())?;
+    let (_, _, value) = owner.clock_bound(0, 0, guard.bound())?;
     match guard.op() {
         ClockOp::Less => limit(owner, zone, later, earlier, value, true),
         ClockOp::LessOrEqual => limit(owner, zone, later, earlier, value, false),

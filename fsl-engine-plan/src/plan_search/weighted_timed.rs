@@ -3,11 +3,12 @@
 
 use fsl_engine_kernel::zone_check::dbm::Dbm;
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational};
 use fsl_eval::automaton::{
-    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale,
-    policy_states_equal, policy_timed_initial, AutomatonError, PolicyStateError,
+    copy_policy_delay, grow_policy_storage, plan_clock_scale, policy_states_equal,
+    policy_timed_initial, AutomatonError, PolicyStateError,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 use fsl_eval::simulation::model::{
     native_plan_regions, weighted_plan_regions, Action, ModelSimState, ModelSystem,
@@ -18,7 +19,8 @@ use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
 
 use super::timed_regions::partition_goal_comparisons;
-use super::timed_regions::PlanZones;
+use super::timed_regions::{kernel_stop, PlanZones};
+use crate::route::RouteParts;
 use super::{PlanCertificateChecker, PlanOutcome, PlanScenario, Search, Stop};
 use crate::plan_source::PlanOperations;
 use std::sync::Arc;
@@ -40,13 +42,13 @@ impl Timing {
     pub(super) fn goal_regions(
         &self,
         system: &ModelSystem<'_>,
-        cancel: &Cancel,
+        ctx: &EvalContext<'_>,
         cell: &Cell,
     ) -> Result<super::timed_regions::Regions, PlanRegionFailure> {
         let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
         let mut owner = PlanZones {
             system,
-            cancel,
+            exec: RouteParts::of(ctx),
             scale: &self.scale,
             cut,
         };
@@ -57,31 +59,22 @@ impl Timing {
             phases.push(phase);
             Ok(())
         })?;
-        let scale = fund_plan_matrix(system, |admission, _| {
-            admission.integer(&self.scale)?;
-            self.scale.add_reserved(&Integer::zero(), admission)
-        })?
-        .map_err(|_| PolicyStateError::Invalid)?;
+        let scale = self.scale.checked_copy(ctx.bounds(), ctx.builder()).map_err(kernel_stop)?;
         Ok(super::timed_regions::Regions { scale, cut, phases })
     }
 
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
     pub(super) fn initial<'replay>(
         timed: &TimedSystem<'_, '_>,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
         discrete: &ModelSimState,
         goals: Vec<(bool, Rational)>,
         recorded_delays: impl Iterator<Item = &'replay Rational>,
     ) -> Result<(Self, Cell), PlanRegionFailure> {
         let system = timed.system();
         let mut matched = None;
-        for state in policy_timed_initial(timed)?.map_err(TimedStop::Expansion)? {
-            if policy_states_equal(
-                system,
-                state.discrete(),
-                discrete,
-                system.exec().bounds(), system.exec().storage().budget(),
-            )? {
+        for state in policy_timed_initial(timed, ctx)?.map_err(TimedStop::Expansion)? {
+            if policy_states_equal(system, state.discrete(), discrete, ctx)? {
                 matched = Some(state);
                 break;
             }
@@ -93,10 +86,11 @@ impl Timing {
                 .iter()
                 .map(|(_, bound)| bound)
                 .chain(recorded_delays.map(|delay| &*delay)),
+            ctx,
         )?;
         let mut owner = PlanZones {
             system,
-            cancel,
+            exec: RouteParts::of(ctx),
             scale: &scale,
             cut: 0,
         };
@@ -110,8 +104,9 @@ impl Timing {
             std::iter::empty(),
             &mut owner,
             root,
-            |owner, zone, offsets| {
-                let history = NativeWeightedPlanHistory::initial(timed, &initial, offsets(owner)?)?;
+            |owner, zone, offsets, ctx| {
+                let history =
+                    NativeWeightedPlanHistory::initial(timed, &initial, offsets(owner)?, ctx)?;
                 let mut scenario = Vec::new();
                 owner.reserve(&mut scenario, 1)?;
                 scenario.push(history);
@@ -121,6 +116,7 @@ impl Timing {
                 cell = Some(Cell { zone, support });
                 Ok(())
             },
+            ctx,
         )?;
         Ok((
             Self {
@@ -137,7 +133,7 @@ impl Timing {
     pub(super) fn advance(
         &self,
         timed: &TimedSystem<'_, '_>,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
         parent: &Cell,
         position: usize,
         actions: &[&Action],
@@ -145,7 +141,7 @@ impl Timing {
     ) -> Result<Vec<Cell>, PlanRegionFailure> {
         let mut owner = PlanZones {
             system: timed.system(),
-            cancel,
+            exec: RouteParts::of(ctx),
             scale: &self.scale,
             cut: position,
         };
@@ -164,17 +160,20 @@ impl Timing {
         weighted_plan_regions(
             timed,
             &self.initial,
-            &parent.support,
-            actions,
+            (&parent.support, actions),
             position,
-            &mut owner,
-            domain,
-            |owner, zone, left, right| owner.membership_bound(zone, left, right),
-            |owner, zone, support| {
-                owner.reserve(&mut cells, 1)?;
-                cells.push(Cell { zone, support });
-                Ok(())
-            },
+            (&mut owner, domain),
+            (
+                |owner: &mut PlanZones<'_, '_>, zone: &Dbm, left, right| {
+                    owner.membership_bound(zone, left, right)
+                },
+                |owner: &mut PlanZones<'_, '_>, zone, support| {
+                    owner.reserve(&mut cells, 1)?;
+                    cells.push(Cell { zone, support });
+                    Ok(())
+                },
+            ),
+            ctx,
         )?;
         Ok(cells)
     }
@@ -183,12 +182,12 @@ impl Timing {
     pub(super) fn evidence(
         &self,
         timed: &TimedSystem<'_, '_>,
-        cancel: &Cancel,
+        ctx: &EvalContext<'_>,
         cell: &Cell,
     ) -> Result<TimedCertificateCell, PlanRegionFailure> {
         PlanZones {
             system: timed.system(),
-            cancel,
+            exec: RouteParts::of(ctx),
             scale: &self.scale,
             cut: cell.zone.dim() - 1,
         }
@@ -199,7 +198,7 @@ impl Timing {
     pub(super) fn schedules(
         &self,
         system: &fsl_eval::simulation::model::ModelSystem<'_>,
-        cancel: &Cancel,
+        ctx: &EvalContext<'_>,
         cell: &Cell,
 
         minimize_elapsed: bool,
@@ -213,7 +212,7 @@ impl Timing {
         let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
         let mut owner = PlanZones {
             system,
-            cancel,
+            exec: RouteParts::of(ctx),
             scale: &self.scale,
             cut,
         };
@@ -240,7 +239,7 @@ fn broken() -> AutomatonError {
 }
 
 impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
-    Search<'_, '_, R, O, C>
+    Search<'_, '_, '_, R, O, C>
 {
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
     pub(super) fn begin_weighted_timing(
@@ -260,15 +259,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let translate = |original| Stop::Cause(self.ops.timed_region_stop(original));
         let (timing, cell) = Timing::initial(
             timed,
-            self.request.cancel,
+            self.ctx,
             start,
             goals,
             self.ops.dense_policy_bounds(self.rules),
         )
         .map_err(translate)?;
-        let evidence = timing
-            .evidence(timed, self.request.cancel, &cell)
-            .map_err(translate)?;
+        let evidence = timing.evidence(timed, self.ctx, &cell).map_err(translate)?;
         self.weighted_timing = Some(timing);
         Ok((Some(Arc::new(cell)), Some(evidence)))
     }
@@ -294,7 +291,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let Some(actions) = self.actions_at(state)? else {
                 return Ok(());
             };
-            grow_policy_storage(&mut action_sets, 1, system.exec().bounds(), system.exec().storage().budget())
+            grow_policy_storage(&mut action_sets, 1, self.ctx)
                 .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop.into())))?;
             action_sets.push(actions);
         }
@@ -305,12 +302,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         for action in first {
             let translated = |original| Stop::Cause(self.ops.timed_region_stop(original));
             let mut scheduled = Vec::new();
-            grow_policy_storage(
-                &mut scheduled,
-                action_sets.len(),
-                system.exec().bounds(), system.exec().storage().budget(),
-            )
-            .map_err(|stop| translated(stop.into()))?;
+            grow_policy_storage(&mut scheduled, action_sets.len(), self.ctx)
+                .map_err(|stop| translated(stop.into()))?;
             for candidates in &action_sets {
                 if let Some(matched) = candidates
                     .iter()
@@ -330,7 +323,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 .ok_or_else(|| translated(broken().into()))?;
             let step = self
                 .ops
-                .retain_action_step(action, draw, system)
+                .retain_action_step(action, draw, system, self.ctx)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             let position = usize::try_from(self.nodes[parent].depth)
                 .ok()
@@ -346,25 +339,18 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     .as_ref()
                     .ok_or_else(|| translated(broken().into()))?;
                 timing
-                    .advance(
-                        timed,
-                        self.request.cancel,
-                        &cell,
-                        position,
-                        &scheduled,
-                        None,
-                    )
+                    .advance(timed, self.ctx, &cell, position, &scheduled, None)
                     .map_err(translated)?
             };
             let key = self
                 .ops
-                .step_key(self.rules, &step)
+                .step_key(self.rules, self.ctx, &step)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             for cell in variants {
                 if self.has_dense_policies() {
                     let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
-                    let regions = timing.goal_regions(system, self.request.cancel, &cell).map_err(translated)?;
-                    let words = super::dense_policies::weighted_histories(system, &cell.support)
+                    let regions = timing.goal_regions(system, self.ctx, &cell).map_err(translated)?;
+                    let words = super::dense_policies::weighted_histories(&cell.support, self.ctx)
                         .map_err(translated)?;
                     let mut parents = words;
                     for history in &mut parents {
@@ -376,10 +362,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 }
                 let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
                 let timed = self.ops.dense_timed_system(self.rules).ok_or_else(|| translated(broken().into()))?;
-                let claim = timing.evidence(timed, self.request.cancel, &cell).map_err(translated)?;
+                let claim = timing.evidence(timed, self.ctx, &cell).map_err(translated)?;
                 self.charge(super::PlanLimit::MaxWork)?;
                 let scenarios =
-                    project_support(system, &self.nodes[parent].scenarios, &cell.support)
+                    project_support(system, &self.nodes[parent].scenarios, &cell.support, self.ctx)
                         .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop)))?;
                 self.admit_scenarios(
                     parent,
@@ -401,16 +387,13 @@ pub(super) fn project_support(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     parent: &[PlanScenario],
     histories: &[NativeWeightedPlanScenario],
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<PlanScenario>, PlanRegionFailure> {
     let mut scenarios = Vec::new();
-    grow_policy_storage(
-        &mut scenarios,
-        histories.len(),
-        system.exec().bounds(), system.exec().storage().budget(),
-    )?;
+    grow_policy_storage(&mut scenarios, histories.len(), ctx)?;
     for support in histories {
         let mut outcomes = Vec::new();
-        grow_policy_storage(&mut outcomes, support.len(), system.exec().bounds(), system.exec().storage().budget())?;
+        grow_policy_storage(&mut outcomes, support.len(), ctx)?;
         for actual in support {
             let (prior, outcome) = actual.predecessor.ok_or_else(broken)?;
             let parent = parent
@@ -418,16 +401,11 @@ pub(super) fn project_support(
                 .and_then(|scenario| scenario.outcomes.get(outcome))
                 .ok_or_else(broken)?;
             let last = actual.states.last().ok_or_else(broken)?;
-            let state = fund_plan_matrix(system, |budget, cancel| {
-                system.clone_state_with_budget(last, system.identity_limits(), budget, cancel)
-            })?
-            .map_err(PolicyStateError::NativeKey)?;
-            let probability =
-                copy_policy_delay(system, &actual.probability, system.exec().bounds(), system.exec().storage().budget())?;
-            let monitors = fsl_eval::automaton::StepPolicy::copy_states(
-                &parent.monitors,
-                system.exec().bounds(), system.exec().storage().budget(),
-            )?;
+            let state = system
+                .clone_state_with_budget(last, system.identity_limits(), ctx)
+                .map_err(PolicyStateError::NativeKey)?;
+            let probability = copy_policy_delay(&actual.probability, ctx)?;
+            let monitors = fsl_eval::automaton::StepPolicy::copy_states(&parent.monitors, ctx)?;
             outcomes.push(PlanOutcome {
                 state,
                 probability,
@@ -443,6 +421,7 @@ pub(super) fn project_support(
 pub(super) fn representative_states(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     cell: &Cell,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelSimState>, PlanRegionFailure> {
     let history = cell
         .support
@@ -450,16 +429,11 @@ pub(super) fn representative_states(
         .and_then(|scenario| scenario.first())
         .ok_or_else(broken)?;
     let mut states = Vec::new();
-    grow_policy_storage(
-        &mut states,
-        history.states.len(),
-        system.exec().bounds(), system.exec().storage().budget(),
-    )?;
+    grow_policy_storage(&mut states, history.states.len(), ctx)?;
     for state in &history.states {
-        let state = fund_plan_matrix(system, |budget, cancel| {
-            system.clone_state_with_budget(state, system.identity_limits(), budget, cancel)
-        })?
-        .map_err(PolicyStateError::NativeKey)?;
+        let state = system
+            .clone_state_with_budget(state, system.identity_limits(), ctx)
+            .map_err(PolicyStateError::NativeKey)?;
         states.push(state);
     }
     Ok(states)

@@ -2,8 +2,7 @@
 //! FSpec FR-650's `potential` and `closure` certificate writer and the
 //! neutral transport conversion handed to replay's independent checker.
 
-use filament_exact::{Cancel, Rational};
-use fsl_eval::simulation::model::plan_ledger::PlanLedger;
+use filament_exact::Rational;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
@@ -69,20 +68,16 @@ impl<E: std::fmt::Debug, T> super::PlanCertificateChecker<E, T>
     #[implements("FR-755-AC-1", "FR-755-AC-2")]
     fn check(
         &mut self,
-        ledger: PlanLedger,
         transport: fsl_replay_base::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
-        cancel: &Cancel,
         plan_value: Option<&Rational>,
     ) -> Result<CertificateOutcome, PlanStopCause<E, T>> {
         (self.checker)(
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest {
                 subject: &self.subject,
                 selection: &self.selection,
-                ledger,
                 transport,
                 budget,
-                cancel,
                 plan_value,
             },
         )
@@ -202,8 +197,8 @@ impl<S> Certificate<S> {
         ops: &O,
     ) -> Result<(), O::Stop> {
         if let Some(source) = self.entries.get(source) {
-            let monitors = ops.copy_policy_states(rules, &source.monitors)?;
-            let key_monitors = ops.copy_policy_states(rules, &monitors)?;
+            let monitors = ops.copy_policy_states(rules, ctx, &source.monitors)?;
+            let key_monitors = ops.copy_policy_states(rules, ctx, &monitors)?;
             if let Some(entry) = self.entries.get_mut(entry) {
                 entry.key.monitors = key_monitors;
                 entry.monitors = monitors;
@@ -313,7 +308,7 @@ pub(crate) fn transport<R, O: PlanOperations<R>>(
 /// canonical exploration order (layers by step count, each in FSpec
 /// FR-801's within-layer order).
 pub(crate) fn write<R, O: PlanOperations<R>>(
-    search: &mut Search<'_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
+    search: &mut Search<'_, '_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
     kind: CertificateKind,
 ) -> CertificateResult<O::Step, O::Stop, O::Retained> {
     let deepest = search
@@ -357,14 +352,14 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
                 key: node.key.with_monitors(
                     search
                         .ops
-                        .copy_policy_states(search.rules, &node.key.monitors)
+                        .copy_policy_states(search.rules, search.ctx, &node.key.monitors)
                         .map_err(|stop| search.ops.stop_cause(stop))?,
                 ),
                 state: node.state.clone(),
                 scenarios: node.scenarios.clone(),
                 monitors: search
                     .ops
-                    .copy_policy_states(search.rules, &node.key.monitors)
+                    .copy_policy_states(search.rules, search.ctx, &node.key.monitors)
                     .map_err(|stop| search.ops.stop_cause(stop))?,
                 timed_cells: std::mem::take(&mut node.timed_cells),
                 weighted_clock_cell: node.weighted_evidence.take(),
@@ -395,7 +390,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
 /// `pi(n)`: the least remaining cost to a goal node, `None` when none is
 /// reachable within the length bound.
 fn potentials<R, O: PlanOperations<R>>(
-    search: &mut Search<'_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
+    search: &mut Search<'_, '_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
 ) -> PotentialResult<O::Stop, O::Retained> {
     let mut pi: Vec<Option<Rational>> = vec![None; search.nodes.len()];
     let deepest = search
@@ -415,7 +410,7 @@ fn potentials<R, O: PlanOperations<R>>(
                 if let Some(rest) = &pi[*target] {
                     if let Some(through) = search
                         .ops
-                        .add_objective_values(search.rules, cost, rest)
+                        .add_objective_values(search.rules, search.ctx, cost, rest)
                         .map_err(|stop| search.ops.stop_cause(stop))?
                     {
                         if best.as_ref().is_none_or(|kept| through < *kept) {

@@ -144,7 +144,7 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
             probability: None,
         };
         let prepared = ops
-            .prepare_replayed_step(rules, prefix, &candidate, &plan.states[index + 1], step)
+            .prepare_replayed_step(rules, ctx, prefix, &candidate, &plan.states[index + 1], step)
             .map_err(PlanSearchError::rule_stopped)?;
         let Some(prepared) = prepared else {
             return Err(PlanSearchError::ReplayFailed {
@@ -236,7 +236,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
     let rejected = || PlanSearchError::ReplayRejected("the probabilistic plan is not admissible");
     let mut initial = distribution::initial(
         start.clone(),
-        ops.policy_states(rules)
+        ops.policy_states(rules, ctx)
             .map_err(PlanSearchError::rule_stopped)?,
     );
     match super::admission(system, &start)
@@ -250,7 +250,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
     }
     for policy in 0..ops.policy_count(rules) {
         match ops
-            .policy_start(rules, policy, &start)
+            .policy_start(rules, ctx, policy, &start)
             .map_err(PlanSearchError::rule_stopped)?
         {
             MonitorStep::Continue(monitor) => initial.outcomes[0].monitors.push(monitor),
@@ -388,7 +388,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                 probability: None,
             };
             let prepared = ops
-                .prepare_replayed_step(rules, prefix, &candidate, representative, recorded)
+                .prepare_replayed_step(rules, ctx, prefix, &candidate, representative, recorded)
                 .map_err(PlanSearchError::rule_stopped)?
                 .ok_or_else(failed)?;
             (reached, prepared, None)
@@ -571,7 +571,7 @@ pub fn substitute<R, O: PlanOperations<R>>(
                 .filter(|(step, _)| operation_name(system, step) == Some(name.as_str()))
                 .map(|(step, state)| {
                     let step = ops.wrap_transition(step);
-                    Ok((ops.step_key(rules, &step)?, step, state))
+                    Ok((ops.step_key(rules, ctx, &step)?, step, state))
                 })
                 .collect::<Result<_, O::Stop>>()
                 .map_err(PlanSearchError::rule_stopped)?;
@@ -768,7 +768,7 @@ fn check_rules<R, O: PlanOperations<R>>(
                 continue;
             }
             let mut monitor = match ops
-                .policy_start(rules, policy, first)
+                .policy_start(rules, ctx, policy, first)
                 .map_err(PlanSearchError::rule_stopped)?
             {
                 MonitorStep::Continue(monitor) => monitor,
@@ -777,7 +777,7 @@ fn check_rules<R, O: PlanOperations<R>>(
             for (index, state) in plan.states[1..].iter().enumerate() {
                 let step = plan.steps.get(index).ok_or_else(rejected)?;
                 monitor = match ops
-                    .policy_advance(rules, policy, &monitor, step, state)
+                    .policy_advance(rules, ctx, policy, &monitor, step, state)
                     .map_err(PlanSearchError::rule_stopped)?
                 {
                     MonitorStep::Continue(next) => next,
@@ -785,7 +785,7 @@ fn check_rules<R, O: PlanOperations<R>>(
                 };
             }
             if !ops
-                .policy_accepts(rules, policy, &monitor, view, last)
+                .policy_accepts(rules, ctx, policy, &monitor, view, last)
                 .map_err(PlanSearchError::rule_stopped)?
             {
                 return Err(rejected());
@@ -793,7 +793,7 @@ fn check_rules<R, O: PlanOperations<R>>(
         }
     }
     if !ops
-        .goal(rules, view)
+        .goal(rules, ctx, view)
         .map_err(PlanSearchError::rule_stopped)?
     {
         return Err(rejected());
@@ -813,7 +813,7 @@ fn objective_value<R, O: PlanOperations<R>>(
     let undefined = PlanSearchError::ReplayRejected("the plan's objective is undefined");
     let value = match kind {
         ObjectiveKind::General => ops
-            .objective(rules, plan.view())
+            .objective(rules, ctx, plan.view())
             .map_err(PlanSearchError::rule_stopped)?,
         ObjectiveKind::StepSum => {
             let mut sum = Some(super::StepTotal::from_rational(zero()));
@@ -825,18 +825,18 @@ fn objective_value<R, O: PlanOperations<R>>(
                     probability: None,
                 };
                 let cost = ops
-                    .step_cost_typed(rules, view, index)
+                    .step_cost_typed(rules, ctx, view, index)
                     .map_err(PlanSearchError::rule_stopped)?;
                 sum = match (sum, cost) {
                     (Some(total), Some(cost)) => ops
-                        .extend_step_sum(rules, view, &total, &cost)
+                        .extend_step_sum(rules, ctx, view, &total, &cost)
                         .map_err(PlanSearchError::rule_stopped)?,
                     _ => None,
                 };
             }
             match sum {
                 Some(total) => ops
-                    .step_sum_objective(rules, plan.view(), &total.value)
+                    .step_sum_objective(rules, ctx, plan.view(), &total.value)
                     .map_err(PlanSearchError::rule_stopped)?,
                 None => None,
             }

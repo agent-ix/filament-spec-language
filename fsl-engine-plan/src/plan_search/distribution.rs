@@ -1,37 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-809 exact stochastic supports and adversarial successor scenarios.
 
-use filament_exact::Rational;
+use filament_exact::{Rational, RationalArithmetic, Stop};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::automaton::PolicyStateError;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::{ExpansionStop, StateKeyError};
 use ix_trace_rs::implements;
 
 use super::{PlanOutcome, PlanScenario};
 use crate::plan_source::PlanOperations;
+use crate::route::{self, RouteParts};
 
 #[derive(Debug)]
 pub(crate) enum DistributionKeyError {
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     Capacity { requested: usize },
     Limit,
+    /// The kernel stopped the key's construction: a value limit, a storage
+    /// bound, cancellation or a physical failure, as it arose.
+    Stopped(Stop),
 }
 
-impl From<filament_exact::IdentityCopyError<std::convert::Infallible>> for DistributionKeyError {
-    fn from(original: filament_exact::IdentityCopyError<std::convert::Infallible>) -> Self {
-        use filament_exact::IdentityCopyError;
+impl From<StateKeyError> for DistributionKeyError {
+    fn from(original: StateKeyError) -> Self {
         match original {
-            IdentityCopyError::Capacity { requested } => Self::Capacity { requested },
-            IdentityCopyError::Allocation { requested } => {
-                Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                    requested,
-                })
-            }
-            IdentityCopyError::Policy(never) => match never {},
+            StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
+            StateKeyError::Stopped(stop) => Self::Stopped(stop),
         }
+    }
+}
+
+impl From<Stop> for DistributionKeyError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -46,8 +52,23 @@ pub(crate) enum AdvanceError<T> {
     StateKey(fsl_foundation::diagnostic::EncodingRefusal),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ActionDerivationError;
+impl<T> From<StateKeyError> for AdvanceError<T> {
+    fn from(original: StateKeyError) -> Self {
+        match original {
+            StateKeyError::Encoding(refusal) => Self::StateKey(refusal),
+            StateKeyError::Stopped(stop) => Self::Invocation(PolicyStateError::from(stop)),
+        }
+    }
+}
+
+/// Why a completed native candidate gave no action.
+#[derive(Debug)]
+pub(crate) enum ActionDerivationError {
+    /// The candidate does not carry a random mass the model declares.
+    Malformed,
+    /// The kernel or the state copy stopped the derivation.
+    Stopped(PolicyStateError),
+}
 
 /// Derive a grouped random action from one completed native candidate.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
@@ -57,12 +78,14 @@ pub(crate) fn derive_action(
     receiver: &filament_exact::ObjectReference,
     arguments: &[filament_exact::Value],
     state: &ModelSimState,
+    route: &RouteParts<'_>,
 ) -> Result<Action, ActionDerivationError> {
+    let stopped = |stop: Stop| ActionDerivationError::Stopped(PolicyStateError::from(stop));
     let mut positions = system
         .random_parameter_positions(transition.operation())
         .collect::<Vec<_>>();
     positions.sort_unstable();
-    let mut probability = Rational::from_integer(filament_exact::Integer::one());
+    let mut probability = route::one(route).map_err(stopped)?;
     let mut random = Vec::with_capacity(positions.len());
     let mut scheduled_arguments =
         Vec::with_capacity(arguments.len().saturating_sub(positions.len()));
@@ -71,9 +94,11 @@ pub(crate) fn derive_action(
             let Some(mass) =
                 system.random_value_probability(transition.operation(), position, value)
             else {
-                return Err(ActionDerivationError);
+                return Err(ActionDerivationError::Malformed);
             };
-            probability = probability.mul(&mass);
+            probability =
+                route::rational(RationalArithmetic::Multiply(&probability, mass), route)
+                    .map_err(stopped)?;
             random.push(value.clone());
         } else {
             scheduled_arguments.push(value.clone());
@@ -84,13 +109,16 @@ pub(crate) fn derive_action(
         receiver: receiver.clone(),
         arguments: scheduled_arguments,
     };
+    let post = system
+        .clone_state_within(state, system.identity_limits(), route.bounds(), route.storage())
+        .map_err(|error| ActionDerivationError::Stopped(PolicyStateError::NativeKey(error)))?;
     Ok(Action {
         identity,
         draws: vec![Draw {
             transition: transition.clone(),
             random,
             probability,
-            successors: vec![(transition.clone(), state.clone())],
+            successors: vec![(transition.clone(), post)],
             rewards: Vec::new(),
         }],
     })
@@ -126,14 +154,14 @@ pub(crate) fn actions_at<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
     ops: &O,
     state: &ModelSimState,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<Action>, AdvanceError<O::Retained>> {
     let operations = system
         .operations()
         .into_iter()
         .map(|(declaring, name, _)| (declaring, name.to_owned()))
         .collect::<Vec<_>>();
-    actions_at_with_guards(system, ops, state, &operations, None, cancel)
+    actions_at_with_guards(system, ops, state, (&operations, None), ctx)
 }
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
@@ -143,16 +171,20 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
     ops: &O,
     state: &ModelSimState,
-    operations: &[(filament_exact::EffectiveId, String)],
-    guards: Option<&[(filament_exact::EffectiveId, String, String)]>,
-    cancel: &filament_exact::Cancel,
+    (operations, guards): (
+        &[(filament_exact::EffectiveId, String)],
+        Option<&[(filament_exact::EffectiveId, String, String)]>,
+    ),
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<Action>, AdvanceError<O::Retained>> {
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
+    let route = RouteParts::of(ctx);
     let mut actions: Vec<Action> = Vec::new();
     let mut undecided = false;
     let mut denied = None;
+    let mut derivation_stop = None;
     let mut family_incomplete = None;
     let mut native_failure = None;
     let mut native_accounting = None;
@@ -164,17 +196,21 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
             arguments,
             state,
             ..
-        } => match derive_action(system, transition, receiver, arguments, state) {
+        } => match derive_action(system, transition, receiver, arguments, state, &route) {
             Ok(action) => {
                 group_action(&mut actions, action);
                 Control::Continue
             }
-            Err(ActionDerivationError) => {
+            Err(ActionDerivationError::Malformed) => {
                 denied = Some(ExpansionStop {
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
                     allocation_requested: None,
                 });
+                Control::Stop
+            }
+            Err(ActionDerivationError::Stopped(stop)) => {
+                derivation_stop = Some(stop);
                 Control::Stop
             }
         },
@@ -188,7 +224,7 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
                 let _ = transition;
                 Control::Stop
             }
-            ClauseOutcome::Limit(stop) => {
+            ClauseOutcome::KernelStopped(stop) => {
                 native_accounting = Some(stop.clone());
                 Control::Stop
             }
@@ -211,15 +247,18 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
     };
     let native = match guards {
         Some(guards) => {
-            system.visit_timed_plan_candidates(state, operations, guards, Some(cancel), &mut visit)
+            system.visit_timed_plan_candidates(state, operations, guards, &mut visit, ctx)
         }
-        None => system.visit_plan_candidates(state, operations, Some(cancel), &mut visit),
+        None => system.visit_plan_candidates(state, operations, &mut visit, ctx),
     };
     if let Some(original) = native_failure {
         return Err(AdvanceError::RetainedNativeEvaluation(original));
     }
     if let Some(original) = native_accounting {
-        return Err(AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Stopped(original)));
+        return Err(AdvanceError::Invocation(PolicyStateError::from(original)));
+    }
+    if let Some(original) = derivation_stop {
+        return Err(AdvanceError::Invocation(original));
     }
     if let Some(error) = family_incomplete {
         return Err(error);
@@ -234,8 +273,11 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
         fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
             AdvanceError::Invocation(original)
         }
-        fsl_eval::simulation::model::NativeCandidateError::Stopped(original) => {
-            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Stopped(original))
+        fsl_eval::simulation::model::NativeCandidateError::ContractStopped(original) => {
+            AdvanceError::Invocation(PolicyStateError::from(original))
+        }
+        fsl_eval::simulation::model::NativeCandidateError::Cancelled(cause) => {
+            AdvanceError::Invocation(PolicyStateError::Cancelled(cause))
         }
         fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
             AdvanceError::Preparation(original)
@@ -244,7 +286,7 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
     if undecided {
         return Err(AdvanceError::Undecided);
     }
-    fsl_eval::automaton::retain_complete_plan_actions(system, actions)
+    fsl_eval::automaton::retain_complete_plan_actions(ctx, actions)
         .map_err(AdvanceError::Invocation)
 }
 
@@ -252,7 +294,7 @@ pub(crate) fn common_actions<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
     ops: &O,
     scenarios: &[PlanScenario],
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<Action>, AdvanceError<O::Retained>> {
     let Some(first) = scenarios
         .first()
@@ -260,14 +302,14 @@ pub(crate) fn common_actions<R, O: PlanOperations<R>>(
     else {
         return Ok(Vec::new());
     };
-    let actions = actions_at::<R, O>(system, ops, &first.state, cancel)?;
+    let actions = actions_at::<R, O>(system, ops, &first.state, ctx)?;
     let mut remaining = scenarios
         .iter()
         .flat_map(|scenario| scenario.outcomes.iter())
         .skip(1);
     let mut others = Vec::new();
     for outcome in &mut remaining {
-        others.push(actions_at::<R, O>(system, ops, &outcome.state, cancel)?);
+        others.push(actions_at::<R, O>(system, ops, &outcome.state, ctx)?);
     }
     Ok(actions
         .into_iter()
@@ -290,13 +332,13 @@ pub(crate) fn advance_scenario<R, O: PlanOperations<R>>(
     ops: &O,
     scenario: &PlanScenario,
     identity: &ScheduledIdentity,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Vec<PlanScenario>>, AdvanceError<O::Retained>> {
     let mut partials = vec![PlanScenario {
         outcomes: Vec::new(),
     }];
     for prior in &scenario.outcomes {
-        let actions = actions_at::<R, O>(system, ops, &prior.state, cancel)?;
+        let actions = actions_at::<R, O>(system, ops, &prior.state, ctx)?;
         let Some(action) = actions
             .into_iter()
             .find(|action| action.identity == *identity)
@@ -312,7 +354,10 @@ pub(crate) fn advance_scenario<R, O: PlanOperations<R>>(
                     .collect(),
             )
         });
-        let Some(per_prior) = weighted_successors(&prior.probability, draws) else {
+        let route = RouteParts::of(ctx);
+        let Some(per_prior) = weighted_successors(&prior.probability, draws, &route)
+            .map_err(|stop| AdvanceError::Invocation(PolicyStateError::from(stop)))?
+        else {
             return Ok(None);
         };
         let per_prior = per_prior
@@ -339,7 +384,7 @@ pub(crate) fn advance_scenario<R, O: PlanOperations<R>>(
         partials = combined;
     }
     for scenario in &mut partials {
-        canonicalize_scenario(system, scenario)?;
+        canonicalize_scenario(system, scenario, ctx)?;
     }
     Ok(Some(partials))
 }
@@ -350,13 +395,17 @@ pub(crate) fn advance_scenario<R, O: PlanOperations<R>>(
 fn weighted_successors<T: Clone>(
     prior_probability: &Rational,
     draws: impl IntoIterator<Item = (Rational, Vec<T>)>,
-) -> Option<Vec<Vec<(T, Rational)>>> {
+    route: &RouteParts<'_>,
+) -> Result<Option<Vec<Vec<(T, Rational)>>>, Stop> {
     let mut scenarios: Vec<Vec<(T, Rational)>> = vec![Vec::new()];
     for (draw_probability, successors) in draws {
         if successors.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let probability = prior_probability.mul(&draw_probability);
+        let probability = route::rational(
+            RationalArithmetic::Multiply(prior_probability, &draw_probability),
+            route,
+        )?;
         let mut extended = Vec::new();
         for scenario in &scenarios {
             for successor in &successors {
@@ -367,7 +416,7 @@ fn weighted_successors<T: Clone>(
         }
         scenarios = extended;
     }
-    Some(scenarios)
+    Ok(Some(scenarios))
 }
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
@@ -378,12 +427,13 @@ fn merge_equal_probability<K: PartialEq>(
     next_monitors: &[Vec<u8>],
     previous: &mut Rational,
     next: &Rational,
-) -> bool {
+    route: &RouteParts<'_>,
+) -> Result<bool, Stop> {
     if previous_key != next_key || previous_monitors != next_monitors {
-        return false;
+        return Ok(false);
     }
-    *previous = previous.add(next);
-    true
+    *previous = route::rational(RationalArithmetic::Add(previous, next), route)?;
+    Ok(true)
 }
 
 pub(crate) fn advance_scenarios<R, O: PlanOperations<R>>(
@@ -391,11 +441,11 @@ pub(crate) fn advance_scenarios<R, O: PlanOperations<R>>(
     ops: &O,
     scenarios: &[PlanScenario],
     identity: &ScheduledIdentity,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Vec<PlanScenario>>, AdvanceError<O::Retained>> {
     let mut reached = Vec::new();
     for scenario in scenarios {
-        let Some(mut variants) = advance_scenario::<R, O>(system, ops, scenario, identity, cancel)?
+        let Some(mut variants) = advance_scenario::<R, O>(system, ops, scenario, identity, ctx)?
         else {
             return Ok(None);
         };
@@ -408,15 +458,17 @@ pub(crate) fn advance_scenarios<R, O: PlanOperations<R>>(
 pub(crate) fn canonicalize_scenario<T>(
     system: &ModelSystem<'_>,
     scenario: &mut PlanScenario,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), AdvanceError<T>> {
+    let route = RouteParts::of(ctx);
     let mut keyed = scenario
         .outcomes
         .drain(..)
         .map(|outcome| {
             system
-                .state_key(&outcome.state, system.identity_limits())
+                .state_key(&outcome.state, system.identity_limits(), ctx)
                 .map(|(key, _)| (key, outcome))
-                .map_err(AdvanceError::StateKey)
+                .map_err(AdvanceError::from)
         })
         .collect::<Result<Vec<_>, _>>()?;
     keyed.sort_by(|(left_key, left), (right_key, right)| {
@@ -427,8 +479,8 @@ pub(crate) fn canonicalize_scenario<T>(
     for (state_key, outcome) in keyed {
         if let Some(previous) = scenario.outcomes.last_mut() {
             let (previous_key, _) = system
-                .state_key(&previous.state, system.identity_limits())
-                .map_err(AdvanceError::StateKey)?;
+                .state_key(&previous.state, system.identity_limits(), ctx)
+                .map_err(AdvanceError::from)?;
             if merge_equal_probability(
                 &previous_key,
                 &state_key,
@@ -436,7 +488,10 @@ pub(crate) fn canonicalize_scenario<T>(
                 &outcome.monitors,
                 &mut previous.probability,
                 &outcome.probability,
-            ) {
+                &route,
+            )
+            .map_err(|stop| AdvanceError::Invocation(PolicyStateError::from(stop)))?
+            {
                 continue;
             }
         }
@@ -452,10 +507,12 @@ pub(crate) fn key(
     system: &ModelSystem<'_>,
     scenarios: &[PlanScenario],
     bound: Option<u64>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<u8>, DistributionKeyError> {
-    use fsl_foundation::native_allocation::try_grow_vec;
+    let route = RouteParts::of(ctx);
 
     fn append(
+        route: &RouteParts<'_>,
         output: &mut Vec<u8>,
         bytes: &[u8],
         bound: Option<u64>,
@@ -473,58 +530,59 @@ pub(crate) fn key(
             .ok_or(DistributionKeyError::Capacity {
                 requested: usize::MAX,
             })?;
-        try_grow_vec(output, additional)?;
+        route::growth(output, additional, route)?;
         output.extend_from_slice(&length.to_be_bytes());
         output.extend_from_slice(bytes);
         Ok(())
     }
 
     let mut encoded_scenarios = Vec::new();
-    try_grow_vec(&mut encoded_scenarios, scenarios.len())?;
+    route::growth(&mut encoded_scenarios, scenarios.len(), &route)?;
     for scenario in scenarios {
         let mut encoded_outcomes = Vec::new();
-        try_grow_vec(&mut encoded_outcomes, scenario.outcomes.len())?;
+        route::growth(&mut encoded_outcomes, scenario.outcomes.len(), &route)?;
         for outcome in &scenario.outcomes {
-            let (state, _) = system
-                .state_key(&outcome.state, system.identity_limits())
-                .map_err(DistributionKeyError::Encoding)?;
-            let probability = rational_text(&outcome.probability);
+            let (state, _) = system.state_key(&outcome.state, system.identity_limits(), ctx)?;
+            let probability = route::rational_text(&outcome.probability, &route)?;
             let mut encoded = Vec::new();
-            append(&mut encoded, &state, bound)?;
-            append(&mut encoded, probability.as_bytes(), bound)?;
+            append(&route, &mut encoded, &state, bound)?;
+            append(&route, &mut encoded, probability.as_bytes(), bound)?;
             for monitor in &outcome.monitors {
-                append(&mut encoded, monitor, bound)?;
+                append(&route, &mut encoded, monitor, bound)?;
             }
             encoded_outcomes.push(encoded);
         }
         encoded_outcomes.sort_unstable();
         let mut encoded = Vec::new();
         for outcome in encoded_outcomes {
-            append(&mut encoded, &outcome, bound)?;
+            append(&route, &mut encoded, &outcome, bound)?;
         }
         encoded_scenarios.push(encoded);
     }
     encoded_scenarios.sort_unstable();
     let mut encoded = Vec::new();
     for scenario in encoded_scenarios {
-        append(&mut encoded, &scenario, bound)?;
+        append(&route, &mut encoded, &scenario, bound)?;
     }
     Ok(encoded)
 }
 
-fn rational_text(value: &Rational) -> String {
-    format!("{}/{}", value.numerator(), value.denominator())
-}
-
 /// Construct the initial deterministic support.
-pub(crate) fn initial(state: ModelSimState, monitors: Vec<Vec<u8>>) -> PlanScenario {
-    PlanScenario {
+///
+/// # Errors
+/// The kernel stop of building the unit mass under `ctx`.
+pub(crate) fn initial(
+    state: ModelSimState,
+    monitors: Vec<Vec<u8>>,
+    ctx: &EvalContext<'_>,
+) -> Result<PlanScenario, Stop> {
+    Ok(PlanScenario {
         outcomes: vec![PlanOutcome {
             state,
-            probability: Rational::from_integer(filament_exact::Integer::one()),
+            probability: route::one(&RouteParts::of(ctx))?,
             monitors,
         }],
-    }
+    })
 }
 
 #[cfg(test)]

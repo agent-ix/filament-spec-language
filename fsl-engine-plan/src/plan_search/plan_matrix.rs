@@ -3,17 +3,15 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{Integer, NonZeroInteger, Rational};
+use filament_exact::{Integer, IntegerArithmetic, Rational};
 use fsl_engine_kernel::zone_check::dbm::Dbm;
-use fsl_eval::automaton::{
-    fund_plan_matrix, plan_clock_bound, plan_clock_ratio, policy_number, AutomatonError,
-    PolicyStateError,
-};
+use fsl_eval::automaton::{AutomatonError, PolicyStateError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
 
-use super::timed_regions::PlanZones;
+use super::timed_regions::{kernel_stop, PlanZones};
+use crate::route;
 
 type Stop = PlanRegionFailure;
 
@@ -280,43 +278,53 @@ impl Matrix {
 
 impl PlanZones<'_, '_> {
     pub(super) fn sum(&self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
-        self.scalar(|admission| left.add_reserved(right, admission))
+        route::integer(IntegerArithmetic::Add(left, right), &self.exec).map_err(kernel_stop)
     }
 
     pub(super) fn difference(&self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
-        self.scalar(|admission| left.sub_reserved(right, admission))
+        route::integer(IntegerArithmetic::Subtract(left, right), &self.exec).map_err(kernel_stop)
+    }
+
+    pub(super) fn product(&self, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
+        route::integer(IntegerArithmetic::Multiply(left, right), &self.exec).map_err(kernel_stop)
     }
 
     pub(super) fn order(&self, left: &Integer, right: &Integer) -> Result<Ordering, Stop> {
-        policy_number(self.system, |mut funding| {
-            left.compare_with_funding(right, &mut funding)
-        })
-        .map_err(Into::into)
+        route::order(left, right, &self.exec).map_err(kernel_stop)
     }
 
     pub(super) fn ratio(&self, value: &Integer, scale: &Integer) -> Result<Rational, Stop> {
-        plan_clock_ratio(self.system, value, scale).map_err(Into::into)
+        if scale.is_zero() {
+            return Err(PolicyStateError::Invalid.into());
+        }
+        route::ratio(value, scale, &self.exec).map_err(kernel_stop)
     }
 
-    pub(super) fn scalar(
+    /// The integral matrix coordinate of `bound` in this word's scale. Idle
+    /// timestamps past the cut keep the common physical cut index.
+    pub(super) fn clock_bound(
         &self,
-        operation: impl FnOnce(
-            &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        ) -> Result<Integer, filament_exact::IntegerReserveError>,
-    ) -> Result<Integer, Stop> {
-        let value = fund_plan_matrix(self.system, |admission, _| operation(admission))?.map_err(
-            |original| match original {
-                filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid,
-                filament_exact::IntegerReserveError::Allocation { requested } => {
-                    PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation {
-                        requested,
-                    })
-                }
-            },
-        )?;
-        fund_plan_matrix(self.system, |admission, _| admission.integer(&value))?
-            .map_err(PolicyStateError::from)?;
-        Ok(value)
+        position: usize,
+        start: usize,
+        bound: &Rational,
+    ) -> Result<(usize, usize, Integer), Stop> {
+        let value = route::scaled_clock(self.scale, bound, &self.exec)
+            .map_err(kernel_stop)?
+            .ok_or(PolicyStateError::Invalid)?;
+        let (row, column) = (position.min(self.cut), start.min(self.cut));
+        if position <= self.cut && start <= self.cut {
+            return Ok((row, column, value));
+        }
+        let time = Integer::from(position.saturating_sub(self.cut) as u64);
+        let origin = Integer::from(start.saturating_sub(self.cut) as u64);
+        let difference = self.difference(&time, &origin)?;
+        let adjustment = self.product(&difference, self.scale)?;
+        Ok((row, column, self.difference(&value, &adjustment)?))
+    }
+
+    /// The exact quotient of an even `sum` by two.
+    pub(super) fn half(&self, sum: &Integer) -> Result<Integer, Stop> {
+        route::floor_quotient(sum, &Integer::from(2_u64), &self.exec).map_err(kernel_stop)
     }
 }
 
@@ -384,10 +392,8 @@ impl PlanZones<'_, '_> {
                 _ => &grid,
             };
             let sum = self.sum(&low, high)?;
-            let two = Integer::from(2_u64);
             if sum.is_even() {
-                let divisor = NonZeroInteger::try_from(&two).map_err(|_| invalid())?;
-                self.scalar(|budget| sum.exact_div_reserved(divisor, budget))?
+                self.half(&sum)?
             } else {
                 zone.double(self)?;
                 *scale = self.sum(scale, scale)?;
@@ -428,8 +434,7 @@ impl PlanZones<'_, '_> {
         reversed: bool,
         strict: bool,
     ) -> Result<Option<Matrix>, Stop> {
-        let (left, right, value) =
-            plan_clock_bound(self.system, self.scale, self.cut, position, start, bound)?;
+        let (left, right, value) = self.clock_bound(position, start, bound)?;
         let (left, right, value) = if reversed {
             (right, left, self.difference(&Integer::zero(), &value)?)
         } else {

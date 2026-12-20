@@ -12,6 +12,7 @@ use fsl_eval::simulation::model::{
     SharedClauseOutcome, TimedSystem,
 };
 use fsl_eval::automaton::{Letter, TimedClaim};
+use fsl_eval::context::EvalContext;
 use fsl_replay_base::plan_certificate_transport::CertificateStep;
 use ix_trace_rs::implements;
 
@@ -52,11 +53,17 @@ pub trait PlanOperations<R> {
     /// Whether equal nodes may merge prefixes.
     fn merges_prefixes(&self, rules: &R) -> bool;
     /// Order an original step.
-    fn step_key(&self, rules: &mut R, step: &Self::Step) -> Result<Self::StepKey, Self::Stop>;
+    fn step_key(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+        step: &Self::Step,
+    ) -> Result<Self::StepKey, Self::Stop>;
     /// Attach caller-specific data after expansion.
     fn prepare_step(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         step: &Self::Step,
         post: &ModelSimState,
@@ -67,6 +74,7 @@ pub trait PlanOperations<R> {
     fn prepare_replayed_step(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         step: &Self::Step,
         post: &ModelSimState,
@@ -92,13 +100,19 @@ pub trait PlanOperations<R> {
         false
     }
     /// Number of original ordered instances for the dense policy.
-    fn dense_policy_instances(&self, _rules: &mut R, _policy: usize) -> Result<usize, Self::Stop> {
+    fn dense_policy_instances(
+        &self,
+        _rules: &mut R,
+        _ctx: &mut EvalContext<'_>,
+        _policy: usize,
+    ) -> Result<usize, Self::Stop> {
         Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }
     /// Read the dense producer negation and original letters for one instance.
     fn dense_policy_words<'r>(
         &self,
         _rules: &'r mut R,
+        _ctx: &mut EvalContext<'_>,
         _policy: usize,
         _instance: usize,
         _history: &[&ModelSimState],
@@ -128,6 +142,7 @@ pub trait PlanOperations<R> {
     fn objective_at_elapsed(
         &self,
         _rules: &mut R,
+        _ctx: &mut EvalContext<'_>,
         _plan: PlanPrefix<'_, Self::Step>,
         elapsed: &Rational,
     ) -> Result<Rational, Self::Stop> {
@@ -163,19 +178,29 @@ pub trait PlanOperations<R> {
     /// Selected policy count in request order.
     fn policy_count(&self, rules: &R) -> usize;
     /// Check empty instances before exploration.
-    fn has_empty_policy_instance(&self, rules: &mut R) -> Result<bool, Self::Stop>;
+    fn has_empty_policy_instance(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, Self::Stop>;
     /// Fund the policy vector before retaining monitors.
-    fn policy_states(&self, rules: &mut R) -> Result<Vec<Vec<u8>>, Self::Stop>;
+    fn policy_states(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Vec<u8>>, Self::Stop>;
     /// Fund an independent monitor copy on the original ledger.
     fn copy_policy_states(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         monitors: &[Vec<u8>],
     ) -> Result<Vec<Vec<u8>>, Self::Stop>;
     /// Compare monitor bytes through their ledger.
     fn compare_policy_states(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         left: &[Vec<u8>],
         right: &[Vec<u8>],
     ) -> Result<std::cmp::Ordering, Self::Stop>;
@@ -183,6 +208,7 @@ pub trait PlanOperations<R> {
     fn push_policy_index(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         bucket: &mut Vec<usize>,
         node: usize,
     ) -> Result<(), Self::Stop>;
@@ -190,6 +216,7 @@ pub trait PlanOperations<R> {
     fn policy_start(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         policy: usize,
         state: &ModelSimState,
     ) -> Result<MonitorStep, Self::Stop>;
@@ -197,6 +224,7 @@ pub trait PlanOperations<R> {
     fn policy_advance(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         policy: usize,
         monitor: &[u8],
         step: &Self::Step,
@@ -206,17 +234,24 @@ pub trait PlanOperations<R> {
     fn policy_accepts(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         policy: usize,
         monitor: &[u8],
         prefix: PlanPrefix<'_, Self::Step>,
         last: &ModelSimState,
     ) -> Result<bool, Self::Stop>;
     /// Evaluate the goal over the original prefix.
-    fn goal(&self, rules: &mut R, prefix: PlanPrefix<'_, Self::Step>) -> Result<bool, Self::Stop>;
+    fn goal(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+        prefix: PlanPrefix<'_, Self::Step>,
+    ) -> Result<bool, Self::Stop>;
     /// Read a typed step cost on the original session.
     fn step_cost_typed(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         index: usize,
     ) -> Result<Option<StepTotal>, Self::Stop>;
@@ -224,6 +259,7 @@ pub trait PlanOperations<R> {
     fn extend_step_sum(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &StepTotal,
         cost: &StepTotal,
@@ -232,6 +268,7 @@ pub trait PlanOperations<R> {
     fn add_objective_values(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         left: &Rational,
         right: &Rational,
     ) -> Result<Option<Rational>, Self::Stop>;
@@ -239,12 +276,14 @@ pub trait PlanOperations<R> {
     fn objective_offset(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<Rational>, Self::Stop>;
     /// Complete the objective from accumulated costs.
     fn step_sum_objective(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &Rational,
     ) -> Result<Option<Rational>, Self::Stop>;
@@ -252,16 +291,16 @@ pub trait PlanOperations<R> {
     fn objective(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<Rational>, Self::Stop>;
     /// Preserve undefined and NaN distinctions.
     fn objective_evaluation(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<ObjectiveEvaluation, Self::Stop>;
-    /// Begin replay under the original owner's allowance.
-    fn begin_replay(&self, rules: &mut R);
     /// Wrap an ordinary native invocation.
     fn wrap_transition(&self, invocation: ModelTransition) -> Self::Step;
     /// Retain a completed invocation on the original session.
@@ -272,6 +311,7 @@ pub trait PlanOperations<R> {
         receiver: &ObjectReference,
         arguments: &[Value],
         system: &ModelSystem<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self::Step, Self::Stop>;
     /// Retain a representative draw and scheduled identity.
     fn retain_action_step(
@@ -279,6 +319,7 @@ pub trait PlanOperations<R> {
         action: &Action,
         draw: &Draw,
         system: &ModelSystem<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self::Step, Self::Stop>;
     /// Borrow the original invocation.
     fn invocation<'s>(&self, step: &'s Self::Step) -> &'s ModelTransition;

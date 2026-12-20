@@ -3,17 +3,19 @@
 
 use super::plan_matrix::Matrix;
 use filament_exact::Integer;
-use fsl_eval::automaton::{plan_clock_bound, PolicyStateError, TimedClaim};
+use fsl_eval::automaton::{PolicyStateError, TimedClaim};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, ModelSimState, PlanRegionFailure};
 
 use super::dense_tail;
-use super::timed_regions::PlanZones;
+use super::timed_regions::{kernel_stop, PlanZones};
 use crate::plan_source::PlanOperations;
+use crate::route::RouteParts;
 
 pub(super) fn partition<R, O: PlanOperations<R>>(
     owner: &mut PlanZones<'_, '_>,
     ops: &O,
-    rules: &mut R,
+    (rules, ctx): (&mut R, &mut EvalContext<'_>),
     mut undecided: Vec<Matrix>,
     histories: &[Vec<&ModelSimState>],
     state_limit: u64,
@@ -23,8 +25,7 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
     let mut rejected = Vec::new();
     let mut maximum = Integer::zero();
     for bound in ops.dense_policy_bounds(rules).filter(|_| prefix_policy.is_none()) {
-        let (_, _, value) = plan_clock_bound(owner.system, owner.scale, 0, 0, 0, bound)
-            .map_err(|error| convert(PlanRegionFailure::from(error)))?;
+        let (_, _, value) = owner.clock_bound(0, 0, bound).map_err(convert)?;
         if owner.order(&value, &maximum).map_err(convert)?.is_gt() {
             maximum = value;
         }
@@ -37,22 +38,29 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
             if undecided.is_empty() {
                 break;
             }
-            if prefix_policy.is_none() && !quiescent(ops, rules, history)? {
+            if prefix_policy.is_none() && !quiescent(ops, rules, ctx, history)? {
                 owner
                     .reserve(&mut rejected, undecided.len())
                     .map_err(convert)?;
                 rejected.append(&mut undecided);
                 break;
             }
-            for instance in 0..ops.dense_policy_instances(rules, policy)? {
-                let (machine, words) =
-                    ops.dense_policy_words(rules, policy, instance, history, state_limit, prefix_policy.is_some())?;
+            for instance in 0..ops.dense_policy_instances(rules, ctx, policy)? {
+                let (machine, words) = ops.dense_policy_words(
+                    rules,
+                    ctx,
+                    policy,
+                    instance,
+                    history,
+                    state_limit,
+                    prefix_policy.is_some(),
+                )?;
                 for letters in &words {
                     TimedClaim::begin_plan_word(
                         machine,
                         state_limit,
-                        owner.system.exec().bounds(),
-                        owner.system.exec().storage().budget(),
+                        owner.exec.bounds(),
+                        owner.exec.storage(),
                     )
                         .map_err(PolicyStateError::from)
                         .map_err(PlanRegionFailure::from)
@@ -80,55 +88,56 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
     Ok((undecided, rejected))
 }
 
-fn quiescent<R, O: PlanOperations<R>>(ops: &O, rules: &R, history: &[&ModelSimState]) -> Result<bool, O::Stop> {
+fn quiescent<R, O: PlanOperations<R>>(
+    ops: &O,
+    rules: &R,
+    ctx: &mut EvalContext<'_>,
+    history: &[&ModelSimState],
+) -> Result<bool, O::Stop> {
     let timed = ops.dense_timed_system(rules).ok_or(PolicyStateError::Invalid)?;
     let last = history.last().copied().ok_or(PolicyStateError::Invalid)?;
-    fsl_eval::automaton::policy_plan_quiescence(timed, last)?
+    fsl_eval::automaton::policy_plan_quiescence(timed, last, ctx)?
         .map_err(|error| ops.timed_read_stop(error.into()))
 }
 
-use filament_exact::Cancel;
 use fsl_eval::automaton::grow_policy_storage;
-use fsl_eval::simulation::model::{ModelSystem, NativeWeightedPlanScenario};
+use fsl_eval::simulation::model::{ModelSystem, NativeWeightedPlanHistory, NativeWeightedPlanScenario};
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 
 use super::timed_regions::Regions;
 
 pub(super) fn history<'s>(
-    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     states: impl ExactSizeIterator<Item = &'s ModelSimState>,
 ) -> Result<Vec<&'s ModelSimState>, PlanRegionFailure> {
     let mut result = Vec::new();
-    grow_policy_storage(&mut result, states.len(), system.exec().bounds(), system.exec().storage().budget())?;
+    grow_policy_storage(&mut result, states.len(), ctx)?;
     result.extend(states);
     Ok(result)
 }
 
 pub(super) fn weighted_histories<'s>(
-    system: &ModelSystem<'_>,
     support: &'s [NativeWeightedPlanScenario],
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<Vec<&'s ModelSimState>>, PlanRegionFailure> {
     let mut histories = Vec::new();
     let mut identities = Vec::new();
     for native in support.iter().flatten() {
-        let identity = std::sync::Arc::as_ptr(native);
+        let identity: *const NativeWeightedPlanHistory = native.as_ref();
         if identities.contains(&identity) {
             continue;
         }
-        grow_policy_storage(&mut identities, 1, system.exec().bounds(), system.exec().storage().budget())?;
+        grow_policy_storage(&mut identities, 1, ctx)?;
         identities.push(identity);
-        grow_policy_storage(&mut histories, 1, system.exec().bounds(), system.exec().storage().budget())?;
-        histories.push(history(
-            system,
-            native.states.iter().map(std::sync::Arc::as_ref),
-        )?);
+        grow_policy_storage(&mut histories, 1, ctx)?;
+        histories.push(history(ctx, native.states.iter().map(AsRef::as_ref))?);
     }
     Ok(histories)
 }
 
 pub(super) fn schedules<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     ops: &O,
     rules: &mut R,
     regions: Regions,
@@ -149,7 +158,7 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
     let Regions { scale, cut, phases } = regions;
     let mut owner = PlanZones {
         system,
-        cancel,
+        exec: RouteParts::of(ctx),
         scale: &scale,
         cut,
     };
@@ -162,7 +171,7 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
         dense_cells.push(Matrix::from_schedule(&mut owner, &phase).map_err(convert)?);
     }
     let (admitted, rejected) =
-        partition(&mut owner, ops, rules, dense_cells, histories, state_limit, None)?;
+        partition(&mut owner, ops, (&mut *rules, &mut *ctx), dense_cells, histories, state_limit, None)?;
     let mut schedules = Vec::new();
     let mut evidence = Vec::new();
     for (cell, rejects) in rejected
@@ -184,7 +193,7 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
 
 pub(super) fn accepts_at<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     ops: &O,
     rules: &mut R,
     histories: &[Vec<&ModelSimState>],
@@ -198,6 +207,7 @@ pub(super) fn accepts_at<R, O: PlanOperations<R>>(
     let scale = fsl_eval::automaton::plan_clock_scale(
         timed,
         stamps.iter().chain(ops.dense_policy_bounds(rules)),
+        ctx,
     )?;
     let cut = stamps
         .len()
@@ -205,7 +215,7 @@ pub(super) fn accepts_at<R, O: PlanOperations<R>>(
         .ok_or_else(|| O::Stop::from(PolicyStateError::Invalid))?;
     let mut owner = PlanZones {
         system,
-        cancel,
+        exec: RouteParts::of(ctx),
         scale: &scale,
         cut,
     };
@@ -223,14 +233,15 @@ pub(super) fn accepts_at<R, O: PlanOperations<R>>(
     let mut cells = Vec::new();
     owner.reserve(&mut cells, 1).map_err(convert)?;
     cells.push(exact);
-    let (_, rejected) = partition(&mut owner, ops, rules, cells, histories, state_limit, None)?;
+    let (_, rejected) =
+        partition(&mut owner, ops, (&mut *rules, &mut *ctx), cells, histories, state_limit, None)?;
     Ok(rejected.is_empty())
 }
 
 pub(super) fn viable_prefix<R, O: PlanOperations<R>>(
     owner: &mut PlanZones<'_, '_>,
     ops: &O,
-    rules: &mut R,
+    (rules, ctx): (&mut R, &mut EvalContext<'_>),
     phases: &[fsl_engine_kernel::zone_check::dbm::Dbm],
     histories: &[Vec<&ModelSimState>],
     state_limit: u64,
@@ -241,7 +252,7 @@ pub(super) fn viable_prefix<R, O: PlanOperations<R>>(
         if policy.is_some_and(|selected| selected != index) || !ops.is_dense_policy(rules, index) {
             continue;
         }
-        (cells, _) = partition(owner, ops, rules, cells, histories, state_limit, Some(index))?;
+        (cells, _) = partition(owner, ops, (&mut *rules, &mut *ctx), cells, histories, state_limit, Some(index))?;
         if cells.is_empty() {
             return Ok(false);
         }

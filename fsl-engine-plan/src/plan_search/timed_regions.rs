@@ -2,15 +2,15 @@
 //! The producer's original DBM algebra for one dense native plan word.
 
 use filament_exact::{
-    Bounds, Cancel, IdentityCopyError, Integer, IntegerReserveError, LimitKind, Needed, NonZeroInteger,
-    ObjectReference, Rational, Stop, StorageBudget, Value,
+    Bounds, Cancel, Integer, IntegerArithmetic, LimitKind, Needed, ObjectReference, Rational,
+    Stop, StorageBudget, Value,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::zone_check::dbm::{Bound, ConstraintEffect, Dbm, DbmError};
 use fsl_eval::automaton::{
-    fund_plan_matrix, grow_policy_storage, plan_clock_bound, plan_clock_ratio, plan_clock_scale,
-    policy_states_equal, policy_timed_initial, AutomatonError, PolicyStateError,
+    plan_clock_scale, policy_states_equal, policy_timed_initial, AutomatonError, PolicyStateError,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::plan_zone::JointClockZone;
 use fsl_eval::simulation::model::{
     native_plan_regions, ModelSimState, ModelSystem, PlanRegionFailure, TimedSystem,
@@ -18,11 +18,20 @@ use fsl_eval::simulation::model::{
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
 
+use crate::route::{self, RouteParts};
+
 pub(super) struct PlanZones<'s, 'a> {
     pub(super) system: &'s ModelSystem<'a>,
-    pub(super) cancel: &'s Cancel,
+    /// The route's bounds and builder budget; the evaluation context itself
+    /// is lent to the native region relation while this owner is borrowed.
+    pub(super) exec: RouteParts<'s>,
     pub(super) scale: &'s Integer,
     pub(super) cut: usize,
+}
+
+/// The plan-region failure of a kernel stop: the stop itself, unchanged.
+pub(super) fn kernel_stop(stop: Stop) -> PlanRegionFailure {
+    PolicyStateError::from(stop).into()
 }
 
 impl PlanZones<'_, '_> {
@@ -41,11 +50,7 @@ impl PlanZones<'_, '_> {
 
     /// Observe cancellation before a bounded stride of region work.
     pub(super) fn poll(&self) -> Result<(), PlanRegionFailure> {
-        self.system
-            .exec()
-            .bounds()
-            .poll()
-            .map_err(|stop| PolicyStateError::Stopped(stop).into())
+        self.exec.bounds().poll().map_err(kernel_stop)
     }
 
     #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
@@ -68,10 +73,7 @@ impl PlanZones<'_, '_> {
         bytes: Option<usize>,
     ) -> Result<(), PlanRegionFailure> {
         let bytes = u64::try_from(bytes.ok_or_else(capacity)?).map_err(|_| capacity())?;
-        let exec = self.system.exec();
-        admit_witness(exec.bounds(), exec.storage().budget(), bits, bytes)
-            .map_err(PolicyStateError::Stopped)?;
-        Ok(())
+        admit_witness(self.exec.bounds(), self.exec.storage(), bits, bytes).map_err(kernel_stop)
     }
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
@@ -93,10 +95,12 @@ impl PlanZones<'_, '_> {
                 };
                 let scalar = reverse.then_some(bits);
                 self.admit_scalar(scalar, bytes)?;
-                Ok(Some((
-                    Integer::from_big(if reverse { -value } else { value }),
-                    strict,
-                )))
+                let coordinate = route::from_big(
+                    &if reverse { -value } else { value },
+                    &self.exec,
+                )
+                .map_err(kernel_stop)?;
+                Ok(Some((coordinate, strict)))
             }
             Bound::Infinite => Ok(None),
         }
@@ -111,7 +115,10 @@ impl PlanZones<'_, '_> {
             for right in 0..dim {
                 let bound = self.copy_bound(zone.bound(left, right).map_err(shape)?)?;
                 cell.push(match bound {
-                    Bound::Finite { value, strict } => Some((Integer::from_big(value), strict)),
+                    Bound::Finite { value, strict } => Some((
+                        route::from_big(&value, &self.exec).map_err(kernel_stop)?,
+                        strict,
+                    )),
                     Bound::Infinite => None,
                 });
             }
@@ -135,7 +142,11 @@ impl PlanZones<'_, '_> {
         -> Result<Option<(Rational, bool)>, PlanRegionFailure> {
         match self.copy_bound(zone.bound(left, right).map_err(shape)?)? {
             Bound::Finite { value, strict } => Ok(Some((
-                fsl_eval::automaton::plan_clock_ratio(self.system, &Integer::from_big(value), self.scale)?, strict,
+                self.ratio(
+                    &route::from_big(&value, &self.exec).map_err(kernel_stop)?,
+                    self.scale,
+                )?,
+                strict,
             ))),
             Bound::Infinite => Ok(None),
         }
@@ -149,20 +160,14 @@ impl PlanZones<'_, '_> {
         mut zone: Dbm,
         minimize_elapsed: bool,
     ) -> Result<(Vec<Rational>, Rational, bool), PlanRegionFailure> {
-        let bits = self.scale.magnitude_bits();
-        self.admit_scalar(
-            None,
-            Some(self.scale.copy_footprint().bytes),
-        )?;
-        let mut scale = self.scale.try_clone().map_err(|original| match original {
-            filament_exact::IntegerCopyError::Allocation { requested } => {
-                PolicyStateError::NativeCopy(IdentityCopyError::Allocation { requested })
-            }
-        })?;
+        let mut scale = self
+            .scale
+            .checked_copy(self.exec.bounds(), self.exec.storage())
+            .map_err(kernel_stop)?;
         let (lower, open) = self
             .witness_bound(&zone, 0, self.cut, true)?
             .ok_or_else(broken)?;
-        let endpoint = plan_clock_ratio(self.system, &lower, &scale)?;
+        let endpoint = self.ratio(&lower, &scale)?;
         if minimize_elapsed && self.cut != 0 {
             self.fix_difference(&mut zone, 0, self.cut, &mut scale)?;
         }
@@ -189,64 +194,23 @@ impl PlanZones<'_, '_> {
         let value = if open {
             // The path's timestamps are nondecreasing, and the grid selects
             // a high endpoint no more than one unit beyond this lower bound.
-            let bits = low.magnitude_bits().saturating_add(1);
-            self.admit_scalar(
-                Some(bits),
-                Some(0),
-            )?;
-            let grid = fund_plan_matrix(self.system, |admission, _| {
-                low.add_reserved(&Integer::one(), admission)
-            })?
-            .map_err(integer_failure)?;
+            let grid = self.sum(&low, &Integer::one())?;
             let high = match self.witness_bound(zone, later, earlier, false)? {
                 Some((high, _)) => grid.min(high),
                 None => grid,
             };
-            let bits = low.magnitude_bits().max(high.magnitude_bits()).saturating_add(1);
-            self.admit_scalar(
-                Some(bits),
-                Some(0),
-            )?;
-            let sum = fund_plan_matrix(self.system, |admission, _| {
-                low.add_reserved(&high, admission)
-            })?
-            .map_err(integer_failure)?;
-            let two = Integer::from(2_u64);
+            let sum = self.sum(&low, &high)?;
             if sum.is_even() {
-                let divisor = NonZeroInteger::try_from(&two).map_err(|_| broken())?;
-                let bits = sum.magnitude_bits().max(two.magnitude_bits());
-                self.admit_scalar(
-                    Some(bits),
-                    Some(0),
-                )?;
-                fund_plan_matrix(self.system, |admission, _| {
-                    sum.exact_div_reserved(divisor, admission)
-                })?
-                .map_err(integer_failure)?
+                self.half(&sum)?
             } else {
-                let dim = zone.dim();
                 self.poll()?;
-                zone.double_admitted(|bits, _work, bytes| {
-                    self.admit_scalar(
-                        Some(bits),
-                        bytes,
-                    )
-                })?;
-                let bits = scale.magnitude_bits().saturating_add(two.magnitude_bits());
-                self.admit_scalar(
-                    Some(bits),
-                    Some(0),
-                )?;
-                *scale = fund_plan_matrix(self.system, |admission, _| {
-                    scale.mul_reserved(&two, admission)
-                })?
-                .map_err(integer_failure)?;
+                zone.double_admitted(|bits, _work, bytes| self.admit_scalar(Some(bits), bytes))?;
+                *scale = self.sum(scale, scale)?;
                 sum
             }
         } else {
             low
         };
-        let dim = zone.dim();
         self.poll()?;
         let bits = value.magnitude_bits();
         // The first BigInt borrow builds its owned image. Admit the image,
@@ -258,13 +222,12 @@ impl PlanZones<'_, '_> {
         } else {
             Some(0)
         };
-        let image = digits
-            .and_then(|bytes| bytes.checked_add(core::mem::size_of::<Bound>()))
-            .and_then(|bytes| bytes.checked_add(value.copy_footprint().bytes));
+        let image = digits.and_then(|bytes| bytes.checked_add(core::mem::size_of::<Bound>()));
         self.admit_scalar(None, image)?;
+        let magnitude = route::to_big(&value, &self.exec).map_err(kernel_stop)?;
         for (left, right, reverse) in [(later, earlier, false), (earlier, later, true)] {
             self.admit_scalar(None, digits)?;
-            let coordinate = value.as_big().clone();
+            let coordinate = magnitude.clone();
             let bound = Bound::le(if reverse { -coordinate } else { coordinate });
             zone.constrain_admitted(
                 left,
@@ -282,7 +245,7 @@ impl PlanZones<'_, '_> {
         if zone.is_empty() {
             return Err(broken());
         }
-        Ok(plan_clock_ratio(self.system, &value, scale)?)
+        self.ratio(&value, scale)
     }
 }
 
@@ -415,23 +378,12 @@ fn limb_bytes(bits: u64) -> Option<usize> {
     usize::try_from(bits.div_ceil(32)).ok()?.checked_mul(4)
 }
 
-#[implements("FR-1011-AC-2")]
-fn integer_failure(original: IntegerReserveError) -> PolicyStateError {
-    match original {
-        IntegerReserveError::Denied => PolicyStateError::Invalid,
-        IntegerReserveError::Allocation { requested } => {
-            PolicyStateError::NativeCopy(IdentityCopyError::Allocation { requested })
-        }
-    }
-}
-
 impl JointClockZone for PlanZones<'_, '_> {
     type Zone = Dbm;
     type Stop = PlanRegionFailure;
 
     fn reserve<T>(&mut self, entries: &mut Vec<T>, additional: usize) -> Result<(), Self::Stop> {
-        grow_policy_storage(entries, additional, self.system.exec().bounds(), self.system.exec().storage().budget())?;
-        Ok(())
+        route::growth(entries, additional, &self.exec).map_err(kernel_stop)
     }
 
     fn visit(&mut self) -> Result<(), Self::Stop> {
@@ -439,7 +391,7 @@ impl JointClockZone for PlanZones<'_, '_> {
     }
 
     fn cancel(&self) -> &Cancel {
-        self.cancel
+        self.exec.bounds().cancel()
     }
 
     fn copy_zone(&mut self, zone: &Dbm) -> Result<Dbm, Self::Stop> {
@@ -456,15 +408,14 @@ impl JointClockZone for PlanZones<'_, '_> {
         reversed: bool,
         strict: bool,
     ) -> Result<Option<Dbm>, Self::Stop> {
-        let (left, right, value) =
-            plan_clock_bound(self.system, self.scale, self.cut, position, start, bound)?;
+        let (left, right, value) = self.clock_bound(position, start, bound)?;
         let (left, right, value) = if reversed {
-            (right, left, value.neg())
+            (right, left, self.difference(&Integer::zero(), &value)?)
         } else {
             (left, right, value)
         };
         let constraint = Bound::Finite {
-            value: value.as_big().clone(),
+            value: route::to_big(&value, &self.exec).map_err(kernel_stop)?,
             strict,
         };
         let effect = zone
@@ -475,7 +426,6 @@ impl JointClockZone for PlanZones<'_, '_> {
         }
         let mut refined = self.copy_zone(zone)?;
         if matches!(effect, ConstraintEffect::Tightens) {
-            let dim = refined.dim();
             self.poll()?;
             refined.constrain(left, right, constraint).map_err(shape)?;
         }
@@ -483,11 +433,8 @@ impl JointClockZone for PlanZones<'_, '_> {
     }
 }
 
-fn capacity() -> PlanRegionFailure {
-    PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Capacity {
-        requested: usize::MAX,
-    })
-    .into()
+pub(super) fn capacity() -> PlanRegionFailure {
+    kernel_stop(route::capacity(usize::MAX))
 }
 
 fn shape(_: DbmError) -> PlanRegionFailure {
@@ -561,14 +508,14 @@ pub(super) struct Regions {
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
 pub(super) fn native_regions<'a, 'state, 'policy>(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     timed: &TimedSystem<'_, '_>,
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
     goals: &'policy [(bool, Rational)],
     policy_bounds: impl Iterator<Item = &'policy Rational>,
 ) -> Result<Option<Regions>, PlanRegionFailure> {
-    let initial = policy_timed_initial(timed)?.map_err(|stop| {
+    let initial = policy_timed_initial(timed, ctx)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
     })?;
     let Some(first) = states.clone().next() else {
@@ -576,12 +523,7 @@ pub(super) fn native_regions<'a, 'state, 'policy>(
     };
     let mut matched = None;
     for state in initial {
-        if policy_states_equal(
-            system,
-            state.discrete(),
-            first,
-            system.exec().bounds(), system.exec().storage().budget(),
-        )? {
+        if policy_states_equal(system, state.discrete(), first, ctx)? {
             matched = Some(state);
             break;
         }
@@ -590,12 +532,14 @@ pub(super) fn native_regions<'a, 'state, 'policy>(
         return Ok(None);
     };
     let scale = plan_clock_scale(
-        timed, goals.iter().map(|(_, bound)| bound).chain(policy_bounds),
+        timed,
+        goals.iter().map(|(_, bound)| bound).chain(policy_bounds),
+        ctx,
     )?;
     let cut = invocations.len();
     let mut owner = PlanZones {
         system,
-        cancel,
+        exec: RouteParts::of(ctx),
         scale: &scale,
         cut,
     };
@@ -609,13 +553,14 @@ pub(super) fn native_regions<'a, 'state, 'policy>(
         invocations,
         &mut owner,
         root,
-        |owner, zone, _| {
+        |owner, zone, _, _| {
             partition_goal_comparisons(owner, zone, cut, goals, |owner, cell| {
                 owner.reserve(&mut phases, 1)?;
                 phases.push(cell);
                 Ok(())
             })
         },
+        ctx,
     )?;
     Ok((!phases.is_empty()).then_some(Regions {
         scale,
@@ -628,7 +573,7 @@ pub(super) fn native_regions<'a, 'state, 'policy>(
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
 pub(super) fn schedules(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
     regions: Regions,
 
     minimize_elapsed: bool,
@@ -647,7 +592,7 @@ pub(super) fn schedules(
     } = regions;
     let mut owner = PlanZones {
         system,
-        cancel,
+        exec: RouteParts::of(ctx),
         scale: &scale,
         cut,
     };
