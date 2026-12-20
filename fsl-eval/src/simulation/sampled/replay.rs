@@ -265,7 +265,11 @@ impl<'r> RecordedDraws<'r> {
     /// one-item choice, which draws nothing; otherwise the next recorded
     /// draw, which must be an item draw at the next choice index whose item
     /// is the one [`weighted_choice_counted`] derives there.
-    pub(crate) fn choose(&mut self, weights: &[Rational]) -> Result<usize, Departs> {
+    pub(crate) fn choose(
+        &mut self,
+        weights: &[Rational],
+        ctx: &EvalContext<'_>,
+    ) -> Result<usize, Departs> {
         if weights.len() == 1 {
             return Ok(0);
         }
@@ -281,11 +285,12 @@ impl<'r> RecordedDraws<'r> {
         if draw.choice != Some(choice) {
             return Err(disagrees(draw.choice));
         }
-        let (derived, _) = weighted_choice_counted(self.at, weights);
+        let (derived, _) = weighted_choice_counted(self.at, weights, ctx.bounds(), ctx.builder());
         let derived = derived.map_err(|refusal| match refusal {
             WeightsRefusal::TotalAboveDrawRange(total) => {
                 Departs::from(SampleStop::TotalAboveDrawRange(total))
             }
+            WeightsRefusal::Stopped(stop) => Departs::from(stop),
             WeightsRefusal::Empty | WeightsRefusal::NotPositive { .. } => broken(),
         })?;
         if u32::try_from(derived).ok() != Some(selected) {
@@ -365,7 +370,7 @@ pub(crate) fn drawn_step(
         }
     }
     let total = super::total_weight(&weights, &numbers)?;
-    let selected = draws.choose(&weights)?;
+    let selected = draws.choose(&weights, ctx)?;
     let ((operation, enabled), weight) = operations
         .get(selected)
         .zip(weights.get(selected))
@@ -374,7 +379,7 @@ pub(crate) fn drawn_step(
     for _ in 0..enabled.len() {
         unit.push(numbers.one()?);
     }
-    let action = enabled.get(draws.choose(&unit)?).ok_or_else(broken)?;
+    let action = enabled.get(draws.choose(&unit, ctx)?).ok_or_else(broken)?;
     let mut random = Vec::new();
     for support in system.random_of_text(operation) {
         let items = sorted_by_key(support.items.iter().collect(), |item| {
@@ -384,7 +389,7 @@ pub(crate) fn drawn_step(
         for item in &items {
             weights.push(numbers.copy(&item.weight)?);
         }
-        let item = items.get(draws.choose(&weights)?).ok_or_else(broken)?;
+        let item = items.get(draws.choose(&weights, ctx)?).ok_or_else(broken)?;
         random.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
     }
     if let Some(excess) = draws.excess() {

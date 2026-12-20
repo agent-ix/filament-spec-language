@@ -24,7 +24,7 @@ use super::{
     check_rewards, draw_difference, drawn_step, Departs, SampledDisagreement, SampledReplayRefusal,
 };
 use crate::context::EvalContext;
-use crate::simulation::choice::{weighted_choice_counted, ChoicePoint};
+use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
 use crate::simulation::model::{
     quiescent_end, step_rewards, tick_actions, workload_weight, GuardedStep, ModelKeyError,
     MoveRefusal, ScheduledWindow, TimedBehaviour, TimedRaceStop, TimedSample, TimedSampleStop,
@@ -284,8 +284,16 @@ fn race_at(
             if weights.len() == 1 {
                 return Ok(0);
             }
-            let (selected, _) = weighted_choice_counted(ChoicePoint { choice, ..at }, weights);
-            let selected = selected.map_err(|_| not_admitted(step))?;
+            let (selected, _) = weighted_choice_counted(
+                ChoicePoint { choice, ..at },
+                weights,
+                ctx.bounds(),
+                ctx.builder(),
+            );
+            let selected = selected.map_err(|refusal| match refusal {
+                WeightsRefusal::Stopped(stop) => Departs::from(stop),
+                _ => not_admitted(step),
+            })?;
             ties.push(Draw {
                 choice: Some(choice),
                 value: DrawValue::Item {

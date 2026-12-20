@@ -293,7 +293,7 @@ impl StepDraws {
         clippy::result_large_err,
         reason = "FR-188 pins SampleStop::NotMarkov(NotMarkov), whose scheduled identity carries a receiver reference"
     )]
-    fn choose(&mut self, weights: &[Rational]) -> Result<usize, SampleStop> {
+    fn choose(&mut self, weights: &[Rational], ctx: &EvalContext<'_>) -> Result<usize, SampleStop> {
         if weights.len() == 1 {
             return Ok(0);
         }
@@ -303,10 +303,11 @@ impl StepDraws {
             step: self.step,
             choice: self.choice,
         };
-        let (selected, digests) = weighted_choice_counted(at, weights);
+        let (selected, digests) = weighted_choice_counted(at, weights, ctx.bounds(), ctx.builder());
         self.digests = self.digests.saturating_add(digests);
         let index = selected.map_err(|refusal| match refusal {
             WeightsRefusal::TotalAboveDrawRange(total) => SampleStop::TotalAboveDrawRange(total),
+            WeightsRefusal::Stopped(stop) => SampleStop::from(stop),
             // Checked weights are positive and every choice is over an
             // enabled, non-empty set.
             WeightsRefusal::Empty | WeightsRefusal::NotPositive { .. } => broken(),
@@ -696,7 +697,7 @@ fn take_step(
         }
     }
     let total = total_weight(&weights, &numbers)?;
-    let selected = draws.choose(&weights)?;
+    let selected = draws.choose(&weights, ctx)?;
     let ((operation, enabled), weight) = operations
         .get(selected)
         .zip(weights.get(selected))
@@ -705,7 +706,7 @@ fn take_step(
     for _ in 0..enabled.len() {
         unit.push(numbers.one()?);
     }
-    let action = enabled.get(draws.choose(&unit)?).ok_or_else(broken)?;
+    let action = enabled.get(draws.choose(&unit, ctx)?).ok_or_else(broken)?;
 
     let mut random = Vec::new();
     for support in system.random_of_text(operation) {
@@ -716,7 +717,7 @@ fn take_step(
         for item in &items {
             weights.push(numbers.copy(&item.weight)?);
         }
-        let item = items.get(draws.choose(&weights)?).ok_or_else(broken)?;
+        let item = items.get(draws.choose(&weights, ctx)?).ok_or_else(broken)?;
         random.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
     }
     let draw = action

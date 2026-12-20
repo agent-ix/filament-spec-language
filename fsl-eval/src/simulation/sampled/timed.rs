@@ -8,8 +8,10 @@ use filament_exact::{Integer, Rational, Stop, StorageBox};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
-use super::super::bounds::{exp_neg, ln, significant_floor};
-use super::super::choice::{uniform_grid_value, weighted_choice_counted, ChoicePoint};
+use super::super::bounds::{exp_neg, ln, significant_floor, BoundsFailure};
+use super::super::choice::{
+    uniform_grid_value, weighted_choice_counted, ChoicePoint, WeightsRefusal,
+};
 use super::super::model::DelayInterval;
 use super::held;
 use crate::context::EvalContext;
@@ -52,6 +54,15 @@ impl From<InternalFault> for TimedDelayRefusal {
 impl From<Stop> for TimedDelayRefusal {
     fn from(stop: Stop) -> Self {
         Self::Stopped(stop)
+    }
+}
+
+impl From<BoundsFailure> for TimedDelayRefusal {
+    fn from(failure: BoundsFailure) -> Self {
+        match failure {
+            BoundsFailure::Fault(fault) => Self::Internal(fault),
+            BoundsFailure::Stopped(stop) => Self::Stopped(stop),
+        }
     }
 }
 
@@ -149,7 +160,7 @@ pub fn draw_timed_delay(
         }
         DelayDistribution::Exponential { rate } => {
             let ranges = ranges(windows, None, ctx)?;
-            let u = grid(at, q)?;
+            let u = grid(at, q, ctx)?;
             let delay = conditioned_exponential(rate, &ranges, &u, q, ctx)?;
             Ok(TimedDelayDraw::on_grid(delay, q, ctx)?)
         }
@@ -181,8 +192,11 @@ fn draw_listed(
     if delays.is_empty() {
         return Err(TimedDelayRefusal::NoMass);
     }
-    let (selected, _) = weighted_choice_counted(at, weights);
-    let index = selected.map_err(|_| TimedDelayRefusal::NoMass)?;
+    let (selected, _) = weighted_choice_counted(at, weights, ctx.bounds(), ctx.builder());
+    let index = selected.map_err(|refusal| match refusal {
+        WeightsRefusal::Stopped(stop) => TimedDelayRefusal::Stopped(stop),
+        _ => TimedDelayRefusal::NoMass,
+    })?;
     let (Some(delay), Some(weight)) = (delays.get(index), weights.get(index)) else {
         return Err(TimedDelayRefusal::NoMass);
     };
@@ -332,7 +346,7 @@ fn draw_uniform(
         return Err(TimedDelayRefusal::UnboundedUniform);
     }
     if any_length(ranges, ctx)? {
-        let u = grid(at, q)?;
+        let u = grid(at, q, ctx)?;
         let delay = conditioned_uniform(ranges, &u, q, ctx)?;
         return Ok(TimedDelayDraw::on_grid(delay, q, ctx)?);
     }
@@ -381,8 +395,9 @@ fn conditioned_uniform(
     Err(TimedDelayRefusal::NoMass)
 }
 
-fn grid(at: ChoicePoint, q: u32) -> Result<Rational, TimedDelayRefusal> {
-    uniform_grid_value(at, q).ok_or(TimedDelayRefusal::GridExponent { q })
+fn grid(at: ChoicePoint, q: u32, ctx: &EvalContext<'_>) -> Result<Rational, TimedDelayRefusal> {
+    uniform_grid_value(at, q, ctx.bounds(), ctx.builder())?
+        .ok_or(TimedDelayRefusal::GridExponent { q })
 }
 
 /// The significant bits a conditioned survival value keeps, rounded down so
@@ -419,9 +434,9 @@ fn conditioned_exponential(
     let one = numbers.one()?;
     let zero = numbers.zero()?;
     let unbounded = numbers.div(&one, rate)?.ok_or(TimedDelayRefusal::NoMass)?;
-    let survival = |at: &Rational| -> Result<Rational, TimedDelayRefusal> {
+    let survival = |at: &Rational| -> Result<StorageBox<Rational>, TimedDelayRefusal> {
         let elapsed = numbers.sub(at, first)?;
-        Ok(exp_neg(&numbers.mul(rate, &elapsed)?)?.lower)
+        Ok(exp_neg(&numbers.mul(rate, &elapsed)?, ctx.bounds(), ctx.builder())?.lower)
     };
     let mut intervals = Vec::with_capacity(long.len());
     let mut total = numbers.zero()?;
@@ -429,7 +444,7 @@ fn conditioned_exponential(
         let from = survival(range.lower().0)?;
         let to = match range.upper() {
             Some((upper, _)) => survival(upper)?,
-            None => numbers.zero()?,
+            None => held(numbers.zero()?, ctx)?,
         };
         total = numbers.add(&total, &numbers.sub(&from, &to)?)?;
         intervals.push((range, from, to));
@@ -453,12 +468,12 @@ fn conditioned_exponential(
             return on_grid(end, range, q, ctx);
         }
         if !exact {
-            value = significant_floor(&value, SURVIVAL_BITS)?;
+            value = significant_floor(&value, SURVIVAL_BITS, ctx.bounds(), ctx.builder())?;
         }
         let inverse = numbers
             .div(&one, &value)?
             .ok_or(TimedDelayRefusal::NoMass)?;
-        let elapsed = ln(&inverse)?.upper;
+        let elapsed = ln(&inverse, ctx.bounds(), ctx.builder())?.upper;
         let elapsed = numbers
             .div(&elapsed, rate)?
             .ok_or(TimedDelayRefusal::NoMass)?;
