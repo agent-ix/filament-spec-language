@@ -42,6 +42,16 @@ impl Route for Exec<'_> {
     }
 }
 
+impl Route for filament_eval::Exec<'_> {
+    fn bounds(&self) -> &Bounds {
+        filament_eval::Exec::bounds(self)
+    }
+
+    fn storage(&self) -> &StorageBudget {
+        filament_eval::Exec::builder(self)
+    }
+}
+
 /// The route parts a checker keeps when the evaluation context itself is
 /// lent elsewhere: the same bounds and a handle on the same builder budget.
 pub(crate) struct RouteParts<'b> {

@@ -3,6 +3,7 @@
 //! on the kernel's bounded parse, arithmetic and IEEE rounding.
 
 use super::stop::membership_stop;
+use crate::certificate::exact_ops::Route;
 use filament_exact::{
     evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic, exact_to_ieee,
     Decimal, DecimalOperation, DecimalType, FloatType, IeeeFlag, IeeeFlags, IeeeValue, IeeeWidth,
@@ -13,7 +14,6 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::quantity::{UnitScope, UnitTable};
 use fsl_eval::value::stop::{into_stop, refused, undefined};
-use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 /// The conversion's result: the value and the loss its rounding recorded.
@@ -31,7 +31,7 @@ pub(super) fn convert(
     units: &UnitScope<'_>,
     target: &ValueType,
     source: &Value,
-    exec: &Exec<'_>,
+    exec: &(impl Route + ?Sized),
 ) -> Result<Converted, Stop> {
     let (text, input, profile) = match source {
         Value::Text(text) => (
@@ -43,7 +43,7 @@ pub(super) fn convert(
         _ => return Err(malformed_number()),
     };
     admit_input(input, text, profile, exec)?;
-    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    let (bounds, storage) = (exec.bounds(), exec.storage());
     let ceiling = bounds.limits().integer_bits;
 
     match target {
@@ -111,7 +111,7 @@ fn admit_input(
     input: &str,
     retained: &str,
     profile: Option<filament_exact::TextProfile>,
-    exec: &Exec<'_>,
+    exec: &(impl Route + ?Sized),
 ) -> Result<(), Stop> {
     let bounds = exec.bounds();
     bounds.poll()?;
@@ -148,9 +148,13 @@ fn admit_input(
     Ok(())
 }
 
-fn convert_decimal(text: &str, target: &DecimalType, exec: &Exec<'_>) -> Result<Converted, Stop> {
+fn convert_decimal(
+    text: &str,
+    target: &DecimalType,
+    exec: &(impl Route + ?Sized),
+) -> Result<Converted, Stop> {
     let decimal = parse_decimal(text, exec)?.ok_or_else(malformed_number)?;
-    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    let (bounds, storage) = (exec.bounds(), exec.storage());
     let result = into_stop(evaluate_decimal(
         DecimalOperation::Round(&decimal),
         target,
@@ -168,7 +172,11 @@ fn convert_decimal(text: &str, target: &DecimalType, exec: &Exec<'_>) -> Result<
     ))
 }
 
-fn convert_float(text: &str, target: &FloatType, exec: &Exec<'_>) -> Result<Converted, Stop> {
+fn convert_float(
+    text: &str,
+    target: &FloatType,
+    exec: &(impl Route + ?Sized),
+) -> Result<Converted, Stop> {
     match parse_float(text, exec)?.ok_or_else(malformed_number)? {
         ParsedFloat::Infinity(negative) => {
             Ok((Value::Float(infinity(target.width(), negative)), None))
@@ -178,7 +186,7 @@ fn convert_float(text: &str, target: &FloatType, exec: &Exec<'_>) -> Result<Conv
             round_float(&value, negative_zero, target, exec)
         }
         ParsedFloat::Extreme { overflow, negative } => {
-            let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+            let (bounds, storage) = (exec.bounds(), exec.storage());
             let magnitude = if overflow {
                 rational(
                     &Integer::power_of_ten(400, bounds, storage)?,
@@ -211,7 +219,7 @@ fn round_float(
     value: &Rational,
     negative_zero: bool,
     target: &FloatType,
-    exec: &Exec<'_>,
+    exec: &(impl Route + ?Sized),
 ) -> Result<Converted, Stop> {
     if negative_zero {
         return Ok((Value::Float(negative_zero_value(target.width())), None));
@@ -221,7 +229,7 @@ fn round_float(
         target.width(),
         target.rounding(),
         exec.bounds(),
-        exec.storage().budget(),
+        exec.storage(),
     ))?;
     let loss = (result.flags() != IeeeFlags::EMPTY).then_some(ValueLoss::IeeeFlags(result.flags()));
     Ok((Value::Float(result.value()), loss))
@@ -238,38 +246,41 @@ fn declared_unit_name<'a>(table: &'a UnitTable, unit: &filament_exact::UnitId) -
 }
 
 /// The rational `numerator / denominator`, reduced.
-fn rational(numerator: &Integer, denominator: &Integer, exec: &Exec<'_>) -> Result<Rational, Stop> {
-    Rational::from_parts(
-        numerator,
-        denominator,
-        exec.bounds(),
-        exec.storage().budget(),
-    )
+fn rational(
+    numerator: &Integer,
+    denominator: &Integer,
+    exec: &(impl Route + ?Sized),
+) -> Result<Rational, Stop> {
+    Rational::from_parts(numerator, denominator, exec.bounds(), exec.storage())
 }
 
 /// The product of two integers under the context's limits.
-fn multiply(left: &Integer, right: &Integer, exec: &Exec<'_>) -> Result<Integer, Stop> {
+fn multiply(
+    left: &Integer,
+    right: &Integer,
+    exec: &(impl Route + ?Sized),
+) -> Result<Integer, Stop> {
     into_stop(evaluate_integer_arithmetic(
         IntegerArithmetic::Multiply(left, right),
         None,
         exec.bounds(),
-        exec.storage().budget(),
+        exec.storage(),
     ))
 }
 
 /// The canonical integer spelled by `text`, or none for another spelling.
 #[ix_trace_rs::string_edge]
-fn parse_integer(text: &str, exec: &Exec<'_>) -> Result<Option<Integer>, Stop> {
+fn parse_integer(text: &str, exec: &(impl Route + ?Sized)) -> Result<Option<Integer>, Stop> {
     let Some((negative, digits)) = unsigned_body(text) else {
         return Ok(None);
     };
     if !natural(digits) || (negative && digits == "0") {
         return Ok(None);
     }
-    Integer::parse_canonical(text, exec.bounds(), exec.storage().budget()).map(Some)
+    Integer::parse_canonical(text, exec.bounds(), exec.storage()).map(Some)
 }
 
-fn parse_decimal(text: &str, exec: &Exec<'_>) -> Result<Option<Decimal>, Stop> {
+fn parse_decimal(text: &str, exec: &(impl Route + ?Sized)) -> Result<Option<Decimal>, Stop> {
     let Some(parts) = parse_decimal_parts(text, false, exec)? else {
         return Ok(None);
     };
@@ -277,7 +288,7 @@ fn parse_decimal(text: &str, exec: &Exec<'_>) -> Result<Option<Decimal>, Stop> {
         parts.coefficient,
         parts.scale,
         exec.bounds(),
-        exec.storage().budget(),
+        exec.storage(),
     )
     .map(Some)
 }
@@ -294,7 +305,7 @@ struct DecimalParts {
 fn parse_decimal_parts(
     text: &str,
     allow_negative_zero: bool,
-    exec: &Exec<'_>,
+    exec: &(impl Route + ?Sized),
 ) -> Result<Option<DecimalParts>, Stop> {
     let Some((negative, unsigned)) = unsigned_body(text) else {
         return Ok(None);
@@ -319,7 +330,7 @@ fn parse_decimal_parts(
     } else {
         digits.to_owned()
     };
-    let coefficient = Integer::parse_canonical(&spelling, exec.bounds(), exec.storage().budget())?;
+    let coefficient = Integer::parse_canonical(&spelling, exec.bounds(), exec.storage())?;
     let Ok(scale) = u32::try_from(fraction.map_or(0, str::len)) else {
         return Ok(None);
     };
@@ -331,7 +342,7 @@ fn parse_decimal_parts(
     }))
 }
 
-fn parse_rational(text: &str, exec: &Exec<'_>) -> Result<Option<Rational>, Stop> {
+fn parse_rational(text: &str, exec: &(impl Route + ?Sized)) -> Result<Option<Rational>, Stop> {
     if let Some((numerator, denominator)) = text.split_once('/') {
         if denominator.contains('/') || !positive(denominator) {
             return Ok(None);
@@ -339,8 +350,7 @@ fn parse_rational(text: &str, exec: &Exec<'_>) -> Result<Option<Rational>, Stop>
         let Some(numerator) = parse_integer(numerator, exec)? else {
             return Ok(None);
         };
-        let denominator =
-            Integer::parse_canonical(denominator, exec.bounds(), exec.storage().budget())?;
+        let denominator = Integer::parse_canonical(denominator, exec.bounds(), exec.storage())?;
         return rational(&numerator, &denominator, exec).map(Some);
     }
     let Some(decimal) = parse_decimal(text, exec)? else {
@@ -348,13 +358,13 @@ fn parse_rational(text: &str, exec: &Exec<'_>) -> Result<Option<Rational>, Stop>
     };
     decimal
         .representation()
-        .to_rational(exec.bounds(), exec.storage().budget())
+        .to_rational(exec.bounds(), exec.storage())
         .map(Some)
 }
 
 fn parse_quantity<'t>(
     text: &'t str,
-    exec: &Exec<'_>,
+    exec: &(impl Route + ?Sized),
 ) -> Result<Option<(Rational, Option<&'t str>)>, Stop> {
     let (magnitude, unit) = match text.split_once(' ') {
         Some((magnitude, unit)) if !unit.is_empty() && !unit.contains(' ') => {
@@ -374,7 +384,7 @@ enum ParsedFloat {
 }
 
 #[ix_trace_rs::string_edge]
-fn parse_float(text: &str, exec: &Exec<'_>) -> Result<Option<ParsedFloat>, Stop> {
+fn parse_float(text: &str, exec: &(impl Route + ?Sized)) -> Result<Option<ParsedFloat>, Stop> {
     if text == "inf" {
         return Ok(Some(ParsedFloat::Infinity(false)));
     }
@@ -419,7 +429,7 @@ fn parse_float(text: &str, exec: &Exec<'_>) -> Result<Option<ParsedFloat>, Stop>
             negative,
         }));
     }
-    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    let (bounds, storage) = (exec.bounds(), exec.storage());
     let value = if let Some((exponent_negative, exponent)) = exponent {
         let adjusted = adjusted_exponent(digits, scale, exponent_negative, exponent);
         if adjusted > 400 {
@@ -549,14 +559,15 @@ mod tests {
     fn run(
         text: &str,
         target: &ValueType,
-        exec: &Exec<'_>,
+        exec: &(impl Route + ?Sized),
     ) -> Result<(Value, Option<ValueLoss>), Stop> {
         let types = TypeEnvironment::default();
+        let source = Value::string(text, exec.bounds(), exec.storage())?;
         convert(
             &types,
             &UnitScope::new(types.units()),
             target,
-            &Value::String(text.to_owned().into()),
+            &source,
             exec,
         )
     }
@@ -572,11 +583,11 @@ mod tests {
             }
         };
         canonical
-            .then(|| Integer::parse_canonical(text, exec.bounds(), exec.storage().budget()))
+            .then(|| Integer::parse_canonical(text, exec.bounds(), exec.storage()))
             .and_then(Result::ok)
     }
 
-    fn rational(text: &str, exec: &Exec<'_>) -> Result<Option<Rational>, Stop> {
+    fn rational(text: &str, exec: &(impl Route + ?Sized)) -> Result<Option<Rational>, Stop> {
         parse_rational(text, exec)
     }
 
@@ -703,7 +714,7 @@ mod tests {
             assert_eq!(value.bits(), expected);
             assert_eq!(flags, [IeeeFlag::Inexact].into_iter().collect());
         }
-        let numerator = fixture_integer_value(((1_u64 << 26) - 3) as i64);
+        let numerator = fixture_integer_value(((1_u64 << 26) - 3) as i128);
         let denominator = fixture_integer("5708990770823839524233143877797980545530986496");
         let almost_normal = Rational::from_parts(
             &numerator,
@@ -730,13 +741,22 @@ mod tests {
     #[trace("FSpec-FR-478-AC-6")]
     #[test]
     fn decimal_rounding_keeps_native_loss() {
+        let fixture = FixtureContext::new();
         let target = |mode| {
             ValueType::Decimal(
-                DecimalType::new(Integer::zero(), Integer::from(1000_i64), 0, 2, mode)
-                    .expect("decimal target"),
+                DecimalType::from_bounds(
+                    Integer::zero(),
+                    Integer::from(1000_i64),
+                    0,
+                    2,
+                    mode,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("decimal bounds")
+                .expect("decimal target"),
             )
         };
-        let fixture = FixtureContext::new();
         let exec = fixture.exec();
         let (Value::Decimal(value), Some(ValueLoss::Decimal(loss))) =
             run("1.555", &target(RoundingMode::NearestEven), &exec).expect("rounded")
@@ -749,7 +769,8 @@ mod tests {
         );
         assert_eq!(value.representation().scale(), 2);
         assert_eq!(
-            loss.exact(),
+            loss.exact(exec.bounds(), exec.storage())
+                .expect("exact loss"),
             rational("1.555", &exec).unwrap().expect("exact decimal")
         );
         assert_eq!(loss.rounded_coefficient(), &Integer::from(156_i64));
