@@ -2941,7 +2941,6 @@ fn run_model_based_contract_clause(
     let partitions = match contract_partition_cases(
         system,
         clause,
-        &identity,
         max_trace_length,
         reachability_limits,
         admission,
@@ -3181,8 +3180,7 @@ where
                 system,
                 position_limit,
                 sampler,
-                seed,
-                current_case,
+                (seed, current_case),
                 max_trace_length,
                 omitted_clause.clone(),
                 ctx,
@@ -4075,13 +4073,13 @@ struct PartitionPath {
 fn contract_partition_cases(
     system: &ModelSystem<'_>,
     clause: &ContractClause,
-    identity: &NodeKey,
     max_trace_length: usize,
     limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<PartitionRunCase>, ModelBasedTestError> {
+    let identity = &clause.identity;
     let mut cases = Vec::new();
     for mut partition in system.boundary_partitions(ctx)? {
         let refusal = matches!(
@@ -4186,7 +4184,13 @@ fn contract_partition_cases(
                 };
                 let attempt = |state: &ModelSimState, ctx: &mut EvalContext<'_>| {
                     partition_attempt(
-                        system, state, identity, &operation, parameter, &partition, stops, ctx,
+                        system,
+                        state,
+                        identity,
+                        (&operation, parameter),
+                        &partition,
+                        stops,
+                        ctx,
                     )
                 };
                 let result = if clause.kind == ContractClauseKind::Precondition {
@@ -4960,8 +4964,7 @@ fn partition_attempt(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     clause: &NodeKey,
-    operation: &str,
-    parameter: usize,
+    (operation, parameter): (&str, usize),
     partition: &ModelBoundaryPartition,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
@@ -6055,8 +6058,7 @@ fn first_sampled_cut(
             system,
             sampled.position_limit,
             sampled.sampler,
-            sampled.seed,
-            case,
+            (sampled.seed, case),
             max_depth,
             sampled.omitted_clause.cloned(),
             ctx,

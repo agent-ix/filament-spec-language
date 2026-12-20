@@ -670,8 +670,7 @@ pub(crate) fn classify(
     protocol: &CheckedProtocol,
     program: &Program<'_>,
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
-    initial: Option<&ModelSimState>,
-    over: &Value,
+    over: Over<'_>,
     mode: ClassificationMode,
     ctx: &mut EvalContext<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
@@ -680,7 +679,6 @@ pub(crate) fn classify(
         ClassificationSource::Checked(protocol),
         program,
         governing,
-        initial,
         over,
         mode,
         ctx,
@@ -694,8 +692,7 @@ pub(crate) fn classify_package(
     program: &Program<'_>,
     package: &super::PackageProtocolProgram<'_>,
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
-    initial: Option<&ModelSimState>,
-    over: &Value,
+    over: Over<'_>,
     mode: ClassificationMode,
     ctx: &mut EvalContext<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
@@ -707,11 +704,18 @@ pub(crate) fn classify_package(
         },
         program,
         governing,
-        initial,
         over,
         mode,
         ctx,
     )
+}
+
+/// The `over` value one classification runs for, and the initial state whose
+/// identities it lists; no initial state classifies nothing.
+#[derive(Clone, Copy)]
+pub(crate) struct Over<'a> {
+    pub(crate) initial: Option<&'a ModelSimState>,
+    pub(crate) value: &'a Value,
 }
 
 /// The selected route's source of binders and attempt orderings.
@@ -729,11 +733,14 @@ fn classify_with(
     source: ClassificationSource<'_>,
     program: &Program<'_>,
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
-    initial: Option<&ModelSimState>,
-    over: &Value,
+    over: Over<'_>,
     mode: ClassificationMode,
     ctx: &mut EvalContext<'_>,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
+    let Over {
+        initial,
+        value: over,
+    } = over;
     let (protocol, package_constraints) = match source {
         ClassificationSource::Checked(protocol) => (Some(protocol), None),
         ClassificationSource::Package { over, controls } => (None, Some((over, controls))),
@@ -1044,6 +1051,14 @@ fn classify_with(
     })
 }
 
+/// One reachable protocol state's model state and the applications and
+/// readers enabled at it.
+pub(crate) struct EnabledState<'a> {
+    pub(crate) observed: &'a ModelSimState,
+    pub(crate) applications: Vec<EnabledApplication>,
+    pub(crate) readers: Vec<EnabledReader>,
+}
+
 /// Classify only the applications and readers enabled at one reachable
 /// protocol state. Applications have already passed their selected
 /// preconditions and attempt constraints over their thread observations.
@@ -1052,9 +1067,7 @@ pub(crate) fn classify_enabled_state(
     protocol: &CheckedProtocol,
     program: &Program<'_>,
     weak_ancestors: &BTreeMap<ProtocolNodeId, Vec<WeakAncestor>>,
-    observed: &ModelSimState,
-    applications: Vec<EnabledApplication>,
-    readers: Vec<EnabledReader>,
+    enabled: EnabledState<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
     let ordering_of = protocol
@@ -1067,9 +1080,7 @@ pub(crate) fn classify_enabled_state(
         model,
         program,
         weak_ancestors,
-        observed,
-        applications,
-        readers,
+        enabled,
         &ordering_of,
         ctx,
     )
@@ -1080,9 +1091,7 @@ pub(crate) fn classify_enabled_package_state(
     model: &ModelSystem<'_>,
     program: &Program<'_>,
     weak_ancestors: &BTreeMap<ProtocolNodeId, Vec<WeakAncestor>>,
-    observed: &ModelSimState,
-    applications: Vec<EnabledApplication>,
-    readers: Vec<EnabledReader>,
+    enabled: EnabledState<'_>,
     orderings: &BTreeMap<ProtocolNodeId, Option<AccessOrdering>>,
     ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
@@ -1090,9 +1099,7 @@ pub(crate) fn classify_enabled_package_state(
         model,
         program,
         weak_ancestors,
-        observed,
-        applications,
-        readers,
+        enabled,
         orderings,
         ctx,
     )
@@ -1102,12 +1109,15 @@ fn classify_enabled_with_orderings(
     model: &ModelSystem<'_>,
     program: &Program<'_>,
     weak_ancestors: &BTreeMap<ProtocolNodeId, Vec<WeakAncestor>>,
-    observed: &ModelSimState,
-    applications: Vec<EnabledApplication>,
-    readers: Vec<EnabledReader>,
+    enabled: EnabledState<'_>,
     ordering_of: &BTreeMap<ProtocolNodeId, Option<AccessOrdering>>,
     ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
+    let EnabledState {
+        observed,
+        applications,
+        readers,
+    } = enabled;
     let chain_of = |node: ProtocolNodeId| {
         weak_ancestors
             .get(&node)

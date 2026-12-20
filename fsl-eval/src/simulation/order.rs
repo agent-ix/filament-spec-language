@@ -107,10 +107,11 @@ pub(crate) fn expand<S: TransitionSystem>(
         Ok(expansion) => expansion,
         Err(stop) => return Ok(Expanded::Stopped(stop)),
     };
-    let items: Result<Vec<PendingSuccessor<S::TransitionId, S::State>>, StateKeyError> = expansion
+    let items = expansion
         .successors
         .into_iter()
-        .map(|(transition, next)| -> Result<_, StateKeyError> {
+        .map(
+            |(transition, next)| -> Result<PendingSuccessor<S::TransitionId, S::State>, StateKeyError> {
             let transition_bytes = system.encoded_transition_key(&transition, identity)?;
             let key = system.encoded_state_key(&next, identity, ctx)?;
             Ok((

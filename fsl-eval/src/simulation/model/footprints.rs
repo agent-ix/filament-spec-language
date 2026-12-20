@@ -866,8 +866,7 @@ impl<'a> ModelSystem<'a> {
                 self.evaluator().footprint(
                     &self.model,
                     receiver_type.clone(),
-                    application.declaring.clone(),
-                    application.declaration,
+                    (application.declaring.clone(), application.declaration),
                     &arguments,
                     ctx.bounds(),
                     ctx.builder(),

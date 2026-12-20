@@ -753,7 +753,7 @@ pub(crate) fn enumerable(value_type: &ValueType) -> bool {
 /// such, indexed in declaration order with the last field moving fastest and
 /// an absent optional field first.
 pub(super) enum Space {
-    Plain(Box<Domain>),
+    Plain(Domain),
     Enum(Vec<Value>),
     Composite {
         declaration: NodeKey,
@@ -834,7 +834,7 @@ impl Drop for Space {
 /// space wrapped as a [`Domain::Space`], leaving `space` without children.
 fn take_space_children(space: &mut Space, out: &mut Vec<Domain>) {
     match space {
-        Space::Plain(domain) => out.push(std::mem::replace(&mut **domain, Domain::Boolean)),
+        Space::Plain(domain) => out.push(std::mem::replace(domain, Domain::Boolean)),
         Space::Enum(_) => {}
         Space::Composite { fields, .. } => out.extend(
             fields
@@ -1313,12 +1313,13 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
                     .boxed(built_domain(&mut first(kids)?)?)
                     .ok_or(NoDomain)?;
                 let bound = collection.bound().ok_or(NoDomain)?;
-                let collection = self
-                    .references
-                    .values
-                    .borrow_mut()
-                    .copied_collection(collection)
-                    .ok_or(NoDomain)?;
+                let collection = Box::new(
+                    self.references
+                        .values
+                        .borrow_mut()
+                        .copied_collection(collection)
+                        .ok_or(NoDomain)?,
+                );
                 let (min, max) = (bound.minimum(), bound.maximum());
                 Built::Domain(match collection.kind() {
                     CollectionKind::Sequence => Domain::Sequence {
@@ -1346,7 +1347,7 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
                 self.boxed(built_space(&mut first(kids)?)?)
                     .ok_or(NoDomain)?,
             )),
-            Building::Plain => Built::Space(Space::Plain(Box::new(built_domain(&mut first(kids)?)?))),
+            Building::Plain => Built::Space(Space::Plain(built_domain(&mut first(kids)?)?)),
             Building::Composite {
                 declaration,
                 optional,
@@ -2684,7 +2685,7 @@ pub(super) enum Domain {
     Reference(Vec<ObjectReference>),
     ClockReference(Vec<ClockPlaceReference>),
     Sequence {
-        collection: CollectionType,
+        collection: Box<CollectionType>,
         element: Box<Domain>,
         min: u64,
         max: u64,
@@ -2694,7 +2695,7 @@ pub(super) enum Domain {
     /// count's combinations of ascending element indices, the smallest
     /// element most significant.
     Combinations {
-        collection: CollectionType,
+        collection: Box<CollectionType>,
         element: Box<Domain>,
         min: u64,
         max: u64,
@@ -2704,7 +2705,7 @@ pub(super) enum Domain {
     /// length, then each length's sequences of distinct elements in
     /// lexicographic element order, the first element most significant.
     Arrangements {
-        collection: CollectionType,
+        collection: Box<CollectionType>,
         element: Box<Domain>,
         min: u64,
         max: u64,
@@ -5219,10 +5220,10 @@ mod deep_tests {
                         payload_type: Arc::new(ValueType::Boolean),
                         inner: Box::new(domain),
                     },
-                    1 => Domain::Space(Box::new(Space::Plain(Box::new(domain)))),
+                    1 => Domain::Space(Box::new(Space::Plain(domain))),
                     _ => Domain::Space(Box::new(Space::Composite {
                         declaration: declaration.clone(),
-                        fields: vec![(false, Space::Plain(Box::new(domain)))],
+                        fields: vec![(false, Space::Plain(domain))],
                         order: vec![0],
                         selectors: None,
                     })),

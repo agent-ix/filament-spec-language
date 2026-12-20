@@ -8,7 +8,7 @@ use super::{
 };
 use crate::context::EvalContext;
 use crate::simulation::model::ModelKeyExpansionError;
-use filament_exact::{FieldValue, Integer, NodeKey, TextType, Value, ValueType};
+use filament_exact::{FieldValue, Integer, NodeKey, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, FieldDeclaration, TypeEnvironment};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -74,7 +74,7 @@ impl FiniteRecordDomain {
             let value = match (
                 self.objective_slot == Some(slot),
                 &self.descending_upper,
-                plain_text(field),
+                field,
             ) {
                 (true, Some(upper), _) => match u64::try_from(rank) {
                     Ok(offset) => {
@@ -83,7 +83,8 @@ impl FiniteRecordDomain {
                     }
                     Err(_) => None,
                 },
-                (_, _, Some(text)) if synthesis_text::supports(text.profile()) =>
+                (_, _, Space::Plain(Domain::Text(text)))
+                    if synthesis_text::supports(text.profile()) =>
                 {
                     synthesis_text::candidate(text, rank, ctx)?
                 }
@@ -200,9 +201,12 @@ fn prepare_record_domain(
     let mut radices = Vec::new();
     for slot in &order {
         let (optional, field) = &slots[*slot];
-        let count = match plain_text(field).and_then(synthesis_text::cardinality) {
-            Some(count) => count,
-            None => count(Counted::Space(field), &mut text_cache, ctx)?,
+        let count = match field {
+            Space::Plain(Domain::Text(text)) => match synthesis_text::cardinality(text) {
+                Some(count) => count,
+                None => count(Counted::Space(field), &mut text_cache, ctx)?,
+            },
+            _ => count(Counted::Space(field), &mut text_cache, ctx)?,
         };
         let radix = count.saturating_add(u128::from(*optional));
         let pushed = values.push(&mut radices, radix);
@@ -218,15 +222,4 @@ fn prepare_record_domain(
         descending_upper,
         text_cache,
     }))
-}
-
-/// The text domain of a plain text field, if `field` is one.
-fn plain_text(field: &Space) -> Option<&TextType> {
-    let Space::Plain(domain) = field else {
-        return None;
-    };
-    match &**domain {
-        Domain::Text(text) => Some(text),
-        _ => None,
-    }
 }

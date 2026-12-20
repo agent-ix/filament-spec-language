@@ -60,15 +60,17 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                     .map_err(ReplayFault::Identity)?;
                 Ok(step.post_state.key() == &key)
             },
-            |stop, cancelled| match cancelled {
-                Some(cause) => {
-                    #[cfg(feature = "test-support")]
-                    super::visit(super::Event::CandidateCancelled);
-                    ReplayFault::Cancelled(cause)
-                }
-                None => ReplayFault::expansion(stop, formula),
-            },
-            ReplayFault::Accounting,
+            (
+                |stop, cancelled| match cancelled {
+                    Some(cause) => {
+                        #[cfg(feature = "test-support")]
+                        super::visit(super::Event::CandidateCancelled);
+                        ReplayFault::Cancelled(cause)
+                    }
+                    None => ReplayFault::expansion(stop, formula),
+                },
+                ReplayFault::Accounting,
+            ),
         );
         // The evaluator retains the original denial before lowering it to
         // an expansion stop. Neither that denial nor a failed observer charge

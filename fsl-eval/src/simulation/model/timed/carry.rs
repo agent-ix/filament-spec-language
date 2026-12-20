@@ -6,6 +6,12 @@ use super::super::encode;
 use super::*;
 use ix_trace_rs::implements;
 
+/// Clock resets a transition makes: the place and the value it is reset to.
+type Resets = Vec<(usize, Rational)>;
+/// Clock carries a transition makes: the post-state place and the pre-state
+/// place whose clock it keeps.
+type Carries = Vec<(usize, usize)>;
+
 enum Origin {
     Unreadable,
     Fresh,
@@ -120,8 +126,7 @@ impl TimedSystem<'_, '_> {
         &self,
         receiver: &ObjectReference,
         states: TimedTransitionStates<'_, '_>,
-        resets: &mut Vec<(usize, Rational)>,
-        carries: &mut Vec<(usize, usize)>,
+        (resets, carries): (&mut Resets, &mut Carries),
         (before, after): (&Layout, &Layout),
         funded: &dyn KeyPolicy,
         ctx: &EvalContext<'_>,

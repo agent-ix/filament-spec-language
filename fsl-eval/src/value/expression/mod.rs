@@ -1951,9 +1951,11 @@ pub(crate) fn evaluate_protocol_slot_diagnostic(
     body: &filament_checked::CheckedBody,
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
     current: &ObjectEnvironment,
-    ctx: &mut EvalContext<'_>,
-    session: SessionLimits,
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    invocation: (
+        &mut EvalContext<'_>,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<
     fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
@@ -1964,7 +1966,7 @@ pub(crate) fn evaluate_protocol_slot_diagnostic(
         (body, None),
         frame,
         current,
-        (ctx, session, identity),
+        invocation,
         owner,
         None,
     )
