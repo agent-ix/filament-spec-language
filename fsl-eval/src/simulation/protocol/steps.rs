@@ -48,14 +48,14 @@ use super::{
     undetermined, Bound, Instance, Parallel, ParallelKey, PendingAccess, ProtocolRefusal,
     ProtocolState, ProtocolSystem, ProtocolThreadDisposition, Thread,
 };
-use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
 use crate::simulation::model::FootprintError;
 use crate::simulation::model::ModelKeyExpansionError;
 use crate::simulation::model::{
     Applied, CandidateCount, ClauseEvaluationVerdict, ClauseOutcome, FirstApplication,
-    ModelFinding, ModelSimState, Observed, ObservedIdentities, OperationRef, EXHAUSTED,
+    ModelFinding, ModelSimState, Observed, ObservedIdentities, OperationRef,
 };
 use crate::simulation::subject::Cut;
 
