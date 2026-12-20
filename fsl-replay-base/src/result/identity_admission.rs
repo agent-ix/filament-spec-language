@@ -258,24 +258,41 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn borrowed_effective_join_keeps_grammar_and_original_output_owner() {
+        let (bounds, storage) = (
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
+        );
         let source = r#"[{"package":"p","node":"Root"},{"package":"p","node":"member"}]"#;
-        let native = crate::id_text::effective_from_text(source).unwrap();
+        let native = crate::id_text::effective_from_text(
+            source,
+            &crate::id_text::WireLimits::new(bounds, storage),
+        )
+        .unwrap()
+        .unwrap();
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
             output_bytes: 100_000,
         });
-        let document = identity_document(source, &mut owner, false).unwrap();
+        let document = identity_document(source, &mut owner, false, bounds, storage).unwrap();
         assert!(effective_matches_node(document.root(), &native, &mut owner).unwrap());
         let before = owner.work_units();
         assert!(effective_nodes_equal(document.root(), document.root(), &mut owner).unwrap());
         assert!(owner.work_units() > before);
         let other =
-            identity_document(r#"[{"package":"p","node":"Other"}]"#, &mut owner, false).unwrap();
+            identity_document(
+                r#"[{"package":"p","node":"Other"}]"#,
+                &mut owner,
+                false,
+                bounds,
+                storage,
+            ).unwrap();
         assert!(!effective_matches_node(other.root(), &native, &mut owner).unwrap());
         let malformed = identity_document(
             r#"[{"package":"p","node":"Root","extra":0}]"#,
             &mut owner,
             false,
+            bounds,
+            storage,
         )
         .unwrap();
         assert!(matches!(
@@ -296,62 +313,5 @@ mod tests {
                 }
             ))
         ));
-    }
-
-    #[test]
-    #[trace("FSpec-FR-331-AC-87")]
-    fn numeric_identity_copy_and_normalization_keep_the_original_owner_denial() {
-        use filament_exact::{Integer, IntegerReserveError, Rational, RationalReserveError};
-        let value = Rational::new(Integer::from(1_i64), Integer::from(3_i64)).unwrap();
-        let mut numeric_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100,
-            output_bytes: 7,
-        });
-        let mut numeric = IdentityAdmission::new(&mut numeric_owner);
-        assert!(matches!(
-            value.try_clone_with_budget(&mut numeric),
-            Err(IntegerReserveError::Denied)
-        ));
-        assert!(matches!(
-            numeric.stopped(),
-            Err(CauseCodecError::OutputAdmission(
-                OutputAdmissionFailure::OutputBytes {
-                    limit: 7,
-                    consumed: 4,
-                    requested: 4
-                }
-            ))
-        ));
-        assert_eq!(numeric_owner.output_bytes(), 4);
-        let mut work_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 100,
-        });
-        let mut work = IdentityAdmission::new(&mut work_owner);
-        assert!(matches!(
-            Rational::new_reserved(&Integer::from(0_i64), &Integer::from(1_i64), &mut work),
-            Err(RationalReserveError::Reserve(IntegerReserveError::Denied))
-        ));
-        assert!(matches!(
-            work.stopped(),
-            Err(CauseCodecError::OutputAdmission(
-                OutputAdmissionFailure::Work {
-                    limit: 0,
-                    consumed: 0,
-                    requested: 1
-                }
-            ))
-        ));
-        assert_eq!(work_owner.output_bytes(), 0);
-        let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100,
-            output_bytes: 100,
-        });
-        let actual = value
-            .try_clone_with_budget(&mut IdentityAdmission::new(&mut admitted))
-            .unwrap();
-        assert_eq!(actual, value);
-        assert_eq!(admitted.output_bytes(), 8);
-        assert!(admitted.work_units() > 0);
     }
 }

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use filament_canonical::{Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 #[cfg(test)]
-use filament_exact::{Origin, Value};
+use filament_exact::Value;
 #[cfg(test)]
 use filament_semantic_value::provenance::OccurrenceKey;
 #[cfg(test)]
@@ -647,6 +647,14 @@ fn is_spelling(text: &str) -> bool {
 }
 
 #[cfg(test)]
+fn wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
+    fsl_foundation::identity_text::WireLimits::new(
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    )
+}
+
+#[cfg(test)]
 mod tc235_path_tests {
     use super::*;
     use ix_trace_rs::trace;
@@ -666,6 +674,7 @@ mod tc235_path_tests {
             },
             steps: vec![ValuePathStep::Field("placed".to_owned())],
         };
+        let (bounds, storage) = crate::shared_wire::serde_context();
         let receiver = path(InvocationBinding::Receiver);
         let parameter = path(InvocationBinding::Parameter("flags".to_owned()));
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
@@ -675,14 +684,14 @@ mod tc235_path_tests {
             },
         );
         assert_eq!(
-            fsl_foundation::runtime_value_path::runtime_value_path_cmp_with_funding(
-                &parameter, &receiver, &mut owner,
+            fsl_foundation::runtime_value_path::runtime_value_path_cmp(
+                &parameter, &receiver, bounds, storage, &mut owner,
             )
             .unwrap(),
             std::cmp::Ordering::Less,
         );
         let encode = |path: &RuntimeValuePath| {
-            serde_json::to_value(RuntimeValuePathWire::of(path).unwrap()).unwrap()
+            serde_json::to_value(RuntimeValuePathWire::of(path, &wire_limits()).unwrap()).unwrap()
         };
         let receiver_json = encode(&receiver);
         let parameter_json = encode(&parameter);
@@ -702,15 +711,15 @@ mod tc235_path_tests {
             assert_eq!(json["steps"][0]["tag"], "field");
             assert_eq!(json["steps"][0]["name"], "placed");
             let wire: RuntimeValuePathWire = serde_json::from_value(json.clone()).unwrap();
-            wire.validate_shape().unwrap();
+            wire.validate_shape(&wire_limits()).unwrap();
         }
         assert_ne!(receiver_json, parameter_json);
         let process = RuntimeValuePath {
             observation: identity("q1"),
-            subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+            subject: ValuePathSubject::Object(crate::test_support::fixture_object_reference(
                 crate::fixture_universe(1),
                 crate::fixture_effective(2),
-                filament_exact::ObjectId::new("r1").unwrap(),
+                "r1",
             )),
             steps: vec![ValuePathStep::Member("attempts".to_owned())],
         };
@@ -731,7 +740,7 @@ mod tc235_path_tests {
             .remove("parameter");
         let wire: RuntimeValuePathWire = serde_json::from_value(missing_parameter).unwrap();
         assert!(matches!(
-            wire.validate_shape(),
+            wire.validate_shape(&wire_limits()),
             Err(fsl_foundation::value_wire::ValueWireError::Shape(
                 "invocation_binding"
             ))
@@ -762,8 +771,8 @@ mod tc235_path_tests {
         };
         let first = path("a1");
         let second = path("b2");
-        let json = serde_json::to_value(RuntimeValuePathWire::of(&first).unwrap()).unwrap();
-        let second_json = serde_json::to_value(RuntimeValuePathWire::of(&second).unwrap()).unwrap();
+        let json = serde_json::to_value(RuntimeValuePathWire::of(&first, &wire_limits()).unwrap()).unwrap();
+        let second_json = serde_json::to_value(RuntimeValuePathWire::of(&second, &wire_limits()).unwrap()).unwrap();
         assert_ne!(json, second_json);
         assert_eq!(json["root"]["subject"]["tag"], "invocation");
         assert_eq!(json["root"]["subject"]["invocation"]["authority"], "test");
@@ -783,7 +792,7 @@ mod tc235_path_tests {
             serde_json::json!([{"tag": "index", "index": 2}])
         );
         let wire: RuntimeValuePathWire = serde_json::from_value(json.clone()).unwrap();
-        wire.validate_shape().unwrap();
+        wire.validate_shape(&wire_limits()).unwrap();
         assert_eq!(serde_json::to_value(wire).unwrap(), json);
     }
 
@@ -797,16 +806,17 @@ mod tc235_path_tests {
             },
             subject: ValuePathSubject::Built(OccurrenceKey::new(
                 crate::fixture_node(1),
-                Origin::new(filament_exact::Role::new("test"), 0),
+                crate::test_support::fixture_origin("test", 0),
             )),
             steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
         };
-        let encoded = serde_json::to_value(RuntimeValuePathWire::of(&path).unwrap()).unwrap();
+        let encoded = serde_json::to_value(RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap();
         let equivalent = RuntimeValuePath {
             observation: path.observation.clone(),
             subject: path.subject.clone(),
             steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
         };
+        let (bounds, storage) = crate::shared_wire::serde_context();
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: 1_000,
@@ -814,16 +824,18 @@ mod tc235_path_tests {
             },
         );
         assert!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 &path,
                 &equivalent,
+                bounds,
+                storage,
                 &mut owner,
             )
             .unwrap()
         );
         assert_eq!(
-            serde_json::to_vec(&RuntimeValuePathWire::of(&path).unwrap()).unwrap(),
-            serde_json::to_vec(&RuntimeValuePathWire::of(&equivalent).unwrap()).unwrap(),
+            serde_json::to_vec(&RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap(),
+            serde_json::to_vec(&RuntimeValuePathWire::of(&equivalent, &wire_limits()).unwrap()).unwrap(),
             "typed equality and the established path wire have identical identity semantics"
         );
         let different_key = RuntimeValuePath {
@@ -840,9 +852,11 @@ mod tc235_path_tests {
             },
         );
         assert!(
-            !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            !fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 &path,
                 &different_key,
+                bounds,
+                storage,
                 &mut second,
             )
             .unwrap()
@@ -854,9 +868,11 @@ mod tc235_path_tests {
             },
         );
         assert!(matches!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 &path,
                 &equivalent,
+                bounds,
+                storage,
                 &mut denied,
             ),
             Err(
@@ -881,10 +897,10 @@ mod tc235_path_tests {
     #[test]
     fn a_reference_step_serializes_the_referenced_object_identity() {
         let object = |key: &str| {
-            filament_exact::ObjectReference::new(
+            crate::test_support::fixture_object_reference(
                 crate::fixture_universe(1),
                 crate::fixture_effective(2),
-                filament_exact::ObjectId::new(key).unwrap(),
+                key,
             )
         };
         let path = RuntimeValuePath {
@@ -898,24 +914,24 @@ mod tc235_path_tests {
                 ValuePathStep::Reference(object("root")),
             ],
         };
-        let json = serde_json::to_value(RuntimeValuePathWire::of(&path).unwrap()).unwrap();
+        let json = serde_json::to_value(RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap();
         assert_eq!(
             json["steps"][1],
             serde_json::json!({
                 "tag": "reference",
                 "object": {
-                    "universe": crate::id_text::universe_text(&crate::fixture_universe(1)).unwrap(),
+                    "universe": crate::id_text::universe_text(&crate::fixture_universe(1), &wire_limits()).unwrap(),
                     "type": crate::id_text::effective_text(&crate::fixture_effective(2)).unwrap(),
                     "object_identity": "root",
                 },
             })
         );
         let wire: RuntimeValuePathWire = serde_json::from_value(json.clone()).unwrap();
-        wire.validate_shape().unwrap();
+        wire.validate_shape(&wire_limits()).unwrap();
         let mut malformed = json;
         malformed["steps"][1]["object"]["universe"] = serde_json::json!("not hex");
         let wire: RuntimeValuePathWire = serde_json::from_value(malformed).unwrap();
-        assert!(wire.validate_shape().is_err());
+        assert!(wire.validate_shape(&wire_limits()).is_err());
     }
 }
 

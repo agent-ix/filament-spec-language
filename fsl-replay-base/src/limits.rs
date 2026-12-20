@@ -804,8 +804,9 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const OUTSIDE_CALLER_LIMITS: [Setting; 11] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 12] = [
         Setting::EvaluationDeadlineMs,
+        Setting::S3WorkUnits,
         Setting::ExtractionSourceBytes,
         Setting::ExtractionLines,
         Setting::GenerateOutputBytes,
@@ -890,7 +891,6 @@ mod tests {
         mapped.set_bound(Setting::S1WorkUnits, 31);
         mapped.set_bound(Setting::S3Nodes, 32);
         mapped.set_bound(Setting::S3InputBytes, 33);
-        mapped.set_bound(Setting::S3WorkUnits, 34);
         mapped.set_bound(Setting::S3RationalBits, 37);
         mapped.set_bound(Setting::IntakeInputBytes, 35);
         mapped.set_bound(Setting::FormatOutputBytes, 36);
@@ -910,7 +910,6 @@ mod tests {
                 checking: filament_semantic_value::checking::CheckingLimits::default()
                     .with_nodes(32)
                     .with_input_bytes(33)
-                    .with_work_budget(34)
                     .with_rational_bits(37),
                 assembly: fsl_semantics::check::AssemblyLimits {
                     identity: filament_semantic_value::identity_limits::IdentityLimits::default()
@@ -1180,22 +1179,25 @@ mod tests {
                 .spine
                 .model
                 .intake;
+        let (bounds, storage) = crate::shared_wire::serde_context();
+        let parse = |bytes: &[u8], intake| {
+            fsl_model_intake::parse_document(bytes, intake, bounds, storage)
+        };
         for intake in [by_builder, by_operand, by_request] {
             assert_eq!(intake.sequence_maximum, 3);
-            let refusal = fsl_model_intake::parse_document(&package(4), intake).unwrap_err();
+            let Err(fsl_model_intake::ReadFailure::Refused(refusal)) = parse(&package(4), intake)
+            else {
+                panic!("a declared maximum above the limit refuses");
+            };
             let fields = refusal.cause.catalog_fields().unwrap();
             assert_eq!(fields["bound"], "3");
             assert_eq!(fields["actual"], "4");
             assert_eq!(fields["setting"], "model.sequence_maximum");
-            assert!(fsl_model_intake::parse_document(&package(3), intake).is_ok());
+            assert!(parse(&package(3), intake).is_ok());
         }
         let widest = CallerLimits::from_operands(["model.sequence_maximum=4294967295"]).unwrap();
         assert_eq!(widest.spine.model.intake.sequence_maximum, u32::MAX);
-        assert!(fsl_model_intake::parse_document(
-            &package(u64::from(u32::MAX)),
-            widest.spine.model.intake
-        )
-        .is_ok());
+        assert!(parse(&package(u64::from(u32::MAX)), widest.spine.model.intake).is_ok());
         let refusal =
             CallerLimits::from_operands(["model.sequence_maximum=4294967296"]).unwrap_err();
         assert_eq!(refusal.operand, "model.sequence_maximum=4294967296");

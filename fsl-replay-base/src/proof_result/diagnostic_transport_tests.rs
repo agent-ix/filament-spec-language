@@ -223,6 +223,7 @@ pub fn grant() -> DiagnosticGrant {
 }
 
 #[implements("FR-289-AC-3")]
+/// A terminal record stopped by `stop`, under the fixture grant.
 pub fn with_stop(stop: DiagnosticStop) -> TerminalRecord {
     let grant = grant();
     let owner = grant.budget(&filament_exact::Cancel::new());
@@ -503,19 +504,18 @@ fn empty_incomplete_original_cause_payload_cannot_bypass_input_bound() {
 #[trace("FR-069-AC-4", "FSpec-FR-331-AC-80")]
 #[test]
 fn deep_original_kernel_keys_use_admitted_borrowed_measurement_at_exact_input_bound() {
-    let mut key = NodeKey::new(
+    let mut key = crate::test_support::fixture_key(
         "model",
         vec![filament_exact::PathSegment::Text("leaf".into())],
         0,
-    )
-    .unwrap();
+    );
     for _ in 0..512 {
-        key = NodeKey::new("model", vec![filament_exact::PathSegment::Node(key)], 0).unwrap();
+        key = crate::test_support::fixture_key("model", vec![filament_exact::PathSegment::Node(key)], 0);
     }
     let input = source(with_stop(DiagnosticStop::KernelRefused(
         filament_exact::Refusal::ForeignReference {
-            required: filament_exact::UniverseId::new(key.clone()),
-            supplied: filament_exact::UniverseId::new(key),
+            required: universe(key.clone()),
+            supplied: universe(key),
         },
     )));
     let exact = measured_encoded_bytes(&input, ReplayLimits::default()).unwrap();
@@ -602,4 +602,14 @@ fn contextual_reader_uses_actual_settlement_order_and_never_sums_usage_snapshots
             RequestIndex::new(9)
         ))
     );
+}
+
+#[cfg(test)]
+fn universe(key: filament_exact::NodeKey) -> filament_exact::UniverseId {
+    filament_exact::UniverseId::construct(
+        key,
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    )
+    .expect("the fixture universe admits")
 }
