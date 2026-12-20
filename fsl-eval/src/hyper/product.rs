@@ -56,8 +56,8 @@ use crate::simulation::model::{
     ModelFinding, ModelKey, ModelRestoreError, ModelSimState, ModelSystem,
 };
 use crate::simulation::{
-    ConstraintValue, Expansion, ExpansionStop, OfferedReductions, Permutation, StateKey,
-    SymmetryGroup, TransitionSystem,
+    ConstraintValue, Expansion, ExpansionStop, InitialStream, OfferedReductions, Permutation,
+    Plain, StateKey, SymmetryGroup, TransitionSystem,
 };
 use crate::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -142,37 +142,60 @@ enum ModelComponentReconstruction {
     CanonicalKey(Vec<u8>),
 }
 
+/// Why a product state's reconstruction data could not be captured or
+/// restored.
+#[derive(Debug, thiserror::Error)]
+pub enum HyperReconstructionError {
+    /// A component's canonical state key could not be written.
+    #[error(transparent)]
+    Encoding(#[from] filament_canonical::Error),
+    /// A component's retained payload or key could not be restored.
+    #[error(transparent)]
+    Restore(#[from] ModelRestoreError),
+    /// Packing or unpacking a component state stopped under the product's
+    /// bounds; the stop is carried as the expansion reports it.
+    #[error("component state reconstruction stopped: {0:?}")]
+    Stopped(ExpansionStop),
+}
+
 #[implements("FR-101-AC-21")]
 fn capture_component(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-) -> Result<ModelComponentReconstruction, filament_canonical::Error> {
-    if let Some(payload) = system.packed_state(state) {
+    ctx: &EvalContext<'_>,
+) -> Result<ModelComponentReconstruction, HyperReconstructionError> {
+    if let Some(payload) = system
+        .packed_state(state, ctx)
+        .map_err(HyperReconstructionError::Stopped)?
+    {
         return Ok(ModelComponentReconstruction::Packed(payload));
     }
-    filament_canonical::to_vec(
+    Ok(filament_canonical::to_vec(
         &system.key(state),
         filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
     )
-    .map(ModelComponentReconstruction::CanonicalKey)
+    .map(ModelComponentReconstruction::CanonicalKey)?)
 }
 
 #[implements("FR-101-AC-21")]
 fn restore_component(
     system: &ModelSystem<'_>,
     reconstruction: &ModelComponentReconstruction,
-) -> Result<ModelSimState, ModelRestoreError> {
+    ctx: &EvalContext<'_>,
+) -> Result<ModelSimState, HyperReconstructionError> {
     match reconstruction {
         ModelComponentReconstruction::Packed(payload) => system
-            .restore_packed_state(payload)
+            .restore_packed_state(payload, ctx)
             .ok_or(ModelRestoreError::Malformed(
                 "retained model payload is not recognized by its system",
             ))?
-            .map_err(|_| {
-                ModelRestoreError::Malformed("retained model payload could not be restored")
-            }),
+            .map_err(HyperReconstructionError::Stopped),
         ModelComponentReconstruction::CanonicalKey(key) => {
-            system.restore_state_key_for_reconstruction(key, IdentityLimits::default())
+            Ok(system.restore_state_key_for_reconstruction(
+                key,
+                IdentityLimits::default(),
+                ctx,
+            )?)
         }
     }
 }
@@ -182,11 +205,12 @@ impl HyperReconstruction {
     pub(super) fn capture(
         systems: &[&ModelSystem<'_>],
         state: &HyperState,
-    ) -> Result<Self, filament_canonical::Error> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, HyperReconstructionError> {
         let components = systems
             .iter()
             .zip(&state.components)
-            .map(|(system, component)| capture_component(system, component))
+            .map(|(system, component)| capture_component(system, component, ctx))
             .collect::<Result<Vec<_>, _>>()?;
         let property = match &state.property {
             Property::Witnesses(witnesses) => {
@@ -198,7 +222,7 @@ impl HyperReconstruction {
                         let components = existential
                             .clone()
                             .zip(member.states())
-                            .map(|(system, component)| capture_component(system, component))
+                            .map(|(system, component)| capture_component(system, component, ctx))
                             .collect::<Result<Vec<_>, _>>()?;
                         Ok(WitnessMemberReconstruction {
                             components,
@@ -206,7 +230,7 @@ impl HyperReconstruction {
                             partner: Rc::clone(member.partner()),
                         })
                     })
-                    .collect::<Result<Vec<_>, filament_canonical::Error>>()?;
+                    .collect::<Result<Vec<_>, HyperReconstructionError>>()?;
                 PropertyReconstruction::Witnesses(members)
             }
             property => PropertyReconstruction::State(property.clone()),
@@ -225,11 +249,12 @@ impl HyperReconstruction {
         &self,
         systems: &[&ModelSystem<'_>],
         automaton: &PropertyAutomaton,
-    ) -> Result<HyperState, ModelRestoreError> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<HyperState, HyperReconstructionError> {
         let components = systems
             .iter()
             .zip(&self.components)
-            .map(|(system, reconstruction)| restore_component(system, reconstruction))
+            .map(|(system, reconstruction)| restore_component(system, reconstruction, ctx))
             .collect::<Result<Vec<_>, _>>()?;
         let property = match &self.property {
             PropertyReconstruction::State(property) => property.clone(),
@@ -242,7 +267,7 @@ impl HyperReconstruction {
                             .clone()
                             .zip(&record.components)
                             .map(|(system, reconstruction)| {
-                                restore_component(system, reconstruction)
+                                restore_component(system, reconstruction, ctx)
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         Ok(WitnessMember::restored(
@@ -251,7 +276,7 @@ impl HyperReconstruction {
                             Rc::clone(&record.partner),
                         ))
                     })
-                    .collect::<Result<Vec<_>, ModelRestoreError>>()?;
+                    .collect::<Result<Vec<_>, HyperReconstructionError>>()?;
                 Property::Witnesses(WitnessSet::restored(members))
             }
         };
@@ -764,8 +789,8 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
-    ) -> Result<HyperReconstruction, filament_canonical::Error> {
-        HyperReconstruction::capture(&self.joint.systems, state)
+    ) -> Result<HyperReconstruction, HyperReconstructionError> {
+        HyperReconstruction::capture(&self.joint.systems, state, &self.joint.ctx())
     }
 
     /// Restore an admitted product state without evaluating model successors
@@ -773,8 +798,8 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
     pub fn restore_reconstruction(
         &self,
         reconstruction: &HyperReconstruction,
-    ) -> Result<HyperState, ModelRestoreError> {
-        reconstruction.restore(&self.joint.systems, &self.automaton())
+    ) -> Result<HyperState, HyperReconstructionError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton(), &self.joint.ctx())
     }
 
     pub(super) fn property_key(&self, property: &Property) -> PropertyKey {
@@ -858,7 +883,7 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
+                system.try_initial(&mut self.joint.ctx()).map_err(|stop| {
                     self.joint
                         .record(HyperProductHalt::Expansion { component, stop })
                 })
@@ -903,10 +928,13 @@ impl<'r, 's, 'b> HyperProduct<'r, 's, 'b> {
         };
         let mut cut = false;
         for (component, (system, state)) in self.joint.systems.iter().zip(components).enumerate() {
-            match system.constraint_value(state, name).map_err(|stop| {
-                self.joint
-                    .record(HyperProductHalt::Expansion { component, stop })
-            })? {
+            let value = system
+                .constraint_value(state, name, &mut self.joint.ctx())
+                .map_err(|stop| {
+                    self.joint
+                        .record(HyperProductHalt::Expansion { component, stop })
+                })?;
+            match value {
                 ConstraintValue::Holds => {}
                 ConstraintValue::Boundary => cut = true,
                 ConstraintValue::Undefined { cause, .. } => {
@@ -1029,8 +1057,8 @@ impl TransitionSystem for HyperProduct<'_, '_, '_> {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.initial.iter().cloned().map(Ok)
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &HyperState) -> HyperKey {
@@ -1064,6 +1092,7 @@ impl TransitionSystem for HyperProduct<'_, '_, '_> {
     fn successors(
         &self,
         state: &HyperState,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
         self.joint.poll()?;
         let before = match &state.property {

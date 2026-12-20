@@ -25,8 +25,10 @@ use filament_exact::{
     BoundedQuantityType, CarriedQuantityType, CollectionType, CollectionValue, CompositeValue,
     DecimalType, EffectiveId, FieldValue, Integer, IntegerInterval, MapType, MapValue, NodeKey,
     NodePathIter, ObjectReference, OptionValue, PathSegment, Quantity, QuantityCarrier, Rational,
-    RationalDomain, TextProvenance, UnionValue, UnitId, Value, ValueArc, ValueType, VariantId,
+    RationalDomain, StorageBox, TextProvenance, UnionValue, UnitId, Value, ValueArc, ValueType,
+    VariantId,
 };
+use filament_exact::value::OptionType;
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
@@ -63,11 +65,11 @@ enum Seen {
     Union(ValueArc<UnionValue>),
     Collection(ValueArc<CollectionValue>),
     Map(ValueArc<MapValue>),
-    Type(Arc<ValueType>),
-    CollectionType(Arc<CollectionType>),
-    MapType(Arc<MapType>),
-    CarriedQuantityType(Arc<CarriedQuantityType>),
-    BoundedQuantityType(Arc<BoundedQuantityType>),
+    OptionType(StorageBox<OptionType>),
+    CollectionType(StorageBox<CollectionType>),
+    MapType(StorageBox<MapType>),
+    CarriedQuantityType(StorageBox<CarriedQuantityType>),
+    BoundedQuantityType(StorageBox<BoundedQuantityType>),
     StateFields(Arc<Vec<fsl_semantics::model::state::StateField>>),
     Contracts(Arc<BTreeSet<NodeKey>>),
     StatePopulation(Arc<fsl_semantics::model::state::StateObjects>),
@@ -86,7 +88,7 @@ enum StorageId {
     Union(usize),
     Collection(usize),
     Map(usize),
-    Type(usize),
+    OptionType(usize),
     CollectionType(usize),
     MapType(usize),
     CarriedQuantityType(usize),
@@ -98,6 +100,11 @@ enum StorageId {
     StateObjectKey(usize),
     Node(usize),
     Anchor(usize),
+}
+
+/// The address of a retained payload, shared by every clone of its box.
+fn box_id<T>(value: &StorageBox<T>) -> usize {
+    std::ptr::from_ref::<T>(value).addr()
 }
 
 impl Seen {
@@ -113,15 +120,11 @@ impl Seen {
             Self::Union(value) => StorageId::Union(ValueArc::as_ptr(value) as usize),
             Self::Collection(value) => StorageId::Collection(ValueArc::as_ptr(value) as usize),
             Self::Map(value) => StorageId::Map(ValueArc::as_ptr(value) as usize),
-            Self::Type(value) => StorageId::Type(Arc::as_ptr(value) as usize),
-            Self::CollectionType(value) => StorageId::CollectionType(Arc::as_ptr(value) as usize),
-            Self::MapType(value) => StorageId::MapType(Arc::as_ptr(value) as usize),
-            Self::CarriedQuantityType(value) => {
-                StorageId::CarriedQuantityType(Arc::as_ptr(value) as usize)
-            }
-            Self::BoundedQuantityType(value) => {
-                StorageId::BoundedQuantityType(Arc::as_ptr(value) as usize)
-            }
+            Self::OptionType(value) => StorageId::OptionType(box_id(value)),
+            Self::CollectionType(value) => StorageId::CollectionType(box_id(value)),
+            Self::MapType(value) => StorageId::MapType(box_id(value)),
+            Self::CarriedQuantityType(value) => StorageId::CarriedQuantityType(box_id(value)),
+            Self::BoundedQuantityType(value) => StorageId::BoundedQuantityType(box_id(value)),
             Self::StateFields(value) => StorageId::StateFields(Arc::as_ptr(value) as usize),
             Self::Contracts(value) => StorageId::Contracts(Arc::as_ptr(value) as usize),
             Self::StatePopulation(value) => StorageId::StatePopulation(Arc::as_ptr(value) as usize),
@@ -1416,8 +1419,8 @@ impl<'owner> LogicalValueRetention<'owner> {
             }
             ValueType::CarriedQuantity(value) => {
                 if self.type_root(
-                    StorageId::CarriedQuantityType(Arc::as_ptr(value) as usize),
-                    || Seen::CarriedQuantityType(Arc::clone(value)),
+                    StorageId::CarriedQuantityType(box_id(value)),
+                    || Seen::CarriedQuantityType(StorageBox::clone(value)),
                     copy_reference,
                     storage,
                 )? {
@@ -1460,12 +1463,12 @@ impl<'owner> LogicalValueRetention<'owner> {
             }
             ValueType::Option(value) => {
                 if self.type_root(
-                    StorageId::Type(Arc::as_ptr(value) as usize),
-                    || Seen::Type(Arc::clone(value)),
+                    StorageId::OptionType(box_id(value)),
+                    || Seen::OptionType(StorageBox::clone(value)),
                     copy_reference,
                     storage,
                 )? {
-                    push(self.owner, pending, storage.child(value))?;
+                    push(self.owner, pending, storage.child(value.payload()))?;
                 }
             }
             ValueType::Composite(value) => push(
@@ -1481,8 +1484,8 @@ impl<'owner> LogicalValueRetention<'owner> {
             )?,
             ValueType::Collection(value) => {
                 if self.type_root(
-                    StorageId::CollectionType(Arc::as_ptr(value) as usize),
-                    || Seen::CollectionType(Arc::clone(value)),
+                    StorageId::CollectionType(box_id(value)),
+                    || Seen::CollectionType(StorageBox::clone(value)),
                     copy_reference,
                     storage,
                 )? {
@@ -1491,8 +1494,8 @@ impl<'owner> LogicalValueRetention<'owner> {
             }
             ValueType::Map(value) => {
                 if self.type_root(
-                    StorageId::MapType(Arc::as_ptr(value) as usize),
-                    || Seen::MapType(Arc::clone(value)),
+                    StorageId::MapType(box_id(value)),
+                    || Seen::MapType(StorageBox::clone(value)),
                     copy_reference,
                     storage,
                 )? {
@@ -1502,8 +1505,8 @@ impl<'owner> LogicalValueRetention<'owner> {
             }
             ValueType::BoundedQuantity(value) => {
                 if self.type_root(
-                    StorageId::BoundedQuantityType(Arc::as_ptr(value) as usize),
-                    || Seen::BoundedQuantityType(Arc::clone(value)),
+                    StorageId::BoundedQuantityType(box_id(value)),
+                    || Seen::BoundedQuantityType(StorageBox::clone(value)),
                     copy_reference,
                     storage,
                 )? {

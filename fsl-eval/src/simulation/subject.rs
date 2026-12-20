@@ -139,9 +139,9 @@ type InitialRoot<S> = Option<Result<S, InitialStateRefusal>>;
 
 /// An [`InitialStream`] of a subject, its construction failures as the
 /// refusal a check reports.
-struct Construction<I>(I);
+struct Construction<I, E>(I, std::marker::PhantomData<E>);
 
-impl<S, E, I> InitialStream<S, InitialStateRefusal> for Construction<I>
+impl<S, E, I> InitialStream<S, InitialStateRefusal> for Construction<I, E>
 where
     E: Into<crate::simulation::protocol::ProtocolRefusal>,
     I: InitialStream<S, E>,
@@ -178,7 +178,7 @@ pub trait SubjectSystem:
         &self,
         _max_states: usize,
     ) -> impl InitialStream<Self::State, InitialStateRefusal> + '_ {
-        Construction(self.initial_iter())
+        Construction(self.initial_iter(), std::marker::PhantomData)
     }
 
     /// [`Self::initial_for_check`] under the symmetry policy this check uses

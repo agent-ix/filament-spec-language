@@ -284,7 +284,13 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
     mut poll: impl FnMut() -> bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Enumeration<S::TransitionId, S::Finding>, NotSimulated> {
-    check_requires_bound(request.domains, request.types, request.position_limit)?;
+    check_requires_bound(
+        request.domains,
+        request.types,
+        request.position_limit,
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     let bounds = request.bounds;
     let identity = request.identity;
     let oversized = |key: &StateKey| {

@@ -158,7 +158,7 @@ impl Summary {
             .nth(offset)
             .ok_or_else(|| ProtocolRefusal::fault("a-record-location-has-its-native-index"))?;
         for (index, held) in self.locations.iter().enumerate() {
-            if native.locations_equal(held.get(native.owner)?, wanted, producers)? {
+            if native.locations_equal(held.get(native.owner)?, wanted)? {
                 return Ok(index);
             }
         }
@@ -245,7 +245,6 @@ impl Summary {
                             if native.location_affects(
                                 self.locations[*written].get(native.owner)?,
                                 self.locations[*touched].get(native.owner)?,
-                                producers,
                             )? {
                                 self.actual[*written] = true;
                                 self.actual[*touched] = true;
@@ -321,7 +320,7 @@ impl Summary {
                         &record,
                         &shared,
                         native.owner,
-                        &mut |left, right| native.locations_equal(left, right, producers),
+                        &mut |left, right| native.locations_equal(left, right),
                     )
                     .map_err(driver::Stop::Witness)?;
                     Ok(match step {
@@ -330,11 +329,7 @@ impl Summary {
                         Step::Load { location, .. } | Step::Store { location, .. } => {
                             let mut selected = None;
                             for (index, held) in locations.iter().enumerate() {
-                                if native.locations_equal(
-                                    held.get(native.owner)?,
-                                    location,
-                                    producers,
-                                )? {
+                                if native.locations_equal(held.get(native.owner)?, location)? {
                                     selected = Some(index);
                                     break;
                                 }
@@ -396,7 +391,6 @@ impl Summary {
                 if native.locations_equal(
                     location.get(native.owner)?,
                     candidate.get(native.owner)?,
-                    producers,
                 )? {
                     target = Some(at);
                     break;

@@ -51,10 +51,10 @@ pub(crate) fn slot_value(
     match (read, label) {
         (_, StepLabel::Ended) => Err(SlotFailure::Undecodable),
         (StepRead::Operation { .. }, StepLabel::Stutter) => {
-            Ok(Value::String(STUTTER_TEXT.to_owned()))
+            Ok(Value::string(STUTTER_TEXT, ctx.bounds(), ctx.builder())?)
         }
         (StepRead::Operation { .. }, StepLabel::Operation(step)) => {
-            Ok(Value::String(step.operation().to_owned()))
+            Ok(Value::string(step.operation(), ctx.bounds(), ctx.builder())?)
         }
         (StepRead::Receiver { object, .. }, label) => {
             let payload = ValueType::Reference(object.clone());
@@ -246,7 +246,7 @@ fn decode_scalar(
                 return Ok(None);
             };
             match unquote(literal) {
-                Some(string) => Value::String(string),
+                Some(string) => Value::string(&string, bounds, storage)?,
                 None => return Ok(None),
             }
         }

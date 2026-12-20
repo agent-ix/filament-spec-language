@@ -94,6 +94,8 @@ impl Selection {
 pub(super) fn select(
     package: &super::super::PackageModelInput<'_>,
     request: &ModelBasedTestRequest<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Selection, ModelBasedTestError> {
     let identity = request_identity(request).map_err(request_error)?;
     let input = package.input();
@@ -103,27 +105,31 @@ pub(super) fn select(
     let owners = std::iter::once(package.package()).chain(package.package().dependency_views());
     let mut selected = None;
     for (owner_index, owner) in owners.enumerate() {
-        if let Some(row) = owner
-            .clause_names()
-            .iter()
-            .find(|row| owner.node_key(&row.declaration).as_ref() == Some(identity))
-        {
+        let mut named = None;
+        for row in owner.clause_names().iter() {
+            if owner.node_key(&row.declaration, bounds, storage)?.as_ref() == Some(identity) {
+                named = Some(row);
+                break;
+            }
+        }
+        if let Some(row) = named {
             selected = Some(Selection::Temporal {
                 owner: owner_index,
                 claim: OccurrenceKey::new(
                     identity.clone(),
-                    filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+                    origin("claim", row.occurrence, bounds, storage)?,
                 ),
             });
             break;
         }
-        let Some(node) = owner
-            .package()
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|node| owner.node_key(&node.node_id).as_ref() == Some(identity))
-        else {
+        let mut found = None;
+        for node in &owner.package().resolved_graph().nodes {
+            if owner.node_key(&node.node_id, bounds, storage)?.as_ref() == Some(identity) {
+                found = Some(node);
+                break;
+            }
+        }
+        let Some(node) = found else {
             continue;
         };
         if owner.package().node_kind(&node.node_id)
@@ -132,11 +138,14 @@ pub(super) fn select(
             ))
         {
             let frame = owner
-                .frame_operation(identity)
+                .frame_operation(identity, bounds, storage)
                 .map_err(|original| match original {
                     fsl_package_read::BareSelectionFailure::Slot(
                         fsl_package_read::SlotSelectionFailure::Fault(original),
                     ) => ModelBasedTestError::Fault(original),
+                    fsl_package_read::BareSelectionFailure::Slot(
+                        fsl_package_read::SlotSelectionFailure::Stopped(stop),
+                    ) => stop.into(),
                     original => ModelBasedTestError::PackageValueInput {
                         node: identity.clone(),
                         failure: Box::new(super::super::PendingPackageForm::World(Box::new(
@@ -169,10 +178,7 @@ pub(super) fn select(
                 selected = Some(Selection::State {
                     claim: OccurrenceKey::new(
                         identity.clone(),
-                        filament_exact::Origin::new(
-                            filament_exact::Role::new(occurrence.role.as_wire()),
-                            occurrence.ordinal,
-                        ),
+                        origin(occurrence.role.as_wire(), occurrence.ordinal, bounds, storage)?,
                     ),
                     frame: Some((frame.declaring, frame.operation)),
                 });
@@ -194,10 +200,12 @@ pub(super) fn select(
                     owner: owner_index,
                     claim: OccurrenceKey::new(
                         identity.clone(),
-                        filament_exact::Origin::new(
-                            filament_exact::Role::new(function.declaration.role.as_wire()),
+                        origin(
+                            function.declaration.role.as_wire(),
                             function.declaration.ordinal,
-                        ),
+                            bounds,
+                            storage,
+                        )?,
                     ),
                     function,
                 });
@@ -230,35 +238,36 @@ pub(super) fn select(
     Ok(selected)
 }
 
+/// The claim origin `role`/`ordinal`, admitted under the caller's bounds.
+fn origin(
+    role: &str,
+    ordinal: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<filament_exact::Origin, Stop> {
+    let role = filament_exact::Role::construct(role.to_owned(), bounds, storage)?;
+    filament_exact::Origin::construct(role, ordinal, bounds, storage)
+}
+
 impl super::super::PackageModelInput<'_> {
     #[implements("FR-752-AC-26")]
     fn fund_cache_access<T>(
         &self,
         node: &NodeKey,
         form: &'static str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         run: impl FnOnce(&mut InputPreparation<'_>) -> Result<T, InputPreparationFailure>,
     ) -> Result<T, ModelBasedTestError> {
-        let (original, _) = self
-            .model_test_reference_budget()
-            .ok_or_else(|| request_error(refuse_binding("package")))?;
-        let mut budget = original.lock().map_err(|original| {
-            ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
-                "reference-budget",
-                original,
-            ))
-        })?;
         let mut preparation = InputPreparation::new(
-            Some(&mut budget),
-            self.preparation_cancel(),
+            bounds,
+            storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form,
             },
         );
-        run(&mut preparation).map_err(|failure| ModelBasedTestError::PackageValueInput {
-            node: node.clone(),
-            failure: Box::new(super::super::PendingPackageForm::from(failure)),
-        })
+        run(&mut preparation).map_err(|failure| package_input(node, failure.into()))
     }
     /// Prepare only this request's selected native target under the original
     /// invocation. The sole tester consumes these facts without another evaluator.
@@ -269,9 +278,11 @@ impl super::super::PackageModelInput<'_> {
     pub fn prepare_model_based_target(
         &self,
         request: &ModelBasedTestRequest<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(), ModelBasedTestError> {
-        let selected = select(self, request)?;
-        self.prepare_selected_model_based_target(request, &selected)
+        let selected = select(self, request, bounds, storage)?;
+        self.prepare_selected_model_based_target(request, &selected, bounds, storage)
     }
 
     #[implements("FR-752-AC-25", "FR-752-AC-26")]
@@ -279,6 +290,8 @@ impl super::super::PackageModelInput<'_> {
         &self,
         request: &ModelBasedTestRequest<'_>,
         selected: &Selection,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(), ModelBasedTestError> {
         if !self.original_binding_valid() {
             return Err(request_error(refuse_binding("package")));
@@ -291,27 +304,30 @@ impl super::super::PackageModelInput<'_> {
         })?;
         let key = selected.claim();
         let native_failure =
-            |failure: InputPreparationFailure| ModelBasedTestError::PackageValueInput {
-                node: key.node().clone(),
-                failure: Box::new(super::super::PendingPackageForm::from(failure)),
-            };
-        let found = self.fund_cache_access(key.node(), "model-based-target", |preparation| {
-            let found = find_prepared(
-                &cache,
-                key.node(),
-                Some(key.origin()),
-                request.position_limit,
-                preparation,
-            )?;
-            if let Some(index) = found {
-                preparation.work((cache.entries.len() - index) as u128)?;
-            }
-            preparation.storage(
-                1,
-                (std::mem::size_of::<Entry>() + key.origin().role().as_str().len()) as u128,
-            )?;
-            Ok(found)
-        });
+            |failure: InputPreparationFailure| package_input(key.node(), failure.into());
+        let found = self.fund_cache_access(
+            key.node(),
+            "model-based-target",
+            bounds,
+            storage,
+            |preparation| {
+                let found = find_prepared(
+                    &cache,
+                    key.node(),
+                    Some(key.origin()),
+                    request.position_limit,
+                    preparation,
+                )?;
+                if let Some(index) = found {
+                    preparation.work((cache.entries.len() - index) as u128)?;
+                }
+                preparation.storage(
+                    1,
+                    (std::mem::size_of::<Entry>() + key.origin().role().as_str().len()) as u128,
+                )?;
+                Ok(found)
+            },
+        );
         let found = match found {
             Ok(found) => found,
             Err(original) => {
@@ -335,33 +351,43 @@ impl super::super::PackageModelInput<'_> {
                 Selection::Value {
                     owner, function, ..
                 } => {
-                    let bare = self.prepared_owner(*owner, key.node())?;
+                    let bare = self.prepared_owner(*owner, key.node(), bounds, storage)?;
                     let target = ValueTarget::prepare_package(
                         self,
                         bare,
                         function,
                         key,
                         request.max_value_bits,
+                        bounds,
+                        storage,
                     )?;
-                    self.fund_cache_access(key.node(), "model-based-target", |preparation| {
-                        let bytes = std::mem::size_of::<ValueTarget<'_>>()
-                            + 2 * std::mem::size_of::<usize>();
-                        preparation.storage(1, bytes as u128).map_err(Into::into)
-                    })?;
+                    self.fund_cache_access(
+                        key.node(),
+                        "model-based-target",
+                        bounds,
+                        storage,
+                        |preparation| {
+                            let bytes = std::mem::size_of::<ValueTarget<'_>>()
+                                + 2 * std::mem::size_of::<usize>();
+                            preparation.storage(1, bytes as u128).map_err(Into::into)
+                        },
+                    )?;
                     PreparedTarget::Value(std::sync::Arc::new(target))
                 }
                 Selection::Temporal { owner, .. } => {
                     PreparedTarget::Temporal(TemporalTarget::prepare_package(
                         self,
-                        self.prepared_owner(*owner, key.node())?,
+                        self.prepared_owner(*owner, key.node(), bounds, storage)?,
                         key,
                         request.position_limit,
+                        bounds,
+                        storage,
                     )?)
                 }
                 Selection::State { .. } => PreparedTarget::State,
             },
         };
-        self.fund_cache_access(key.node(), "model-based-target", |preparation| {
+        self.fund_cache_access(key.node(), "model-based-target", bounds, storage, |preparation| {
             if cache.entries.len() < cache.entries.capacity() {
                 return Ok(());
             }
@@ -394,8 +420,10 @@ impl super::super::PackageModelInput<'_> {
         &self,
         index: usize,
         node: &NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<&fsl_package_read::BarePackage<'_>, ModelBasedTestError> {
-        self.fund_cache_access(node, "model-based-owner", |preparation| {
+        self.fund_cache_access(node, "model-based-owner", bounds, storage, |preparation| {
             preparation.work(index as u128 + 1)?;
             Ok(())
         })?;
@@ -410,6 +438,8 @@ impl super::super::PackageModelInput<'_> {
         &self,
         request: &ModelBasedTestRequest<'_>,
         selected: &Selection,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<PreparedTarget, ModelBasedTestError> {
         if !self.original_binding_valid() {
             return Err(request_error(refuse_binding("package")));
@@ -421,22 +451,28 @@ impl super::super::PackageModelInput<'_> {
             ))
         })?;
         let key = selected.claim();
-        let result = self.fund_cache_access(key.node(), "prepared-model-target", |preparation| {
-            let found = find_prepared(
-                &cache,
-                key.node(),
-                Some(key.origin()),
-                request.position_limit,
-                preparation,
-            )?;
-            if let Some(index) = found {
-                preparation.work(1)?;
-                preparation.storage(1, std::mem::size_of::<PreparedTarget>() as u128)?;
-                Ok(Some(cache.entries[index].target.clone()))
-            } else {
-                Ok(None)
-            }
-        });
+        let result = self.fund_cache_access(
+            key.node(),
+            "prepared-model-target",
+            bounds,
+            storage,
+            |preparation| {
+                let found = find_prepared(
+                    &cache,
+                    key.node(),
+                    Some(key.origin()),
+                    request.position_limit,
+                    preparation,
+                )?;
+                if let Some(index) = found {
+                    preparation.work(1)?;
+                    preparation.storage(1, std::mem::size_of::<PreparedTarget>() as u128)?;
+                    Ok(Some(cache.entries[index].target.clone()))
+                } else {
+                    Ok(None)
+                }
+            },
+        );
         match result {
             Ok(Some(target)) => Ok(target),
             Ok(None) => Err(request_error(refuse_binding("package"))),
@@ -452,6 +488,8 @@ impl super::super::PackageModelInput<'_> {
         &self,
         identity: &NodeKey,
         positions: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<TemporalTarget<'static>>, ModelBasedTestError> {
         if !self.original_binding_valid() {
             return Err(request_error(refuse_binding("package")));
@@ -462,19 +500,27 @@ impl super::super::PackageModelInput<'_> {
                 original,
             ))
         })?;
-        let result = self.fund_cache_access(identity, "prepared-temporal-target", |preparation| {
-            let Some(index) = find_prepared(&cache, identity, None, positions, preparation)? else {
-                return Ok(None);
-            };
-            match &cache.entries[index].target {
-                PreparedTarget::Temporal(target) => {
-                    preparation.work(1)?;
-                    preparation.storage(3, std::mem::size_of::<TemporalTarget<'_>>() as u128)?;
-                    Ok(Some(target.clone()))
+        let result = self.fund_cache_access(
+            identity,
+            "prepared-temporal-target",
+            bounds,
+            storage,
+            |preparation| {
+                let Some(index) =
+                    find_prepared(&cache, identity, None, positions, preparation)?
+                else {
+                    return Ok(None);
+                };
+                match &cache.entries[index].target {
+                    PreparedTarget::Temporal(target) => {
+                        preparation.work(1)?;
+                        preparation.storage(3, std::mem::size_of::<TemporalTarget<'_>>() as u128)?;
+                        Ok(Some(target.clone()))
+                    }
+                    _ => Ok(None),
                 }
-                _ => Ok(None),
-            }
-        });
+            },
+        );
         if result.is_err() {
             cache.entries.clear();
         }

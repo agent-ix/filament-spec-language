@@ -23,6 +23,8 @@ impl<'a> TemporalTarget<'a> {
         bare: &fsl_package_read::BarePackage<'_>,
         claim: &OccurrenceKey,
         positions: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ModelBasedTestError> {
         let identity = claim.node();
         let clause_failure = |failure| ModelBasedTestError::PackageClause {
@@ -34,7 +36,7 @@ impl<'a> TemporalTarget<'a> {
             failure: Box::new(failure),
         };
         let (clause, _) = input
-            .temporal_run_clause_for_owner(bare, claim, positions)
+            .temporal_run_clause_for_owner(bare, claim, positions, bounds, storage)
             .map_err(clause_failure)?;
         let mut capture_atoms = std::collections::BTreeSet::new();
         if !clause.captures().is_empty() {

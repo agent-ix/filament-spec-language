@@ -19,7 +19,7 @@
 //! instance-limited (AE-4).
 
 use crate::context::EvalContext;
-use filament_exact::{ObjectReference, Value};
+use filament_exact::{ObjectReference, StorageBox, Value};
 use ix_trace_rs::implements;
 
 use super::compensation::Decided;
@@ -96,19 +96,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         ordinal: u64,
         trigger: Option<Bound>,
         model: &ModelSimState,
-        over: &Value,
+        over: &StorageBox<Value>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Started, SettleError> {
         let root = ThreadPath::root(ordinal);
-        let mut instance = Instance {
-            trigger,
-            over: over.clone(),
-            ..Instance::default()
-        };
+        let mut instance = Instance::new(over.clone(), trigger);
         for capture in &self.program.captures {
-            let mut frame = vec![Some(instance.over.clone())];
-            frame.extend(self.activation_value(&instance));
-            frame.extend(Self::protocol_values(&instance));
+            let mut frame = vec![super::frame_value(Some(&instance.over), ctx)?];
+            frame.extend(self.activation_value(&instance, ctx)?);
+            frame.extend(Self::protocol_values(&instance, ctx)?);
             let owner = format!("{}::{}", self.protocol_name, capture.name);
             let decided = match &capture.initializer {
                 CaptureInitializer::Source(body) => {
@@ -118,7 +114,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let package = self.package_program.as_ref().ok_or_else(super::broken)?;
                     let observation = self.package_observation(model)?;
                     // Bind by admitted identity; later captures have no value yet.
-                    frame.resize(self.program.slots.len(), None);
+                    frame.resize_with(self.program.slots.len(), || None);
                     let binders = self.package_binder_values(frame, &observation, slot)?;
                     let supply = package
                         .supply_for_slot(slot, binders, Some(&observation))
@@ -153,10 +149,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             };
             match decided {
-                Decided::Value(value) => instance.captures.push(Bound {
-                    enc: value_enc(&value, self.model.typing()),
-                    value: Some(value),
-                }),
+                Decided::Value(value) => {
+                    let enc = value_enc(&value, self.model.typing());
+                    instance.captures.push(Bound::retained(value, enc, ctx)?);
+                }
                 Decided::Undecided(finding) => {
                     return Ok(Started::Undecided {
                         instance: Box::new(instance),
@@ -352,9 +348,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 if *status != RoleStatus::Live {
                     continue;
                 }
-                let mut frame = vec![Some(instance.over.clone())];
-                frame.extend(self.activation_value(instance));
-                frame.extend(Self::protocol_values(instance));
+                let mut frame = vec![super::frame_value(Some(&instance.over), ctx)?];
+                frame.extend(self.activation_value(instance, ctx)?);
+                frame.extend(Self::protocol_values(instance, ctx)?);
                 frame.push(Some(Value::Reference(object.clone())));
                 let evaluation = self.evaluate_expression(predicate, frame, &state.model, ctx)?;
                 match crate::simulation::model::verdict(
@@ -449,11 +445,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ) -> Result<filament_eval::Evaluation, ExpansionStop> {
         match guard {
             super::program::ActivationGuard::Source(body) => {
-                let observation = self.model.observation_of(&state.model)?;
+                let observation = self.model.observation_of(&state.model, ctx)?;
+                let record = record.checked_copy(ctx.bounds(), ctx.builder())?;
+                let over = state.over.checked_copy(ctx.bounds(), ctx.builder())?;
                 self.evaluator
                     .evaluate_protocol_slot(
                         body,
-                        vec![Some(record.clone()), Some(state.over.clone())],
+                        vec![Some(record), Some(over)],
                         &observation.environment,
                         &mut *ctx,
                     )
@@ -462,15 +460,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             super::program::ActivationGuard::Package(slot) => {
                 let package = self.package_program.as_ref().ok_or_else(super::broken)?;
                 let observation = self.package_observation(&state.model)?;
-                let mut frame = vec![None; self.program.slots.len()];
+                let mut frame: Vec<Option<Value>> = std::iter::repeat_with(|| None)
+                    .take(self.program.slots.len())
+                    .collect();
                 let over = frame.get_mut(0).ok_or_else(super::broken)?;
-                *over = Some(state.over.clone());
+                *over = Some(state.over.checked_copy(ctx.bounds(), ctx.builder())?);
                 let trigger = self
                     .program
                     .activation_slot
                     .and_then(|index| frame.get_mut(index))
                     .ok_or_else(super::broken)?;
-                *trigger = Some(record.clone());
+                *trigger = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
                 let binders = self.package_binder_values(frame, &observation, slot)?;
                 let supply = package
                     .supply_for_slot(slot, binders, Some(&observation))
@@ -535,10 +535,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 continue;
             }
             let enc = value_enc(&record, self.model.typing());
-            let trigger = Bound {
-                value: Some(record),
-                enc: enc.clone(),
-            };
+            let trigger = Bound::retained(record, enc.clone(), ctx)?;
             match self.start(ordinal, Some(trigger), &state.model, &state.over, ctx)? {
                 Started::Instance(started) => {
                     let mut next = state.clone();

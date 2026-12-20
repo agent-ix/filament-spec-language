@@ -138,7 +138,9 @@ pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
         ClauseOutcome::KernelRefused(_) => "a-holds-atom-is-not-kernel-refused",
         ClauseOutcome::FamilyRefused(_) => "a-holds-atom-is-not-family-refused",
         ClauseOutcome::NotBoolean => "a-holds-atom-completes-a-boolean",
-        ClauseOutcome::Stopped(_) => "a-holds-atom-evaluation-completes",
+        ClauseOutcome::Stopped(_) | ClauseOutcome::KernelStopped(_) => {
+            "a-holds-atom-evaluation-completes"
+        }
         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
             "a-holds-atom-refusal-is-a-refusal"
         }
@@ -148,16 +150,22 @@ pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
 
 impl From<AtomStop> for LetterStop {
     /// A trace letter has no refusal, so a refused or unobservable atom is a
-    /// fault of the letter.
+    /// fault of the letter. A kernel stop keeps its `Stop` inside the native
+    /// outcome the letter carries, never a fault.
     #[implements("FR-090-AC-27")]
     fn from(stop: AtomStop) -> Self {
         match stop {
             AtomStop::Encoding(error) => Self::Encoding(error),
-            AtomStop::Stopped(stop) => Self::Stopped(stop),
+            AtomStop::Stopped(stop) => {
+                Self::NativeConstruction(Box::new(ClauseOutcome::KernelStopped(stop)))
+            }
             AtomStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             AtomStop::Fault(fault) => Self::Fault(fault),
             AtomStop::Refused(outcome)
-                if matches!(outcome.as_ref(), ClauseOutcome::Allocation { .. }) =>
+                if matches!(
+                    outcome.as_ref(),
+                    ClauseOutcome::Allocation { .. } | ClauseOutcome::KernelStopped(_)
+                ) =>
             {
                 Self::NativeConstruction(outcome)
             }

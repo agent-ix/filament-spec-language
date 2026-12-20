@@ -630,7 +630,13 @@ fn sample_request_using_initial<
             supplied: request.sampler.clone(),
         });
     }
-    check_requires_bound(request.domains, request.types, request.position_limit)?;
+    check_requires_bound(
+        request.domains,
+        request.types,
+        request.position_limit,
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     let sampled = sample(
         system,
         SamplePlan {
@@ -677,7 +683,13 @@ pub(crate) fn sample_request_observed_using<
             supplied: request.sampler.clone(),
         });
     }
-    check_requires_bound(request.domains, request.types, request.position_limit)?;
+    check_requires_bound(
+        request.domains,
+        request.types,
+        request.position_limit,
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     sample(
         system,
         SamplePlan {

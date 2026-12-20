@@ -118,8 +118,9 @@ impl PackageOperationFrame<'_> {
     pub fn evaluate(
         &self,
         invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+        ctx: &crate::context::EvalContext<'_>,
     ) -> Result<crate::value::FrameEvaluation, filament_eval::CallFailure> {
-        crate::value::evaluate_bound_frame(&self.frame, self.operation.effect(), invocation)
+        crate::value::evaluate_bound_frame(&self.frame, self.operation.effect(), invocation, ctx)
     }
 }
 
