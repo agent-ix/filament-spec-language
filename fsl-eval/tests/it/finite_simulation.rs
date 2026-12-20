@@ -160,6 +160,7 @@ impl TransitionSystem for EdgeGraph {
                 allocation_requested: None,
                 cause: *cause,
                 limit: None,
+                kernel: None,
             });
         }
         Ok(Expansion {

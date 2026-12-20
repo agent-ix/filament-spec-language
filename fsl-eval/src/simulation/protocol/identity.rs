@@ -1498,7 +1498,7 @@ impl ProtocolTransition {
         thread: ThreadPath,
         node: String,
         record: Enc,
-        value: filament_exact::Value,
+        value: StorageBox<filament_exact::Value>,
         recovery_summary: &str,
     ) -> Self {
         let mut transition = Self::record(StepKind::Finish, thread, node, record, value);

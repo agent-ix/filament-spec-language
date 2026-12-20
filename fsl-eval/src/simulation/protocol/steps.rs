@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::Value;
+use filament_exact::{Stop, StorageBox, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -972,6 +972,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
     }
 
+    /// The binding of an attempt's `result`: a copy retained under `ctx`.
+    ///
+    /// # Errors
+    /// The stop of copying or retaining the value under `ctx`.
+    fn result_binding(&self, result: &Value, ctx: &EvalContext<'_>) -> Result<Bound, Stop> {
+        let enc = value_enc(result, self.model.typing());
+        Bound::retained(result.checked_copy(ctx.bounds(), ctx.builder())?, enc, ctx)
+    }
+
     /// Bind the binder of `node` of the thread `path` to `bound` (PS-5): the
     /// entry joins `path`'s own environment, replacing an earlier entry for
     /// the node. Every other thread keeps its own copy.
@@ -1316,7 +1325,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     continue;
                 }
                 for read in reads {
-                    let value = read.observed.cell(cell).cloned();
+                    let value = read
+                        .observed
+                        .cell(cell)
+                        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+                        .transpose()?;
                     let access = Access {
                         class: AccessClass::Load,
                         ordering: Some(AccessOrdering::Relaxed),
@@ -1334,7 +1347,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             continue;
                         };
                         let mut observed = (*committed).clone();
-                        observed.set_cell(cell, value.clone());
+                        let copied = value
+                            .as_ref()
+                            .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+                            .transpose()?;
+                        observed.set_cell(cell, copied);
                         let mut choices = choices.clone();
                         choices.push((location.clone(), read.choice));
                         let mut records = records.clone();
@@ -1361,7 +1378,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for (observed, committed, component, choices, records, race) in observations {
             let values = self
                 .model
-                .values_of(&record.record_type, &observed, &mut gathered.budget)?
+                .values_of(&record.record_type, &observed, &mut gathered.budget, ctx)?
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-type-is-bounded"))?;
             for value in values {
                 if !self.admits(
@@ -1391,6 +1408,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 )? {
                     continue;
                 }
+                let value = StorageBox::admitted(value, ctx.bounds(), ctx.builder())?;
                 let enc = value_enc(&value, self.model.typing());
                 let mut next = state.clone();
                 next.model = committed.clone();
@@ -1855,9 +1873,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         };
         let select = |clause| recommendation.contracts.contains(&clause);
         let observed = self.memory.observe(&state.memory, step.path, &state.model);
-        let applications =
-            self.model
-                .recommend_operation(&observed, &operation, &select, &mut gathered.budget)?;
+        let applications = self.model.recommend_operation(
+            &observed,
+            &operation,
+            &select,
+            &mut gathered.budget,
+            ctx,
+        )?;
         gathered
             .findings
             .extend(applications.findings.iter().cloned());
@@ -1959,7 +1981,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .any(|location| !pending.reads.contains_key(location))
             {
                 self.read_pending_access(
-                    state, ordinal, path, node, &text, accesses, pending, gathered,
+                    state, ordinal, path, node, &text, accesses, pending, gathered, ctx,
                 )?;
                 return Ok(());
             }
@@ -1974,7 +1996,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let cell = accesses
                     .cell(location)
                     .ok_or_else(|| ProtocolRefusal::fault("a-pending-location-has-a-cell"))?;
-                probe_state.set_cell(cell, read.value.clone());
+                probe_state.set_cell(cell, super::frame_value(read.value.as_ref(), ctx)?);
             }
         }
         let probe = self
@@ -1988,6 +2010,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             &select,
             None,
             &mut gathered.budget,
+            ctx,
         )?;
         gathered
             .findings
@@ -2023,7 +2046,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             if !multi_reads.is_empty() {
                 for pending in multi_reads {
                     self.read_pending_access(
-                        state, ordinal, path, node, &text, accesses, &pending, gathered,
+                        state, ordinal, path, node, &text, accesses, &pending, gathered, ctx,
                     )?;
                 }
                 return Ok(());
@@ -2079,6 +2102,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     &select,
                     None,
                     &mut gathered.budget,
+                    ctx,
                 )?;
                 gathered
                     .findings
@@ -2131,10 +2155,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let bound = attempt
                 .binds
                 .and(applied.result.as_ref())
-                .map(|result| Bound {
-                    value: Some(result.clone()),
-                    enc: value_enc(result, self.model.typing()),
-                });
+                .map(|result| self.result_binding(result, ctx))
+                .transpose()?;
             if attempt.constraint.is_some()
                 || self
                     .package_program
@@ -2145,7 +2167,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let mut frame = self.frame(instance, path, node, ctx)?;
                 if let (Some(slot), Some(bound)) = (self.program.binder_of.get(&node), &bound) {
                     if let Some(entry) = frame.get_mut(*slot) {
-                        *entry = bound.value.clone();
+                        *entry = super::frame_value(bound.value.as_ref(), ctx)?;
                     }
                 }
                 let verdict = if let Some(constraint) = attempt.constraint {
@@ -2168,7 +2190,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 path,
                 node,
                 self.program.binder_of.get(&node).copied(),
-                bound.as_ref().and_then(|bound| bound.value.as_ref()),
+                bound.as_ref().and_then(|bound| bound.value.as_deref()),
                 observed.state(),
                 gathered,
                 ctx,
@@ -2347,6 +2369,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         accesses: &StateWeakAccesses,
         pending: &super::PendingAccess,
         gathered: &mut Gathered<M>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let Some(location) = pending
             .locations
@@ -2376,7 +2399,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .memory
             .reads(&state.memory, path, &state.model, &shared);
         for read in reads {
-            let value = read.observed.cell(cell).cloned();
+            let value = read
+                .observed
+                .cell(cell)
+                .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+                .transpose()?
+                .map(|value| StorageBox::admitted(value, ctx.bounds(), ctx.builder()))
+                .transpose()?;
             let encoded = value
                 .as_ref()
                 .map(|value| {
@@ -2522,7 +2551,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let Some(latest) = latest else {
                 return Ok(());
             };
-            observation.set_cell(cell, latest.observed.cell(cell).cloned());
+            let latest = latest
+                .observed
+                .cell(cell)
+                .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
+                .transpose()?;
+            observation.set_cell(cell, latest);
         }
         let observed = self
             .model
@@ -2541,6 +2575,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             &select,
             None,
             &mut gathered.budget,
+            ctx,
         )?;
         gathered
             .findings
@@ -2567,7 +2602,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     attempt.binds.and(applied.result.as_ref()),
                 ) {
                     if let Some(entry) = frame.get_mut(*slot) {
-                        *entry = Some(result.clone());
+                        *entry = Some(result.checked_copy(ctx.bounds(), ctx.builder())?);
                     }
                 }
                 let verdict = if let Some(constraint) = attempt.constraint {
@@ -2605,7 +2640,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .iter()
                         .map(|value| value_enc(value, self.model.typing()))
                         .collect(),
-                    attempt.binds.and(applied.result.as_ref()).cloned(),
+                    attempt
+                        .binds
+                        .and(applied.result.as_ref())
+                        .map(|result| super::retained_copy(result, ctx))
+                        .transpose()?,
                 )
                 .choosing(chosen.choice);
                 for location in reads {
@@ -2654,10 +2693,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let bound = attempt
                     .binds
                     .and(applied.result.as_ref())
-                    .map(|result| Bound {
-                        value: Some(result.clone()),
-                        enc: value_enc(result, self.model.typing()),
-                    })
+                    .map(|result| self.result_binding(result, ctx))
+                    .transpose()?
                     .or_else(|| {
                         self.program.effected(node).then(|| Bound {
                             value: None,
@@ -3123,13 +3160,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let (slot, record_type) = &finish.binder;
         let records = self
             .model
-            .values_of(record_type, &state.model, &mut gathered.budget)?
+            .values_of(record_type, &state.model, &mut gathered.budget, ctx)?
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-type-is-bounded"))?;
         for record in records {
             let admitted = if self.package_program.is_some() {
                 let mut frame = self.frame(instance, path, finish.node, ctx)?;
                 if let Some(value) = frame.get_mut(*slot) {
-                    *value = Some(record.clone());
+                    *value = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
                 }
                 match self.evaluate_package_finish(frame, &state.model, ctx)? {
                     Some(ClauseEvaluationVerdict::True) | None => true,
