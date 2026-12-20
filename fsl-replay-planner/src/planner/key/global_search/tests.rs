@@ -5,6 +5,19 @@ use crate::planner::{
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+fn with_exec<T>(read: impl FnOnce(&fsl_foundation::exec::Exec<'_>) -> T) -> T {
+    let bounds = filament_exact::Bounds::new(
+        fsl_replay_spine::route::test_limits(),
+        filament_exact::Cancel::new(),
+    );
+    let storage = fsl_foundation::exec::StorageOwner::new(
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000),
+        "storage.builder_bytes",
+    );
+    let exec = fsl_foundation::exec::Exec::route_root(&bounds, storage);
+    read(&exec)
+}
+
 fn pair() -> Value {
     let seed = "0123456789abcdef".repeat(4);
     json!({
@@ -30,16 +43,24 @@ fn pair() -> Value {
 }
 
 fn accepted(pair: &Value) {
-    let supplied = read_supplied_transfer_premise(pair).expect("transfer reader");
-    let (premise, _, _) = read_premise_parts(pair, "/slots/2").expect("planner reader");
+    let supplied =
+        with_exec(|exec| read_supplied_transfer_premise(pair, exec)).expect("transfer reader");
+    let (premise, _, _) =
+        with_exec(|exec| read_premise_parts(pair, "/slots/2", exec)).expect("planner reader");
     assert_eq!(supplied.key(), &premise.key);
     assert!(premise.key.temporal.is_some());
 }
 
 fn refused(pair: &Value, member: &str, cause: Cause) {
     for (prefix, result) in [
-        ("", read_supplied_transfer_premise(pair).map(|_| ())),
-        ("/slots/2", read_premise_parts(pair, "/slots/2").map(|_| ())),
+        (
+            "",
+            with_exec(|exec| read_supplied_transfer_premise(pair, exec)).map(|_| ()),
+        ),
+        (
+            "/slots/2",
+            with_exec(|exec| read_premise_parts(pair, "/slots/2", exec)).map(|_| ()),
+        ),
     ] {
         let Err(RequestRefusal::Invalid(fault)) = result else {
             panic!("unexpected {result:?}")

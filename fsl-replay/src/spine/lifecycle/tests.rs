@@ -4143,13 +4143,11 @@ fn parse_names_the_source_limit_field_it_reached() {
     }
 }
 
-/// FR-277-AC-1 (TC-758 step 1) for `select`: each field of the model
-/// normalization limits that a charge reaches. `ModelNormalizationLimitsV1`
-/// is a caller budget, so `select` refuses `resource_exhausted` naming the
-/// field (ADR-014 section 1, FR-255 Behavior 1), not `LimitExceeded`.
+/// FR-277-AC-1 (TC-758 step 1) for `select`: each retained discrete model
+/// normalization limit refuses with its field name.
 #[trace("TC-758", "FR-277-AC-1", "FR-255-AC-1")]
 #[test]
-fn select_names_the_model_limit_field_it_reached() {
+fn select_names_each_discrete_model_limit_field_it_reached() {
     let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
     let live = Cancel::new();
     let parsed = parse(
@@ -4191,22 +4189,44 @@ fn select_names_the_model_limit_field_it_reached() {
         10_000,
         run(|limits, value| limits.ancestor_steps = value),
     );
-    assert_budget_field(
-        Setting::ModelWorkUnits,
-        "insufficient-next-charge",
-        100_000,
-        run(|limits, value| limits.work_units = value),
-    );
     // `model.dispatch_candidates` and `model.family_steps` are charged only
     // where a dispatch family is linked (FR-302, TC-795), at `check`, and the
     // model fixture declares no dispatched operation, so no `select` run
     // reaches them; TC-795 and the dispatch tests in `fsl-semantics` drive them.
 }
 
+/// The former aggregate model work ceiling was charged by kernel operations.
+/// Section 7 removes that shared work budget while retaining discrete limits.
+#[trace("TC-758", "FR-277-AC-1", "FR-255-AC-1")]
+#[ignore = "QSL-4939: section 7 removes kernel-charge-derived model work limits"]
+#[test]
+fn select_names_the_removed_model_work_limit() {
+    let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();
+    let parsed = parse(
+        &request(spine_model::unit().as_bytes()),
+        SpineLimits::default().source,
+        &Cancel::new(),
+    )
+    .expect("the model fixture parses")
+    .into_value();
+    let run = |value: u64| {
+        let mut limits = ModelNormalizationLimits::default();
+        limits.work_units = value;
+        reached(select(&parsed, &packages, limits, &Cancel::new()))
+    };
+    assert_budget_field(
+        Setting::ModelWorkUnits,
+        "insufficient-next-charge",
+        100_000,
+        run,
+    );
+}
+
 /// FR-255 Behavior 1 (QSL-745): a denied normalization charge through
 /// `select` retains the stage, accounting contract, prior usage, denied
 /// amount and charge point beside the setting, effective limit and actual.
 #[trace("TC-758", "FR-255-AC-1")]
+#[ignore = "QSL-4939: section 7 removes accounting-contract fields for kernel-charged model normalization work"]
 #[test]
 fn select_retains_the_denied_charge_of_a_normalization_ceiling() {
     let packages = fsl_model_intake::package_input([MODEL_DOCUMENT]).unwrap();

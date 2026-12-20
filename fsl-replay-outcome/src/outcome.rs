@@ -7383,27 +7383,31 @@ mod tests {
             document.accounting = vec![Some(accounting.clone())];
             document
         };
-        let own = WireGraph::new(std::iter::empty()).expect("an empty own graph");
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
+        let own = WireGraph::new(std::iter::empty(), &bounds, &storage).expect("an empty own graph");
         let held = CheckedNodeId {
             package: "dep".into(),
             path: vec![CheckedNodePathSegment::Name("held".into())],
             ordinal: 0,
         };
-        let dependency = WireGraph::new([&held]).expect("a dependency graph");
+        let dependency = WireGraph::new([&held], &bounds, &storage).expect("a dependency graph");
         let dependencies = BTreeMap::from([("dep".to_owned(), dependency)]);
+        let native = filament_contract_model::NativeJoinBudget::new(100, 1_000_000);
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
 
         document(json!({"request_index": 0, "package": "dep"}))
-            .validate_accounting_references(&own, &dependencies)
+            .validate_accounting_references(&own, &dependencies, &native, identity)
             .expect("the reference resolves in the named dependency graph");
         let own_scope = document(json!({"request_index": 0}))
-            .validate_accounting_references(&own, &dependencies)
+            .validate_accounting_references(&own, &dependencies, &native, identity)
             .expect_err("the own graph has no node at the held index");
         assert!(matches!(
             own_scope,
             OutcomeReadError::Schema(ref located) if located.at == "/items/0/accounting"
         ));
         let unknown = document(json!({"request_index": 0, "package": "elsewhere"}))
-            .validate_accounting_references(&own, &dependencies)
+            .validate_accounting_references(&own, &dependencies, &native, identity)
             .expect_err("an unnamed dependency graph is refused");
         assert!(matches!(
             unknown,
@@ -7554,11 +7558,12 @@ mod tests {
     #[trace("TC-3136", "FR-621-AC-15")]
     #[test]
     fn witness_limit_note_writes_exact_kept_and_found_counts() {
-        let probability = filament_exact::Rational::new(
-            filament_exact::Integer::one(),
-            filament_exact::Integer::one(),
-        )
-        .expect("nonzero denominator");
+        let probability = || filament_exact::Rational::from_parts(
+            &filament_exact::Integer::one(),
+            &filament_exact::Integer::one(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ).expect("bounded unit probability");
         let mut verdict = measured_verdict_for_reader(Decision::Rejected);
         verdict.witnesses = (0..2)
             .map(|trace| statistical::SampledWitness {
@@ -7566,7 +7571,7 @@ mod tests {
                 trace,
                 steps: Vec::new(),
                 end: None,
-                path_probability: probability.clone(),
+                path_probability: probability(),
                 value: statistical::WitnessValue::Event(false),
                 wire: None,
             })
@@ -7637,11 +7642,12 @@ mod tests {
 
     fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {
         let ratio = |n: i64, d: i64| {
-            filament_exact::Rational::new(
-                filament_exact::Integer::from(n),
-                filament_exact::Integer::from(d),
-            )
-            .expect("nonzero denominator")
+            filament_exact::Rational::from_parts(
+                &filament_exact::Integer::from(n),
+                &filament_exact::Integer::from(d),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            ).expect("bounded ratio")
         };
         let confidence =
             statistical::StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
@@ -7659,7 +7665,10 @@ mod tests {
         StatisticalVerdict {
             decision,
             bound,
-            estimate: estimate.clone(),
+            estimate: match decision {
+                Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => None,
+                Decision::Accepted | Decision::Rejected | Decision::Undecided(_) => Some(ratio(1, 2)),
+            },
             interval: None,
             quantile: None,
             basis: statistical::StatisticalBasis {
@@ -7717,16 +7726,12 @@ mod tests {
         let expected = statistical::VerdictBound {
             form: statistical::ClaimForm::Probability,
             comparison: statistical::BoundComparison::GreaterOrEqual,
-            threshold: filament_exact::Rational::new(
-                filament_exact::Integer::one(),
-                filament_exact::Integer::from(2_i64),
-            )
-            .expect("threshold"),
+            threshold: fsl_replay_base::test_support::fixture_rational(1, 2),
             level: None,
         };
         let wire_for = |decision| {
-            statistical_verdict_wire(&measured_verdict_for_reader(decision))
-                .expect("the writer produces an FR-410 verdict")
+            statistical_verdict_wire(&measured_verdict_for_reader(decision), &writer_wire_limits())
+                .expect("the writer is bounded").expect("the writer produces an FR-410 verdict")
         };
         for (cause, name) in [
             (
@@ -7751,7 +7756,9 @@ mod tests {
             Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor),
         ] {
             let wire = wire_for(decision);
-            let read = statistical::read_statistical_verdict(&wire, &expected)
+            let read = statistical::read_statistical_verdict(&wire, &expected,
+                &fsl_replay_base::test_support::fixture_bounds(),
+                &fsl_replay_base::test_support::fixture_storage())
                 .expect("the strict reader admits its writer's verdict");
             assert_eq!(read.decision(), decision);
             assert_eq!(
@@ -7767,7 +7774,9 @@ mod tests {
             .expect("verdict object")
             .remove("bound");
         assert!(matches!(
-            statistical::read_statistical_verdict(&missing, &expected),
+            statistical::read_statistical_verdict(&missing, &expected,
+                &fsl_replay_base::test_support::fixture_bounds(),
+                &fsl_replay_base::test_support::fixture_storage()),
             Err(statistical::StatisticalVerdictReadError::Bound(
                 statistical::StatisticalBoundReadError::Missing
             ))
@@ -7776,7 +7785,9 @@ mod tests {
         let mut malformed = rejected.clone();
         malformed["bound"]["threshold"]["numerator"] = json!("one");
         assert!(matches!(
-            statistical::read_statistical_verdict(&malformed, &expected),
+            statistical::read_statistical_verdict(&malformed, &expected,
+                &fsl_replay_base::test_support::fixture_bounds(),
+                &fsl_replay_base::test_support::fixture_storage()),
             Err(statistical::StatisticalVerdictReadError::Bound(
                 statistical::StatisticalBoundReadError::Malformed
             ))
@@ -7785,7 +7796,9 @@ mod tests {
         let mut mismatched = rejected.clone();
         mismatched["bound"]["comparison"] = json!("less-or-equal");
         assert!(matches!(
-            statistical::read_statistical_verdict(&mismatched, &expected),
+            statistical::read_statistical_verdict(&mismatched, &expected,
+                &fsl_replay_base::test_support::fixture_bounds(),
+                &fsl_replay_base::test_support::fixture_storage()),
             Err(statistical::StatisticalVerdictReadError::Bound(
                 statistical::StatisticalBoundReadError::Mismatch
             ))
@@ -7794,7 +7807,9 @@ mod tests {
         let mut extra_member = rejected.clone();
         extra_member["unexpected"] = json!(true);
         assert!(matches!(
-            statistical::read_statistical_verdict(&extra_member, &expected),
+            statistical::read_statistical_verdict(&extra_member, &expected,
+                &fsl_replay_base::test_support::fixture_bounds(),
+                &fsl_replay_base::test_support::fixture_storage()),
             Err(statistical::StatisticalVerdictReadError::Schema(_))
         ));
 
@@ -7804,7 +7819,9 @@ mod tests {
             .expect("verdict object")
             .remove("estimate");
         assert!(matches!(
-            statistical::read_statistical_verdict(&invalid_decision_shape, &expected),
+            statistical::read_statistical_verdict(&invalid_decision_shape, &expected,
+                &fsl_replay_base::test_support::fixture_bounds(),
+                &filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, u64::MAX)),
             Err(statistical::StatisticalVerdictReadError::Schema(_))
         ));
 
@@ -7818,7 +7835,9 @@ mod tests {
             "probability": {"numerator": "1", "denominator": "1"},
             "value": {"type": "event", "value": false}
         }]);
-        let read = statistical::read_statistical_verdict(&witnessed, &expected)
+        let read = statistical::read_statistical_verdict(&witnessed, &expected,
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage())
             .expect("a schema-valid witnessed verdict is admitted");
         assert_eq!(read.decision(), Decision::Rejected);
         assert_eq!(
@@ -8153,17 +8172,23 @@ mod tests {
     /// recursion limit, writes and reads back without a depth cap.
     #[test]
     fn a_wire_node_nested_two_hundred_deep_round_trips() {
-        let mut key = NodeKey::new(
-            "fixture",
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
+        let mut key = NodeKey::construct(
+            "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text("leaf".into())],
             0,
+            &bounds,
+            &storage,
         )
         .expect("a fixture key");
         for ordinal in 1..=200 {
-            key = NodeKey::new(
-                "fixture",
+            key = NodeKey::construct(
+                "fixture".to_owned(),
                 vec![filament_exact::PathSegment::Node(key)],
                 ordinal,
+                &bounds,
+                &storage,
             )
             .expect("a nested key");
         }
@@ -8432,10 +8457,10 @@ mod tests {
             steps: vec![
                 ValuePathStep::Member("settings".to_owned()),
                 ValuePathStep::MapKey(filament_exact::Value::Boolean(true)),
-                ValuePathStep::Reference(filament_exact::ObjectReference::new(
+                ValuePathStep::Reference(fsl_replay_base::test_support::fixture_object_reference(
                     fsl_replay_base::test_support::fixture_universe(1),
                     fsl_replay_base::test_support::fixture_effective(2),
-                    filament_exact::ObjectId::new("r1").unwrap(),
+                    "r1",
                 )),
             ],
         };
@@ -8488,7 +8513,7 @@ mod tests {
             json!([
                 {"tag": "member", "name": "settings"},
                 {"tag": "map_key", "key": {"kind": "boolean", "value": true}},
-                {"tag": "reference", "object": {"universe": fsl_replay_base::id_text::universe_text(&fsl_replay_base::test_support::fixture_universe(1)).unwrap(), "type": fsl_replay_base::id_text::effective_text(&fsl_replay_base::test_support::fixture_effective(2)).unwrap(), "object_identity": "r1"}},
+                {"tag": "reference", "object": {"universe": fsl_replay_base::id_text::universe_text(&fsl_replay_base::test_support::fixture_universe(1), &writer_wire_limits()).unwrap(), "type": fsl_replay_base::id_text::effective_text(&fsl_replay_base::test_support::fixture_effective(2)).expect("fixture effective id spells"), "object_identity": "r1"}},
                 {"tag": "index", "index": 2}
             ])
         );
@@ -9142,10 +9167,10 @@ mod tests {
         .with_state_graph_instance(Some(
             StateGraphInstance::new(
                 Some("c"),
-                Some(&filament_exact::ObjectReference::new(
+                Some(&fsl_replay_base::test_support::fixture_object_reference(
                     fsl_replay_base::test_support::fixture_universe(1),
                     fsl_replay_base::test_support::fixture_effective(2),
-                    filament_exact::ObjectId::new("a").expect("a key"),
+                    "a",
                 )),
             )
             .expect("the reference spells"),
@@ -9454,7 +9479,13 @@ mod tests {
                     vec![record(
                         6,
                         TerminalValue::Proved {
-                            basis: basis.clone(),
+                            basis: match &basis {
+                                ProofBasis::Checks { success_checks } => ProofBasis::Checks { success_checks: *success_checks },
+                                ProofBasis::Exhaustive => ProofBasis::Exhaustive,
+                                ProofBasis::BoundedComplete { depth } => ProofBasis::BoundedComplete { depth: *depth },
+                                ProofBasis::Inductive { depth } => ProofBasis::Inductive { depth: *depth },
+                                other => panic!("unexpected basis in fixture: {other:?}"),
+                            },
                             certification,
                         },
                     )],
@@ -10154,7 +10185,7 @@ mod tests {
             ),
             "{report:?}"
         );
-        let scalar_agrees = report.terminal_value();
+        let scalar_agrees = report.into_terminal_value();
         let parity = DisagreementCause::Verdicts {
             proved: ReplayResultVerdict::from_category(Category::Success),
             replayed: ReplayResultVerdict::from_category(Category::Violation),
@@ -10189,10 +10220,12 @@ mod tests {
             ),
             (
                 TerminalValue::Inconclusive(InconclusiveCause::HypothesesNotEstablished {
-                    hypothesis: filament_exact::NodeKey::new(
-                        "fixture",
+                    hypothesis: filament_exact::NodeKey::construct(
+                        "fixture".to_owned(),
                         vec![filament_exact::PathSegment::Text("node".into())],
                         0xdc,
+                        &fsl_replay_base::test_support::fixture_bounds(),
+                        &fsl_replay_base::test_support::fixture_storage(),
                     )
                     .expect("a fixture key"),
                     result: ItemLabel::Refuted,
@@ -10742,11 +10775,11 @@ mod tests {
     #[trace("TC-422", "FR-095-AC-7")]
     #[test]
     fn input_loci_preserve_operand_and_nullable_members_on_the_wire() {
-        let first = OutcomeLocus::from(&Locus::Input {
+        let first = OutcomeLocus::Input {
             operand: "./out/handoff".to_owned(),
             member: Some("selection.json".to_owned()),
             pointer: None,
-        });
+        };
         assert_eq!(
             serde_json::to_value(first).expect("input locus serializes"),
             json!({
@@ -10757,11 +10790,11 @@ mod tests {
             })
         );
 
-        let second = OutcomeLocus::from(&Locus::Input {
+        let second = OutcomeLocus::Input {
             operand: "pkg.json".to_owned(),
             member: None,
             pointer: Some("/lock".parse().expect("valid pointer")),
-        });
+        };
         assert_eq!(
             serde_json::to_value(second).expect("input locus serializes"),
             json!({
@@ -10788,7 +10821,7 @@ mod tests {
         );
         let replay = ReplayResult::Input(arm);
         let row: Value = serde_json::from_str(
-            &fsl_replay_settle::settle::replay_result_function_json(&replay, None).expect("a row"),
+            &fsl_replay_settle::settle::replay_result_function_json(&replay, None, &writer_wire_limits()).expect("a row"),
         )
         .expect("the row is JSON");
         assert_eq!(
@@ -10796,7 +10829,7 @@ mod tests {
             json!({"kind": "replayed", "results": [row]})
         );
         let unknown = ReplayRefusal::UnknownFunction {
-            selection: QualifiedName::new(vec![Identifier::new("seven").expect("an identifier")])
+            selection: QualifiedName::new(vec![Identifier::construct("seven".to_owned(), &fsl_replay_base::test_support::fixture_bounds(), &fsl_replay_base::test_support::fixture_storage()).expect("an identifier")])
                 .expect("a qualified name"),
             package: fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
         };

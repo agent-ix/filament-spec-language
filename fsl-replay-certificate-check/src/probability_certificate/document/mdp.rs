@@ -1622,14 +1622,14 @@ fn admitted_vector<T>(
 }
 
 #[cfg(feature = "test-support")]
-pub(super) fn check<'cancel, 'observe>(
+pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &'cancel Cancel,
-    observe: Option<&'observe mut dyn FnMut(CyclicMdpProbabilityPhase)>,
+    cancel: &Cancel,
+    observe: Option<&mut dyn FnMut(CyclicMdpProbabilityPhase)>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
     let own_check = ProbabilityCheck::start(&own_bounds);

@@ -108,42 +108,27 @@ invariant Both using v on M::Order at current {{
         post.environment = observed(3);
         facts.post = Some(post);
         let clause = QualifiedName::unqualified("Both").unwrap();
-        let mut source_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let mut package_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let mut funded_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let mut reverse_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let source = checked
-            .evaluate_clause(&clause, &facts, &mut source_meter)
-            .unwrap();
-        let package = bare
-            .evaluate_clause(&clause, &facts, &mut package_meter)
-            .unwrap();
-        let reverse = reverse_bare.evaluate_clause(&clause, &facts, &mut reverse_meter).unwrap();
-        let owner = fsl_foundation::budget::DiagnosticBudget::new(
-            1_000_000,
-            SCALAR_LIMITS_UNLIMITED,
-            &filament_exact::Cancel::new(),
-        );
-        let (term, funded) = fsl_eval::value::evaluate_funded_state_clause(
-            &bare,
-            "Both",
-            &facts,
-            &owner,
-            &mut funded_meter,
-        )
-        .unwrap();
+        let source = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            checked.evaluate_clause(&clause, &facts, ctx).unwrap()
+        });
+        let package = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            bare.evaluate_clause(&clause, &facts, ctx).unwrap()
+        });
+        let reverse = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            reverse_bare.evaluate_clause(&clause, &facts, ctx).unwrap()
+        });
+        let (term, funded) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let route = (ctx.bounds(), ctx.builder());
+            fsl_eval::value::evaluate_funded_state_clause(&bare, "Both", &facts, route, ctx)
+                .unwrap()
+        });
         let projection = term.projection();
         let mut links = (0..projection.nodes.len())
             .filter_map(|i| projection.population_bound(i))
             .collect::<Vec<_>>();
         links.sort_unstable();
         assert_eq!(links, [(&orders, 2), (&orders, 2), (&people, 4)]);
-        for (evaluation, meter) in [
-            (source.evaluation, source_meter),
-            (package.evaluation, package_meter),
-            (reverse.evaluation, reverse_meter),
-            (funded, funded_meter),
-        ] {
+        for evaluation in [source.evaluation, package.evaluation, reverse.evaluation, funded] {
             assert!(
                 matches!(&evaluation.outcome,
                     FamilyOutcome::Evaluated(Outcome::Refused(filament_exact::Refusal::CardinalityOutOfBound {
@@ -154,7 +139,6 @@ invariant Both using v on M::Order at current {{
                 "{:?}",
                 evaluation.outcome
             );
-            assert!(meter.admitted_charges().is_empty());
         }
         Ok(())
     }).unwrap();

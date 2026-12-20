@@ -272,8 +272,7 @@ impl Work<'_> {
     fn effective_cost(&mut self, value: &EffectiveId) -> Result<(), PackageCompositionRefusal> {
         if !value.owner_chain().is_empty() {
             self.reserve(
-                (value.owner_chain().len() * std::mem::size_of::<OriginalDeclarationKey>())
-                    as u128,
+                (value.owner_chain().len() * std::mem::size_of::<OriginalDeclarationKey>()) as u128,
             )?;
         }
         for original in value.owner_chain() {
@@ -1407,7 +1406,11 @@ mod tests {
                 .expect("bounded authenticated mismatch");
             assert_eq!(actual, super::super::interface_mismatch(source));
             assert_eq!(actual.as_ref().map(|witness| witness.reason), reason);
-            assert_eq!(measured.storage().live(), 0, "the fact leases end with the call");
+            assert_eq!(
+                measured.storage().live(),
+                0,
+                "the fact leases end with the call"
+            );
             // A storage owner with no room stops the first retained fact row
             // with the kernel storage stop at the fact-collection step.
             let mut short = NativeJoinBudget::new(1_000_000, 0);
@@ -1552,12 +1555,18 @@ mod tests {
             PackageComposition::from_view(&bare, &view, &mut measured).expect("projection");
         assert!(!actual.slots().is_empty());
         drop(actual);
-        assert_eq!(measured.storage().live(), 0, "the projection leases end with it");
+        assert_eq!(
+            measured.storage().live(),
+            0,
+            "the projection leases end with it"
+        );
         // No storage room: the first retained member row stops with the
         // kernel storage stop, never a member or wire refusal.
         let mut short = NativeJoinBudget::new(10_000_000, 0);
-        let error = PackageComposition::from_view(&bare, &view, &mut short)
-            .expect_err("no storage for the projection");
+        let error = match PackageComposition::from_view(&bare, &view, &mut short) {
+            Err(error) => error,
+            Ok(_) => panic!("no storage for the projection"),
+        };
         assert!(
             matches!(
                 &error,
@@ -1570,19 +1579,17 @@ mod tests {
         );
         // A cancelled operation stops at its first step with the cause kept.
         let cancel = filament_exact::Cancel::new();
-        let bounds = filament_exact::Bounds::new(
-            fsl_replay_spine::route::test_limits(),
-            cancel.clone(),
-        );
-        let owner = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Workspace,
-            10_000_000,
-        );
+        let bounds =
+            filament_exact::Bounds::new(fsl_replay_spine::route::test_limits(), cancel.clone());
+        let owner =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000);
         let mut cancelled =
             NativeJoinBudget::new(10_000_000, 10_000_000).with_execution(&bounds, &owner);
         cancel.cancel(filament_exact::CancelCause::Deadline);
-        let error = PackageComposition::from_view(&bare, &view, &mut cancelled)
-            .expect_err("cancelled projection");
+        let error = match PackageComposition::from_view(&bare, &view, &mut cancelled) {
+            Err(error) => error,
+            Ok(_) => panic!("cancelled projection"),
+        };
         assert!(
             matches!(
                 error,

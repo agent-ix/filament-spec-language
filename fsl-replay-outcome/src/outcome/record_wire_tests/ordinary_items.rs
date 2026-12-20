@@ -46,7 +46,7 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
     let bytes = serde_json::to_vec(&candidate).unwrap();
     let shared = crate::outcome::read_outcome_document(&bytes)
         .expect("the original ordinary outcome reader admits these exact scalar values");
-    let actual = ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original)?;
+    let actual = ordinary(&original_budget(1_000_000), &bytes, &original)?;
     assert_eq!(actual["items"][0], shared.items()[0]);
     assert_eq!(
         actual["items"][0]["ordinary_detail"],
@@ -57,7 +57,7 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
     assert!(
         matches!(
             fsl_replay_certificate_check::model_check::replay::native_wire::materialize_recording_read_json(
-                &original_budget(1_000_000, 1_000_000),
+                &original_budget(1_000_000),
                 &ctx,
                 &bytes,
                 1_000_000,
