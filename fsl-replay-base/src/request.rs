@@ -109,8 +109,6 @@ impl ByteProvision {
             .map(|bytes| bytes.as_slice())
     }
 
-
-
     #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// The domain package documents among them: every document that is no
@@ -370,6 +368,16 @@ pub enum ReplayRequestRefusal {
     /// The encoded request exceeds the configured reader bound.
     #[error(transparent)]
     BoundExceeded(#[from] BoundExceeded),
+    /// A bound, cancellation or physical failure stopped the read of the
+    /// request under its reader bounds. It is no defect of the request (R7).
+    #[error("the request read stopped")]
+    Stopped(filament_exact::Stop),
+}
+
+impl From<filament_exact::Stop> for ReplayRequestRefusal {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// Why a function invocation or observation identity member is refused.
@@ -466,6 +474,7 @@ impl ReplayRequestRefusal {
                 Code::InvalidRuntimeInput
             }
             Self::BoundExceeded(_) => Code::StageLimitExceeded,
+            Self::Stopped(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
         }
     }
 
@@ -487,6 +496,7 @@ impl ReplayRequestRefusal {
             Self::InvocationIdentity { cause, .. } => Some(cause.as_str()),
             Self::ObservationIdentity { cause, .. } => Some(cause.as_str()),
             Self::AdmissionMismatch | Self::IdentityContentConflict => Some("invalid-value"),
+            Self::Stopped(stop) => Some(crate::shared_wire::diagnostic::stop_catalog(stop).1),
             _ => None,
         }
     }
@@ -522,20 +532,20 @@ impl ReplayRequestRefusal {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
-#[trace("NFR-141-AC-5")]
-#[test]
-fn package_documents_share_byte_provision_storage() {
-    let provision = ByteProvision::admit(
-        Vec::new(),
-        vec![b"{}".to_vec()],
-        std::iter::empty::<(String, &DefinitionSourceRef)>(),
-    )
-    .expect("a provision with no required source entries admits");
+    #[trace("NFR-141-AC-5")]
+    #[test]
+    fn package_documents_share_byte_provision_storage() {
+        let provision = ByteProvision::admit(
+            Vec::new(),
+            vec![b"{}".to_vec()],
+            std::iter::empty::<(String, &DefinitionSourceRef)>(),
+        )
+        .expect("a provision with no required source entries admits");
 
-    let package = provision
-        .package_documents()
-        .next()
-        .expect("a non-state document is a package document");
-    assert!(Arc::ptr_eq(&package, &provision.documents[0]));
-}
+        let package = provision
+            .package_documents()
+            .next()
+            .expect("a non-state document is a package document");
+        assert!(Arc::ptr_eq(&package, &provision.documents[0]));
+    }
 }

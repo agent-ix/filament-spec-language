@@ -37,11 +37,19 @@ pub fn object_reference_witness(
     model_limits: ModelNormalizationLimits,
     type_identity: &DeclarationKey,
     key: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<WitnessValue, ObjectReferenceError> {
-    let (object_type, universe) =
-        declared_type_universe_for(model_selections, packages, model_limits, type_identity)
-            .map_err(ObjectReferenceError::Admission)?
-            .ok_or_else(|| ObjectReferenceError::UndeclaredType(type_identity.clone()))?;
+    let (object_type, universe) = declared_type_universe_for(
+        model_selections,
+        packages,
+        model_limits,
+        type_identity,
+        bounds,
+        storage,
+    )
+    .map_err(ObjectReferenceError::Admission)?
+    .ok_or_else(|| ObjectReferenceError::UndeclaredType(type_identity.clone()))?;
     Ok(WitnessValue::Reference {
         universe,
         object_type,

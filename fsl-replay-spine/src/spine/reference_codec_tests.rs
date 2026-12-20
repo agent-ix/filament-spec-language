@@ -176,7 +176,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
                 expansion: ExpansionLimits {
                     max_candidates: 10000,
                 },
-                meter: crate::spine::default_accounting(1_000_000),
+                meter: crate::route::test_limits(),
                 emit: EmitLimits::new(16_777_216),
             },
         }
@@ -1076,7 +1076,7 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
                 expansion: ExpansionLimits {
                     max_candidates: 10000,
                 },
-                meter: crate::spine::default_accounting(1_000_000),
+                meter: crate::route::test_limits(),
                 emit: EmitLimits::new(16_777_216),
             },
         }

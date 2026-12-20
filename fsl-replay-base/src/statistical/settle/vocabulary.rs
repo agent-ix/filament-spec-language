@@ -2,7 +2,7 @@
 //! Stored statistical records, request bounds and refusals shared with the
 //! statistical engine; settlement rules stay in the parent module.
 
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ClauseOutcome, ExpansionLimits};
 use fsl_eval::simulation::ExpansionStop;
@@ -18,7 +18,7 @@ pub struct SubjectLimits<'a> {
     /// The per-expansion candidate bound.
     pub expansion: ExpansionLimits,
     /// The evaluation meter budget.
-    pub meter: &'a ScalarLimits,
+    pub meter: &'a ValueLimits,
 }
 
 /// FR-192's `NotStatistical` row: the method does not decide the claim's

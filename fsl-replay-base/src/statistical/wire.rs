@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The wire form of statistical verdicts and sampled witnesses.
 
+use filament_exact::Stop;
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
 
+use crate::model_check::bound::verdict::{Decision, SampledUndefined};
+use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::outcome::counterexample::{self, CounterexampleWireError};
 use crate::outcome::UnspelledMember;
-use crate::model_check::bound::verdict::{Decision, SampledUndefined};
 use crate::statistical::claim::Coverage;
 use crate::statistical::verdict::StatisticalVerdict;
 
-fn rational_wire(value: &filament_exact::Rational) -> serde_json::Value {
-    crate::shared_wire::RationalObject::value(value)
+fn rational_wire(value: &filament_exact::Rational, w: &WireLimits<'_>) -> Result<Json, Stop> {
+    crate::shared_wire::RationalObject::value(value, w.bounds, w.storage)
+}
+
+/// An integer horizon `value / 1`, spelled without an `Integer`.
+fn steps_wire(value: u64) -> Json {
+    json!({"numerator": value.to_string(), "denominator": "1"})
 }
 
 fn statistical_method_wire(
@@ -40,7 +48,8 @@ fn statistical_decision_wire(
         Decision::Rejected => {
             let mut rejected = serde_json::json!({"type": "rejected"});
             if let Some(found) = undefined {
-                rejected["cause"] = sampled_undefined_wire(found)?;
+                rejected["cause"] =
+                    sampled_undefined_wire(found.test, found.trace, &found.evaluation)?;
             }
             rejected
         }
@@ -55,26 +64,30 @@ fn statistical_decision_wire(
 fn statistical_estimate_wire(
     estimate: Option<&filament_exact::Rational>,
     quantile: Option<&crate::statistical::claim::MeasureValue>,
-) -> Option<serde_json::Value> {
+    w: &WireLimits<'_>,
+) -> Result<Option<serde_json::Value>, Stop> {
+    let Some(estimate) = estimate else {
+        return Ok(None);
+    };
     let mut value = serde_json::Map::new();
-    value.insert("value".to_owned(), rational_wire(estimate?));
+    value.insert("value".to_owned(), rational_wire(estimate, w)?);
     match quantile {
         Some(crate::statistical::claim::MeasureValue::Value(quantile)) => {
             value.insert(
                 "quantile".to_owned(),
-                serde_json::json!({"value": rational_wire(quantile)}),
+                serde_json::json!({"value": rational_wire(quantile, w)?}),
             );
         }
         Some(crate::statistical::claim::MeasureValue::Censored {
             horizon: Some(horizon),
         }) => {
             let horizon = match horizon {
-                crate::statistical::claim::MeasureHorizon::Steps(value) => serde_json::json!({
-                    "value": {"numerator": value.to_string(), "denominator": "1"}
-                }),
+                crate::statistical::claim::MeasureHorizon::Steps(value) => {
+                    serde_json::json!({"value": steps_wire(*value)})
+                }
                 crate::statistical::claim::MeasureHorizon::Time { value, unit } => {
                     serde_json::json!({
-                        "value": rational_wire(value),
+                        "value": rational_wire(value, w)?,
                         "unit": unit,
                     })
                 }
@@ -86,18 +99,21 @@ fn statistical_estimate_wire(
         }
         Some(crate::statistical::claim::MeasureValue::Censored { horizon: None }) | None => {}
     }
-    Some(serde_json::Value::Object(value))
+    Ok(Some(serde_json::Value::Object(value)))
 }
 
 fn statistical_interval_wire(
     interval: Option<&(filament_exact::Rational, filament_exact::Rational)>,
-) -> Option<serde_json::Value> {
-    interval.map(|(lower, upper)| {
-        serde_json::json!({
-            "lower": rational_wire(lower),
-            "upper": rational_wire(upper),
+    w: &WireLimits<'_>,
+) -> Result<Option<serde_json::Value>, Stop> {
+    interval
+        .map(|(lower, upper)| {
+            Ok(serde_json::json!({
+                "lower": rational_wire(lower, w)?,
+                "upper": rational_wire(upper, w)?,
+            }))
         })
-    })
+        .transpose()
 }
 
 /// The FSpec FR-410 `StatisticalVerdict` of `verdict`.
@@ -118,10 +134,39 @@ fn statistical_interval_wire(
 /// original model declarations and resource owners are still available.
 ///
 /// # Errors
-/// A present binding, estimate or witness lacking its declared wire spelling.
+/// The outer error is the kernel stop spelling a number under `w` raised;
+/// the inner one is a present binding, estimate or witness lacking its
+/// declared wire spelling.
 pub fn statistical_verdict_wire(
     verdict: &StatisticalVerdict,
-) -> Result<serde_json::Value, CounterexampleWireError> {
+    w: &WireLimits<'_>,
+) -> Result<Result<serde_json::Value, CounterexampleWireError>, Stop> {
+    match verdict_wire(verdict, w) {
+        Ok(value) => Ok(Ok(value)),
+        Err(Ended::Unspelled(error)) => Ok(Err(error)),
+        Err(Ended::Stopped(stop)) => Err(stop),
+    }
+}
+
+/// Why [`verdict_wire`] wrote no verdict.
+enum Ended {
+    Unspelled(CounterexampleWireError),
+    Stopped(Stop),
+}
+
+impl From<CounterexampleWireError> for Ended {
+    fn from(error: CounterexampleWireError) -> Self {
+        Self::Unspelled(error)
+    }
+}
+
+impl From<Stop> for Ended {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+fn verdict_wire(verdict: &StatisticalVerdict, w: &WireLimits<'_>) -> Result<Json, Ended> {
     let method = statistical_method_wire(verdict.basis.method);
     let rejection = verdict
         .tests
@@ -140,7 +185,7 @@ pub fn statistical_verdict_wire(
         // an undecided successor, has no estimate and the schema has no
         // spelling for that; any other test without one never reaches
         // a verdict (it settles `incomplete`).
-        match statistical_estimate_wire(test.estimate.as_ref(), test.quantile.as_ref()) {
+        match statistical_estimate_wire(test.estimate.as_ref(), test.quantile.as_ref(), w)? {
             Some(estimate) => {
                 result.insert("estimate".to_owned(), estimate);
             }
@@ -149,9 +194,9 @@ pub fn statistical_verdict_wire(
                     == Decision::Undecided(
                         crate::model_check::bound::verdict::UndecidedCause::UndecidedSuccessor,
                     ) => {}
-            None => return Err(CounterexampleWireError::Unspelled("test estimate")),
+            None => return Err(CounterexampleWireError::Unspelled("test estimate").into()),
         }
-        if let Some(interval) = statistical_interval_wire(test.interval.as_ref()) {
+        if let Some(interval) = statistical_interval_wire(test.interval.as_ref(), w)? {
             result.insert("interval".to_owned(), interval);
         }
         result.insert("samples".to_owned(), serde_json::json!(test.samples));
@@ -173,7 +218,7 @@ pub fn statistical_verdict_wire(
                 (None, _) => serde_json::Value::Null,
                 (Some(_), Some(wire)) => wire.clone(),
                 (Some(_), None) => {
-                    return Err(CounterexampleWireError::Unspelled("test binding"));
+                    return Err(CounterexampleWireError::Unspelled("test binding").into());
                 }
             },
             "instance": null,
@@ -184,16 +229,16 @@ pub fn statistical_verdict_wire(
     let mut basis = serde_json::json!({
         "method": method,
         "confidence": {
-            "alpha": rational_wire(verdict.basis.confidence.alpha()),
-            "beta": rational_wire(verdict.basis.confidence.beta()),
-            "iota": rational_wire(verdict.basis.confidence.indifference()),
+            "alpha": rational_wire(verdict.basis.confidence.alpha(), w)?,
+            "beta": rational_wire(verdict.basis.confidence.beta(), w)?,
+            "iota": rational_wire(verdict.basis.confidence.indifference(), w)?,
         },
         "samples": verdict.basis.samples,
         "draws": verdict.basis.draws,
         "tests": {
             "m": verdict.basis.tests,
-            "alpha": rational_wire(&verdict.basis.alpha_per_test),
-            "beta": rational_wire(&verdict.basis.beta_per_test),
+            "alpha": rational_wire(&verdict.basis.alpha_per_test, w)?,
+            "beta": rational_wire(&verdict.basis.beta_per_test, w)?,
         },
         "coverage": match verdict.basis.coverage {
             Coverage::FiniteSample => "finite-sample",
@@ -220,22 +265,26 @@ pub fn statistical_verdict_wire(
         .collect();
     let mut value = serde_json::json!({
         "decision": decision,
-        "bound": crate::model_check::bound::ProbabilisticBound::from(&verdict.bound),
+        "bound": crate::model_check::bound::ProbabilisticBound::of_verdict(
+            &verdict.bound,
+            w.bounds,
+            w.storage,
+        )?,
         "basis": basis,
         "provenance": provenance,
         "tests": tests,
         "witnesses": witnesses,
     });
-    match statistical_estimate_wire(verdict.estimate.as_ref(), verdict.quantile.as_ref()) {
+    match statistical_estimate_wire(verdict.estimate.as_ref(), verdict.quantile.as_ref(), w)? {
         Some(estimate) => value["estimate"] = estimate,
         None if rejection.is_some()
             || verdict.decision
                 == Decision::Undecided(
                     crate::model_check::bound::verdict::UndecidedCause::UndecidedSuccessor,
                 ) => {}
-        None => return Err(CounterexampleWireError::Unspelled("verdict estimate")),
+        None => return Err(CounterexampleWireError::Unspelled("verdict estimate").into()),
     }
-    if let Some(interval) = statistical_interval_wire(verdict.interval.as_ref()) {
+    if let Some(interval) = statistical_interval_wire(verdict.interval.as_ref(), w)? {
         value["interval"] = interval;
     }
     Ok(value)
@@ -243,17 +292,21 @@ pub fn statistical_verdict_wire(
 
 /// The FR-410 `where` of an undefined sample: its test, trace, position and
 /// state. FR-364's `locus` is not here: the verdict does not hold the claim.
-fn sampled_undefined_wire(undefined: &SampledUndefined) -> Result<Json, CounterexampleWireError> {
-    let site = &undefined.evaluation.site;
+fn sampled_undefined_wire(
+    test: u32,
+    trace: u64,
+    evaluation: &UndefinedEvaluation,
+) -> Result<Json, CounterexampleWireError> {
+    let site = &evaluation.site;
     Ok(json!({
         "type": "undefined-evaluation",
         "where": {
             "position": site.position,
             "state_key": counterexample::state(&site.state_key)?,
-            "test": undefined.test,
-            "trace_index": undefined.trace.to_string(),
+            "test": test,
+            "trace_index": trace.to_string(),
         },
-        "cause": crate::outcome::undefined_reason(&undefined.evaluation.cause),
+        "cause": crate::outcome::undefined_reason(&evaluation.cause),
     }))
 }
 
@@ -326,7 +379,8 @@ fn scheduled_wire(
 fn sampled_step_wire(
     step: &fsl_eval::simulation::SampledStep,
     declarations: &dyn WitnessDeclarations,
-) -> Result<Json, UnspelledMember> {
+    w: &WireLimits<'_>,
+) -> Result<Json, WitnessEnded> {
     use fsl_eval::simulation::model::TransitionId;
     use fsl_eval::simulation::DrawValue;
     let post_state =
@@ -362,7 +416,7 @@ fn sampled_step_wire(
                 "delay": {
                     "identity": scheduled_wire(identity, declarations)
                         .ok_or_else(|| UnspelledMember::new(format!("/draws/{index}/delay/identity")))?,
-                    "delay": counterexample::rational(delay),
+                    "delay": rational_wire(delay, w)?,
                 },
             }),
             DrawValue::Item { selected } => json!({
@@ -389,7 +443,7 @@ fn sampled_step_wire(
         "rewards": rewards,
     });
     if let Some(delay) = &step.delay {
-        written["delay"] = counterexample::rational(delay);
+        written["delay"] = rational_wire(delay, w)?;
     }
     Ok(written)
 }
@@ -397,19 +451,20 @@ fn sampled_step_wire(
 fn sampled_end_wire(
     end: &fsl_eval::simulation::SampleEnd,
     declarations: &dyn WitnessDeclarations,
-) -> Result<Json, UnspelledMember> {
+    w: &WireLimits<'_>,
+) -> Result<Json, WitnessEnded> {
     use fsl_eval::simulation::SampleEnd;
     Ok(match end {
         SampleEnd::Crossing(step) => json!({
             "type": "crossing",
-            "step": sampled_step_wire(step, declarations).map_err(|member| member.under("/step"))?,
+            "step": sampled_step_wire(step, declarations, w).map_err(|ended| ended.under("/step"))?,
         }),
         SampleEnd::DenseIdleTail => json!({"type": "idle-tail"}),
         SampleEnd::Complete => json!({"type": "complete"}),
         SampleEnd::TimeLock { state: key, stamp } => json!({
             "type": "time-lock",
             "state": counterexample::state(key).map_err(|_| UnspelledMember::new("/state"))?,
-            "stamp": counterexample::rational(stamp),
+            "stamp": rational_wire(stamp, w)?,
         }),
     })
 }
@@ -418,60 +473,98 @@ fn sampled_end_wire(
 /// declarations, preserving trace and member order.
 ///
 /// # Errors
-/// The first member without a spelling; a censored measure needs its horizon.
+/// The outer error is the kernel stop spelling a number under `w` raised;
+/// the inner one is the first member without a spelling (a censored
+/// measure needs its horizon).
 #[implements("FSpec-FR-410-AC-7")]
 #[implements("FSpec-FR-410-AC-14")]
 pub fn sampled_witness_wire(
     witness: &crate::statistical::verdict::SampledWitness,
     declarations: &dyn WitnessDeclarations,
-) -> Result<Json, UnspelledMember> {
+    w: &WireLimits<'_>,
+) -> Result<Result<Json, UnspelledMember>, Stop> {
+    match witness_wire(witness, declarations, w) {
+        Ok(written) => Ok(Ok(written)),
+        Err(WitnessEnded::Unspelled(member)) => Ok(Err(member)),
+        Err(WitnessEnded::Stopped(stop)) => Err(stop),
+    }
+}
+
+/// Why a witness member was not written.
+enum WitnessEnded {
+    Unspelled(UnspelledMember),
+    Stopped(Stop),
+}
+
+impl WitnessEnded {
+    /// This end with an unspelled member's pointer below `prefix`.
+    fn under(self, prefix: &str) -> Self {
+        match self {
+            Self::Unspelled(member) => Self::Unspelled(member.under(prefix)),
+            Self::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<UnspelledMember> for WitnessEnded {
+    fn from(member: UnspelledMember) -> Self {
+        Self::Unspelled(member)
+    }
+}
+
+impl From<Stop> for WitnessEnded {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+fn witness_wire(
+    witness: &crate::statistical::verdict::SampledWitness,
+    declarations: &dyn WitnessDeclarations,
+    w: &WireLimits<'_>,
+) -> Result<Json, WitnessEnded> {
     use crate::statistical::claim::{MeasureHorizon, MeasureValue};
     use crate::statistical::verdict::WitnessValue;
-    let unspelled = |at: String| UnspelledMember { at };
+    let unspelled = |at: String| WitnessEnded::Unspelled(UnspelledMember { at });
     let value = match &witness.value {
         WitnessValue::Event(holds) => json!({"type": "event", "value": holds}),
         WitnessValue::Fraction(fraction) | WitnessValue::Measure(MeasureValue::Value(fraction)) => {
-            json!({"type": "measure", "value": {"value": counterexample::rational(fraction)}})
+            json!({"type": "measure", "value": {"value": rational_wire(fraction, w)?}})
         }
         WitnessValue::Measure(MeasureValue::Censored { horizon }) => {
             let Some(horizon) = horizon else {
                 return Err(unspelled("/value/horizon".to_owned()));
             };
             let horizon = match horizon {
-                MeasureHorizon::Steps(value) => json!({
-                    "value": {"numerator": value.to_string(), "denominator": "1"}
-                }),
+                MeasureHorizon::Steps(value) => json!({"value": steps_wire(*value)}),
                 MeasureHorizon::Time { value, unit } => json!({
-                    "value": counterexample::rational(value),
+                    "value": rational_wire(value, w)?,
                     "unit": unit,
                 }),
             };
             json!({"type": "censored", "horizon": horizon})
         }
-        WitnessValue::Undefined(evaluation) => sampled_undefined_wire(&SampledUndefined {
-            test: witness.test,
-            trace: witness.trace,
-            evaluation: evaluation.clone(),
-        })
-        .map_err(|_| unspelled("/value".to_owned()))?,
+        WitnessValue::Undefined(evaluation) => {
+            sampled_undefined_wire(witness.test, witness.trace, evaluation)
+                .map_err(|_| unspelled("/value".to_owned()))?
+        }
     };
     let mut steps = Vec::with_capacity(witness.steps.len());
     for (index, step) in witness.steps.iter().enumerate() {
         steps.push(
-            sampled_step_wire(step, declarations)
-                .map_err(|member| unspelled(format!("/steps/{index}{}", member.at)))?,
+            sampled_step_wire(step, declarations, w)
+                .map_err(|ended| ended.under(&format!("/steps/{index}")))?,
         );
     }
     let mut written = json!({
         "test": witness.test,
         "trace_index": witness.trace.to_string(),
         "steps": steps,
-        "probability": counterexample::rational(&witness.path_probability),
+        "probability": rational_wire(&witness.path_probability, w)?,
         "value": value,
     });
     if let Some(end) = &witness.end {
-        written["end"] = sampled_end_wire(end, declarations)
-            .map_err(|member| unspelled(format!("/end{}", member.at)))?;
+        written["end"] = sampled_end_wire(end, declarations, w).map_err(|ended| ended.under("/end"))?;
     }
     Ok(written)
 }

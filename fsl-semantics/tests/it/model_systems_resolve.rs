@@ -24,7 +24,7 @@ use fsl_semantics::model::domain_package::{
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
+    EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 use fsl_semantics::model::qualified::{
     resolve_systems, ModelAlias, ResolveFailure, ResolvedSystemsElement,
@@ -630,7 +630,8 @@ fn a_view_holding_only_another_owners_entry_refuses() {
 }
 
 fn viewed_owner_ids(package: &DomainPackage) -> usize {
-    let NormalizeOutcome::Completed(view) = crate::kernel::normalize(package, ModelNormalizationLimits::UNLIMITED)
+    let NormalizeOutcome::Completed(view) =
+        crate::kernel::normalize(package, ModelNormalizationLimits::UNLIMITED)
     else {
         panic!("normalizes");
     };

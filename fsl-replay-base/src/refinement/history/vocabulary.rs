@@ -12,7 +12,7 @@ use crate::model_check::counterexample::ObjectKey;
 
 /// The value of each history field of each object of a concrete state
 /// (FR-138 `HistoryValues`), sorted by object key and field.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct HistoryValues {
     /// The native history values, by object and field.
     pub entries: BTreeMap<(ObjectKey, String), Value>,

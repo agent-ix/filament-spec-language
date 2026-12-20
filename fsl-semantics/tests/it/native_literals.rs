@@ -15,8 +15,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     ApplicationTerm, BindingValue, BodyTerm, CheckCause, I128Limit, IntegerOutsideI128,
-    IntegerSite, LawRole, LeafTerm, LiteralValue, MemberTerm, NodeTag, OperationMode,
-    PackageDeclarations, SemanticCheckRefusal, SemanticNode,
+    IntegerSite, LawRole, LeafTerm, LiteralValue, MemberTerm, NodeTag, OperationMode, SemanticCheckRefusal, SemanticNode,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use filament_exact::{evaluate_native_integer_division, NativeInteger};
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 /// The quotient is monotone in each operand while the divisor keeps one sign,
-/// so its extremes are found by running the kernel, with an unlimited meter,
-/// at the dividend's ends against the ends of each sign's part of the divisor
-/// interval. A divisor of 0 yields no value. The remainder is not monotone
+/// so its extremes are found by running the kernel's native division, under
+/// the fixed finite analysis bounds, at the dividend's ends against the ends
+/// of each sign's part of the divisor interval. A divisor of 0 yields no
+/// value. The remainder is not monotone
 /// (`a mod 5` is 0 at both ends of `[0, 10]` and 4 in between), so its
 /// interval comes from the largest divisor magnitude and the law.
 #[implements("FR-562-AC-3", "FR-562-AC-8")]
@@ -34,37 +37,28 @@ pub(super) fn division_interval(
             DivisionProfile::Floor | DivisionProfile::Truncating => (-bound, bound),
         });
     }
-    let mut meter = Meter::new(ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    });
     // The ends of the negative and of the positive part of the divisor.
+    let profile = selection.as_ref()?.profile();
+    let context = analysis();
     let divisors = [bl, bh, -1, 1]
         .into_iter()
         .filter(|divisor| *divisor != 0 && (bl..=bh).contains(divisor));
     let mut interval: Option<(i128, i128)> = None;
     for divisor in divisors {
         for dividend in [al, ah] {
-            let result = divide(
-                operator,
-                selection.as_ref(),
-                &Integer::from(dividend),
-                &Integer::from(divisor),
-                &mut meter,
-            )?;
+            let result = evaluate_native_integer_division(
+                profile,
+                DivisionMember::Quotient,
+                NativeInteger::new(dividend),
+                NativeInteger::new(divisor),
+                None,
+                context.bounds(),
+                context.storage(),
+            );
             let Outcome::Completed(result) = result else {
                 return None;
             };
-            let value = i128::from(integer_to_i64(&result)?);
+            let value = i128::from(context.to_i64(&result.to_integer())?);
             interval = Some(interval.map_or((value, value), |(low, high)| {
                 (low.min(value), high.max(value))
             }));
@@ -83,15 +77,16 @@ pub(crate) fn divide(
     selection: Option<&AdmittedIntegerDivision>,
     dividend: &Integer,
     divisor: &Integer,
-    meter: &mut Meter,
+    exec: &EvalContext<'_>,
 ) -> Option<Outcome<Integer>> {
     let member = match operator {
         IntegerDivisionOperator::Mod => {
-            return Some(filament_eval::modulo(
+            return Some(filament_exact::modulo(
                 dividend,
                 divisor,
                 &IntegerDomain::Mathematical,
-                meter,
+                exec.bounds(),
+                exec.builder(),
             ))
         }
         IntegerDivisionOperator::Div => DivisionMember::Quotient,
@@ -103,7 +98,8 @@ pub(crate) fn divide(
         dividend,
         divisor,
         &IntegerDomain::Mathematical,
-        meter,
+        exec.bounds(),
+        exec.builder(),
     ))
 }
 

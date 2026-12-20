@@ -6,10 +6,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{
-    Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError, NodeKey,
-    NodePathIter, Reservation, ReservationDenied, ValueFundingError,
-};
+use filament_exact::{Bounds, Integer, NodeKey, NodePathIter, Stop, StorageBudget};
 use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -17,7 +14,26 @@ use serde_json::Value;
 
 use super::{Bound, DomainKey, SubjectIdentity};
 
-type Error = ValueFundingError<OutputAdmissionFailure>;
+/// Why settlement metadata could not be projected.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ScopeProjectionError {
+    /// The caller's output owner refused the work or the retained bytes.
+    Policy(OutputAdmissionFailure),
+    /// The allocator refused an admitted reservation of `requested` bytes.
+    Allocation {
+        /// The bytes the allocator refused.
+        requested: usize,
+    },
+    /// A size could not be represented.
+    Capacity {
+        /// The bytes that could not be represented.
+        requested: usize,
+    },
+    /// The kernel stopped an integer spelling under the caller's bounds.
+    Stopped(Stop),
+}
+
+type Error = ScopeProjectionError;
 
 impl SubjectIdentity {
     /// Project this identity into concrete settlement metadata.
@@ -30,13 +46,22 @@ impl SubjectIdentity {
     /// # Errors
     /// The original output owner's refusal or the requested allocation failure.
     #[implements("FR-1051-AC-43")]
-    pub fn to_settlement_scope(&self, owner: &mut OutputAdmission) -> Result<Value, Error> {
+    pub fn to_settlement_scope(
+        &self,
+        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Value, Error> {
         project_scope(
             &self.initial,
             &self.universes,
             &self.packages,
             BoundRows::Stored(&self.proof_bounds),
-            owner,
+            Projection {
+                owner,
+                bounds,
+                storage,
+            },
         )
     }
 }
@@ -54,18 +79,24 @@ pub fn project_settlement_scope(
     packages: &BTreeSet<String>,
     proof_bounds: &[&ProofBound],
     owner: &mut OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, Error> {
     project_scope(
         initial,
         universes,
         packages,
         BoundRows::Supplied(proof_bounds),
-        owner,
+        Projection {
+            owner,
+            bounds,
+            storage,
+        },
     )
 }
 
 enum BoundRows<'a> {
-    Stored(&'a BTreeSet<super::BoundKey>),
+    Stored(&'a [super::BoundKey]),
     Supplied(&'a [&'a ProofBound]),
 }
 
@@ -75,9 +106,8 @@ fn project_scope(
     universe_rows: &BTreeMap<DeclarationKey, Vec<String>>,
     package_rows: &BTreeSet<String>,
     bound_rows: BoundRows<'_>,
-    owner: &mut OutputAdmission,
+    mut output: Projection<'_>,
 ) -> Result<Value, Error> {
-    let mut output = Projection { owner };
     let mut root = output.array(5)?;
     root.push(output.text("model-subject/v1")?);
     let mut initial = output.array(initial_rows.len())?;
@@ -148,6 +178,8 @@ enum BoundValue<'a> {
 /// reservation. Structural capacity overflow remains distinct from admission.
 struct Projection<'a> {
     owner: &'a mut OutputAdmission,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 impl Projection<'_> {
@@ -223,34 +255,10 @@ impl Projection<'_> {
 
     #[implements("FR-1051-AC-43")]
     fn integer(&mut self, integer: &Integer) -> Result<Value, Error> {
-        let mut budget = DecimalBudget {
-            owner: self.owner,
-            failure: None,
-        };
-        integer
-            .try_to_decimal_string_with_budget(usize::MAX, &mut budget)
-            .map(Value::String)
-            .map_err(|error| match error {
-                IntegerDecimalBudgetError::Denied => Error::Policy(
-                    budget
-                        .failure
-                        .expect("the concrete budget retains every denial"),
-                ),
-                IntegerDecimalBudgetError::Decimal(IntegerDecimalError::Allocation {
-                    requested,
-                }) => Error::Allocation { requested },
-                IntegerDecimalBudgetError::Decimal(IntegerDecimalError::ByteLimit {
-                    required,
-                    ..
-                }) => Error::Capacity {
-                    requested: required,
-                },
-                IntegerDecimalBudgetError::Decimal(IntegerDecimalError::OutputSizeOverflow) => {
-                    Error::Capacity {
-                        requested: usize::MAX,
-                    }
-                }
-            })
+        let decimal = integer
+            .to_decimal_text(self.bounds, self.storage)
+            .map_err(Error::Stopped)?;
+        self.text(decimal.as_str())
     }
 
     #[implements("FR-1051-AC-43")]
@@ -338,35 +346,6 @@ impl Projection<'_> {
     }
 }
 
-/// A concrete owner adapter retains the native policy failure while the
-/// integer library uses its existing reservation-denied marker.
-struct DecimalBudget<'a> {
-    owner: &'a mut OutputAdmission,
-    failure: Option<OutputAdmissionFailure>,
-}
-
-impl Reservation for DecimalBudget<'_> {
-    #[implements("FR-1051-AC-43")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.owner
-            .admit_output_materialization(bytes)
-            .map_err(|failure| {
-                self.failure = Some(failure);
-                ReservationDenied
-            })
-    }
-}
-
-impl IntegerDecimalBudget for DecimalBudget<'_> {
-    #[implements("FR-1051-AC-43")]
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.owner.admit_work(units).map_err(|failure| {
-            self.failure = Some(failure);
-            ReservationDenied
-        })
-    }
-}
-
 /// The existing structural node projector supplies every node component.
 /// Objects become tagged-by-position arrays, distinct from text path members.
 struct NodeProjection<'p, 'o> {
@@ -392,6 +371,7 @@ impl NodeIdentitySink for NodeProjection<'_, '_> {
     type Error = Error;
     #[implements("FR-1051-AC-43")]
     fn visit(&mut self) -> Result<(), Error> {
+        self.output.bounds.poll().map_err(Error::Stopped)?;
         self.output.owner.admit_work(1).map_err(Error::Policy)
     }
     #[implements("FR-1051-AC-43")]

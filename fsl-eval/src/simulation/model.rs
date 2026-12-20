@@ -3666,9 +3666,23 @@ impl<'a> ModelSystem<'a> {
         identity: IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<ModelSimState, ModelKeyError> {
-        let scope = key_budget::KeyScope::new(identity, ctx);
-        let result = key_budget::admit_state_clone(state, Some(&scope)).map(|()| state.clone());
-        scope.finish_key(result)
+        clone_state_in(state, identity, ctx)
+    }
+
+    /// [`Self::clone_state_with_budget`] under the caller's bounds and a
+    /// handle on its builder storage, for a caller whose context is lent to
+    /// a running walk.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    pub fn clone_state_within(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ModelSimState, ModelKeyError> {
+        clone_state_in(state, identity, &key_budget::KeyBounds::new(bounds, storage))
     }
 
     /// Write an admitted typed value using this model's original typing owner.
@@ -3983,10 +3997,23 @@ impl<'a> ModelSystem<'a> {
         identity: IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
-        let scope = key_budget::KeyScope::new(identity, ctx);
-        let result = key_budget::admit_transition_clone(transition, Some(&scope))
-            .map(|()| transition.clone());
-        scope.finish_key(result)
+        clone_transition_in(transition, identity, ctx)
+    }
+
+    /// [`Self::clone_transition_with_budget`] under the caller's bounds and a
+    /// handle on its builder storage, for a caller whose context is lent to
+    /// a running walk.
+    ///
+    /// # Errors
+    /// Original caller storage, work and cancellation refusals.
+    pub fn clone_transition_within(
+        &self,
+        transition: &filament_semantic_value::model_transition::ModelTransition,
+        identity: IdentityLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
+        clone_transition_in(transition, identity, &key_budget::KeyBounds::new(bounds, storage))
     }
 
     /// Start an invocation-local encoder for immutable native key fragments.
@@ -8449,3 +8476,26 @@ mod staged_tests {
 
 #[cfg(test)]
 mod key_purpose_tests;
+
+/// Copy `state` under `route`'s bounds and builder storage.
+fn clone_state_in<'a>(
+    state: &ModelSimState,
+    identity: IdentityLimits,
+    route: &impl key_budget::KeyRoute<'a>,
+) -> Result<ModelSimState, ModelKeyError> {
+    let scope = key_budget::KeyScope::new(identity, route);
+    let result = key_budget::admit_state_clone(state, Some(&scope)).map(|()| state.clone());
+    scope.finish_key(result)
+}
+
+/// Copy `transition` under `route`'s bounds and builder storage.
+fn clone_transition_in<'a>(
+    transition: &filament_semantic_value::model_transition::ModelTransition,
+    identity: IdentityLimits,
+    route: &impl key_budget::KeyRoute<'a>,
+) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
+    let scope = key_budget::KeyScope::new(identity, route);
+    let result =
+        key_budget::admit_transition_clone(transition, Some(&scope)).map(|()| transition.clone());
+    scope.finish_key(result)
+}

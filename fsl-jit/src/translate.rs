@@ -4,10 +4,9 @@
 //!
 //! Checked bounded integers use machine registers only when their complete
 //! interval image fits. Unbounded or wide values use exact-value handles and
-//! the same kernel operations and charges as the interpreter.
+//! the same kernel operations as the interpreter.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, AbiParam, Block, InstBuilder, MemFlagsData, Value as Clif};
@@ -22,11 +21,12 @@ use filament_checked::node::{
     RecordSlot, Visit,
 };
 use filament_checked::CheckedNode;
+use filament_eval::UntranslatableConstruct;
 use filament_exact::{
     ArithmeticOperator, CardinalityBound, CollectionKind, CollectionType, DecimalType,
-    DivisionMember, DivisionProfile, Integer, IntegerDomain, IntegerInterval, Meter,
+    DivisionMember, DivisionProfile, Integer, IntegerDomain, IntegerInterval,
     NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, NodeKey, OrderingOperator,
-    Outcome, RationalDomain, ScalarLimits, Value, ValueType,
+    Outcome, RationalDomain, Value, ValueType,
 };
 use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
@@ -35,6 +35,7 @@ use fsl_eval::execution::{PrepareFailure, PrepareMeter};
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
+use crate::analysis::analysis;
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
 use crate::prepared::fault;
 use fsl_eval::execution::coverage::{first_outside_body_with_calls, OutsideCoverage as Outside};
@@ -49,40 +50,46 @@ mod integer_division;
 pub(crate) use integer_division::divide;
 use integer_division::division_interval;
 /// What one shim call computes.
-pub(crate) enum OpKind {
-    /// Charge a native operation before generated machine code computes it.
-    ChargeNative(NativeCharge),
+pub(crate) enum OpKind<'g> {
+    /// Admit a native operation's operands and result under the execution's
+    /// bounds before generated machine code computes it.
+    CheckNative(NativeArithmetic),
     /// An exact literal stored in the per-call value table.
-    Literal(Value),
+    Literal(&'g Value),
     /// Materialize a register integer as an exact-value-table handle.
     MaterializeInteger,
     /// Restore a bounded integer from its exact-value-table handle to a register.
     UnboxInteger,
     PopulationObjects {
         population: DeclarationKey,
-        value_type: ValueType,
+        value_type: &'g ValueType,
     },
     NamedAllInstances {
         population: DeclarationKey,
-        members: Vec<filament_exact::EffectiveId>,
-        value_type: ValueType,
+        members: &'g [filament_exact::EffectiveId],
+        /// The kind of the result collection.
+        kind: CollectionKind,
+        /// The reference type the instances conform to.
+        target: &'g filament_exact::EffectiveId,
+        /// The population's cardinality bound.
+        bound: Option<filament_exact::CardinalityBound>,
     },
     Arithmetic(Arithmetic),
     Rational {
         operator: ArithmeticOperator,
-        domain: RationalDomain,
+        domain: &'g RationalDomain,
     },
-    RationalNegate(RationalDomain),
+    RationalNegate(&'g RationalDomain),
     Decimal {
         operator: ArithmeticOperator,
-        target: DecimalType,
+        target: &'g DecimalType,
     },
-    DecimalNegate(DecimalType),
+    DecimalNegate(&'g DecimalType),
     Size,
     Field {
         field: RecordField,
         optional: bool,
-        value_type: ValueType,
+        value_type: &'g ValueType,
     },
     Contains {
         item_boolean: bool,
@@ -93,7 +100,6 @@ pub(crate) enum OpKind {
         boolean: bool,
         integer: bool,
     },
-    ChargeElement,
     BuildRecord {
         declaration: NodeKey,
         slots: Vec<RecordSlot<filament_checked::node::NodeId>>,
@@ -102,7 +108,7 @@ pub(crate) enum OpKind {
         declaration: NodeKey,
     },
     BuildCollection {
-        collection_type: CollectionType,
+        collection_type: &'g CollectionType,
     },
     TupleProject {
         declaration: NodeKey,
@@ -115,37 +121,33 @@ pub(crate) enum OpKind {
         item_integer: bool,
     },
     Flatten {
-        result_type: ValueType,
+        result_type: &'g ValueType,
     },
     ConvertCollection {
-        target: CollectionType,
+        target: &'g CollectionType,
     },
     ConvertDecimal {
-        target: DecimalType,
+        target: &'g DecimalType,
     },
     ConvertText {
-        target: ValueType,
+        target: &'g ValueType,
     },
     /// Convert an equality operand using the checked equality's conversion.
     ConvertScalar {
-        operand: EqualityOperand,
+        operand: &'g EqualityOperand,
         source_boolean: bool,
         source_integer: bool,
         integer_result: bool,
     },
     IterationStart {
         shape: IterationShape,
-        value_type: ValueType,
-        only_source_filter: bool,
+        value_type: &'g ValueType,
         reduce: bool,
         has_identity: bool,
         identity_boolean: bool,
         identity_integer: bool,
     },
     IterationNext {
-        shape: IterationShape,
-        value_type: ValueType,
-        only_source_filter: bool,
         element_boolean: bool,
         element_integer: bool,
     },
@@ -155,15 +157,13 @@ pub(crate) enum OpKind {
     },
     IterationAbsorb {
         shape: IterationShape,
-        value_type: ValueType,
-        only_source_filter: bool,
+        value_type: &'g ValueType,
         result_boolean: bool,
         result_integer: bool,
     },
     IterationFinish {
         shape: IterationShape,
-        value_type: ValueType,
-        only_source_filter: bool,
+        value_type: &'g ValueType,
         result_boolean: bool,
         result_integer: bool,
     },
@@ -172,27 +172,29 @@ pub(crate) enum OpKind {
         operator: IntegerDivisionOperator,
         selection: Option<AdmittedIntegerDivision>,
     },
-    ExactDivide(RationalDomain),
+    ExactDivide(&'g RationalDomain),
     Order {
         operator: OrderingOperator,
         kind: OrderedKind,
     },
-    Coerce(IntegerInterval),
+    Coerce(&'g IntegerInterval),
     /// `=` or `!=` (the checked equality), over operands carried as
     /// Booleans (`true`) or Integers (`false`).
     Equality {
-        checked: Box<CheckedEquality>,
+        checked: &'g CheckedEquality,
         left_boolean: bool,
         left_integer: bool,
         right_boolean: bool,
         right_integer: bool,
     },
     Not,
-    /// The `boolean.result-retain` charge of a connective's result.
-    Retain,
-    /// The `function.call` charge of a call.
-    ChargeCall,
-    FrameStart,
+    /// A connective whose left operand did not decide it: its operands are
+    /// the left word and the right word.
+    Connective(Connective),
+    /// Open the argument frame of a call to `callee`.
+    FrameStart {
+        callee: NodeKey,
+    },
     FrameArgument {
         boolean: bool,
         integer: bool,
@@ -213,14 +215,12 @@ pub(crate) enum OpKind {
     FrameLeave,
 }
 
-/// The exact meter schedule for a fast-path operation.
+/// The checked plan of a fast-path operation: the kernel admits its operands
+/// and result under the execution's bounds.
 #[derive(Clone, Copy)]
-pub(crate) enum NativeCharge {
-    /// Checked arithmetic with the interpreter's native meter schedule.
-    Arithmetic {
-        plan: NativeIntegerPlan,
-        unary: bool,
-    },
+pub(crate) struct NativeArithmetic {
+    pub(crate) plan: NativeIntegerPlan,
+    pub(crate) unary: bool,
 }
 
 /// How a generated 64-bit operand is represented at a shim boundary.
@@ -233,8 +233,8 @@ pub(crate) enum Repr {
 }
 
 /// One kernel operation of a translated function and where it is.
-pub(crate) struct Op {
-    pub(crate) kind: OpKind,
+pub(crate) struct Op<'g> {
+    pub(crate) kind: OpKind<'g>,
     pub(crate) operands: [Repr; 2],
     pub(crate) location: ExpressionLocation,
 }
@@ -294,6 +294,30 @@ impl From<PrepareFailure> for Failure {
     }
 }
 
+/// A copy of a recorded unsupported construct for one more report. Prepare
+/// has no route context, so a value type is copied under the fixed analysis
+/// context; a stop there stops `prepare`.
+fn copy_outside(outside: &Outside) -> Result<Outside, Failure> {
+    let construct = match &outside.construct {
+        UntranslatableConstruct::ExpressionForm(form) => {
+            UntranslatableConstruct::ExpressionForm(form.clone())
+        }
+        UntranslatableConstruct::ValueType(value_type) => {
+            let context = analysis();
+            UntranslatableConstruct::ValueType(Box::new(
+                value_type
+                    .checked_copy(context.bounds(), context.storage())
+                    .map_err(PrepareFailure::from)?,
+            ))
+        }
+        UntranslatableConstruct::Operation(key) => UntranslatableConstruct::Operation(key.clone()),
+    };
+    Ok(Outside {
+        construct,
+        location: outside.location.clone(),
+    })
+}
+
 fn untranslated(node: CheckedNode<'_>) -> Outside {
     let form = match node.kind() {
         NodeKind::Local(_) => "name",
@@ -317,12 +341,10 @@ pub(crate) fn type_of(value_type: &ValueType) -> Option<Ty> {
         ValueType::Integer => Some(Ty::Opaque),
         ValueType::Int(interval) => {
             let bound = |value: &Integer| {
-                value.to_string().parse::<i128>().unwrap_or_else(|_| {
-                    if value.is_negative() {
-                        i128::MIN
-                    } else {
-                        i128::MAX
-                    }
+                analysis().to_i128(value).unwrap_or(if value.is_negative() {
+                    i128::MIN
+                } else {
+                    i128::MAX
                 })
             };
             let (lo, hi) = (bound(interval.lower()), bound(interval.upper()));
@@ -358,17 +380,6 @@ pub(crate) fn register_kind(value_type: &ValueType) -> Option<RegisterKind> {
         Ty::Int(..) => Some(RegisterKind::Integer),
         Ty::Opaque => Some(RegisterKind::ExactValue),
     }
-}
-
-/// `value` as a signed 64-bit integer, when it fits.
-pub(crate) fn integer_to_i64(value: &Integer) -> Option<i64> {
-    let magnitude = if value.is_negative() {
-        value.neg().to_u64()?
-    } else {
-        value.to_u64()?
-    };
-    let wide = i128::from(magnitude);
-    i64::try_from(if value.is_negative() { -wide } else { wide }).ok()
 }
 
 fn native_interval((low, high): (i128, i128)) -> Result<NativeIntegerInterval, PrepareFailure> {
@@ -441,7 +452,6 @@ struct EvaluationFrame {
     tail_position: bool,
     kind: EvaluationFrameKind,
     state: Vec<(EvaluationStateKind, Clif)>,
-    prepared: Vec<filament_checked::node::NodeId>,
     completed: Vec<(filament_checked::node::NodeId, Clif, Ty)>,
     active_if_branch: Option<filament_checked::node::NodeId>,
 }
@@ -452,10 +462,6 @@ struct EvaluationContinuation<'a> {
     current_ty: Ty,
     captured_slots: &'a [(usize, usize, Ty)],
     captured_states: &'a [(filament_checked::node::NodeId, EvaluationStateKind, usize)],
-    prepared_children: &'a [(
-        filament_checked::node::NodeId,
-        filament_checked::node::NodeId,
-    )],
     active_if_branches: &'a [(
         filament_checked::node::NodeId,
         filament_checked::node::NodeId,
@@ -466,12 +472,12 @@ struct EvaluationContinuation<'a> {
 
 /// The translator of one prepared value: the functions it has translated, the
 /// operation table their shim calls index, and the prepare meter.
-pub(crate) struct Compiler<'a, 'm> {
+pub(crate) struct Compiler<'a, 'g, 'm> {
     module: &'a mut JITModule,
     shim: FuncId,
-    graph: &'a SourceCheckedGraph,
+    graph: &'g SourceCheckedGraph,
     coverage: &'a fsl_eval::execution::BackendCoverage,
-    ops: &'a mut Vec<Op>,
+    ops: &'a mut Vec<Op<'g>>,
     meter: &'a mut PrepareMeter<'m>,
     state: HashMap<usize, State>,
     recursive_group: HashMap<usize, usize>,
@@ -479,14 +485,14 @@ pub(crate) struct Compiler<'a, 'm> {
     identity_continuation: Option<FuncId>,
 }
 
-struct Emitter<'a, 'b, 'm> {
+struct Emitter<'a, 'b, 'g, 'm> {
     builder: FunctionBuilder<'b>,
     module: &'a mut JITModule,
-    graph: &'a SourceCheckedGraph,
+    graph: &'g SourceCheckedGraph,
     shim: FuncId,
     context: Clif,
     exit: Block,
-    ops: &'a mut Vec<Op>,
+    ops: &'a mut Vec<Op<'g>>,
     state: &'a HashMap<usize, State>,
     current_function: usize,
     current_recursive: bool,
@@ -498,10 +504,6 @@ struct Emitter<'a, 'b, 'm> {
     slots: HashMap<usize, (Clif, Ty)>,
     evaluation_frames: Vec<EvaluationFrame>,
     resume_states: HashMap<(filament_checked::node::NodeId, EvaluationStateKind), Clif>,
-    resume_prepared: HashSet<(
-        filament_checked::node::NodeId,
-        filament_checked::node::NodeId,
-    )>,
     resume_if_branches: HashMap<filament_checked::node::NodeId, filament_checked::node::NodeId>,
     /// Direct child values supplied by a suspended parent continuation.
     resume_values: Vec<(filament_checked::node::NodeId, Clif, Ty, bool)>,
@@ -512,13 +514,13 @@ struct Emitter<'a, 'b, 'm> {
     refused: Option<&'static str>,
 }
 
-impl<'a, 'm> Compiler<'a, 'm> {
+impl<'a, 'g, 'm> Compiler<'a, 'g, 'm> {
     pub(crate) fn new(
         module: &'a mut JITModule,
         shim: &Shim,
-        graph: &'a SourceCheckedGraph,
+        graph: &'g SourceCheckedGraph,
         coverage: &'a fsl_eval::execution::BackendCoverage,
-        ops: &'a mut Vec<Op>,
+        ops: &'a mut Vec<Op<'g>>,
         meter: &'a mut PrepareMeter<'m>,
     ) -> Self {
         Self {
@@ -596,7 +598,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         &mut self,
         index: usize,
         parameters: &[Option<Ty>],
-        body: CheckedNode<'_>,
+        body: CheckedNode<'g>,
     ) -> Result<Translated, Failure> {
         let mut calls = Vec::new();
         let local_failure = first_outside_body_with_calls(
@@ -604,9 +606,10 @@ impl<'a, 'm> Compiler<'a, 'm> {
             &[],
             body,
             self.coverage,
+            analysis().bounds(),
+            analysis().storage(),
             |callee, site| calls.push((callee, site)),
-        )
-        .map_err(PrepareFailure::Fault)?;
+        )?;
         self.ensure_identity_continuation()?;
         for (callee, site) in calls {
             match self.function(callee) {
@@ -698,14 +701,16 @@ impl<'a, 'm> Compiler<'a, 'm> {
         match self.state.get(&index) {
             Some(State::Done(id, ty)) => return Ok((*id, *ty)),
             Some(State::Declared(..)) => return Err(fault("jit-function-compile-completed").into()),
-            Some(State::Unsupported(cause)) => return Err(Failure::Unsupported((**cause).clone())),
+            Some(State::Unsupported(cause)) => {
+                return Err(Failure::Unsupported(copy_outside(cause)?))
+            }
             None => self.ensure_recursive_groups(index)?,
         }
         let first = self.prepare_function(index)?;
         let mut stack = vec![first];
         // Settle each recursive component before returning to a caller outside
         // it. A declared back edge cannot yet tell us which site to report.
-        let mut provisional = HashMap::<usize, HashMap<usize, RecursiveSites<'a>>>::new();
+        let mut provisional = HashMap::<usize, HashMap<usize, RecursiveSites<'g>>>::new();
         while let Some(frame) = stack.last_mut() {
             if let Some(&(callee, site)) = frame.calls.get(frame.next_call) {
                 match self.state.get(&callee) {
@@ -802,7 +807,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         }
         match self.state.get(&index) {
             Some(State::Done(id, ty)) => Ok((*id, *ty)),
-            Some(State::Unsupported(cause)) => Err(Failure::Unsupported((**cause).clone())),
+            Some(State::Unsupported(cause)) => Err(Failure::Unsupported(copy_outside(cause)?)),
             Some(State::Declared(..)) | None => Err(fault("jit-function-compile-completed").into()),
         }
     }
@@ -814,7 +819,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     #[implements("FR-560-AC-3")]
     fn settle_recursive_failures(
         &mut self,
-        members: &HashMap<usize, RecursiveSites<'a>>,
+        members: &HashMap<usize, RecursiveSites<'g>>,
     ) -> Result<(), Failure> {
         for (&caller, sites) in members {
             // A member with just one possible dependency and no local cause
@@ -954,7 +959,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     }
 
     #[implements("FR-560-AC-3")]
-    fn prepare_function(&mut self, index: usize) -> Result<FunctionCompileFrame<'a>, Failure> {
+    fn prepare_function(&mut self, index: usize) -> Result<FunctionCompileFrame<'g>, Failure> {
         let graph = self.graph;
         let (Some(function), Some(identity)) = (
             graph.checked().functions().function_state(index),
@@ -971,9 +976,10 @@ impl<'a, 'm> Compiler<'a, 'm> {
             callable.parameters(),
             function.body(),
             self.coverage,
+            analysis().bounds(),
+            analysis().storage(),
             |callee, site| calls.push((callee, site)),
-        )
-        .map_err(PrepareFailure::Fault)?;
+        )?;
         if calls.is_empty() {
             if let Some(outside) = local_failure {
                 return Err(self.remember_unsupported(index, outside));
@@ -1003,7 +1009,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     }
 
     #[implements("FR-560-AC-3")]
-    fn unsupported_call(&self, node: CheckedNode<'_>) -> Result<Outside, Failure> {
+    fn unsupported_call(&self, node: CheckedNode<'g>) -> Result<Outside, Failure> {
         let key = self
             .graph
             .checked()
@@ -1017,16 +1023,20 @@ impl<'a, 'm> Compiler<'a, 'm> {
 
     #[implements("FR-560-AC-3")]
     fn remember_unsupported(&mut self, index: usize, cause: Outside) -> Failure {
+        let reported = match copy_outside(&cause) {
+            Ok(reported) => reported,
+            Err(failure) => return failure,
+        };
         self.state
-            .insert(index, State::Unsupported(Box::new(cause.clone())));
-        Failure::Unsupported(cause)
+            .insert(index, State::Unsupported(Box::new(cause)));
+        Failure::Unsupported(reported)
     }
 
     fn build(
         &mut self,
         index: usize,
         parameters: &[Option<Ty>],
-        body: CheckedNode<'_>,
+        body: CheckedNode<'g>,
     ) -> Result<(FuncId, Ty), Failure> {
         let id = self.declare_function(index, false)?;
         let result_ty =
@@ -1097,7 +1107,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         index: usize,
         id: FuncId,
         parameters: &[Option<Ty>],
-        body: CheckedNode<'_>,
+        body: CheckedNode<'g>,
         recursive: bool,
         result_ty: Ty,
     ) -> Result<Ty, Failure> {
@@ -1161,7 +1171,6 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -1248,18 +1257,31 @@ impl<'a, 'm> Compiler<'a, 'm> {
     }
 }
 
-impl Emitter<'_, '_, '_> {
-    fn unsupported(&self, node: CheckedNode<'_>) -> Failure {
+impl<'g> Emitter<'_, '_, 'g, '_> {
+    fn unsupported(&self, node: CheckedNode<'g>) -> Failure {
         Failure::Unsupported(untranslated(node))
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    /// Open the argument frame of the call `call`, recording its callee for
+    /// the execution's frame stack.
+    fn frame_start(&mut self, call: CheckedNode<'g>, zero: Clif) -> Result<Clif, Failure> {
+        let NodeKind::Call { function, .. } = call.kind() else {
+            return Err(self.unsupported(call));
+        };
+        let callee = self
+            .graph
+            .function_identity_at(*function)
+            .ok_or_else(|| fault("jit-callee-identity-present"))?;
+        Ok(self.shim_call(call, OpKind::FrameStart { callee }, zero, zero))
+    }
+
     fn frame_argument_kind(
         &self,
-        call: CheckedNode<'_>,
+        call: CheckedNode<'g>,
         position: usize,
         source_ty: Ty,
-    ) -> Result<OpKind, Failure> {
+    ) -> Result<OpKind<'g>, Failure> {
         let NodeKind::Call { function, .. } = call.kind() else {
             return Err(self.unsupported(call));
         };
@@ -1282,7 +1304,7 @@ impl Emitter<'_, '_, '_> {
         })
     }
 
-    fn unsupported_operation(&self, node: CheckedNode<'_>) -> Failure {
+    fn unsupported_operation(&self, node: CheckedNode<'g>) -> Failure {
         let Some(key) = self.graph.checked().node_key(node) else {
             return fault("jit-unsupported-operation-has-node-key").into();
         };
@@ -1295,7 +1317,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn set_evaluation_state(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         kind: EvaluationStateKind,
         value: Clif,
     ) {
@@ -1312,7 +1334,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn evaluation_state(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         kind: EvaluationStateKind,
     ) -> Option<Clif> {
         self.resume_states.remove(&(node.id(), kind))
@@ -1324,42 +1346,9 @@ impl Emitter<'_, '_, '_> {
             .is_some_and(|(id, processed)| id == child && processed)
     }
 
-    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn child_was_prepared(
-        &self,
-        parent: CheckedNode<'_>,
-        child: filament_checked::node::NodeId,
-    ) -> bool {
-        self.resume_prepared.contains(&(parent.id(), child))
-            || self
-                .evaluation_frames
-                .iter()
-                .rev()
-                .find(|frame| frame.node == parent.id())
-                .is_some_and(|frame| frame.prepared.contains(&child))
-    }
-
-    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn mark_child_prepared(
-        &mut self,
-        parent: CheckedNode<'_>,
-        child: filament_checked::node::NodeId,
-    ) {
-        let frame = self
-            .evaluation_frames
-            .iter_mut()
-            .rev()
-            .find(|frame| frame.node == parent.id());
-        if let Some(frame) = frame {
-            if !frame.prepared.contains(&child) {
-                frame.prepared.push(child);
-            }
-        }
-    }
-
     fn set_active_if_branch(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         branch: Option<filament_checked::node::NodeId>,
     ) {
         if let Some(frame) = self
@@ -1372,7 +1361,7 @@ impl Emitter<'_, '_, '_> {
         }
     }
 
-    fn continuation_result_type(&self, node: CheckedNode<'_>) -> Option<Ty> {
+    fn continuation_result_type(&self, node: CheckedNode<'g>) -> Option<Ty> {
         let checked = type_of(node.value_type())?;
         match node.kind() {
             NodeKind::Call { function, .. } => {
@@ -1424,7 +1413,7 @@ impl Emitter<'_, '_, '_> {
 
     fn active_branch_nodes(
         &self,
-        root: CheckedNode<'_>,
+        root: CheckedNode<'g>,
         branches: &[(
             filament_checked::node::NodeId,
             filament_checked::node::NodeId,
@@ -1453,7 +1442,7 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn contains_recursive_call(&self, root: CheckedNode<'_>) -> bool {
+    fn contains_recursive_call(&self, root: CheckedNode<'g>) -> bool {
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
             match node.kind() {
@@ -1466,7 +1455,7 @@ impl Emitter<'_, '_, '_> {
         false
     }
 
-    fn is_tail_recursive_arithmetic(&self, left: CheckedNode<'_>, right: CheckedNode<'_>) -> bool {
+    fn is_tail_recursive_arithmetic(&self, left: CheckedNode<'g>, right: CheckedNode<'g>) -> bool {
         let NodeKind::Call { function, .. } = left.kind() else {
             return false;
         };
@@ -1477,7 +1466,7 @@ impl Emitter<'_, '_, '_> {
             && matches!(type_of(right.value_type()), Some(Ty::Int(..)))
     }
 
-    fn recursive_left_arithmetic_chain<'g>(
+    fn recursive_left_arithmetic_chain(
         &self,
         root: CheckedNode<'g>,
     ) -> Option<(CheckedNode<'g>, Vec<ArithmeticContinuationStep<'g>>)> {
@@ -1510,7 +1499,7 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn emit_recursive_left_chain<'g>(
+    fn emit_recursive_left_chain(
         &mut self,
         root: CheckedNode<'g>,
         call_node: CheckedNode<'g>,
@@ -1555,9 +1544,8 @@ impl Emitter<'_, '_, '_> {
             call_values.push(self.emit(call_node.at(*argument), depth + 1)?);
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let _ = self.shim_call(call_node, OpKind::ChargeCall, zero, zero);
         let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
-        let arguments_builder = self.shim_call(call_node, OpKind::FrameStart, zero, zero);
+        let arguments_builder = self.frame_start(call_node, zero)?;
         for (position, (value, ty)) in call_values.iter().enumerate() {
             let _ = self.shim_call_typed(
                 call_node,
@@ -1651,7 +1639,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn evaluation_continuation(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         tail_position: bool,
         continuation: EvaluationContinuation<'_>,
     ) -> Result<FuncId, Failure> {
@@ -1661,7 +1649,6 @@ impl Emitter<'_, '_, '_> {
             current_ty,
             captured_slots,
             captured_states,
-            prepared_children,
             active_if_branches,
             parent_callback,
             outermost,
@@ -1729,7 +1716,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: active_if_branches.iter().copied().collect(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -1761,9 +1747,6 @@ impl Emitter<'_, '_, '_> {
                 );
                 emitter.resume_states.insert((*parent, *kind), value);
             }
-            emitter
-                .resume_prepared
-                .extend(prepared_children.iter().copied());
             for (child, offset, ty) in saved_children {
                 let value = emitter.shim_call(
                     node,
@@ -1834,7 +1817,7 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn continuation_cleanup(&mut self, node: CheckedNode<'_>) -> Result<FuncId, Failure> {
+    fn continuation_cleanup(&mut self, node: CheckedNode<'g>) -> Result<FuncId, Failure> {
         let module = &mut *self.module;
         let pointer = module.target_config().pointer_type();
         let mut signature = module.make_signature();
@@ -1893,7 +1876,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -1959,7 +1941,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn iteration_step_continuation(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         iteration_slot: usize,
         result_ty: Ty,
         driver: FuncId,
@@ -2022,7 +2004,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -2044,26 +2025,16 @@ impl Emitter<'_, '_, '_> {
                 record_bits,
                 zero,
             );
-            let (shape, only_source_filter) = match node.kind() {
-                NodeKind::Fold { .. } => (IterationShape::Fold, false),
-                NodeKind::Query { visit, source, .. } => (
-                    IterationShape::Query(*visit),
-                    matches!(
-                        node.at(*source).kind(),
-                        NodeKind::Query {
-                            visit: Visit::Filter,
-                            ..
-                        }
-                    ),
-                ),
+            let shape = match node.kind() {
+                NodeKind::Fold { .. } => IterationShape::Fold,
+                NodeKind::Query { visit, .. } => IterationShape::Query(*visit),
                 _ => return Err(emitter.unsupported(node)),
             };
             let _ = emitter.shim_call_typed(
                 node,
                 OpKind::IterationAbsorb {
                     shape,
-                    value_type: node.value_type().clone(),
-                    only_source_filter,
+                    value_type: node.value_type(),
                     result_boolean: result_ty == Ty::Boolean,
                     result_integer: matches!(result_ty, Ty::Int(..)),
                 },
@@ -2123,7 +2094,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn compile_iteration_driver(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         element_ty: Ty,
         accumulator_ty: Option<Ty>,
         captured_slots: &[(usize, usize, Ty)],
@@ -2188,12 +2159,10 @@ impl Emitter<'_, '_, '_> {
                     tail_position: false,
                     kind: EvaluationFrameKind::IterationDriver,
                     state: vec![(EvaluationStateKind::Iteration, iteration)],
-                    prepared: Vec::new(),
                     completed: Vec::new(),
                     active_if_branch: None,
                 }],
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -2216,22 +2185,11 @@ impl Emitter<'_, '_, '_> {
                 );
                 emitter.slots.insert(*slot, (value, *ty));
             }
-            let (shape, only_source_filter, body, binder, accumulator) = match node.kind() {
+            let (shape, body, binder, accumulator) = match node.kind() {
                 NodeKind::Query {
-                    visit,
-                    slot,
-                    body,
-                    source,
-                    ..
+                    visit, slot, body, ..
                 } => (
                     IterationShape::Query(*visit),
-                    matches!(
-                        node.at(*source).kind(),
-                        NodeKind::Query {
-                            visit: Visit::Filter,
-                            ..
-                        }
-                    ),
                     node.at(*body),
                     Some(*slot),
                     None,
@@ -2243,14 +2201,13 @@ impl Emitter<'_, '_, '_> {
                     ..
                 } => (
                     IterationShape::Fold,
-                    false,
                     node.at(*step),
                     Some(*binder),
                     Some(*accumulator),
                 ),
                 _ => return Err(emitter.unsupported(node)),
             };
-            let value_type = node.value_type().clone();
+            let value_type = node.value_type();
             let element_boolean = element_ty == Ty::Boolean;
             let element_integer = matches!(element_ty, Ty::Int(..));
             let (header, visit_block, finish_block) = (
@@ -2263,9 +2220,6 @@ impl Emitter<'_, '_, '_> {
             let item = emitter.shim_call(
                 node,
                 OpKind::IterationNext {
-                    shape,
-                    value_type: value_type.clone(),
-                    only_source_filter,
                     element_boolean,
                     element_integer,
                 },
@@ -2317,8 +2271,7 @@ impl Emitter<'_, '_, '_> {
                 node,
                 OpKind::IterationAbsorb {
                     shape,
-                    value_type: value_type.clone(),
-                    only_source_filter,
+                    value_type,
                     result_boolean: body_ty == Ty::Boolean,
                     result_integer: matches!(body_ty, Ty::Int(..)),
                 },
@@ -2333,7 +2286,6 @@ impl Emitter<'_, '_, '_> {
                 OpKind::IterationFinish {
                     shape,
                     value_type,
-                    only_source_filter,
                     result_boolean: result_ty == Ty::Boolean,
                     result_integer: matches!(result_ty, Ty::Int(..)),
                 },
@@ -2371,7 +2323,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn start_iteration_driver(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         iteration: Clif,
         driver: FuncId,
         result_ty: Ty,
@@ -2446,20 +2398,12 @@ impl Emitter<'_, '_, '_> {
             }
         }
         let mut saved_by_frame = Vec::with_capacity(parent_frames.len());
-        let mut prepared_children = Vec::new();
         let active_if_branches = parent_frames
             .iter()
             .filter_map(|parent| parent.active_if_branch.map(|branch| (parent.node, branch)))
             .collect::<Vec<_>>();
         let active_branch_nodes = self.active_branch_nodes(node, &active_if_branches);
         for parent in &parent_frames {
-            prepared_children.extend(
-                parent
-                    .prepared
-                    .iter()
-                    .copied()
-                    .map(|child| (parent.node, child)),
-            );
             let mut saved = Vec::with_capacity(parent.completed.len());
             for (child, value, ty) in &parent.completed {
                 let offset = next_slot;
@@ -2533,7 +2477,6 @@ impl Emitter<'_, '_, '_> {
                         current_ty: child_ty,
                         captured_slots: &captured_slots,
                         captured_states: &captured_states,
-                        prepared_children: &prepared_children,
                         active_if_branches: &active_if_branches,
                         parent_callback: callback,
                         outermost: callback.is_none(),
@@ -2574,7 +2517,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn emit_suspended_recursive_call(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         callee: FuncId,
         frame: Clif,
         call_result_ty: Ty,
@@ -2662,20 +2605,12 @@ impl Emitter<'_, '_, '_> {
         }
 
         let mut saved_by_frame = Vec::with_capacity(parent_frames.len());
-        let mut prepared_children = Vec::new();
         let active_if_branches = parent_frames
             .iter()
             .filter_map(|parent| parent.active_if_branch.map(|branch| (parent.node, branch)))
             .collect::<Vec<_>>();
         let active_branch_nodes = self.active_branch_nodes(node, &active_if_branches);
         for parent in &parent_frames {
-            prepared_children.extend(
-                parent
-                    .prepared
-                    .iter()
-                    .copied()
-                    .map(|child| (parent.node, child)),
-            );
             let mut saved = Vec::with_capacity(parent.completed.len());
             for (child, value, ty) in &parent.completed {
                 let offset = next_slot;
@@ -2753,7 +2688,6 @@ impl Emitter<'_, '_, '_> {
                         current_ty: child_ty,
                         captured_slots: &captured_slots,
                         captured_states: &captured_states,
-                        prepared_children: &prepared_children,
                         active_if_branches: &active_if_branches,
                         parent_callback: callback,
                         outermost: callback.is_none(),
@@ -2802,7 +2736,7 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn emit_recursive_call_pair<'g>(
+    fn emit_recursive_call_pair(
         &mut self,
         root: CheckedNode<'g>,
         operator: Arithmetic,
@@ -2884,9 +2818,8 @@ impl Emitter<'_, '_, '_> {
             values.push(self.emit(left_call.at(*argument), depth + 1)?);
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let _ = self.shim_call(left_call, OpKind::ChargeCall, zero, zero);
         let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
-        let frame = self.shim_call(left_call, OpKind::FrameStart, zero, zero);
+        let frame = self.frame_start(left_call, zero)?;
         for (position, (value, ty)) in values.iter().enumerate() {
             let _ = self.shim_call_typed(
                 left_call,
@@ -2966,7 +2899,7 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn recursive_pair_continuation<'g>(
+    fn recursive_pair_continuation(
         &mut self,
         root: CheckedNode<'g>,
         right_call: CheckedNode<'g>,
@@ -3036,7 +2969,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -3077,9 +3009,8 @@ impl Emitter<'_, '_, '_> {
             for argument in arguments {
                 values.push(emitter.emit(right_call.at(*argument), 0)?);
             }
-            let _ = emitter.shim_call(right_call, OpKind::ChargeCall, zero, zero);
             let continuation = emitter.shim_call(root, OpKind::ContinuationStart, zero, zero);
-            let frame = emitter.shim_call(right_call, OpKind::FrameStart, zero, zero);
+            let frame = emitter.frame_start(right_call, zero)?;
             for (position, (value, ty)) in values.iter().enumerate() {
                 let _ = emitter.shim_call_typed(
                     right_call,
@@ -3172,7 +3103,7 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-3")]
-    fn arithmetic_chain_continuation<'g>(
+    fn arithmetic_chain_continuation(
         &mut self,
         root: CheckedNode<'g>,
         steps: &[ArithmeticContinuationStep<'g>],
@@ -3237,7 +3168,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -3324,10 +3254,10 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-1", "FR-1056-AC-3")]
     fn emit_recursive_arithmetic_continuation(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         operator: Arithmetic,
-        call_node: CheckedNode<'_>,
-        pending_node: Option<CheckedNode<'_>>,
+        call_node: CheckedNode<'g>,
+        pending_node: Option<CheckedNode<'g>>,
         call_is_right: bool,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
@@ -3356,9 +3286,8 @@ impl Emitter<'_, '_, '_> {
             call_values.push(self.emit(call_node.at(*argument), depth + 1)?);
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let _ = self.shim_call(call_node, OpKind::ChargeCall, zero, zero);
         let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
-        let record = self.shim_call(call_node, OpKind::FrameStart, zero, zero);
+        let record = self.frame_start(call_node, zero)?;
         for (position, (value, ty)) in call_values.iter().enumerate() {
             let _ = self.shim_call_typed(
                 call_node,
@@ -3453,7 +3382,7 @@ impl Emitter<'_, '_, '_> {
 
     fn arithmetic_continuation(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         operator: Arithmetic,
         result_ty: Ty,
         pending_ty: Ty,
@@ -3514,7 +3443,6 @@ impl Emitter<'_, '_, '_> {
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
-                resume_prepared: HashSet::new(),
                 resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
@@ -3611,12 +3539,12 @@ impl Emitter<'_, '_, '_> {
         Ok(id)
     }
 
-    fn emit(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
+    fn emit(&mut self, node: CheckedNode<'g>, depth: usize) -> Result<(Clif, Ty), Failure> {
         self.terminated = false;
         self.emit_position(node, depth, false)
     }
 
-    fn emit_tail(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
+    fn emit_tail(&mut self, node: CheckedNode<'g>, depth: usize) -> Result<(Clif, Ty), Failure> {
         self.terminated = false;
         self.emit_position(node, depth, true)
     }
@@ -3625,7 +3553,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-560-AC-3")]
     fn emit_position(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         depth: usize,
         tail_position: bool,
     ) -> Result<(Clif, Ty), Failure> {
@@ -3646,7 +3574,6 @@ impl Emitter<'_, '_, '_> {
             tail_position,
             kind: EvaluationFrameKind::Node,
             state: Vec::new(),
-            prepared: Vec::new(),
             completed: Vec::new(),
             active_if_branch: None,
         });
@@ -3669,7 +3596,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-560-AC-2", "FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn emit_position_inner(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         depth: usize,
         tail_position: bool,
     ) -> Result<(Clif, Ty), Failure> {
@@ -3687,19 +3614,18 @@ impl Emitter<'_, '_, '_> {
                     let Value::Integer(integer) = value else {
                         unreachable!("the matched integer literal is an Integer")
                     };
-                    let ty = match (node.value_type(), integer_to_i64(integer)) {
+                    let ty = match (node.value_type(), analysis().to_i64(integer)) {
                         (ValueType::Int(_), Some(exact)) => {
                             Ty::Int(i128::from(exact), i128::from(exact))
                         }
                         _ => Ty::Opaque,
                     };
-                    if let (Ty::Int(..), Some(exact)) = (ty, integer_to_i64(integer)) {
+                    if let (Ty::Int(..), Some(exact)) = (ty, analysis().to_i64(integer)) {
                         let register = self.builder.ins().iconst(types::I64, exact);
                         Ok((register, ty))
                     } else {
                         let zero = self.builder.ins().iconst(types::I64, 0);
-                        let handle =
-                            self.shim_call(node, OpKind::Literal(value.clone()), zero, zero);
+                        let handle = self.shim_call(node, OpKind::Literal(value), zero, zero);
                         Ok((handle, Ty::Opaque))
                     }
                 }
@@ -3708,7 +3634,7 @@ impl Emitter<'_, '_, '_> {
                         return Err(self.unsupported(node));
                     }
                     let zero = self.builder.ins().iconst(types::I64, 0);
-                    let handle = self.shim_call(node, OpKind::Literal(value.clone()), zero, zero);
+                    let handle = self.shim_call(node, OpKind::Literal(value), zero, zero);
                     Ok((handle, Ty::Opaque))
                 }
             },
@@ -3783,7 +3709,7 @@ impl Emitter<'_, '_, '_> {
     /// `emit_position_inner` dispatches only the variants of this group here.
     fn emit_composite_construction(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
         match node.kind() {
@@ -3872,10 +3798,6 @@ impl Emitter<'_, '_, '_> {
                 };
                 self.set_evaluation_state(node, EvaluationStateKind::Builder, builder);
                 for child in elements {
-                    if !self.child_was_prepared(node, *child) {
-                        self.mark_child_prepared(node, *child);
-                        let _ = self.shim_call(node, OpKind::ChargeElement, zero, zero);
-                    }
                     let (value, ty) = self.emit(node.at(*child), depth + 1)?;
                     if self.last_child_already_processed(*child) {
                         continue;
@@ -3894,9 +3816,7 @@ impl Emitter<'_, '_, '_> {
                 }
                 let result = self.shim_call(
                     node,
-                    OpKind::BuildCollection {
-                        collection_type: collection_type.clone(),
-                    },
+                    OpKind::BuildCollection { collection_type },
                     builder,
                     zero,
                 );
@@ -3907,7 +3827,7 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1")]
-    fn restore_bounded_integer(&mut self, node: CheckedNode<'_>, value: Clif) -> (Clif, Ty) {
+    fn restore_bounded_integer(&mut self, node: CheckedNode<'g>, value: Clif) -> (Clif, Ty) {
         match type_of(node.value_type()) {
             Some(ty @ Ty::Int(..)) => {
                 let zero = self.builder.ins().iconst(types::I64, 0);
@@ -3930,7 +3850,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-2")]
     fn emit_numeric_arithmetic(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         depth: usize,
         tail_position: bool,
     ) -> Result<(Clif, Ty), Failure> {
@@ -4028,7 +3948,7 @@ impl Emitter<'_, '_, '_> {
                     if let Ok(plan) = NativeIntegerPlan::new(native_operation, None) {
                         let _ = self.shim_call_with_repr(
                             node,
-                            OpKind::ChargeNative(NativeCharge::Arithmetic { plan, unary: false }),
+                            OpKind::CheckNative(NativeArithmetic { plan, unary: false }),
                             a,
                             b,
                             [Repr::Register; 2],
@@ -4077,7 +3997,7 @@ impl Emitter<'_, '_, '_> {
                 }
                 let kind = OpKind::Rational {
                     operator: *operator,
-                    domain: domain.clone(),
+                    domain,
                 };
                 let result = self.shim_call_typed(node, kind, (a, left_ty), (b, right_ty));
                 Ok((result, Ty::Opaque))
@@ -4088,8 +4008,7 @@ impl Emitter<'_, '_, '_> {
                     return Err(self.unsupported(node));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let result =
-                    self.shim_call(node, OpKind::RationalNegate(domain.clone()), value, zero);
+                let result = self.shim_call(node, OpKind::RationalNegate(domain), value, zero);
                 Ok((result, Ty::Opaque))
             }
             NodeKind::Decimal {
@@ -4107,7 +4026,7 @@ impl Emitter<'_, '_, '_> {
                     node,
                     OpKind::Decimal {
                         operator: *operator,
-                        target: target.clone(),
+                        target,
                     },
                     a,
                     b,
@@ -4120,8 +4039,7 @@ impl Emitter<'_, '_, '_> {
                     return Err(self.unsupported(node));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let result =
-                    self.shim_call(node, OpKind::DecimalNegate(target.clone()), value, zero);
+                let result = self.shim_call(node, OpKind::DecimalNegate(target), value, zero);
                 Ok((result, Ty::Opaque))
             }
             _ => Err(self.unsupported(node)),
@@ -4134,7 +4052,7 @@ impl Emitter<'_, '_, '_> {
     /// `emit_position_inner` dispatches only the variants of this group here.
     fn emit_reads_and_collections(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
         match node.kind() {
@@ -4165,8 +4083,8 @@ impl Emitter<'_, '_, '_> {
                 if record_ty != Ty::Opaque {
                     return Err(self.unsupported(node));
                 }
-                let value_type = node.value_type().clone();
-                if type_of(&value_type).is_none() {
+                let value_type = node.value_type();
+                if type_of(value_type).is_none() {
                     return Err(self.unsupported(node));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
@@ -4311,7 +4229,7 @@ impl Emitter<'_, '_, '_> {
                 let result = self.shim_call(
                     node,
                     OpKind::Flatten {
-                        result_type: node.value_type().clone(),
+                        result_type: node.value_type(),
                     },
                     collection,
                     zero,
@@ -4324,14 +4242,8 @@ impl Emitter<'_, '_, '_> {
                     return Err(self.unsupported(node));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let result = self.shim_call(
-                    node,
-                    OpKind::ConvertCollection {
-                        target: target.clone(),
-                    },
-                    collection,
-                    zero,
-                );
+                let result =
+                    self.shim_call(node, OpKind::ConvertCollection { target }, collection, zero);
                 Ok((result, Ty::Opaque))
             }
             _ => Err(self.unsupported(node)),
@@ -4344,7 +4256,7 @@ impl Emitter<'_, '_, '_> {
     /// `emit_position_inner` dispatches only the variants of this group here.
     fn emit_conversions(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
         match node.kind() {
@@ -4354,14 +4266,7 @@ impl Emitter<'_, '_, '_> {
                     return Err(self.unsupported(node));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let result = self.shim_call(
-                    node,
-                    OpKind::ConvertDecimal {
-                        target: target.clone(),
-                    },
-                    value,
-                    zero,
-                );
+                let result = self.shim_call(node, OpKind::ConvertDecimal { target }, value, zero);
                 Ok((result, Ty::Opaque))
             }
             NodeKind::ConvertText(target, operand) => {
@@ -4373,9 +4278,7 @@ impl Emitter<'_, '_, '_> {
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let result = self.shim_call_typed(
                     node,
-                    OpKind::ConvertText {
-                        target: target.clone(),
-                    },
+                    OpKind::ConvertText { target },
                     (source, source_ty),
                     (zero, Ty::Opaque),
                 );
@@ -4401,7 +4304,7 @@ impl Emitter<'_, '_, '_> {
                 let result = self.shim_call_typed(
                     node,
                     OpKind::ConvertScalar {
-                        operand: operand.clone(),
+                        operand,
                         source_boolean: source_ty == Ty::Boolean,
                         source_integer: matches!(source_ty, Ty::Int(..)),
                         integer_result: matches!(result_ty, Ty::Int(..)),
@@ -4428,7 +4331,7 @@ impl Emitter<'_, '_, '_> {
     /// `emit_position_inner` dispatches only the variants of this group here.
     fn emit_query_population(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
         match node.kind() {
@@ -4446,7 +4349,7 @@ impl Emitter<'_, '_, '_> {
                     return Err(self.unsupported(node));
                 }
                 let source_node = node.at(*source);
-                let (source_value, source_ty, collection_type) = match source_node.kind() {
+                let (source_value, source_ty, element_ty) = match source_node.kind() {
                     NodeKind::NamedPopulation {
                         population,
                         members,
@@ -4454,24 +4357,21 @@ impl Emitter<'_, '_, '_> {
                         let ValueType::Population(maximum) = source_node.value_type() else {
                             return Err(self.unsupported(source_node));
                         };
-                        let collection_type = Arc::new(CollectionType::new(
-                            CollectionKind::Set,
-                            ValueType::Reference(members[0].clone()),
-                            maximum.map(CardinalityBound::at_most),
-                        ));
-                        let value_type = ValueType::Collection(Arc::clone(&collection_type));
                         let zero = self.builder.ins().iconst(types::I64, 0);
                         let result = self.shim_call(
                             node,
                             OpKind::NamedAllInstances {
                                 population: population.clone(),
-                                members: members.clone(),
-                                value_type,
+                                members,
+                                kind: CollectionKind::Set,
+                                target: &members[0],
+                                bound: maximum.map(CardinalityBound::at_most),
                             },
                             zero,
                             zero,
                         );
-                        (result, Ty::Opaque, collection_type)
+                        // The instances are references, carried as handles.
+                        (result, Ty::Opaque, Some(Ty::Opaque))
                     }
                     NodeKind::NamedPopulation { .. } => return Err(self.unsupported(source_node)),
                     _ => {
@@ -4480,11 +4380,10 @@ impl Emitter<'_, '_, '_> {
                             return Err(self.unsupported(node));
                         };
                         let (value, ty) = self.emit(source_node, depth + 1)?;
-                        (value, ty, collection_type.clone())
+                        (value, ty, type_of(collection_type.element()))
                     }
                 };
-                let element_ty =
-                    type_of(collection_type.element()).ok_or_else(|| self.unsupported(node))?;
+                let element_ty = element_ty.ok_or_else(|| self.unsupported(node))?;
                 let element_ty = if matches!(element_ty, Ty::Int(..)) {
                     Ty::Opaque
                 } else {
@@ -4492,13 +4391,6 @@ impl Emitter<'_, '_, '_> {
                 };
                 let element_boolean = element_ty == Ty::Boolean;
                 let element_integer = matches!(element_ty, Ty::Int(..));
-                let only_source_filter = matches!(
-                    source_node.kind(),
-                    NodeKind::Query {
-                        visit: Visit::Filter,
-                        ..
-                    }
-                );
                 if source_ty != Ty::Opaque {
                     return Err(self.unsupported(node));
                 }
@@ -4508,8 +4400,7 @@ impl Emitter<'_, '_, '_> {
                     node,
                     OpKind::IterationStart {
                         shape,
-                        value_type: node.value_type().clone(),
-                        only_source_filter,
+                        value_type: node.value_type(),
                         reduce: false,
                         has_identity: false,
                         identity_boolean: false,
@@ -4548,9 +4439,6 @@ impl Emitter<'_, '_, '_> {
                 let item = self.shim_call(
                     node,
                     OpKind::IterationNext {
-                        shape,
-                        value_type: node.value_type().clone(),
-                        only_source_filter,
                         element_boolean,
                         element_integer,
                     },
@@ -4576,8 +4464,7 @@ impl Emitter<'_, '_, '_> {
                     node,
                     OpKind::IterationAbsorb {
                         shape,
-                        value_type: node.value_type().clone(),
-                        only_source_filter,
+                        value_type: node.value_type(),
                         result_boolean: body_ty == Ty::Boolean,
                         result_integer: matches!(body_ty, Ty::Int(..)),
                     },
@@ -4591,8 +4478,7 @@ impl Emitter<'_, '_, '_> {
                     node,
                     OpKind::IterationFinish {
                         shape,
-                        value_type: node.value_type().clone(),
-                        only_source_filter,
+                        value_type: node.value_type(),
                         result_boolean: result_ty == Ty::Boolean,
                         result_integer: matches!(result_ty, Ty::Int(..)),
                     },
@@ -4609,7 +4495,7 @@ impl Emitter<'_, '_, '_> {
                 ))
             }
             NodeKind::PopulationObjects { population } => {
-                let value_type = node.value_type().clone();
+                let value_type = node.value_type();
                 if !matches!(value_type, ValueType::Collection(_)) {
                     return Err(self.unsupported(node));
                 }
@@ -4633,17 +4519,21 @@ impl Emitter<'_, '_, '_> {
                 else {
                     return Err(self.unsupported(node));
                 };
-                let value_type = node.value_type().clone();
-                if !matches!(value_type, ValueType::Collection(_)) {
+                let ValueType::Collection(collection) = node.value_type() else {
                     return Err(self.unsupported(node));
-                }
+                };
+                let ValueType::Reference(target) = collection.element() else {
+                    return Err(self.unsupported(node));
+                };
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let result = self.shim_call(
                     node,
                     OpKind::NamedAllInstances {
                         population: population.clone(),
-                        members: members.clone(),
-                        value_type,
+                        members,
+                        kind: collection.kind(),
+                        target,
+                        bound: collection.bound(),
                     },
                     zero,
                     zero,
@@ -4658,7 +4548,7 @@ impl Emitter<'_, '_, '_> {
     ///
     /// One group of `emit_position_inner`'s node arms, moved out unchanged;
     /// `emit_position_inner` dispatches only the variants of this group here.
-    fn emit_fold(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
+    fn emit_fold(&mut self, node: CheckedNode<'g>, depth: usize) -> Result<(Clif, Ty), Failure> {
         match node.kind() {
             NodeKind::Fold {
                 accumulator,
@@ -4754,8 +4644,7 @@ impl Emitter<'_, '_, '_> {
                     node,
                     OpKind::IterationStart {
                         shape,
-                        value_type: node.value_type().clone(),
-                        only_source_filter: false,
+                        value_type: node.value_type(),
                         reduce,
                         has_identity: identity.is_some(),
                         identity_boolean,
@@ -4799,9 +4688,6 @@ impl Emitter<'_, '_, '_> {
                 let item = self.shim_call(
                     node,
                     OpKind::IterationNext {
-                        shape,
-                        value_type: node.value_type().clone(),
-                        only_source_filter: false,
                         element_boolean,
                         element_integer,
                     },
@@ -4843,8 +4729,7 @@ impl Emitter<'_, '_, '_> {
                     node,
                     OpKind::IterationAbsorb {
                         shape,
-                        value_type: node.value_type().clone(),
-                        only_source_filter: false,
+                        value_type: node.value_type(),
                         result_boolean: step_ty == Ty::Boolean,
                         result_integer: matches!(step_ty, Ty::Int(..)),
                     },
@@ -4858,8 +4743,7 @@ impl Emitter<'_, '_, '_> {
                     node,
                     OpKind::IterationFinish {
                         shape,
-                        value_type: node.value_type().clone(),
-                        only_source_filter: false,
+                        value_type: node.value_type(),
                         result_boolean: result_ty == Ty::Boolean,
                         result_integer: matches!(result_ty, Ty::Int(..)),
                     },
@@ -4886,7 +4770,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-2")]
     fn emit_logic_and_integer(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
         match node.kind() {
@@ -4921,7 +4805,7 @@ impl Emitter<'_, '_, '_> {
                         let zero = self.builder.ins().iconst(types::I64, 0);
                         let _ = self.shim_call_with_repr(
                             node,
-                            OpKind::ChargeNative(NativeCharge::Arithmetic { plan, unary: true }),
+                            OpKind::CheckNative(NativeArithmetic { plan, unary: true }),
                             a,
                             zero,
                             [Repr::Register, Repr::Register],
@@ -4963,7 +4847,7 @@ impl Emitter<'_, '_, '_> {
                                     if let Ok(plan) = NativeIntegerPlan::new(operation, None) {
                                         let _ = self.shim_call_with_repr(
                                             node,
-                                            OpKind::ChargeNative(NativeCharge::Arithmetic {
+                                            OpKind::CheckNative(NativeArithmetic {
                                                 plan,
                                                 unary: false,
                                             }),
@@ -5004,7 +4888,7 @@ impl Emitter<'_, '_, '_> {
                 }
                 let result = self.shim_call_typed(
                     node,
-                    OpKind::ExactDivide(domain.clone()),
+                    OpKind::ExactDivide(domain),
                     (a, left_ty),
                     (b, right_ty),
                 );
@@ -5040,12 +4924,8 @@ impl Emitter<'_, '_, '_> {
                     return Err(self.unsupported(node));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let result = self.shim_call_typed(
-                    node,
-                    OpKind::Coerce(target.clone()),
-                    (a, ty),
-                    (zero, Ty::Opaque),
-                );
+                let result =
+                    self.shim_call_typed(node, OpKind::Coerce(target), (a, ty), (zero, Ty::Opaque));
                 let result_type = type_of(node.value_type()).unwrap_or(ty);
                 Ok((
                     result,
@@ -5064,7 +4944,7 @@ impl Emitter<'_, '_, '_> {
                 let right_boolean = right_ty == Ty::Boolean;
                 let right_integer = matches!(right_ty, Ty::Int(..));
                 let kind = OpKind::Equality {
-                    checked: checked.clone(),
+                    checked,
                     left_boolean,
                     left_integer,
                     right_boolean,
@@ -5096,7 +4976,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-1056-AC-2")]
     fn emit_call(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         depth: usize,
         tail_position: bool,
     ) -> Result<(Clif, Ty), Failure> {
@@ -5119,9 +4999,7 @@ impl Emitter<'_, '_, '_> {
                     values.push(self.emit(node.at(*argument), depth + 1)?);
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let charged = self.shim_call(node, OpKind::ChargeCall, zero, zero);
-                let _ = charged;
-                let arguments_builder = self.shim_call(node, OpKind::FrameStart, zero, zero);
+                let arguments_builder = self.frame_start(node, zero)?;
                 for (position, (value, ty)) in values.iter().enumerate() {
                     let _ = self.shim_call_typed(
                         node,
@@ -5202,7 +5080,7 @@ impl Emitter<'_, '_, '_> {
 
     fn emit_connective(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         (connective, left, right): (
             Connective,
             filament_checked::node::NodeId,
@@ -5221,8 +5099,8 @@ impl Emitter<'_, '_, '_> {
         );
         self.builder.append_block_param(merge, types::I64);
         // The left operand alone decides `and` when false, `or` when true and
-        // `implies` when false; the decided result is retained (charged) like
-        // any other connective result.
+        // `implies` when false, with no kernel operation, as in the
+        // interpreter; otherwise the kernel decides over both operands.
         let (decided, when_decided) = match connective {
             Connective::And => (false, false),
             Connective::Or => (true, true),
@@ -5235,17 +5113,14 @@ impl Emitter<'_, '_, '_> {
         }
         self.builder.switch_to_block(skip);
         let constant = self.builder.ins().iconst(types::I64, i64::from(decided));
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let retained = self.shim_call(node, OpKind::Retain, constant, zero);
-        self.builder.ins().jump(merge, &[retained.into()]);
+        self.builder.ins().jump(merge, &[constant.into()]);
         self.builder.switch_to_block(evaluate);
         let (value, right_ty) = self.emit(node.at(right), depth + 1)?;
         if right_ty != Ty::Boolean {
             return Err(self.unsupported(node));
         }
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let retained = self.shim_call(node, OpKind::Retain, value, zero);
-        self.builder.ins().jump(merge, &[retained.into()]);
+        let decided = self.shim_call(node, OpKind::Connective(connective), selector, value);
+        self.builder.ins().jump(merge, &[decided.into()]);
         self.builder.switch_to_block(merge);
         let joined = self.builder.block_params(merge)[0];
         Ok((joined, Ty::Boolean))
@@ -5254,7 +5129,7 @@ impl Emitter<'_, '_, '_> {
     #[implements("FR-560-AC-2", "FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn emit_if(
         &mut self,
-        node: CheckedNode<'_>,
+        node: CheckedNode<'g>,
         (condition, then, otherwise): (
             filament_checked::node::NodeId,
             filament_checked::node::NodeId,
@@ -5449,14 +5324,14 @@ impl Emitter<'_, '_, '_> {
     /// Call the kernel shim for `kind` at `node`, then leave through `exit`
     /// when the shim recorded a stop (FR-561: the status is passed up
     /// unchanged).
-    fn shim_call(&mut self, node: CheckedNode<'_>, kind: OpKind, a: Clif, b: Clif) -> Clif {
+    fn shim_call(&mut self, node: CheckedNode<'g>, kind: OpKind<'g>, a: Clif, b: Clif) -> Clif {
         self.shim_call_with_repr(node, kind, a, b, [Repr::Handle; 2])
     }
 
     fn shim_call_typed(
         &mut self,
-        node: CheckedNode<'_>,
-        kind: OpKind,
+        node: CheckedNode<'g>,
+        kind: OpKind<'g>,
         (a, a_ty): (Clif, Ty),
         (b, b_ty): (Clif, Ty),
     ) -> Clif {
@@ -5465,8 +5340,8 @@ impl Emitter<'_, '_, '_> {
 
     fn shim_call_with_repr(
         &mut self,
-        node: CheckedNode<'_>,
-        kind: OpKind,
+        node: CheckedNode<'g>,
+        kind: OpKind<'g>,
         a: Clif,
         b: Clif,
         operands: [Repr; 2],

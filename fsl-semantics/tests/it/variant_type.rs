@@ -23,16 +23,15 @@ use fsl_semantics::model::admitted::{AdmittedModelPackage, DeclarationKind};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, EnumRecord, ValueTypeRef, VariantRecord,
 };
-use fsl_semantics::model::intake::{admit, meaning, read_domain_package};
+use fsl_semantics::model::intake::{admit, meaning};
 use fsl_semantics::model::key::{EffectiveDeclarationPreimage, RULE_QUALIFY};
 use fsl_semantics::model::normalize::{
-    normalize_with_meter, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
+    EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 use fsl_semantics::model::refusal::MemberPath;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use fsl_semantics::model::intake::admit_unit;
 
 use crate::model_operations::{
     admit_and_assemble_with_body, config_unit_with_body, config_version_document, empty_frame,

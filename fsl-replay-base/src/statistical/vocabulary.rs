@@ -62,7 +62,7 @@ pub enum StatisticalStop {
 }
 
 /// Why a run is unsupported once sampling began (FR-189).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum StatisticalUnsupported {
     /// A drawn step broke the Markov condition (ADR-024 PM-3): the state,
     /// the scheduled identity, the drawn vector and its post-state count.

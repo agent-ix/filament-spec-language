@@ -2,7 +2,7 @@
 //! Capture native item accounting from original reports before output projection.
 
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ReachedLimit};
 use ix_trace_rs::implements;
 
 /// Apply a fallible change to an accounting record while preserving its first error.
@@ -24,13 +24,6 @@ pub fn reached(
     reached: Option<ReachedLimit>,
 ) -> Result<(), AccountingError> {
     if let Some(reached) = reached {
-        if matches!(
-            reached.limit,
-            ModelCheckLimit::EvaluationMeter { .. }
-        ) {
-            // ScalarLimitsV1 has its own native stop and integer encoding.
-            return Ok(());
-        }
         accounting.set_limit(reached.limit.as_str(), reached.value)?;
         accounting.mark_reached(reached.limit.as_str())?;
     }

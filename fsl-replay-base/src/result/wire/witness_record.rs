@@ -9,6 +9,7 @@ use filament_exact::Value;
 use filament_semantic_value::value_path::ValuePathSubject;
 #[cfg(test)]
 use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath};
+use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::runtime_value_path_wire::{OccurrenceWire, RuntimeValuePathWire};
 use fsl_foundation::value_wire::{
     decode_element, encode_element, validate_boolean_element_shape, validate_element_shape,
@@ -20,6 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 
 use crate::identity::TracePosition;
+use crate::result::cause_codec::shape_or_stop;
 use crate::result::{CauseCodecError, DecidingElement, SeparatingWitnessRecord};
 
 /// The index of a deciding element among those a [`Splice`] collected.
@@ -99,7 +101,10 @@ pub struct RecordWire<E> {
 
 impl RecordWire<Box<RawValue>> {
     #[doc(hidden)]
-    pub fn of(record: &SeparatingWitnessRecord) -> Result<Self, CauseCodecError> {
+    pub fn of(
+        record: &SeparatingWitnessRecord,
+        w: &WireLimits<'_>,
+    ) -> Result<Self, CauseCodecError> {
         let comparison = match (
             &record.deciding_comparison,
             &record.operands,
@@ -124,7 +129,7 @@ impl RecordWire<Box<RawValue>> {
                 if comparison.is_none() && record.quantifier.is_none() {
                     return Err(CauseCodecError::Shape("quantifier"));
                 }
-                encode_element(value)?
+                encode_element(value, w)?
             }
             DecidingElement::Protocol(node) => {
                 if record.quantifier.is_some() {
@@ -148,21 +153,34 @@ impl RecordWire<Box<RawValue>> {
             .map(|(_, operands, _)| {
                 operands
                     .iter()
-                    .map(encode_element)
+                    .map(|operand| encode_element(operand, w))
                     .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;
         Ok(Self {
-            quantifier: record.quantifier.as_ref().map(OccurrenceWire::of),
-            deciding_comparison: record.deciding_comparison.as_ref().map(OccurrenceWire::of),
+            quantifier: record
+                .quantifier
+                .as_ref()
+                .map(|occurrence| OccurrenceWire::of(occurrence, w))
+                .transpose()?,
+            deciding_comparison: record
+                .deciding_comparison
+                .as_ref()
+                .map(|occurrence| OccurrenceWire::of(occurrence, w))
+                .transpose()?,
             operands,
             decision_path: record
                 .decision_path
                 .as_ref()
-                .map(|path| path.iter().map(OccurrenceWire::of).collect()),
+                .map(|path| {
+                    path.iter()
+                        .map(|occurrence| OccurrenceWire::of(occurrence, w))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?,
             deciding_element,
             index: record.index,
-            value_path: RuntimeValuePathWire::of(&record.value_path)?,
+            value_path: RuntimeValuePathWire::of(&record.value_path, w)?,
             trace_position: record
                 .trace_position
                 .as_ref()
@@ -173,7 +191,7 @@ impl RecordWire<Box<RawValue>> {
     /// Validate the state-clause subset of the shared witness shape without
     /// resolving its deciding value against an in-memory checked package.
     #[doc(hidden)]
-    pub fn validate_state(&self) -> Result<(), CauseCodecError> {
+    pub fn validate_state(&self, w: &WireLimits<'_>) -> Result<(), CauseCodecError> {
         if self.trace_position.is_some() {
             return Err(CauseCodecError::Shape("trace_position"));
         }
@@ -189,7 +207,7 @@ impl RecordWire<Box<RawValue>> {
                 if self.index.is_some() {
                     return Err(CauseCodecError::Shape("index"));
                 }
-                comparison.clone().read()?;
+                comparison.clone().read(w)?;
                 if operands.len() != 2 {
                     return Err(CauseCodecError::Shape("operands"));
                 }
@@ -197,7 +215,7 @@ impl RecordWire<Box<RawValue>> {
                     return Err(CauseCodecError::Shape("decision_path"));
                 }
                 for occurrence in path {
-                    occurrence.clone().read()?;
+                    occurrence.clone().read(w)?;
                 }
                 let value =
                     filament_canonical::read(self.deciding_element.get().as_bytes(), u64::MAX)
@@ -207,8 +225,8 @@ impl RecordWire<Box<RawValue>> {
                 for operand in operands {
                     let value = filament_canonical::read(operand.get().as_bytes(), u64::MAX)
                         .map_err(|_| CauseCodecError::Shape("operands"))?;
-                    validate_element_shape(value.root())
-                        .map_err(|_| CauseCodecError::Shape("operands"))?;
+                    validate_element_shape(value.root(), w)
+                        .map_err(|error| shape_or_stop(error, "operands"))?;
                 }
             }
             (Some(_), None, Some(_)) => return Err(CauseCodecError::Shape("operands")),
@@ -219,18 +237,18 @@ impl RecordWire<Box<RawValue>> {
                 self.quantifier
                     .clone()
                     .ok_or(CauseCodecError::Shape("quantifier"))?
-                    .read()?;
+                    .read(w)?;
                 let value =
                     filament_canonical::read(self.deciding_element.get().as_bytes(), u64::MAX)
                         .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
-                validate_element_shape(value.root())
-                    .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
+                validate_element_shape(value.root(), w)
+                    .map_err(|error| shape_or_stop(error, "deciding_element"))?;
             }
             _ => return Err(CauseCodecError::Shape("deciding_comparison")),
         }
         self.value_path
-            .validate_shape()
-            .map_err(|_| CauseCodecError::Shape("value_path"))?;
+            .validate_shape(w)
+            .map_err(|error| shape_or_stop(error, "value_path"))?;
         Ok(())
     }
 
@@ -242,12 +260,14 @@ impl RecordWire<Box<RawValue>> {
         &self,
         package: &CheckedPackage,
         element: NodeRef<'_>,
+        w: WireLimits<'_>,
     ) -> Result<SeparatingWitnessRecord, CauseCodecError> {
-        let keys = ValueWireContext::new(package.checked().scope().types());
+        let keys = ValueWireContext::new(package.checked().scope().types(), w);
+        let w = &w;
         let deciding_comparison = self
             .deciding_comparison
             .clone()
-            .map(OccurrenceWire::read)
+            .map(|occurrence| occurrence.read(w))
             .transpose()?;
         let operands = self
             .operands
@@ -269,12 +289,16 @@ impl RecordWire<Box<RawValue>> {
         let decision_path = self
             .decision_path
             .clone()
-            .map(|path| path.into_iter().map(OccurrenceWire::read).collect())
+            .map(|path| {
+                path.into_iter()
+                    .map(|occurrence| occurrence.read(w))
+                    .collect::<Result<Vec<_>, _>>()
+            })
             .transpose()?;
         let quantifier = self
             .quantifier
             .clone()
-            .map(OccurrenceWire::read)
+            .map(|occurrence| occurrence.read(w))
             .transpose()?;
         Ok(SeparatingWitnessRecord {
             quantifier,
@@ -381,7 +405,10 @@ impl ProtocolWitnessWire {
 
     /// The wire form of a protocol family's record.
     #[doc(hidden)]
-    pub fn of(record: &SeparatingWitnessRecord) -> Result<Self, CauseCodecError> {
+    pub fn of(
+        record: &SeparatingWitnessRecord,
+        w: &WireLimits<'_>,
+    ) -> Result<Self, CauseCodecError> {
         let DecidingElement::Protocol(node) = &record.deciding_element else {
             return Err(CauseCodecError::Shape("deciding_element"));
         };
@@ -397,10 +424,10 @@ impl ProtocolWitnessWire {
             .ok_or(CauseCodecError::Shape("trace_position"))?;
         let wire = Self {
             deciding_element: node.clone(),
-            value_path: RuntimeValuePathWire::of(&record.value_path)?,
+            value_path: RuntimeValuePathWire::of(&record.value_path, w)?,
             trace_position: Some(position.as_str().to_owned()),
         };
-        wire.validate()?;
+        wire.validate(w)?;
         Ok(wire)
     }
 
@@ -409,25 +436,25 @@ impl ProtocolWitnessWire {
     /// a trace position that is not a canonical decimal string.
     #[implements("FSpec-FR-351-AC-5", "FR-574-AC-2")]
     #[doc(hidden)]
-    pub fn validate(&self) -> Result<(), CauseCodecError> {
+    pub fn validate(&self, w: &WireLimits<'_>) -> Result<(), CauseCodecError> {
         self.trace_position
             .as_ref()
             .ok_or(CauseCodecError::Shape("trace_position"))?;
-        self.validate_recording()
+        self.validate_recording(w)
     }
 
     /// Recording syntax may omit an absent observation position. This is
     /// representation only; the original recording owner proves applicability.
     #[implements("FR-895-AC-60", "FR-895-AC-61")]
-    pub(crate) fn validate_recording(&self) -> Result<(), CauseCodecError> {
+    pub(crate) fn validate_recording(&self, w: &WireLimits<'_>) -> Result<(), CauseCodecError> {
         crate::shared_wire::node_id_text::read_node_text(&self.deciding_element)
             .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
         if !self.value_path.is_object_root_without_steps() {
             return Err(CauseCodecError::Shape("value_path"));
         }
         self.value_path
-            .validate_shape()
-            .map_err(|_| CauseCodecError::Shape("value_path"))?;
+            .validate_shape(w)
+            .map_err(|error| shape_or_stop(error, "value_path"))?;
         if let Some(position) = &self.trace_position {
             canonical_decimal(position).ok_or(CauseCodecError::Shape("trace_position"))?;
         }
@@ -442,6 +469,8 @@ impl ProtocolWitnessWire {
         &self,
         record: &SeparatingWitnessRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<bool, CauseCodecError> {
         use crate::result::identity_admission::{
             effective_matches_node, identity_document, text_equal,
@@ -467,9 +496,10 @@ impl ProtocolWitnessWire {
         if path.object_identity.is_empty() {
             return Err(CauseCodecError::Empty("object_identity"));
         }
-        let left_node = read_protocol_node(&self.deciding_element, owner)?;
-        let right_node = read_protocol_node(node, owner)?;
-        let node_equal = protocol_nodes_equal(&left_node, &right_node, owner)?;
+        let left_node = read_protocol_node(&self.deciding_element, owner, bounds, storage)?;
+        let right_node = read_protocol_node(node, owner, bounds, storage)?;
+        bounds.poll()?;
+        let node_equal = left_node == right_node;
         let position_equal = match (&self.trace_position, &record.trace_position) {
             (Some(wire), Some(native)) => {
                 owner
@@ -486,14 +516,10 @@ impl ProtocolWitnessWire {
             (None, None) => true,
             _ => false,
         };
-        let universe = read_protocol_universe(path.universe, owner)?;
-        let universe_equal = universe
-            .compare_with_funding(object.universe().root_type(), &mut |event| {
-                owner.admit_value_funding(event)
-            })
-            .map_err(CauseCodecError::IdentityComparison)?
-            .is_eq();
-        let effective = identity_document(path.object_type, owner, false)?;
+        let universe = read_protocol_universe(path.universe, bounds, storage)?;
+        bounds.poll().map_err(CauseCodecError::IdentityComparison)?;
+        let universe_equal = universe == *object.universe().root_type();
+        let effective = identity_document(path.object_type, owner, false, bounds, storage)?;
         let effective_equal =
             effective_matches_node(effective.root(), object.object_type(), owner)?;
         let observation = &record.value_path.observation;
@@ -526,58 +552,33 @@ impl ProtocolWitnessWire {
 fn read_protocol_node(
     text: &str,
     owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<filament_contract_model::CheckedNodeId, CauseCodecError> {
-    let document = crate::result::identity_admission::identity_document(text, owner, true)?;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_contract_model::CheckedOwnedNodeId, CauseCodecError> {
+    let document =
+        crate::result::identity_admission::identity_document(text, owner, true, bounds, storage)?;
     let locus = filament_contract_model::NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
         form: "protocol_witness_node",
     };
     filament_contract_model::read_checked_node_id_with_budget(
         document.root(),
-        &mut crate::result::identity_admission::IdentityAdmission::new(owner),
+        &mut crate::result::identity_admission::IdentityAdmission::new(owner, bounds, storage),
         locus,
     )?
     .ok_or(CauseCodecError::Shape("deciding_element"))
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-fn protocol_nodes_equal(
-    left: &filament_contract_model::CheckedNodeId,
-    right: &filament_contract_model::CheckedNodeId,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<bool, CauseCodecError> {
-    use filament_contract_model::CheckedNodeComparisonError;
-    let locus = filament_contract_model::NativeJoinLocus {
-        source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
-        form: "protocol_witness_node",
-    };
-    filament_contract_model::compare_checked_node_ids(
-        left,
-        right,
-        &mut crate::result::identity_admission::IdentityAdmission::new(owner),
-        locus,
-    )
-    .map(|order| order.is_eq())
-    .map_err(|error| match error {
-        CheckedNodeComparisonError::Budget(error) => error,
-        CheckedNodeComparisonError::Allocation { requested, source } => {
-            CauseCodecError::NodeComparisonAllocation(CheckedNodeComparisonError::Allocation {
-                requested,
-                source,
-            })
-        }
-    })
-}
-
-#[implements("FSpec-FR-331-AC-87")]
 fn read_protocol_universe(
     text: &str,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<filament_exact::NodeKey, CauseCodecError> {
-    let mut admission = crate::result::identity_admission::IdentityAdmission::new(owner);
-    let key = fsl_foundation::node_wire::node_key_from_text_with_budget(text, &mut admission);
-    admission.stopped()?;
-    key.map_err(CauseCodecError::IdentityRead)
+    filament_exact::node_wire::node_key_from_text(text, bounds, storage).map_err(|stop| match stop {
+        filament_exact::Stop::Semantic(_) => CauseCodecError::Shape("universe"),
+        stop => CauseCodecError::IdentityComparison(stop),
+    })
 }
 
 /// The value of a canonical decimal string: ASCII digits only, with no sign
@@ -593,7 +594,11 @@ fn canonical_decimal(text: &str) -> Option<u64> {
 
 impl RecordWire<ElementSlot> {
     #[implements("FR-630-AC-14")]
-    pub(crate) fn validate_syntax(self, elements: &[NodeRef<'_>]) -> Result<(), CauseCodecError> {
+    pub(crate) fn validate_syntax(
+        self,
+        elements: &[NodeRef<'_>],
+        w: &WireLimits<'_>,
+    ) -> Result<(), CauseCodecError> {
         let element = elements
             .get(self.deciding_element.0)
             .ok_or(CauseCodecError::Shape("deciding_element"))?;
@@ -626,12 +631,12 @@ impl RecordWire<ElementSlot> {
                         .ok_or(CauseCodecError::Shape("trace_position"))?,
                 ),
             }
-            .validate()
+            .validate(w)
         } else {
             if let Some(position) = record.trace_position.take() {
                 canonical_decimal(&position).ok_or(CauseCodecError::Shape("trace_position"))?;
             }
-            record.validate_state()
+            record.validate_state(w)
         }
     }
 
@@ -641,6 +646,8 @@ impl RecordWire<ElementSlot> {
         elements: &mut Elements,
     ) -> Result<SeparatingWitnessRecord, CauseCodecError> {
         let deciding_element = take(elements, self.deciding_element)?;
+        let limits = keys.limits();
+        let w = &limits;
         let (quantifier, deciding_comparison, operands, decision_path, index) =
             match &deciding_element {
                 DecidingElement::Value(_) if self.deciding_comparison.is_some() => {
@@ -654,7 +661,7 @@ impl RecordWire<ElementSlot> {
                         .deciding_comparison
                         .take()
                         .ok_or(CauseCodecError::Shape("deciding_comparison"))?
-                        .read()?;
+                        .read(w)?;
                     let operands = decode_operands(
                         self.operands
                             .take()
@@ -666,7 +673,7 @@ impl RecordWire<ElementSlot> {
                         .take()
                         .ok_or(CauseCodecError::Shape("decision_path"))?
                         .into_iter()
-                        .map(OccurrenceWire::read)
+                        .map(|occurrence| occurrence.read(w))
                         .collect::<Result<Vec<_>, _>>()?;
                     (None, Some(comparison), Some(operands), Some(path), None)
                 }
@@ -680,7 +687,7 @@ impl RecordWire<ElementSlot> {
                         Some(
                             self.quantifier
                                 .ok_or(CauseCodecError::Shape("quantifier"))?
-                                .read()?,
+                                .read(w)?,
                         ),
                         None,
                         None,

@@ -14,25 +14,38 @@ pub use crate::shared_wire::{WireLocus, WireNode, WireNodeExt};
 pub trait WireLocusExt: Sized {
     /// The occurrence this claim locus names, or `None` when its role is not
     /// `claim`. The one place the wire role spelling selects a claim.
-    fn claim_key(&self) -> Option<filament_semantic_value::provenance::OccurrenceKey>;
+    fn claim_key(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<filament_semantic_value::provenance::OccurrenceKey>, filament_exact::Stop>;
     fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self;
 }
 
 impl WireLocusExt for WireLocus {
     #[ix_trace_rs::string_edge]
     #[implements("FR-267-AC-40")]
-    fn claim_key(&self) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
-        let role =
-            filament_contract_model::CheckedOccurrenceRole::from_wire(&self.occurrence.role)?;
-        (role == filament_contract_model::CheckedOccurrenceRole::Claim).then(|| {
+    fn claim_key(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<filament_semantic_value::provenance::OccurrenceKey>, filament_exact::Stop>
+    {
+        let Some(role) =
+            filament_contract_model::CheckedOccurrenceRole::from_wire(&self.occurrence.role)
+        else {
+            return Ok(None);
+        };
+        if role != filament_contract_model::CheckedOccurrenceRole::Claim {
+            return Ok(None);
+        }
+        let role = filament_exact::Role::construct(role.as_wire().to_owned(), bounds, storage)?;
+        Ok(Some(
             filament_semantic_value::provenance::OccurrenceKey::new(
                 self.node.0.clone(),
-                filament_exact::Origin::new(
-                    filament_exact::Role::new(role.as_wire()),
-                    self.occurrence.ordinal,
-                ),
-            )
-        })
+                filament_exact::Origin::construct(role, self.occurrence.ordinal, bounds, storage)?,
+            ),
+        ))
     }
     fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
         Self::of_parts(claim.node(), claim.origin())
@@ -206,17 +219,32 @@ pub(super) fn failing_member(
     }
 }
 
-impl From<&Locus> for OutcomeLocus {
-    fn from(locus: &Locus) -> Self {
-        match locus {
-            Locus::Region(region) => Self::Region {
-                source: region.source().clone(),
-                start: region.start(),
-                end: region.end(),
-            },
+impl OutcomeLocus {
+    /// The locus of a source region.
+    #[must_use]
+    pub fn of_region(region: &fsl_foundation::source::provenance::SourceRegion) -> Self {
+        Self::Region {
+            source: region.source().clone(),
+            start: region.start(),
+            end: region.end(),
+        }
+    }
+
+    /// The outcome locus of `locus`; an occurrence is spelled under the
+    /// caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop of the occurrence's node spelling.
+    pub fn of(
+        locus: &Locus,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(match locus {
+            Locus::Region(region) => Self::of_region(region),
             Locus::Occurrence(location) => Self::Occurrence {
                 occurrence: fsl_foundation::source::provenance::occurrence_key(location)
-                    .to_string(),
+                    .render(bounds, storage)?,
             },
             Locus::Artifact { identity, pointer } => Self::Artifact {
                 identity: identity.clone(),
@@ -231,6 +259,6 @@ impl From<&Locus> for OutcomeLocus {
                 member: member.clone(),
                 pointer: pointer.as_ref().map(ToString::to_string),
             },
-        }
+        })
     }
 }

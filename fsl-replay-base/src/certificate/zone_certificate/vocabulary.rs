@@ -282,7 +282,7 @@ pub struct FairnessMember {
 }
 
 /// One certificate edge.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct CertEdge {
     /// The source node.
     pub from: usize,
@@ -365,7 +365,7 @@ pub struct RefinementPart {
 /// `Some((c, strict))` for `x_i - x_j < c` or `<= c`, or `None` for infinity.
 /// The certificate checker reads it as its own closed zone; nothing here
 /// closes or compares bounds.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct StoredZone {
     dim: usize,
     bounds: Vec<Option<(Integer, bool)>>,
@@ -396,7 +396,7 @@ impl StoredZone {
 
 /// FR-244's certificate of a zone search's proof of the item `obligation`
 /// names (ADR-013 O-09).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ZoneCertificate<O, Z> {
     /// The item it proves.
     pub obligation: O,

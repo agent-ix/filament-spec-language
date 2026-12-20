@@ -23,8 +23,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{EffectiveId, RULE_REDEFINE};
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveParameterType, EffectiveView, ModelRefusalCause, NormalizeOutcome,
-    ViewEntry,
+    EffectiveParameterType, EffectiveView, ModelRefusalCause, NormalizeOutcome, ViewEntry,
 };
 use ix_trace_rs::trace;
 
@@ -608,7 +607,8 @@ fn r01_a_compatible_field_redefinition_yields_one_effective_member_with_complete
         other => panic!("expected Compatible ({{1,3}} conforms to {{0,5}}), got {other:?}"),
     }
 
-    let view = match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    let view = match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED)
+    {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected a completed view, got {other:?}"),
     };
@@ -1202,7 +1202,7 @@ fn a_wide_domain_and_a_literal_above_i64_max_are_decided_exactly() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use crate::model_operations::parse_and_build;
     use filament_semantic_value::checking::CheckingLimits;
-    use fsl_semantics::check::{CheckCause, PackageDeclarations, RefinementObligation};
+    use fsl_semantics::check::{CheckCause, RefinementObligation};
     use fsl_semantics::model::intake::SelectedModels;
 
     // The exact record fixture avoids a lossy JCS encoding above 2^53,

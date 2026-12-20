@@ -15,7 +15,7 @@ use crate::refinement::history::vocabulary::HistoryValues;
 /// stands for (FR-141 `RefinementPosition`). Without hidden fields the
 /// abstract side is the one state the mapping gives; with them it is the
 /// AX-2 candidate set.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RefinementPosition {
     /// The concrete state.
     pub concrete: ModelState,

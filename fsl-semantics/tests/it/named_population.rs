@@ -8,9 +8,7 @@
 use filament_checked::model::observation::Observation;
 use filament_checked::node::{NodeKind, Visit};
 use filament_checked::CheckedNode;
-use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, Identifier, IntegerInterval, ValueType,
-};
+use filament_exact::{CardinalityBound, CollectionKind, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -341,7 +339,7 @@ fn two_populations_of_one_type_check_to_two_terms() {
 /// The type of the first `count` query of the clause `name`.
 fn count_type(graph: &SourceCheckedGraph, name: &str) -> ValueType {
     let clause = graph.checked().state_clause(name).expect("the clause");
-    nodes(clause.body().root())
+    let value_type = nodes(clause.body().root())
         .into_iter()
         .find(|node| {
             matches!(
@@ -353,8 +351,8 @@ fn count_type(graph: &SourceCheckedGraph, name: &str) -> ValueType {
             )
         })
         .expect("a count")
-        .value_type()
-        .clone()
+        .value_type();
+    crate::type_copy(value_type)
 }
 
 /// TC-1076 row 9, S3 half (FR-391-AC-7): a population as the domain of a

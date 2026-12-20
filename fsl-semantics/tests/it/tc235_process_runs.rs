@@ -532,7 +532,9 @@ fn tc235_m20_run1_a_subtype_run_is_a_member_of_the_supertype_population() {
         .expect("universe identity");
     assert_eq!(
         view.object_universe_of(&key("ExpressFulfilment"))
-            .map(|universe| universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()).expect("universe identity")),
+            .map(|universe| universe
+                .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("universe identity")),
         Some(universe.clone()),
         "the subtype shares the supertype's universe"
     );

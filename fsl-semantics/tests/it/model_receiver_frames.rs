@@ -15,7 +15,7 @@
 use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
-use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
+use fsl_semantics::model::intake::UnitIntakeCause;
 use fsl_semantics::model::refusal::ModelRefusalCause;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

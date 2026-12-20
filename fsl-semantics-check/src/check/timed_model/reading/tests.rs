@@ -834,6 +834,7 @@ mod oracle {
                     body: &entered.body,
                     environment: &entered.environment,
                     site: entered.site,
+                    unfoldings: entered.unfoldings,
                 },
             }
         }
@@ -939,7 +940,7 @@ mod oracle {
                     if declaration.result != ClockSlot::Clock {
                         return Ok(None);
                     }
-                    budget.unfold()?;
+                    budget.unfold(1, self.located.span(id))?;
                     let environment =
                         self.site_arguments_old(declaration, arguments, id, budget)?;
                     let body = Body::of(declaration);
@@ -947,6 +948,7 @@ mod oracle {
                         body: &body,
                         environment: &environment,
                         site: id,
+                        unfoldings: 1,
                     };
                     let mut stack = vec![declaration.function.name.clone()];
                     self.places_old(&frame, body.expression().root_id(), &mut stack, budget)
@@ -971,13 +973,14 @@ mod oracle {
                 // A place expression: the comparison that reads it expands it.
                 return Ok(None);
             }
-            budget.unfold()?;
+            budget.unfold(1, self.located.span(id))?;
             let environment = self.site_arguments_old(declaration, arguments, id, budget)?;
             let body = Body::of(declaration);
             let frame = Frame {
                 body: &body,
                 environment: &environment,
                 site: id,
+                unfoldings: 1,
             };
             let mut stack = vec![declaration.function.name.clone()];
             self.boolean_old(&frame, body.expression().root_id(), &mut stack, budget)
@@ -1146,7 +1149,10 @@ mod oracle {
         ) -> Result<Entered<'e>, CheckCause> {
             let name = &called.function.name;
             let recursive = stack.contains(name);
-            budget.unfold()?;
+            budget.unfold(
+                frame.unfoldings.saturating_add(1),
+                self.located.span(frame.site),
+            )?;
             let environment = self.body_arguments_old(frame, called, arguments, stack, budget)?;
             if recursive && !environment.values().all(Argument::is_constant) {
                 return Err(self.unfolding_refusal(name, frame.site));
@@ -1158,6 +1164,7 @@ mod oracle {
                 body: Body::of(called),
                 environment,
                 site: frame.site,
+                unfoldings: frame.unfoldings.saturating_add(1),
             })
         }
 
@@ -1493,6 +1500,7 @@ mod oracle {
                             body: Body::of(body.declaration),
                             environment,
                             site: frame.site,
+                            unfoldings: frame.unfoldings,
                         }),
                     })
                 }
