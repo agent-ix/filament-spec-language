@@ -5,7 +5,7 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, NativeJoinChargeKind};
+use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_exact::NodeKey;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
 use ix_trace_rs::implements;
@@ -52,11 +52,10 @@ impl<'a> OriginalRoots<'a> {
         budget: &mut UseEmissionBudget,
     ) -> Result<Self, EmitRefusal> {
         let locus = SourceUseLocus::Root(0);
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         count
             .checked_mul(std::mem::size_of::<(usize, Option<RootSeed<'a>>)>())
             .ok_or(fsl_package_base::EmitRefusal::UseLocationSizeOverflow { locus })?;
-        budget.metadata_items(count, locus)?;
         let mut by_package = HashMap::new();
         by_package.try_reserve(count).map_err(|source| {
             fsl_package_base::EmitRefusal::UseLocationEntryAllocation {
@@ -66,12 +65,12 @@ impl<'a> OriginalRoots<'a> {
             }
         })?;
         for index in 0..count {
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             let seed = seed(index);
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             let address = Arc::as_ptr(&seed.id.package).cast::<()>() as usize;
             let entry = by_package.entry(address);
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             match entry {
                 Entry::Vacant(entry) => {
                     entry.insert(Some(seed));
@@ -91,7 +90,7 @@ impl<'a> OriginalRoots<'a> {
         budget: &mut UseEmissionBudget,
         locus: SourceUseLocus,
     ) -> Result<Option<NodeKey>, EmitRefusal> {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         let address = Arc::as_ptr(&id.package).cast::<()>() as usize;
         let Some(seed) = self.by_package.get(&address).copied().flatten() else {
             return Ok(None);
@@ -99,7 +98,7 @@ impl<'a> OriginalRoots<'a> {
         if !Self::same_header(seed.id, id, budget, locus)? {
             return Ok(None);
         }
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         Ok(Some(seed.key.clone()))
     }
 
@@ -110,7 +109,7 @@ impl<'a> OriginalRoots<'a> {
         budget: &mut UseEmissionBudget,
         locus: SourceUseLocus,
     ) -> Result<bool, EmitRefusal> {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         if !Arc::ptr_eq(&original.package, &current.package)
             || original.package.len() != current.package.len()
             || original.ordinal != current.ordinal
@@ -119,7 +118,7 @@ impl<'a> OriginalRoots<'a> {
             return Ok(false);
         }
         for (original, current) in original.path.iter().zip(&current.path) {
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             let same = match (original, current) {
                 (CheckedNodePathSegment::Name(a), CheckedNodePathSegment::Name(b)) => {
                     Arc::ptr_eq(a, b) && a.len() == b.len()
@@ -252,7 +251,6 @@ mod tests {
         let ids = StructuralIds::default();
         let encoded = [ids.id(&keys[0]), ids.id(&keys[1])];
         let cancel = Cancel::new();
-        let mut spent = None;
         for order in [[0, 0, 1, 0], [0, 1, 0, 0], [1, 0, 0, 0]] {
             let mut budget = UseEmissionBudget::new(super::super::EmitLimits::fixture(), &cancel);
             let roots = OriginalRoots::build(
@@ -273,54 +271,45 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(found, keys[1]);
-            if let Some(expected) = spent {
-                assert_eq!(budget.consumed(), expected);
-            }
-            spent = Some(budget.consumed());
         }
     }
 
     #[test]
     #[trace("FR-531-AC-67", "FR-531-AC-68")]
-    fn original_roots_admit_exact_setup_and_lookup_and_deny_short_allowances() {
+    fn original_roots_admit_setup_and_lookup_and_stop_on_a_cancelled_handle() {
         let key = key("one", "A", 0);
         let ids = StructuralIds::default();
         let id = ids.id(&key);
         let cancel = Cancel::new();
-        let run = |limits| -> Result<_, EmitRefusal> {
-            let mut budget = UseEmissionBudget::new(limits, &cancel);
-            let roots = OriginalRoots::build(1, |_| RootSeed { id: &id, key: &key }, &mut budget)?;
-            assert_eq!(
-                roots
-                    .key(&id, &mut budget, SourceUseLocus::Root(0))?
-                    .unwrap(),
-                key
-            );
-            Ok(budget.consumed())
-        };
-        let (work, storage) = run(super::super::EmitLimits::fixture()).unwrap();
+        let mut budget = UseEmissionBudget::new(super::super::EmitLimits::fixture(), &cancel);
+        let roots =
+            OriginalRoots::build(1, |_| RootSeed { id: &id, key: &key }, &mut budget).unwrap();
         assert_eq!(
-            run(super::super::EmitLimits::fixture().with_use_location_limits(work, storage))
+            roots
+                .key(&id, &mut budget, SourceUseLocus::Root(0))
+                .unwrap()
                 .unwrap(),
-            (work, storage)
+            key
         );
-        for (work, storage, kind) in [
-            (work - 1, storage, NativeJoinChargeKind::Work),
-            (work, storage - 1, NativeJoinChargeKind::Storage),
-            (0, storage, NativeJoinChargeKind::Work),
-            (work, 0, NativeJoinChargeKind::Storage),
-        ] {
-            let error =
-                run(super::super::EmitLimits::fixture().with_use_location_limits(work, storage))
-                    .unwrap_err();
-            let (native, _) = error
-                .native_use_charge()
-                .expect("original native owner denial");
-            assert_eq!(native.kind, kind);
-            let fsl_package_base::EmitRefusal::UseLocationLimit { limit, .. } = error else {
-                panic!("typed allowance refusal")
-            };
-            assert!(limit.actual() > u128::from(limit.configured_bound()));
-        }
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let stopped = |refusal: EmitRefusal| {
+            matches!(
+                refusal,
+                EmitRefusal::Stopped(stop) if *stop == filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Deadline
+                }
+            )
+        };
+        assert!(stopped(
+            roots
+                .key(&id, &mut budget, SourceUseLocus::Root(0))
+                .unwrap_err()
+        ));
+        let mut cancelled = UseEmissionBudget::new(super::super::EmitLimits::fixture(), &cancel);
+        assert!(stopped(
+            OriginalRoots::build(1, |_| RootSeed { id: &id, key: &key }, &mut cancelled)
+                .err()
+                .expect("a cancelled handle refuses the setup")
+        ));
     }
 }
