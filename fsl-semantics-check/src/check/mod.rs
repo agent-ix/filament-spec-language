@@ -180,6 +180,7 @@ mod layer;
 pub(crate) mod lowering;
 mod source_declarations;
 mod state_assembly;
+pub use lowering::owned_node_key;
 pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
 pub use source_declarations::{

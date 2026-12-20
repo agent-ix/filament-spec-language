@@ -403,11 +403,12 @@ fn emit_monitor_plan(
 ) -> Result<Emission, EmitRefusal> {
     let cancel = filament_exact::Cancel::new();
     let mut use_budget = UseEmissionBudget::new(limits, &cancel);
+    let (bounds, storage) = super::execution(&use_budget);
     let ids = &StructuralIds::default();
     let mut probe = super::NoopEmitProbe;
     let mut nodes = base.resolved_graph().nodes.clone();
     let mut source_map = base.source_map().to_vec();
-    read_index_segments(ids, &mut nodes, &mut source_map, &mut probe)?;
+    read_index_segments(ids, &mut nodes, &mut source_map, &mut probe, &bounds, &storage)?;
     // The inspection map is read from the structural form, before the
     // graph goes to wire form for the edits. The clause is selected in that
     // form too, by its own identity.
@@ -1391,7 +1392,8 @@ pub(super) fn finish(
         inspection_source_map,
     } = graph;
     let lock = base.lock().clone();
-    super::order_dependencies(&mut nodes, invariant)?;
+    let (bounds, storage) = super::execution(use_budget);
+    super::order_dependencies(&mut nodes, invariant, &bounds, &storage)?;
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
         super::value_validity_requirements::carry_rows(base, &mut nodes, &mut source_map)?;
     let operand_rows = super::write_operand_slots(&mut nodes, limits)?;
