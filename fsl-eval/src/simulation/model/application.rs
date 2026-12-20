@@ -1560,15 +1560,15 @@ mod tests {
         let world = World::new(&cells());
         let system = world.system();
         assert!(system.precheck_native_observation.get().is_none());
+        let bounds = bounds();
         let first = system
-            .precheck_observation()
+            .precheck_observation(&context(&bounds))
             .expect("original first native state")
             .expect("fixture has a first state");
         assert!(
             system.precheck_native_observation.get().is_none(),
             "merely pulling the state creates no extra observation"
         );
-        let bounds = bounds();
         let mut retained_ctx = context(&bounds);
         let retained =
             walk_of(&system, first, None, &mut retained_ctx).expect("original first walk");
@@ -1620,7 +1620,8 @@ mod tests {
         assert!(std::ptr::eq(
             original,
             system
-                .native_precheck_observation(first)
+                .native_precheck_observation(first, ctx.bounds(), ctx.builder())
+                .expect("no stop")
                 .expect("same owner")
                 .as_ref()
                 .expect("same original native observation")
@@ -1682,17 +1683,25 @@ mod tests {
             )
             .expect("authentic strict package owner");
         let input =
-            PackageModelInput::of(&bare, world.packages(), ModelNormalizationLimits::default())
-                .expect("actual package input");
+            PackageModelInput::of(
+                &bare,
+                world.packages(),
+                ModelNormalizationLimits::default(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("actual package input");
+        let bounds = bounds();
+        let ctx = context(&bounds);
         let system = world
             .admit_input(input.input(), 1_000_000)
             .expect("package native model");
         let state = system
-            .precheck_observation()
+            .precheck_observation(&ctx)
             .expect("original first state")
             .expect("fixture has a first state");
         let observation = system
-            .native_precheck_observation(state)
+            .native_precheck_observation(state, ctx.bounds(), ctx.builder())
+            .expect("no stop")
             .expect("same first state")
             .as_ref()
             .expect("original native O");
@@ -1706,15 +1715,19 @@ mod tests {
             .protocol_node_keys("Frames")
             .expect("native protocol keys");
         let slot = bare
-            .select_protocol_slot(&fsl_package_read::ProtocolSlotDescriptor::new(
-                keys.clause().expect("original clause key").clone(),
-                "captures".to_owned(),
-                Some(0),
-            ))
+            .select_protocol_slot(
+                &fsl_package_read::ProtocolSlotDescriptor::new(
+                    keys.clause().expect("original clause key").clone(),
+                    "captures".to_owned(),
+                    Some(0),
+                ),
+                ctx.bounds(),
+                ctx.builder(),
+            )
             .expect("native selected capture");
         // Preparation is fixture setup, not evidence of paid cache admission.
         let projection = bare
-            .project_protocol_slot(&slot)
+            .project_protocol_slot(&slot, ctx.bounds(), ctx.builder())
             .expect("original reader projection");
         let global_slots = slot
             .sources()
@@ -1738,6 +1751,7 @@ mod tests {
             filament_eval::SessionLimits {
                 live_occurrences: 4096,
                 held: 0,
+                held_frames: 0,
             },
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
@@ -1774,11 +1788,12 @@ mod tests {
             .admit_input(input.input(), 1_000_000)
             .expect("another genuine model");
         let foreign_state = foreign
-            .precheck_observation()
+            .precheck_observation(&ctx)
             .expect("other first state")
             .expect("fixture has a first state");
         let foreign_observation = foreign
-            .native_precheck_observation(foreign_state)
+            .native_precheck_observation(foreign_state, ctx.bounds(), ctx.builder())
+            .expect("no stop")
             .expect("other state owner")
             .as_ref()
             .expect("other original O");

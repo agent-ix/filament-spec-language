@@ -33,7 +33,17 @@ fn prepared_keys_keep_current_state_and_equal_value_write_custody_live() {
 
             let scalar = cell(system, "versionNumber");
             let mut changed = state.clone();
-            changed.set_cell(&scalar, Some(Value::Integer(Integer::from(2_u64))));
+            changed.set_cell(
+                &scalar,
+                Some(
+                    filament_exact::StorageBox::admitted(
+                        Value::Integer(Integer::from(2_u64)),
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .unwrap(),
+                ),
+            );
             let changed_native = system
                 .state_key_bytes_with_budget(&changed, identity, &ctx)
                 .unwrap();
@@ -46,7 +56,13 @@ fn prepared_keys_keep_current_state_and_equal_value_write_custody_live() {
 
             let parent = cell(system, "parent");
             let mut rewritten = state.clone();
-            rewritten.set_cell(&parent, Some(rewritten.cell(&parent).unwrap().clone()));
+            let same = filament_exact::StorageBox::admitted(
+                crate::test_support::copy(rewritten.cell(&parent).unwrap()),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .unwrap();
+            rewritten.set_cell(&parent, Some(same));
             assert!(parent_has_population(
                 system,
                 state,

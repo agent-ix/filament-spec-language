@@ -210,7 +210,7 @@ fn copies_preserve_the_original_value() {
     let mut values = Values::new(&ctx);
     let original = Value::Integer(integer("-98765432109876543210", &mut values));
     let copied = values.copied_value(&original).expect("a copy");
-    assert!(copied == original);
+    assert_eq!(format!("{copied:?}"), format!("{original:?}"));
     let rational = values
         .integral_rational(&Integer::from(9_u64))
         .expect("rational");

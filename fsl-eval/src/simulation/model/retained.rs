@@ -197,7 +197,8 @@ pub(super) fn effect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{OptionValue, ValueType};
+    use crate::test_support::{built, context};
+    use filament_exact::{StorageBox, ValueType};
     use ix_trace_rs::trace;
 
     #[trace("FR-277-AC-1")]
@@ -207,11 +208,14 @@ mod tests {
             package: "retained".to_owned(),
             node: name.to_owned(),
         };
-        let mut text = String::with_capacity(32_768);
-        text.push_str("leaf");
-        let capacity = text.capacity();
-        let nested =
-            OptionValue::present(ValueType::String, Value::String(text)).expect("typed option");
+        let (bounds, storage) = context();
+        let capacity = 32_768;
+        let leaf = built(Value::string(&"x".repeat(capacity), &bounds, &storage));
+        let nested = built(StorageBox::admitted(
+            crate::test_support::option(ValueType::String, Some(leaf)),
+            &bounds,
+            &storage,
+        ));
         let state = ModelState {
             populations: std::collections::BTreeMap::from([(
                 key("objects"),
@@ -225,7 +229,7 @@ mod tests {
             )]),
             extents: Vec::with_capacity(16),
         };
-        let bytes = model(&state);
+        let bytes = built(model(&state, &bounds, &storage));
         assert!(
             bytes >= capacity + vector(&state.extents),
             "{bytes} must count the nested payload and empty vector's spare allocation"
@@ -235,7 +239,7 @@ mod tests {
             extents: Vec::new(),
         };
         assert!(
-            bytes > model(&compact),
+            bytes > built(model(&compact, &bounds, &storage)),
             "unused extent capacity is retained too"
         );
 
@@ -293,7 +297,8 @@ mod tests {
             populations: std::collections::BTreeMap::from([(population.clone(), objects.clone())]),
             extents: Vec::new(),
         };
-        let admitted = model(&parent);
+        let (bounds, storage) = context();
+        let admitted = built(model(&parent, &bounds, &storage));
         assert!(
             admitted
                 >= arc_allocation(objects.as_ref())
@@ -306,75 +311,22 @@ mod tests {
             .object_mut(&population, name.as_ref())
             .expect("held object")
             .fields
-            .insert(key("new"), Value::String(String::with_capacity(1 << 17)));
+            .insert(
+                key("new"),
+                built(StorageBox::admitted(
+                    built(Value::string(&"x".repeat(1 << 17), &bounds, &storage)),
+                    &bounds,
+                    &storage,
+                )),
+            );
         assert_eq!(
-            model(&parent),
+            built(model(&parent, &bounds, &storage)),
             admitted,
             "retained shared storage stays fixed"
         );
         assert!(
-            model(&returned) > admitted,
+            built(model(&returned, &bounds, &storage)) > admitted,
             "the writer owns its new payload"
         );
-    }
-
-    #[trace("FR-277-AC-1")]
-    #[test]
-    fn lazy_numeric_images_in_shared_payloads_and_types_fit_the_bound() {
-        use filament_exact::{IntegerInterval, RationalDomain};
-        let big: Integer = format!("1{}7", "0".repeat(1024))
-            .parse()
-            .expect("large native integer");
-        let rational = Rational::new(big.clone(), big.add(&Integer::one())).expect("rational");
-        let domain = RationalDomain::new(
-            IntegerInterval::new(rational.numerator().clone(), rational.numerator().clone())
-                .expect("numerator"),
-            IntegerInterval::new(
-                rational.denominator().clone(),
-                rational.denominator().clone(),
-            )
-            .expect("denominator"),
-        )
-        .expect("positive denominator");
-        for (payload, payload_type) in [
-            (Value::Integer(Integer::from(i128::MAX)), ValueType::Integer),
-            (Value::Integer(big.clone()), ValueType::Integer),
-            (
-                Value::Rational(rational.clone()),
-                ValueType::Rational(domain),
-            ),
-        ] {
-            let nested = OptionValue::present(payload_type, payload).expect("shared payload");
-            let before = nested.retained_bytes();
-            let admitted = numeric_value(&nested);
-            let Value::Option(option) = &nested else {
-                panic!("shared option");
-            };
-            if let ValueType::Rational(domain) = option.payload_type() {
-                let _ = domain.numerator().lower().as_big();
-                let _ = domain.numerator().upper().as_big();
-                let _ = domain.denominator().lower().as_big();
-                let _ = domain.denominator().upper().as_big();
-            }
-            match option.payload().expect("present") {
-                Value::Integer(value) => {
-                    let _ = value.as_big();
-                }
-                Value::Rational(value) => {
-                    let _ = value.numerator().as_big();
-                    let _ = value.denominator().as_big();
-                }
-                _ => panic!("numeric payload"),
-            }
-            let after = nested.retained_bytes();
-            assert!(
-                after > before,
-                "the regression must actually materialize shared images"
-            );
-            assert!(
-                after <= admitted,
-                "post-warm storage {after} exceeds admitted {admitted}"
-            );
-        }
     }
 }

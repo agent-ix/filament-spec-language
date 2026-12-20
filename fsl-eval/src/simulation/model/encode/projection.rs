@@ -2087,7 +2087,14 @@ mod tests {
         StateField {
             key: key(node),
             name: "same visible name".to_owned(),
-            value_type: ValueType::Boolean,
+            value_type: {
+                let (bounds, storage) = crate::test_support::context();
+                crate::test_support::built(filament_exact::StorageBox::admitted(
+                    ValueType::Boolean,
+                    &bounds,
+                    &storage,
+                ))
+            },
             optional: false,
         }
     }
@@ -2095,14 +2102,15 @@ mod tests {
     #[trace("FR-106-AC-61", "FSpec-FR-181-AC-22", "FSpec-FR-181-AC-26")]
     #[test]
     fn native_bytes_and_json_use_their_admitted_run_forms() {
-        let string = Value::String("ready".to_owned());
+        let (bounds, storage) = crate::test_support::context();
+        let string = crate::test_support::built(Value::string("ready", &bounds, &storage));
         let string = retained(|sink| project_value(sink, &string, Typing::none(), None, false));
         assert_eq!(
             string,
             Enc::tagged("string", vec![("value", Enc::text("ready"))])
         );
 
-        let bytes = Value::Bytes(vec![0, 255]);
+        let bytes = crate::test_support::built(Value::bytes(&[0, 255], &bounds, &storage));
         let bytes = retained(|sink| project_value(sink, &bytes, Typing::none(), None, false));
         assert_eq!(
             bytes,
@@ -2110,7 +2118,8 @@ mod tests {
         );
 
         let json = Value::JsonObject(
-            JsonObject::from_json_text("{\"b\":2,\"a\":1}").expect("valid JSON object"),
+            JsonObject::from_json_text("{\"b\":2,\"a\":1}", &bounds, &storage)
+                .expect("valid JSON object"),
         );
         let json = retained(|sink| project_value(sink, &json, Typing::none(), None, false));
         assert_eq!(
@@ -2250,7 +2259,10 @@ mod tests {
             "set",
             vec![("elements", Enc::Array(vec![x_enc.clone(), y_enc.clone()]))],
         );
-        assert_eq!(set_of(vec![y.clone(), x.clone()]), expected);
+        assert_eq!(
+            set_of(vec![crate::test_support::copy(&y), crate::test_support::copy(&x)]),
+            expected
+        );
         assert_eq!(set_of(vec![x, y]), expected);
 
         let (Value::ClockReference(x), Value::ClockReference(y)) = (
@@ -2259,6 +2271,7 @@ mod tests {
         ) else {
             panic!("clock references");
         };
+        let clock = crate::test_clock_reference::clock_reference_of;
         let map_of = |entries| {
             let map_type = MapType::new(ValueType::ClockReference, ValueType::Boolean, None)
                 .expect("clock references are leaf map keys");
@@ -2267,12 +2280,12 @@ mod tests {
             encode(&value)
         };
         let xy = map_of(vec![
-            (Value::ClockReference(x.clone()), Value::Boolean(false)),
-            (Value::ClockReference(y.clone()), Value::Boolean(true)),
+            (clock("x"), Value::Boolean(false)),
+            (clock("y"), Value::Boolean(true)),
         ]);
         let yx = map_of(vec![
-            (Value::ClockReference(y.clone()), Value::Boolean(true)),
-            (Value::ClockReference(x.clone()), Value::Boolean(false)),
+            (clock("y"), Value::Boolean(true)),
+            (clock("x"), Value::Boolean(false)),
         ]);
         assert_eq!(
             xy, yx,
@@ -2288,15 +2301,15 @@ mod tests {
         };
         assert_eq!(state_key(&xy), state_key(&yx));
         let set_xy = set_of(vec![
-            Value::ClockReference(x.clone()),
-            Value::ClockReference(y.clone()),
+            clock("x"),
+            clock("y"),
         ]);
         let set_yx = set_of(vec![
-            Value::ClockReference(y.clone()),
-            Value::ClockReference(x.clone()),
+            clock("y"),
+            clock("x"),
         ]);
         assert_eq!(state_key(&set_xy), state_key(&set_yx));
-        let set_x = set_of(vec![Value::ClockReference(x.clone())]);
+        let set_x = set_of(vec![clock("x")]);
         assert_ne!(
             state_key(&set_x),
             state_key(&set_xy),

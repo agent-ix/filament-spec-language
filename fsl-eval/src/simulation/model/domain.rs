@@ -4062,9 +4062,10 @@ mod tests {
 
     use super::super::encode::{value_enc, Enc, Typing};
     use super::roomy::{
-        self, clock_reference_as_object, composite, composite_values, copy, copy_reference,
-        effective, enumerable_in, environment, finite, interval, map_size, member, object_reference, of,
-        of_bounded, of_with_clocks, sum, unenumerable_paths, Enumerated,
+        self, clock_reference_as_object, collection_type, composite, composite_values, copy,
+        copy_reference, copy_types, effective, enumerable_in, environment, finite, integer_text,
+        interval, map_size, map_type, member, object_reference, of, of_bounded, of_with_clocks,
+        option_type, sum, unenumerable_paths, Enumerated,
     };
     use super::*;
 
@@ -4083,7 +4084,7 @@ mod tests {
 
     fn integer(value: &Value) -> String {
         match value {
-            Value::Integer(integer) => integer.to_string(),
+            Value::Integer(integer) => integer_text(integer),
             other => panic!("expected an integer, got {other:?}"),
         }
     }
@@ -4115,12 +4116,17 @@ mod tests {
         .expect("source parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("forms build");
-        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("source-only package input");
+        let bounds = super::values::tests::roomy_bounds(filament_exact::Cancel::new());
+        let ctx = super::values::tests::context(&bounds);
+        let packages =
+            fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), ctx.bounds(), ctx.builder())
+                .expect("source-only package input");
         let models = admit_unit(
             &unit.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("model selections");
         let graph = fsl_semantics::PackageDeclarations::assemble(
@@ -4129,6 +4135,8 @@ mod tests {
             unit,
             models,
             Vec::new(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("declarations assemble")
         .check(
@@ -4154,19 +4162,21 @@ mod tests {
         assert_eq!(scalar.slots().count(), 0);
         let model = StateModel::new(
             graph.model_inputs(),
-            graph.scope().types(),
+            copy_types(graph.scope().types()),
             &packages,
             ModelNormalizationLimits::default(),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("checked source model");
         let owner_type = model
             .type_key(collection.owner().clone())
             .expect("declared owner type");
         let c1 = model
-            .object_reference(owner_type, "c1")
+            .object_reference(owner_type, "c1", ctx.bounds(), ctx.builder())
             .expect("first owner");
         let c2 = model
-            .object_reference(owner_type, "c2")
+            .object_reference(owner_type, "c2", ctx.bounds(), ctx.builder())
             .expect("second owner");
         let references = [copy_reference(&c1), copy_reference(&c2)];
         let target = graph
@@ -4314,7 +4324,7 @@ mod tests {
             )],
         )
         .expect("carrier declarations admit");
-        let sequence = ValueType::collection(CollectionType::new(
+        let sequence = collection_type(CollectionType::new(
             CollectionKind::Sequence,
             copy(&clock),
             Some(CardinalityBound::new(0, 2).expect("bounded collection")),
@@ -4325,8 +4335,8 @@ mod tests {
         // its flag by the clock, and a union sums its two cases.
         for (value_type, size) in [
             (copy(&clock), 1),
-            (ValueType::option(clock), 2),
-            (ValueType::option(copy(&sequence)), 4),
+            (option_type(clock), 2),
+            (option_type(copy(&sequence)), 4),
             (sequence, 3),
             (ValueType::Composite(record), 4),
             (ValueType::Composite(tuple), 2),
@@ -4367,7 +4377,7 @@ mod tests {
         assert!(domain.at(3).is_none());
 
         let option = of(
-            &ValueType::option(int(0, 1)),
+            &option_type(int(0, 1)),
             &[],
             &types(),
             &RecordOrders::new(),
@@ -4410,7 +4420,7 @@ mod tests {
     #[trace("TC-471", "FR-120-AC-2")]
     #[test]
     fn a_bounded_sequence_ranges_over_every_length() {
-        let sequence = ValueType::collection(CollectionType::new(
+        let sequence = collection_type(CollectionType::new(
             CollectionKind::Sequence,
             int(0, 1),
             Some(CardinalityBound::new(0, 2).expect("bound")),
@@ -4494,7 +4504,7 @@ mod tests {
         let (types, inner, outer) = nested();
         let mut charged = 0;
         let values = |declaration, charged: &mut u32| {
-            composite_values::<()>(
+            composite_values::<ModelKeyExpansionError>(
                 &ValueType::Composite(declaration),
                 &[],
                 &types,
@@ -4541,7 +4551,7 @@ mod tests {
         );
         let types = environment([declaration], []).expect("the declaration admits");
         assert!(enumerable_in(&ValueType::Composite(union.clone()), &types));
-        let values = composite_values::<()>(
+        let values = composite_values::<ModelKeyExpansionError>(
             &ValueType::Composite(union),
             &[],
             &types,
@@ -4618,7 +4628,7 @@ mod tests {
         );
         let types = environment([declaration], []).expect("the declaration admits");
         assert!(enumerable_in(&ValueType::Composite(union.clone()), &types));
-        let values = composite_values::<()>(
+        let values = composite_values::<ModelKeyExpansionError>(
             &ValueType::Composite(union),
             &[],
             &types,
@@ -4658,7 +4668,7 @@ mod tests {
         );
         let types = environment([declaration], []).expect("the declaration admits");
         assert!(enumerable_in(&ValueType::Composite(tuple.clone()), &types));
-        let values = composite_values::<()>(
+        let values = composite_values::<ModelKeyExpansionError>(
             &ValueType::Composite(tuple),
             &[],
             &types,
@@ -4681,7 +4691,7 @@ mod tests {
                 else {
                     panic!("both tuple positions retain their declared order")
                 };
-                (*first, second.to_string())
+                (*first, integer_text(second))
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -4701,7 +4711,7 @@ mod tests {
     #[test]
     fn a_record_value_is_written_in_fr_120_s_record_form() {
         let (types, inner, _) = nested();
-        let first = composite_values::<()>(
+        let first = composite_values::<ModelKeyExpansionError>(
             &ValueType::Composite(inner.clone()),
             &[],
             &types,
@@ -4730,7 +4740,7 @@ mod tests {
     #[test]
     fn a_bounded_ordered_set_ranges_over_distinct_arrangements() {
         let ordered = |element: ValueType, max: u64| {
-            ValueType::collection(CollectionType::new(
+            collection_type(CollectionType::new(
                 CollectionKind::OrderedSet,
                 element,
                 Some(CardinalityBound::new(0, max).expect("bound")),
@@ -4795,7 +4805,7 @@ mod tests {
     fn an_overflowing_ordered_set_size_saturates() {
         let huge = sum(&Integer::from(u64::MAX), &Integer::from(u64::MAX));
         let element = ValueType::Int(interval(Integer::from(0_i64), huge));
-        let ordered = ValueType::collection(CollectionType::new(
+        let ordered = collection_type(CollectionType::new(
             CollectionKind::OrderedSet,
             element,
             Some(CardinalityBound::new(0, 4).expect("bound")),
@@ -4803,7 +4813,7 @@ mod tests {
         let domain = of(&ordered, &[], &types(), &RecordOrders::new()).expect("a finite domain");
         assert_eq!(domain.size(), u128::MAX);
         // Within 128 bits the sum is exact: 1 + 3 + 3 * 2 + 3 * 2 * 1.
-        let small = ValueType::collection(CollectionType::new(
+        let small = collection_type(CollectionType::new(
             CollectionKind::OrderedSet,
             int(0, 2),
             Some(CardinalityBound::new(0, 4).expect("bound")),
@@ -4847,7 +4857,7 @@ mod tests {
     #[test]
     fn a_bounded_map_counts_its_entries_by_key_subsets_and_values() {
         let map = |keys: ValueType, values: ValueType, min: u64, max: u64| {
-            ValueType::map(
+            map_type(
                 filament_exact::MapType::new(
                     keys,
                     values,
@@ -4976,7 +4986,7 @@ mod tests {
 
 #[cfg(test)]
 mod clock_reference_tests {
-    use super::roomy::{clock_reference_paths, environment, of_with_clocks, Enumerated};
+    use super::roomy::{clock_reference_paths, environment, of_with_clocks, option_type, Enumerated};
     use super::{enumerable, RecordOrders};
     use filament_exact::{Value, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
@@ -4988,7 +4998,7 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_is_not_ordinarily_enumerable() {
         assert!(!enumerable(&ValueType::ClockReference));
-        assert!(!enumerable(&ValueType::option(ValueType::ClockReference)));
+        assert!(!enumerable(&option_type(ValueType::ClockReference)));
     }
 
     /// The checked ClockReference type ranges over the canonical identities
@@ -5016,7 +5026,7 @@ mod clock_reference_tests {
         assert_eq!(actual, expected);
         assert!(domain.at(1).is_none());
         assert_eq!(
-            clock_reference_paths(&ValueType::option(ValueType::ClockReference), &types),
+            clock_reference_paths(&option_type(ValueType::ClockReference), &types),
             vec![vec![0]],
             "ClockReference remains discoverable through its option wrapper"
         );
@@ -5031,8 +5041,9 @@ mod oracle_tests;
 #[cfg(test)]
 mod deep_tests {
     use super::roomy::{
-        clock_reference_paths, composite, composite_values, copy, enumerable_in, environment, finite,
-        map_size, map_size_with_clocks, member as union_member, of, unenumerable_paths, Enumerated,
+        clock_reference_paths, collection_type, composite, composite_values, copy, enumerable_in,
+        environment, finite, map_size, map_size_with_clocks, map_type, member as union_member, of,
+        option_type, unenumerable_paths, Enumerated,
     };
     use super::*;
     use filament_exact::{CardinalityBound, CollectionType};
@@ -5060,13 +5071,13 @@ mod deep_tests {
     fn option_and_sequence_chain(depth: usize, leaf: ValueType) -> ValueType {
         (0..depth).fold(leaf, |inner, level| {
             if level % 2 == 0 {
-                ValueType::option(inner)
+                option_type(inner)
             } else {
-                ValueType::Collection(Arc::new(CollectionType::new(
+                collection_type(CollectionType::new(
                     CollectionKind::Sequence,
                     inner,
                     Some(bound(0, 1)),
-                )))
+                ))
             }
         })
     }
@@ -5145,7 +5156,7 @@ mod deep_tests {
             assert!(domain.at(2).is_some());
             assert!(domain.at(3).is_none());
             let values =
-                composite_values::<()>(&root, &[], &types, &RecordOrders::new(), || Ok(()))
+                composite_values::<ModelKeyExpansionError>(&root, &[], &types, &RecordOrders::new(), || Ok(()))
                     .expect("no stop")
                     .expect("a finite space");
             assert_eq!(values.len(), 3);
@@ -5166,7 +5177,7 @@ mod deep_tests {
     #[test]
     fn a_deep_map_chain_counts_on_a_small_stack() {
         let map = |values| {
-            ValueType::map(
+            map_type(
                 MapType::new(ValueType::Boolean, values, Some(bound(0, 1))).expect("a leaf key"),
             )
         };
@@ -5247,7 +5258,7 @@ mod deep_tests {
                 "Loop",
                 CompositeShape::Record(vec![FieldDeclaration::new(
                     "next",
-                    ValueType::option(ValueType::Composite(key(0))),
+                    option_type(ValueType::Composite(key(0))),
                     Presence::Required,
                 )]),
             )],
@@ -5389,9 +5400,9 @@ mod deep_tests {
         match rng.below(9) {
             0 => ValueType::Boolean,
             7 => ValueType::ClockReference,
-            8 => ValueType::option(ValueType::ClockReference),
+            8 => option_type(ValueType::ClockReference),
             1 => ValueType::Integer,
-            2 => ValueType::option(ValueType::Composite(key(rng.below(declarations)))),
+            2 => option_type(ValueType::Composite(key(rng.below(declarations)))),
             3 => ValueType::Composite(key(declarations + 1)),
             _ => ValueType::Composite(key(rng.below(declarations))),
         }

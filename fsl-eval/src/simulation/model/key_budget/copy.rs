@@ -714,6 +714,16 @@ mod ownership_tests {
     use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, ValueType};
     use ix_trace_rs::trace;
 
+    fn string(text: &str) -> Value {
+        let (bounds, storage) = crate::test_support::context();
+        crate::test_support::built(Value::string(text, &bounds, &storage))
+    }
+
+    fn bytes(octets: &[u8]) -> Value {
+        let (bounds, storage) = crate::test_support::context();
+        crate::test_support::built(Value::bytes(octets, &bounds, &storage))
+    }
+
     /// The builder bytes `value`'s ownership holds while its scope lives.
     fn measure(value: &Value) -> u64 {
         let bounds = test_route::bounds(Cancel::new());
@@ -726,22 +736,16 @@ mod ownership_tests {
     #[trace("FR-895-AC-55")]
     #[test]
     fn ownership_shared_payload_size_stops_at_authentic_handle() {
-        let short =
-            filament_exact::OptionValue::present(ValueType::String, Value::String("x".into()))
-                .expect("String payload is admitted");
-        let long = filament_exact::OptionValue::present(
-            ValueType::String,
-            Value::String("x".repeat(20_000)),
-        )
-        .expect("String payload is admitted");
+        let short = crate::test_support::option(ValueType::String, Some(string("x")));
+        let long = crate::test_support::option(ValueType::String, Some(string(&"x".repeat(20_000))));
         assert_eq!(measure(&short), measure(&long));
         assert_eq!(measure(&short), 1, "one retained shared handle");
         assert_eq!(
-            measure(&Value::String("x".into())),
+            measure(&string("x")),
             2,
             "one owned buffer plus byte"
         );
-        assert_eq!(measure(&Value::String("xxx".into())), 4);
+        assert_eq!(measure(&string("xxx")), 4);
     }
 
     #[trace("FR-895-AC-55")]
@@ -750,14 +754,14 @@ mod ownership_tests {
         assert_eq!(measure(&Value::Integer(Integer::zero())), 2);
         assert_eq!(measure(&Value::Integer(Integer::from(255u64))), 2);
         assert_eq!(measure(&Value::Integer(Integer::from(256u64))), 3);
-        assert_eq!(measure(&Value::Bytes(Vec::new())), 1);
-        assert_eq!(measure(&Value::Bytes(vec![0, 255, 128])), 4);
+        assert_eq!(measure(&bytes(&[])), 1);
+        assert_eq!(measure(&bytes(&[0, 255, 128])), 4);
     }
 
     #[trace("FR-895-AC-57")]
     #[test]
     fn ownership_exact_leaf_allowance_and_first_stop() {
-        let value = Value::String("abc".into());
+        let value = string("abc");
         let owned = measure(&value);
         let bounds = test_route::bounds(Cancel::new());
         let exact = test_route::context(&bounds, owned);
