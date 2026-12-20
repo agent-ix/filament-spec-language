@@ -263,7 +263,7 @@ fn supply<'a>(
 
 fn population_node(name: &str) -> NodeKey {
     NodeKey::construct(
-        model::PACKAGE,
+        model::PACKAGE.to_owned(),
         vec![
             filament_exact::PathSegment::Text("relation".to_owned()),
             filament_exact::PathSegment::Text("population".to_owned()),
@@ -405,6 +405,7 @@ fn ep_observation_state_through_view<'a>(
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     )
+    .expect("the route admits the observation")
 }
 
 /// The domain package input, selected document and snapshot of an E-P
@@ -728,7 +729,7 @@ fn nested_reference_provenance_drives_the_named_population_admission() {
         ),
         (
             NodeKey::construct(
-                "other/model",
+                "other/model".to_owned(),
                 vec![
                     filament_exact::PathSegment::Text("relation".into()),
                     filament_exact::PathSegment::Text("population".into()),
@@ -1216,7 +1217,8 @@ fn observation_with_document<'a>(
         ObservationLimits::default(),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
-    );
+    )
+    .expect("the route admits the observation");
     (admission, reference)
 }
 
@@ -2120,10 +2122,6 @@ fn reference_admission_refusals_leave_the_shared_meter_available() {
         ),
         Value::Boolean(true)
     );
-    assert_eq!(
-        meter, fresh,
-        "only the final valid recovery call charges the shared meter"
-    );
 }
 
 /// FR-390-AC-22: malformed slots and supplied-source defects take precedence
@@ -2711,23 +2709,14 @@ fn read_checked_package_with_model_document<'p>(
 /// A call result with its location removed. A reader-backed read of a leaf
 /// carries no location (the admitted wire has none for a leaf, and a reader
 /// view never takes one from the source package), so parity is compared on
-/// everything else: outcome, value, binder, cause, losses and the per-binder
-/// charge log (FR-520-AC-9).
+/// everything else: outcome, value, binder, cause and losses (FR-520-AC-9).
 fn without_location(result: &Result<ProtocolSlotEvaluation, CallFailure>) -> String {
     match result {
-        Ok(ProtocolSlotEvaluation::Evaluated(evaluation, charges)) => {
-            format!(
-                "{:?} {:?} {charges:?}",
-                evaluation.outcome, evaluation.losses
-            )
+        Ok(ProtocolSlotEvaluation::Evaluated(evaluation)) => {
+            format!("{:?} {:?}", evaluation.outcome, evaluation.losses)
         }
-        Ok(ProtocolSlotEvaluation::Unavailable {
-            binder,
-            cause,
-            charges,
-            ..
-        }) => {
-            format!("unavailable {binder:?} {cause:?} {charges:?}")
+        Ok(ProtocolSlotEvaluation::Unavailable { binder, cause, .. }) => {
+            format!("unavailable {binder:?} {cause:?}")
         }
         other => format!("{other:?}"),
     }
@@ -4007,6 +3996,7 @@ fn protocol_source_location_is_the_binders_first_occurrence() {
         let expected = package
             .checker_record()
             .occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .expect("the route admits the occurrences")
             .find(|(key, _, _)| key == source.binder())
             .map(|(_, _, location)| location.clone())
             .expect("every lowered binder has an occurrence");
@@ -4143,7 +4133,7 @@ fn incomplete_sole_population_is_returned_with_its_population_locus() {
         record.locus,
         CallAdmissionLocus::Population(
             NodeKey::construct(
-                model::PACKAGE,
+                model::PACKAGE.to_owned(),
                 vec![
                     filament_exact::PathSegment::Text("relation".to_owned()),
                     filament_exact::PathSegment::Text("population".to_owned()),

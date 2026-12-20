@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{EffectiveId, OriginalDeclarationKey, Value};
+use filament_exact::Value;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -291,10 +291,12 @@ fn run_protocol(
         .expect("protocol subject built");
     // `ProtocolSystem` borrows package, request data and subject; return only
     // its reachable result so those inputs can remain local to this helper.
+    let bounds = route::bounds();
     let graph = system
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| route::root(&bounds),
         )
         .expect("finite protocol reachability");
     let constructed_before_restore = system.constructed_initial_count();
@@ -445,21 +447,18 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
     };
     let reference = model
         .bound_reference(
-            EffectiveId::construct(
+            crate::support::kernel::effective_id(
                 None,
-                OriginalDeclarationKey::construct(
+                crate::support::kernel::original_key(
                     tc1070::model::PACKAGE,
                     tc1070::model::id("Node"),
-                    &route::bounds(),
-                    &route::builder(route::STORAGE_BYTES),
                 ),
-                &route::bounds(),
-                &route::builder(route::STORAGE_BYTES),
             ),
             &over,
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
+        .expect("the route admits the reference")
         .expect("the selected model declares node-1");
     let observation = model
         .observe(

@@ -212,11 +212,13 @@ fn reachable_with_document(
         memory: fsl_eval::simulation::protocol::ResolvedMemory::resolve(checked, &[])
             .expect("sc memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+    let bounds = route::bounds();
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&bounds))
         .expect("protocol subject built")
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| route::root(&bounds),
         )
         .expect("finite protocol reachability")
 }

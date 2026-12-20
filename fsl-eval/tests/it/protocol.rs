@@ -99,6 +99,16 @@ impl RouteCopy for filament_exact::Value {
     }
 }
 
+impl RouteCopy for filament_exact::ValueType {
+    fn route_copy(&self) -> Self {
+        self.checked_copy(
+            &support::route::bounds(),
+            &support::route::builder(support::route::STORAGE_BYTES),
+        )
+        .expect("the route bounds admit the type copy")
+    }
+}
+
 impl<T: RouteCopy> RouteCopy for Vec<T> {
     fn route_copy(&self) -> Self {
         self.iter().map(RouteCopy::route_copy).collect()

@@ -137,7 +137,7 @@ fn the_source_route_evaluates_the_slots_of_a_protocol_over_a_source_node() {
     assert_eq!(
         control
             .iter()
-            .map(|(value, ..)| value.as_str())
+            .map(String::as_str)
             .collect::<Vec<_>>(),
         [
             "Boolean(true)",

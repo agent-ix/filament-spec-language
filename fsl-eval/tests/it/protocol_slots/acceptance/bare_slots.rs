@@ -66,7 +66,7 @@ fn in_bytes_environment(
     bytes: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Value {
     let Value::Composite(composite) = value else {
-        return value.clone();
+        return value.route_copy();
     };
     let key = composite.declaration().clone();
     let Some(filament_semantic_value::declaration::CompositeShape::Record(fields)) = source
@@ -75,6 +75,7 @@ fn in_bytes_environment(
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
+        .expect("the route reads the environment")
         .map(|record| record.shape())
     else {
         panic!("the fixture value is a record");
@@ -85,12 +86,13 @@ fn in_bytes_environment(
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
+        .expect("the route reads the environment")
         .map(|record| record.shape())
     else {
         panic!("the bytes environment holds the same record");
     };
     assert_eq!(fields, byte_fields, "the canonical field order is shared");
-    value.clone()
+    value.route_copy()
 }
 
 /// FR-533-AC-16 and FR-531-AC-1 (evaluate halves), and the source-route
@@ -506,13 +508,12 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         let options = crate::admitted(
             CollectionType::new(
                 CollectionKind::Sequence,
-                ValueType::Option(std::sync::Arc::new(tally.route_copy())),
+                crate::support::kernel::option_type(tally.route_copy()),
                 Some(CardinalityBound::new(0, 3).expect("bound")),
             ),
             vec![
-                filament_exact::OptionValue::present(tally.route_copy(), int(1))
-                    .expect("some tally"),
-                filament_exact::OptionValue::none(tally),
+                crate::admitted_option(tally.route_copy(), Some(int(1))),
+                crate::admitted_option(tally, None),
             ],
         );
         let find = |name: &str| {
@@ -656,6 +657,7 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
                 &route::bounds(),
                 &route::builder(route::STORAGE_BYTES),
             )
+            .expect("the route reads the environment")
             .expect("Receipt in both environments")
             .shape()
         else {
@@ -1423,7 +1425,7 @@ fn a_bare_supply_is_examined_in_binder_level_order() {
                 .iter()
                 .find(|(candidate, _)| candidate == *key)
                 .expect("supplied")
-                .clone();
+                .route_copy();
             given.binders.push(held);
         }
         given
@@ -1593,13 +1595,23 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         );
         let on_bare = bare.admit_protocol_observation(
             &model,
-            &packages,
-            limits,
+            fsl_package_read::ModelDocuments {
+                packages: &packages,
+                limits,
+            },
+            fsl_package_read::SnapshotProvision {
+                snapshots: &snapshots,
+                selected: &selected,
+                limits: ObservationLimits::default(),
+            },
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         );
         match (&on_source, &on_bare) {
-            (ObservationAdmission::Admitted(source), Ok(ObservationAdmission::Admitted(bytes))) => {
+            (
+                Ok(ObservationAdmission::Admitted(source)),
+                Ok(ObservationAdmission::Admitted(bytes)),
+            ) => {
                 assert_eq!(source.usage(), bytes.usage());
                 assert_eq!(source.populations(), bytes.populations());
                 assert_eq!(
@@ -1607,11 +1619,14 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
                     bytes.environment().references()
                 );
             }
-            (ObservationAdmission::Refused(source), Ok(ObservationAdmission::Refused(bytes))) => {
+            (
+                Ok(ObservationAdmission::Refused(source)),
+                Ok(ObservationAdmission::Refused(bytes)),
+            ) => {
                 assert_eq!(source, bytes);
             }
             (
-                ObservationAdmission::Incomplete(source),
+                Ok(ObservationAdmission::Incomplete(source)),
                 Ok(ObservationAdmission::Incomplete(bytes)),
             ) => {
                 assert_eq!(source, bytes);
@@ -1663,13 +1678,20 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
     );
     let on_bare = bare.admit_protocol_observation(
         &model,
-        &packages,
-        limits,
+        fsl_package_read::ModelDocuments {
+            packages: &packages,
+            limits,
+        },
+        fsl_package_read::SnapshotProvision {
+            snapshots: &snapshots,
+            selected: &selected,
+            limits: ObservationLimits::default(),
+        },
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     );
     let other_model = NodeKey::construct(
-        "other/model",
+        "other/model".to_owned(),
         vec![
             filament_exact::PathSegment::Text("relation".into()),
             filament_exact::PathSegment::Text("population".into()),
@@ -1751,7 +1773,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
                     .map(|attribute| {
                         (
                             attribute.field().name().to_owned(),
-                            attribute.field().value_type().clone(),
+                            attribute.field().value_type().route_copy(),
                             attribute.field().presence(),
                         )
                     })
@@ -1809,8 +1831,15 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
     for route in [&bare, &without_supply] {
         let on_bare = route.admit_protocol_observation(
             &unselected,
-            &packages,
-            limits,
+            fsl_package_read::ModelDocuments {
+                packages: &packages,
+                limits,
+            },
+            fsl_package_read::SnapshotProvision {
+                snapshots: &snapshots,
+                selected: &selected,
+                limits: ObservationLimits::default(),
+            },
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         );
@@ -1840,8 +1869,15 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
     let admit = |bare: &BarePackage<'_>| {
         bare.admit_protocol_observation(
             &model,
-            &packages,
-            limits,
+            fsl_package_read::ModelDocuments {
+                packages: &packages,
+                limits,
+            },
+            fsl_package_read::SnapshotProvision {
+                snapshots: &snapshots,
+                selected: &selected,
+                limits: ObservationLimits::default(),
+            },
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
@@ -2022,8 +2058,15 @@ fn a_relationship_end_of_the_wrong_object_type_refuses_as_on_the_source_route() 
     };
     let Ok(ObservationAdmission::Refused(bytes)) = bare.admit_protocol_observation(
         &model,
-        &packages,
-        limits,
+        fsl_package_read::ModelDocuments {
+            packages: &packages,
+            limits,
+        },
+        fsl_package_read::SnapshotProvision {
+            snapshots: &snapshots,
+            selected: &selected,
+            limits: ObservationLimits::default(),
+        },
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     ) else {
@@ -2120,8 +2163,15 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
         );
     let from_bytes = bare.admit_protocol_observation(
         &model_ref,
-        &packages,
-        limits,
+        fsl_package_read::ModelDocuments {
+            packages: &packages,
+            limits,
+        },
+        fsl_package_read::SnapshotProvision {
+            snapshots: &snapshots,
+            selected: &selected,
+            limits: ObservationLimits::default(),
+        },
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     );
@@ -2304,8 +2354,15 @@ fn a_snapshot_object_of_an_unselected_type_is_a_missing_type_representation() {
     .unwrap();
     let Ok(ObservationAdmission::Refused(record)) = bare.admit_protocol_observation(
         &model_ref,
-        &packages,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_package_read::ModelDocuments {
+            packages: &packages,
+            limits: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        },
+        fsl_package_read::SnapshotProvision {
+            snapshots: &snapshots,
+            selected: &selected,
+            limits: ObservationLimits::default(),
+        },
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     ) else {

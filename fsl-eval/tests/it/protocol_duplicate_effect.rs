@@ -274,11 +274,13 @@ fn reachable_for_protocol(
         memory: fsl_eval::simulation::protocol::ResolvedMemory::resolve(checked, &[])
             .expect("sc memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+    let bounds = route::bounds();
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&bounds))
         .expect("protocol subject built")
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| route::root(&bounds),
         )
         .expect("finite protocol reachability")
 }
@@ -301,7 +303,7 @@ fn flag_payload(value: Option<&filament_exact::Value>) -> Option<FlagPayload> {
     };
     Some(FlagPayload {
         ready: *ready,
-        count: count.to_string(),
+        count: crate::support::kernel::integer_text(count),
     })
 }
 

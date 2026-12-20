@@ -2,11 +2,10 @@
 //! FR-880-AC-8 and FR-882-AC-6: evaluate a compiled post-test repeat whose
 //! guard reads the binder produced by its body.
 
-use crate::support::route;
+use crate::support::{kernel, route};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use filament_exact::{EffectiveId, OriginalDeclarationKey};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -241,10 +240,12 @@ fn terminal_event_paths(reachable: &Reachable<Sc>) -> Vec<Vec<String>> {
 fn the_newly_compiled_forms_are_explored() {
     let fixture = fixture();
     let system = system(&fixture);
+    let bounds = route::bounds();
     let reachable = system
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| route::root(&bounds),
         )
         .expect("finite repeat exploration completes");
     let paths = terminal_event_paths(&reachable);
@@ -309,20 +310,14 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
         )
         .expect("the original admitted subtype reference writes");
     let reference = over_reference(request, "Flow", &over, &mut route::root(&route::bounds()))
+        .expect("the route admits the model")
         .expect("the instance binds");
 
     assert_eq!(
         reference.object_type(),
-        &EffectiveId::construct(
+        &kernel::effective_id(
             None,
-            OriginalDeclarationKey::construct(
-                tc1070::model::PACKAGE,
-                tc1070::model::id("Node"),
-                &route::bounds(),
-                &route::builder(route::STORAGE_BYTES)
-            ),
-            &route::bounds(),
-            &route::builder(route::STORAGE_BYTES)
+            kernel::original_key(tc1070::model::PACKAGE, tc1070::model::id("Node")),
         )
     );
 }
@@ -381,22 +376,17 @@ fn a_replicated_role_object_is_the_over_binding() {
     );
     let fixture = base_fixture(&source);
     let system = system(&fixture);
+    let bounds = route::bounds();
     let reachable = system
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| route::root(&bounds),
         )
         .expect("finite exploration completes");
-    let admitted = EffectiveId::construct(
+    let admitted = kernel::effective_id(
         None,
-        OriginalDeclarationKey::construct(
-            tc1070::model::PACKAGE,
-            tc1070::model::id("Node"),
-            &route::bounds(),
-            &route::builder(route::STORAGE_BYTES),
-        ),
-        &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
+        kernel::original_key(tc1070::model::PACKAGE, tc1070::model::id("Node")),
     );
     let (state, retire) = reachable
         .states

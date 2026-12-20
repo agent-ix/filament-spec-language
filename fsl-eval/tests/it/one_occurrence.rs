@@ -93,7 +93,6 @@ fn collection(
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     )
-    .unwrap()
     .completed()
     .unwrap()
 }
@@ -280,7 +279,13 @@ fn remove_one_compares_text_members_under_their_profile() {
     let text = |payload: &str| {
         Value::Text(
             admit_text(
-                &TextPayload::from_utf8(payload.as_bytes()).unwrap(),
+                &TextPayload::construct(
+                    payload,
+                    None,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .unwrap(),
                 &text_type,
                 &route::bounds(),
                 &route::builder(route::STORAGE_BYTES),

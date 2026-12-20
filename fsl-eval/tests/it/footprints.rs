@@ -11,7 +11,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::FormulaNode;
-use filament_exact::{ObjectId, ObjectReference, Value, ValueType};
+use filament_exact::{ObjectId, ObjectReference, StorageBox, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
@@ -344,9 +344,13 @@ impl Subject {
     fn model(&self) -> fsl_semantics::model::state::StateModel {
         fsl_semantics::model::state::StateModel::new(
             self.package.checked().model_selections(),
-            self.package.checked().scope().types(),
+            self.package.checked().scope().types()
+                .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route admits the type environment copy"),
             &self.packages,
             ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("model views")
     }
@@ -419,10 +423,10 @@ impl Subject {
         let identity = model
             .type_identity(&key(object_type))
             .expect("the type is declared");
-        let OperationLookup::Declared {
+        let Ok(OperationLookup::Declared {
             declaring,
             operation,
-        } = graph.scope().operations().resolve(
+        }) = graph.scope().operations().resolve(
             graph.scope().types(),
             identity.clone(),
             operation,
@@ -876,7 +880,7 @@ fn a_post_state_read_outside_the_footprint_stops_the_expansion() {
     assert_eq!(violation.cause().code(), "runtime_invariant");
 }
 
-fn frame_objects(objects: &StateObjects) -> Vec<FrameObject<'_, Value>> {
+fn frame_objects(objects: &StateObjects) -> Vec<FrameObject<'_, StorageBox<Value>>> {
     objects
         .iter()
         .map(|(key, object)| FrameObject {
@@ -937,7 +941,7 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     let identity = model
         .type_identity(&key("Counter"))
         .expect("Counter is declared");
-    let OperationLookup::Declared { operation, .. } = graph.scope().operations().resolve(
+    let Ok(OperationLookup::Declared { operation, .. }) = graph.scope().operations().resolve(
         graph.scope().types(),
         identity,
         "bump",
@@ -958,7 +962,12 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
             .fields
             .insert(
                 key("Counter/v"),
-                Value::Integer(filament_exact::Integer::from(1_i64)),
+                StorageBox::admitted(
+                    Value::Integer(filament_exact::Integer::from(1_i64)),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("the route admits the field value"),
             );
         }
         after
@@ -979,7 +988,7 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
             &frame_objects(before),
             &frame_objects(post),
             |_, left, right| {
-                Ok(match (left, right) {
+                Ok(match (left.map(|value| &**value), right.map(|value| &**value)) {
                     (Some(Value::Integer(left)), Some(Value::Integer(right))) => left == right,
                     (Some(Value::Reference(left)), Some(Value::Reference(right))) => left == right,
                     (None, None) => true,

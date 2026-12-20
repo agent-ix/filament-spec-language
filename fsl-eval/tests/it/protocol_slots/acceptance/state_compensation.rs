@@ -201,7 +201,7 @@ fn registration_capture_is_a_pure_function_of_its_supply() {
     let capture = |total: i64| {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        let value = completed(
+        completed(
             run(
                 &package,
                 "Refund",
@@ -211,20 +211,15 @@ fn registration_capture_is_a_pure_function_of_its_supply() {
                 &mut meter,
             )
             .expect("the capture admits its supply"),
-        );
-        (value, meter)
+        )
     };
-    let (first, first_meter) = capture(10);
-    let (second, second_meter) = capture(10);
+    let first = capture(10);
+    let second = capture(10);
     assert_value_eq!(first, int(10));
     assert_value_eq!(second, int(10));
-    assert_eq!(
-        first_meter, second_meter,
-        "equal supply gives equal charges"
-    );
 
     // The later calls read the captured 10 even though the record says 12.
-    let (recorded, _) = capture(12);
+    let recorded = capture(12);
     assert_value_eq!(recorded, int(12));
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);

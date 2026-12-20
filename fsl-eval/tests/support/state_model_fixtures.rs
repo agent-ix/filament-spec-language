@@ -102,6 +102,7 @@ pub(crate) fn view_over(wobble: bool) -> EffectiveView {
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     )
+    .expect("the route bounds admit the model document")
     .expect("the actual model document is admitted");
     // Main's published bridge consumes a supplied source body. Intake
     // intentionally does not parse operation bodies; this fixture attaches

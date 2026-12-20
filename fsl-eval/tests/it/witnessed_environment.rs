@@ -296,7 +296,10 @@ fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
         context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: operation
+                .declaration()
+                .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route admits the operation copy"),
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
@@ -333,10 +336,12 @@ fn reads(
 ) -> Vec<(String, Result<bool, CallFailure>)> {
     let post = observations.post.as_ref().expect("the post observation");
     let reference = observations.self_object.clone();
-    let parameters = vec![(
-        "g".to_owned(),
-        ValueType::Reference(reference.object_type().clone()),
-    )];
+    let parameters = || {
+        vec![(
+            "g".to_owned(),
+            ValueType::Reference(reference.object_type().clone()),
+        )]
+    };
     let completed = |result: Result<filament_eval::Evaluation, CallFailure>| {
         result.map(|evaluation| {
             matches!(
@@ -352,7 +357,7 @@ fn reads(
             let checked = package
                 .checker_record()
                 .check_expression(
-                    parameters.clone(),
+                    parameters(),
                     &expression,
                     None,
                     CheckMode::Kernel,

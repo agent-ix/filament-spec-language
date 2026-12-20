@@ -17,7 +17,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
-use filament_exact::{form, Cancel, CancelCause, Decimal, Integer, Outcome, Value, ValueType};
+use filament_exact::{form, Cancel, CancelCause, Integer, Outcome, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_membership::{
@@ -105,7 +105,7 @@ fn booleans(package: &CheckedPackage, function: &str, index: usize, count: usize
     let mut meter = route::root(&meter_bounds);
     match form(
         declared,
-        vec![Value::Boolean(true); count],
+        (0..count).map(|_| Value::Boolean(true)).collect(),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     ) {
@@ -457,11 +457,9 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
         .expect("the run");
         let result = package.call_supplied(
             &name("money"),
-            vec![Value::Decimal(Decimal::construct(
+            vec![Value::Decimal(crate::support::kernel::decimal(
                 Integer::from(coefficient),
                 2,
-                &route::bounds(),
-                &route::builder(route::STORAGE_BYTES),
             ))],
             &ObjectEnvironment::default(),
             &mut meter,
@@ -517,7 +515,7 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     let mut meter = route::root(&meter_bounds);
     let Outcome::Completed(argument) = form(
         declared,
-        vec![Value::Integer(Integer::from(3_i64)); 8],
+        (0..8).map(|_| Value::Integer(Integer::from(3_i64))).collect(),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     ) else {
@@ -714,7 +712,7 @@ fn a_denied_reservation_is_a_typed_allocation_stop_and_the_retry_admits() {
     assert!(storage.requested > 0);
     assert!(matches!(
         storage.unit,
-        SuppliedStorageUnit::AdditionalElements | SuppliedStorageUnit::Bytes
+        SuppliedStorageUnit::Bytes
     ));
     assert_eq!(stop.context.phase, SuppliedPhase::Admission);
     assert_eq!(stop.context.parameter, Some(0));

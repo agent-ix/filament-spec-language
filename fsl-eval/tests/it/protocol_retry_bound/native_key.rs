@@ -53,10 +53,11 @@ fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
     for error in [
         SubjectSystem::canonical_state_key(&restricted, &state, &route::root(&route::bounds()))
             .map(|key| key.as_bytes().to_vec()),
-        SubjectSystem::transition_key(&restricted, &transition),
+        SubjectSystem::transition_key(&restricted, &transition)
+            .map_err(fsl_eval::simulation::StateKeyError::Encoding),
     ] {
         match error {
-            Err(EncodingRefusal::Limit(limit)) => {
+            Err(fsl_eval::simulation::StateKeyError::Encoding(EncodingRefusal::Limit(limit))) => {
                 assert_eq!(limit.setting(), Setting::IdentityInputBytes);
                 assert_eq!(limit.configured_bound(), 0);
                 assert!(limit.actual() > 0);

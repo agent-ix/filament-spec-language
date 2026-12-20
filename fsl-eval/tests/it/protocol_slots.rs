@@ -305,7 +305,10 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
 /// Normalize a structural node identity as its canonical package/path/ordinal
 /// spelling. Unlike `Debug`, this is the checked wire identity itself.
 fn fr400_ac8_node_key(key: &filament_exact::NodeKey) -> String {
-    key.to_string()
+    key.to_identity_text(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the route renders the node identity")
+        .as_str()
+        .to_owned()
 }
 
 fn fr400_ac8_effective_id(identity: &filament_exact::EffectiveId) -> String {
@@ -526,6 +529,7 @@ fn fr400_ac8_correspondence(package: &CheckedPackage) -> String {
         .chain(
             graph
                 .occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route admits the occurrences")
                 .map(|(key, _, _)| key),
         )
         .collect::<BTreeSet<_>>();
@@ -556,6 +560,7 @@ fn fr400_ac8_locations(package: &CheckedPackage) -> String {
 
     for (node, origin, location) in
         graph.occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .expect("the route admits the occurrences")
     {
         let region = graph.region(location);
         writeln!(
@@ -666,15 +671,24 @@ fn evaluator_checked_ownership_preserves_package_facts_and_refusal() {
             &mut route::root(&route::bounds()),
         )
         .expect("the refusal is a completed function call");
-    let FamilyOutcome::Evaluated(Outcome::Refused(_cause)) = &evaluation.outcome else {
+    let FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
+        filament_exact::SemanticStop::Refused(_cause),
+    ))) = &evaluation.outcome
+    else {
         panic!(
             "out-of-domain conversion must preserve its refusal: {:?}",
             evaluation.outcome
         );
     };
-    let refusal_record =
-        fsl_eval::value::refusal_record(&evaluation, |at| package.checker_record().region(at))
-            .expect("the refusal has its code, cause, and source locus");
+    let spelling_bounds = route::bounds();
+    let spelling_storage = route::builder(route::STORAGE_BYTES);
+    let refusal_record = fsl_eval::value::refusal_record(
+        &evaluation,
+        |at| package.checker_record().region(at),
+        &fsl_foundation::diagnostic::Spelling::new(&spelling_bounds, &spelling_storage),
+    )
+    .expect("the route spells the refusal")
+    .expect("the refusal has its code, cause, and source locus");
     let refusal = fr400_ac8_refusal(&refusal_record, &package);
 
     if let Some(path) = std::env::var_os("FR400_AC8_CAPTURE_PATH") {
@@ -1644,7 +1658,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
                         references: vec![fsl_eval::value::ProtocolReferenceOccurrence {
                             path: Vec::new(),
                             population: filament_exact::NodeKey::construct(
-                                "test/orders",
+                                "test/orders".to_owned(),
                                 vec![
                                     filament_exact::PathSegment::Text("relation".to_owned()),
                                     filament_exact::PathSegment::Text("population".to_owned()),

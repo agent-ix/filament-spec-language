@@ -436,6 +436,7 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
         &bare,
         &fixture.packages,
         ModelNormalizationLimits::default(),
+        &mut budget(),
     )
     .expect("package model input");
     let mut native = subject(&fixture);
@@ -569,6 +570,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
         &bare,
         &fixture.packages,
         ModelNormalizationLimits::default(),
+        &mut budget(),
     )
     .expect("package model input");
     let mut native = subject(&fixture);
