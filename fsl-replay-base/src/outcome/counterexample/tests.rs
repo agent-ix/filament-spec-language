@@ -6,13 +6,28 @@ use fsl_eval::simulation::StateKey;
 use ix_trace_rs::trace;
 
 use super::*;
+use crate::test_support::{fixture_bounds, fixture_storage};
 use crate::model_check::counterexample::RefinementFailure;
 use crate::model_check::counterexample::{Lasso, UndefinedSite};
 use filament_exact::NodeKey;
 
-fn rational(numerator: i64, denominator: i64) -> Rational {
-    crate::shared_wire::rational_of(&Integer::from(numerator), &Integer::from(denominator))
-        .expect("a nonzero denominator")
+fn rational(numerator: u64, denominator: u64) -> Rational {
+    crate::test_support::fixture_rational(numerator, denominator)
+}
+
+fn boxed_rational(numerator: u64, denominator: u64) -> filament_exact::StorageBox<Rational> {
+    crate::test_support::fixture_boxed_rational(numerator, denominator)
+}
+
+fn route_ctx(bounds: &filament_exact::Bounds) -> fsl_eval::context::EvalContext<'_> {
+    fsl_eval::context::EvalContext::route_root(
+        bounds,
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
 }
 
 fn key(index: usize) -> StateKey {
@@ -124,8 +139,9 @@ fn raw_protocol_step_refuses_wrapper_and_state_shape_at_the_original_pointer() {
 #[trace("FR-217-AC-11")]
 #[test]
 fn owned_protocol_step_polls_after_invalid_post_state() {
-    let mut budget = crate::reference_codec::tests::Budget::new(4096, 4096);
     let cancel = filament_exact::Cancel::new();
+    let bounds = filament_exact::Bounds::new(crate::test_support::scalar_limits(), cancel.clone());
+    let ctx = route_ctx(&bounds);
     let saw_key_path = std::cell::Cell::new(false);
     let polled = std::cell::Cell::new(false);
     let mut work = |_: usize| Ok::<(), crate::NativeProtocolPrefixRefusal>(());
@@ -141,8 +157,7 @@ fn owned_protocol_step_polls_after_invalid_post_state() {
         "/prefix/0".to_owned(),
         ProtocolStepReadContext {
             identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget: &mut budget,
-            cancel: &cancel,
+            ctx: &ctx,
         },
         &mut work,
         &mut join,
@@ -168,8 +183,9 @@ fn owned_protocol_step_polls_after_invalid_post_state() {
 #[trace("FR-895-AC-57")]
 #[test]
 fn owned_protocol_step_charges_remaining_members_after_transition_removal() {
-    let mut budget = crate::reference_codec::tests::Budget::new(4096, 4096);
     let cancel = filament_exact::Cancel::new();
+    let bounds = filament_exact::Bounds::new(crate::test_support::scalar_limits(), cancel.clone());
+    let ctx = route_ctx(&bounds);
     let last_work_charge = std::cell::Cell::new(0);
     let mut work = |units: usize| {
         last_work_charge.set(units);
@@ -190,8 +206,7 @@ fn owned_protocol_step_charges_remaining_members_after_transition_removal() {
         "/prefix/0".to_owned(),
         ProtocolStepReadContext {
             identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget: &mut budget,
-            cancel: &cancel,
+            ctx: &ctx,
         },
         &mut work,
         &mut join,
@@ -212,8 +227,9 @@ fn owned_protocol_step_preserves_cancellation_cause_on_final_poll() {
         filament_exact::CancelCause::Requested,
         filament_exact::CancelCause::Deadline,
     ] {
-        let mut budget = crate::reference_codec::tests::Budget::new(4096, 4096);
         let cancel = filament_exact::Cancel::new();
+        let bounds = filament_exact::Bounds::new(crate::test_support::scalar_limits(), cancel.clone());
+        let ctx = route_ctx(&bounds);
         let polls = std::cell::Cell::new(0);
         let mut work = |_: usize| Ok::<(), crate::NativeProtocolPrefixRefusal>(());
         let mut join = |parts: &[&str], token: Option<&str>| {
@@ -231,8 +247,7 @@ fn owned_protocol_step_preserves_cancellation_cause_on_final_poll() {
             "/prefix/0".to_owned(),
             ProtocolStepReadContext {
                 identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
-                budget: &mut budget,
-                cancel: &cancel,
+                ctx: &ctx,
             },
             &mut work,
             &mut join,
@@ -242,9 +257,12 @@ fn owned_protocol_step_preserves_cancellation_cause_on_final_poll() {
                     cancel.cancel(cause);
                 }
                 if cancel.poll() {
-                    return Err(crate::NativeProtocolPrefixRefusal::Cancelled(
-                        cancel.tripped().expect("poll recorded cancellation cause"),
-                    ));
+                    return Err(crate::NativeProtocolPrefixRefusal::Stopped {
+                        stop: filament_exact::Stop::Cancelled {
+                            cause: cancel.tripped().expect("poll recorded cancellation cause"),
+                        },
+                        locus: None,
+                    });
                 }
                 Ok(())
             },
@@ -252,7 +270,10 @@ fn owned_protocol_step_preserves_cancellation_cause_on_final_poll() {
 
         assert!(matches!(
             result,
-            Err(crate::NativeProtocolPrefixRefusal::Cancelled(actual)) if actual == cause
+            Err(crate::NativeProtocolPrefixRefusal::Stopped {
+                stop: filament_exact::Stop::Cancelled { cause: actual },
+                ..
+            }) if actual == cause
         ));
         assert_eq!(polls.get(), 2);
     }
@@ -492,9 +513,9 @@ fn task_transition_wire_writes_reference_identities_as_hex() {
         generation: 0,
         release: source("a"),
         source_transition: Some(source("b")),
-        demand: rational(2, 1),
-        jitter: rational(0, 1),
-        deadline: rational(1, 1),
+        demand: boxed_rational(2, 1),
+        jitter: boxed_rational(0, 1),
+        deadline: boxed_rational(1, 1),
         priority: None,
         budget_delta: None,
     })
@@ -780,9 +801,9 @@ fn task_queue_growth_uses_the_existing_model_counterexample_shape() {
         generation: 0,
         release: release.clone(),
         source_transition: None,
-        demand: rational(2, 1),
-        jitter: rational(0, 1),
-        deadline: rational(1, 1),
+        demand: boxed_rational(2, 1),
+        jitter: boxed_rational(0, 1),
+        deadline: boxed_rational(1, 1),
         priority: Some(1),
         budget_delta: None,
     };
@@ -813,7 +834,9 @@ fn task_queue_growth_uses_the_existing_model_counterexample_shape() {
                 post_state: key(0),
                 delay: Some(rational(0, 1)),
             },
-            task_counterexample.prefix[0].clone(),
+            task_counterexample.prefix[0]
+                .copy_within(fixture_bounds(), fixture_storage())
+                .unwrap(),
             ModelStep {
                 transition: TaskProductTransition::Source(step(2).transition),
                 post_state: key(2),
@@ -1022,8 +1045,13 @@ fn task_queue_growth_uses_the_existing_model_counterexample_shape() {
         1,
     )
     .is_err());
-    let mut repeated_miss = task_counterexample.clone();
-    repeated_miss.prefix.push(repeated_miss.prefix[0].clone());
+    let mut repeated_miss = task_counterexample
+        .copy_within(fixture_bounds(), fixture_storage())
+        .unwrap();
+    let first = repeated_miss.prefix[0]
+        .copy_within(fixture_bounds(), fixture_storage())
+        .unwrap();
+    repeated_miss.prefix.push(first);
     assert!(task_temporal_wire_with_queue_growth(
         &repeated_miss,
         None,
@@ -1032,7 +1060,9 @@ fn task_queue_growth_uses_the_existing_model_counterexample_shape() {
         0,
     )
     .is_err());
-    let mut looped = task_counterexample.clone();
+    let mut looped = task_counterexample
+        .copy_within(fixture_bounds(), fixture_storage())
+        .unwrap();
     looped.lasso = Some(Lasso {
         entry: 0,
         terminal_stutter: false,
@@ -1046,7 +1076,9 @@ fn task_queue_growth_uses_the_existing_model_counterexample_shape() {
         0,
     )
     .is_err());
-    let mut trailing_step = task_counterexample.clone();
+    let mut trailing_step = task_counterexample
+        .copy_within(fixture_bounds(), fixture_storage())
+        .unwrap();
     trailing_step.prefix.push(ModelStep {
         transition: TaskProductTransition::Source(step(2).transition),
         post_state: key(2),
@@ -1136,9 +1168,9 @@ fn foreign_task_lasso_validates_its_miss_position_before_alphabet_refusal() {
         generation: 0,
         release: step(1).transition,
         source_transition: None,
-        demand: rational(2, 1),
-        jitter: rational(0, 1),
-        deadline: rational(1, 1),
+        demand: boxed_rational(2, 1),
+        jitter: boxed_rational(0, 1),
+        deadline: boxed_rational(1, 1),
         priority: Some(1),
         budget_delta: None,
     };
@@ -1290,9 +1322,9 @@ fn task_transition_wire_preserves_optional_priority() {
         generation: 0,
         release: release.clone(),
         source_transition: Some(release.clone()),
-        demand: rational(2, 1),
-        jitter: rational(0, 1),
-        deadline: rational(1, 1),
+        demand: boxed_rational(2, 1),
+        jitter: boxed_rational(0, 1),
+        deadline: boxed_rational(1, 1),
         priority,
         budget_delta: None,
     };
@@ -1311,7 +1343,7 @@ fn task_transition_wire_preserves_optional_priority() {
 fn claim() -> OccurrenceKey {
     OccurrenceKey::new(
         crate::test_support::fixture_node(7),
-        Origin::new(Role::new("claim"), 2),
+        crate::test_support::fixture_origin("claim", 2),
     )
 }
 
@@ -1454,9 +1486,9 @@ fn a_task_product_terminal_stutter_loop_without_a_delay_is_refused() {
         generation: 0,
         release: step(1).transition,
         source_transition: None,
-        demand: rational(2, 1),
-        jitter: rational(0, 1),
-        deadline: rational(1, 1),
+        demand: boxed_rational(2, 1),
+        jitter: boxed_rational(0, 1),
+        deadline: boxed_rational(1, 1),
         priority: Some(1),
         budget_delta: None,
     };
@@ -1785,12 +1817,11 @@ fn a_refinement_failure_is_written_as_its_own_member() {
 #[trace("TC-770", "FR-286-AC-14")]
 #[test]
 fn an_assignment_that_does_not_match_its_parameters_is_not_spelled() {
-    let parameter = NodeKey::new(
+    let parameter: NodeKey = crate::test_support::fixture_key(
         "fixture",
         vec![filament_exact::PathSegment::Text("x".to_owned())],
         0,
-    )
-    .expect("a node");
+    );
     let types = filament_semantic_value::declaration::TypeEnvironment::default();
     let one = [Value::Integer(Integer::from(1_i64))];
     let wire = assignments_wire(std::slice::from_ref(&parameter), &one, &types, &[])

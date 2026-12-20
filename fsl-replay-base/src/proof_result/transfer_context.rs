@@ -203,13 +203,13 @@ mod tests {
     struct Authority;
 
     fn context(value: &TerminalValue) -> Arc<TransferContextInput> {
-        let node = NodeKey::new("fixture", vec![PathSegment::Text("P".to_owned())], 0).unwrap();
+        let node = crate::test_support::fixture_key("fixture", vec![PathSegment::Text("P".to_owned())], 0);
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+        declarations.types = filament_semantic_value::declaration::TypeEnvironment::bounded(
             [
                 filament_semantic_value::declaration::CompositeDeclaration::new(
                     node.clone(),
@@ -218,6 +218,9 @@ mod tests {
                 ),
             ],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
         )
         .expect("the fixture type is valid");
         let graph = declarations
@@ -231,7 +234,7 @@ mod tests {
             owner: TransferOwner::Source(Arc::new(graph)),
             claim: filament_semantic_value::provenance::OccurrenceKey::new(
                 node,
-                Origin::new(Role::new("claim"), 0),
+                crate::test_support::fixture_origin("claim", 0),
             ),
             kind: filament_checked::model::capability::Capability::TemporalSatisfaction,
             contract: None,

@@ -2469,8 +2469,8 @@ mod tests {
                     clause_node: Some(crate::test_support::fixture_node(4)),
                     replay_target: crate::ReplayTargetMembers::function(
                         QualifiedName::new(vec![
-                            Identifier::new("module").unwrap(),
-                            Identifier::new(function_name).unwrap(),
+                            crate::test_support::fixture_identifier("module"),
+                            crate::test_support::fixture_identifier(function_name),
                         ])
                         .unwrap(),
                     ),
