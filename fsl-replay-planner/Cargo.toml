@@ -37,6 +37,7 @@ num-traits = "0.2.19"
 sha2 = "0.10.9"
 
 [dev-dependencies]
+fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
 fsl-replay-engine = { workspace = true }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }

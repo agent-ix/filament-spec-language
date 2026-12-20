@@ -727,9 +727,7 @@ fn unbound_structural_value(
     let (native, identity) = super::accounting::unbound_native();
     graph
         .structural_value_accounted(value, &native, identity, native.bounds().cancel())
-        .map_err(|error| {
-            AccountingContext::graph_error(error, pointer, identity.input_bytes)
-        })
+        .map_err(|error| AccountingContext::graph_error(error, pointer, identity.input_bytes))
 }
 
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
@@ -984,7 +982,14 @@ pub fn read_settlement_request(
     limits: &ReadLimits,
     exec: &Exec<'_>,
 ) -> Result<SettlementRequest, RequestRefusal> {
-    read_settlement_request_with_budget(package, dependencies, bytes, limits, Budget::default(), exec)
+    read_settlement_request_with_budget(
+        package,
+        dependencies,
+        bytes,
+        limits,
+        Budget::default(),
+        exec,
+    )
 }
 
 /// Read and admit one settlement request under the caller's fallback planner
@@ -1001,7 +1006,9 @@ pub fn read_settlement_request_with_budget(
     budget: Budget,
     exec: &Exec<'_>,
 ) -> Result<SettlementRequest, RequestRefusal> {
-    exec.bounds().poll().map_err(|stop| RequestRefusal::stopped(stop, None))?;
+    exec.bounds()
+        .poll()
+        .map_err(|stop| RequestRefusal::stopped(stop, None))?;
     let document = parse_document(bytes, limits)?;
     let Value::Object(top) = &document else {
         return Err(Fault::new(Cause::MalformedJson, "").into());
@@ -1118,7 +1125,9 @@ fn admit_parsed(
     exec: &Exec<'_>,
 ) -> Result<SettlementRequest, RequestRefusal> {
     let declaration = &owned_declaration;
-    exec.bounds().poll().map_err(|stop| RequestRefusal::stopped(stop, None))?;
+    exec.bounds()
+        .poll()
+        .map_err(|stop| RequestRefusal::stopped(stop, None))?;
     if let Some(context) = context {
         context.json(top, "planner_request_admit")?;
     }
@@ -1870,10 +1879,9 @@ fn find_fixed_point_result(
             .checked_add(1)
             .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))?;
         validate_fixed_point_candidate(base, result.key(), candidate_sources, pool_index)?;
-        if result.key() == expected
-            && matched.replace(pool_index).is_some() {
-                return Err(Fault::invalid(format!("/guarantees/{pool_index}")).into());
-            }
+        if result.key() == expected && matched.replace(pool_index).is_some() {
+            return Err(Fault::invalid(format!("/guarantees/{pool_index}")).into());
+        }
     }
     matched
         .map(PoolResultSearch::Found)
@@ -2000,7 +2008,9 @@ pub(super) fn read_premise_parts(
     pointer: &str,
     exec: &Exec<'_>,
 ) -> Result<(PremiseItem, ResultEntry, Value), RequestRefusal> {
-    exec.bounds().poll().map_err(|stop| Refusal::stopped(stop, None))?;
+    exec.bounds()
+        .poll()
+        .map_err(|stop| Refusal::stopped(stop, None))?;
     let members = object(value, pointer)?;
     let request_pointer = child(pointer, "request");
     let item = read_premise_item(require(members, "request", pointer)?)
@@ -2551,6 +2561,9 @@ mod original_context_tests {
         let request = full_request(&source);
         let structural = serde_json::to_vec(&request).expect("request bytes");
         let mut held = request.clone();
+        let held_native = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let held_identity = IdentityLimits::default();
+        let held_cancel = filament_exact::Cancel::new();
         for (index, slot) in source.slots.iter().enumerate() {
             let SlotKey::Item(key) = &slot.key else {
                 continue;
@@ -2563,6 +2576,9 @@ mod original_context_tests {
                 &graphs[package],
                 &key.to_wire().expect("key"),
                 &source_assumptions(key).expect("slot indices"),
+                &held_native,
+                held_identity,
+                &held_cancel,
             )
             .expect("held original component key");
             assert!(held["slots"][index]["identity"]["temporal"]["subject"]
@@ -2840,7 +2856,7 @@ mod held_slot_tests {
     //! slot identity is read in its structural form at step 3, after the
     //! step 1 shape checks.
 
-    use filament_semantic_value::provenance::OccurrenceKey;
+    use filament_semantic_value::{identity_limits::IdentityLimits, provenance::OccurrenceKey};
     use fsl_foundation::node_wire::node_key_from_json;
     use fsl_semantics::check::{
         ClauseRef, CompositionSlot, SlotBacking as SemBacking, SlotRole as SemRole,
@@ -2975,6 +2991,9 @@ mod held_slot_tests {
     /// The request for `declaration`, each slot's identity held in its
     /// component's graph and its result proved.
     fn held_request(declaration: &PlannerDeclaration, graphs: &DependencyGraphs) -> Value {
+        let native = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let identity_limits = IdentityLimits::default();
+        let cancel = filament_exact::Cancel::new();
         let slots: Vec<Value> = declaration
             .slots
             .iter()
@@ -2987,7 +3006,9 @@ mod held_slot_tests {
                 let package = if at == 0 { PRODUCER } else { CONSUMER };
                 json!({
                     "role": derived.role.as_str(),
-                    "identity": graphs[package].document_value(&identity).expect("held"),
+                    "identity": graphs[package]
+                        .document_value_in_row(at, &identity, &native, identity_limits, &cancel)
+                        .expect("held"),
                     "result": {"request": item_json(key, at), "result": proved_entry(key, at)},
                 })
             })
@@ -3012,6 +3033,15 @@ mod held_slot_tests {
         let Value::Object(top) = &document else {
             panic!("an object");
         };
+        let bounds = filament_exact::Bounds::new(
+            fsl_replay_spine::route::test_limits(),
+            filament_exact::Cancel::new(),
+        );
+        let storage = fsl_foundation::exec::StorageOwner::new(
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000),
+            "storage.builder_bytes",
+        );
+        let exec = Exec::route_root(&bounds, storage);
         admit_parsed(
             declaration.clone(),
             top,
@@ -3019,6 +3049,7 @@ mod held_slot_tests {
             None,
             Budget::default(),
             None,
+            &exec,
         )
     }
 
@@ -3068,6 +3099,18 @@ mod held_slot_tests {
             let Value::Object(top) = &document else {
                 panic!("an object");
             };
+            let bounds = filament_exact::Bounds::new(
+                fsl_replay_spine::route::test_limits(),
+                filament_exact::Cancel::new(),
+            );
+            let storage = fsl_foundation::exec::StorageOwner::new(
+                filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Workspace,
+                    10_000_000,
+                ),
+                "storage.builder_bytes",
+            );
+            let exec = Exec::route_root(&bounds, storage);
             admit_parsed(
                 declaration.clone(),
                 top,
@@ -3075,6 +3118,7 @@ mod held_slot_tests {
                 None,
                 Budget::default(),
                 None,
+                &exec,
             )
         };
         let request = held_request(&declaration, &graphs);
