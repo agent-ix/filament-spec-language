@@ -46,7 +46,7 @@ use crate::simulation::{
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
 
-use super::domain::{admitted_text_value, Domain};
+use super::domain::{admit_text_value, Domain};
 use super::{
     model_operation_coverage, sample_model_with_omitted_clause,
     shrink_model_trace_with_omitted_clause, ModelBoundaryPartition, ModelCheckInput,
@@ -2349,11 +2349,13 @@ fn run_model_based_value_function(
             })
             .collect::<Result<Vec<_>, _>>()?;
         let partition_value = if refusal {
-            Some(value_partition_refusal(partition).ok_or_else(|| {
-                ModelBasedTestError::ValueDomain {
-                    parameter: parameter.clone(),
-                }
-            })?)
+            Some(
+                value_partition_refusal(partition, ctx)
+                    .map_err(|stop| ModelBasedTestError::Expansion(ExpansionStop::from_stop(stop)))?
+                    .ok_or_else(|| ModelBasedTestError::ValueDomain {
+                        parameter: parameter.clone(),
+                    })?,
+            )
         } else {
             Some(value_partition_native(partition, ctx).ok_or_else(|| {
                 ModelBasedTestError::ValueDomain {
@@ -3908,7 +3910,8 @@ fn contract_partition_cases(
         if refusal {
             let parameter = partition_parameter_name(system, &partition)
                 .unwrap_or_else(|| format!("{:?}", partition.node));
-            let admitted = partition_refusal_value(system, &partition)
+            let admitted = value_partition_refusal(&partition, ctx)
+                .map_err(|stop| ModelBasedTestError::Expansion(ExpansionStop::from_stop(stop)))?
                 .zip(partition_value_type(system, &partition))
                 .is_some_and(|(value, value_type)| {
                     if partition.path.first() == Some(&1) {
@@ -4087,14 +4090,29 @@ fn partition_parameter_name(
         })
 }
 
-fn value_partition_refusal(partition: &ModelBoundaryPartition) -> Option<Value> {
+/// The value a refusal partition supplies, admitted under a type widened to
+/// hold it; `None` when the partition names no admissible text.
+///
+/// # Errors
+/// The kernel stop of the copy or text admission.
+fn value_partition_refusal(
+    partition: &ModelBoundaryPartition,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Value>, filament_exact::Stop> {
     if let Some(text) = &partition.text_value {
-        let profile = partition.text_profile?;
+        let Some(profile) = partition.text_profile else {
+            return Ok(None);
+        };
         let length = profile.length(text);
-        let widened = filament_exact::TextType::new(0, length.max(1), profile).ok()?;
-        return admitted_text_value(&widened, text);
+        let Ok(widened) = filament_exact::TextType::new(0, length.max(1), profile) else {
+            return Ok(None);
+        };
+        return admit_text_value(&widened, text, ctx.bounds(), ctx.builder());
     }
-    Some(Value::Integer(partition.value.clone()))
+    partition
+        .value
+        .checked_copy(ctx.bounds(), ctx.builder())
+        .map(|value| Some(Value::Integer(value)))
 }
 
 fn value_partition_native(
@@ -4117,19 +4135,6 @@ fn value_partition_native(
     Some(Value::Integer(partition.value.clone()))
 }
 
-fn partition_refusal_value(
-    system: &ModelSystem<'_>,
-    partition: &ModelBoundaryPartition,
-) -> Option<Value> {
-    if let Some(text) = &partition.text_value {
-        let profile = partition.text_profile?;
-        let length = profile.length(text);
-        let widened = filament_exact::TextType::new(0, length.max(1), profile).ok()?;
-        return admitted_text_value(&widened, text);
-    }
-    let _ = system;
-    Some(Value::Integer(partition.value.clone()))
-}
 
 fn require_refusal(admitted: bool, parameter: String) -> Result<(), ModelBasedTestError> {
     if admitted {

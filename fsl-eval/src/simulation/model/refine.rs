@@ -232,25 +232,37 @@ impl ModelSystem<'_> {
         let Some(first) = first.as_ref() else {
             return Ok(());
         };
-        // The same original text owner admits this native document label.
-        // Its actual field/index payloads were registered by setup before
-        // this missing-O continuation can share their outgoing handles.
-        let identity = super::state_document_using(|text| {
-            fsl_semantics::model::observation::copy_preparation_text(text, budget)
-        })?;
-        let (mut observation, facts) =
-            self.model
-                .prepared_observation_with_budget(first.state(), identity, budget)?;
+        // The field/index payloads were registered by setup before this
+        // missing-O continuation shares their outgoing handles.
+        let identity = super::state_document();
+        let (mut observation, facts) = self.model.prepared_observation_with_budget(
+            first.state(),
+            identity,
+            budget.bounds(),
+            budget.storage(),
+        )?;
         if let Some((indices, writes)) = first.origin_custody() {
             let rows = self.model.origin_shadow_rows_with_budget(
                 first.state(),
                 indices,
                 writes.map(AsRef::as_ref),
-                budget,
+                budget.bounds(),
+                budget.storage(),
             )?;
             observation.environment = budget
                 .construct_origin_delta(indices, rows)
-                .map_err(|_| ObservationPreparationError::Denied)?
+                .map_err(|error| match error {
+                    super::ModelKeyExpansionError::Key(super::ModelKeyError::Stopped(stop)) => {
+                        ObservationPreparationError::Stopped(stop)
+                    }
+                    // The admission keeps its own first stop; this only unwinds.
+                    _ => ObservationPreparationError::Native(AdmissionFailure::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "diagnostic-observation",
+                            "the-origin-delta-construction-unwound",
+                        ),
+                    )),
+                })?
                 .install(observation.environment);
         }
         // Exclusive access plus the checked empty slot prevents a competing

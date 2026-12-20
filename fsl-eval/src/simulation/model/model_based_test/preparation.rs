@@ -346,15 +346,7 @@ impl super::super::PackageModelInput<'_> {
                     self.fund_cache_access(key.node(), "model-based-target", |preparation| {
                         let bytes = std::mem::size_of::<ValueTarget<'_>>()
                             + 2 * std::mem::size_of::<usize>();
-                        preparation.storage(1, bytes as u128)?;
-                        filament_contract_model::CheckedTraversalBudget::charge(preparation,
-                            filament_contract_model::CheckedTraversalCharge::AllocationReservation {
-                                bytes,
-                                locus: filament_contract_model::NativeJoinLocus {
-                                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                                    form: "model-based-target",
-                                },
-                            }).map_err(Into::into)
+                        preparation.storage(1, bytes as u128).map_err(Into::into)
                     })?;
                     PreparedTarget::Value(std::sync::Arc::new(target))
                 }
@@ -381,16 +373,7 @@ impl super::super::PackageModelInput<'_> {
                 .ok_or(InputPreparationFailure::Codec(
                     fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow,
                 ))?;
-            filament_contract_model::CheckedTraversalBudget::charge(
-                preparation,
-                filament_contract_model::CheckedTraversalCharge::AllocationReservation {
-                    bytes: requested,
-                    locus: filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "model-based-target",
-                    },
-                },
-            )?;
+            preparation.storage(1, requested as u128)?;
             Ok(())
         })?;
         cache.entries.try_reserve(1).map_err(|failure| {

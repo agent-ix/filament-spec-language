@@ -2,7 +2,7 @@
 //! Typed inverse of the model owner's canonical state identity.
 
 use super::key_budget::KeyAdmission;
-use super::{ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem};
+use super::{ModelKeyError, ModelSimState, ModelSystem};
 use crate::context::EvalContext;
 use filament_canonical::{Node, NodeRef};
 use filament_checked::key::DeclarationKey;
@@ -1226,8 +1226,7 @@ impl ModelSystem<'_> {
         };
         let state = restore.state(document.root())?;
         let state = ModelSimState::restored(state);
-        let actual =
-            self.state_key_bytes_with_purpose(&state, identity, ModelKeyPurpose::Temporary, ctx)?;
+        let actual = self.state_key_bytes_with_budget(&state, identity, ctx)?;
         restore.tick()?;
         if actual != bytes {
             return Err(bad());

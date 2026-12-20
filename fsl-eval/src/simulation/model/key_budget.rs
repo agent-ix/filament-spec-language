@@ -25,17 +25,6 @@ pub(super) use copy::{
     reference as admit_reference_copy, text as admit_text_clone, value as copy_value,
 };
 
-/// The use a model key construction's output is put to. Both purposes reserve
-/// their buffers from the same builder budget; callers name it so a key built
-/// for emission is told apart from scratch.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ModelKeyPurpose {
-    /// Scratch output, including sorting and restoration's comparison key.
-    Temporary,
-    /// A key emitted to the caller.
-    Emitted,
-}
-
 /// A model identity construction stopped before the refused operation.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ModelKeyError {
@@ -348,8 +337,20 @@ pub(super) trait KeyPolicy {
     /// Observe cancellation between steps.
     fn poll(&self) -> Result<(), crate::simulation::ExpansionStop>;
     fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionStop;
-    /// The bounds and storage a copy made under this policy reserves from.
-    fn kernel(&self) -> (&Bounds, &StorageBudget);
+    /// The route's value limits and cancellation.
+    fn bounds(&self) -> &Bounds;
+    /// The builder budget a copy reserves from.
+    fn storage(&self) -> &StorageBudget;
+    /// A bounded copy of `value` under this policy's route; its stop is
+    /// kept as the policy's refusal.
+    fn copy_value(
+        &self,
+        value: &filament_exact::Value,
+    ) -> Result<filament_exact::Value, crate::simulation::ExpansionStop> {
+        value
+            .checked_copy(self.bounds(), self.storage())
+            .map_err(|stop| self.fail(ModelKeyError::Stopped(stop)))
+    }
     fn compare(
         &self,
         left: &[u8],
@@ -421,8 +422,11 @@ impl<'a> KeyScope<'a> {
     }
 }
 impl KeyPolicy for KeyScope<'_> {
-    fn kernel(&self) -> (&Bounds, &StorageBudget) {
-        (self.admission.bounds(), self.admission.storage())
+    fn bounds(&self) -> &Bounds {
+        self.admission.bounds()
+    }
+    fn storage(&self) -> &StorageBudget {
+        self.admission.storage()
     }
     #[implements("FR-230-AC-78")]
     fn row_key(

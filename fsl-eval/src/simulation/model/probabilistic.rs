@@ -49,7 +49,7 @@ mod refusal_keys;
 
 /// A transition identity without its random arguments (ADR-024 PM-2): the
 /// operation, the receiver and the non-random arguments.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ScheduledIdentity {
     /// The operation's declaration identity text, as
     /// [`ModelTransition::operation`] carries it.
@@ -579,18 +579,17 @@ impl ModelSystem<'_> {
         let scope = super::key_budget::KeyScope::new(identity, ctx);
         let result = (|| {
             scope.poll()?;
-            let bytes = scheduled
-                .arguments
-                .len()
-                .checked_mul(std::mem::size_of::<Value>())
-                .ok_or_else(|| scope.fail(super::ModelKeyError::SizeOverflow))?;
             scope.admit(scheduled.operation.len())?;
-            scope.admit(bytes)?;
-            super::key_budget::admit_reference_clone(&scheduled.receiver, Some(&scope))?;
+            let mut arguments = Vec::new();
+            super::key_budget::reserve(Some(&scope), &mut arguments, scheduled.arguments.len())?;
             for value in &scheduled.arguments {
-                super::key_budget::admit_value_clone(value, Some(&scope))?;
+                arguments.push(scope.copy_value(value)?);
             }
-            Ok(scheduled.clone())
+            Ok(ScheduledIdentity {
+                operation: scheduled.operation.clone(),
+                receiver: scheduled.receiver.clone(),
+                arguments,
+            })
         })();
         scope.finish_key(result)
     }

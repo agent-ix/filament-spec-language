@@ -113,24 +113,16 @@ impl<'a> ValueTarget<'a> {
                 .ok_or(ModelBasedTestError::Unspelled)?;
             let bytes =
                 std::mem::size_of::<ReaderProtocolProjection>() + 2 * std::mem::size_of::<usize>();
-            let retain = preparation.storage(1, bytes as u128).and_then(|()| {
-                filament_contract_model::CheckedTraversalBudget::charge(
-                    &mut preparation,
-                    filament_contract_model::CheckedTraversalCharge::AllocationReservation {
-                        bytes,
-                        locus: filament_contract_model::NativeJoinLocus {
-                            source: filament_contract_model::NativeJoinLocusSource::Package,
-                            form: "model-test-value-body",
-                        },
-                    },
-                )
-            });
-            retain.map_err(|failure| ModelBasedTestError::PackageValueInput {
-                node: identity.clone(),
-                failure: Box::new(super::super::PendingPackageForm::from(
-                    fsl_package_read::input_preparation::InputPreparationFailure::from(failure),
-                )),
-            })?;
+            preparation
+                .storage(1, bytes as u128)
+                .map_err(|failure| ModelBasedTestError::PackageValueInput {
+                    node: identity.clone(),
+                    failure: Box::new(super::super::PendingPackageForm::from(
+                        fsl_package_read::input_preparation::InputPreparationFailure::from(
+                            failure,
+                        ),
+                    )),
+                })?;
             std::sync::Arc::new(projection)
         };
         Ok(Self {

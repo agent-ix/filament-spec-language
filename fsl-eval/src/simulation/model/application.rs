@@ -126,12 +126,11 @@ impl<'a> ModelSystem<'a> {
 
     /// Write the protocol key's semantic member using the original admitted projection.
     #[implements("FR-120-AC-42")]
-    pub(crate) fn write_semantic_into<S: filament_canonical::Sink + ?Sized>(
+    pub(crate) fn write_semantic_into<'k, S: filament_canonical::Sink + ?Sized>(
         &self,
         state: &ModelSimState,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &impl super::key_budget::KeyRoute<'k>,
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), super::ModelKeyError> {
         super::encode::bounded::write_semantic_into(
@@ -139,8 +138,7 @@ impl<'a> ModelSystem<'a> {
             state.state(),
             self.typing(),
             identity,
-            budget,
-            cancel,
+            ctx,
             writer,
         )
     }
