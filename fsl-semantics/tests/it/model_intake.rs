@@ -3136,7 +3136,7 @@ mod float_members {
         object: &str,
         name: &str,
     ) -> ValueType {
-        declarations
+        let value_type = declarations
             .types
             .object_type(effective(document, object))
             .expect("the object type is declared")
@@ -3144,23 +3144,27 @@ mod float_members {
             .iter()
             .find(|field| field.name() == name)
             .unwrap_or_else(|| panic!("{object}.{name} is an attribute"))
-            .value_type()
-            .clone()
+            .value_type();
+        crate::type_copy(value_type)
     }
 
-    fn composite_shape(
-        declarations: &PackageDeclarations,
+    fn composite_shape<'a>(
+        declarations: &'a PackageDeclarations,
         value_type: &ValueType,
-    ) -> CompositeShape {
+    ) -> &'a CompositeShape {
         let ValueType::Composite(key) = value_type else {
             panic!("a composite field type, not {value_type:?}");
         };
         declarations
             .types
-            .composite(key.clone())
+            .composite(
+                key.clone(),
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )
+            .expect("the lookup is built")
             .expect("the composite is declared")
             .shape()
-            .clone()
     }
 
     #[trace("TC-3004", "TC-405", "FR-056-AC-20")]
@@ -3290,7 +3294,13 @@ mod float_members {
         };
         let mut payloads: Vec<_> = members
             .iter()
-            .map(|member| member.positions().to_vec())
+            .map(|member| {
+                member
+                    .positions()
+                    .iter()
+                    .map(crate::type_copy)
+                    .collect::<Vec<_>>()
+            })
             .collect();
         payloads.sort_by_key(Vec::len);
         assert_eq!(payloads, vec![Vec::new(), vec![exact(IeeeWidth::Binary32)]]);

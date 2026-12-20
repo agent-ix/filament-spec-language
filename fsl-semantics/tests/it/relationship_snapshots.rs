@@ -1349,7 +1349,7 @@ impl Admission {
             frame: frame.frame(),
             operation: OperationFacts {
                 declaring: frame.operation().declaring().clone(),
-                declaration: frame.operation().declaration().clone(),
+                declaration: crate::operation_copy(frame.operation().declaration()),
             },
         };
         let admitted = admit_frame_invocation(

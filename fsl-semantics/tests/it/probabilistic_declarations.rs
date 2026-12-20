@@ -1199,9 +1199,9 @@ fn a_quantity_random_parameter_checks_its_unit_and_precondition() {
         duration
             .support()
             .iter()
-            .map(|support| support.probability().clone())
+            .map(|support| support.probability())
             .collect::<Vec<_>>(),
-        [ratio(9, 10), ratio(7, 100), ratio(3, 100)]
+        [&ratio(9, 10), &ratio(7, 100), &ratio(3, 100)]
     );
     assert_eq!(outcome.parameter(), "outcome");
     let [reward] = model.rewards() else {

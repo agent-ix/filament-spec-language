@@ -224,7 +224,7 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     }
     prop_assert!(view.validate_order().is_ok());
     for (position, entry) in owned.iter().enumerate() {
-        prop_assert_eq!(&entry.effective_id, &entry.preimage.identity(&crate::kernel::bounds(), &crate::kernel::storage()));
+        prop_assert_eq!(&entry.effective_id, &crate::kernel::built(entry.preimage.identity(&crate::kernel::bounds(), &crate::kernel::storage())));
         prop_assert!(entry.preimage.validate_derivation_detail().is_ok());
         let got = declarations.get(position).map(|found| found.to_entry());
         prop_assert_eq!(got.as_ref(), Some(entry));
@@ -245,8 +245,8 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     prop_assert_eq!(types.len(), model.parents.len());
 
     // An owner the view does not hold, or a member identity, owns nothing.
-    let foreign = effective_id_of(None, &DeclarationKey::fixture("model.Foreign"), &crate::kernel::bounds(), &crate::kernel::storage());
-    let member = effective_id_of(Some(type_id(0)), &field_key(0), &crate::kernel::bounds(), &crate::kernel::storage());
+    let foreign = crate::kernel::built(effective_id_of(None, &DeclarationKey::fixture("model.Foreign"), &crate::kernel::bounds(), &crate::kernel::storage()));
+    let member = crate::kernel::built(effective_id_of(Some(type_id(0)), &field_key(0), &crate::kernel::bounds(), &crate::kernel::storage()));
     for owner in [&foreign, &member] {
         prop_assert_eq!(declarations.members_of(owner).count(), 0);
         prop_assert_eq!(Declarations::from(&owned).members_of(owner).count(), 0);
