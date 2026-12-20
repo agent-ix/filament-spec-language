@@ -7,15 +7,15 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use filament_exact::Rational;
 use fsl_semantics::check::{ArithmeticOp, CompareOp, LogicOp};
 use ix_trace_rs::implements;
 
 use super::super::eval::{Constant, Env};
 use super::super::expand::Exp;
-use super::super::poly::Poly;
+use super::super::poly::{one, Poly};
 use super::super::real::ExactReal;
-use super::super::{ExactGap, HybridReplayMeter, HybridReplayRefusal};
+use super::super::trace::zero;
+use super::super::{ExactGap, HybridCheck, HybridReplayRefusal};
 use super::cad::{self, Kernel, Polynomial};
 
 type Result<T> = std::result::Result<T, HybridReplayRefusal>;
@@ -26,7 +26,6 @@ pub(super) struct Joint {
     pub(super) conjuncts: Vec<Exp>,
 }
 
-#[derive(Clone)]
 struct Fraction {
     numerator: Polynomial,
     denominator: Polynomial,
@@ -36,16 +35,11 @@ impl Fraction {
     fn of(numerator: Polynomial) -> Self {
         Self {
             numerator,
-            denominator: Polynomial::constant(Rational::from_integer(1_i64.into())),
+            denominator: Polynomial::constant(one()),
         }
     }
 
-    fn arithmetic(
-        &self,
-        op: ArithmeticOp,
-        b: &Self,
-        meter: &mut HybridReplayMeter,
-    ) -> Result<Self> {
+    fn arithmetic(&self, op: ArithmeticOp, b: &Self, meter: &HybridCheck<'_>) -> Result<Self> {
         let (numerator, denominator) = match op {
             ArithmeticOp::Add | ArithmeticOp::Sub => {
                 let a = self.numerator.mul(&b.denominator, meter)?;
@@ -125,12 +119,7 @@ impl Decision {
     }
 
     #[implements("FR-356-AC-5")]
-    fn select(
-        condition: &Node,
-        yes: &Node,
-        no: &Node,
-        meter: &mut HybridReplayMeter,
-    ) -> Result<Node> {
+    fn select(condition: &Node, yes: &Node, no: &Node, meter: &HybridCheck<'_>) -> Result<Node> {
         enum Task<'n> {
             Enter(&'n Node),
             Leave(&'n Polynomial),
@@ -140,7 +129,7 @@ impl Decision {
         while let Some(task) = work.pop() {
             match task {
                 Task::Enter(node) => {
-                    meter.charge()?;
+                    meter.visit()?;
                     match node.as_ref() {
                         Self::Boolean(true) => done.push(yes.clone()),
                         Self::Boolean(false) => done.push(no.clone()),
@@ -164,7 +153,7 @@ impl Decision {
                     let equal = done.pop().expect("an equal branch");
                     let less = done.pop().expect("a less branch");
                     done.push(Rc::new(Self::Sign {
-                        polynomial: polynomial.clone(),
+                        polynomial: polynomial.copy(meter)?,
                         less,
                         equal,
                         greater,
@@ -176,7 +165,7 @@ impl Decision {
     }
 
     #[implements("FR-356-AC-5")]
-    fn binary(a: &Node, b: &Node, op: Operation, meter: &mut HybridReplayMeter) -> Result<Node> {
+    fn binary(a: &Node, b: &Node, op: Operation, meter: &HybridCheck<'_>) -> Result<Node> {
         enum Task<'n> {
             Enter(&'n Node, &'n Node),
             Leave(&'n Polynomial),
@@ -186,7 +175,7 @@ impl Decision {
         while let Some(task) = work.pop() {
             match task {
                 Task::Enter(a, b) => {
-                    meter.charge()?;
+                    meter.visit()?;
                     // Split over the left operand's branches first, then the
                     // right's, each against the other held fixed.
                     let split = match (a.as_ref(), b.as_ref()) {
@@ -236,7 +225,7 @@ impl Decision {
                     let equal = done.pop().expect("an equal branch");
                     let less = done.pop().expect("a less branch");
                     done.push(Rc::new(Self::Sign {
-                        polynomial: polynomial.clone(),
+                        polynomial: polynomial.copy(meter)?,
                         less,
                         equal,
                         greater,
@@ -248,12 +237,7 @@ impl Decision {
     }
 
     /// `op` over two values that split on no polynomial.
-    fn binary_leaf(
-        a: &Node,
-        b: &Node,
-        op: Operation,
-        meter: &mut HybridReplayMeter,
-    ) -> Result<Node> {
+    fn binary_leaf(a: &Node, b: &Node, op: Operation, meter: &HybridCheck<'_>) -> Result<Node> {
         let (Self::Number(a), Self::Number(b)) = (a.as_ref(), b.as_ref()) else {
             return Err(ExactGap::IllKindedTerm.into());
         };
@@ -262,7 +246,7 @@ impl Decision {
                 let value = Rc::new(Self::Number(a.arithmetic(operation, b, meter)?));
                 if operation == ArithmeticOp::Div {
                     Rc::new(Self::Sign {
-                        polynomial: b.numerator.clone(),
+                        polynomial: b.numerator.copy(meter)?,
                         less: value.clone(),
                         equal: Rc::new(Self::Undefined),
                         greater: value,
@@ -284,7 +268,7 @@ impl Decision {
                     })
                 };
                 let positive = Rc::new(Self::Sign {
-                    polynomial: difference.numerator.clone(),
+                    polynomial: difference.numerator.copy(meter)?,
                     less: holds(Ordering::Less),
                     equal: holds(Ordering::Equal),
                     greater: holds(Ordering::Greater),
@@ -313,11 +297,11 @@ impl Decision {
         node: &Node,
         set: &mut Vec<Polynomial>,
         visited: &mut std::collections::BTreeSet<usize>,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<()> {
         let mut pending = vec![node];
         while let Some(node) = pending.pop() {
-            meter.charge()?;
+            meter.visit()?;
             // Rc identity avoids traversing shared continuations repeatedly.
             if !visited.insert(Rc::as_ptr(node) as usize) {
                 continue;
@@ -330,7 +314,7 @@ impl Decision {
                     greater,
                 } => {
                     if !set.contains(polynomial) {
-                        set.push(polynomial.clone());
+                        set.push(polynomial.copy(meter)?);
                     }
                     pending.extend([greater, equal, less]);
                 }
@@ -344,7 +328,7 @@ impl Decision {
     fn holds(node: &Node, kernel: &mut Kernel<'_>) -> Result<bool> {
         let mut node = node;
         loop {
-            kernel.meter.charge()?;
+            kernel.meter.visit()?;
             match node.as_ref() {
                 Self::Boolean(value) => return Ok(*value),
                 Self::Undefined => return Ok(false),
@@ -374,7 +358,7 @@ enum Operation {
 
 impl Joint {
     #[implements("FR-356-AC-5")]
-    fn lower(&self, exp: &Exp, env: &Env<'_>, meter: &mut HybridReplayMeter) -> Result<Node> {
+    fn lower(&self, exp: &Exp, env: &Env<'_>, meter: &HybridCheck<'_>) -> Result<Node> {
         enum Task<'e> {
             Enter(&'e Exp),
             Leave(&'e Exp),
@@ -385,9 +369,9 @@ impl Joint {
         while let Some(task) = work.pop() {
             match task {
                 Task::Enter(exp) => {
-                    meter.charge()?;
+                    meter.visit()?;
                     match exp {
-                        Exp::Number(q) => done.push(number(Polynomial::constant(q.clone()))),
+                        Exp::Number(q) => done.push(number(Polynomial::constant(meter.copy(q)?))),
                         Exp::Boolean(b) => done.push(Decision::boolean(*b)),
                         Exp::Variable(i) => {
                             done.push(
@@ -397,17 +381,19 @@ impl Joint {
                                 } else {
                                     number(Polynomial::time(
                                         env.variables.get(*i).ok_or(ExactGap::IllKindedTerm)?,
-                                    ))
+                                        meter,
+                                    )?)
                                 },
                             );
                         }
                         Exp::Activation(i) => done.push(number(Polynomial::time(
                             env.activation.get(*i).ok_or(ExactGap::IllKindedTerm)?,
-                        ))),
+                            meter,
+                        )?)),
                         Exp::Capture(i) => {
                             done.push(
                                 match env.captures.get(*i).ok_or(ExactGap::IllKindedTerm)? {
-                                    Constant::Number(q) => number(Polynomial::constant(q.clone())),
+                                    Constant::Number(q) => number(Polynomial::constant(meter.copy(q)?)),
                                     Constant::Boolean(b) => Decision::boolean(*b),
                                 },
                             );
@@ -439,7 +425,7 @@ impl Joint {
                         Exp::Negate(_) => {
                             let a = done.pop().expect("an operand");
                             Decision::binary(
-                                &number(Polynomial::constant(Rational::from_integer(0_i64.into()))),
+                                &number(Polynomial::constant(zero())),
                                 &a,
                                 Operation::Arithmetic(ArithmeticOp::Sub),
                                 meter,
@@ -494,7 +480,7 @@ impl Joint {
                                 if let Some(bound) = bound {
                                     let check = Decision::binary(
                                         &value,
-                                        &number(Polynomial::constant(bound.clone())),
+                                        &number(Polynomial::constant(meter.copy(bound)?)),
                                         Operation::Compare(op),
                                         meter,
                                     )?;
@@ -522,7 +508,7 @@ impl Joint {
         env: &Env<'_>,
         at: &ExactReal,
         decisions: &mut Vec<Poly>,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<bool> {
         let mut body = Decision::boolean(true);
         for conjunct in &self.conjuncts {
@@ -549,7 +535,7 @@ mod tests {
     use super::*;
 
     fn n(value: i64) -> Rational {
-        Rational::from_integer(value.into())
+        crate::hybrid_replay::check::q(value)
     }
 
     fn num(value: i64) -> Exp {
@@ -598,7 +584,8 @@ mod tests {
             conjuncts,
         };
         let mut decisions = Vec::new();
-        let mut meter = HybridReplayMeter::new(u64::MAX);
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&meter_bounds);
         let found = joint
             .has_witness(&env, at, &mut decisions, &mut meter)
             .expect("an unmetered linear elimination");
@@ -606,8 +593,11 @@ mod tests {
     }
 
     fn sqrt_two() -> ExactReal {
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&meter_bounds);
         Poly::new(vec![n(-2), n(0), n(1)])
-            .roots_in(&n(1), &n(2))
+            .roots_in(&n(1), &n(2), &meter)
+            .expect("an unmetered isolation")
             .into_iter()
             .next()
             .expect("sqrt(2) is isolated in (1, 2)")
@@ -686,13 +676,15 @@ mod tests {
 
 #[cfg(test)]
 mod nonlinear_tests {
-use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
+    use filament_exact::Rational;
+    use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
+
     use super::super::super::counterexample::TermLocus;
     use super::*;
     use fsl_semantics::check::LogicOp;
 
     fn n(i: i64) -> Rational {
-        Rational::from_integer(i.into())
+        crate::hybrid_replay::check::q(i)
     }
     fn q(i: i64) -> Exp {
         Exp::Number(n(i))
@@ -717,7 +709,7 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
         dimensions: usize,
         at: &ExactReal,
         bound: u64,
-    ) -> (Result<bool>, Vec<Poly>, u64) {
+    ) -> (Result<bool>, Vec<Poly>) {
         let mut variables = vec![Poly::zero(); dimensions];
         variables.push(Poly::new(vec![n(0), n(1)]));
         let env = Env {
@@ -730,9 +722,11 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
             conjuncts: parts,
         };
         let mut decisions = Vec::new();
-        let mut meter = HybridReplayMeter::new(bound);
-        let result = joint.has_witness(&env, at, &mut decisions, &mut meter);
-        (result, decisions, meter.consumed)
+        let bounds =
+            crate::hybrid_replay::HybridReplayBounds::new(bound, filament_exact::Cancel::new());
+        let meter = HybridCheck::replay(&bounds);
+        let result = joint.has_witness(&env, at, &mut decisions, &meter);
+        (result, decisions)
     }
 
     fn product_parts(dimensions: usize, comparison: CompareOp) -> Vec<Exp> {
@@ -755,8 +749,11 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
             coefficients.resize(dimensions, n(0));
             coefficients.push(n(2));
             let polynomial = Poly::new(coefficients);
+            let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&meter_bounds);
             let at = polynomial
-                .roots_in(&n(0), &n(1))
+                .roots_in(&n(0), &n(1), &meter)
+                .expect("an unmetered isolation")
                 .into_iter()
                 .next()
                 .expect("one positive boundary");
@@ -768,10 +765,10 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
             );
             assert_eq!(closed.0, Ok(true), "dimension {dimensions}");
             assert!(
-                closed
-                    .1
-                    .iter()
-                    .any(|p| at.sign_of(p) == Ordering::Equal && p.degree().unwrap_or(0) > 0),
+                closed.1.iter().any(
+                    |p| at.sign_of(p, &meter).expect("a sign") == Ordering::Equal
+                        && p.degree().unwrap_or(0) > 0
+                ),
                 "projection must expose the irrational boundary"
             );
             assert_eq!(
@@ -851,21 +848,18 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
     /// Trace: FR-450
     #[ix_trace_rs::trace("FR-450")]
     #[test]
-    fn cad_meter_repeats_and_denies_the_last_actual_charge() {
+    fn cad_step_bound_repeats_and_stops_one_visit_short() {
         let parts = product_parts(2, CompareOp::Le);
         let at = ExactReal::Rational(n(0));
         let first = run(parts.clone(), 2, &at, u64::MAX);
-        let repeated = run(parts.clone(), 2, &at, u64::MAX);
-        assert_eq!(first, repeated);
+        assert_eq!(first, run(parts.clone(), 2, &at, u64::MAX));
         assert_eq!(first.0, Ok(true));
-        let work = first.2;
-        assert!(work > 0);
-        let exact = run(parts.clone(), 2, &at, work);
-        assert_eq!(exact.0, Ok(true));
-        assert_eq!(exact.2, work);
+        let fit = (1..)
+            .find(|&steps| run(parts.clone(), 2, &at, steps).0.is_ok())
+            .expect("some bound fits");
         assert!(matches!(
-            run(parts, 2, &at, work - 1).0,
-            Err(HybridReplayRefusal::ResourceExhausted { .. })
+            run(parts, 2, &at, fit - 1).0,
+            Err(HybridReplayRefusal::Stopped { .. })
         ));
     }
 
@@ -889,11 +883,11 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
         let parts = vec![branch, cmp(CompareOp::Eq, mul(v(0), v(1)), q(0))];
         let early = run(parts.clone(), 2, &ExactReal::Rational(n(-1)), u64::MAX);
         assert_eq!(early.0, Ok(true));
+        let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&meter_bounds);
         assert!(
-            early
-                .1
-                .iter()
-                .any(|p| p.degree().unwrap_or(0) > 0 && p.eval(&n(1)).is_zero()),
+            early.1.iter().any(|p| p.degree().unwrap_or(0) > 0
+                && p.eval(&n(1), &meter).is_ok_and(|value| value.is_zero())),
             "the early negative witness must not hide the other branch's t=1 boundary"
         );
         assert_eq!(
@@ -979,10 +973,6 @@ mod deep_tests {
     use super::super::super::deep::{negate_chain, on_small_stack, DEPTH};
     use super::*;
 
-    fn one() -> Rational {
-        Rational::from_integer(1_i64.into())
-    }
-
     fn leaf() -> Node {
         Rc::new(Decision::Number(Fraction::of(Polynomial::constant(one()))))
     }
@@ -1009,7 +999,8 @@ mod deep_tests {
     #[test]
     fn deep_terms_and_decision_trees_finish_on_a_small_stack() {
         on_small_stack(|| {
-            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&meter_bounds);
             let joint = Joint {
                 variables: vec![0],
                 conjuncts: Vec::new(),
@@ -1046,7 +1037,7 @@ mod deep_tests {
             )
             .expect("collect");
             assert_eq!(set.len(), 1);
-            let at = ExactReal::Rational(Rational::from_integer(0_i64.into()));
+            let at = ExactReal::Rational(zero());
             let mut kernel = Kernel::new(&at, &mut meter);
             assert!(Decision::holds(&selected, &mut kernel).expect("holds"));
             assert!(matches!(sum.as_ref(), Decision::Sign { .. }));

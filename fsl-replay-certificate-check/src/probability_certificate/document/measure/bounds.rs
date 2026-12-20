@@ -104,7 +104,9 @@ pub(in crate::probability_certificate) fn admit_subsystem(
     if wire.objective.profile != PROFILE {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let mut meter = limits.accounting_meter(cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let document = read_wire(
         WireDocument {
             identity: wire.identity,
@@ -116,11 +118,11 @@ pub(in crate::probability_certificate) fn admit_subsystem(
         },
         limits,
         cancel,
-        &mut meter,
+        meter,
         &mut storage,
         0,
     )?;
-    validate_ranges(&document, cancel, &mut meter)
+    validate_ranges(&document, cancel, meter)
 }
 
 fn policy_action(
@@ -157,7 +159,7 @@ pub(super) fn check(
     scheduler: &[(ProbabilityProductKey, crate::ProductAction)],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<MeanRefutationCheck, ProbabilityDocumentError> {
     let mut storage = 0;
     admit(bytes, limits, cancel, &mut storage)?;
@@ -178,356 +180,344 @@ pub(super) fn check(
         "upper" => false,
         _ => return Err(ProbabilityDocumentError::MalformedMember("kind")),
     };
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let selected = plan(
-        system,
-        claim,
-        MeasurePayoffKind::Fraction,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
-    // A refutation bound has the opposite direction to a proof of the claim.
-    if !matches!(
-        (&selected.bound, lower),
-        (Bound::AtLeast(_), false) | (Bound::AtMost(_), true)
-    ) {
-        return Err(ProbabilityDocumentError::MalformedMember("kind"));
-    }
-    let needs_policy = matches!(
-        (selected.objective.optimization, lower),
-        (ProbabilityObjective::Minimum, false) | (ProbabilityObjective::Maximum, true)
-    );
-    if wire.ranking.is_some() != lower || (wire.policy.is_some() && !needs_policy) {
-        return Err(ProbabilityDocumentError::MalformedMember(
-            if wire.ranking.is_some() != lower {
-                "ranking"
-            } else {
-                "policy"
-            },
-        ));
-    }
-    let document = read_wire(
-        WireDocument {
-            identity: wire.identity,
-            objective: wire.objective.base,
-            kind: "exact".into(),
-            values: wire.values,
-            ranking: wire.ranking.unwrap_or_default(),
-            conditional: None,
-        },
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-        0,
-    )?;
-    if document.identity != *item {
-        return Err(ProbabilityDocumentError::IdentityMismatch);
-    }
-    if document.payoff != MeasurePayoffKind::Fraction {
-        return Err(ProbabilityDocumentError::MalformedMember("kind"));
-    }
-    if document.objective != selected.objective {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
-    preflight_document(
-        &document,
-        &selected,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
-    validate_ranges(&document, cancel, &mut meter)?;
-    let named = document
-        .values
-        .iter()
-        .map(|row| row.state.clone())
-        .collect::<BTreeSet<_>>();
-    let graph = enumerate(
-        system,
-        claim,
-        &selected,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-        if lower {
-            Scope::Restored(&named)
-        } else {
-            Scope::Whole
-        },
-    )?;
-    if !super::super::timed::pending_keys_admitted(
-        graph.states.keys(),
-        document.values.iter().map(|row| &row.state),
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )? {
-        return Ok(MeanRefutationCheck::Rejected(malformed_values()));
-    }
-    if graph.initials.len() != 1 {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    let rejection = |rule, key| {
-        MeanRefutationCheck::Rejected(ProbabilityCertificateRejection {
-            rule,
-            at: ProbabilityCertificateLocus::ProductState(key),
-        })
-    };
-    for row in &document.values {
-        charge(
-            &mut storage,
-            limits.storage_bytes,
-            u64::try_from(
-                std::mem::size_of::<ExactProbabilityValue>()
-                    .saturating_add(row.state.as_bytes().len()),
-            )
-            .unwrap_or(u64::MAX),
-        )?;
-    }
-    let values = document
-        .values
-        .iter()
-        .map(|row| (row.state.clone(), row.value.clone()))
-        .collect::<BTreeMap<_, _>>();
-    if !values.contains_key(&graph.initial)
-        || values.keys().any(|key| !graph.states.contains_key(key))
-        || (!lower && values.len() != graph.states.len())
-    {
-        return Err(ProbabilityDocumentError::MalformedMember("values"));
-    }
-    if lower && document.ranking.iter().map(|row| &row.0).ne(values.keys()) {
-        return Err(ProbabilityDocumentError::MalformedMember("ranking"));
-    }
-    let mut policy = BTreeMap::new();
-    for row in wire.policy.unwrap_or_default() {
-        let key = decode_state(
-            &row.state,
-            &selected.objective,
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let selected = plan(
+            system,
+            claim,
+            MeasurePayoffKind::Fraction,
             limits,
             cancel,
-            &mut meter,
+            meter,
             &mut storage,
         )?;
-        if policy
-            .last_key_value()
-            .is_some_and(|(last, _)| last >= &key)
-            || !values.contains_key(&key)
-        {
-            return Err(ProbabilityDocumentError::MalformedMember("policy"));
+        // A refutation bound has the opposite direction to a proof of the claim.
+        if !matches!(
+            (&selected.bound, lower),
+            (Bound::AtLeast(_), false) | (Bound::AtMost(_), true)
+        ) {
+            return Err(ProbabilityDocumentError::MalformedMember("kind"));
         }
-        let state = graph
-            .states
-            .get(&key)
-            .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?;
-        if state.terminal.is_some() {
-            return Err(ProbabilityDocumentError::MalformedMember("policy"));
-        }
-        let Some(index) = policy_action(row.choice.get(), state, limits, cancel, &mut storage)?
-        else {
-            return Ok(rejection(ProbabilityCertificateRule::InequalityFails, key));
-        };
-        policy.insert(key, index);
-    }
-    let zero = super::super::rational(0);
-    let mut selected_policy = Vec::new();
-    for (key, value) in &values {
-        poll(cancel)?;
-        let state = graph
-            .states
-            .get(key)
-            .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
-        if lower {
-            meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge).work(
-                        Integer::from(u64::from(
-                            usize::BITS.saturating_sub(document.ranking.len().leading_zeros()),
-                        )),
-                    ),
-                )
-                .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
-        }
-        if lower
-            && document
-                .ranking
-                .binary_search_by(|row| row.0.cmp(key))
-                .ok()
-                .and_then(|index| document.ranking.get(index))
-                .map(|row| row.1)
-                != Some(state.rank)
-        {
-            return Ok(rejection(
-                ProbabilityCertificateRule::RankBroken,
-                key.clone(),
+        let needs_policy = matches!(
+            (selected.objective.optimization, lower),
+            (ProbabilityObjective::Minimum, false) | (ProbabilityObjective::Maximum, true)
+        );
+        if wire.ranking.is_some() != lower || (wire.policy.is_some() && !needs_policy) {
+            return Err(ProbabilityDocumentError::MalformedMember(
+                if wire.ranking.is_some() != lower {
+                    "ranking"
+                } else {
+                    "policy"
+                },
             ));
         }
-        if let Some(terminal) = &state.terminal {
-            if value != terminal {
-                return Ok(rejection(
-                    ProbabilityCertificateRule::InequalityFails,
-                    key.clone(),
-                ));
-            }
-            continue;
-        }
-        let choice_storage = storage;
-        charge(
+        let document = read_wire(
+            WireDocument {
+                identity: wire.identity,
+                objective: wire.objective.base,
+                kind: "exact".into(),
+                values: wire.values,
+                ranking: wire.ranking.unwrap_or_default(),
+                conditional: None,
+            },
+            limits,
+            cancel,
+            meter,
             &mut storage,
-            limits.storage_bytes,
-            u64::try_from(
-                state
-                    .actions
-                    .len()
-                    .saturating_mul(std::mem::size_of::<(Vec<u8>, usize)>()),
-            )
-            .unwrap_or(u64::MAX),
+            0,
         )?;
-        let mut choices = Vec::new();
-        for (index, action) in state.actions.iter().enumerate() {
-            let capacity = match action {
-                Some(crate::ProductAction::Identity(schedule)) => schedule.as_bytes().len(),
-                Some(crate::ProductAction::PostState(target)) => target.as_bytes().len(),
-                Some(crate::ProductAction::TerminalStutter) | None => 0,
-                Some(_) => return Err(ProbabilityDocumentError::Unsupported),
-            }
-            .saturating_add(32);
-            charge(
-                &mut storage,
-                limits.storage_bytes,
-                u64::try_from(capacity.saturating_mul(2)).unwrap_or(u64::MAX),
-            )?;
-            let bytes = action
-                .as_ref()
-                .map(crate::ProductAction::to_bytes)
-                .transpose()
-                .map_err(|_| ProbabilityDocumentError::Malformed)?
-                .unwrap_or_default();
-            choices.push((bytes, index));
+        if document.identity != *item {
+            return Err(ProbabilityDocumentError::IdentityMismatch);
         }
-        choices.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut satisfying = None;
-        for (_, index) in choices {
-            if policy.get(key).is_some_and(|hint| *hint != index) {
-                continue;
-            }
-            let choice = state
-                .choices
-                .get(index)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            let mut sum = super::super::rational(0);
-            for edge in choice {
-                let target = values.get(&edge.target).unwrap_or(&zero);
-                let term = arithmetic(
-                    filament_exact::RationalArithmetic::Multiply(&edge.probability, target),
-                    &mut meter,
-                    cancel,
-                )?;
-                sum = arithmetic(
-                    filament_exact::RationalArithmetic::Add(&sum, &term),
-                    &mut meter,
-                    cancel,
-                )?;
-            }
-            let holds = if lower {
-                ordered(Order::LessOrEqual, value, &sum, &mut meter, cancel)?
+        if document.payoff != MeasurePayoffKind::Fraction {
+            return Err(ProbabilityDocumentError::MalformedMember("kind"));
+        }
+        if document.objective != selected.objective {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        }
+        preflight_document(&document, &selected, limits, cancel, meter, &mut storage)?;
+        validate_ranges(&document, cancel, meter)?;
+        let named = document
+            .values
+            .iter()
+            .map(|row| row.state.clone())
+            .collect::<BTreeSet<_>>();
+        let graph = enumerate(
+            system,
+            claim,
+            &selected,
+            limits,
+            cancel,
+            meter,
+            &mut storage,
+            if lower {
+                Scope::Restored(&named)
             } else {
-                ordered(Order::LessOrEqual, &sum, value, &mut meter, cancel)?
-            };
-            if !holds && (!needs_policy || policy.contains_key(key)) {
-                return Ok(rejection(
-                    ProbabilityCertificateRule::InequalityFails,
-                    key.clone(),
-                ));
-            }
-            if holds && needs_policy {
-                satisfying = Some(index);
-                break;
-            }
+                Scope::Whole
+            },
+        )?;
+        if !super::super::timed::pending_keys_admitted(
+            graph.states.keys(),
+            document.values.iter().map(|row| &row.state),
+            limits,
+            cancel,
+            meter,
+            &mut storage,
+        )? {
+            return Ok(MeanRefutationCheck::Rejected(malformed_values()));
         }
-        storage = choice_storage;
-        if needs_policy {
-            let Some(index) = satisfying else {
-                return Ok(rejection(
-                    ProbabilityCertificateRule::InequalityFails,
-                    key.clone(),
-                ));
-            };
-            let action = state
-                .actions
-                .get(index)
-                .and_then(Option::as_ref)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            let action_bytes = match action {
-                crate::ProductAction::Identity(schedule) => schedule.as_bytes().len(),
-                crate::ProductAction::PostState(target) => target.as_bytes().len(),
-                crate::ProductAction::TerminalStutter => 0,
-                _ => return Err(ProbabilityDocumentError::Unsupported),
-            };
+        if graph.initials.len() != 1 {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        let rejection = |rule, key| {
+            MeanRefutationCheck::Rejected(ProbabilityCertificateRejection {
+                rule,
+                at: ProbabilityCertificateLocus::ProductState(key),
+            })
+        };
+        for row in &document.values {
             charge(
                 &mut storage,
                 limits.storage_bytes,
                 u64::try_from(
-                    key.as_bytes()
-                        .len()
-                        .saturating_add(action_bytes)
-                        .saturating_add(std::mem::size_of::<(
-                            ProbabilityProductKey,
-                            crate::ProductAction,
-                        )>()),
+                    std::mem::size_of::<ExactProbabilityValue>()
+                        .saturating_add(row.state.as_bytes().len()),
                 )
                 .unwrap_or(u64::MAX),
             )?;
-            selected_policy.push((key.clone(), action.clone()));
         }
-    }
-    // The witness and certificate must describe the same scheduler wherever
-    // the certificate chooses a semantic action.
-    if selected.objective.optimization == ProbabilityObjective::Workload {
-        if !scheduler.is_empty() {
-            return Ok(MeanRefutationCheck::PolicyParity);
+        let values = super::value_map(&document.values, meter)?;
+        if !values.contains_key(&graph.initial)
+            || values.keys().any(|key| !graph.states.contains_key(key))
+            || (!lower && values.len() != graph.states.len())
+        {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
         }
-    } else {
-        let resolved = selected_policy
-            .iter()
-            .map(|(key, action)| (key, action))
-            .collect::<BTreeMap<_, _>>();
-        for (key, action) in scheduler {
-            let Some(state) = graph.states.get(key) else {
-                return Ok(MeanRefutationCheck::PolicyParity);
+        if lower && document.ranking.iter().map(|row| &row.0).ne(values.keys()) {
+            return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+        }
+        let mut policy = BTreeMap::new();
+        for row in wire.policy.unwrap_or_default() {
+            let key = decode_state(
+                &row.state,
+                &selected.objective,
+                limits,
+                cancel,
+                meter,
+                &mut storage,
+            )?;
+            if policy
+                .last_key_value()
+                .is_some_and(|(last, _)| last >= &key)
+                || !values.contains_key(&key)
+            {
+                return Err(ProbabilityDocumentError::MalformedMember("policy"));
+            }
+            let state = graph
+                .states
+                .get(&key)
+                .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?;
+            if state.terminal.is_some() {
+                return Err(ProbabilityDocumentError::MalformedMember("policy"));
+            }
+            let Some(index) = policy_action(row.choice.get(), state, limits, cancel, &mut storage)?
+            else {
+                return Ok(rejection(ProbabilityCertificateRule::InequalityFails, key));
             };
-            if !state
-                .actions
-                .iter()
-                .any(|candidate| candidate.as_ref() == Some(action))
-            {
-                return Ok(MeanRefutationCheck::PolicyParity);
-            }
-            if resolved
+            policy.insert(key, index);
+        }
+        let zero = meter.integer(0)?;
+        let mut selected_policy = Vec::new();
+        for (key, value) in &values {
+            poll(cancel)?;
+            let state = graph
+                .states
                 .get(key)
-                .is_some_and(|selected| *selected != action)
+                .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+            if lower {
+                meter.visit_edges(
+                    usize::try_from(u64::from(
+                        usize::BITS.saturating_sub(document.ranking.len().leading_zeros()),
+                    ))
+                    .unwrap_or(usize::MAX),
+                )?;
+            }
+            if lower
+                && document
+                    .ranking
+                    .binary_search_by(|row| row.0.cmp(key))
+                    .ok()
+                    .and_then(|index| document.ranking.get(index))
+                    .map(|row| row.1)
+                    != Some(state.rank)
             {
-                return Ok(MeanRefutationCheck::PolicyParity);
+                return Ok(rejection(
+                    ProbabilityCertificateRule::RankBroken,
+                    key.clone(),
+                ));
+            }
+            if let Some(terminal) = &state.terminal {
+                if value != terminal {
+                    return Ok(rejection(
+                        ProbabilityCertificateRule::InequalityFails,
+                        key.clone(),
+                    ));
+                }
+                continue;
+            }
+            let choice_storage = storage;
+            charge(
+                &mut storage,
+                limits.storage_bytes,
+                u64::try_from(
+                    state
+                        .actions
+                        .len()
+                        .saturating_mul(std::mem::size_of::<(Vec<u8>, usize)>()),
+                )
+                .unwrap_or(u64::MAX),
+            )?;
+            let mut choices = Vec::new();
+            for (index, action) in state.actions.iter().enumerate() {
+                let capacity = match action {
+                    Some(crate::ProductAction::Identity(schedule)) => schedule.as_bytes().len(),
+                    Some(crate::ProductAction::PostState(target)) => target.as_bytes().len(),
+                    Some(crate::ProductAction::TerminalStutter) | None => 0,
+                    Some(_) => return Err(ProbabilityDocumentError::Unsupported),
+                }
+                .saturating_add(32);
+                charge(
+                    &mut storage,
+                    limits.storage_bytes,
+                    u64::try_from(capacity.saturating_mul(2)).unwrap_or(u64::MAX),
+                )?;
+                let bytes = action
+                    .as_ref()
+                    .map(crate::ProductAction::to_bytes)
+                    .transpose()
+                    .map_err(|_| ProbabilityDocumentError::Malformed)?
+                    .unwrap_or_default();
+                choices.push((bytes, index));
+            }
+            choices.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut satisfying = None;
+            for (_, index) in choices {
+                if policy.get(key).is_some_and(|hint| *hint != index) {
+                    continue;
+                }
+                let choice = state
+                    .choices
+                    .get(index)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                let mut sum = meter.integer(0)?;
+                for edge in choice {
+                    let target = values.get(&edge.target).unwrap_or(&zero);
+                    let term = arithmetic(
+                        filament_exact::RationalArithmetic::Multiply(&edge.probability, target),
+                        meter,
+                        cancel,
+                    )?;
+                    sum = arithmetic(
+                        filament_exact::RationalArithmetic::Add(&sum, &term),
+                        meter,
+                        cancel,
+                    )?;
+                }
+                let holds = if lower {
+                    ordered(Order::LessOrEqual, value, &sum, meter, cancel)?
+                } else {
+                    ordered(Order::LessOrEqual, &sum, value, meter, cancel)?
+                };
+                if !holds && (!needs_policy || policy.contains_key(key)) {
+                    return Ok(rejection(
+                        ProbabilityCertificateRule::InequalityFails,
+                        key.clone(),
+                    ));
+                }
+                if holds && needs_policy {
+                    satisfying = Some(index);
+                    break;
+                }
+            }
+            storage = choice_storage;
+            if needs_policy {
+                let Some(index) = satisfying else {
+                    return Ok(rejection(
+                        ProbabilityCertificateRule::InequalityFails,
+                        key.clone(),
+                    ));
+                };
+                let action = state
+                    .actions
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                let action_bytes = match action {
+                    crate::ProductAction::Identity(schedule) => schedule.as_bytes().len(),
+                    crate::ProductAction::PostState(target) => target.as_bytes().len(),
+                    crate::ProductAction::TerminalStutter => 0,
+                    _ => return Err(ProbabilityDocumentError::Unsupported),
+                };
+                charge(
+                    &mut storage,
+                    limits.storage_bytes,
+                    u64::try_from(
+                        key.as_bytes()
+                            .len()
+                            .saturating_add(action_bytes)
+                            .saturating_add(std::mem::size_of::<(
+                                ProbabilityProductKey,
+                                crate::ProductAction,
+                            )>()),
+                    )
+                    .unwrap_or(u64::MAX),
+                )?;
+                selected_policy.push((key.clone(), action.clone()));
             }
         }
-    }
-    let value = values
-        .get(&graph.initial)
-        .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
-    if !match &selected.bound {
-        Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, &mut meter, cancel)?,
-        Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, &mut meter, cancel)?,
-    } {
-        return Ok(rejection(
-            ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial,
-        ));
-    }
-    poll(cancel)?;
-    Ok(MeanRefutationCheck::AcceptedBounds(selected_policy))
+        // The witness and certificate must describe the same scheduler wherever
+        // the certificate chooses a semantic action.
+        if selected.objective.optimization == ProbabilityObjective::Workload {
+            if !scheduler.is_empty() {
+                return Ok(MeanRefutationCheck::PolicyParity);
+            }
+        } else {
+            let resolved = selected_policy
+                .iter()
+                .map(|(key, action)| (key, action))
+                .collect::<BTreeMap<_, _>>();
+            for (key, action) in scheduler {
+                let Some(state) = graph.states.get(key) else {
+                    return Ok(MeanRefutationCheck::PolicyParity);
+                };
+                if !state
+                    .actions
+                    .iter()
+                    .any(|candidate| candidate.as_ref() == Some(action))
+                {
+                    return Ok(MeanRefutationCheck::PolicyParity);
+                }
+                if resolved
+                    .get(key)
+                    .is_some_and(|selected| *selected != action)
+                {
+                    return Ok(MeanRefutationCheck::PolicyParity);
+                }
+            }
+        }
+        let value = values
+            .get(&graph.initial)
+            .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+        if !match &selected.bound {
+            Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, meter, cancel)?,
+            Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, meter, cancel)?,
+        } {
+            return Ok(rejection(
+                ProbabilityCertificateRule::ThresholdMissed,
+                graph.initial,
+            ));
+        }
+        poll(cancel)?;
+        Ok(MeanRefutationCheck::AcceptedBounds(selected_policy))
+    })
 }

@@ -16,9 +16,11 @@ use filament_checked::node::{AuthoredBound, EndSide};
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{
-    BoundedQuantityType, CarriedQuantityType, EffectiveId, Identifier, Integer, NodeKey,
-    QuantityCarrier, UnitDomain, UnitId, ValueType,
+    BoundedQuantityType, CarriedQuantityType, EffectiveId, Integer, NodeKey, QuantityCarrier, Stop,
+    UnitDomain, UnitId, ValueType,
 };
+
+use crate::check::exact_ops::Exact;
 
 use super::{
     generated_location, identifiers, refuse, require_admitted, type_declaration, Lowering,
@@ -177,7 +179,8 @@ fn collection_type(shape: ClockCollectionShape, inner: &str) -> String {
 pub(crate) fn clock_type_identity(
     value_type: &ValueType,
     nominal: impl Fn(&NodeKey) -> Option<String>,
-) -> Option<String> {
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<Option<String>, filament_exact::Stop> {
     enum Part<'a> {
         Value(&'a ValueType),
         Text(&'static str),
@@ -193,9 +196,10 @@ pub(crate) fn clock_type_identity(
             Part::Value(value_type) => value_type,
         };
         match value_type {
-            ValueType::Composite(key) => {
-                output.push_str(&nominal(key).unwrap_or_else(|| key.to_string()))
-            }
+            ValueType::Composite(key) => match nominal(key) {
+                Some(name) => output.push_str(&name),
+                None => output.push_str(&exact.key_text(key)?),
+            },
             ValueType::Option(inner) => {
                 output.push_str("Option<");
                 pending.push(Part::Text(">"));
@@ -233,10 +237,10 @@ pub(crate) fn clock_type_identity(
             ValueType::String => output.push_str("ix://filament/native/String"),
             ValueType::Uuid => output.push_str("ix://filament/native/UUID"),
             ValueType::Timestamp => output.push_str("ix://filament/native/Timestamp"),
-            _ => return None,
+            _ => return Ok(None),
         }
     }
-    Some(output)
+    Ok(Some(output))
 }
 
 /// The element type of the rendered collection type `rendered`, read
@@ -515,7 +519,8 @@ pub struct SelectedModelEnumDeclaration {
 }
 
 /// How one case of a selected model union carries its payload.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
+#[allow(clippy::large_enum_variant)] // a boxed ValueType would bypass the storage budget
 pub enum SelectedModelUnionPayload {
     /// A nullary case.
     None,
@@ -531,7 +536,7 @@ pub enum SelectedModelUnionPayload {
 }
 
 /// One case of a [`SelectedModelUnion`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct SelectedModelUnionCase {
     /// The case name.
     pub name: Box<str>,
@@ -545,12 +550,53 @@ pub struct SelectedModelUnionCase {
 
 /// Selected model facts retained for one lowered payload-bearing variant type
 /// (a union): its document and its cases in canonical (case-name byte) order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct SelectedModelUnion {
     /// The selected domain document identity.
     pub selected_document: Box<str>,
     /// The cases, in ascending UTF-8 byte order of name.
     pub cases: Vec<SelectedModelUnionCase>,
+}
+
+impl SelectedModelUnion {
+    /// This union's facts copied under `bounds` and `storage`.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut cases = Vec::new();
+        cases.try_reserve_exact(self.cases.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self
+                    .cases
+                    .len()
+                    .saturating_mul(std::mem::size_of::<SelectedModelUnionCase>()),
+            })
+        })?;
+        for case in &self.cases {
+            cases.push(SelectedModelUnionCase {
+                name: case.name.clone(),
+                position: case.position,
+                original_identity: case.original_identity.clone(),
+                payload: match &case.payload {
+                    SelectedModelUnionPayload::None => SelectedModelUnionPayload::None,
+                    SelectedModelUnionPayload::Clock => SelectedModelUnionPayload::Clock,
+                    SelectedModelUnionPayload::Data {
+                        node,
+                        original_type,
+                    } => SelectedModelUnionPayload::Data {
+                        node: node.clone(),
+                        original_type: original_type.checked_copy(bounds, storage)?,
+                    },
+                },
+            });
+        }
+        Ok(Self {
+            selected_document: self.selected_document.clone(),
+            cases,
+        })
+    }
 }
 
 /// Selected model member facts retained for one lowered enum case node.
@@ -616,13 +662,13 @@ pub(crate) enum QuantityKind {
 }
 
 /// One lineage's parent member, as the staged admission selects it.
-pub(crate) struct ParentSlot {
+pub(crate) struct ParentSlot<T> {
     /// The member's identity in the staged admission.
     pub(crate) field: filament_semantic_value::declaration::FieldRef,
     /// Its record, when a record declares it.
     pub(crate) key: Option<DeclarationKey>,
-    /// Its declared value type.
-    pub(crate) value_type: ValueType,
+    /// What the caller keeps of its declared value type.
+    pub(crate) value_type: T,
     /// Its declared presence.
     pub(crate) presence: filament_exact::Presence,
 }
@@ -633,6 +679,14 @@ pub(crate) enum ParentSlotFailure {
     Incomplete(crate::model::accounting::NormalizationIncomplete),
     /// The staged admission refused the read.
     Pending(filament_semantic_value::declaration::PendingFieldFailure),
+    /// Keeping a parent's declared type stopped under the bounds.
+    Stopped(Stop),
+}
+
+impl From<Stop> for ParentSlotFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 impl From<crate::model::accounting::NormalizationIncomplete> for ParentSlotFailure {
@@ -657,6 +711,24 @@ pub struct ForeignView {
     pub package: Box<DomainPackageRef>,
     /// The view's selection.
     pub view: Box<DomainPackageRef>,
+}
+
+/// Why [`AdmittedModel::new`] admits no model: the view is another
+/// package's, or finding the clock places stopped under the bounds.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ModelAdmissionFailure {
+    /// The view is not the package's own.
+    #[error(transparent)]
+    Foreign(#[from] ForeignView),
+    /// Finding the clock places stopped under the bounds.
+    #[error("finding the model's clock places stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for ModelAdmissionFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 impl AdmittedModel {
@@ -775,8 +847,13 @@ impl AdmittedModel {
     /// field by its declaring node. Read from the admitted records alone, so
     /// the set does not depend on whether the carrier can be formed
     /// (FR-496-AC-5).
-    pub(crate) fn operation_effect_declarations(&self) -> impl Iterator<Item = &DeclarationKey> {
-        self.operation_effect_inputs()
+    pub(crate) fn operation_effect_declarations(
+        &self,
+        exact: Exact<'_>,
+    ) -> Result<Vec<&DeclarationKey>, Stop> {
+        let mut declarations = Vec::new();
+        for declaration in self
+            .operation_effect_inputs()
             .flat_map(move |(_, operation)| {
                 let effect = &operation.effect;
                 let written = effect.written_fields().filter_map(move |member| {
@@ -791,7 +868,12 @@ impl AdmittedModel {
                     .chain(&effect.creates)
                     .chain(&effect.deletes)
             })
-            .filter(|declaration| self.model_node_key(declaration).is_some())
+        {
+            if self.model_node_key(declaration, exact)?.is_some() {
+                declarations.push(declaration);
+            }
+        }
+        Ok(declarations)
     }
 
     /// The declared member name carried by the selected source identity.
@@ -915,9 +997,32 @@ impl AdmittedModel {
     /// its slot-presence binder even though the field is not ordinary data.
     pub(crate) fn clock_map_key_type(
         &self,
-        object: EffectiveId,
+        object: &EffectiveId,
         field_name: &str,
-    ) -> Option<ValueType> {
+        exact: crate::check::exact_ops::Exact<'_>,
+    ) -> Result<Option<ValueType>, filament_exact::Stop> {
+        let Some(key) = self.clock_map_key(object, field_name) else {
+            return Ok(None);
+        };
+        Ok(match key {
+            ValueTypeRef::Native(NativeValueType::Boolean) => Some(ValueType::Boolean),
+            ValueTypeRef::Native(NativeValueType::Text | NativeValueType::String) => {
+                Some(ValueType::String)
+            }
+            ValueTypeRef::Native(NativeValueType::Integer) => Some(ValueType::Integer),
+            ValueTypeRef::Native(NativeValueType::Uuid) => Some(ValueType::Uuid),
+            ValueTypeRef::Native(NativeValueType::Timestamp) => Some(ValueType::Timestamp),
+            ValueTypeRef::Native(NativeValueType::Bytes) => Some(ValueType::Bytes),
+            ValueTypeRef::Resolved(value_type) => {
+                Some(value_type.checked_copy(exact.bounds(), exact.storage())?)
+            }
+            _ => None,
+        })
+    }
+
+    /// The declared key type reference of the map-valued clock place field
+    /// `field_name` of `object`, through its aliases.
+    fn clock_map_key(&self, object: &EffectiveId, field_name: &str) -> Option<&ValueTypeRef> {
         let place = self.places.iter().find(|place| {
             self.conforms(object.clone(), place.owner.clone())
                 && matches!(
@@ -949,18 +1054,7 @@ impl AdmittedModel {
             };
             key = &alias.target;
         }
-        match key {
-            ValueTypeRef::Native(NativeValueType::Boolean) => Some(ValueType::Boolean),
-            ValueTypeRef::Native(NativeValueType::Text | NativeValueType::String) => {
-                Some(ValueType::String)
-            }
-            ValueTypeRef::Native(NativeValueType::Integer) => Some(ValueType::Integer),
-            ValueTypeRef::Native(NativeValueType::Uuid) => Some(ValueType::Uuid),
-            ValueTypeRef::Native(NativeValueType::Timestamp) => Some(ValueType::Timestamp),
-            ValueTypeRef::Native(NativeValueType::Bytes) => Some(ValueType::Bytes),
-            ValueTypeRef::Resolved(value_type) => Some((**value_type).clone()),
-            _ => None,
-        }
+        Some(key)
     }
 
     /// The effective identity of the object type declared under `key`.
@@ -1062,13 +1156,14 @@ impl AdmittedModel {
     /// which `target`'s owner is reached, the member the staged admission
     /// selects through that first edge. The declared target stands alone
     /// when no edge reaches its owner. A slot two lineages share appears once.
-    pub(crate) fn parent_slots(
+    pub(crate) fn parent_slots<T>(
         &self,
         staged: &mut filament_semantic_value::declaration::PendingTypeEnvironment,
         owner: &DeclarationKey,
         target: &DeclarationKey,
         ancestor_steps: u64,
-    ) -> Result<Vec<ParentSlot>, ParentSlotFailure> {
+        mut keep: impl FnMut(&ValueType) -> Result<T, Stop>,
+    ) -> Result<Vec<ParentSlot<T>>, ParentSlotFailure> {
         let (Some(target_owner), Some(target_ref), Some(child)) = (
             self.index.member_owner(target),
             self.field_reference(target),
@@ -1081,7 +1176,7 @@ impl AdmittedModel {
         if !self.index.is_object_type(owner) || !self.index.is_object_type(target_owner) {
             return Ok(Vec::new());
         }
-        let mut slots: Vec<ParentSlot> = Vec::new();
+        let mut slots: Vec<ParentSlot<T>> = Vec::new();
         for edge in self.index.direct_supertypes(owner) {
             if edge != target_owner
                 && !self
@@ -1099,7 +1194,7 @@ impl AdmittedModel {
             }
             slots.push(ParentSlot {
                 key: self.field_key(&slot.field).cloned(),
-                value_type: slot.value_type.clone(),
+                value_type: keep(slot.value_type)?,
                 presence: slot.presence,
                 field: slot.field,
             });
@@ -1117,6 +1212,7 @@ impl AdmittedModel {
         operation: &filament_checked::model::operation::ClauseOperation,
         staged: &mut filament_semantic_value::declaration::PendingTypeEnvironment,
         ancestor_steps: u64,
+        exact: Exact<'_>,
     ) -> Result<
         BTreeMap<
             filament_semantic_value::declaration::FieldRef,
@@ -1169,10 +1265,10 @@ impl AdmittedModel {
             }) {
                 continue;
             }
-            let slots = self.parent_slots(staged, &field.owner, target, ancestor_steps)?;
-            let Some(first) = slots.first() else {
-                continue;
-            };
+            let slots =
+                self.parent_slots(staged, &field.owner, target, ancestor_steps, |declared| {
+                    declared.checked_copy(exact.bounds(), exact.storage())
+                })?;
             let Some(name) = member_identity_name(&field.owner.node, &field.key.node) else {
                 continue;
             };
@@ -1184,33 +1280,54 @@ impl AdmittedModel {
             } else {
                 filament_exact::Presence::Required
             };
+            let Some(first) = slots.into_iter().next() else {
+                continue;
+            };
             projections.insert(
                 FieldRef::new(context.clone(), name),
-                (first.value_type.clone(), presence),
+                (first.value_type, presence),
             );
         }
         Ok(projections)
     }
 
     /// `domain_package`, admitted with `view`, its own effective view.
-    pub fn new(domain_package: &DomainPackage, view: &EffectiveView) -> Result<Self, ForeignView> {
+    pub fn new(
+        domain_package: &DomainPackage,
+        view: &EffectiveView,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, ModelAdmissionFailure> {
         if view.model_selection() != &domain_package.model_selection {
             return Err(ForeignView {
                 package: Box::new(domain_package.model_selection.clone()),
                 view: Box::new(view.model_selection().clone()),
-            });
+            }
+            .into());
         }
-        Ok(Self::assemble(domain_package, view))
+        Ok(Self::assemble(
+            domain_package,
+            view,
+            Exact::new(bounds, storage),
+        )?)
     }
 
     /// `view`'s own domain package, admitted with `view`: the package the
     /// view was normalized from, so there is no second package whose
     /// selection could differ.
-    pub fn from_view(view: &EffectiveView) -> Self {
-        Self::assemble(view.domain_package(), view)
+    pub fn from_view(
+        view: &EffectiveView,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, Stop> {
+        Self::assemble(view.domain_package(), view, Exact::new(bounds, storage))
     }
 
-    fn assemble(domain_package: &DomainPackage, view: &EffectiveView) -> Self {
+    fn assemble(
+        domain_package: &DomainPackage,
+        view: &EffectiveView,
+        exact: Exact<'_>,
+    ) -> Result<Self, Stop> {
         Self {
             index: view.shared_model_index().clone(),
             systems: crate::model::systems::classify(
@@ -1224,17 +1341,17 @@ impl AdmittedModel {
                 .iter()
                 .filter(|entry| entry.is_type())
                 .map(|entry| {
-                    (
+                    Ok((
                         entry.original().clone(),
                         entry
-                            .derivation()
+                            .derivation(exact.bounds(), exact.storage())?
                             .iter()
                             .filter(|fact| fact.rule == crate::model::key::RULE_INHERIT)
                             .filter_map(|fact| fact.inputs.iter().last().cloned())
                             .collect(),
-                    )
+                    ))
                 })
-                .collect(),
+                .collect::<Result<_, Stop>>()?,
             alias: None,
             source_unit: None,
             source_package: None,
@@ -1259,15 +1376,15 @@ impl AdmittedModel {
             dimensions: domain_package.dimensions.clone(),
             units: domain_package.units.clone(),
         }
-        .with_places()
+        .with_places(exact)
     }
 
     /// The model with its clock places found.
-    fn with_places(mut self) -> Self {
-        self.places = self.find_places();
+    fn with_places(mut self, exact: Exact<'_>) -> Result<Self, Stop> {
+        self.places = self.find_places(exact)?;
         self.references = self.find_references();
         self.field_positions = self.find_field_positions();
-        self
+        Ok(self)
     }
 
     /// `domain_package` with the given `EffectiveId` of each object type,
@@ -1278,6 +1395,7 @@ impl AdmittedModel {
         domain_package: &DomainPackage,
         types: impl IntoIterator<Item = (EffectiveId, DeclarationKey)>,
     ) -> Self {
+        let exec = crate::check::stage_exec::StageExec::roomy();
         Self {
             index: std::sync::Arc::new(crate::model::index::ModelIndex::build(
                 domain_package.clone(),
@@ -1312,7 +1430,8 @@ impl AdmittedModel {
             dimensions: domain_package.dimensions.clone(),
             units: domain_package.units.clone(),
         }
-        .with_places()
+        .with_places(Exact::new(exec.bounds(), exec.storage()))
+        .expect("a fixture model's places fit value limits no fixture reaches")
     }
 
     /// This package admitted for the `model` declaration `alias`: FR-115's
@@ -1329,7 +1448,8 @@ impl AdmittedModel {
         view: &EffectiveView,
         places: BTreeMap<NodeKey, SourceClockLayout>,
         field_spans: BTreeMap<DeclarationKey, fsl_foundation::Span>,
-    ) {
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
         self.index = view.shared_model_index().clone();
         self.declarations.records = view
             .domain_package()
@@ -1339,25 +1459,34 @@ impl AdmittedModel {
             .collect();
         self.source_places = places;
         self.source_field_spans = field_spans;
-        self.places = self.find_places();
+        self.places = self.find_places(exact)?;
         self.references = self.find_references();
         self.field_positions = self.find_field_positions();
+        Ok(())
     }
 
     /// The named source object's checked node, for the source model's time member.
-    pub(crate) fn source_object_time_node(&self, name: &str) -> Option<NodeKey> {
+    pub(crate) fn source_object_time_node(
+        &self,
+        name: &str,
+        exact: Exact<'_>,
+    ) -> Result<Option<NodeKey>, Stop> {
         if self.alias() != Some("") {
-            return None;
+            return Ok(None);
         }
-        self.declarations.records.values().find_map(|record| {
+        for record in self.declarations.records.values() {
             let DomainPackageRecord::ObjectType(object) = record else {
-                return None;
+                continue;
             };
-            (crate::model::intake::type_identity_segment(&object.key.package, &object.key.node)
-                == Some(name))
-            .then(|| self.model_node_key(&object.key))
-            .flatten()
-        })
+            if crate::model::intake::type_identity_segment(&object.key.package, &object.key.node)
+                == Some(name)
+            {
+                if let Some(key) = self.model_node_key(&object.key, exact)? {
+                    return Ok(Some(key));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// The first source member, in authored order, whose value contains a clock.
@@ -1380,10 +1509,11 @@ impl AdmittedModel {
     pub(crate) fn value_clock_layouts(
         &self,
         needed: &BTreeSet<NodeKey>,
-    ) -> BTreeMap<NodeKey, SourceClockLayout> {
+        exact: Exact<'_>,
+    ) -> Result<BTreeMap<NodeKey, SourceClockLayout>, Stop> {
         let mut layouts = BTreeMap::new();
         if needed.is_empty() {
-            return layouts;
+            return Ok(layouts);
         }
         for (key, record) in &self.declarations.records {
             if !matches!(
@@ -1394,9 +1524,10 @@ impl AdmittedModel {
             ) {
                 continue;
             }
-            let (Some(identity), Ok(Some(node))) =
-                (self.effective_id(key), record_node_key(record))
-            else {
+            let Some(identity) = self.effective_id(key) else {
+                continue;
+            };
+            let Some(node) = record_node_key(record, exact.bounds(), exact.storage())? else {
                 continue;
             };
             if !needed.contains(&node) {
@@ -1416,7 +1547,7 @@ impl AdmittedModel {
                 source: true,
             };
             let value_ref = crate::model::domain_package::ValueTypeRef::Package(key.clone());
-            let Some(reached) = self.rendered(&value_ref) else {
+            let Some(reached) = self.rendered(&value_ref, exact)? else {
                 continue;
             };
             let mut places = Vec::new();
@@ -1428,7 +1559,8 @@ impl AdmittedModel {
                 false,
                 &mut Vec::new(),
                 &mut places,
-            );
+                exact,
+            )?;
             if !places.is_empty() {
                 layouts.insert(
                     node,
@@ -1450,7 +1582,7 @@ impl AdmittedModel {
                 );
             }
         }
-        layouts
+        Ok(layouts)
     }
 
     /// This source model as the source model of the package named `package`.
@@ -1548,54 +1680,79 @@ impl AdmittedModel {
     /// including systems connections, use their artifact identifier.
     #[ix_trace_rs::string_edge]
     #[implements("FR-056-AC-5", "FR-056-AC-76")]
-    pub(crate) fn export_candidates(&self, name: &str) -> Vec<&DomainPackageRecord> {
+    pub(crate) fn export_candidates(
+        &self,
+        name: &str,
+        exact: Exact<'_>,
+    ) -> Result<Vec<&DomainPackageRecord>, Stop> {
         // The declaration map already deduplicates and orders canonical keys.
-        self.declarations
-            .records
-            .values()
-            .filter(|record| {
-                let written = match record {
-                    DomainPackageRecord::Relationship(relationship)
-                        if relationship.declared_at.is_some() =>
-                    {
-                        Self::relationship_export_name(relationship)
-                    }
-                    _ => {
-                        let key = record.key();
-                        crate::model::intake::type_identity_segment(&key.package, &key.node)
-                    }
-                };
-                written == Some(name)
-            })
-            .collect()
+        let mut candidates = Vec::new();
+        for record in self.declarations.records.values() {
+            let written = match record {
+                DomainPackageRecord::Relationship(relationship)
+                    if relationship.declared_at.is_some() =>
+                {
+                    Self::relationship_export_name(relationship, exact)?
+                }
+                _ => {
+                    let key = record.key();
+                    crate::model::intake::type_identity_segment(&key.package, &key.node)
+                }
+            };
+            if written == Some(name) {
+                candidates.push(record);
+            }
+        }
+        Ok(candidates)
     }
 
     /// Every model export and its declaration key. Inline relationships use
     /// the same owner/name/target spelling as declaration lookup.
-    pub(crate) fn exported_records(&self) -> impl Iterator<Item = (&str, &DeclarationKey)> {
-        self.declarations.records.iter().filter_map(|(key, record)| {
+    pub(crate) fn exported_records(
+        &self,
+        exact: Exact<'_>,
+    ) -> Result<Vec<(&str, &DeclarationKey)>, Stop> {
+        let mut exported = Vec::new();
+        for (key, record) in &self.declarations.records {
             let name = match record {
                 DomainPackageRecord::Relationship(relationship)
                     if relationship.declared_at.is_some() =>
                 {
-                    Self::relationship_export_name(relationship)
+                    Self::relationship_export_name(relationship, exact)?
                 }
                 _ => crate::model::intake::type_identity_segment(&key.package, &key.node),
-            }?;
-            Some((name, key))
-        })
+            };
+            if let Some(name) = name {
+                exported.push((name, key));
+            }
+        }
+        Ok(exported)
     }
 
     /// The source identifier between the complete known owner and target.
     /// End roles are independent navigation names and are never export aliases.
     #[ix_trace_rs::string_edge]
     #[implements("FR-056-AC-76")]
-    fn relationship_export_name(relationship: &RelationshipRecord) -> Option<&str> {
+    fn relationship_export_name<'r>(
+        relationship: &'r RelationshipRecord,
+        exact: Exact<'_>,
+    ) -> Result<Option<&'r str>, Stop> {
+        let Some(name) = Self::relationship_export_spelling(relationship) else {
+            return Ok(None);
+        };
+        let identifier = filament_exact::is_identifier(name, exact.bounds(), exact.storage())?;
+        Ok(identifier.then_some(name))
+    }
+
+    /// The text between the complete known owner and target of an inline
+    /// relationship's key, before it is checked to be an identifier.
+    #[ix_trace_rs::string_edge]
+    fn relationship_export_spelling(relationship: &RelationshipRecord) -> Option<&str> {
         let owner = &relationship.declared_at.as_ref()?.owner;
         let owner = crate::model::intake::type_identity_segment(&owner.package, &owner.node)?;
         let target = &relationship.target.type_identity;
         let target = crate::model::intake::type_identity_segment(&target.package, &target.node)?;
-        let name = relationship
+        relationship
             .key
             .node
             .strip_prefix("ix://")?
@@ -1604,9 +1761,7 @@ impl AdmittedModel {
             .strip_prefix(owner)?
             .strip_prefix('-')?
             .strip_suffix(target)?
-            .strip_suffix('-')?;
-        Identifier::new(name).ok()?;
-        Some(name)
+            .strip_suffix('-')
     }
 
     /// The declaration key of the type `id`, when this package declares it.
@@ -1793,46 +1948,65 @@ impl AdmittedModel {
         &self,
         owner: &fsl_forms::DeclaredName,
         binding: Option<&EffectiveId>,
-    ) -> Result<NodeKey, crate::check::TemporalCause> {
+        exact: Exact<'_>,
+    ) -> Result<Result<NodeKey, crate::check::TemporalCause>, Stop> {
         use crate::check::TemporalCause;
-        let invalid = || TemporalCause::InvalidTimeOwner {
+        let invalid = TemporalCause::InvalidTimeOwner {
             name: owner.name.clone(),
             span: owner.span,
         };
-        let declaration = binding
-            .and_then(|id| self.declarations.types.get(id))
-            .ok_or_else(invalid)?;
-        let mut candidates = self
-            .object_types()
-            .filter(|(key, _)| *key == declaration)
-            .filter_map(|(key, _)| self.model_node_key(key));
-        let node = candidates.next().ok_or_else(invalid)?;
+        let Some(declaration) = binding.and_then(|id| self.declarations.types.get(id)) else {
+            return Ok(Err(invalid));
+        };
+        let mut candidates = Vec::new();
+        for (key, _) in self.object_types().filter(|(key, _)| *key == declaration) {
+            if let Some(node) = self.model_node_key(key, exact)? {
+                candidates.push(node);
+            }
+        }
+        let mut candidates = candidates.into_iter();
+        let Some(node) = candidates.next() else {
+            return Ok(Err(invalid));
+        };
         if candidates.next().is_some() {
-            return Err(TemporalCause::AmbiguousTimedModel {
+            return Ok(Err(TemporalCause::AmbiguousTimedModel {
                 name: owner.name.clone(),
                 span: owner.span,
-            });
+            }));
         }
-        Ok(node)
+        Ok(Ok(node))
     }
 
     /// Every semantic object-type model node in this selected package, in
     /// declaration-key order. FR-230 resolves a bare time-source alias only when
     /// this package names exactly one such node.
-    pub(crate) fn object_type_model_node_keys(&self) -> Vec<NodeKey> {
-        self.declarations
-            .object_type_model_node_keys(self.alias.as_deref(), self.source_package.as_deref())
+    pub(crate) fn object_type_model_node_keys(
+        &self,
+        exact: Exact<'_>,
+    ) -> Result<Vec<NodeKey>, Stop> {
+        self.declarations.object_type_model_node_keys(
+            self.alias.as_deref(),
+            self.source_package.as_deref(),
+            exact.bounds(),
+            exact.storage(),
+        )
     }
 
     /// The key of `declaration`'s model node, minted by the same recipe
     /// [`Lowering::model_node`] uses, without adding a node to any graph.
     /// `None` when this package does not declare `declaration`, or declares
     /// it as a record kind no checked node names.
-    pub(crate) fn model_node_key(&self, declaration: &DeclarationKey) -> Option<NodeKey> {
+    pub(crate) fn model_node_key(
+        &self,
+        declaration: &DeclarationKey,
+        exact: Exact<'_>,
+    ) -> Result<Option<NodeKey>, Stop> {
         self.declarations.model_node_key(
             declaration,
             self.alias.as_deref(),
             self.source_package.as_deref(),
+            exact.bounds(),
+            exact.storage(),
         )
     }
 
@@ -1944,11 +2118,12 @@ impl AdmittedModel {
     /// Semantic IR `population` record has no such member), so each one is
     /// an unbounded `Population(None)` domain unless the unit authors a
     /// bound on it (FR-380), which is paired with it here.
+    #[allow(clippy::type_complexity)]
     pub(crate) fn populations_of(
         &self,
         target: EffectiveId,
-        conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
-    ) -> Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> {
+        conforms: impl Fn(&EffectiveId, &EffectiveId) -> Result<bool, Stop>,
+    ) -> Result<Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)>, Stop> {
         self.declarations
             .populations_of(&target, &self.population_bounds, conforms)
     }
@@ -1992,32 +2167,38 @@ impl AdmittedModel {
     /// type is the type itself or a supertype of it, by `conforms`.
     pub(crate) fn symmetric_object_types(
         &self,
-        conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
-    ) -> Vec<(EffectiveId, DeclarationKey)> {
+        conforms: impl Fn(&EffectiveId, &EffectiveId) -> Result<bool, Stop>,
+    ) -> Result<Vec<(EffectiveId, DeclarationKey)>, Stop> {
         let symmetric: Vec<&PopulationRecord> = self
             .population_domains()
             .map(|(_, population, _)| population)
             .filter(|population| population.symmetric)
             .collect();
-        self.object_types()
-            .filter_map(|(_, target)| {
-                // The population covers `target` as `populations_of` does, and
-                // also a supertype of a member type: a `Reference<Super>`
-                // may hold an object of the population.
-                let covers = |member: &DeclarationKey| {
-                    self.declarations.types.iter().any(|(id, declared)| {
-                        declared == member
-                            && (*id == target
-                                || conforms(target.clone(), id.clone())
-                                || conforms(id.clone(), target.clone()))
-                    })
-                };
-                symmetric
-                    .iter()
-                    .find(|population| population.member_types.iter().any(covers))
-                    .map(|population| (target, population.key.clone()))
-            })
-            .collect()
+        let mut objects = Vec::new();
+        for (_, target) in self.object_types() {
+            // The population covers `target` as `populations_of` does, and
+            // also a supertype of a member type: a `Reference<Super>` may
+            // hold an object of the population.
+            let covers = |member: &DeclarationKey| -> Result<bool, Stop> {
+                for (id, declared) in &self.declarations.types {
+                    if declared == member
+                        && (*id == target || conforms(&target, id)? || conforms(id, &target)?)
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            };
+            'populations: for population in &symmetric {
+                for member in &population.member_types {
+                    if covers(member)? {
+                        objects.push((target.clone(), population.key.clone()));
+                        break 'populations;
+                    }
+                }
+            }
+        }
+        Ok(objects)
     }
 
     /// FR-124: the canonical member object type of each population of this
@@ -2050,7 +2231,7 @@ impl AdmittedModel {
     }
 
     /// The clock places [`Self::clock_places`] lists, found from `records`.
-    fn find_places(&self) -> Vec<PackagePlace> {
+    fn find_places(&self, exact: Exact<'_>) -> Result<Vec<PackagePlace>, Stop> {
         let mut places = Vec::new();
         for record in self.declarations.records.values() {
             let DomainPackageRecord::FieldMember(field) = record else {
@@ -2077,9 +2258,9 @@ impl AdmittedModel {
                 resolved_slots: BTreeMap::new(),
                 source: self.source_package.is_some(),
             };
-            self.places_of(field, root, &mut Vec::new(), &mut places);
+            self.places_of(field, root, &mut Vec::new(), &mut places, exact)?;
         }
-        places
+        Ok(places)
     }
 
     /// `value_type` rendered for a `resolved_path` row (FSpec FR-322
@@ -2088,7 +2269,11 @@ impl AdmittedModel {
     /// aliases, a package sequence type as `Sequence<items>`, and a package
     /// map type as `Map<keys, values>`.
     #[implements("FR-356-AC-11")]
-    fn rendered(&self, value_type: &crate::model::domain_package::ValueTypeRef) -> Option<String> {
+    fn rendered(
+        &self,
+        value_type: &crate::model::domain_package::ValueTypeRef,
+        exact: Exact<'_>,
+    ) -> Result<Option<String>, Stop> {
         use crate::model::domain_package::ValueTypeRef;
         // The key types of the map types met on the way down, outermost
         // first: each wraps the text of its values when the walk comes back.
@@ -2106,7 +2291,9 @@ impl AdmittedModel {
                     break Some(format!("ix://filament/native/{}", native.as_str()));
                 }
                 ValueTypeRef::Unit(name) => break Some(name.clone()),
-                ValueTypeRef::Resolved(value_type) => break self.resolved_identity(value_type),
+                ValueTypeRef::Resolved(value_type) => {
+                    break self.resolved_identity(value_type, exact)?
+                }
                 ValueTypeRef::Package(key) => match self.declarations.records.get(key) {
                     Some(DomainPackageRecord::AliasType(alias))
                         if steps <= self.declarations.records.len() =>
@@ -2132,16 +2319,22 @@ impl AdmittedModel {
         // Each map wraps the text of its values as `Map<key, values>`; the
         // text is written once, outermost map first, so the cost does not
         // grow with the square of the nesting.
-        let base = (0..wrappers).fold(base?, |inner, _| format!("Sequence<{inner}>"));
+        let Some(base) = base else {
+            return Ok(None);
+        };
+        let base = (0..wrappers).fold(base, |inner, _| format!("Sequence<{inner}>"));
         let mut text = String::with_capacity(base.len() + 8 * maps.len());
         for keys in &maps {
             text.push_str("Map<");
-            text.push_str(&rendered_map_key_name(&self.declarations.records, keys)?);
+            let Some(key) = rendered_map_key_name(&self.declarations.records, keys) else {
+                return Ok(None);
+            };
+            text.push_str(&key);
             text.push_str(", ");
         }
         text.push_str(&base);
         text.extend(std::iter::repeat_n('>', maps.len()));
-        Some(text)
+        Ok(Some(text))
     }
 
     /// The places a member `field` holds below `at`, which already names the
@@ -2153,8 +2346,9 @@ impl AdmittedModel {
         at: PackagePlace,
         visiting: &mut Vec<&'m DeclarationKey>,
         places: &mut Vec<PackagePlace>,
-    ) {
-        self.walk_places(PlaceNode::Field { field, at }, visiting, places);
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
+        self.walk_places(PlaceNode::Field { field, at }, visiting, places, exact)
     }
 
     /// The places a value of type `value_ref` holds below `at`, which already
@@ -2171,7 +2365,8 @@ impl AdmittedModel {
         own: bool,
         visiting: &mut Vec<&'m DeclarationKey>,
         places: &mut Vec<PackagePlace>,
-    ) {
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
         let node = PlaceNode::Below {
             value_ref,
             at,
@@ -2179,7 +2374,7 @@ impl AdmittedModel {
             above,
             own,
         };
-        self.walk_places(node, visiting, places);
+        self.walk_places(node, visiting, places, exact)
     }
 
     /// The place walk over the member and type graph (FR-356-AC-9): a fold,
@@ -2189,15 +2384,15 @@ impl AdmittedModel {
         node: PlaceNode<'m>,
         visiting: &mut Vec<&'m DeclarationKey>,
         places: &mut Vec<PackagePlace>,
-    ) {
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
         let mut walk = PlaceWalk {
             model: self,
             visiting,
             places,
+            exact,
         };
-        if let Err(never) = fold(&mut walk, node) {
-            match never {}
-        }
+        fold(&mut walk, node)
     }
 
     /// The field step of [`Self::places_of`]; the type it holds is the one
@@ -2207,11 +2402,12 @@ impl AdmittedModel {
         field: &'m crate::model::domain_package::FieldMemberRecord,
         mut at: PackagePlace,
         kids: &mut Kids<'_, '_, PlaceNode<'m>>,
-    ) -> Entered<bool, ()> {
+        exact: Exact<'_>,
+    ) -> Result<Entered<bool, ()>, Stop> {
         // The field step's row: the member's declared type, its collection
         // or `Option` around the type it holds.
-        let Some(declared) = self.rendered(&field.value_type) else {
-            return Entered::Done(());
+        let Some(declared) = self.rendered(&field.value_type, exact)? else {
+            return Ok(Entered::Done(()));
         };
         let resolved = matches!(
             &field.value_type,
@@ -2253,7 +2449,7 @@ impl AdmittedModel {
             above,
             own,
         });
-        Entered::Open(false)
+        Ok(Entered::Open(false))
     }
 
     /// The type step of [`Self::places_below`]: a clock is a place, a record,
@@ -2270,7 +2466,8 @@ impl AdmittedModel {
         visiting: &mut Vec<&'m DeclarationKey>,
         places: &mut Vec<PackagePlace>,
         kids: &mut Kids<'_, '_, PlaceNode<'m>>,
-    ) -> Entered<bool, ()> {
+        exact: Exact<'_>,
+    ) -> Result<Entered<bool, ()>, Stop> {
         use crate::model::domain_package::ValueTypeRef;
         // A package sequence type is a slot of an unbounded sequence of its
         // items (FSpec FR-154), a chain of them one slot each, and a package
@@ -2280,7 +2477,7 @@ impl AdmittedModel {
                 self.declarations.records.get(key)
             })
         else {
-            return Entered::Done(());
+            return Ok(Entered::Done(()));
         };
         // Every alias on the way to the clock.
         let mut named = value_ref;
@@ -2312,14 +2509,14 @@ impl AdmittedModel {
             ValueTypeRef::Clock => {
                 at.bit = own && !above;
                 places.push(at);
-                return Entered::Done(());
+                return Ok(Entered::Done(()));
             }
             ValueTypeRef::Package(key) => key,
             ValueTypeRef::Resolved(value_type) => {
-                self.resolved_places(value_type, at, places);
-                return Entered::Done(());
+                self.resolved_places(value_type, at, places, exact)?;
+                return Ok(Entered::Done(()));
             }
-            ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => return Entered::Done(()),
+            ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => return Ok(Entered::Done(())),
         };
         match self.declarations.records.get(key) {
             Some(DomainPackageRecord::TupleValueType(_)) if !visiting.contains(&key) => {
@@ -2341,7 +2538,7 @@ impl AdmittedModel {
                     below
                         .path
                         .push(ClockPlaceStep::Field(position.ordinal.to_string()));
-                    let Some(declared) = self.rendered(&position.value_type) else {
+                    let Some(declared) = self.rendered(&position.value_type, exact)? else {
                         continue;
                     };
                     below
@@ -2355,7 +2552,7 @@ impl AdmittedModel {
                         own: false,
                     });
                 }
-                Entered::Open(true)
+                Ok(Entered::Open(true))
             }
             // A variant type: each case whose payload is `Clock` is a place
             // guarded by the case.
@@ -2382,7 +2579,7 @@ impl AdmittedModel {
                         places.push(below);
                     }
                 }
-                Entered::Done(())
+                Ok(Entered::Done(()))
             }
             Some(DomainPackageRecord::RecordValueType(_)) if !visiting.contains(&key) => {
                 visiting.push(key);
@@ -2405,7 +2602,7 @@ impl AdmittedModel {
                         at: below,
                     });
                 }
-                Entered::Open(true)
+                Ok(Entered::Open(true))
             }
             // A package map type: each entry the map holds is a slot selected
             // by its key (FR-230 "Clock collections"), the clocks of its value
@@ -2418,9 +2615,9 @@ impl AdmittedModel {
                         false, true, map.lower, map.upper, true,
                     ),
                 ));
-                let Some(values) = self.rendered(&map.values) else {
+                let Some(values) = self.rendered(&map.values, exact)? else {
                     visiting.pop();
-                    return Entered::Done(());
+                    return Ok(Entered::Done(()));
                 };
                 at.members.push((values.clone(), None));
                 kids.push(PlaceNode::Below {
@@ -2430,9 +2627,9 @@ impl AdmittedModel {
                     above,
                     own: false,
                 });
-                Entered::Open(true)
+                Ok(Entered::Open(true))
             }
-            _ => Entered::Done(()),
+            _ => Ok(Entered::Done(())),
         }
     }
 
@@ -2441,7 +2638,8 @@ impl AdmittedModel {
         value_type: &ValueType,
         at: PackagePlace,
         places: &mut Vec<PackagePlace>,
-    ) {
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
         let mut pending = vec![(value_type, at)];
         while let Some((value_type, mut at)) = pending.pop() {
             match value_type {
@@ -2463,7 +2661,7 @@ impl AdmittedModel {
                         ),
                     ));
                     let element = self
-                        .resolved_identity(collection.element())
+                        .resolved_identity(collection.element(), exact)?
                         .unwrap_or_default();
                     at.resolved_slots
                         .insert(at.path.len().saturating_sub(1), element.clone());
@@ -2500,7 +2698,8 @@ impl AdmittedModel {
                         ),
                     ));
                     at.members.push((
-                        self.resolved_identity(map.values()).unwrap_or_default(),
+                        self.resolved_identity(map.values(), exact)?
+                            .unwrap_or_default(),
                         None,
                     ));
                     pending.push((map.values(), at));
@@ -2508,6 +2707,7 @@ impl AdmittedModel {
                 _ => {}
             }
         }
+        Ok(())
     }
 
     fn resolved_bears_clock(&self, mut value_type: &ValueType) -> bool {
@@ -2522,12 +2722,20 @@ impl AdmittedModel {
         }
     }
 
-    fn resolved_identity(&self, value_type: &ValueType) -> Option<String> {
-        clock_type_identity(value_type, |key| {
-            self.source_places
-                .get(key)
-                .map(|layout| layout.identity.clone())
-        })
+    fn resolved_identity(
+        &self,
+        value_type: &ValueType,
+        exact: Exact<'_>,
+    ) -> Result<Option<String>, Stop> {
+        clock_type_identity(
+            value_type,
+            |key| {
+                self.source_places
+                    .get(key)
+                    .map(|layout| layout.identity.clone())
+            },
+            exact,
+        )
     }
 
     /// Whether an object of type `object` has the fields of `owner`: the
@@ -2932,12 +3140,19 @@ pub(crate) fn model_node_content(
 ///
 /// # Errors
 ///
-/// A refusal when the selection's identity is empty or the key cannot be
-/// formed.
+/// The stop that ends forming the key under `bounds` and `storage`.
 pub fn model_root_key(
     selection: &DomainPackageRef,
-) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    node_path::node_key(&selection.identity, node_path::model_root_path()?, 0)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<NodeKey, Stop> {
+    node_path::node_key(
+        &selection.identity,
+        node_path::model_root_path(bounds)?,
+        0,
+        bounds,
+        storage,
+    )
 }
 
 /// The content of a `relation`/`population` node (FSpec FR-322 "Population
@@ -2964,9 +3179,12 @@ impl<'a> Lowering<'a> {
             let location = model
                 .alias()
                 .map_or_else(generated_location, type_declaration);
+            let effects = model
+                .operation_effect_declarations(self.exact())
+                .map_err(super::stopped(&location))?;
             declarations.extend(
-                model
-                    .operation_effect_declarations()
+                effects
+                    .into_iter()
                     .cloned()
                     .map(|declaration| (declaration, location.clone())),
             );
@@ -2974,7 +3192,7 @@ impl<'a> Lowering<'a> {
         for (declaration, location) in declarations {
             let key = self.model_node(&declaration, &location)?;
             if !self.occurrences.has(key.clone()) {
-                self.record(key, OccurrenceRole::Generated, location);
+                self.record(key, OccurrenceRole::Generated, location)?;
             }
         }
         Ok(())
@@ -3022,8 +3240,16 @@ impl<'a> Lowering<'a> {
                 ) {
                     continue;
                 }
-                let key = model_declaration_key(&declaration.package, tag, form, &declaration.node)
-                    .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?;
+                let exact = self.exact();
+                let key = model_declaration_key(
+                    &declaration.package,
+                    tag,
+                    form,
+                    &declaration.node,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(super::stopped(location))?;
                 if key == handle {
                     return Ok(Some(declaration.clone()));
                 }
@@ -3060,7 +3286,12 @@ impl<'a> Lowering<'a> {
             return Ok(());
         }
         let scope: &'a crate::check::Scope = self.scope;
-        let Some(composite) = scope.types().composite(handle.clone()) else {
+        let exact = self.exact();
+        let Some(composite) = scope
+            .types()
+            .composite(handle, exact.bounds(), exact.storage())
+            .map_err(super::stopped(location))?
+        else {
             return Err(fault(
                 location,
                 KeyFault::UnknownDeclaration(declaration.clone()),
@@ -3096,10 +3327,16 @@ impl<'a> Lowering<'a> {
             ) {
                 Some(UnionPayloadForm::None) => SelectedModelUnionPayload::None,
                 Some(UnionPayloadForm::Clock) => SelectedModelUnionPayload::Clock,
-                Some(UnionPayloadForm::Data(original_type)) => SelectedModelUnionPayload::Data {
-                    node: self.type_node(original_type, &site)?,
-                    original_type: original_type.clone(),
-                },
+                Some(UnionPayloadForm::Data(original_type)) => {
+                    let exact = self.exact();
+                    let copy = original_type
+                        .checked_copy(exact.bounds(), exact.storage())
+                        .map_err(super::stopped(location))?;
+                    SelectedModelUnionPayload::Data {
+                        node: self.type_node(original_type, &site)?,
+                        original_type: copy,
+                    }
+                }
                 None => {
                     return Err(fault(
                         location,
@@ -3170,6 +3407,7 @@ impl<'a> Lowering<'a> {
                 ));
             }
         };
+        let exact = self.exact();
         let key = if model.alias() == Some("")
             && matches!(record, DomainPackageRecord::ObjectType(_))
         {
@@ -3178,16 +3416,23 @@ impl<'a> Lowering<'a> {
                 &declaration.node,
             )
             .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
-            node_path::source_object_node_key(&self.package_name, name)
-                .ok_or_else(|| fault(location, KeyFault::EmptyNode(declaration.clone())))?
+            node_path::source_object_node_key(
+                &self.package_name,
+                name,
+                exact.bounds(),
+                exact.storage(),
+            )
+            .map_err(super::stopped(location))?
         } else {
             model_declaration_key(
                 &model.declarations.selection.identity,
                 tag,
                 form,
                 &declaration.node,
+                exact.bounds(),
+                exact.storage(),
             )
-            .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?
+            .map_err(super::stopped(location))?
         };
         if model.alias() == Some("") && matches!(record, DomainPackageRecord::ObjectType(_)) {
             return self.source_object_node(declaration, &key, model, location);
@@ -3201,8 +3446,7 @@ impl<'a> Lowering<'a> {
             DomainPackageRecord::ObjectType(_)
                 | DomainPackageRecord::RecordValueType(_)
                 | DomainPackageRecord::TupleValueType(_)
-        )
-            && self.graph.node(key.clone()).is_some()
+        ) && self.graph.node(key.clone()).is_some()
         {
             if matches!(record, DomainPackageRecord::RecordValueType(_))
                 && self.retained_record_value_nodes.insert(key.clone())
@@ -3246,21 +3490,23 @@ impl<'a> Lowering<'a> {
         model: &AdmittedModel,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
-        let fields = self
-            .scope
+        let scope: &'a crate::check::Scope = self.scope;
+        let exact = self.exact();
+        let fields = scope
             .types()
-            .composite(key.clone())
+            .composite(key, exact.bounds(), exact.storage())
+            .map_err(super::stopped(location))?
             .and_then(|composite| match composite.shape() {
                 filament_semantic_value::declaration::CompositeShape::Record(fields) => {
-                    Some(fields.clone())
+                    Some(fields)
                 }
                 _ => None,
             })
             .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
         let source_location = selected_model_type_location(model, location);
-        for field in &fields {
+        for field in fields {
             let type_node = self.type_node(field.value_type(), &source_location)?;
-            self.record_selected_model_type(&type_node, &source_location);
+            self.record_selected_model_type(&type_node, &source_location)?;
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), type_node);
         }
@@ -3276,13 +3522,15 @@ impl<'a> Lowering<'a> {
         model: &AdmittedModel,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
-        let positions = self
-            .scope
+        let scope: &'a crate::check::Scope = self.scope;
+        let exact = self.exact();
+        let positions = scope
             .types()
-            .composite(key.clone())
+            .composite(key, exact.bounds(), exact.storage())
+            .map_err(super::stopped(location))?
             .and_then(|composite| match composite.shape() {
                 filament_semantic_value::declaration::CompositeShape::Tuple(positions) => {
-                    Some(positions.clone())
+                    Some(positions)
                 }
                 _ => None,
             })
@@ -3290,7 +3538,7 @@ impl<'a> Lowering<'a> {
         let source_location = selected_model_type_location(model, location);
         for (position, value_type) in positions.iter().enumerate() {
             let type_node = self.type_node(value_type, &source_location)?;
-            self.record_selected_model_type(&type_node, &source_location);
+            self.record_selected_model_type(&type_node, &source_location)?;
             self.source_value_member_nodes
                 .insert((key.clone(), position.to_string()), type_node);
         }
@@ -3319,19 +3567,15 @@ impl<'a> Lowering<'a> {
         for attribute in attributes.iter() {
             let field = attribute.field();
             let value_node = self.type_node(field.value_type(), &source_location)?;
-            self.record_selected_model_type(&value_node, &source_location);
+            self.record_selected_model_type(&value_node, &source_location)?;
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), value_node);
         }
-        let operations = self
-            .scope
-            .operations()
-            .declared_by(effective)
-            .to_vec();
-        for operation in &operations {
+        let scope: &'a crate::check::Scope = self.scope;
+        for operation in scope.operations().declared_by(effective) {
             for (parameter, value_type) in operation.parameters() {
                 let value_node = self.type_node(value_type, &source_location)?;
-                self.record_selected_model_type(&value_node, &source_location);
+                self.record_selected_model_type(&value_node, &source_location)?;
                 self.source_parameter_nodes.insert(
                     (key.clone(), operation.name().to_owned(), parameter.clone()),
                     value_node,
@@ -3339,7 +3583,7 @@ impl<'a> Lowering<'a> {
             }
             if let Some(value_type) = operation.result() {
                 let value_node = self.type_node(value_type, &source_location)?;
-                self.record_selected_model_type(&value_node, &source_location);
+                self.record_selected_model_type(&value_node, &source_location)?;
                 self.source_result_nodes
                     .insert((key.clone(), operation.name().to_owned()), value_node);
             }
@@ -3349,14 +3593,19 @@ impl<'a> Lowering<'a> {
 
     /// Keep one generated value-type occurrence at the real model-selection
     /// site. Several retained members can share the same type node.
-    fn record_selected_model_type(&mut self, key: &NodeKey, location: &Location) {
+    fn record_selected_model_type(
+        &mut self,
+        key: &NodeKey,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
         if self
             .occurrences
             .first_origin(key, OccurrenceRole::Generated, |at| at == location)
             .is_none()
         {
-            self.record(key.clone(), OccurrenceRole::Generated, location.clone());
+            self.record(key.clone(), OccurrenceRole::Generated, location.clone())?;
         }
+        Ok(())
     }
 
     /// Root one checked object in the unit's source model. The placeholder is
@@ -3383,7 +3632,7 @@ impl<'a> Lowering<'a> {
             .get(name)
             .cloned()
             .unwrap_or_else(|| self.owner.clone());
-        let qualified = identifiers([name], location)?;
+        let qualified = identifiers([name], location, self.exact())?;
         let content = NodeContent {
             owner_model: None,
             node_tag: NodeTag::Model,
@@ -3400,7 +3649,7 @@ impl<'a> Lowering<'a> {
             declaration.clone(),
         )
         .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
-        self.record(key.clone(), OccurrenceRole::Declaration, location.clone());
+        self.record(key.clone(), OccurrenceRole::Declaration, location.clone())?;
 
         let effective = model
             .object_type_id(declaration)
@@ -3457,15 +3706,11 @@ impl<'a> Lowering<'a> {
         );
         // FR-569-AC-16 to AC-18: a data parameter of an operation the object
         // declares is a member entry with its type's node.
-        let operations = self
-            .scope
-            .operations()
-            .declared_by(effective.clone())
-            .to_vec();
-        for operation in &operations {
+        let scope: &'a crate::check::Scope = self.scope;
+        for operation in scope.operations().declared_by(effective.clone()) {
             for (parameter, value_type) in operation.parameters() {
                 let node = self.type_node(value_type, location)?;
-                self.record(node.clone(), OccurrenceRole::Generated, location.clone());
+                self.record(node.clone(), OccurrenceRole::Generated, location.clone())?;
                 self.source_parameter_nodes.insert(
                     (key.clone(), operation.name().to_owned(), parameter.clone()),
                     node,
@@ -3473,7 +3718,7 @@ impl<'a> Lowering<'a> {
             }
             if let Some(value_type) = operation.result() {
                 let node = self.type_node(value_type, location)?;
-                self.record(node.clone(), OccurrenceRole::Generated, location.clone());
+                self.record(node.clone(), OccurrenceRole::Generated, location.clone())?;
                 self.source_result_nodes
                     .insert((key.clone(), operation.name().to_owned()), node);
             }
@@ -3496,12 +3741,24 @@ impl<'a> Lowering<'a> {
             // FR-322 "Population reference" (item 4): a source-declared
             // population is one declared `relation`/`population` node
             // carrying the unit's `SourceOwner`, not a model-owned node.
-            let name = crate::model::intake::type_identity_segment(
+            let unknown = || fault(location, KeyFault::UnknownDeclaration(declaration.clone()));
+            let segment = crate::model::intake::type_identity_segment(
                 &declaration.package,
                 &declaration.node,
             )
-            .and_then(|name| filament_exact::Identifier::new(name).ok())
-            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+            .ok_or_else(unknown)?;
+            let exact = self.exact();
+            if !filament_exact::is_identifier(segment, exact.bounds(), exact.storage())
+                .map_err(super::stopped(location))?
+            {
+                return Err(unknown());
+            }
+            let name = filament_exact::Identifier::construct(
+                segment.to_owned(),
+                exact.bounds(),
+                exact.storage(),
+            )
+            .map_err(super::stopped(location))?;
             let node = self.insert_ref(
                 location,
                 NodeTag::Relation,
@@ -3520,17 +3777,20 @@ impl<'a> Lowering<'a> {
                     key.clone(),
                     OccurrenceRole::Declaration,
                     type_declaration(name.as_str()),
-                );
+                )?;
             }
             return Ok(key);
         }
+        let exact = self.exact();
         let key = model_declaration_key(
             &model.declarations.selection.identity,
             "relation",
             "population",
             &declaration.node,
+            exact.bounds(),
+            exact.storage(),
         )
-        .map_err(|_| fault(location, KeyFault::EmptyNode(declaration.clone())))?;
+        .map_err(super::stopped(location))?;
         self.insert_declared_node(location, key, population_node_content(owner))
     }
 
@@ -3644,7 +3904,7 @@ impl<'a> Lowering<'a> {
             // A relationship has no checked value or frame occurrence to
             // anchor it. Record its generated model root at the selected
             // model declaration span so emission can resolve provenance.
-            self.record(key, OccurrenceRole::Generated, location);
+            self.record(key, OccurrenceRole::Generated, location)?;
         }
         Ok(())
     }
@@ -3672,7 +3932,7 @@ impl<'a> Lowering<'a> {
         }
         for (variant, location) in declarations {
             let key = self.variant_type_nodes(&variant, &location)?;
-            self.record(key, OccurrenceRole::Generated, location);
+            self.record(key, OccurrenceRole::Generated, location)?;
         }
         Ok(())
     }
@@ -3706,7 +3966,7 @@ impl<'a> Lowering<'a> {
                 .node(key.clone())
                 .is_some_and(|node| matches!(node.owner(), Some(Owner::Source(_))))
             {
-                self.record(key, OccurrenceRole::Generated, location);
+                self.record(key, OccurrenceRole::Generated, location)?;
             }
         }
         Ok(())
@@ -3747,7 +4007,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         match value_type {
             ValueType::Reference(target) => self.object_node(target.clone(), location),
-            ValueType::Option(payload) => match payload.as_ref() {
+            ValueType::Option(payload) => match payload.payload() {
                 ValueType::Reference(target) => self.object_node(target.clone(), location),
                 _ => Err(mismatch(location)),
             },
@@ -3765,7 +4025,11 @@ impl<'a> Lowering<'a> {
         target: EffectiveId,
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
-        if target == crate::model::clock_reference::clock_reference_target() {
+        let exact = self.exact();
+        let clock =
+            crate::model::clock_reference::clock_reference_target(exact.bounds(), exact.storage())
+                .map_err(super::stopped(location))?;
+        if target == clock {
             return self.scalar("clock_reference", location);
         }
         let object = self.object_node(target, location)?;
@@ -3841,18 +4105,25 @@ impl<'a> Lowering<'a> {
             let object = domain.object();
             let member = &object;
             let ordinal = domain.ordinal();
-            let mut entries = self.models.iter().flat_map(|model| {
-                model
-                    .population_domains()
-                    .filter_map(move |(held, population, canonical)| {
-                        (held == ordinal && &canonical == member).then(|| {
-                            (
-                                population.key.clone(),
-                                model.population_bound(&population.key).cloned(),
-                            )
+            // A package selected under several aliases declares each
+            // population once: its first alias stands for it.
+            let mut packages = BTreeSet::new();
+            let mut entries = self
+                .models
+                .iter()
+                .filter(|model| packages.insert(model.declarations.selection.identity.as_str()))
+                .flat_map(|model| {
+                    model
+                        .population_domains()
+                        .filter_map(move |(held, population, canonical)| {
+                            (held == ordinal && &canonical == member).then(|| {
+                                (
+                                    population.key.clone(),
+                                    model.population_bound(&population.key).cloned(),
+                                )
+                            })
                         })
-                    })
-            });
+                });
             let Some((declaration, authored)) = entries.next() else {
                 return Err(fault(location, KeyFault::UnresolvedDraft));
             };
@@ -3933,7 +4204,7 @@ impl<'a> Lowering<'a> {
         let site = type_declaration(&bound_origin(&bound.label));
         let node = self.population_type(near, Some(bound.maximum), reachability)?;
         if self.bound_sites.insert((bound.label.clone(), node.clone())) {
-            self.record(node.clone(), OccurrenceRole::Type, site);
+            self.record(node.clone(), OccurrenceRole::Type, site)?;
         }
         Ok(node)
     }
@@ -3956,11 +4227,17 @@ impl<'a> Lowering<'a> {
                 Ok(key)
             }
             UnitDomain::Compound => {
+                let exact = self.exact();
                 let terms: Vec<(NodeKey, Integer)> = match self.units.get(unit.clone()) {
-                    Some(QuantityUnit::Compound(compound)) => compound
-                        .terms()
-                        .map(|(root, exponent)| (root.clone(), exponent.clone()))
-                        .collect(),
+                    Some(QuantityUnit::Compound(compound)) => {
+                        let mut terms = Vec::new();
+                        for (root, exponent) in compound.terms() {
+                            let exponent =
+                                exact.copy(exponent).map_err(super::stopped(location))?;
+                            terms.push((root.clone(), exponent));
+                        }
+                        terms
+                    }
                     Some(QuantityUnit::Declared(_)) | None => {
                         return Err(fault(location, KeyFault::UnheldUnit(unit)));
                     }
@@ -3999,13 +4276,16 @@ impl<'a> Lowering<'a> {
             // A type of the package names a unit the compiling unit declares,
             // or else a unit the package's own document declares
             // (FR-505-AC-7, AC-9).
-            let units = crate::check::check::package_unit_ids(declared, model);
             let location = type_declaration(
                 model
                     .alias
                     .as_deref()
                     .unwrap_or(&model.declarations.selection.identity),
             );
+            let exact =
+                crate::check::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
+            let units = crate::check::check::package_unit_ids(declared, model, exact)
+                .map_err(|stop| crate::check::stage_exec::stop_refusal(&location, &stop))?;
             for (key, record) in &model.declarations.records {
                 let mut references = Vec::new();
                 let scalar_unit = match record {
@@ -4100,7 +4380,11 @@ impl<'a> Lowering<'a> {
                 CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
             ));
         };
-        if bounded.unit().domain() != UnitDomain::Declared || min.magnitude() > max.magnitude() {
+        let inverted = self
+            .exact()
+            .rational_less(max.magnitude(), min.magnitude())
+            .map_err(super::stopped(location))?;
+        if bounded.unit().domain() != UnitDomain::Declared || inverted {
             return Err(refuse(
                 location,
                 CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
@@ -4131,11 +4415,20 @@ impl<'a> Lowering<'a> {
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let unit = self.quantity_type(carried.unit().clone(), location)?;
+        let exact = self.exact();
+        let (bounds, storage) = (exact.bounds(), exact.storage());
         let carrier_type = match carried.carrier() {
-            QuantityCarrier::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
-            QuantityCarrier::Integer { domain, .. } => ValueType::Int(domain.clone()),
-            QuantityCarrier::Rational(domain) => ValueType::Rational(domain.clone()),
-        };
+            QuantityCarrier::Decimal(decimal) => decimal
+                .checked_copy(bounds, storage)
+                .map(ValueType::Decimal),
+            QuantityCarrier::Integer { domain, .. } => {
+                domain.checked_copy(bounds, storage).map(ValueType::Int)
+            }
+            QuantityCarrier::Rational(domain) => domain
+                .checked_copy(bounds, storage)
+                .map(ValueType::Rational),
+        }
+        .map_err(super::stopped(location))?;
         let carrier = self.type_node(&carrier_type, location)?;
         let rounding_mode = match carried.carrier() {
             QuantityCarrier::Decimal(decimal) => decimal.rounding(),
@@ -4173,9 +4466,13 @@ impl<'a> Lowering<'a> {
     ) -> Result<(), SemanticCheckRefusal> {
         let mut pending = vec![unit];
         while let Some(key) = pending.pop() {
-            let Some(node) = self.units.nominal_node(&key).cloned() else {
+            let Some(held) = self.units.nominal_node(&key) else {
                 return Err(fault(location, KeyFault::UnheldNominal(key)));
             };
+            let exact = self.exact();
+            let node = held
+                .checked_copy(exact.bounds(), exact.storage())
+                .map_err(super::stopped(location))?;
             if let Some(held) = self.graph.nodes.get(&key) {
                 let form = match node.form {
                     NominalUnitForm::Unit { .. } => "unit",
@@ -4206,7 +4503,7 @@ impl<'a> Lowering<'a> {
                         QuantityKind::Unit,
                         "unit",
                         Some(dimension),
-                        NominalPayload::Unit(payload),
+                        NominalPayload::Unit(Box::new(payload)),
                     )
                 }
                 NominalUnitForm::Dimension { base, terms } => {
@@ -4231,7 +4528,11 @@ impl<'a> Lowering<'a> {
             let (declaration, owner, model_alias) = if key.package() == self.package_name {
                 let declaration_name = qualified.join(".");
                 (
-                    Some(identifiers(qualified.iter().map(String::as_str), &site)?),
+                    Some(identifiers(
+                        qualified.iter().map(String::as_str),
+                        &site,
+                        self.exact(),
+                    )?),
                     Owner::Source(
                         self.source_owners
                             .get(&declaration_name)
@@ -4243,6 +4544,7 @@ impl<'a> Lowering<'a> {
             } else {
                 let (owner, alias) = self
                     .foreign_nominal_owner(&key)
+                    .map_err(super::stopped(location))?
                     .ok_or_else(|| fault(location, KeyFault::UnheldNominal(key.clone())))?;
                 (None, Owner::Model(owner), Some(alias))
             };
@@ -4266,9 +4568,9 @@ impl<'a> Lowering<'a> {
                     // it at the `model` declaration that selects its package,
                     // as a model record is.
                     Some(alias) => {
-                        self.record(key, OccurrenceRole::Generated, type_declaration(&alias));
+                        self.record(key, OccurrenceRole::Generated, type_declaration(&alias))?;
                     }
-                    None => self.record(key, OccurrenceRole::Declaration, site),
+                    None => self.record(key, OccurrenceRole::Declaration, site)?,
                 }
             }
         }
@@ -4301,29 +4603,50 @@ impl<'a> Lowering<'a> {
     /// node identity.
     /// The selecting model alias comes with it, the declaration its
     /// `generated` occurrence is rooted at.
-    fn foreign_nominal_owner(&self, key: &NodeKey) -> Option<(ModelOwner, String)> {
-        self.models.iter().find_map(|model| {
-            let node = model
-                .dimensions
-                .iter()
-                .find_map(|dimension| {
-                    let (dimension_key, _, _) = crate::check::assemble::package_dimension(
-                        model,
-                        dimension,
-                        &mut Vec::new(),
-                    )?;
-                    (&dimension_key == key).then(|| dimension.key.node.clone())
-                })
-                .or_else(|| {
-                    model.units.iter().find_map(|unit| {
-                        let unit_key = crate::check::assemble::package_unit_key(model, unit)?;
-                        (&unit_key == key).then(|| unit.key.node.clone())
-                    })
-                })?;
-            let owner =
-                ModelOwner::new(model.declarations.selection.identity.clone(), node).ok()?;
-            Some((owner, model.alias()?.to_owned()))
-        })
+    fn foreign_nominal_owner(&self, key: &NodeKey) -> Result<Option<(ModelOwner, String)>, Stop> {
+        let exact = self.exact();
+        for model in self.models {
+            let Some(node) = Self::foreign_nominal_node(model, key, exact)? else {
+                continue;
+            };
+            let Ok(owner) = ModelOwner::new(model.declarations.selection.identity.clone(), node)
+            else {
+                continue;
+            };
+            let Some(alias) = model.alias() else {
+                continue;
+            };
+            return Ok(Some((owner, alias.to_owned())));
+        }
+        Ok(None)
+    }
+
+    /// The IR node identity of the dimension or unit `model` declares whose
+    /// node key is `key`: its dimensions first, then its units.
+    fn foreign_nominal_node(
+        model: &AdmittedModel,
+        key: &NodeKey,
+        exact: Exact<'_>,
+    ) -> Result<Option<String>, Stop> {
+        for dimension in &model.dimensions {
+            let held = crate::check::assemble::package_dimension(
+                model,
+                dimension,
+                &mut Vec::new(),
+                exact,
+            )?;
+            if let Some((dimension_key, _, _)) = held {
+                if &dimension_key == key {
+                    return Ok(Some(dimension.key.node.clone()));
+                }
+            }
+        }
+        for unit in &model.units {
+            if crate::check::assemble::package_unit_key(model, unit, exact)?.as_ref() == Some(key) {
+                return Ok(Some(unit.key.node.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// FR-094 "Dimension equivalence", FR-322-AC-118: one
@@ -4347,6 +4670,10 @@ impl<'a> Lowering<'a> {
                 }
             }
             let key = equivalence.key.clone();
+            let root_scale = self
+                .exact()
+                .copy_rational(&equivalence.root_scale)
+                .map_err(super::stopped(&site))?;
             let inserted = self.insert_nominal(
                 &site,
                 key.clone(),
@@ -4369,10 +4696,7 @@ impl<'a> Lowering<'a> {
                     ),
                 },
                 Some(NominalPayload::DimensionEquivalence(
-                    DimensionEquivalencePayload::new(
-                        equivalence.dimensions.clone(),
-                        equivalence.root_scale.clone(),
-                    ),
+                    DimensionEquivalencePayload::new(equivalence.dimensions.clone(), root_scale),
                 )),
             )?;
             if inserted {
@@ -4535,21 +4859,22 @@ struct PlaceWalk<'s, 'm> {
     model: &'m AdmittedModel,
     visiting: &'s mut Vec<&'m DeclarationKey>,
     places: &'s mut Vec<PackagePlace>,
+    exact: Exact<'s>,
 }
 
 impl<'m> Fold for PlaceWalk<'_, 'm> {
     type Node = PlaceNode<'m>;
     type Frame = bool;
     type Out = ();
-    type Err = std::convert::Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
         node: PlaceNode<'m>,
         kids: &mut Kids<'_, '_, PlaceNode<'m>>,
     ) -> Result<Entered<bool, ()>, Self::Err> {
-        Ok(match node {
-            PlaceNode::Field { field, at } => self.model.enter_field(field, at, kids),
+        match node {
+            PlaceNode::Field { field, at } => self.model.enter_field(field, at, kids, self.exact),
             PlaceNode::Below {
                 value_ref,
                 at,
@@ -4565,8 +4890,9 @@ impl<'m> Fold for PlaceWalk<'_, 'm> {
                 self.visiting,
                 self.places,
                 kids,
+                self.exact,
             ),
-        })
+        }
     }
 
     fn exit(&mut self, pushed: bool, _kids: &mut [()]) -> Result<(), Self::Err> {
@@ -4721,7 +5047,11 @@ mod stack_safe {
                         break Some(format!("ix://filament/native/{}", native.as_str()));
                     }
                     ValueTypeRef::Unit(name) => break Some(name.clone()),
-                    ValueTypeRef::Resolved(value_type) => break self.resolved_identity(value_type),
+                    ValueTypeRef::Resolved(value_type) => {
+                        break self
+                            .resolved_identity(value_type, crate::check::test_exact::exact())
+                            .expect("within the fixture limits");
+                    }
                     ValueTypeRef::Package(key) => match self.declarations.records.get(key) {
                         Some(DomainPackageRecord::AliasType(alias))
                             if steps <= self.declarations.records.len() =>
@@ -4872,7 +5202,8 @@ mod stack_safe {
                 }
                 ValueTypeRef::Package(key) => key,
                 ValueTypeRef::Resolved(value_type) => {
-                    self.resolved_places(value_type, at, places);
+                    self.resolved_places(value_type, at, places, crate::check::test_exact::exact())
+                        .expect("within the fixture limits");
                     return;
                 }
                 ValueTypeRef::Native(_) | ValueTypeRef::Unit(_) => return,
@@ -5182,7 +5513,12 @@ mod stack_safe {
 
     /// The model of `records` as the package's own view admits it.
     fn model_of(package: &DomainPackage) -> crate::model::normalize::EffectiveView {
-        match normalize(package, ModelNormalizationLimits::UNLIMITED) {
+        match normalize(
+            package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("the package normalizes: {other:?}"),
         }
@@ -5319,7 +5655,13 @@ mod stack_safe {
 
     fn admitted(package: &DomainPackage) -> AdmittedModel {
         let view = model_of(package);
-        AdmittedModel::new(package, &view).expect("the view is the package's own")
+        AdmittedModel::new(
+            package,
+            &view,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .expect("the view is the package's own")
     }
 
     /// Every type reference the walks are asked about.
@@ -5355,7 +5697,9 @@ mod stack_safe {
         let model = admitted(&package);
         let mut rendered = 0;
         for reference in references(&package) {
-            let new = model.rendered(&reference);
+            let new = model
+                .rendered(&reference, crate::check::test_exact::exact())
+                .expect("within the fixture limits");
             assert_eq!(new, model.rendered_recursive(&reference), "{reference:?}");
             rendered += usize::from(new.is_some());
         }
@@ -5428,7 +5772,13 @@ mod stack_safe {
         let package = chain_package(DEPTH);
         let view = model_of(&package);
         on_small_stack(move || {
-            let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+            let model = AdmittedModel::new(
+                &package,
+                &view,
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
+            .expect("the view is the package's own");
             let places = model.clock_places();
             assert_eq!(places.len(), 1);
             assert_eq!(places[0].path.len(), DEPTH + 2);
@@ -5446,7 +5796,13 @@ mod stack_safe {
         let package = chain_package(DEPTH);
         let view = model_of(&package);
         on_small_stack(move || {
-            let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+            let model = AdmittedModel::new(
+                &package,
+                &view,
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
+            .expect("the view is the package's own");
             let top = key(&format!("R{DEPTH}"));
             assert!(model.type_bears_clock(&top, &mut Vec::new()));
             assert!(!model.type_bears_clock(&key("Call"), &mut Vec::new()));
@@ -5475,9 +5831,19 @@ mod stack_safe {
         let package = package(records);
         let view = model_of(&package);
         on_small_stack(move || {
-            let model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
+            let model = AdmittedModel::new(
+                &package,
+                &view,
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
+            .expect("the view is the package's own");
             let text = model
-                .rendered(&package_ref(&format!("M{DEPTH}")))
+                .rendered(
+                    &package_ref(&format!("M{DEPTH}")),
+                    crate::check::test_exact::exact(),
+                )
+                .expect("within the fixture limits")
                 .expect("the maps render");
             let expected = format!(
                 "{}ix://filament/native/Clock{}",

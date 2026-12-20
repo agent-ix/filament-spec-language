@@ -35,7 +35,17 @@ fn compile(source: &str) -> Result<ComposedUnit, Box<CompileRefusal>> {
 }
 
 fn int(lower: impl Into<Integer>, upper: impl Into<Integer>) -> ValueType {
-    ValueType::Int(IntegerInterval::new(lower.into(), upper.into()).expect("a nonempty interval"))
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    ValueType::Int(
+        IntegerInterval::construct(
+            lower.into(),
+            upper.into(),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .expect("a nonempty interval"),
+    )
 }
 
 /// The type of `u`'s parameter `x` in `compiled`.

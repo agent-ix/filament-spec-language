@@ -21,21 +21,20 @@ fn int(value: i64) -> Integer {
 /// The occurrences of `text` over fixture W's domain, derived in process and
 /// from IR's read; the two must be equal (FR-384-AC-3).
 fn derive(profiles: &str, text: &str, document: Vec<u8>) -> Vec<ProtocolOccurrence> {
-    let lowered = lower_with(document, profiles, text);
-    parity(&lowered)
+    let mut lowered = lower_with(document, profiles, text);
+    parity(&mut lowered)
 }
 
-fn parity(lowered: &Lowered) -> Vec<ProtocolOccurrence> {
+fn parity(lowered: &mut Lowered) -> Vec<ProtocolOccurrence> {
+    let (bounds, storage) = crate::emit::tests::execution();
     assert!(lowered.verified, "{}", lowered.text);
-    let in_process = lowered
-        .occurrences
-        .clone()
+    let in_process = std::mem::replace(&mut lowered.occurrences, Ok(Vec::new()))
         .unwrap_or_else(|refusal| panic!("{refusal:?}\n{}", lowered.text));
     let ir = lowered
         .ir
         .as_ref()
         .unwrap_or_else(|error| panic!("{error}\n{}", lowered.text));
-    let read_back = protocol_occurrence_schemas_from_read(ir)
+    let read_back = protocol_occurrence_schemas_from_read(ir, &bounds, &storage)
         .unwrap_or_else(|refusal| panic!("{refusal:?}\n{}", lowered.text));
     assert_eq!(in_process, read_back, "in-process/read-back parity");
     in_process
@@ -186,7 +185,7 @@ fn w_schema_holds_the_slots_the_owners_and_the_template() {
 
 /// The structural key of the selected `acme/orders` object type `name`.
 fn object_type(name: &str) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::emit::tests::node_key(
         "acme/orders",
         ["model", "object_type", &format!("ix://acme/orders/{name}")]
             .into_iter()
@@ -194,7 +193,6 @@ fn object_type(name: &str) -> filament_exact::NodeKey {
             .collect(),
         0,
     )
-    .expect("a structural key")
 }
 
 /// QSL-1579: each role slot carries the selected model type node it is `on`,
@@ -203,8 +201,9 @@ fn object_type(name: &str) -> filament_exact::NodeKey {
 #[trace("FR-384-AC-9", "TC-1064")]
 #[test]
 fn role_slots_carry_their_selected_model_type_through_read_back() {
-    let lowered = lower_with(document(), PROFILES_W, W);
-    let occurrence = only(parity(&lowered));
+    let (bounds, storage) = crate::emit::tests::execution();
+    let mut lowered = lower_with(document(), PROFILES_W, W);
+    let occurrence = only(parity(&mut lowered));
     let models: Vec<_> = occurrence
         .schema
         .roles
@@ -221,14 +220,15 @@ fn role_slots_carry_their_selected_model_type_through_read_back() {
         "each role slot names its authored model type"
     );
     let ir = lowered.ir.as_ref().expect("IR admits fixture W");
-    let graph = fsl_package_read::internal::read::wire_graph(ir).expect("wire identities decode");
+    let graph = fsl_package_read::internal::read::wire_graph(ir, &bounds, &storage)
+        .expect("wire identities decode");
     for (_, model) in &models {
         assert!(
             ir.resolved_graph()
                 .nodes
                 .iter()
                 .any(|node| &*node.semantic_form == "object_type"
-                    && graph.key(&node.node_id).ok().as_ref() == Some(model)),
+                    && graph.key(&node.node_id, &bounds, &storage).ok().as_ref() == Some(model)),
             "{model:?} is an emitted object type node"
         );
     }
@@ -704,6 +704,7 @@ fn workflow(name: &str) -> WorkflowInstanceIdentity<'_> {
 #[trace("FR-384-AC-11", "FR-048-AC-1", "TC-1064", "TC-132")]
 #[test]
 fn two_workflows_sharing_a_provider_bind_distinct_keys_that_return_their_values() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let occurrence = w();
     let polled = control(&occurrence, "Polled");
     let (key, owner) = (&polled.key, &polled.owner);
@@ -711,11 +712,11 @@ fn two_workflows_sharing_a_provider_bind_distinct_keys_that_return_their_values(
     let first = [int(0)];
     let o1 = occurrence
         .schema
-        .bind(workflow("O1"), key, owner, &first)
+        .bind(workflow("O1"), key, owner, &first, &bounds, &storage)
         .expect("O1 binds");
     let o2 = occurrence
         .schema
-        .bind(workflow("O2"), key, owner, &first)
+        .bind(workflow("O2"), key, owner, &first, &bounds, &storage)
         .expect("O2 binds");
     assert_ne!(o1, o2, "only the workflow identity differs");
     assert_eq!(o1.workflow().as_str(), "O1");
@@ -729,7 +730,7 @@ fn two_workflows_sharing_a_provider_bind_distinct_keys_that_return_their_values(
     let third = [int(2)];
     let later = occurrence
         .schema
-        .bind(workflow("O1"), key, owner, &third)
+        .bind(workflow("O1"), key, owner, &third, &bounds, &storage)
         .expect("ordinal 2 is inside [0, 3)");
     assert_ne!(o1, later, "only the ordinal differs");
     assert_eq!(later.repeat_ordinals(), third);
@@ -741,14 +742,32 @@ fn two_workflows_sharing_a_provider_bind_distinct_keys_that_return_their_values(
 #[trace("FR-384-AC-11", "FR-048-AC-1", "TC-1064", "TC-132")]
 #[test]
 fn each_repeat_dimension_admits_exactly_its_domain() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let refused =
         |dimension: usize, value: Integer| OccurrenceKeyError::RepeatOrdinal { dimension, value };
     let bind = |occurrence: &ProtocolOccurrence, name: &str, ordinals: &[Integer]| {
         let entry = control(occurrence, name);
         occurrence
             .schema
-            .bind(workflow("O1"), &entry.key, &entry.owner, ordinals)
-            .map(|bound| bound.repeat_ordinals().to_vec())
+            .bind(
+                workflow("O1"),
+                &entry.key,
+                &entry.owner,
+                ordinals,
+                &bounds,
+                &storage,
+            )
+            .map(|bound| {
+                bound
+                    .repeat_ordinals()
+                    .iter()
+                    .map(|value| {
+                        value
+                            .checked_copy(&bounds, &storage)
+                            .expect("the ordinal copies")
+                    })
+                    .collect::<Vec<_>>()
+            })
     };
 
     // Two nested iteration dimensions, outer [0, 3) and inner [0, 2).
@@ -818,6 +837,7 @@ fn each_repeat_dimension_admits_exactly_its_domain() {
 #[trace("FR-384-AC-13", "FR-048-AC-1", "TC-1064", "TC-132")]
 #[test]
 fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let occurrence = w();
     let schema = &occurrence.schema;
     let polled = control(&occurrence, "Polled");
@@ -827,14 +847,20 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
     let one = [int(1)];
 
     // UnknownNode: a key the schema holds no entry for.
-    let absent = filament_exact::NodeKey::new(
+    let absent = crate::emit::tests::node_key(
         "acme/orders",
         vec![filament_exact::PathSegment::Text("Nowhere".to_owned())],
         0,
-    )
-    .expect("a structural key");
+    );
     assert_eq!(
-        schema.bind(workflow("O1"), &absent, &ControlOwner::Structural, &[]),
+        schema.bind(
+            workflow("O1"),
+            &absent,
+            &ControlOwner::Structural,
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::UnknownNode { node: absent })
     );
     // The protocol clause is no control entry either.
@@ -843,7 +869,9 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
             workflow("O1"),
             &schema.workflow,
             &ControlOwner::Structural,
-            &[]
+            &[],
+            &bounds,
+            &storage
         ),
         Err(OccurrenceKeyError::UnknownNode {
             node: schema.workflow.clone(),
@@ -854,7 +882,14 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
     let payments = control(&occurrence, "Received").owner.clone();
     assert_ne!(payments, requested.owner);
     assert_eq!(
-        schema.bind(workflow("O1"), &requested.key, &payments, &[]),
+        schema.bind(
+            workflow("O1"),
+            &requested.key,
+            &payments,
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::WrongRole {
             expected: requested.owner.clone(),
             actual: payments.clone(),
@@ -865,7 +900,9 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
             workflow("O1"),
             &requested.key,
             &ControlOwner::Structural,
-            &[]
+            &[],
+            &bounds,
+            &storage
         ),
         Err(OccurrenceKeyError::WrongRole {
             expected: requested.owner.clone(),
@@ -873,7 +910,14 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
         })
     );
     assert_eq!(
-        schema.bind(workflow("O1"), &main.key, &requested.owner, &[]),
+        schema.bind(
+            workflow("O1"),
+            &main.key,
+            &requested.owner,
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::WrongRole {
             expected: ControlOwner::Structural,
             actual: requested.owner.clone(),
@@ -883,7 +927,14 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
     // RepeatCount: missing, surplus, and an ordinal for an entry with none.
     for ordinals in [&[][..], &[int(0), int(0)][..]] {
         assert_eq!(
-            schema.bind(workflow("O1"), &polled.key, &polled.owner, ordinals),
+            schema.bind(
+                workflow("O1"),
+                &polled.key,
+                &polled.owner,
+                ordinals,
+                &bounds,
+                &storage
+            ),
             Err(OccurrenceKeyError::RepeatCount {
                 expected: 1,
                 actual: ordinals.len(),
@@ -891,7 +942,14 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
         );
     }
     assert_eq!(
-        schema.bind(workflow("O1"), &requested.key, &requested.owner, &one),
+        schema.bind(
+            workflow("O1"),
+            &requested.key,
+            &requested.owner,
+            &one,
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::RepeatCount {
             expected: 0,
             actual: 1,
@@ -899,10 +957,24 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
     );
     // The exact counts bind.
     assert!(schema
-        .bind(workflow("O1"), &requested.key, &requested.owner, &[])
+        .bind(
+            workflow("O1"),
+            &requested.key,
+            &requested.owner,
+            &[],
+            &bounds,
+            &storage
+        )
         .is_ok());
     assert!(schema
-        .bind(workflow("O1"), &polled.key, &polled.owner, &one)
+        .bind(
+            workflow("O1"),
+            &polled.key,
+            &polled.owner,
+            &one,
+            &bounds,
+            &storage
+        )
         .is_ok());
 }
 
@@ -911,6 +983,7 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
 #[trace("FR-384-AC-13", "FR-048-AC-1", "TC-1064", "TC-132")]
 #[test]
 fn another_protocols_same_named_control_is_an_unknown_node() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let protocol = |name: &str| {
         format!(
             "protocol {name} using p over (input: M::Order) on origin {{\n\
@@ -933,11 +1006,24 @@ fn another_protocols_same_named_control_is_an_unknown_node() {
     assert_ne!(charge_a.key, charge_b.key);
     assert!(a
         .schema
-        .bind(workflow("O1"), &charge_a.key, &charge_a.owner, &[])
+        .bind(
+            workflow("O1"),
+            &charge_a.key,
+            &charge_a.owner,
+            &[],
+            &bounds,
+            &storage
+        )
         .is_ok());
     assert_eq!(
-        a.schema
-            .bind(workflow("O1"), &charge_b.key, &charge_b.owner, &[]),
+        a.schema.bind(
+            workflow("O1"),
+            &charge_b.key,
+            &charge_b.owner,
+            &[],
+            &bounds,
+            &storage
+        ),
         Err(OccurrenceKeyError::UnknownNode {
             node: charge_b.key.clone(),
         })
@@ -945,7 +1031,14 @@ fn another_protocols_same_named_control_is_an_unknown_node() {
     // The key names the protocol it was bound against.
     let key = b
         .schema
-        .bind(workflow("O1"), &charge_b.key, &charge_b.owner, &[])
+        .bind(
+            workflow("O1"),
+            &charge_b.key,
+            &charge_b.owner,
+            &[],
+            &bounds,
+            &storage,
+        )
         .expect("B binds its own control");
     assert_eq!(key.protocol(), &b.schema.workflow);
     assert_ne!(key.protocol(), &a.schema.workflow);
@@ -956,8 +1049,8 @@ fn another_protocols_same_named_control_is_an_unknown_node() {
 #[trace("FR-384-AC-14", "FR-048-AC-1", "TC-1064", "TC-132")]
 #[test]
 fn a_schema_exists_for_a_protocol_clause_only_with_one_entry_for_each_node() {
-    let lowered = lower_with(document(), PROFILES_W, W);
-    let occurrence = only(parity(&lowered));
+    let mut lowered = lower_with(document(), PROFILES_W, W);
+    let occurrence = only(parity(&mut lowered));
     let nodes = lowered.wire["semantic_graph"]["nodes"].as_array().unwrap();
     let count = |form: &str| {
         nodes

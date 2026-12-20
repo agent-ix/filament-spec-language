@@ -17,7 +17,8 @@ impl BarePackage<'_> {
         context: &TimedReadContext<'_, '_>,
     ) -> Result<CheckedPredicate, ProbabilityReadFailure> {
         context.work(1)?;
-        let (_, read, _) = self.probability_claim_read_in(claim, Some(context))?;
+        let (_, read, _) =
+            self.probability_claim_read_in(claim, ProbabilityRoute::Timed(context))?;
         let pending = || {
             ProbabilityReadFailure::Form(BareClauseRefusal::Pending {
                 fact: "probabilistic-clock-predicate",
@@ -32,7 +33,7 @@ impl BarePackage<'_> {
                 claim,
                 predicate,
                 declaration_index,
-                Some(context),
+                ProbabilityRoute::Timed(context),
             )?;
             return Ok(package_probabilistic_predicate(
                 claim.clone(),
@@ -63,7 +64,7 @@ impl BarePackage<'_> {
                 claim,
                 &data_node,
                 declaration_index,
-                Some(context),
+                ProbabilityRoute::Timed(context),
             )?;
             let frame_slots = data.projection().frame_slots();
             slots = slots.max(frame_slots);

@@ -8,7 +8,7 @@ use filament_contract_model::{
     BoundedDomainForm, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind, ClaimForm, ModelForm,
     SelectedExactIdentity,
 };
-use filament_exact::{IntegerInterval, Meter, ValueType};
+use filament_exact::ValueType;
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::ExpressionOwner;
 use std::cell::RefCell;
@@ -40,6 +40,13 @@ pub enum PlanSynthesisReadFailure {
     Shape(fsl_semantics::check::PackagePlanAdmissionFailure),
 }
 
+impl PlanSynthesisReadFailure {
+    /// The caller's stop, carried as the input owner's stop.
+    fn from_stop(stop: filament_exact::Stop) -> Self {
+        Self::Input(stop.into())
+    }
+}
+
 impl From<BareProtocolPreparationError> for PlanSynthesisReadFailure {
     fn from(original: BareProtocolPreparationError) -> Self {
         Self::Projection(original)
@@ -60,18 +67,13 @@ impl BarePackage<'_> {
         object: &filament_exact::EffectiveId,
         input: &mut InputPreparation<'_>,
     ) -> Result<bool, PlanSynthesisReadFailure> {
-        input.value_with_funding(|mut fund| {
-            for (key, identity) in view.type_identities() {
-                fund(filament_exact::ValueFundingRequest::Work { units: 1 })
-                    .map_err(filament_exact::ValueFundingError::Policy)?;
-                if object.compare_with_funding(identity, &mut fund)?.is_eq()
-                    && view.model_index().is_object_type(key)
-                {
-                    return Ok(true);
-                }
+        for (key, identity) in view.type_identities() {
+            input.work(0).map_err(PlanSynthesisReadFailure::from_stop)?;
+            if object == identity && view.model_index().is_object_type(key) {
+                return Ok(true);
             }
-            Ok(false)
-        }).map_err(PlanSynthesisReadFailure::Input)
+        }
+        Ok(false)
     }
 
     /// Read the original over binder from a selected temporal declaration.
@@ -81,14 +83,13 @@ impl BarePackage<'_> {
         declaration: &CheckedNodeId,
         graph: &WireGraph,
         input: &mut InputPreparation<'_>,
-        meter: &mut Meter,
     ) -> Result<CheckedNodeId, PlanSynthesisReadFailure> {
         use filament_contract_model::{CheckedTerm, TemporalForm, ValueForm};
         let package = self.package();
         let input = RefCell::new(input);
         let lookup = LookupPreparation::new(&input);
-        let caller = NativeExpressionCaller::new(&input, meter, &lookup);
-        let admission = SlotAdmission(Some(&caller));
+        let caller = NativeExpressionCaller::new(&input, &lookup);
+        let admission = SlotAdmission::Provision(&caller);
         let projected = (|| {
             let selected = caller.key(graph, declaration)?;
             let bad = || malformed(&admission, &selected);
@@ -105,8 +106,9 @@ impl BarePackage<'_> {
                 return Err(bad());
             };
             let parameter = reference(over).ok_or_else(bad)?;
-            if arguments.len() != 6 || caller.node_kind(package, parameter)?
-                != Some(CheckedNodeKind::Value(ValueForm::Parameter))
+            if arguments.len() != 6
+                || caller.node_kind(package, parameter)?
+                    != Some(CheckedNodeKind::Value(ValueForm::Parameter))
             {
                 return Err(bad());
             }
@@ -116,8 +118,10 @@ impl BarePackage<'_> {
             return Err(PlanSynthesisReadFailure::Input(original));
         }
         crate::reader_protocol_projection::preparation_finish(
-            &caller, projected.map_err(|original| admission.error(original)),
-        ).map_err(PlanSynthesisReadFailure::Projection)
+            &caller,
+            projected.map_err(|original| admission.error(original)),
+        )
+        .map_err(PlanSynthesisReadFailure::Projection)
     }
 
     /// Identify the selected native domain view by its authenticated object identity.
@@ -129,9 +133,11 @@ impl BarePackage<'_> {
         models: Option<&'a [fsl_semantics::model::intake::NormalizedModel]>,
         input: &mut InputPreparation<'_>,
     ) -> Result<&'a fsl_semantics::model::normalize::EffectiveView, PlanSynthesisReadFailure> {
-        let malformed = |locus| PlanSynthesisReadFailure::Shape(
-            fsl_semantics::check::PackagePlanAdmissionFailure::Malformed(locus),
-        );
+        let malformed = |locus| {
+            PlanSynthesisReadFailure::Shape(
+                fsl_semantics::check::PackagePlanAdmissionFailure::Malformed(locus),
+            )
+        };
         let models = models.ok_or_else(|| malformed("missing-model-views"))?;
         if !synthesis.belongs_to(self) {
             return Err(BareProtocolPreparationError::ForeignWorld.into());
@@ -139,16 +145,14 @@ impl BarePackage<'_> {
         let Some(grammar) = synthesis.grammar() else {
             return Err(malformed("plan-grammar-model"));
         };
-        input.value_with_funding(|mut fund| {
+        let selected = (|| {
             let mut selected: Option<&fsl_semantics::model::normalize::EffectiveView> = None;
             for model in models {
-                fund(filament_exact::ValueFundingRequest::Work { units: 1 })
-                    .map_err(filament_exact::ValueFundingError::Policy)?;
+                input.work(0)?;
                 let view = model.view();
                 for (key, identity) in view.type_identities() {
-                    if grammar.compare_with_funding(identity, &mut fund)?.is_eq()
-                        && view.model_index().is_object_type(key)
-                    {
+                    input.work(0)?;
+                    if grammar == identity && view.model_index().is_object_type(key) {
                         if selected.is_some_and(|found| !std::ptr::eq(found, view)) {
                             return Ok(None);
                         }
@@ -156,10 +160,10 @@ impl BarePackage<'_> {
                     }
                 }
             }
-            Ok(selected)
-        })
-        .map_err(PlanSynthesisReadFailure::Input)?
-        .ok_or_else(|| malformed("plan-grammar-model"))
+            Ok::<_, filament_exact::Stop>(selected)
+        })()
+        .map_err(PlanSynthesisReadFailure::from_stop)?;
+        selected.ok_or_else(|| malformed("plan-grammar-model"))
     }
 
     /// Admit the existing checked metadata through S3 on the original native input.
@@ -181,15 +185,24 @@ impl BarePackage<'_> {
             return Err(BareProtocolPreparationError::ForeignWorld.into());
         }
         let (Some(grammar), Some(candidate)) = (synthesis.grammar(), synthesis.plan_type()) else {
-            return Err(PlanSynthesisReadFailure::Shape(PackagePlanAdmissionFailure::Malformed(
-                "missing-plan-grammar",
-            )));
+            return Err(PlanSynthesisReadFailure::Shape(
+                PackagePlanAdmissionFailure::Malformed("missing-plan-grammar"),
+            ));
         };
-        input.value_with_funding(|fund| fsl_semantics::check::admit_package_plan(
-            world.types(), world.enum_members(), view, operations, probabilities,
-            grammar, candidate, source, field_model, fund,
-        ))
-        .map_err(PlanSynthesisReadFailure::Input)?
+        fsl_semantics::check::admit_package_plan(
+            world.types(),
+            world.enum_members(),
+            view,
+            operations,
+            probabilities,
+            grammar,
+            candidate,
+            source,
+            field_model,
+            input.bounds(),
+            input.storage_owner(),
+        )
+        .map_err(PlanSynthesisReadFailure::from_stop)?
         .map_err(PlanSynthesisReadFailure::Shape)
     }
 
@@ -205,7 +218,6 @@ impl BarePackage<'_> {
         world: &BareWorld,
         graph: &WireGraph,
         input: &mut InputPreparation<'_>,
-        meter: &mut Meter,
     ) -> Result<crate::BareStateClause, PlanSynthesisReadFailure> {
         if !world.belongs_to(self) {
             return Err(BareProtocolPreparationError::ForeignWorld.into());
@@ -213,9 +225,8 @@ impl BarePackage<'_> {
         let (_, identities) = self.witness()?;
         let input = RefCell::new(input);
         let lookup = LookupPreparation::new(&input);
-        let caller = NativeExpressionCaller::new(&input, meter, &lookup);
-        let admission = SlotAdmission(Some(&caller));
-        let mut setup = None;
+        let caller = NativeExpressionCaller::new(&input, &lookup);
+        let admission = SlotAdmission::Provision(&caller);
         let projected = self.project_state_clause_using(
             clause,
             name,
@@ -230,26 +241,32 @@ impl BarePackage<'_> {
                     self.dependency_views(),
                     graph,
                     &lookup,
-                ).map_err(|original| {
-                    setup = Some(original);
+                )
+                .map_err(|original| {
                     BareProtocolPreparationError::Identity(
-                        crate::wire_id::WireGraphPreparationError::Denied,
+                        crate::reader_protocol_projection::native_index::diagnostic_failure(
+                            original,
+                        ),
                     )
                 })
             },
             |projection, root, _node| {
                 if projection.has_unrepresented_types_with(world.types(), &caller)? {
-                    return Err(admission.missing_type(self.package().name(), admission.key_copy(root)?)?);
+                    return Err(
+                        admission.missing_type(self.package().name(), admission.key_copy(root)?)?
+                    );
                 }
                 Ok(())
             },
         );
-        if let Some(original) = setup.or_else(|| caller.take_native_failure()) {
+        if let Some(original) = caller.take_native_failure() {
             return Err(PlanSynthesisReadFailure::Input(original));
         }
         crate::reader_protocol_projection::preparation_finish(
-            &caller, projected.map_err(|original| admission.error(original)),
-        ).map_err(PlanSynthesisReadFailure::Projection)
+            &caller,
+            projected.map_err(|original| admission.error(original)),
+        )
+        .map_err(PlanSynthesisReadFailure::Projection)
     }
 
     /// Read a selected state-model plan declaration using the original world,
@@ -266,7 +283,6 @@ impl BarePackage<'_> {
         world: &BareWorld,
         graph: &WireGraph,
         input: &mut InputPreparation<'_>,
-        meter: &mut Meter,
     ) -> Result<BareSynthesis, PlanSynthesisReadFailure> {
         if !world.belongs_to(self) {
             return Err(BareProtocolPreparationError::ForeignWorld.into());
@@ -285,8 +301,8 @@ impl BarePackage<'_> {
             &lookup,
         )
         .map_err(PlanSynthesisReadFailure::Input)?;
-        let caller = NativeExpressionCaller::new(&input, meter, &lookup);
-        let admission = SlotAdmission(Some(&caller));
+        let caller = NativeExpressionCaller::new(&input, &lookup);
+        let admission = SlotAdmission::Provision(&caller);
         let result = (|| {
             let selected = caller.key(graph, declaration)?;
             let malformed = || malformed(&admission, &selected);
@@ -353,8 +369,14 @@ impl BarePackage<'_> {
                     _ => Err(malformed()),
                 }
             };
-            let domain =
-                IntegerInterval::new(bound("min")?, bound("max")?).map_err(|_| malformed())?;
+            let domain = crate::exact::interval(
+                bound("min")?,
+                bound("max")?,
+                caller.bounds(),
+                caller.storage_budget(),
+            )
+            .map_err(|stop| caller.stop(stop))?
+            .ok_or_else(malformed)?;
             let candidate = caller.key(graph, candidate_id)?;
             let satisfies_key = caller.key(graph, satisfies_id)?;
             let project =
@@ -382,7 +404,8 @@ impl BarePackage<'_> {
             };
             let record = world
                 .types()
-                .composite(caller.copy_key(record)?)
+                .composite(record, caller.bounds(), caller.storage_budget())
+                .map_err(|stop| caller.stop(stop))?
                 .ok_or_else(malformed)?;
             if !matches!(record.shape(), CompositeShape::Record(_)) {
                 return Err(malformed());
@@ -487,7 +510,9 @@ fn read_plan_population_bounds(
         if caller.node_kind(package, declared)?
             != Some(CheckedNodeKind::Relation(RelationForm::Population))
             || caller.node_kind(package, domain)?
-                != Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::ModelPopulation))
+                != Some(CheckedNodeKind::BoundedDomain(
+                    BoundedDomainForm::ModelPopulation,
+                ))
         {
             return Err(malformed());
         }
@@ -498,11 +523,11 @@ fn read_plan_population_bounds(
             }
         }
         let declared = caller.key(graph, declared)?;
-        let (original, catalog_members) = bare.population_types_with(&declared, caller)?
+        let (original, catalog_members) = bare
+            .population_types_with(&declared, caller)?
             .ok_or_else(&malformed)?;
-        let (member, maximum) = admission.map_projection_result(
-            walker.plan_population_descriptor_with(domain, caller),
-        )?;
+        let (member, maximum) = admission
+            .map_projection_result(walker.plan_population_descriptor_with(domain, caller))?;
         let (ValueType::Reference(member), Some(maximum)) = (&member, maximum) else {
             return Err(malformed());
         };
@@ -516,10 +541,16 @@ fn read_plan_population_bounds(
         if !agreed {
             return Err(malformed());
         }
-        admission.push(&mut bounds, (DeclarationKey {
-            package: caller.text(&original.package)?,
-            node: caller.text(&original.node)?,
-        }, maximum))?;
+        admission.push(
+            &mut bounds,
+            (
+                DeclarationKey {
+                    package: caller.text(&original.package)?,
+                    node: caller.text(&original.node)?,
+                },
+                maximum,
+            ),
+        )?;
     }
     Ok(bounds)
 }

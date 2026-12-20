@@ -55,7 +55,6 @@ pub use timed_window::{
     IntoWindowAtomReading, Read, Stamp, Undefined, WindowAtomReading, WindowAtomStop, WindowClaim,
     WindowFault, WindowRefusal, WindowState, WindowValue,
 };
-pub use translate::UNMETERED;
 pub use translate::{
     translate, translate_body, translate_counted, translate_itself, translate_negation,
     translate_per_activation, translate_position_clause, translate_position_negation, AtomSymmetry,

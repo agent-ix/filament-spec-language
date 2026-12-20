@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::DiagnosticBudget;
 
 use super::admission::ProjectionStop;
@@ -36,22 +35,11 @@ impl Bindings {
         }
     }
 
-    fn admit_lookup(
-        &self,
-        owner: &DiagnosticBudget,
-        searches: usize,
-    ) -> Result<(), ProjectionStop> {
-        // A full linear key scan bounds each native tree search. Keys here
-        // are the fixed native ProtocolNodeId, not recursive source identities.
-        let comparisons = self
-            .entries
-            .len()
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(searches))
-            .ok_or_else(size_overflow)?;
-        let comparisons = u64::try_from(comparisons).map_err(|_| size_overflow())?;
+    fn admit_lookup(&self, owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
         owner
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(comparisons)))
+            .bounds()
+            .poll()
+            .map_err(fsl_foundation::budget::BudgetStop::from)
             .map_err(ProjectionStop::Owned)
     }
 
@@ -60,7 +48,7 @@ impl Bindings {
         node: ProtocolNodeId,
         owner: &DiagnosticBudget,
     ) -> Result<Binding, ProjectionStop> {
-        self.admit_lookup(owner, 1)?;
+        self.admit_lookup(owner)?;
         Ok(self
             .entries
             .get(&node)
@@ -74,7 +62,7 @@ impl Bindings {
         value: Binding,
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
-        self.admit_lookup(owner, 2)?;
+        self.admit_lookup(owner)?;
         if !self.entries.contains_key(&node) {
             owner
                 .retain(entry_bytes()?)
@@ -87,7 +75,9 @@ impl Bindings {
     pub(super) fn fork(&self, owner: &DiagnosticBudget) -> Result<Self, ProjectionStop> {
         let entries = u64::try_from(self.entries.len()).map_err(|_| size_overflow())?;
         owner
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(entries)))
+            .bounds()
+            .poll()
+            .map_err(fsl_foundation::budget::BudgetStop::from)
             .map_err(ProjectionStop::Owned)?;
         let header = 256;
         let bytes = entries
@@ -117,7 +107,7 @@ impl Bindings {
         &'a self,
         owner: &DiagnosticBudget,
     ) -> Result<impl Iterator<Item = (ProtocolNodeId, Binding)> + 'a, ProjectionStop> {
-        self.admit_lookup(owner, 1)?;
+        self.admit_lookup(owner)?;
         Ok(self.entries.iter().map(|(node, binding)| (*node, *binding)))
     }
 
@@ -132,7 +122,7 @@ impl Bindings {
         E: From<ProjectionStop>,
         F: FnMut(ProtocolNodeId, Binding) -> Result<bool, E>,
     {
-        self.admit_lookup(owner, 1)?;
+        self.admit_lookup(owner)?;
         let mut stopped = None;
         self.entries.retain(|node, binding| {
             if stopped.is_some() {

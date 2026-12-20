@@ -6,7 +6,7 @@
 use fsl_replay_base::request::ByteProvisionExt as _;
 use std::collections::BTreeSet;
 
-use filament_exact::{NodeKey, ObjectReference, ValueType};
+use filament_exact::{Bounds, NodeKey, ObjectReference, Stop, StorageBudget, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::source::provenance::RawSourceRef;
@@ -18,17 +18,25 @@ use fsl_semantics::model::observation::{
 
 use super::argument::ReferenceModel;
 use super::refusal::fault;
-use super::{Declaring, ObjectEnvironmentFailure, Recompiled, ReplayRefusal, Unresolved};
+use super::{
+    stop_refusal, Declaring, ObjectEnvironmentFailure, Recompiled, ReplayRefusal, Unresolved,
+};
+use fsl_eval::context::EvalContext;
 use fsl_replay_certificate_check::request::ReplayRequest;
 
 /// Whether a parameter of `declared` holds a `Reference`, directly or nested
 /// in an `Option`, record, tuple, union or collection.
-pub(super) fn holds_reference(types: &TypeEnvironment, declared: &[ValueType]) -> bool {
+pub(super) fn holds_reference(
+    types: &TypeEnvironment,
+    declared: &[ValueType],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     let mut pending: Vec<&ValueType> = declared.iter().collect();
     let mut entered = BTreeSet::new();
     while let Some(value_type) = pending.pop() {
         match value_type {
-            ValueType::Reference(_) => return true,
+            ValueType::Reference(_) => return Ok(true),
             ValueType::Option(payload) => pending.push(payload),
             ValueType::Collection(collection) => pending.push(collection.element()),
             ValueType::Map(map) => pending.push(map.values()),
@@ -36,7 +44,7 @@ pub(super) fn holds_reference(types: &TypeEnvironment, declared: &[ValueType]) -
                 if !entered.insert(declaration.clone()) {
                     continue;
                 }
-                let Some(composite) = types.composite(declaration.clone()) else {
+                let Some(composite) = types.composite(declaration, bounds, storage)? else {
                     continue;
                 };
                 match composite.shape() {
@@ -69,18 +77,29 @@ pub(super) fn holds_reference(types: &TypeEnvironment, declared: &[ValueType]) -
             | ValueType::Timestamp => {}
         }
     }
-    false
+    Ok(false)
 }
 
 /// FR-106's refusal or incomplete record is the environment's; a broken
 /// admission invariant stays a fault (ADR-013 C-09), as every other admission
-/// does.
-pub(super) fn environment_refusal(failure: AdmissionFailure) -> ReplayRefusal {
+/// does. A stop of the caller's bounds is carried as the route's stop.
+pub(super) fn environment_refusal(
+    failure: AdmissionFailure,
+    ctx: &EvalContext<'_>,
+) -> ReplayRefusal {
+    environment_refusal_or_stop(failure).unwrap_or_else(|stop| stop_refusal(ctx, stop))
+}
+
+/// [`environment_refusal`] for a caller that carries the stop itself.
+pub(super) fn environment_refusal_or_stop(
+    failure: AdmissionFailure,
+) -> Result<ReplayRefusal, Stop> {
     match failure {
-        AdmissionFailure::Fault(_) => ReplayRefusal::Admission(failure),
-        AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
-            ReplayRefusal::ObjectEnvironment(ObjectEnvironmentFailure::Admission(failure))
-        }
+        AdmissionFailure::Stopped(stop) => Err(stop),
+        AdmissionFailure::Fault(_) => Ok(ReplayRefusal::Admission(failure)),
+        AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => Ok(
+            ReplayRefusal::ObjectEnvironment(ObjectEnvironmentFailure::Admission(failure)),
+        ),
     }
 }
 
@@ -94,6 +113,7 @@ pub(super) fn admit(
     function: NodeKey,
     references: &[(usize, ObjectReference)],
     limits: &fsl_replay_base::limits::CallerLimits,
+    ctx: &EvalContext<'_>,
 ) -> Result<ObjectEnvironment, ReplayRefusal> {
     if request.object_environment().is_none() {
         return Err(fault("environment-admitted-only-when-named"));
@@ -107,6 +127,7 @@ pub(super) fn admit(
         function,
         references,
         limits,
+        ctx,
     )
 }
 
@@ -119,6 +140,7 @@ pub(super) fn admit_from_projection(
     function: NodeKey,
     references: &[(usize, ObjectReference)],
     limits: &fsl_replay_base::limits::CallerLimits,
+    ctx: &EvalContext<'_>,
 ) -> Result<ObjectEnvironment, ReplayRefusal> {
     let Some(named) = request.object_environment() else {
         return Err(fault("environment-admitted-only-when-named"));
@@ -142,8 +164,10 @@ pub(super) fn admit_from_projection(
         &selected,
         limits.observation,
         &held,
+        ctx.bounds(),
+        ctx.builder(),
     )
-    .map_err(environment_refusal)?;
+    .map_err(|failure| environment_refusal(failure, ctx))?;
 
     let unit = request
         .sources()
@@ -158,7 +182,8 @@ pub(super) fn admit_from_projection(
         role: ObservationRole::Current,
         origin: ObservationOrigin::Document(selected),
     };
-    let bundle = ResolveBundle::over(&environment, &key, types).map_err(environment_refusal)?;
+    let bundle = ResolveBundle::over(&environment, &key, types, ctx.bounds(), ctx.builder())
+        .map_err(|failure| environment_refusal(failure, ctx))?;
     for (position, reference) in references {
         let resolution = match bundle.resolve(reference) {
             Resolution::Present => continue,

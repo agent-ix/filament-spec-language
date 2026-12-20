@@ -2,14 +2,13 @@
 //! Original finite Given laws before free completion or any physical wait.
 
 use super::{
-    enabled_physical_identities, physical_choices, physical_template_identities, unavailable,
-    Budget, Error, Frame,
+    enabled_physical_identities, physical_choices, physical_template_identities, timed_stop_error,
+    unavailable, Budget, Error, Frame,
 };
 use crate::{ClockPlace, Schedule};
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_eval::simulation::model::{GuardedStep, ScheduledIdentity, TimedState, TimedSystem};
 use ix_trace_rs::implements;
-use num_traits::ToPrimitive;
 
 type QualifiedChoices<Post, ScheduleMetadata, Identity, Probability, Pending> = (
     Vec<PhysicalChoice<Post, ScheduleMetadata, Identity, Probability, Pending>>,
@@ -31,15 +30,14 @@ pub(super) fn after_integral_delay(
     ticks: u64,
     scale: u64,
     caps: &[u64],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<Frame>, Error> {
-    let delay =
-        Rational::new(Integer::from(ticks), Integer::from(scale)).map_err(|_| unavailable())?;
+    let delay = super::fraction(ticks, scale, budget.meter)?;
     let point = frame.physical(timed, scale, budget)?;
     budget.work(1)?;
     if timed
-        .delay(&point, &delay)
-        .map_err(super::reset_long_run::timed_stop)?
+        .delay(&point, &delay, &mut budget.meter.ctx_mut())
+        .map_err(|stop| timed_stop_error(budget.meter, stop))?
         .is_none()
     {
         return Ok(None);
@@ -53,7 +51,10 @@ pub(super) fn after_integral_delay(
         live_caps.push(bound.checked_add(1).ok_or_else(unavailable)?);
     }
     budget.retain(live_caps.len().saturating_mul(192))?;
-    let values = frame.region.representative(scale).ok_or_else(unavailable)?;
+    let values = frame
+        .region
+        .representative(scale, budget.meter)?
+        .ok_or_else(unavailable)?;
     let mut after = Vec::with_capacity(values.len());
     for value in values {
         budget.work(1)?;
@@ -65,8 +66,8 @@ pub(super) fn after_integral_delay(
         crate::probability_certificate::document::check_scalar(&value, budget.limits)?;
         after.push(value);
     }
-    let region =
-        super::CheckerRegion::from_valuation(&after, &live_caps, scale).ok_or_else(unavailable)?;
+    let region = super::CheckerRegion::from_valuation(&after, &live_caps, scale, budget.meter)?
+        .ok_or_else(unavailable)?;
     if frame.corner.len() != live_caps.len() {
         return Err(unavailable());
     }
@@ -107,7 +108,7 @@ pub(super) fn conditioned_racers(
     timed: &TimedSystem<'_, '_>,
     scale: u64,
     caps: &[u64],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<Racer>, Error> {
     conditioned_racers_with(ready, timed, scale, caps, None, budget)
 }
@@ -125,7 +126,7 @@ pub(super) fn conditioned_racers_at_point(
     ready: &Frame,
     actual: &TimedState,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<Racer>, Error> {
     super::plans::authenticate_ready(ready, actual, source, budget)?;
     conditioned_racers_with(
@@ -150,7 +151,7 @@ fn conditioned_racers_with(
     scale: u64,
     caps: &[u64],
     actual: Option<&TimedState>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<Racer>, Error> {
     if ready.commit.is_some() {
         return Err(unavailable());
@@ -202,11 +203,11 @@ fn conditioned_racers_with(
             return Err(unavailable());
         };
         let mut eligible = Vec::new();
-        let mut mass = Rational::from_integer(Integer::from(0_u64));
+        let mut mass = budget.meter.integer(0)?;
         for (delay, probability) in support {
             budget.work(1)?;
             crate::probability_certificate::document::check_scalar(probability, budget.limits)?;
-            if probability < &Rational::from_integer(Integer::from(0_u64)) {
+            if budget.meter.lt(probability, &budget.meter.integer(0)?)? {
                 return Err(unavailable());
             }
             if probability.is_zero() {
@@ -214,7 +215,6 @@ fn conditioned_racers_with(
             }
             let ticks = budget
                 .ticks(delay, scale)?
-                .as_big()
                 .to_u64()
                 .ok_or_else(unavailable)?;
             if let Some(actual) = actual {
@@ -272,7 +272,7 @@ fn conditioned_racers_with(
                 budget.cancel,
             )?;
             crate::probability_certificate::document::check_scalar(&mass, budget.limits)?;
-            eligible.push((ticks, probability.clone()));
+            eligible.push((ticks, probability));
         }
         if eligible.is_empty() {
             continue;
@@ -281,7 +281,7 @@ fn conditioned_racers_with(
         let mut normalized: Vec<(u64, Rational)> = Vec::new();
         for (ticks, probability) in eligible {
             let probability = crate::probability_certificate::document::arithmetic(
-                filament_exact::RationalArithmetic::Divide(&probability, &mass),
+                filament_exact::RationalArithmetic::Divide(probability, &mass),
                 budget.meter,
                 budget.cancel,
             )?;
@@ -330,8 +330,8 @@ fn conditioned_racers_with(
 )]
 pub(super) fn public_vectors(
     racers: &[Racer],
-    budget: &mut Budget<'_>,
-    mut emit: impl FnMut(Vec<(Schedule, u64)>, Rational, &mut Budget<'_>) -> Result<(), Error>,
+    budget: &mut Budget<'_, '_>,
+    mut emit: impl FnMut(Vec<(Schedule, u64)>, Rational, &mut Budget<'_, '_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if racers.iter().any(|racer| racer.support.is_empty()) {
         return Err(unavailable());
@@ -355,7 +355,7 @@ pub(super) fn public_vectors(
                 .saturating_mul(std::mem::size_of::<(Schedule, u64)>()),
         )?;
         let mut vector = Vec::with_capacity(racers.len());
-        let mut probability = Rational::from_integer(Integer::from(1_u64));
+        let mut probability = budget.meter.integer(1)?;
         for (racer, selected) in racers.iter().zip(&at) {
             budget.work(1)?;
             let (ticks, weight) = racer.support.get(*selected).ok_or_else(unavailable)?;
@@ -403,7 +403,7 @@ pub(super) fn draw_public(
     key: &ProbabilityProductKey,
     current: &SourceNode,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     let super::SourceContext {
         timed, caps, scale, ..
@@ -460,7 +460,7 @@ pub(super) fn draw_public(
         SourceAction {
             choice: ProductAction::Identity(representative),
             successors,
-            elapsed: Rational::from_integer(Integer::from(0_u64)),
+            elapsed: budget.meter.integer(0)?,
             taken: None,
             observed: false,
         },
@@ -478,7 +478,7 @@ pub(super) fn commit_fixed_race(
     current: &SourceNode,
     _original: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let super::SourceContext { timed, caps, .. } = *source;
     let GeneralLongRunControl::Given { held, ready, given } = &current.control else {
@@ -540,10 +540,11 @@ pub(super) fn commit_fixed_race(
             super::SourceAction::deterministic(
                 ProductAction::PostState(fire),
                 wait,
-                Rational::from_integer(Integer::from(0_u64)),
+                budget.meter.integer(0)?,
                 None,
                 false,
-            ),
+                budget.meter,
+            )?,
             budget,
         )?;
     }
@@ -558,7 +559,7 @@ pub(super) fn wait(
     key: &ProbabilityProductKey,
     current: &SourceNode,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let super::SourceContext { timed, scale, .. } = *source;
     let GeneralLongRunControl::Wait { fire, .. } = &current.control else {
@@ -579,10 +580,11 @@ pub(super) fn wait(
             super::SourceAction::deterministic(
                 ProductAction::PostState(fire.clone()),
                 fire.clone(),
-                Rational::from_integer(Integer::from(0_u64)),
+                budget.meter.integer(0)?,
                 None,
                 false,
-            ),
+                budget.meter,
+            )?,
             budget,
         );
     }
@@ -617,7 +619,7 @@ pub(super) fn wait(
     };
     graph.action(
         key,
-        super::SourceAction::deterministic(choice, next, elapsed, None, false),
+        super::SourceAction::deterministic(choice, next, elapsed, None, false, budget.meter)?,
         budget,
     )
 }
@@ -633,7 +635,7 @@ pub(super) fn dispatch(
     choices: Vec<PhysicalChoice>,
     original: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     if let filament_checked::model::probabilistic::ProbScheduler::Workload(workload) =
         &original.scheduler()
@@ -661,7 +663,7 @@ pub(super) fn operation_row(
     current: &SourceNode,
     choice: PhysicalChoice,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<SourceAction, Error> {
     let (fire, remaining) = match &current.control {
         GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
@@ -741,7 +743,7 @@ pub(super) fn operation_row(
     Ok(SourceAction {
         choice: ProductAction::Identity(choice.schedule),
         successors,
-        elapsed: Rational::from_integer(Integer::from(0_u64)),
+        elapsed: budget.meter.integer(0)?,
         taken: None,
         observed: false,
     })
@@ -759,7 +761,7 @@ pub(super) fn tied(
     current: &SourceNode,
     claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let super::SourceContext { timed, caps, .. } = *source;
     let GeneralLongRunControl::Tied {
@@ -842,10 +844,11 @@ pub(super) fn tied(
             super::SourceAction::deterministic(
                 ProductAction::PostState(target.clone()),
                 target,
-                Rational::from_integer(Integer::from(0_u64)),
+                budget.meter.integer(0)?,
                 None,
                 false,
-            ),
+                budget.meter,
+            )?,
             budget,
         )?;
         if matches!(
@@ -875,7 +878,7 @@ pub(super) fn remaining_choices(
     remaining: &[Schedule],
     workload: bool,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(Vec<PhysicalChoice>, Vec<Schedule>), Error> {
     validate_remaining(original, remaining)?;
     let choices = match actual {
@@ -917,7 +920,7 @@ fn remaining_from_qualified<
     original: &[Schedule],
     remaining: &[Schedule],
     workload: bool,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<QualifiedChoices<Post, ScheduleMetadata, Identity, Probability, Pending>, Error> {
     validate_remaining(original, remaining)?;
     choices.retain(|choice| remaining.binary_search(choice.schedule.borrow()).is_ok());
@@ -977,7 +980,7 @@ pub(super) fn ordered_tree(
     original: &[Schedule],
     initial_choices: &[super::PhysicalChoice],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     let alternatives = ordered_trees_with(
         cell.fork(budget)?,
@@ -1019,7 +1022,7 @@ pub(super) fn ordered_trees_at_ready(
     ages: &[law_cell::Age],
     due: &[Schedule],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<LawCell>, Error> {
     super::plans::authenticate_ready(ready, symbolic.0, source, budget)?;
     if due.is_empty() {
@@ -1081,7 +1084,7 @@ struct SymbolicNodeInput<'a> {
 fn fork_pending(
     pending: &[PendingTree],
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PendingTree>, Error> {
     let mut result = budget.vector(pending.len())?;
     for (frame, point, ages, remaining, initial) in pending {
@@ -1108,15 +1111,20 @@ fn fork_pending(
 fn fork_point(
     point: &TimedState,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<TimedState, Error> {
     let mut clocks = budget.vector(point.clocks().values().len())?;
     for value in point.clocks().values() {
-        clocks.push(budget.rational_copy(timed, value)?);
+        clocks.push(budget.rational_copy(value)?);
     }
     Ok(TimedState::new(
         budget.state_copy(timed, point.discrete())?,
-        fsl_eval::simulation::model::ClockValuation::new(clocks),
+        fsl_eval::simulation::model::ClockValuation::new(
+            clocks,
+            budget.meter.bounds(),
+            budget.meter.storage(),
+        )
+        .map_err(|stop| budget.meter.stop_error(stop))?,
     ))
 }
 
@@ -1135,7 +1143,7 @@ pub(super) fn ordered_trees_with(
     before: &[law_cell::Age],
     remaining: &[Schedule],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<LawCell>, Error> {
     let (actual, symbolic, initial_choices): ObservationParts<'_> = match observation {
         OrderedTreeObservation::Initial(choices) => (None, None, Some(choices)),
@@ -1277,11 +1285,10 @@ pub(super) fn ordered_trees_with(
                 for post in &draw.posts {
                     if finite {
                         for (prior, pending) in &branches {
-                            for part in post
-                                .parts()
-                                .iter()
-                                .filter(|part| part.iter().all(|atom| atom.holds(point.clocks())))
-                            {
+                            for part in post.parts() {
+                                if !super::all_hold(part, point.clocks(), budget.meter)? {
+                                    continue;
+                                }
                                 budget.work(1)?;
                                 let mut branch = prior.fork(budget)?;
                                 if !branch.constraints(None, &before, part, scale, budget)? {
@@ -1297,8 +1304,12 @@ pub(super) fn ordered_trees_with(
                                 let mut candidate = budget.vector(1)?;
                                 candidate.push(budget.step_copy(timed, post)?);
                                 let mut posts = timed
-                                    .steps_over_candidates(candidate, point)
-                                    .map_err(super::reset_long_run::timed_stop)?;
+                                    .steps_over_candidates(
+                                        candidate,
+                                        point,
+                                        &mut budget.meter.ctx_mut(),
+                                    )
+                                    .map_err(|stop| timed_stop_error(budget.meter, stop))?;
                                 budget.work(0)?;
                                 let Some((_, reached)) = posts.pop() else {
                                     continue;
@@ -1330,11 +1341,14 @@ pub(super) fn ordered_trees_with(
                     } else {
                         for (branch, pending) in &mut branches {
                             budget.work(1)?;
-                            let Some(part) = post
-                                .parts()
-                                .iter()
-                                .find(|part| part.iter().all(|atom| atom.holds(point.clocks())))
-                            else {
+                            let mut holding = None;
+                            for part in post.parts() {
+                                if super::all_hold(part, point.clocks(), budget.meter)? {
+                                    holding = Some(part);
+                                    break;
+                                }
+                            }
+                            let Some(part) = holding else {
                                 return Ok(Vec::new());
                             };
                             if !branch.constraints(None, &before, part, scale, budget)? {
@@ -1389,7 +1403,7 @@ type SymbolicChoice<'a> =
 #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
 fn fork_choices<'a>(
     choices: &[SymbolicChoice<'a>],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<SymbolicChoice<'a>>, Error> {
     let mut result = budget.vector(choices.len())?;
     for choice in choices {
@@ -1420,7 +1434,7 @@ fn split_conjunction(
     ages: &[law_cell::Age],
     atoms: &[fsl_eval::simulation::model::PlaceConstraint],
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<(bool, LawCell)>, Error> {
     let mut cases = budget.vector(1)?;
     cases.push((true, cell));
@@ -1463,7 +1477,7 @@ fn split_post(
     source: &super::SourceContext<'_, '_, '_>,
     after: &mut Option<Vec<law_cell::Age>>,
     invariants: &mut Option<Vec<fsl_eval::simulation::model::PlaceConstraint>>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<(bool, LawCell)>, Error> {
     let mut cases = budget.vector(1)?;
     cases.push((false, cell));
@@ -1532,7 +1546,7 @@ fn symbolic_choices<'a, Post: std::borrow::Borrow<GuardedStep>>(
     remaining: &[Schedule],
     templates: &'a [PhysicalChoice<Post>],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<(LawCell, Vec<SymbolicChoice<'a>>)>, Error> {
     let mut empty: Vec<SymbolicChoice<'a>> = budget.vector(templates.len())?;
     for template in templates
@@ -1636,7 +1650,7 @@ fn symbolic_node(
     scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     result: &mut Vec<(LawCell, Vec<PendingTree>)>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let pre_live = budget.live_places(source.timed, &node.frame.state)?;
     if node.initial {
@@ -1673,7 +1687,7 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
     scheduler: &filament_checked::model::probabilistic::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
     result: &mut Vec<(LawCell, Vec<PendingTree>)>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let SymbolicNodeInput {
         cell,
@@ -1893,9 +1907,9 @@ struct PendingSymbolicPost<'a> {
 #[implements("FR-196-AC-28", "FR-921-AC-33", "FSpec-FR-725-AC-18", "FR-204-AC-45")]
 fn queue_symbolic_post(
     mut post: PendingSymbolicPost<'_>,
-    ages: impl FnOnce(&mut Budget<'_>) -> Result<Vec<law_cell::Age>, Error>,
+    ages: impl FnOnce(&mut Budget<'_, '_>) -> Result<Vec<law_cell::Age>, Error>,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PendingTree>, Error> {
     let mut rest = budget.vector(post.remaining.len())?;
     for schedule in post.remaining {
@@ -1918,7 +1932,6 @@ fn queue_symbolic_post(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use ix_trace_rs::trace;
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
@@ -1951,13 +1964,14 @@ mod tests {
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 23;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();

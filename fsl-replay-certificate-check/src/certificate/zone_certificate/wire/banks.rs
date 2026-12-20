@@ -6,29 +6,26 @@ use super::{
     TaskProductShapeRefusal, TimedSystem, Value, WireResources, ZoneCertificateWireError,
 };
 use crate::certificate::task_product::TaskClosureMethod;
-use filament_exact::{
-    Cancel, Charge, ChargePoint, IntegerDecimalBudget, LimitKind, Meter, Reservation,
-    ReservationDenied,
-};
-use fsl_eval::simulation::model::{
-    ModelKeyBudget, ModelKeyError, ModelRestoreBudget, ModelRestoreError,
-};
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError};
 use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 
-pub(super) enum Names<'a, 's, 'm> {
+pub(super) enum Names<'a, 's, 'm, 'c> {
     Flat(Vec<String>, &'a TimedSystem<'s, 'm>),
-    Nested(&'a TimedSystem<'s, 'm>),
+    /// A nested source, with the caller's context its state keys are
+    /// restored and its clock places named under.
+    Nested(&'a TimedSystem<'s, 'm>, &'a EvalContext<'c>),
 }
 
 /// A closed scheduler product has composite keys and no source LU rows.
 #[implements("FR-230-AC-78")]
 pub(super) fn source_model<'a, 's, 'm>(
-    names: Option<&Names<'a, 's, 'm>>,
+    names: Option<&Names<'a, 's, 'm, '_>>,
     product: Option<&TaskProductCertificate>,
 ) -> Option<&'a TimedSystem<'s, 'm>> {
     match names {
-        Some(Names::Nested(source))
+        Some(Names::Nested(source, _))
             if !product.is_some_and(|item| {
                 item.time_progress.method == TaskClosureMethod::ClosedFiniteProduct
             }) =>
@@ -64,7 +61,7 @@ impl Layout<'_> {
         let Self::Nested(names) = self else {
             return Ok(());
         };
-        resources.work("/bounds", names.len())?;
+        resources.poll("/bounds")?;
         let count = names.iter().flatten().count();
         let bytes = resources.size_mul(count, size_of::<Value>(), "/bounds")?;
         reserve(resources, bytes, "/bounds")?;
@@ -129,10 +126,10 @@ fn failure<E: From<ZoneCertificateWireError>>(
     }
 }
 
-impl<'a, 's, 'm> Names<'a, 's, 'm> {
+impl<'a, 's, 'm, 'c> Names<'a, 's, 'm, 'c> {
     pub(super) fn source(&self) -> &'a TimedSystem<'s, 'm> {
         match self {
-            Self::Flat(_, source) | Self::Nested(source) => source,
+            Self::Flat(_, source) | Self::Nested(source, _) => source,
         }
     }
 
@@ -140,7 +137,7 @@ impl<'a, 's, 'm> Names<'a, 's, 'm> {
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Flat(names, _) => names.len(),
-            Self::Nested(source) => source.places().len(),
+            Self::Nested(source, _) => source.places().len(),
         }
     }
 
@@ -148,7 +145,7 @@ impl<'a, 's, 'm> Names<'a, 's, 'm> {
     pub(super) fn fixed_len(&self) -> usize {
         match self {
             Self::Flat(names, _) => names.len(),
-            Self::Nested(_) => 0,
+            Self::Nested(..) => 0,
         }
     }
 
@@ -157,158 +154,29 @@ impl<'a, 's, 'm> Names<'a, 's, 'm> {
         &self,
         index: usize,
         node: &CertNode,
-        meter: Option<&mut Meter>,
         resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
     ) -> Result<Layout<'_>, E> {
-        let source = match self {
+        let (source, ctx) = match self {
             Self::Flat(names, _) => return Ok(Layout::Flat(names)),
-            Self::Nested(source) => *source,
+            Self::Nested(source, ctx) => (*source, *ctx),
         };
-        let meter = meter.ok_or(ZoneCertificateWireError::Unsupported("bounds"))?;
         let at = resources.child("/nodes", index)?;
         let pointer = resources.child(&at, "state")?;
         let system = source.system();
-        let (identity, cancel) = match resources.references.as_deref() {
-            Some(r) => fsl_replay_base::reference_codec::ReferenceScopeExt::resource_identity(r),
-            None => (
-                system.identity_limits(),
-                system.plan_cancel_handle().unwrap_or_else(Cancel::new),
-            ),
-        };
-        let mut budget = Admission {
-            resources,
-            meter,
-            at: &pointer,
-            stop: None,
+        let identity = match resources.references.as_deref() {
+            Some(r) => fsl_replay_base::reference_codec::ReferenceScopeExt::resource_identity(r).0,
+            None => system.identity_limits(),
         };
         let result = system
-            .restore_state_key_with_budget(
-                node.state_key.as_bytes(),
-                identity,
-                &mut budget,
-                &cancel,
-            )
+            .restore_state_key(node.state_key.as_bytes(), identity, ctx)
             .and_then(|state| {
-                fsl_eval::simulation::model::TimedSystem::resolved_clock_place_identities_with_budget(
-                        source,
-                        &state,
-                        identity,
-                        &mut budget,
-                        &cancel,
-                    )
+                source
+                    .resolved_clock_place_identities_with_budget(&state, identity, ctx)
                     .map_err(Into::into)
             });
-        if let Some(stop) = budget.stop {
-            return Err(stop);
-        }
         result
             .map(Layout::Nested)
             .map_err(|error| failure(resources, pointer, error))
-    }
-}
-
-/// Borrow the wire owner's work/storage and the source's scalar owner.
-/// Without a reference carrier the source meter admits all three.
-pub(super) struct Admission<'b, 'a, 's, 'c, 'm, 'r, E> {
-    resources: &'b mut WireResources<'a, 's, 'c, 'm, 'r, E>,
-    meter: &'b mut Meter,
-    at: &'b str,
-    stop: Option<E>,
-}
-
-impl<E: From<ZoneCertificateWireError>> Admission<'_, '_, '_, '_, '_, '_, E> {
-    pub(super) fn run<T>(
-        resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
-        source: &TimedSystem<'_, '_>,
-        at: &str,
-        apply: impl FnOnce(&mut dyn IntegerDecimalBudget) -> Result<T, ModelKeyError>,
-    ) -> Result<T, E> {
-        if let Some(cause) = source.system().plan_cancel_cause() {
-            return Err(failure(
-                resources,
-                at.into(),
-                ModelKeyError::Cancelled(cause).into(),
-            ));
-        }
-        let mut meter = source.system().evaluation_meter();
-        let mut budget = Admission {
-            resources,
-            at,
-            meter: &mut meter,
-            stop: None,
-        };
-        let result = apply(&mut budget);
-        if let Some(error) = budget.stop {
-            return Err(error);
-        }
-        result.map_err(|error| failure(resources, at.into(), error.into()))
-    }
-
-    #[implements("FR-230-AC-78")]
-    fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
-        self.meter.charge(charge).map_err(|cause| {
-            self.stop = Some(failure(
-                self.resources,
-                self.at.into(),
-                ModelRestoreError::Accounting(Box::new(cause)),
-            ));
-            ReservationDenied
-        })
-    }
-}
-
-impl<E: From<ZoneCertificateWireError>> Reservation for Admission<'_, '_, '_, '_, '_, '_, E> {
-    #[implements("FR-230-AC-78")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        if self.resources.references.is_none() {
-            return self.charge(
-                Charge::new(ChargePoint::GraphResultRetain)
-                    .results(u64::try_from(bytes).map_err(|_| ReservationDenied)?),
-            );
-        }
-        reserve(self.resources, bytes, self.at).map_err(|error| {
-            self.stop = Some(error);
-            ReservationDenied
-        })
-    }
-}
-
-impl<E: From<ZoneCertificateWireError>> IntegerDecimalBudget
-    for Admission<'_, '_, '_, '_, '_, '_, E>
-{
-    #[implements("FR-230-AC-78")]
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        if self.resources.references.is_none() {
-            return self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)));
-        }
-        self.resources
-            .work(
-                self.at,
-                usize::try_from(units).map_err(|_| ReservationDenied)?,
-            )
-            .map_err(|error| {
-                self.stop = Some(error);
-                ReservationDenied
-            })
-    }
-}
-
-impl<E: From<ZoneCertificateWireError>> ModelKeyBudget for Admission<'_, '_, '_, '_, '_, '_, E> {
-    #[implements("FR-230-AC-78")]
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .size(LimitKind::IntegerBits, value.magnitude_bits()),
-        )
-    }
-}
-
-impl<E: From<ZoneCertificateWireError>> ModelRestoreBudget
-    for Admission<'_, '_, '_, '_, '_, '_, E>
-{
-    #[implements("FR-230-AC-78")]
-    fn meter(&mut self) -> &mut Meter {
-        self.meter
     }
 }
 
@@ -323,28 +191,43 @@ pub(super) fn prepare<E>(
     };
     let n = timed.places().len();
     let mut assigned = resources.vec(n, "/bounds")?;
-    resources.work("/bounds", n)?;
+    resources.poll("/bounds")?;
     assigned.resize(n, false);
-    bounds.lower.resize(n, None);
-    bounds.upper.resize(n, None);
+    bounds.lower.resize_with(n, || None);
+    bounds.upper.resize_with(n, || None);
     Ok(assigned)
+}
+
+/// A kernel stop of the bounds' expansion, as the wire owner's failure.
+pub(super) fn stopped<E: From<ZoneCertificateWireError>>(
+    resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+    pointer: &str,
+    stop: filament_exact::Stop,
+) -> E {
+    failure(
+        resources,
+        pointer.into(),
+        ModelRestoreError::Key(ModelKeyError::Stopped(stop)),
+    )
 }
 
 #[implements("FR-230-AC-78")]
 pub(super) fn expand<E: From<ZoneCertificateWireError>>(
     timed: &TimedSystem<'_, '_>,
+    ctx: &EvalContext<'_>,
     scale: &Integer,
     assigned: &[bool],
     bounds: &mut LuBounds,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
 ) -> Result<(), E> {
     let n = timed.places().len();
-    resources.work("/bounds", n)?;
+    resources.poll("/bounds")?;
     let unseen = (0..n).any(|i| !assigned[timed.bank_start(i).unwrap_or(i)]);
     if unseen {
         let bytes = resources.size_mul(n, size_of::<[Option<Integer>; 2]>(), "/bounds")?;
         reserve(resources, bytes, "/bounds")?;
-        let (lower, upper) = super::super::computed_bounds(timed, None, scale)
+        let (lower, upper) = super::super::computed_bounds(timed, None, scale, ctx)
+            .map_err(|stop| stopped(resources, "/bounds", stop))?
             .ok_or(ZoneCertificateWireError::Unsupported("scale"))?;
         for (i, (lo, hi)) in lower.into_iter().zip(upper).enumerate() {
             if !assigned[timed.bank_start(i).unwrap_or(i)] {
@@ -364,11 +247,76 @@ pub(super) fn expand<E: From<ZoneCertificateWireError>>(
             if let Some(value) = &side[start] {
                 let bytes =
                     usize::try_from(value.magnitude_bits().div_ceil(8)).unwrap_or(usize::MAX);
-                resources.work("/bounds", bytes)?;
+                resources.poll("/bounds")?;
                 reserve(resources, bytes, "/bounds")?;
             }
-            side[i] = side[start].clone();
+            side[i] = side[start]
+                .as_ref()
+                .map(|value| crate::certificate::exact_ops::copy_integer(value, ctx))
+                .transpose()
+                .map_err(|stop| stopped(resources, "/bounds", stop))?;
         }
     }
     Ok(())
+}
+
+/// The admission one argument rewrite spends on the wire owner's route.
+pub(super) trait Admit {
+    /// Poll the route once for `units` of rewrite work.
+    fn work(&mut self, units: usize) -> Result<(), ModelKeyError>;
+    /// Reserve `bytes` of rewrite storage before a buffer grows.
+    fn reserve(&mut self, bytes: usize) -> Result<(), ModelKeyError>;
+}
+
+/// The marker a refused admission leaves; the wire owner's own failure,
+/// retained in [`Admission::stop`], is what is reported.
+const ADMISSION_STOPPED: &str = "wire admission stopped";
+
+/// Borrow the wire owner's poll and storage for one argument rewrite.
+/// Without a reference carrier there is no route, so nothing is charged.
+pub(super) struct Admission<'b, 'a, 's, 'c, 'm, 'r, E> {
+    resources: &'b mut WireResources<'a, 's, 'c, 'm, 'r, E>,
+    at: &'b str,
+    stop: Option<E>,
+}
+
+impl<E: From<ZoneCertificateWireError>> Admission<'_, '_, '_, '_, '_, '_, E> {
+    #[implements("FR-230-AC-78")]
+    pub(super) fn run<T>(
+        resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+        at: &str,
+        apply: impl FnOnce(&mut dyn Admit) -> Result<T, ModelKeyError>,
+    ) -> Result<T, E> {
+        let mut budget = Admission {
+            resources,
+            at,
+            stop: None,
+        };
+        let result = apply(&mut budget);
+        if let Some(error) = budget.stop {
+            return Err(error);
+        }
+        result.map_err(|error| failure(resources, at.into(), error.into()))
+    }
+
+    fn held(&mut self, result: Result<(), E>) -> Result<(), ModelKeyError> {
+        result.map_err(|error| {
+            self.stop.get_or_insert(error);
+            ModelKeyError::Unsupported(ADMISSION_STOPPED)
+        })
+    }
+}
+
+impl<E: From<ZoneCertificateWireError>> Admit for Admission<'_, '_, '_, '_, '_, '_, E> {
+    #[implements("FR-230-AC-78")]
+    fn work(&mut self, _units: usize) -> Result<(), ModelKeyError> {
+        let polled = self.resources.poll(self.at);
+        self.held(polled)
+    }
+
+    #[implements("FR-230-AC-78")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
+        let reserved = reserve(self.resources, bytes, self.at);
+        self.held(reserved)
+    }
 }

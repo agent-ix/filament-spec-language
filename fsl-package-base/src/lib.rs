@@ -68,7 +68,10 @@ pub use package_provision::PackageProvision;
 #[cfg(feature = "std")]
 mod native_row;
 #[cfg(feature = "std")]
-pub use native_row::{selected_source_collection_row_to_ir, NativeRowError, NativeRowErrorCode};
+pub use native_row::{
+    selected_source_collection_row_to_ir, NativeChargeKind, NativeDeniedCharge, NativeLedger,
+    NativeRowError, NativeRowErrorCode, NativeRowFunding,
+};
 
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -93,10 +96,10 @@ pub use use_emission_budget::UseEmissionBudgetState;
 mod verification_plan;
 #[cfg(feature = "std")]
 pub use verification_plan::{
-    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey,
-    VerificationPlanEdge, VerificationPlanIdentity, VerificationPlanMethod,
-    VerificationPlanNode, VerificationPlanNodeIdentity, VerificationPlanPathSegment,
-    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
+    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
+    VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanSource,
+    VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
 
 #[cfg(feature = "std")]

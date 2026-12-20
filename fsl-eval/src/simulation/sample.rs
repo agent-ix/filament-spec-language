@@ -4,21 +4,22 @@
 //! generator (FR-101; FSpec `proposals/filament-v1/definitions/
 //! simulation-sampler.md`).
 
-use filament_exact::NodeKey;
 use filament_exact::ValueType;
+use filament_exact::{NodeKey, Stop};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
-use crate::simulation::choice::{choose, ChoicePoint, Weights};
+use crate::context::EvalContext;
+use crate::simulation::choice::{choose, ChoicePoint, Weights, WeightsRefusal};
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
 use crate::simulation::trace::{SampleProvenance, SimulationTraceStep, StopReason, Trace};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The one generator `sample_request` runs (FR-101).
 const SAMPLER_IDENTITY: &str = "filament.simulation.sampler/v1";
@@ -31,7 +32,10 @@ const SAMPLER_IDENTITY: &str = "filament.simulation.sampler/v1";
 pub(crate) trait Sampler {
     /// Draw an index in `0..n`. `n` is always at least 1; the caller never
     /// asks a sampler to choose among zero candidates.
-    fn next_index(&mut self, n: usize) -> usize;
+    ///
+    /// # Errors
+    /// The stop of drawing under the bounds and storage of `ctx`.
+    fn next_index(&mut self, n: usize, ctx: &EvalContext<'_>) -> Result<usize, Stop>;
 }
 
 /// The `filament.simulation.sampler/v1` generator without a workload: each step
@@ -73,12 +77,16 @@ impl PinnedSampler {
 }
 
 impl Sampler for PinnedSampler {
-    fn next_index(&mut self, n: usize) -> usize {
+    fn next_index(&mut self, n: usize, ctx: &EvalContext<'_>) -> Result<usize, Stop> {
         let step = self.step;
         self.step = self.step.wrapping_add(1);
         let weights = match self.uniform.take() {
             Some(weights) if weights.len() == n => weights,
-            _ => Weights::uniform(n).expect("next_index is called with n >= 1"),
+            _ => match Weights::uniform(n, ctx.bounds(), ctx.builder()) {
+                Ok(weights) => weights,
+                Err(WeightsRefusal::Stopped(stop)) => return Err(stop),
+                Err(refusal) => unreachable!("next_index is called with n >= 1: {refusal}"),
+            },
         };
         let at = ChoicePoint {
             seed: self.seed,
@@ -86,13 +94,13 @@ impl Sampler for PinnedSampler {
             step,
             choice: 0,
         };
-        let (index, _digests) = choose(at, &weights);
+        let (index, _digests) = choose(at, &weights, ctx.bounds(), ctx.builder())?;
         self.uniform = Some(weights);
         #[cfg(test)]
         {
             self.digests_computed += _digests;
         }
-        index
+        Ok(index)
     }
 }
 
@@ -253,10 +261,12 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
     system: &S,
     plan: SamplePlan,
     mut end: impl FnMut(&S::State, &StateKey) -> bool,
-    mut expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    mut expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     mut observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> SampleResult<S::TransitionId, S::Finding> {
     let SamplePlan {
         sampler,
@@ -266,14 +276,16 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         identity,
         initial: selection,
     } = plan;
-    let mut initial = sorted_initial(system, identity)?;
+    let mut initial = sorted_initial(system, identity, ctx)?;
     if initial.is_empty() {
         return Ok(None);
     }
     let mut generator = PinnedSampler::new(seed, trace_index);
     let start = match selection {
         InitialSelection::Cyclic => (trace_index % initial.len() as u64) as usize,
-        InitialSelection::Uniform => generator.next_index(initial.len()),
+        InitialSelection::Uniform => generator
+            .next_index(initial.len(), ctx)
+            .map_err(NotSimulated::Stopped)?,
     };
     // `start < m == initial.len()`, so `swap_remove` never panics.
     let chosen = initial.swap_remove(start);
@@ -287,7 +299,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         if end(&current, &current_key) {
             break SampleOutcome::Completed(StopReason::Reached);
         }
-        let expanded = expansion(&current, &current_key)?;
+        let expanded = expansion(&current, &current_key, ctx)?;
         let successors = match expanded.view() {
             Expanded::Successors {
                 successors,
@@ -304,32 +316,43 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                     },
                     incoming: steps.last(),
                 };
-                if observer(&observation) == ObserverDecision::Stop {
+                if observer(&observation, ctx) == ObserverDecision::Stop {
                     break SampleOutcome::ObserverStopped;
                 }
                 successors
             }
             Expanded::Stopped(stop) => {
                 if stop.allocation_requested.is_some() {
-                    return Err(NotSimulated::native_construction(*stop));
+                    return Err(NotSimulated::native_construction(stop.clone()));
                 }
-                let state_findings = system.findings_at_stop(&current);
-                if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
-                {
-                    findings.push(StateFindings {
-                        state: current_key.clone(),
-                        depth: steps.len(),
-                        findings: state_findings,
-                    });
-                }
+                // When reading the state's findings stops too, that stop is
+                // the one the trace reports.
+                let stop = match system.findings_at_stop(&current, ctx) {
+                    Ok(state_findings) => {
+                        if let Ok(state_findings) =
+                            fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                        {
+                            findings.push(StateFindings {
+                                state: current_key.clone(),
+                                depth: steps.len(),
+                                findings: state_findings,
+                            });
+                        }
+                        stop.clone()
+                    }
+                    Err(later) if later.allocation_requested.is_some() => {
+                        return Err(NotSimulated::native_construction(later));
+                    }
+                    Err(later) => later,
+                };
                 let observation = SampleObservation {
                     step: steps.len(),
                     state: &current,
                     key: &current_key,
-                    expansion: SampleExpansion::Stopped(*stop),
+                    expansion: SampleExpansion::Stopped(stop.clone()),
                     incoming: steps.last(),
                 };
-                if observer(&observation) == ObserverDecision::Stop {
+                if observer(&observation, ctx) == ObserverDecision::Stop {
                     break SampleOutcome::ObserverStopped;
                 }
                 break SampleOutcome::Completed(StopReason::Stopped(stop.cause));
@@ -344,7 +367,9 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         let n = successors.len();
         // `next_index(n)` always returns an index `< n` (its own contract),
         // so `swap_remove` never panics: no fallback branch is needed.
-        let index = generator.next_index(n);
+        let index = generator
+            .next_index(n, ctx)
+            .map_err(NotSimulated::Stopped)?;
         // The ordinal is counted before `swap_remove` reorders `successors`.
         let ordinal = successors[..index]
             .iter()
@@ -442,6 +467,7 @@ pub fn sample_request<S: TransitionSystem, R: Root>(
     trace: u64,
     max_steps: usize,
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     sample_request_until(
         system,
@@ -456,6 +482,7 @@ pub fn sample_request<S: TransitionSystem, R: Root>(
             identity,
         },
         |_| false,
+        ctx,
     )
 }
 
@@ -493,13 +520,15 @@ pub fn sample_request_until<S: TransitionSystem, R: Root>(
     system: &S,
     request: SampleRequest<'_, R>,
     mut end: impl FnMut(&S::State) -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     let identity = request.identity;
     sample_request_using(
         system,
         request,
         |state, _| end(state),
-        |state, _| expand(system, state, identity),
+        |state, _, ctx| expand(system, state, identity, ctx),
+        ctx,
     )
 }
 
@@ -510,6 +539,9 @@ pub fn sample_request_until<S: TransitionSystem, R: Root>(
 ///
 /// The observer is called on stopped expansions too, with the stop cause, so
 /// callers can evaluate the current state while declining to infer closure.
+/// It reads the state under the walk's own `ctx`, passed to each call; a
+/// stop it meets is its own to carry out of the walk, by returning `Stop`
+/// and keeping the stop.
 ///
 /// # Errors
 ///
@@ -519,14 +551,17 @@ pub fn sample_request_observed<S: TransitionSystem, R: Root>(
     request: SampleRequest<'_, R>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedSample<S::TransitionId, S::Finding>, NotSimulated> {
     let identity = request.identity;
     sample_request_observed_using(
         system,
         request,
-        |state, _| expand(system, state, identity),
+        |state, _, ctx| expand(system, state, identity, ctx),
         observer,
+        ctx,
     )
 }
 
@@ -540,11 +575,17 @@ pub(crate) fn sample_request_using<
     system: &S,
     request: SampleRequest<'_, R>,
     end: impl FnMut(&S::State, &StateKey) -> bool,
-    expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
-    sample_request_using_observed(system, request, end, expansion, |_| {
-        ObserverDecision::Continue
-    })
+    sample_request_using_observed(
+        system,
+        request,
+        end,
+        expansion,
+        |_, _| ObserverDecision::Continue,
+        ctx,
+    )
 }
 
 /// [`sample_request_using`] with an `observer` that only watches: it is
@@ -558,10 +599,12 @@ pub(crate) fn sample_request_using_observed<
     system: &S,
     request: SampleRequest<'_, R>,
     end: impl FnMut(&S::State, &StateKey) -> bool,
-    expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     sample_request_using_initial(
         system,
@@ -570,6 +613,7 @@ pub(crate) fn sample_request_using_observed<
         end,
         expansion,
         observer,
+        ctx,
     )
 }
 
@@ -579,6 +623,7 @@ pub(crate) fn sample_request_using_observed<
 pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
     system: &S,
     request: SampleRequest<'_, R>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     let identity = request.identity;
     sample_request_using_initial(
@@ -586,8 +631,9 @@ pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
         request,
         InitialSelection::Uniform,
         |_, _| false,
-        |state, _| expand(system, state, identity),
-        |_| ObserverDecision::Continue,
+        |state, _, ctx| expand(system, state, identity, ctx),
+        |_, _| ObserverDecision::Continue,
+        ctx,
     )
 }
 
@@ -601,17 +647,25 @@ fn sample_request_using_initial<
     request: SampleRequest<'_, R>,
     initial: InitialSelection,
     end: impl FnMut(&S::State, &StateKey) -> bool,
-    expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     if !is_pinned_sampler(request.sampler) {
         return Err(NotSimulated::GeneratorMismatch {
             supplied: request.sampler.clone(),
         });
     }
-    check_requires_bound(request.domains, request.types, request.position_limit)?;
+    check_requires_bound(
+        request.domains,
+        request.types,
+        request.position_limit,
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     let sampled = sample(
         system,
         SamplePlan {
@@ -625,6 +679,7 @@ fn sample_request_using_initial<
         end,
         expansion,
         observer,
+        ctx,
     )?
     .ok_or(NotSimulated::EmptyInitial)?;
     match sampled {
@@ -646,17 +701,25 @@ pub(crate) fn sample_request_observed_using<
 >(
     system: &S,
     request: SampleRequest<'_, R>,
-    expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+        &mut EvalContext<'_>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedSample<S::TransitionId, S::Finding>, NotSimulated> {
     if !is_pinned_sampler(request.sampler) {
         return Err(NotSimulated::GeneratorMismatch {
             supplied: request.sampler.clone(),
         });
     }
-    check_requires_bound(request.domains, request.types, request.position_limit)?;
+    check_requires_bound(
+        request.domains,
+        request.types,
+        request.position_limit,
+        ctx.bounds(),
+        ctx.builder(),
+    )?;
     sample(
         system,
         SamplePlan {
@@ -670,6 +733,7 @@ pub(crate) fn sample_request_observed_using<
         |_, _| false,
         expansion,
         observer,
+        ctx,
     )?
     .ok_or(NotSimulated::EmptyInitial)
 }
@@ -680,6 +744,7 @@ mod tests {
 
     use super::*;
     use crate::simulation::choice::DrawPreimage;
+    use crate::simulation::explore::{InitialStream, Plain};
     use crate::simulation::key::plain_digest;
 
     /// SHA-256 of `bytes`, by `sha2` directly: a path independent of
@@ -708,7 +773,11 @@ mod tests {
     /// The sampler's first `steps` indices over `n` candidates.
     fn indices(seed: u64, trace: u64, n: usize, steps: usize) -> Vec<usize> {
         let mut sampler = PinnedSampler::new(seed, trace);
-        (0..steps).map(|_| sampler.next_index(n)).collect()
+        crate::simulation::test_route::with_ctx(|ctx| {
+            (0..steps)
+                .map(|_| sampler.next_index(n, ctx).expect("a pinned draw settles"))
+                .collect()
+        })
     }
 
     /// FSpec's published TC-210 "Sampler index-sequence vector" section.
@@ -781,16 +850,21 @@ mod tests {
     #[trace("TC-454", "FR-101-AC-3")]
     #[test]
     fn tc_454_one_successor_chain_computes_no_digest() {
+        let draw = |sampler: &mut PinnedSampler, n: usize| {
+            crate::simulation::test_route::with_ctx(|ctx| {
+                sampler.next_index(n, ctx).expect("a pinned draw settles")
+            })
+        };
         let mut sampler = PinnedSampler::new(424_242, 0);
         for _ in 0..5 {
-            assert_eq!(sampler.next_index(1), 0);
+            assert_eq!(draw(&mut sampler, 1), 0);
         }
         assert_eq!(sampler.digests_computed(), 0);
 
         // A draw with more than one candidate does compute at least one
         // digest, confirming the counter is wired to the real draw path,
         // not merely never incremented.
-        sampler.next_index(5);
+        draw(&mut sampler, 5);
         assert!(sampler.digests_computed() > 0);
     }
 
@@ -884,8 +958,8 @@ mod tests {
             type Finding = String;
             type InitialError = std::convert::Infallible;
 
-            fn initial_iter(&self) -> impl Iterator<Item = Result<String, Self::InitialError>> {
-                std::iter::once(Ok("root".into()))
+            fn initial_iter(&self) -> impl InitialStream<String, Self::InitialError> {
+                Plain(std::iter::once(Ok("root".into())))
             }
             fn key(&self, state: &String) -> String {
                 state.clone()
@@ -893,6 +967,7 @@ mod tests {
             fn successors(
                 &self,
                 _: &String,
+                _: &mut EvalContext<'_>,
             ) -> Result<
                 crate::simulation::Expansion<String, String, String>,
                 crate::simulation::ExpansionStop,
@@ -906,6 +981,8 @@ mod tests {
             }
         }
         let mut distinguishes_step = false;
+        let bounds = crate::simulation::test_route::bounds();
+        let mut ctx = crate::simulation::test_route::root(&bounds);
         for seed in 7..10 {
             for trace in 0..3 {
                 let expected = indices(seed, trace, 5, 4);
@@ -924,8 +1001,9 @@ mod tests {
                             initial: selection,
                         },
                         |_, _| false,
-                        |state, _| expand(&Branches, state, IdentityLimits::default()),
-                        |_| ObserverDecision::Continue,
+                        |state, _, ctx| expand(&Branches, state, IdentityLimits::default(), ctx),
+                        |_, _| ObserverDecision::Continue,
+                        &mut ctx,
                     )
                     .unwrap()
                     .unwrap();

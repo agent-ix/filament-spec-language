@@ -2,7 +2,7 @@
 //! Reuse boundaries of a task product's real guarded source expansion.
 
 use super::*;
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::CancelCause;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{GuardedSteps, TaskProductSystem};
 use fsl_semantics::model::observation::{AnchorKind, SelectedAnchor};
@@ -18,12 +18,21 @@ fn task_world(extra: &str) -> World {
 }
 
 fn product<'s, 'a>(system: &'s ModelSystem<'a>) -> TaskProductSystem<'s, 'a> {
-    TaskProductSystem::new(TimedSystem::new(system, "M").expect("timed"), "OneFp")
-        .expect("task product")
+    TaskProductSystem::new(
+        TimedSystem::new(system, "M", &crate::ctx()).expect("timed"),
+        "OneFp",
+        &crate::ctx(),
+    )
+    .expect("task product")
 }
 
 fn relation(steps: &GuardedSteps) -> String {
-    format!("{steps:?}")
+    let posts: Vec<_> = steps
+        .steps
+        .iter()
+        .map(|step| populations_text(step.post()))
+        .collect();
+    format!("{steps:?} {posts:?}")
 }
 
 #[trace("FR-249-AC-8", "FR-226-AC-9")]
@@ -34,17 +43,18 @@ fn equal_key_and_anchor_do_not_transfer_original_origin_custody_through_task_cac
     let product = product(&system);
     let timed = product.source();
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let original = timed
-        .guarded_expansion(initial.discrete())
+        .guarded_expansion(initial.discrete(), &mut crate::ctx())
         .expect("actual retained source result");
     assert!(!original.steps.is_empty());
     assert_eq!(timed.task_source_expansion_count(), 1);
     assert_eq!(timed.task_source_memo_entries(), 1);
     let original_candidates = timed
-        .task_source_cached_candidates(initial.discrete())
+        .task_source_cached_candidates(initial.discrete(), &crate::ctx())
+        .expect("a canonical key")
         .expect("actual candidate prefix");
 
     // Public raw reconstruction is deliberately unauthenticated. It has the
@@ -59,15 +69,15 @@ fn equal_key_and_anchor_do_not_transfer_original_origin_custody_through_task_cac
             .clone(),
     );
     let (_, left) = system
-        .state_key(initial.discrete(), IdentityLimits::default())
+        .state_key(initial.discrete(), IdentityLimits::default(), &crate::ctx())
         .expect("original key");
     let (_, right) = system
-        .state_key(&other, IdentityLimits::default())
+        .state_key(&other, IdentityLimits::default(), &crate::ctx())
         .expect("same native semantic key");
     assert_eq!(left, right);
     assert_eq!(initial.discrete().anchor(), other.anchor());
     let rebuilt = timed
-        .guarded_expansion(&other)
+        .guarded_expansion(&other, &mut crate::ctx())
         .expect("real fresh expansion under its own custody");
     assert_eq!(
         relation(&original),
@@ -81,16 +91,18 @@ fn equal_key_and_anchor_do_not_transfer_original_origin_custody_through_task_cac
     );
     assert_eq!(timed.task_source_memo_entries(), 2);
     assert_eq!(
-        timed.task_source_cached_candidates(&other),
+        timed
+            .task_source_cached_candidates(&other, &crate::ctx())
+            .expect("a canonical key"),
         Some(original_candidates)
     );
     let repeated = timed
-        .guarded_expansion(&other)
+        .guarded_expansion(&other, &mut crate::ctx())
         .expect("its own stable input may reuse its result");
     assert_eq!(relation(&rebuilt), relation(&repeated));
     let cloned = initial.discrete().clone();
     let repeated = timed
-        .guarded_expansion(&cloned)
+        .guarded_expansion(&cloned, &mut crate::ctx())
         .expect("native shallow clone keeps actual original custody roots");
     assert_eq!(relation(&original), relation(&repeated));
     assert_eq!(timed.task_source_expansion_count(), 2);
@@ -102,18 +114,18 @@ fn equal_key_and_anchor_do_not_transfer_original_origin_custody_through_task_cac
 fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
     let world = task_world("");
     let control_system = system(&world);
-    let ordinary = TimedSystem::new(&control_system, "M").expect("ordinary source");
+    let ordinary = TimedSystem::new(&control_system, "M", &crate::ctx()).expect("ordinary source");
     let control_initial = ordinary
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let control = ordinary
-        .guarded_expansion(control_initial.discrete())
+        .guarded_expansion(control_initial.discrete(), &mut crate::ctx())
         .expect("uncached control");
     let cold = control_system.canonical_encode_count();
     for step in &control.steps {
         control_system
-            .state_key(step.post(), IdentityLimits::default())
+            .state_key(step.post(), IdentityLimits::default(), &crate::ctx())
             .expect("control post key");
     }
     assert!(
@@ -124,18 +136,18 @@ fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
     let product = product(&system);
     let timed = product.source();
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let first = timed
-        .guarded_expansion(initial.discrete())
+        .guarded_expansion(initial.discrete(), &mut crate::ctx())
         .expect("expanded");
     assert!(!first.steps.is_empty());
     assert_eq!(timed.task_source_memo_entries(), 1);
     let encoded = system.canonical_encode_count();
     for step in &first.steps {
         system
-            .state_key(step.post(), IdentityLimits::default())
+            .state_key(step.post(), IdentityLimits::default(), &crate::ctx())
             .expect("retained post key");
     }
     assert_eq!(
@@ -143,7 +155,9 @@ fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
         encoded,
         "retained shared lazy keys are already materialized"
     );
-    let second = timed.guarded_expansion(initial.discrete()).expect("cached");
+    let second = timed
+        .guarded_expansion(initial.discrete(), &mut crate::ctx())
+        .expect("cached");
     assert_eq!(relation(&first), relation(&second));
     assert_eq!(timed.task_source_expansion_count(), 1);
 
@@ -155,22 +169,24 @@ fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
         },
     );
     let (_, first_key) = system
-        .state_key(initial.discrete(), IdentityLimits::default())
+        .state_key(initial.discrete(), IdentityLimits::default(), &crate::ctx())
         .expect("key");
     let (bytes, other_key) = system
-        .state_key(&other, IdentityLimits::default())
+        .state_key(&other, IdentityLimits::default(), &crate::ctx())
         .expect("same state key");
     assert_eq!(first_key, other_key);
-    timed.guarded_expansion(&other).expect("different anchor");
+    timed
+        .guarded_expansion(&other, &mut crate::ctx())
+        .expect("different anchor");
     assert_eq!(timed.task_source_expansion_count(), 2);
     assert_eq!(timed.task_source_memo_entries(), 2);
 
     let restored = system
-        .restore_state_key_for_reconstruction(&bytes, IdentityLimits::default())
+        .restore_state_key_for_reconstruction(&bytes, IdentityLimits::default(), &crate::ctx())
         .expect("restored");
     assert!(restored.anchor().is_none());
     let expanded = timed
-        .guarded_expansion(&restored)
+        .guarded_expansion(&restored, &mut crate::ctx())
         .expect("restored expansion");
     assert!(!expanded.steps.is_empty());
     assert!(expanded
@@ -189,23 +205,27 @@ fn cached_symbolic_guards_filter_each_concrete_clock_valuation() {
     let product = product(&system);
     let timed = product.source();
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let waiting = timed
-        .steps(&initial)
+        .steps(&initial, &mut crate::ctx())
         .expect("initial steps")
         .into_iter()
         .find(|(step, _)| step.operation().contains("Call/send"))
         .expect("send")
         .1;
-    let early = timed.steps(&waiting).expect("waiting at zero");
+    let early = timed
+        .steps(&waiting, &mut crate::ctx())
+        .expect("waiting at zero");
     let expanded = timed.task_source_expansion_count();
     let delayed = timed
-        .delay(&waiting, &exact(1, 1))
+        .delay(&waiting, &exact(1, 1), &mut crate::ctx())
         .expect("delay")
         .expect("admitted");
-    let later = timed.steps(&delayed).expect("waiting at one");
+    let later = timed
+        .steps(&delayed, &mut crate::ctx())
+        .expect("waiting at one");
     assert!(!early
         .iter()
         .any(|(step, _)| step.operation().contains("Call/reply")));
@@ -248,16 +268,16 @@ fn undefined_and_refused_source_findings_are_recomputed() {
         let product = product(&system);
         let timed = product.source();
         let initial = timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
             .remove(0);
         let first = timed
-            .guarded_expansion(initial.discrete())
+            .guarded_expansion(initial.discrete(), &mut crate::ctx())
             .expect("findings remain metadata");
         assert_eq!(first.undefined.is_some(), undefined, "{first:?}");
         assert_eq!(first.refused.is_some(), !undefined, "{first:?}");
         let second = timed
-            .guarded_expansion(initial.discrete())
+            .guarded_expansion(initial.discrete(), &mut crate::ctx())
             .expect("recomputed finding");
         assert_eq!(relation(&first), relation(&second));
         assert_eq!(timed.task_source_memo_entries(), 0);
@@ -274,19 +294,23 @@ fn a_warm_source_memo_observes_requested_and_deadline_cancellation() {
         let product = product(&system);
         let timed = product.source();
         let initial = timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
             .remove(0);
-        timed.guarded_expansion(initial.discrete()).expect("warm");
+        timed
+            .guarded_expansion(initial.discrete(), &mut crate::ctx())
+            .expect("warm");
         assert_eq!(timed.task_source_memo_entries(), 1);
-        let cancel = Cancel::new();
-        system.cancel_plan_with(&cancel);
-        cancel.cancel(cause);
-        assert!(matches!(
-            timed.guarded_expansion(initial.discrete()),
-            Err(TimedStop::Expansion(_))
-        ));
-        assert_eq!(system.plan_cancel_cause(), Some(cause));
+        let bounds = crate::support::route::cancelled(cause);
+        let stopped = timed.guarded_expansion(
+            initial.discrete(),
+            &mut crate::support::route::root(&bounds),
+        );
+        assert!(
+            matches!(&stopped, Err(TimedStop::Expansion(stop))
+                if matches!(stop.kernel_stop(), Some(filament_exact::Stop::Cancelled { cause: actual }) if *actual == cause)),
+            "{stopped:?}"
+        );
         assert_eq!(
             timed.task_source_expansion_count(),
             1,
@@ -303,16 +327,17 @@ fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
     let baseline_product = product(&baseline);
     let initial = baseline_product
         .source()
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     baseline_product
         .source()
-        .guarded_expansion(initial.discrete())
+        .guarded_expansion(initial.discrete(), &mut crate::ctx())
         .expect("count actual trials");
     let needed = baseline_product
         .source()
-        .task_source_cached_candidates(initial.discrete())
+        .task_source_cached_candidates(initial.discrete(), &crate::ctx())
+        .expect("a canonical key")
         .expect("stable counted entry");
     assert!(needed > 0);
     for bound in [needed - 1, needed] {
@@ -320,22 +345,23 @@ fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
         let product = product(&system);
         let timed = product.source();
         let initial = timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
             .remove(0);
         if bound == needed {
             let first = timed
-                .guarded_expansion(initial.discrete())
+                .guarded_expansion(initial.discrete(), &mut crate::ctx())
                 .expect("exact candidate boundary");
             let second = timed
-                .guarded_expansion(initial.discrete())
+                .guarded_expansion(initial.discrete(), &mut crate::ctx())
                 .expect("same boundary on hit");
             assert_eq!(relation(&first), relation(&second));
             assert_eq!(timed.task_source_expansion_count(), 1);
             assert_eq!(timed.task_source_memo_entries(), 1);
         } else {
             for _ in 0..2 {
-                let Err(TimedStop::Expansion(stop)) = timed.guarded_expansion(initial.discrete())
+                let Err(TimedStop::Expansion(stop)) =
+                    timed.guarded_expansion(initial.discrete(), &mut crate::ctx())
                 else {
                     panic!("one below the candidate boundary must stop");
                 };
@@ -350,226 +376,29 @@ fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
     }
 }
 
-#[trace("FR-277-AC-1", "FR-249-AC-8")]
-#[test]
-fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
-    let world = task_world("");
-    let system = system(&world);
-    let first_product = product(&system);
-    let timed = first_product.source();
-    let initial = timed
-        .initial()
-        .expect("the fixture native initial domain constructs")
-        .remove(0);
-    let expected = timed.guarded_expansion(initial.discrete()).expect("warm");
-    assert_eq!(timed.task_source_memo_entries(), 1);
-    let needed = system.optional_result_retention_units();
-    assert!(
-        needed > 1_000,
-        "post states and their lazy keys consume real storage"
-    );
-    for (bound, entries, expansions) in [(needed, 1, 1), (needed - 1, 0, 2)] {
-        let mut limits = METER;
-        limits.result_units = bound;
-        let system = system_metered(&world, &["c"], 1_000_000, limits);
-        let product = product(&system);
-        let timed = product.source();
-        let initial = timed
-            .initial()
-            .expect("the fixture native initial domain constructs")
-            .remove(0);
-        let first = timed
-            .guarded_expansion(initial.discrete())
-            .expect("fresh result survives optional admission");
-        if entries == 0 {
-            let before = system.canonical_encode_count();
-            for step in &first.steps {
-                system
-                    .state_key(step.post(), IdentityLimits::default())
-                    .expect("full post encoding remains valid");
-            }
-            assert!(
-                system.canonical_encode_count() > before,
-                "one below retention must leave a refused optional post key cold"
-            );
-        }
-        let second = timed
-            .guarded_expansion(initial.discrete())
-            .expect("fresh or retained");
-        assert_eq!(relation(&first), relation(&expected));
-        assert_eq!(relation(&second), relation(&expected));
-        assert_eq!(timed.task_source_memo_entries(), entries);
-        assert_eq!(timed.task_source_expansion_count(), expansions);
-        assert!(system.optional_result_retention_units() <= bound);
-    }
-    drop(first_product);
-    let fresh = product(&system);
-    assert_eq!(
-        fresh.source().task_source_memo_entries(),
-        0,
-        "owner replacement starts with an empty memo"
-    );
-}
-
-#[trace("FR-277-AC-1")]
-#[test]
-fn shared_request_accounting_bypasses_source_reuse() {
-    let world = task_world(
-        "function work using v(x: Integer): Integer pure { x + 1 }\n\
-         invariant ZWork using v on M::Call at current { work(self.phase) >= 0 }",
-    );
-    let system = system(&world);
-    let product = product(&system);
-    let timed = product.source();
-    let initial = timed
-        .initial()
-        .expect("the fixture native initial domain constructs")
-        .remove(0);
-    timed.guarded_expansion(initial.discrete()).expect("warm");
-    system.share_evaluation_meter(METER);
-    let before = system
-        .evaluation_meter()
-        .consumed(filament_exact::LimitKind::WorkUnits);
-    timed
-        .guarded_expansion(initial.discrete())
-        .expect("shared evaluation");
-    timed
-        .guarded_expansion(initial.discrete())
-        .expect("shared evaluation again");
-    assert!(
-        system
-            .evaluation_meter()
-            .consumed(filament_exact::LimitKind::WorkUnits)
-            > before
-    );
-    assert_eq!(timed.task_source_expansion_count(), 3);
-    assert_eq!(
-        timed.task_source_memo_entries(),
-        1,
-        "shared calls insert no entries"
-    );
-}
-
 #[trace("FR-191-AC-8")]
 #[test]
-fn probability_work_scope_bypasses_task_source_reuse_and_keeps_charging() {
+fn a_probability_worker_bypasses_task_source_reuse() {
     let world = task_world("");
-    let scope = filament_exact::WorkScope::new(METER);
-    let cancel = Cancel::new();
     let system = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
-        scope.clone(),
-        &cancel,
+        model_request(&world, &["c"], 1_000_000),
+        &mut crate::ctx(),
     )
     .expect("worker");
     let product = product(&system);
     let timed = product.source();
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     timed
-        .guarded_expansion(initial.discrete())
+        .guarded_expansion(initial.discrete(), &mut crate::ctx())
         .expect("first worker call");
-    let before = scope.consumed_work();
     timed
-        .guarded_expansion(initial.discrete())
+        .guarded_expansion(initial.discrete(), &mut crate::ctx())
         .expect("second worker call");
-    assert!(
-        scope.consumed_work() > before,
-        "shared work remains cumulative"
-    );
     assert_eq!(timed.task_source_expansion_count(), 2);
     assert_eq!(timed.task_source_memo_entries(), 0);
-}
-
-#[trace("FR-191-AC-8")]
-#[test]
-fn ordered_admission_alone_bypasses_a_warm_task_source_memo() {
-    let world = task_world("");
-    let system = system(&world);
-    let product = product(&system);
-    let timed = product.source();
-    let initial = timed
-        .initial()
-        .expect("the fixture native initial domain constructs")
-        .remove(0);
-    timed.guarded_expansion(initial.discrete()).expect("warm");
-    let scope = filament_exact::WorkScope::new(METER);
-    let batch = scope.ordered_batch(1);
-    let ticket = batch.ticket(0);
-    system.set_probability_admission(Some(ticket.admission()));
-    timed
-        .guarded_expansion(initial.discrete())
-        .expect("ordered admission");
-    assert_eq!(timed.task_source_expansion_count(), 2);
-    assert_eq!(timed.task_source_memo_entries(), 1);
-}
-
-#[trace("FR-277-AC-1")]
-#[test]
-fn optional_source_key_refusal_preserves_fresh_expansion() {
-    let world = task_world("");
-    let control = system(&world);
-    let ordinary = TimedSystem::new(&control, "M").expect("ordinary");
-    let initial = ordinary
-        .initial()
-        .expect("the fixture native initial domain constructs")
-        .remove(0);
-    let (bytes, _) = control
-        .state_key(initial.discrete(), IdentityLimits::default())
-        .expect("source key");
-    let publication_bytes = bytes.len()
-        + std::mem::size_of::<fsl_eval::simulation::StateKey>()
-        + 4 * std::mem::size_of::<usize>()
-        + std::mem::align_of::<std::sync::atomic::AtomicUsize>()
-        - 1;
-    for bound in [bytes.len() - 1, publication_bytes - 1] {
-        let mut limits = METER;
-        limits.result_units = u64::try_from(bound).expect("key storage size");
-        let ordinary_system = system_metered(&world, &["c"], 1_000_000, limits);
-        let ordinary = TimedSystem::new(&ordinary_system, "M").expect("ordinary");
-        let ordinary_initial = ordinary
-            .initial()
-            .expect("the fixture native initial domain constructs")
-            .remove(0);
-        let expected = ordinary
-            .guarded_expansion(ordinary_initial.discrete())
-            .expect("ordinary expansion under the same retention bound");
-        let system = system_metered(&world, &["c"], 1_000_000, limits);
-        let product = product(&system);
-        let timed = product.source();
-        let initial = timed
-            .initial()
-            .expect("the fixture native initial domain constructs")
-            .remove(0);
-        let first = timed
-            .guarded_expansion(initial.discrete())
-            .expect("key preparation is optional");
-        assert_eq!(relation(&first), relation(&expected));
-        assert_eq!(timed.task_source_memo_entries(), 0);
-        assert_eq!(
-            system.optional_result_retention_units(),
-            ordinary_system.optional_result_retention_units(),
-            "refused optional preparation adds no retention beyond ordinary transition keys"
-        );
-        let before = system.canonical_encode_count();
-        system
-            .state_key(initial.discrete(), IdentityLimits::default())
-            .expect("normal source identity still works");
-        assert!(
-            system.canonical_encode_count() > before,
-            "the refused optional key, including padded storage, was not published"
-        );
-        ordinary_system
-            .state_key(ordinary_initial.discrete(), IdentityLimits::default())
-            .expect("the ordinary owner's identity works too");
-        assert_eq!(
-            system.optional_result_retention_units(),
-            ordinary_system.optional_result_retention_units(),
-            "normal identity reads preserve the same shared-ledger accounting"
-        );
-    }
 }
 
 #[trace("FR-277-AC-1")]
@@ -580,13 +409,13 @@ fn concurrent_anchor_insertion_keeps_the_shared_retention_ledger_bounded() {
     let product = product(&system);
     let timed = product.source();
     let initial = timed
-        .initial()
+        .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let expected = relation(
-        &TimedSystem::new(&system, "M")
+        &TimedSystem::new(&system, "M", &crate::ctx())
             .expect("ordinary")
-            .guarded_expansion(initial.discrete())
+            .guarded_expansion(initial.discrete(), &mut crate::ctx())
             .expect("fresh control"),
     );
     let barrier = std::sync::Barrier::new(4);
@@ -605,7 +434,7 @@ fn concurrent_anchor_insertion_keeps_the_shared_retention_ledger_bounded() {
                 scope.spawn(move || {
                     barrier.wait();
                     timed
-                        .guarded_expansion(&state)
+                        .guarded_expansion(&state, &mut crate::ctx())
                         .expect("concurrent source relation")
                 })
             })
@@ -615,10 +444,5 @@ fn concurrent_anchor_insertion_keeps_the_shared_retention_ledger_bounded() {
         }
     });
     assert_eq!(timed.task_source_memo_entries(), 4);
-    assert!(
-        system.optional_result_retention_units()
-            <= METER
-                .result_units
-                .min(IdentityLimits::default().input_bytes)
-    );
+    assert!(system.optional_result_retention_units() <= IdentityLimits::default().input_bytes);
 }

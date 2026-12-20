@@ -19,6 +19,7 @@
 use ix_trace_rs::implements;
 use std::collections::HashSet;
 use std::ops::Not;
+use std::rc::Rc;
 
 use filament_checked::model::observation::Observation;
 use filament_checked::model::temporal::Activation;
@@ -26,7 +27,7 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedNode;
-use filament_exact::Integer;
+use filament_exact::{EffectiveId, Integer, Stop};
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package_read::source_read::PackageTerminalDeclaration;
 
@@ -40,6 +41,8 @@ use super::script::{Script, Sort, Term};
 use crate::certificate::automaton::shape::{
     bounded_shape, closure_shape, invariant_atom, BoundedKind,
 };
+use crate::certificate::exact_ops::{self, Route};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSystem, SymbolicSubject};
 use fsl_eval::smt::SmtEncodingLimits;
@@ -76,6 +79,26 @@ enum Property {
     Deadlock,
 }
 
+/// The indices of the objects of `subject` whose type conforms to `ty`,
+/// each conformance read under `route`.
+fn conforming_objects(
+    subject: &SymbolicSubject<'_>,
+    ty: &EffectiveId,
+    route: &dyn Route,
+) -> Result<Vec<usize>, Stop> {
+    let mut found = Vec::new();
+    for (index, object) in subject.objects.iter().enumerate() {
+        if subject
+            .types
+            .conforms(&object.type_id, ty, route.bounds(), route.storage())?
+        {
+            exact_ops::growth(&mut found, 1, route)?;
+            found.push(index);
+        }
+    }
+    Ok(found)
+}
+
 /// What reading an item's atoms needs: the clause node that holds the atoms'
 /// conditions and the objects its instances bind.
 struct Atoms<'q, 'a> {
@@ -84,6 +107,8 @@ struct Atoms<'q, 'a> {
     layout: &'q StateLayout,
     subject: &'q SymbolicSubject<'a>,
     instances: Vec<usize>,
+    /// The route the item's terms are read under.
+    route: &'q dyn Route,
 }
 
 impl Atoms<'_, '_> {
@@ -102,7 +127,7 @@ impl Atoms<'_, '_> {
             .ok_or(super::admission::fault("an atom with no condition"))?;
         let views = Views::of(StateRef::Copy(copy.clone()));
         Reader::new(
-            self.layout,
+            (self.layout, self.route),
             self.subject,
             self.clause,
             Observation::Current,
@@ -134,23 +159,14 @@ impl Atoms<'_, '_> {
             .get(instance)
             .ok_or_else(|| fault("a guarded activation's clause has an instance"))?;
         let trigger = if self.subject.types.conforms(
-            self.subject.objects[over].type_id.clone(),
-            trigger_type.clone(),
-        ) {
+            &self.subject.objects[over].type_id,
+            &trigger_type,
+            self.route.bounds(),
+            self.route.storage(),
+        )? {
             over
         } else {
-            let triggers: Vec<usize> = self
-                .subject
-                .objects
-                .iter()
-                .enumerate()
-                .filter(|(_, object)| {
-                    self.subject
-                        .types
-                        .conforms(object.type_id.clone(), trigger_type.clone())
-                })
-                .map(|(index, _)| index)
-                .collect();
+            let triggers = conforming_objects(self.subject, &trigger_type, self.route)?;
             let [trigger] = triggers.as_slice() else {
                 return Err(Refusal::SeveralInstances {
                     count: triggers.len(),
@@ -161,7 +177,7 @@ impl Atoms<'_, '_> {
         };
         let views = Views::of(StateRef::Copy(copy.clone()));
         Reader::new(
-            self.layout,
+            (self.layout, self.route),
             self.subject,
             self.clause,
             Observation::Current,
@@ -236,12 +252,16 @@ impl Disjuncts {
         }
     }
 
-    pub(super) fn push(&mut self, term: &Term) -> Result<(), SmtEncodingRefusal> {
+    pub(super) fn push(
+        &mut self,
+        term: &Term,
+        route: &dyn Route,
+    ) -> Result<(), SmtEncodingRefusal> {
         // A construct that cannot fail contributes no term.
         if term.is_truth(false) {
             return Ok(());
         }
-        let text = term.text();
+        let text = term.text(route)?;
         if self.seen.contains(&text) {
             return Ok(());
         }
@@ -277,6 +297,7 @@ pub(crate) fn encode_smt_query(
     item: SmtItem<'_>,
     kind: SmtQueryKind,
     limits: &SmtEncodingLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let clause = match item {
         SmtItem::Clause(clause) => Some(clause),
@@ -393,8 +414,10 @@ pub(crate) fn encode_smt_query(
     // Only a TP-2 item is read past the end of a finite behaviour.
     let infinite = bounded.is_none();
     // Row 4: the subject's admission.
-    let system = ModelSystem::new(subject.simulation.clone())
-        .map_err(|failure| Refusal::SubjectAdmission(Box::new(failure)))?;
+    let system = ModelSystem::new(subject.simulation.clone(), ctx)
+        .map_err(super::admission::admission_refusal)?;
+    // The rest of the encoding reads the route without changing it.
+    let route: &EvalContext<'_> = ctx;
     // Rows 5 to 8: FR-125's instancing outcomes in its order, from the one
     // `claim_instances`, before the subject rows that follow them.
     let claimed = match clause {
@@ -404,15 +427,15 @@ pub(crate) fn encode_smt_query(
             }
             Some(
                 system
-                    .claim_instances(&clause.over().1)
+                    .claim_instances(&clause.over().1, route.bounds(), route.builder())
                     .map_err(super::admission::claim_refusal)?,
             )
         }
         None => None,
     };
     // Rows 9 to 13: the subject.
-    let symbolic = system.symbolic()?;
-    let layout = StateLayout::of(&symbolic)?;
+    let symbolic = system.symbolic(route)?;
+    let layout = StateLayout::of(&symbolic, route)?;
     // Row 12: parameter-domain.
     check_domains(&symbolic)?;
     // Row 13: field-domain. The copy-0 reading expands what the query
@@ -421,7 +444,7 @@ pub(crate) fn encode_smt_query(
     let mut apps = None;
     let mut first = None;
     if count_applications(&symbolic) <= limits.max_applications {
-        let built = applications(&symbolic, limits.max_applications)?;
+        let built = applications(&symbolic, limits.max_applications, route)?;
         let read = CopyFacts::read(
             &symbolic,
             &layout,
@@ -446,20 +469,28 @@ pub(crate) fn encode_smt_query(
             _ => return Err(fault("an `over` that is no reference")),
         };
         for instance in found.as_slice() {
-            let position = symbolic
-                .objects
-                .iter()
-                .position(|object| {
-                    object.population == instance.population && object.key == instance.key
-                })
-                .filter(|position| {
-                    symbolic
-                        .types
-                        .conforms(symbolic.objects[*position].type_id.clone(), over.clone())
-                })
-                .ok_or_else(|| Refusal::InstanceType {
-                    key: instance.key.clone(),
-                })?;
+            let position = symbolic.objects.iter().position(|object| {
+                object.population == instance.population && object.key == instance.key
+            });
+            let position = match position {
+                Some(position)
+                    if symbolic.types.conforms(
+                        &symbolic.objects[position].type_id,
+                        &over,
+                        route.bounds(),
+                        route.builder(),
+                    )? =>
+                {
+                    position
+                }
+                _ => {
+                    return Err(Refusal::InstanceType {
+                        key: instance.key.clone(),
+                    }
+                    .into())
+                }
+            };
+            exact_ops::growth(&mut instances, 1, route)?;
             instances.push(position);
         }
         node = Some(
@@ -540,12 +571,14 @@ pub(crate) fn encode_smt_query(
             layout: &layout,
             subject: &symbolic,
             instances,
+            route,
         }),
         property,
         infinite,
         first,
         limits,
         terminals,
+        route,
     }
     .script()
     .map(Script::render)
@@ -565,6 +598,8 @@ struct Query<'q, 'a> {
     /// The facts of copy 0, read before the instances were checked.
     first: CopyFacts,
     limits: &'q SmtEncodingLimits,
+    /// The route the query's terms are read under.
+    route: &'q dyn Route,
     /// FR-411: the package's `terminal` declarations, read from its emitted
     /// `temporal`/`terminal` nodes.
     terminals: Vec<fsl_package_read::source_read::PackageTerminal<'a>>,
@@ -720,22 +755,30 @@ impl Query<'_, '_> {
         }
         for position in 0..=depth {
             for range in self.layout.ranges(&StateCopy::at(position)) {
-                script.assert(&range);
+                script.assert(&range, self.route)?;
             }
             if let Some(table) = self.monitor() {
                 for instance in 0..self.monitor_count() {
-                    script.assert(&self.monitor_value_for(position, instance).within(
-                        &Integer::zero(),
-                        &Integer::from(table.states().saturating_sub(1)),
-                    ));
+                    script.assert(
+                        &self.monitor_value_for(position, instance).within(
+                            &Rc::new(Integer::zero()),
+                            &Rc::new(Integer::from(table.states().saturating_sub(1))),
+                        ),
+                        self.route,
+                    )?;
                 }
             }
             self.check_size(&script)?;
         }
         if super::admission::starts_initial(self.kind) {
-            script.assert(&self.layout.initial(&StateCopy::at(0), self.subject)?);
+            script.assert(
+                &self
+                    .layout
+                    .initial(&StateCopy::at(0), self.subject, self.route)?,
+                self.route,
+            )?;
             if let Some(ended) = self.ended(0) {
-                script.assert(&ended.not());
+                script.assert(&ended.not(), self.route)?;
             }
         }
         if depth > 0 && matches!(self.kind, SmtQueryKind::InductionStep { .. }) {
@@ -763,7 +806,7 @@ impl Query<'_, '_> {
                 &StateCopy::at(step + 1),
                 self.infinite,
             )?;
-            script.assert(&self.step(step, &relation)?);
+            script.assert(&self.step(step, &relation)?, self.route)?;
             self.check_size(&script)?;
         }
         if let Some(table) = self.monitor() {
@@ -776,7 +819,7 @@ impl Query<'_, '_> {
                 let mut parts = Disjuncts::new(self.limits.max_script_bytes);
                 for disjunct in self.disjuncts_at(position, &facts)? {
                     if !disjunct.is_truth(false) {
-                        parts.push(&disjunct.not())?;
+                        parts.push(&disjunct.not(), self.route)?;
                     }
                 }
                 script.assert_text(&joined("and", &parts.parts, "true"));
@@ -856,7 +899,7 @@ impl Query<'_, '_> {
                                 ));
                         Term::all([before, reads])
                     };
-                    script.assert(&condition.implies(reached));
+                    script.assert(&condition.implies(reached), self.route)?;
                 }
             }
             self.check_size(script)?;
@@ -889,7 +932,7 @@ impl Query<'_, '_> {
                             .equal(self.monitor_value_for(left, instance)),
                     );
                 }
-                script.assert(&Term::all(agreements).not());
+                script.assert(&Term::all(agreements).not(), self.route)?;
                 self.check_size(script)?;
             }
         }
@@ -953,24 +996,18 @@ impl Query<'_, '_> {
                 PackageTerminalDeclaration::When(predicate) => {
                     let bindings = match predicate.parameters() {
                         [] => vec![Vec::new()],
-                        [(_, filament_exact::ValueType::Reference(context))] => self
-                            .subject
-                            .objects
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, object)| {
-                                self.subject
-                                    .types
-                                    .conforms(object.type_id.clone(), context.clone())
-                            })
-                            .map(|(index, _)| vec![Some(Sym::Object(index))])
-                            .collect(),
+                        [(_, filament_exact::ValueType::Reference(context))] => {
+                            conforming_objects(self.subject, context, self.route)?
+                                .into_iter()
+                                .map(|index| vec![Some(Sym::Object(index))])
+                                .collect()
+                        }
                         _ => return Err(fault("a terminal predicate with invalid parameters")),
                     };
                     let mut readings = Vec::new();
                     for binding in bindings {
                         let (value, definition) = Reader::new(
-                            layout,
+                            (layout, self.route),
                             self.subject,
                             terminal.name,
                             Observation::Current,
@@ -1070,13 +1107,13 @@ impl Query<'_, '_> {
                     let missed = self.atom(*atom, instance, position)?.0.not();
                     every.push(Term::any(self.ended(position).into_iter().chain([missed])));
                 }
-                parts.push(&Term::all(every))?;
+                parts.push(&Term::all(every), self.route)?;
             }
         }
         for position in positions {
             let facts = self.facts(position)?;
             for disjunct in self.disjuncts_at(position, &facts)? {
-                parts.push(&disjunct)?;
+                parts.push(&disjunct, self.route)?;
             }
         }
         script.assert_text(&joined("or", &parts.parts, "false"));

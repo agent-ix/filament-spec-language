@@ -2,10 +2,12 @@
 //! FR-091-AC-13 (TC-399): a function compiled from complete-V1 source text
 //! through S1, S2 and the assembler is checked, linked and called by name.
 
+use crate::support::kernel::same_outcome;
+use crate::support::route;
 use filament_eval::FamilyOutcome;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
 use filament_exact::{
-    Cancel, CancelCause, DivisionProfile, Integer, Meter, Outcome, ScalarLimits, Undefined, Value,
+    Cancel, CancelCause, DivisionProfile, Integer, Outcome, SemanticStop, Stop, Undefined, Value,
     ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
@@ -29,20 +31,6 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function inc using v(x: Digit): Int[0, 10] pure { x + 1 }\n\
     function two using v(): Int[0, 10] pure { inc(1) }\n";
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 #[trace("FR-091-AC-12", "FR-091-AC-13", "TC-399")]
 #[test]
 fn a_function_compiled_from_source_is_called_by_name() {
@@ -63,10 +51,19 @@ fn a_function_compiled_from_source_is_called_by_name() {
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler builds the package declarations");
-    let digit =
-        ValueType::Int(filament_exact::IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap());
+    let digit = ValueType::Int(
+        filament_exact::IntegerInterval::construct(
+            0_i64.into(),
+            9_i64.into(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
+    );
     assert_eq!(declarations.aliases, [("Digit".to_owned(), digit)]);
     let names: Vec<&str> = declarations
         .functions
@@ -83,10 +80,16 @@ fn a_function_compiled_from_source_is_called_by_name() {
             )
             .expect("the package checks"),
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("two").expect("two is an identifier"),
+            &QualifiedName::unqualified(
+                "two",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("two is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut meter,
@@ -95,12 +98,12 @@ fn a_function_compiled_from_source_is_called_by_name() {
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };
-    assert_eq!(
-        format!("{outcome:?}"),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Integer(Integer::from(2_i64)))
-        )
+    assert!(
+        same_outcome(
+            &outcome,
+            &Outcome::Completed(Value::Integer(Integer::from(2_i64)))
+        ),
+        "{outcome:?}"
     );
 }
 
@@ -118,87 +121,52 @@ fn fr403_value_call_vectors_never_return_unsupported() {
          function f(x: Digit): Boolean pure { true }",
     );
     let integer = |n: i64| Value::Integer(Integer::from(n));
-    let execute = |name, arguments, accounting, cancel: &Cancel| {
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
-            .expect("supplied run initializes");
-        no_std_call(&package, name, arguments, accounting, &mut run, cancel)
+    let execute = |name, arguments, cancel: &Cancel| {
+        let mut run = SuppliedRun::new(
+            SuppliedLimits::default(),
+            route::bounds(),
+            route::builder(route::STORAGE_BYTES),
+        )
+        .expect("supplied run initializes");
+        no_std_call(&package, name, arguments, &mut run, cancel)
     };
 
     let cancel = Cancel::new();
+    assert_no_unsupported(execute("count", vec![integer(3)], &cancel), "count(3)");
+    assert_no_unsupported(execute("d", vec![integer(0)], &cancel), "d(0)");
+    assert_no_unsupported(execute("f", vec![integer(10)], &cancel), "f(10)");
     assert_no_unsupported(
-        execute("count", vec![integer(3)], UNLIMITED, &cancel),
-        "count(3)",
-    );
-    assert_no_unsupported(execute("d", vec![integer(0)], UNLIMITED, &cancel), "d(0)");
-    assert_no_unsupported(execute("f", vec![integer(10)], UNLIMITED, &cancel), "f(10)");
-    assert_no_unsupported(
-        execute("f", vec![integer(3), integer(4)], UNLIMITED, &cancel),
+        execute("f", vec![integer(3), integer(4)], &cancel),
         "f(3, 4)",
     );
 
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
     assert_no_unsupported(
-        execute("f", vec![integer(3)], UNLIMITED, &cancelled),
+        execute("f", vec![integer(3)], &cancelled),
         "f(3) with a cancelled meter handle",
     );
 
     let supplied_cancel = Cancel::new();
     supplied_cancel.cancel(CancelCause::Requested);
-    let mut supplied = SuppliedRun::new(SuppliedLimits::default(), supplied_cancel)
-        .expect("supplied run initializes");
+    let mut supplied = SuppliedRun::new(
+        SuppliedLimits::default(),
+        filament_exact::Bounds::new(route::LIMITS, supplied_cancel),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("supplied run initializes");
     assert_no_unsupported(
-        no_std_call(
-            &package,
-            "f",
-            vec![integer(3)],
-            UNLIMITED,
-            &mut supplied,
-            &cancel,
-        ),
+        no_std_call(&package, "f", vec![integer(3)], &mut supplied, &cancel),
         "f(3) with a cancelled supplied-value run",
     );
 
-    let limited = ScalarLimits {
-        work_units: 3,
-        ..UNLIMITED
-    };
     assert_no_unsupported(
-        execute("count", vec![integer(3)], limited, &cancel),
-        "count(3) one work unit below its four calls",
-    );
-
-    assert_no_unsupported(
-        execute("plusOne", vec![integer(10)], UNLIMITED, &cancel),
+        execute("plusOne", vec![integer(10)], &cancel),
         "x + 1 with x = 10",
     );
     assert_no_unsupported(
-        execute("plusOne", vec![integer(3)], UNLIMITED, &cancel),
+        execute("plusOne", vec![integer(3)], &cancel),
         "x + 1 with x = 3",
-    );
-    assert_no_unsupported(
-        execute(
-            "c1",
-            Vec::new(),
-            ScalarLimits {
-                work_units: 3,
-                ..UNLIMITED
-            },
-            &cancel,
-        ),
-        "three-call chain with work_units = 3",
-    );
-    assert_no_unsupported(
-        execute(
-            "c1",
-            Vec::new(),
-            ScalarLimits {
-                work_units: 2,
-                ..UNLIMITED
-            },
-            &cancel,
-        ),
-        "three-call chain with work_units = 2",
     );
     assert_no_unsupported(
         super::protocol_reference::no_std_protocol_reference_call(),
@@ -272,6 +240,8 @@ fn package_with_truncating_division(declarations: &str) -> CheckedPackage {
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler builds the division package");
     for function in &mut declarations.functions {
@@ -316,6 +286,8 @@ fn package_of_with_mode(declarations: &str, mode: CheckMode) -> CheckedPackage {
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler builds the package declarations");
     CheckedPackage::link(
@@ -333,19 +305,24 @@ fn no_std_call(
     package: &CheckedPackage,
     function: &str,
     arguments: Vec<Value>,
-    accounting: ScalarLimits,
     run: &mut SuppliedRun,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
-            name: QualifiedName::unqualified(function).expect("function name"),
+            name: QualifiedName::unqualified(
+                function,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             arguments,
             environment: ObjectEnvironment::default(),
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+    let mut meter = route::root(&meter_bounds);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
@@ -376,16 +353,23 @@ fn sum_out_of_domain_same_cause_call_and_clause() {
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("total").expect("total is an identifier"),
+            &QualifiedName::unqualified(
+                "total",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("total is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the function runs under Kernel checking");
     assert!(
         matches!(
             evaluation.outcome,
-            FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::SumOutOfDomain
+            ))))
         ),
         "the typed cause matches the clause-run cause: {:?}",
         evaluation.outcome
@@ -394,10 +378,16 @@ fn sum_out_of_domain_same_cause_call_and_clause() {
 
 /// Whether calling `name` with no arguments completes with `true`.
 fn completes_true(package: &CheckedPackage, name: &str) -> bool {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &QualifiedName::unqualified(
+                name,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut meter,
@@ -406,7 +396,7 @@ fn completes_true(package: &CheckedPackage, name: &str) -> bool {
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };
-    format!("{outcome:?}") == format!("{:?}", Outcome::Completed(Value::Boolean(true)))
+    same_outcome(&outcome, &Outcome::Completed(Value::Boolean(true)))
 }
 
 fn operator_declarations(body: &str, parameters: &str, result: &str) -> PackageDeclarations {
@@ -432,6 +422,8 @@ fn operator_declarations(body: &str, parameters: &str, result: &str) -> PackageD
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler retains the selection")
 }
@@ -482,13 +474,18 @@ fn admitted_integer_division(
 fn call_integer(package: &CheckedPackage, a: i128, b: i128) -> Outcome<Value> {
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("op").unwrap(),
+            &QualifiedName::unqualified(
+                "op",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             vec![
                 Value::Integer(Integer::from(a)),
                 Value::Integer(Integer::from(b)),
             ],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the call runs");
     match evaluation.outcome {
@@ -524,32 +521,26 @@ fn integer_division_operators_follow_each_selected_signed_law() {
         let rem = integer_operator("rem", Some(profile));
         let modulo = integer_operator("mod", Some(profile));
         for ((a, b), (q, r)) in pairs.into_iter().zip(expected) {
-            assert_eq!(
-                format!("{:?}", call_integer(&div, a, b)),
-                format!("{:?}", Outcome::Completed(Value::Integer(Integer::from(q))))
-            );
-            assert_eq!(
-                format!("{:?}", call_integer(&rem, a, b)),
-                format!("{:?}", Outcome::Completed(Value::Integer(Integer::from(r))))
-            );
+            assert!(same_outcome(
+                &call_integer(&div, a, b),
+                &Outcome::Completed(Value::Integer(Integer::from(q)))
+            ));
+            assert!(same_outcome(
+                &call_integer(&rem, a, b),
+                &Outcome::Completed(Value::Integer(Integer::from(r)))
+            ));
             let euclidean = a.rem_euclid(b.abs());
-            assert_eq!(
-                format!("{:?}", call_integer(&modulo, a, b)),
-                format!(
-                    "{:?}",
-                    Outcome::Completed(Value::Integer(Integer::from(euclidean)))
-                )
-            );
+            assert!(same_outcome(
+                &call_integer(&modulo, a, b),
+                &Outcome::Completed(Value::Integer(Integer::from(euclidean)))
+            ));
         }
     }
     let modulo_without_division = integer_operator("mod", None);
-    assert_eq!(
-        format!("{:?}", call_integer(&modulo_without_division, -7, 3)),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Integer(Integer::from(2_i64)))
-        )
-    );
+    assert!(same_outcome(
+        &call_integer(&modulo_without_division, -7, 3),
+        &Outcome::Completed(Value::Integer(Integer::from(2_i64)))
+    ));
 }
 
 #[trace("FR-091-AC-39", "FSpec-FR-147-AC-2", "FSpec-FR-147-AC-5", "TC-394")]
@@ -558,29 +549,25 @@ fn integer_division_zero_and_signed_minimum_remain_exact() {
     for profile in DivisionProfile::ALL {
         for operator in ["div", "rem", "mod"] {
             let package = integer_operator(operator, Some(profile));
-            assert_eq!(
-                format!("{:?}", call_integer(&package, 7, 0)),
-                format!(
-                    "{:?}",
-                    Outcome::<Value>::Undefined(Undefined::DivisionByZero)
-                )
-            );
+            assert!(same_outcome(
+                &call_integer(&package, 7, 0),
+                &Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                    Undefined::DivisionByZero
+                )))
+            ));
         }
         let div = integer_operator("div", Some(profile));
-        let expected: Integer = "170141183460469231731687303715884105728".parse().unwrap();
-        assert_eq!(
-            format!("{:?}", call_integer(&div, i128::MIN, -1)),
-            format!("{:?}", Outcome::Completed(Value::Integer(expected)))
-        );
+        let expected = crate::kernel::parse_integer("170141183460469231731687303715884105728");
+        assert!(same_outcome(
+            &call_integer(&div, i128::MIN, -1),
+            &Outcome::Completed(Value::Integer(expected))
+        ));
         for operator in ["rem", "mod"] {
             let package = integer_operator(operator, Some(profile));
-            assert_eq!(
-                format!("{:?}", call_integer(&package, i128::MIN, -1)),
-                format!(
-                    "{:?}",
-                    Outcome::Completed(Value::Integer(Integer::from(0_i64)))
-                )
-            );
+            assert!(same_outcome(
+                &call_integer(&package, i128::MIN, -1),
+                &Outcome::Completed(Value::Integer(Integer::from(0_i64)))
+            ));
         }
     }
 }
@@ -691,18 +678,25 @@ fn complete_value_slash_promotes_integers_only_with_a_rational_context() {
     let package = CheckedPackage::link(checked);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("op").expect("op is an identifier"),
+            &QualifiedName::unqualified(
+                "op",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("op is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the slash function evaluates");
     assert!(matches!(
         &evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value)))
-            if value == &filament_exact::Rational::new(
-                Integer::from(7_i64),
-                Integer::from(3_i64)
+            if value == &filament_exact::Rational::from_parts(
+                &Integer::from(7_i64),
+                &Integer::from(3_i64),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             ).unwrap()
     ));
 
@@ -761,6 +755,8 @@ fn state_only_and_complete_clause_slash_keep_the_rational_context_explicit() {
                 unit,
                 Vec::new(),
                 Vec::new(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .expect("the assembler retains state clauses");
             let result = declarations.check(
@@ -774,11 +770,23 @@ fn state_only_and_complete_clause_slash_keep_the_rational_context_explicit() {
                 assert_eq!(graph.checked().state_clauses().len(), 1, "{kind}");
                 let children = graph.checked().state_clauses()[0].body().root().children();
                 assert_eq!(children.len(), 2, "{kind}: equality operands");
-                let expected_domain = filament_exact::RationalDomain::new(
-                    filament_exact::IntegerInterval::new(7_i64.into(), 7_i64.into())
-                        .expect("exact numerator"),
-                    filament_exact::IntegerInterval::new(3_i64.into(), 3_i64.into())
-                        .expect("exact denominator"),
+                let expected_domain = filament_exact::RationalDomain::construct(
+                    filament_exact::IntegerInterval::construct(
+                        7_i64.into(),
+                        7_i64.into(),
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
+                    .expect("exact numerator"),
+                    filament_exact::IntegerInterval::construct(
+                        3_i64.into(),
+                        3_i64.into(),
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
+                    .expect("exact denominator"),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
                 )
                 .expect("exact 7/3 domain");
                 assert_eq!(
@@ -818,10 +826,15 @@ fn integer_modulo_equalities_with_different_ranges_evaluate_literally() {
         let package = CheckedPackage::link(checked);
         let evaluation = package
             .call(
-                &QualifiedName::unqualified("op").expect("op is an identifier"),
+                &QualifiedName::unqualified(
+                    "op",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("op is an identifier"),
                 vec![Value::Integer(Integer::from(4_i64))],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("the modulo comparison evaluates");
         assert!(
@@ -925,17 +938,23 @@ fn a_source_predicate_is_called_through_the_checked_package() {
 }
 
 /// The `mod` half: `-7 mod 2` through the reference
-/// evaluator returns the value, and ends with the admitted charges, that
-/// `filament_eval::modulo` returns when called directly on a fresh meter. The
+/// evaluator returns the value that `filament_exact::modulo` returns when
+/// called directly. The
 /// operation is defined once, in `filament-eval`, and `fsl_semantics::value`
 /// no longer holds it.
 #[test]
 fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
     let package = integer_operator("mod", None);
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("op").unwrap(),
+            &QualifiedName::unqualified(
+                "op",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             vec![
                 Value::Integer(Integer::from(-7_i64)),
                 Value::Integer(Integer::from(2_i64)),
@@ -945,12 +964,12 @@ fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
         )
         .expect("the call runs");
 
-    let mut direct = Meter::new(UNLIMITED);
-    let expected = filament_eval::modulo(
+    let expected = filament_exact::modulo(
         &Integer::from(-7_i64),
         &Integer::from(2_i64),
         &filament_exact::IntegerDomain::Mathematical,
-        &mut direct,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("expected a kernel outcome, got {:?}", evaluation.outcome);
@@ -958,16 +977,8 @@ fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
     let Outcome::Completed(remainder) = expected else {
         panic!("-7 mod 2 completes, got {expected:?}");
     };
-    assert_eq!(
-        format!("{outcome:?}"),
-        format!("{:?}", Outcome::Completed(Value::Integer(remainder)))
-    );
-    let points =
-        |meter: &Meter| -> Vec<_> { meter.admitted_charges().iter().map(|c| c.point).collect() };
-    let (through, direct) = (points(&meter), points(&direct));
-    assert!(!direct.is_empty());
     assert!(
-        through.ends_with(&direct),
-        "{through:?} ends with {direct:?}"
+        same_outcome(&outcome, &Outcome::Completed(Value::Integer(remainder))),
+        "{outcome:?}"
     );
 }

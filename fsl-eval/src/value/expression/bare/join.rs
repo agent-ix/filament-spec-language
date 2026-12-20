@@ -2,7 +2,7 @@
 //! Package predicate functions use the ordinary and original diagnostic machines.
 
 use filament_eval::{Evaluation, SessionLimits};
-use filament_exact::{Meter, NodeKey, Value};
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::DiagnosticFrameError;
 use fsl_package_read::{BarePackage, BareWorld};
@@ -11,7 +11,8 @@ use ix_trace_rs::implements;
 
 use super::super::evaluate::reader_source::ReaderNode;
 use super::super::evaluate::Machine;
-use super::run_prepared_package_protocol_frame;
+use super::{diagnostic_context, run_prepared_package_protocol_frame};
+use crate::context::EvalContext;
 
 /// Execute an admitted join function through the package expression machine.
 #[implements("FR-895-AC-36")]
@@ -19,16 +20,18 @@ pub(crate) fn evaluate_join_predicate(
     package: &BarePackage<'_>,
     function: &NodeKey,
     arguments: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let fault = || InternalFault::new("protocol-join", "admitted-function-is-readable");
     let projection = package
-        .project_clause_function(function)
+        .project_clause_function(function, ctx.bounds(), ctx.builder())
         .map_err(selection_fault)?;
     let slots = projection.selected_function().ok_or_else(fault)?.slots;
-    let world = package.world().map_err(selection_fault)?;
+    let world = package
+        .world(ctx.bounds(), ctx.builder())
+        .map_err(selection_fault)?;
     let objects = ObjectEnvironment::default();
-    Machine::from_bare_package(&world, &objects, meter).run(
+    Machine::from_bare_package(&world, &objects, ctx).run(
         ReaderNode::root(&projection),
         slots,
         arguments,
@@ -49,22 +52,19 @@ pub(crate) fn evaluate_prepared_package_join_with_points_diagnostic(
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: (
-        &super::super::diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ),
+    points: &super::super::diagnostic::PreparedDiagnosticPoints<'_>,
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
 {
     let (world, declarations) = prepared;
-    points.0.clear_invocation();
-    if !points.0.authenticates_package(world) {
+    points.clear_invocation();
+    if !points.authenticates_package(world) {
         return Err(DiagnosticFrameError::Fault(InternalFault::new(
             "diagnostic-points",
             "join-points-belong-to-the-original-entry-world",
         )));
     }
-    points.0.covers_package(projection, owner)?;
-    points.0.before_invocation(owner)?;
+    points.covers_package(projection, owner)?;
+    points.before_invocation(owner)?;
     let slots = projection
         .selected_function()
         .ok_or_else(|| {
@@ -78,24 +78,22 @@ pub(crate) fn evaluate_prepared_package_join_with_points_diagnostic(
     owner.retain(24).map_err(DiagnosticFrameError::Budget)?;
     let declarations = declarations.clone();
     let objects = ObjectEnvironment::default();
-    let prepared_points = points.0;
-    let result = owner.with_invocation_meter(|meter| {
-        run_prepared_package_protocol_frame(
-            world,
-            projection,
-            frame,
-            &objects,
-            declarations,
-            (meter, invocation.0, invocation.1),
-            (owner, Some(points)),
-        )
-        .map_err(DiagnosticFrameError::Fault)
-    });
+    let mut ctx = diagnostic_context(owner);
+    let result = run_prepared_package_protocol_frame(
+        world,
+        projection,
+        frame,
+        &objects,
+        declarations,
+        (&mut ctx, invocation.0, invocation.1),
+        (owner, Some(points)),
+    )
+    .map_err(DiagnosticFrameError::Fault);
     if matches!(
         &result,
         Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Completed { .. })
     ) {
-        prepared_points.clear_invocation();
+        points.clear_invocation();
     }
     result
 }

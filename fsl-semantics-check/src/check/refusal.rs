@@ -1076,6 +1076,27 @@ pub(super) fn type_fault_class(fault: &super::type_form::TypeFormFault) -> (Code
         | F::EmptyTextBounds
         | F::EmptyCardinality => (Code::IllTyped, "type-mismatch"),
         F::ClockNotChecked => (Code::UnsupportedConstruct, "not-yet-implemented"),
+        F::Stopped(stop) => stop_class(stop),
+    }
+}
+
+/// The catalog code and tag a kernel stop refuses with, the classes
+/// [`CheckCause::Stopped`] uses.
+pub(super) fn stop_class(stop: &filament_exact::Stop) -> (Code, &'static str) {
+    use filament_exact::{PhysicalStop, Stop};
+    match stop {
+        Stop::Cancelled { .. } => (Code::Cancelled, "cancelled"),
+        Stop::ValueLimit { .. } => (Code::StageLimitExceeded, "insufficient-next-charge"),
+        Stop::Physical(PhysicalStop::Allocation { .. }) => {
+            (Code::ResourceExhausted, "allocation-failed")
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => {
+            (Code::ResourceExhausted, "reservation-size-overflow")
+        }
+        Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            (Code::ResourceExhausted, "insufficient-next-charge")
+        }
+        Stop::Semantic(_) => (Code::RuntimeInvariant, "established-invariant-broken"),
     }
 }
 
@@ -1951,7 +1972,7 @@ pub enum TemporalCause {
     /// package's unit graph.
     TimeQuantity {
         /// Why the unit is not a time unit (boxed: an affine unit's offset
-        /// is an exact rational).
+        /// is rendered text).
         cause: Box<TimeUnitCause>,
         /// The unit name's span; for a task's time value (FSL FR-246), the span of
         /// the whole quantity.
@@ -2163,6 +2184,10 @@ pub enum TemporalCause {
         /// The second declaration's span.
         span: Span,
     },
+    /// The kernel stopped the clause's check: a cancellation, a limit,
+    /// storage or a semantic stop, reported as the stop it is. It has no
+    /// source span of its own.
+    Stopped(filament_exact::Stop),
 }
 
 /// A time member of a task, for a refusal to name (FSL FR-246).
@@ -2258,7 +2283,7 @@ impl ClockSelectionFault {
 
 /// Why a quantity's unit is not a time unit (FR-230 "The time dimension and
 /// its units"), in the order the checker reads it.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TimeUnitCause {
     /// The unit graph has no base dimension named `Time`.
     NoTimeDimension {
@@ -2286,9 +2311,13 @@ pub enum TimeUnitCause {
     AffineUnit {
         /// The unit as written.
         name: String,
-        /// The composed offset.
-        offset: filament_exact::Rational,
+        /// The composed offset's canonical text, rendered under the check's
+        /// bounds.
+        offset: String,
     },
+    /// Reading the unit stopped under the check's bounds or storage; the
+    /// stop is the observed cause, not a finding about the unit.
+    Stopped(filament_exact::Stop),
 }
 
 impl TimeUnitCause {
@@ -2300,6 +2329,7 @@ impl TimeUnitCause {
             Self::NotTimeDimension { .. }
             | Self::OtherTimeDimension { .. }
             | Self::AffineUnit { .. } => Code::IllTyped,
+            Self::Stopped(stop) => stop_class(stop).0,
         }
     }
 
@@ -2310,6 +2340,7 @@ impl TimeUnitCause {
             Self::NotTimeDimension { .. }
             | Self::OtherTimeDimension { .. }
             | Self::AffineUnit { .. } => "type-mismatch",
+            Self::Stopped(stop) => stop_class(stop).1,
         }
     }
 }
@@ -2431,6 +2462,7 @@ impl TemporalCause {
             | Self::UnresolvedModeSwitchOperation { span, .. }
             | Self::AmbiguousModeSwitchOperation { span, .. }
             | Self::DuplicateModeSwitch { span, .. } => *span,
+            Self::Stopped(_) => Span { start: 0, end: 0 },
         }
     }
 
@@ -2529,6 +2561,7 @@ impl TemporalCause {
                 Code::ConflictingDeclaration
             }
             Self::ParameterType { fault, .. } => type_fault_class(fault).0,
+            Self::Stopped(stop) => stop_code(stop),
         }
     }
 
@@ -2624,6 +2657,7 @@ impl TemporalCause {
             | Self::NotAPlaceExpression { .. } => "type-mismatch",
             Self::ZeroDenominator { .. } => "unproved-nonzero",
             Self::TimeQuantity { cause, .. } => cause.tag(),
+            Self::Stopped(stop) => stop_cause(stop),
         }
     }
 }
@@ -2756,9 +2790,9 @@ impl StateGraphCause {
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct ProvedInterval {
     /// The lower end, if bounded.
-    pub lower: Option<Integer>,
+    pub lower: Option<filament_exact::StorageBox<Integer>>,
     /// The upper end, if bounded.
-    pub upper: Option<Integer>,
+    pub upper: Option<filament_exact::StorageBox<Integer>>,
 }
 
 /// Diagnostic text associated with an operand whose obligation failed,
@@ -3227,10 +3261,15 @@ impl std::hash::Hash for PlanParameterOrigin {
 
 /// The typed cause of a checking refusal.
 pub enum CheckCause {
-    /// The owner's declared-type traversal could not allocate its native request.
-    TypeCheckAllocation(filament_semantic_value::declaration::StorageRequest),
-    /// The owner's declared-type traversal could not represent its native request.
-    TypeCheckCapacity(filament_semantic_value::declaration::StorageRequest),
+    /// The owner's declared-type traversal could not acquire or represent
+    /// its storage.
+    TypeCheckStorage(filament_exact::PhysicalStop),
+    /// The bounded kernel stopped an operation the checker ran:
+    /// cancellation, a value limit the checker does not configure, a storage
+    /// bound or a failed reservation, or a semantic stop no checker input
+    /// reaches. The configured `s3.rational_bits` limit is
+    /// [`Self::ResourceExhausted`] instead.
+    Stopped(filament_exact::Stop),
     /// A value operator prohibited by the declaration's selected profile.
     ProfileProhibitedOperator(fsl_forms::BinaryOperator),
     /// A typed equality whose operand families exceed its selected layer.
@@ -4232,6 +4271,30 @@ impl Hollow for super::protocol_obligation::ObligationCause {
     }
 }
 
+/// The catalog code of a check the kernel stopped with `stop`.
+fn stop_code(stop: &filament_exact::Stop) -> Code {
+    match stop {
+        filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
+        filament_exact::Stop::ValueLimit { .. } => Code::StageLimitExceeded,
+        filament_exact::Stop::Physical(_) => Code::ResourceExhausted,
+        filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
+    }
+}
+
+/// The closed cause tag of a check the kernel stopped with `stop`.
+fn stop_cause(stop: &filament_exact::Stop) -> &'static str {
+    use filament_exact::{PhysicalStop, Stop};
+    match stop {
+        Stop::Physical(PhysicalStop::Allocation { .. }) => "allocation-failed",
+        Stop::Physical(PhysicalStop::Capacity { .. }) => "reservation-size-overflow",
+        Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            "insufficient-next-charge"
+        }
+        Stop::Cancelled { .. } => "cancelled",
+        Stop::Semantic(_) => "established-invariant-broken",
+    }
+}
+
 impl Hollow for TemporalCause {
     /// A `Multiple` nests `TemporalCause`s without passing through a
     /// `CheckCause`: its members are taken from an explicit stack here, and
@@ -4305,7 +4368,9 @@ impl CheckCause {
         let mut current = self;
         loop {
             current = match current {
-                Self::TypeCheckAllocation(_) | Self::TypeCheckCapacity(_) => return Some(current),
+                Self::TypeCheckStorage(_) | Self::Stopped(filament_exact::Stop::Physical(_)) => {
+                    return Some(current)
+                }
                 Self::StateModel(refusal) => &refusal.cause,
                 Self::TypeInvariant(refusal) => &refusal.cause,
                 Self::Terminal(refusal) => &refusal.cause,
@@ -4342,23 +4407,29 @@ impl CheckCause {
         self.type_check_failure().map(|_| CheckingStage::Typing)
     }
 
-    /// Catalog fields for an owner's declared-type storage failure, in its
-    /// native unit; these requests are not configured limits.
+    /// Catalog fields for an owner's declared-type storage failure or a
+    /// kernel storage stop in the checker: the bytes of a denied allocation
+    /// or the unrepresentable request of a size overflow; these requests are
+    /// not configured limits.
     pub fn type_check_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
-        use filament_semantic_value::declaration::StorageUnit;
-        let (field, request) = match self.type_check_failure()? {
-            Self::TypeCheckAllocation(request) => ("requested", request),
-            Self::TypeCheckCapacity(request) => ("upstream", request),
-            _ => return None,
-        };
-        let unit = match request.unit() {
-            StorageUnit::Bytes => "bytes",
-            StorageUnit::AdditionalElements => "additional-elements",
-        };
-        Some(std::collections::BTreeMap::from([(
-            field,
-            format!("{unit}:{}", request.amount()),
-        )]))
+        use filament_exact::PhysicalStop;
+        match self.type_check_failure()? {
+            Self::TypeCheckStorage(PhysicalStop::Allocation { requested_bytes })
+            | Self::Stopped(filament_exact::Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes,
+            })) => Some(std::collections::BTreeMap::from([(
+                "requested",
+                format!("bytes:{requested_bytes}"),
+            )])),
+            Self::TypeCheckStorage(PhysicalStop::Capacity { requested })
+            | Self::Stopped(filament_exact::Stop::Physical(PhysicalStop::Capacity { requested })) => {
+                Some(std::collections::BTreeMap::from([(
+                    "upstream",
+                    format!("{requested:?}"),
+                )]))
+            }
+            _ => None,
+        }
     }
 
     /// This cause without the type-level invariant it was found in (FR-366):
@@ -4521,7 +4592,8 @@ impl CheckCause {
             Self::ModelIncomplete(_) => Code::ResourceExhausted,
             Self::TypeAdmission { code, .. } => *code,
             Self::EmptyPackage { .. } => Code::MissingDeclaration,
-            Self::TypeCheckAllocation(_) | Self::TypeCheckCapacity(_) => Code::ResourceExhausted,
+            Self::TypeCheckStorage(_) => Code::ResourceExhausted,
+            Self::Stopped(stop) => stop_code(stop),
             Self::IllTyped(_)
             | Self::StepReadTargetKind { .. }
             | Self::DuplicateMapKey
@@ -4629,8 +4701,16 @@ impl CheckCause {
             Self::ModelIncomplete(_) => Some("insufficient-next-charge"),
             Self::TypeAdmission { cause, .. } => Some(cause),
             Self::EmptyPackage { .. } => Some("empty-package"),
-            Self::TypeCheckAllocation(_) => Some("allocation-failed"),
-            Self::TypeCheckCapacity(_) => Some("reservation-size-overflow"),
+            Self::TypeCheckStorage(filament_exact::PhysicalStop::Allocation { .. }) => {
+                Some("allocation-failed")
+            }
+            Self::TypeCheckStorage(filament_exact::PhysicalStop::Capacity { .. }) => {
+                Some("reservation-size-overflow")
+            }
+            Self::TypeCheckStorage(filament_exact::PhysicalStop::WorkspaceLimit { .. }) => {
+                Some("insufficient-next-charge")
+            }
+            Self::Stopped(stop) => Some(stop_cause(stop)),
             Self::IllTyped(cause) => cause.tag(),
             Self::StepReadTargetKind { .. } => Some("operator-ineligible"),
             Self::DuplicateMapKey => Some("duplicate-member"),
@@ -4879,7 +4959,11 @@ mod tests {
         let actual = ValueType::Boolean;
         let cause = CheckCause::ReferenceLiteralTypeMismatch {
             name: name.clone(),
-            actual: Box::new(actual.clone()),
+            actual: Box::new(
+                actual
+                    .checked_copy(crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                    .expect("within the fixture limits"),
+            ),
         };
         let location = ExpressionLocation::at(Origin::Expression, &[2, 4]);
         let refusal = super::SemanticCheckRefusal {

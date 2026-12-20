@@ -77,9 +77,14 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
     )
     .expect("the unit checks")
     .into_value();
-    let emitted = fsl_replay_spine::spine::source_fixture::fixture_package(&checked, &[], limits.package, &cancel)
-        .expect("the declarations emit")
-        .into_value();
+    let emitted = fsl_replay_spine::spine::source_fixture::fixture_package(
+        &checked,
+        &[],
+        limits.package,
+        &cancel,
+    )
+    .expect("the declarations emit")
+    .into_value();
     let emission = emitted.emission().clone();
     let admitted =
         fsl_package_read::internal::test_support::package_admission::admit_checked_package(

@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure, InputPreparationStop};
-use filament_exact::Reservation;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 
@@ -14,33 +13,90 @@ pub enum TimedModelReadFailure {
     #[error(transparent)]
     Shape(#[from] TimedModelError),
     /// The original allowance or observing cancellation stopped the read.
-    #[error(transparent)]
-    Stopped(#[from] InputPreparationStop),
+    #[error("the timed model read stopped: {0:?}")]
+    Stopped(InputPreparationStop),
     /// The original canonical identity codec failed.
     #[error(transparent)]
     Preparation(#[from] InputPreparationFailure),
 }
 
+impl From<InputPreparationStop> for TimedModelReadFailure {
+    fn from(stop: InputPreparationStop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 pub(super) struct Funding<'a, 'b> {
     preparation: RefCell<Option<&'a mut InputPreparation<'b>>>,
+    /// The caller's bounds and storage owner; absent for a shape-only read.
+    exact: Option<(&'b filament_exact::Bounds, &'b filament_exact::StorageBudget)>,
     failure: RefCell<Option<TimedModelReadFailure>>,
 }
 
 impl<'a, 'b> Funding<'a, 'b> {
     pub(super) fn new(preparation: &'a mut InputPreparation<'b>) -> Self {
+        let exact = Some((preparation.bounds(), preparation.storage_owner()));
         Self {
             preparation: RefCell::new(Some(preparation)),
+            exact,
             failure: RefCell::new(None),
         }
     }
-    pub(super) fn unfunded() -> Self {
+    /// No native allowance; kernel values are still built under the caller's
+    /// bounds and storage owner.
+    pub(super) fn unfunded(
+        bounds: &'b filament_exact::Bounds,
+        storage: &'b filament_exact::StorageBudget,
+    ) -> Self {
         Self {
             preparation: RefCell::new(None),
+            exact: Some((bounds, storage)),
+            failure: RefCell::new(None),
+        }
+    }
+    /// No native allowance and no kernel values: a projection of admitted
+    /// shape only.
+    pub(super) fn shape_only() -> Self {
+        Self {
+            preparation: RefCell::new(None),
+            exact: None,
             failure: RefCell::new(None),
         }
     }
     pub(super) fn take_failure(&self) -> Option<TimedModelReadFailure> {
         self.failure.borrow_mut().take()
+    }
+
+    /// The first retained stop or preparation failure, else `result`'s shape.
+    pub(super) fn finish<T>(
+        &self,
+        result: Result<T, TimedModelError>,
+    ) -> Result<T, TimedModelReadFailure> {
+        match self.take_failure() {
+            Some(failure) => Err(failure),
+            None => result.map_err(TimedModelReadFailure::Shape),
+        }
+    }
+
+    /// Build one kernel value under the caller's bounds; a stop is retained
+    /// as the read's failure.
+    pub(super) fn exact<T>(
+        &self,
+        construct: impl FnOnce(
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<T, filament_exact::Stop>,
+    ) -> Result<T, TimedModelError> {
+        if self.failure.borrow().is_some() {
+            return Err(TimedModelError::PreparationStopped);
+        }
+        let Some((bounds, storage)) = self.exact else {
+            return Err(TimedModelError::ShapeOnlyKernelValue);
+        };
+        construct(bounds, storage).map_err(|stop| {
+            *self.failure.borrow_mut() = Some(TimedModelReadFailure::Stopped(stop));
+            TimedModelError::PreparationStopped
+        })
     }
 
     fn run<T>(
@@ -78,11 +134,6 @@ impl<'a, 'b> Funding<'a, 'b> {
     pub(super) fn storage(&self, units: u128, bytes: usize) -> Result<(), TimedModelError> {
         self.run(|preparation| {
             preparation.storage(units, bytes as u128)?;
-            preparation.reserve(bytes).map_err(|_| {
-                preparation
-                    .first_stop()
-                    .expect("reservation retains its original stop")
-            })?;
             Ok(())
         })
         .map(|_| ())

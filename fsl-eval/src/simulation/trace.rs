@@ -6,6 +6,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
@@ -168,13 +169,18 @@ pub fn replay<S: TransitionSystem>(
     system: &S,
     trace: &Trace<S::TransitionId, S::Finding>,
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayError<S::TransitionId>>
 where
     S::Finding: PartialEq,
 {
-    match replay_with(system, trace, identity, |actual, recorded| {
-        Ok::<_, Infallible>(actual == recorded)
-    }) {
+    match replay_with(
+        system,
+        trace,
+        identity,
+        |actual, recorded| Ok::<_, Infallible>(actual == recorded),
+        ctx,
+    ) {
         Ok(()) => Ok(()),
         Err(ReplayWithError::Replay(error)) => Err(error),
         Err(ReplayWithError::FindingComparison(never)) => match never {},
@@ -191,17 +197,25 @@ pub fn replay_with<S, E>(
     trace: &Trace<S::TransitionId, S::Finding>,
     identity: IdentityLimits,
     compare: impl FnMut(&[S::Finding], &[S::Finding]) -> Result<bool, E>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayWithError<S::TransitionId, E>>
 where
     S: TransitionSystem,
 {
     let initial = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(|refusal| NotSimulated::initial(refusal.into()))?;
     // An initial key with no RFC 8785 encoding is replay's own key refusal
     // (FR-101-AC-11), not a failure of initial construction.
-    let mut current = sort_initial(system, identity, initial)
-        .map_err(ReplayError::KeyEncoding)?
+    let mut current = sort_initial(system, identity, initial, ctx)
+        .map_err(|error| match error {
+            crate::simulation::StateKeyError::Encoding(refusal) => {
+                ReplayError::KeyEncoding(refusal)
+            }
+            crate::simulation::StateKeyError::Stopped(stop) => {
+                ReplayError::Initial(NotSimulated::Stopped(stop))
+            }
+        })?
         .into_iter()
         .find(|item| item.key == trace.initial)
         .map(|item| item.state)
@@ -225,7 +239,7 @@ where
             break;
         }
         let recorded = if index == last { recorded_stop } else { None };
-        let (successors, findings) = match expand(system, &current, identity)
+        let (successors, findings) = match expand(system, &current, identity, ctx)
             .map_err(ReplayError::KeyEncoding)?
         {
             Expanded::Successors {
@@ -241,7 +255,28 @@ where
                 );
             }
             Expanded::Stopped(stop) if recorded == Some(stop.cause) => {
-                check.expanded(index, system.findings_at_stop(&current))?;
+                let findings = match system.findings_at_stop(&current, ctx) {
+                    Ok(findings) => findings,
+                    Err(ExpansionStop {
+                        allocation_requested: Some(requested),
+                        ..
+                    }) => {
+                        return Err(ReplayError::KeyEncoding(EncodingRefusal::Allocation {
+                            requested,
+                        })
+                        .into());
+                    }
+                    // Reading the recorded stop's findings stopped in turn.
+                    Err(later) => {
+                        return Err(ReplayError::Stopped {
+                            step: index,
+                            recorded,
+                            replayed: Some(later.cause),
+                        }
+                        .into());
+                    }
+                };
+                check.expanded(index, findings)?;
                 break;
             }
             Expanded::Stopped(stop) => {

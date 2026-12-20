@@ -49,8 +49,9 @@ fn admitted_timed_root_fixture() -> (
     Vec<TimedModelNodes>,
     CheckedPackageEvidence,
 ) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = super::clock_places::clocked_document_with(false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = super::clock_places::clocked_unit("");
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the timed root fixture assembles")
@@ -74,7 +75,8 @@ fn admitted_timed_root_fixture() -> (
     .expect("the fixture is admitted")
     .into_value()
     .admitted;
-    let typed = TimedModelNodes::from_admitted(&base).expect("the admitted timed root projects");
+    let typed = TimedModelNodes::from_admitted(&base, &bounds, &storage)
+        .expect("the admitted timed root projects");
     assert_eq!(typed.len(), 1);
     (base, typed, evidence)
 }
@@ -126,8 +128,9 @@ fn public_timed_writer_refuses_a_repeated_root_key() {
 #[trace("FR-850-AC-18")]
 #[test]
 fn a_source_model_and_a_selected_model_keep_distinct_timed_roots() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = super::clock_places::clocked_document_with(false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = super::clock_places::clocked_unit(
         "object Local { n: Integer; }\n\
          unit s : Time = rational(1000, 1) * ms;\n\
@@ -156,7 +159,8 @@ fn a_source_model_and_a_selected_model_keep_distinct_timed_roots() {
     .expect("the strict reader admits both timed roots")
     .into_value()
     .admitted;
-    let roots = TimedModelNodes::from_admitted(&admitted).expect("both roots project");
+    let roots =
+        TimedModelNodes::from_admitted(&admitted, &bounds, &storage).expect("both roots project");
     assert_eq!(roots.len(), 2);
     let module = "M_example_u2F_config_u2D_version";
     let source_path = ["M_agent_u2D_ix", module, "Timed"];
@@ -198,7 +202,7 @@ fn a_source_model_and_a_selected_model_keep_distinct_timed_roots() {
 #[test]
 fn changing_only_the_source_alias_preserves_the_timed_package_bytes() {
     let document = super::clock_places::clocked_document_with(false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = super::clock_places::clocked_unit("");
     let renamed = unit
         .replace("model Config ", "model Sensor ")
@@ -235,6 +239,7 @@ fn changing_only_the_source_alias_preserves_the_timed_package_bytes() {
 #[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120")]
 #[test]
 fn public_timed_root_preserves_an_unchanged_admitted_typed_round_trip() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (base, typed, evidence) = admitted_timed_root_fixture();
     let emission = crate::emit::emit_timed_models(&base, &typed, crate::EmitLimits::fixture())
         .expect("the unchanged admitted timed model emits");
@@ -247,18 +252,22 @@ fn public_timed_root_preserves_an_unchanged_admitted_typed_round_trip() {
     .expect("the unchanged timed model is admitted again")
     .into_value()
     .admitted;
-    assert_eq!(TimedModelNodes::from_admitted(&reread).unwrap(), typed);
+    assert_eq!(
+        TimedModelNodes::from_admitted(&reread, &bounds, &storage).unwrap(),
+        typed
+    );
 }
 
 #[trace("FR-230-AC-32", "FR-230-AC-38")]
 #[test]
 fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut document: Value =
         serde_json::from_slice(config_version_unit::DOMAIN_PACKAGE.as_bytes())
             .expect("the fixture is JSON");
     document["types"][1]["operations"] = json!([]);
     let document = crate::emit::tests::wire_bytes(&document).expect("the fixture remains JSON");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -302,7 +311,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
     assert_eq!(unit_row.source_identity.as_ref(), raw_source.identity());
     assert_eq!(
         unit_row.unit_id,
-        filament_exact::UnitId::declared(unit_node.clone())
+        filament_exact::UnitId::Declared(unit_node.clone())
     );
 
     let wire = wire(&emission);
@@ -344,7 +353,8 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
         .find(|member| member["name"] == "model")
         .unwrap();
     assert_eq!(
-        fsl_foundation::node_wire::node_key_from_json(&model["value"]["target"]).unwrap(),
+        fsl_foundation::node_wire::node_key_from_json(&model["value"]["target"], &bounds, &storage)
+            .unwrap(),
         model_node
     );
     let source_id = root["body"]["members"]
@@ -366,7 +376,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
             .iter()
             .find(|member| member["name"] == "unit")
             .unwrap()["value"]["target"],
-        fsl_foundation::node_wire::node_key_to_json(&unit_node).unwrap()
+        fsl_foundation::node_wire::node_key_to_json(&unit_node, &bounds, &storage).unwrap()
     );
 
     let mut evidence = CheckedPackageEvidence::new();
@@ -421,14 +431,14 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
             .code,
         filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
     );
-    let typed =
-        TimedModelNodes::from_admitted(&admitted).expect("I2 reconstructs the typed timed model");
+    let typed = TimedModelNodes::from_admitted(&admitted, &bounds, &storage)
+        .expect("I2 reconstructs the typed timed model");
     let [timed] = typed.as_slice() else {
         panic!("one timed model reads back");
     };
     assert_eq!(
         serde_json::to_value(&timed.model).unwrap(),
-        fsl_foundation::node_wire::node_key_to_json(&model_node).unwrap()
+        fsl_foundation::node_wire::node_key_to_json(&model_node, &bounds, &storage).unwrap()
     );
     assert_eq!(timed.source.kind, crate::read::CheckedTimeSourceKind::Dense);
     assert!(timed.clock_places.is_empty());
@@ -444,8 +454,9 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
 #[trace("FSpec-FR-322-AC-1")]
 #[test]
 fn a_source_time_nominal_is_located_at_its_own_declaration() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -472,7 +483,7 @@ fn a_source_time_nominal_is_located_at_its_own_declaration() {
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
     let wire = wire(&emission);
     for (key, declaration) in nominals {
-        let id = fsl_foundation::node_wire::node_key_to_json(&key).unwrap();
+        let id = fsl_foundation::node_wire::node_key_to_json(&key, &bounds, &storage).unwrap();
         let entry = wire["source_map"]
             .as_array()
             .unwrap()
@@ -497,7 +508,7 @@ fn a_source_time_nominal_is_located_at_its_own_declaration() {
 #[test]
 fn a_package_dimension_a_function_names_is_written_model_owned() {
     let document = package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = config_version_unit::unit_text();
     let unit = format!(
         "{unit}dimension Dur = Config::Time;\nunit dsec : Dur = rational(1, 1);\n\
@@ -577,8 +588,9 @@ fn a_package_dimension_a_function_names_is_written_model_owned() {
 #[trace("FR-230-AC-5", "FR-230-AC-32", "FR-230-AC-38")]
 #[test]
 fn a_package_owned_time_unit_emits_its_model_owned_nominal_nodes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -605,13 +617,15 @@ fn a_package_owned_time_unit_emits_its_model_owned_nominal_nodes() {
         assert!(
             nodes(&wire)
                 .iter()
-                .any(
-                    |node| fsl_foundation::node_wire::node_key_from_json(&node["node_id"])
-                        .ok()
-                        .as_ref()
-                        == Some(key)
-                ),
-            "the model-owned nominal node {key} is emitted"
+                .any(|node| fsl_foundation::node_wire::node_key_from_json(
+                    &node["node_id"],
+                    &bounds,
+                    &storage
+                )
+                .ok()
+                .as_ref()
+                    == Some(key)),
+            "the model-owned nominal node {key:?} is emitted"
         );
     }
     let mut evidence = CheckedPackageEvidence::new();
@@ -633,8 +647,9 @@ fn a_package_owned_time_unit_emits_its_model_owned_nominal_nodes() {
 #[trace("TC-1331", "FR-531-AC-13")]
 #[test]
 fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\nprofile t = \"filament.temporal.complete/v1\";\n",
@@ -675,7 +690,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
             row.form == filament_contract_model::SelectedExactDeclarationForm::DeclaredUnit
         })
         .expect("an actual producer-issued declared unit row");
-    let bytes = rows.to_bytes(&package).unwrap();
+    let bytes = rows.to_bytes(&package, &bounds, &storage).unwrap();
     assert_eq!(
         crate::ReadIdentityRows::read(
             &bytes,
@@ -730,8 +745,9 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
 #[trace("FR-230-AC-32", "FR-230-AC-35")]
 #[test]
 fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -764,7 +780,7 @@ fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
         &evidence,
     )
     .unwrap_or_else(|failure| panic!("the I2 read admits the tick model: {failure:?}"));
-    let typed = TimedModelNodes::from_admitted(&read.into_value().admitted)
+    let typed = TimedModelNodes::from_admitted(&read.into_value().admitted, &bounds, &storage)
         .expect("I2 reconstructs the tick model");
     let [timed] = typed.as_slice() else {
         panic!("one timed model reads back");
@@ -784,6 +800,7 @@ fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
 #[trace("TC-685", "FR-230-AC-18")]
 #[test]
 fn three_time_dimensions_have_distinct_structural_keys() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let rpc = package_units_document();
     let mut flow: Value = serde_json::from_str(
         &config_version_unit::DOMAIN_PACKAGE.replace("example/config-version", "example/flow"),
@@ -799,7 +816,7 @@ fn three_time_dimensions_have_distinct_structural_keys() {
         "scale": "1", "offset": "0", "origin": origin,
     }]);
     let flow = crate::emit::tests::wire_bytes(&flow).expect("JSON");
-    let packages = fsl_model_intake::package_input([rpc.as_slice(), flow.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([rpc.as_slice(), flow.as_slice()]).unwrap();
     let identity = |unit: &str| {
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -841,7 +858,7 @@ fn three_time_dimensions_have_distinct_structural_keys() {
             .map(|member| member["value"]["target"].clone())
             .expect("the root's time dimension");
         assert_eq!(
-            fsl_foundation::node_wire::node_key_from_json(&emitted).unwrap(),
+            fsl_foundation::node_wire::node_key_from_json(&emitted, &bounds, &storage).unwrap(),
             dimension,
             "{unit}"
         );
@@ -866,6 +883,7 @@ fn three_time_dimensions_have_distinct_structural_keys() {
 #[trace("FR-230-AC-32")]
 #[test]
 fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
+    let (bounds, storage) = crate::emit::tests::execution();
     // `ConfigVersion` carries a type invariant, so the reseal has a non-empty
     // table to carry beside its timed model.
     let mut domain: serde_json::Value =
@@ -885,7 +903,7 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
     }]);
     let document = super::wire_bytes(&domain).expect("the domain package serializes");
     let document = document.as_slice();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\
@@ -928,7 +946,8 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
             .any(|row| row.record.is_some()),
         "the scalar function carries value-validity records"
     );
-    let mut typed = TimedModelNodes::from_admitted(&base).expect("the tick model reads back");
+    let mut typed = TimedModelNodes::from_admitted(&base, &bounds, &storage)
+        .expect("the tick model reads back");
     let [timed] = typed.as_mut_slice() else {
         panic!("one timed model reads back");
     };
@@ -1022,7 +1041,7 @@ fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
     use filament_exact::ValueType;
 
     let document = package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\nprofile t = \"filament.temporal.complete/v1\";\n",
@@ -1067,10 +1086,10 @@ fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
 
     let read = route_types_of(&package, &emission, selected, &declaration)
         .expect("the admitted package has a projection index");
-    assert_eq!(read.declared, Some(expected.clone()));
-    assert_eq!(read.literal, Some(expected.clone()));
+    assert_eq!(read.declared.as_ref(), Some(&expected));
+    assert_eq!(read.literal.as_ref(), Some(&expected));
     let read = route_types_of(&package, &emission, Default::default(), &declaration)
         .expect("the admitted package has a projection index");
-    assert_eq!(read.declared, Some(expected.clone()));
-    assert_eq!(read.literal, Some(expected));
+    assert_eq!(read.declared.as_ref(), Some(&expected));
+    assert_eq!(read.literal.as_ref(), Some(&expected));
 }

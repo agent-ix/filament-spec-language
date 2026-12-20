@@ -75,16 +75,27 @@ struct Events<'a> {
 pub(super) struct Text<'a> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
+    bounds: &'a filament_exact::Bounds,
+    storage: filament_exact::StorageBudget,
     stopped: RefCell<Option<ProbabilityDocumentError>>,
     #[cfg(test)]
     texts: std::cell::Cell<usize>,
 }
 
 impl<'a> Text<'a> {
-    pub(super) fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
+    /// A text source that renders integers under `bounds` and `storage`, the
+    /// caller's check route.
+    pub(super) fn new(
+        limits: ProbabilityDocumentLimits,
+        cancel: &'a Cancel,
+        bounds: &'a filament_exact::Bounds,
+        storage: filament_exact::StorageBudget,
+    ) -> Self {
         Self {
             limits,
             cancel,
+            bounds,
+            storage,
             stopped: RefCell::new(None),
             #[cfg(test)]
             texts: std::cell::Cell::new(0),
@@ -95,6 +106,12 @@ impl<'a> Text<'a> {
     }
     pub(super) fn cancel(&self) -> &'a Cancel {
         self.cancel
+    }
+    pub(super) fn bounds(&self) -> &'a filament_exact::Bounds {
+        self.bounds
+    }
+    pub(super) fn storage(&self) -> filament_exact::StorageBudget {
+        self.storage.clone()
     }
     pub(super) fn take_stop(&self) -> Option<ProbabilityDocumentError> {
         self.stopped.borrow_mut().take()
@@ -184,22 +201,37 @@ impl<'a> Text<'a> {
             .bytes
             .saturating_sub(writer.produced())
             .saturating_sub(2);
-        fsl_foundation::scalar_wire::integer_text(integer, remaining, None)
-            .and_then(|rendered| {
-                self.text_reserved();
-                writer.string(&rendered)
-            })
-            .map_err(|error| match error {
-                Error::Limit(limit) => Error::Limit(filament_canonical::LimitExceeded {
-                    kind: limit.kind,
-                    bound: self.limits.bytes,
-                    required: writer
-                        .produced()
-                        .saturating_add(limit.required)
-                        .saturating_add(2),
-                }),
-                other => other,
-            })
+        let rendered = fsl_foundation::scalar_wire::integer_text(
+            integer,
+            remaining,
+            self.bounds,
+            &self.storage,
+        )
+        .map_err(|stop| match stop {
+            // Text past the document's remaining bytes is the document limit.
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::TextInputBytes,
+                bound,
+                needed,
+            } if bound == remaining => Error::Limit(filament_canonical::LimitExceeded {
+                kind: filament_canonical::LimitKind::CanonicalBytes,
+                bound: self.limits.bytes,
+                required: writer
+                    .produced()
+                    .saturating_add(match needed {
+                        filament_exact::Needed::Exact(amount)
+                        | filament_exact::Needed::AtLeast(amount) => amount,
+                        filament_exact::Needed::Unrepresentable => u64::MAX,
+                    })
+                    .saturating_add(2),
+            }),
+            stop => {
+                *self.stopped.borrow_mut() = Some(ProbabilityDocumentError::Kernel(Box::new(stop)));
+                Error::ReservationDenied { requested: 0 }
+            }
+        })?;
+        self.text_reserved();
+        writer.string(&rendered)
     }
     pub(super) fn unit<S: Sink + ?Sized>(
         &self,
@@ -641,6 +673,9 @@ fn encode_role_profile(
             rows as u64,
         ));
     }
+    // A writer has no caller check: it renders under the document's own limits.
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
     let events = Events {
         document,
         positive_infinity_values,
@@ -648,13 +683,12 @@ fn encode_role_profile(
         fair_mdp,
         fairness,
         role,
-        text: Text {
+        text: Text::new(
             limits,
             cancel,
-            stopped: RefCell::new(None),
-            #[cfg(test)]
-            texts: std::cell::Cell::new(0),
-        },
+            own_check.bounds(),
+            own_check.storage().clone(),
+        ),
     };
     encode_events(&events)
 }

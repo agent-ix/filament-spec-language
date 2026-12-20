@@ -38,6 +38,7 @@ fn typed_nodes(package: &CheckedPackage) -> Vec<CheckedSemanticNodeV2> {
 #[trace("FR-531-AC-8", "FR-531-AC-12", "FR-092-AC-22")]
 #[test]
 fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use crate::{BarePackage, BareSupply, IdentityFileRefusal, ReadIdentityRows};
     use filament_contract_model::NativeJoinBudget;
     let (_, emission, wire) = emitted(TUPLES);
@@ -46,7 +47,7 @@ fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member(
     let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("original tuples");
     assert_eq!(rows.source_tuples(), emission.selected_source_tuple_rows());
-    let bytes = rows.to_bytes(&admitted).unwrap();
+    let bytes = rows.to_bytes(&admitted, &bounds, &storage).unwrap();
     let reread =
         ReadIdentityRows::read(&bytes, &admitted, &mut budget()).expect("authentic tuple channel");
     assert_eq!(reread, rows);
@@ -59,7 +60,7 @@ fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member(
             &mut budget(),
         )
         .unwrap()
-        .world()
+        .world(&bounds, &storage)
         .unwrap();
     assert_eq!(world.types().composites().count(), 2);
     let value: Value = serde_json::from_slice(&bytes).unwrap();
@@ -146,17 +147,20 @@ fn a_source_tuple_emits_its_declaration_and_ordered_position_rows() {
     let ordinals: Vec<u64> = row.positions.iter().map(|p| p.ordinal).collect();
     assert_eq!(ordinals, [0, 1, 2]);
     let pair = declaration(&package, "Pair").key();
-    let types: Vec<ValueType> = row
+    let types: Vec<&ValueType> = row
         .positions
         .iter()
-        .map(|p| p.value_type.clone().expect("a data position"))
+        .map(|p| p.value_type.as_deref().expect("a data position"))
         .collect();
     assert_eq!(
         types,
         [
-            ValueType::Composite(pair),
-            ValueType::Option(std::sync::Arc::new(ValueType::Integer)),
-            ValueType::Boolean
+            &ValueType::Composite(pair),
+            &{
+                let (bounds, storage) = crate::emit::tests::execution();
+                ValueType::option(ValueType::Integer, &bounds, &storage).expect("an option")
+            },
+            &ValueType::Boolean
         ]
     );
     let bound: Vec<Value> = node["body"]["members"]
@@ -270,26 +274,36 @@ fn guard_inputs(
         .nodes()
         .map(|node| (node.key(), node_id(node.key())))
         .collect();
-    (declared.to_vec(), nodes, emitted)
+    let (bounds, storage) = crate::emit::tests::execution();
+    let declared = declared
+        .iter()
+        .map(|value_type| {
+            value_type
+                .checked_copy(&bounds, &storage)
+                .expect("the position types copy")
+        })
+        .collect();
+    (declared, nodes, emitted)
 }
 
 #[trace("FR-092-AC-22", "TC-1021")]
 #[test]
 fn positions_that_disagree_with_the_declaration_are_a_writer_fault() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, _, _) = emitted(TUPLES);
     let (declared, nodes, emitted) = guard_inputs(&package);
-    let rows = crate::emit::tuple_position_rows(&declared, nodes.clone(), &emitted, None)
+    let rows = crate::emit::tuple_position_rows(&declared, nodes.clone(), &emitted, None, &bounds, &storage)
         .expect("they agree");
     assert_eq!(rows.len(), 3);
 
     let mut fewer = nodes.clone();
     fewer.pop();
     assert_eq!(
-        crate::emit::tuple_position_rows(&declared, fewer, &emitted, None),
+        crate::emit::tuple_position_rows(&declared, fewer, &emitted, None, &bounds, &storage),
         Err(EmitRefusal::SourceMapInvariant)
     );
     assert_eq!(
-        crate::emit::tuple_position_rows(&declared, nodes, &HashMap::new(), None),
+        crate::emit::tuple_position_rows(&declared, nodes, &HashMap::new(), None, &bounds, &storage),
         Err(EmitRefusal::SourceMapInvariant),
         "a type node that was not emitted"
     );
@@ -301,7 +315,7 @@ fn positions_that_disagree_with_the_declaration_are_a_writer_fault() {
         .composites()
         .filter(|declaration| declaration.name() != "Triple");
     assert_eq!(
-        crate::emit::source_tuple_rows_over(graph, &emitted, without),
+        crate::emit::source_tuple_rows_over(graph, &emitted, without, &bounds, &storage),
         Err(EmitRefusal::SourceMapInvariant),
         "an emitted tuple node no declaration joins to is a fault, not no row"
     );
@@ -360,7 +374,11 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
     let admitted = admit_bytes(&emission, &wire);
     let rows = crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &mut fsl_package_base::NativeLedger::of(&filament_contract_model::NativeJoinBudget::new(
+            10_000_000,
+            10_000_000,
+        ))
+        .expect("an empty reservation is admitted"),
     )
     .expect("budgeted source enum rows");
     assert_eq!(rows.len(), 2);
@@ -414,11 +432,16 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
 #[trace("FR-092-AC-23", "TC-1021")]
 #[test]
 fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, emission, wire) = emitted(ENUMS);
     let admitted = admit_bytes(&emission, &wire);
     let level = crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &mut fsl_package_base::NativeLedger::of(&filament_contract_model::NativeJoinBudget::new(
+            10_000_000,
+            10_000_000,
+        ))
+        .expect("an empty reservation is admitted"),
     )
     .expect("budgeted source enum rows")
     .into_iter()
@@ -434,10 +457,23 @@ fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() 
     swapped_variants.members[1].variant = first;
     let mut flipped = level.clone();
     let variants = level.declaration.shape.variants().cloned();
-    flipped.declaration.shape = filament_exact::EnumShape::new(false, variants);
+    flipped.declaration.shape = filament_exact::EnumShape::construct(false, variants.collect(), &bounds, &storage)
+        .expect("a well-formed shape");
     let mut short_shape = level.clone();
     short_shape.declaration.shape =
-        filament_exact::EnumShape::new(true, level.declaration.shape.variants().take(2).cloned());
+        filament_exact::EnumShape::construct(
+        true,
+        level
+            .declaration
+            .shape
+            .variants()
+            .take(2)
+            .cloned()
+            .collect(),
+        &bounds,
+        &storage,
+    )
+    .expect("a well-formed shape");
     for bad in [reordered, missing, swapped_variants, flipped, short_shape] {
         SelectedExactIdentities::empty()
             .with_source_enum_rows(
@@ -497,15 +533,19 @@ fn nested_enum_tuple_and_collection_elements_are_paired_with_their_final_nodes()
     let (package, emission, wire) = emitted(NESTED);
     let enum_row = &crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &mut fsl_package_base::NativeLedger::of(&filament_contract_model::NativeJoinBudget::new(
+            10_000_000,
+            10_000_000,
+        ))
+        .expect("an empty reservation is admitted"),
     )
     .expect("budgeted source enum rows")[0];
     let color = enum_row.declaration.structural_node.clone();
     let inner = row_of(&package, &emission, "Inner");
     assert_eq!(inner.positions[0].type_node, Some(color.clone()));
     assert_eq!(
-        inner.positions[0].value_type,
-        Some(ValueType::Enum(enum_row.declaration.shape.clone()))
+        inner.positions[0].value_type.as_deref(),
+        Some(&ValueType::Enum(enum_row.declaration.shape.clone()))
     );
     let rec = super::source_record_rows::row_of(&package, &emission, "Rec");
     assert_eq!(
@@ -515,13 +555,15 @@ fn nested_enum_tuple_and_collection_elements_are_paired_with_their_final_nodes()
 
     let rows = emission.selected_source_collection_rows();
     assert_eq!(rows.len(), 3);
-    let element_of = |row: &crate::SelectedSourceCollectionRow| match &row.value_type {
-        ValueType::Collection(collection) => collection.element().clone(),
-        other => panic!("a collection row holds {other:?}"),
-    };
+    fn element_of(row: &crate::SelectedSourceCollectionRow) -> &ValueType {
+        match &*row.value_type {
+            ValueType::Collection(collection) => collection.element(),
+            other => panic!("a collection row holds {other:?}"),
+        }
+    }
     let find = |want: &dyn Fn(&ValueType) -> bool| {
         rows.iter()
-            .find(|row| want(&element_of(row)))
+            .find(|row| want(element_of(row)))
             .expect("the collection row")
     };
     let kids = find(
@@ -568,7 +610,7 @@ fn a_collection_type_node_is_paired_with_the_checkers_collection_type() {
     ] {
         let row = rows
             .iter()
-            .find(|row| row.value_type == *fields[index].value_type())
+            .find(|row| *row.value_type == *fields[index].value_type())
             .expect("a row for the field's checked type");
         assert_eq!(
             Some(row.structural_node.clone()),
@@ -603,6 +645,7 @@ fn a_collection_type_node_is_paired_with_the_checkers_collection_type() {
 #[trace("FR-092-AC-24", "TC-1021")]
 #[test]
 fn a_collection_row_that_disagrees_with_its_nodes_is_a_writer_fault() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, emission, _) = emitted(COLLECTIONS);
     let wire_nodes = typed_nodes(&package);
     let graph = package.checker_record().semantic_graph();
@@ -616,7 +659,7 @@ fn a_collection_row_that_disagrees_with_its_nodes_is_a_writer_fault() {
     let join = |c: &fsl_semantics::check::SourceCollection,
                 refs: Option<Vec<NodeKey>>,
                 ids: &HashMap<NodeKey, CheckedNodeId>| {
-        crate::emit::collection_row(&structural, c, refs, ids)
+        crate::emit::collection_row(&structural, c, refs, ids, &bounds, &storage)
     };
     assert!(join(collection, references.clone(), &emitted_ids).is_ok());
 
@@ -631,11 +674,18 @@ fn a_collection_row_that_disagrees_with_its_nodes_is_a_writer_fault() {
         Err(EmitRefusal::SourceMapInvariant)
     );
     // A map row with no key node is not a collection row.
-    let mut mixed = collection.clone();
-    mixed.value_type = ValueType::map(
-        filament_exact::MapType::new(ValueType::String, ValueType::Boolean, None)
-            .expect("a leaf key"),
-    );
+    let mixed = fsl_semantics::check::SourceCollection {
+        value_type: ValueType::map(
+            filament_exact::MapType::new(ValueType::String, ValueType::Boolean, None)
+                .expect("a leaf key"),
+            &bounds,
+            &storage,
+        )
+        .expect("the generous fixture allowance admits"),
+        base: collection.base.clone(),
+        element: collection.element.clone(),
+        key: collection.key.clone(),
+    };
     assert_eq!(
         join(&mixed, references.clone(), &emitted_ids),
         Err(EmitRefusal::SourceMapInvariant)
@@ -705,6 +755,7 @@ fn map_body(key: &CheckedNodeId, value: &CheckedNodeId) -> CheckedTerm {
 #[trace("FR-092-AC-28", "TC-1021")]
 #[test]
 fn a_map_row_pairs_the_key_and_value_nodes_and_refuses_disagreement() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, _, _) = emitted(COLLECTIONS);
     let graph = package.checker_record().semantic_graph();
     let emitted_ids: HashMap<NodeKey, CheckedNodeId> = graph
@@ -717,12 +768,17 @@ fn a_map_row_pairs_the_key_and_value_nodes_and_refuses_disagreement() {
         keys.next().expect("a value node"),
     );
     let (structural, collection) = graph.source_collections().next().expect("a collection");
-    let map_type = ValueType::map(
-        filament_exact::MapType::new(ValueType::String, ValueType::Boolean, None)
-            .expect("a leaf key"),
-    );
+    let map_type = || {
+        ValueType::map(
+            filament_exact::MapType::new(ValueType::String, ValueType::Boolean, None)
+                .expect("a leaf key"),
+            &bounds,
+            &storage,
+        )
+        .expect("the generous fixture allowance admits")
+    };
     let map = fsl_semantics::check::SourceCollection {
-        value_type: map_type.clone(),
+        value_type: map_type(),
         base: collection.base.clone(),
         element: value.clone(),
         key: Some(key.clone()),
@@ -731,13 +787,13 @@ fn a_map_row_pairs_the_key_and_value_nodes_and_refuses_disagreement() {
     let join = |c: &fsl_semantics::check::SourceCollection,
                 refs: Option<Vec<NodeKey>>,
                 ids: &HashMap<NodeKey, CheckedNodeId>| {
-        crate::emit::collection_row(&structural, c, refs, ids)
+        crate::emit::collection_row(&structural, c, refs, ids, &bounds, &storage)
     };
     let both = Some(vec![key.clone(), value.clone()]);
     let row = join(&map, both.clone(), &emitted_ids).expect("a map row");
     assert_eq!(row.key_node, Some(node_id(key.clone())));
     assert_eq!(row.element_node, node_id(value.clone()));
-    assert_eq!(row.value_type, map_type);
+    assert_eq!(*row.value_type, map_type());
 
     let fault = Err(EmitRefusal::SourceMapInvariant);
     // The base names the value before the key, or only the value.
@@ -747,15 +803,23 @@ fn a_map_row_pairs_the_key_and_value_nodes_and_refuses_disagreement() {
     );
     assert_eq!(join(&map, Some(vec![value.clone()]), &emitted_ids), fault);
     // A map with no key node, and a collection with one.
-    let mut keyless = map.clone();
-    keyless.key = None;
+    let keyless = fsl_semantics::check::SourceCollection {
+        value_type: map_type(),
+        base: collection.base.clone(),
+        element: value.clone(),
+        key: None,
+    };
     assert_eq!(join(&keyless, both.clone(), &emitted_ids), fault);
     assert_eq!(
         join(&keyless, Some(vec![value.clone()]), &emitted_ids),
         fault
     );
-    let mut keyed = collection.clone();
-    keyed.key = Some(key.clone());
+    let keyed = fsl_semantics::check::SourceCollection {
+        value_type: map_type(),
+        base: collection.base.clone(),
+        element: collection.element.clone(),
+        key: Some(key.clone()),
+    };
     assert_eq!(
         join(
             &keyed,
@@ -826,18 +890,18 @@ fn a_map_row_follows_its_final_key_and_value_nodes() {
 /// map, so the record is declared as the checker declares it, over the
 /// declaration API the emitter tests share.
 pub(super) fn map_record_package() -> CheckedPackage {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_exact::{CardinalityBound, MapType, Presence};
     use filament_semantic_value::declaration::{
-        CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+        CompositeDeclaration, CompositeShape, FieldDeclaration,
     };
     use fsl_forms::TypeForm;
 
-    let handle = NodeKey::new(
+    let handle = crate::emit::tests::node_key(
         "pkg",
         vec![filament_exact::PathSegment::Text("R".into())],
         0,
-    )
-    .expect("a well formed key");
+    );
     let map = |values, bound: Option<(u64, u64)>| {
         ValueType::map(
             MapType::new(
@@ -846,12 +910,14 @@ pub(super) fn map_record_package() -> CheckedPackage {
                 bound.map(|(lower, upper)| CardinalityBound::new(lower, upper).expect("a bound")),
             )
             .expect("a leaf key"),
-        )
+         &bounds, &storage)
     };
     let digit = ValueType::Int(
-        filament_exact::IntegerInterval::new(
+        filament_exact::IntegerInterval::construct(
             filament_exact::Integer::from(0_i64),
             filament_exact::Integer::from(9_i64),
+            &bounds,
+            &storage,
         )
         .expect("an interval"),
     );
@@ -861,10 +927,10 @@ pub(super) fn map_record_package() -> CheckedPackage {
         CompositeShape::Record(vec![
             FieldDeclaration::new(
                 "m",
-                map(ValueType::Boolean, Some((1, 4))),
+                map(ValueType::Boolean, Some((1, 4))).expect("the generous fixture allowance admits"),
                 Presence::Required,
             ),
-            FieldDeclaration::new("n", map(digit, None), Presence::Required),
+            FieldDeclaration::new("n", map(digit, None).expect("the generous fixture allowance admits"), Presence::Required),
         ]),
     );
     let span = fsl_foundation::Span { start: 0, end: 0 };
@@ -880,7 +946,7 @@ pub(super) fn map_record_package() -> CheckedPackage {
         fsl_forms::Expression::boolean(true),
     )];
     declarations.package_name = "pkg".to_owned();
-    declarations.types = TypeEnvironment::new([record], []).expect("R is admitted");
+    declarations.types = crate::emit::tests::type_environment([record], []);
     let graph = declarations
         .check(
             CheckMode::Linked,
@@ -898,6 +964,7 @@ pub(super) fn map_record_package() -> CheckedPackage {
 #[trace("FR-092-AC-28", "TC-1021")]
 #[test]
 fn a_record_with_map_fields_emits_map_rows_and_carries_their_key_nodes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let package = map_record_package();
     // The record is built in code, not read from a source unit, so every
     // occurrence is placed at the fixture unit.
@@ -916,7 +983,7 @@ fn a_record_with_map_fields_emits_map_rows_and_carries_their_key_nodes() {
             .iter()
             .find(|row| Some(&row.structural_node) == record.members[index].type_node.as_ref())
             .expect("the record binds the map row's node");
-        assert!(matches!(row.value_type, ValueType::Map(_)));
+        assert!(matches!(*row.value_type, ValueType::Map(_)));
         assert_eq!(row.structural_node != row.base_node, bounded);
         let key = row.key_node.clone().expect("a map row holds its key node");
         assert_eq!(node_with_id(&wire, &key)["semantic_form"], json!("text"));
@@ -942,7 +1009,13 @@ fn a_record_with_map_fields_emits_map_rows_and_carries_their_key_nodes() {
         path: id.path.clone(),
         ordinal: id.ordinal,
     };
-    let carried = crate::emit::monitor_plan::carry_rows(&emission, &[(key.clone(), renamed(&key))]);
+    let carried = crate::emit::monitor_plan::carry_rows(
+        &emission,
+        &[(key.clone(), renamed(&key))],
+        &bounds,
+        &storage,
+    )
+    .expect("the rows carry");
     for (got, was) in carried.selected_source_collection_rows.iter().zip(rows) {
         let expected = was.key_node.as_ref().map(|node| {
             if *node == key {

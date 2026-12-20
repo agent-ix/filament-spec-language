@@ -26,6 +26,8 @@ pub use fsl_package_read::source_read::identity_rows;
 pub use fsl_package_write::temporal_clock_selection;
 
 #[cfg(feature = "std")]
+pub use fsl_package_read::occurrence_source::OccurrenceSourceRefusal;
+#[cfg(feature = "std")]
 pub use fsl_package_read::reference_catalog::{
     ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration,
 };
@@ -239,8 +241,6 @@ pub use fsl_package_read::protocol_occurrence_key::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
-#[cfg(feature = "std")]
-pub use fsl_package_read::reader_protocol_projection::admit_exact_type_copy;
 #[cfg(feature = "test-support")]
 pub use fsl_package_read::reader_protocol_projection::{
     projected_operation_identities, projects_operation,

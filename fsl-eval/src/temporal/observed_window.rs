@@ -10,15 +10,18 @@
 //! [`crate::value::CheckedPackageEvaluation::evaluate`]'s expression path with
 //! that position's environment, which FR-106 already admitted.
 
+use crate::context::EvalContext;
 use filament_checked::model::expression::ExpressionRecord;
-use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
-use filament_exact::{Meter, ObjectReference, Outcome, Rational, Value};
+use filament_eval::Evaluation;
+use filament_exact::{ObjectReference, Rational, Value};
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
+use super::letters::{classify, Classified};
+use super::numbers::Numbers;
 use super::observed::HoldsStop;
 use super::window::{WindowRead, WindowSource};
-use super::{LetterStop, TemporalPosition, UndefinedCause};
+use super::{LetterStop, TemporalPosition};
 use crate::value::evaluate_over_admitted_environment;
 
 /// The expressions of an aggregate term, each with the `over` object as its
@@ -76,7 +79,7 @@ impl<'a> ObservedWindowSource<'a> {
         &mut self,
         expression: &ExpressionRecord,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<Value>, LetterStop> {
         let objects = usize::try_from(position.index())
             .ok()
@@ -96,10 +99,13 @@ impl<'a> ObservedWindowSource<'a> {
             expression,
             vec![Value::Reference(self.over.clone())],
             objects,
-            meter,
+            ctx,
         ) {
             Ok(evaluation) => evaluation,
             Err(failure) => {
+                if let Some(stop) = crate::temporal::letters::call_stop(&*ctx, &failure) {
+                    return Err(stop);
+                }
                 self.stopped = Some(HoldsStop::Failed(failure));
                 return Err(crate::temporal::letters::letter_stop(
                     "temporal.observed-window",
@@ -107,31 +113,13 @@ impl<'a> ObservedWindowSource<'a> {
                 ));
             }
         };
-        if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
-            let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
-                cause.as_ref(),
-                evaluation.location.as_ref(),
-            );
-            if outcome.allocation_stop().is_some() {
-                return Err(LetterStop::NativeConstruction(Box::new(outcome)));
-            }
-        }
-        match evaluation.outcome {
-            FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(WindowRead::Defined(value)),
-            FamilyOutcome::Evaluated(Outcome::Undefined(undefined)) => {
-                Ok(WindowRead::Undefined(UndefinedCause::Kernel(undefined)))
-            }
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(
-                WindowRead::Undefined(UndefinedCause::Family(cause.undefined_record())),
-            ),
-            FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-                Err(LetterStop::Incomplete(incomplete))
-            }
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-                LetterStop::FamilyIncomplete(Box::new(crate::semantic_incomplete::snapshot(cause))),
-            ),
-            FamilyOutcome::Evaluated(Outcome::Refused(_))
-            | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
+        match classify(&*ctx, evaluation) {
+            Classified::Completed(value) => Ok(WindowRead::Defined(value)),
+            Classified::Undefined(cause) => Ok(WindowRead::Undefined(cause)),
+            Classified::Stopped(record) => Err(LetterStop::Incomplete(record)),
+            Classified::FamilyIncomplete(cause) => Err(LetterStop::FamilyIncomplete(cause)),
+            Classified::Native(native) => Err(native),
+            Classified::Refused(evaluation) => {
                 self.stopped = Some(HoldsStop::Refused {
                     at: position,
                     evaluation,
@@ -141,8 +129,6 @@ impl<'a> ObservedWindowSource<'a> {
                     "window-expression-refused",
                 ))
             }
-            #[cfg(seam_probe_eval_downstream)]
-            FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
         }
     }
 
@@ -150,9 +136,9 @@ impl<'a> ObservedWindowSource<'a> {
         &mut self,
         expression: &ExpressionRecord,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
-        match self.read(expression, position, meter)? {
+        match self.read(expression, position, ctx)? {
             WindowRead::Defined(Value::Boolean(held)) => Ok(WindowRead::Defined(held)),
             WindowRead::Defined(_) => Err(crate::temporal::letters::letter_stop(
                 "temporal.observed-window",
@@ -168,10 +154,10 @@ impl WindowSource for ObservedWindowSource<'_> {
     fn admits(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         match self.expressions.filter {
-            Some(filter) => self.boolean(filter, position, meter),
+            Some(filter) => self.boolean(filter, position, ctx),
             None => Ok(WindowRead::Defined(true)),
         }
     }
@@ -179,7 +165,7 @@ impl WindowSource for ObservedWindowSource<'_> {
     fn value(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<Rational>, LetterStop> {
         let expression = self.expressions.value.ok_or_else(|| {
             crate::temporal::letters::letter_stop(
@@ -187,11 +173,12 @@ impl WindowSource for ObservedWindowSource<'_> {
                 "aggregate-has-a-value-expression",
             )
         })?;
-        match self.read(expression, position, meter)? {
+        match self.read(expression, position, ctx)? {
             WindowRead::Defined(Value::Rational(value)) => Ok(WindowRead::Defined(value)),
-            WindowRead::Defined(Value::Integer(value)) => {
-                Ok(WindowRead::Defined(Rational::from_integer(value)))
-            }
+            WindowRead::Defined(Value::Integer(value)) => Numbers::of(&*ctx)
+                .rational(&value)
+                .map(WindowRead::Defined)
+                .map_err(|stop| LetterStop::of_kernel(&*ctx, stop)),
             WindowRead::Defined(_) => Err(crate::temporal::letters::letter_stop(
                 "temporal.observed-window",
                 "window-value-is-a-number",
@@ -204,7 +191,7 @@ impl WindowSource for ObservedWindowSource<'_> {
     fn predicate(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WindowRead<bool>, LetterStop> {
         let expression = self.expressions.predicate.ok_or_else(|| {
             crate::temporal::letters::letter_stop(
@@ -212,6 +199,6 @@ impl WindowSource for ObservedWindowSource<'_> {
                 "aggregate-has-a-predicate-expression",
             )
         })?;
-        self.boolean(expression, position, meter)
+        self.boolean(expression, position, ctx)
     }
 }

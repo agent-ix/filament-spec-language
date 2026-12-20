@@ -79,13 +79,13 @@ impl fmt::Display for Locus {
 }
 
 /// An occurrence in words: its role and ordinal, then its node by the node
-/// id's `Display` (package, path and ordinal). The key alone does not tell a
+/// key's bounded debug summary (ordinal and direct segment count). The key alone does not tell a
 /// declared node from a derived one (both have all-text paths, FSpec FR-322),
 /// so the node is never presented as a declared name.
 fn write_occurrence(f: &mut fmt::Formatter<'_>, location: &Location) -> fmt::Result {
     write!(
         f,
-        "the {} occurrence {} of node `{}`",
+        "the {} occurrence {} of node `{:?}`",
         location.occurrence().role(),
         location.occurrence().ordinal(),
         location.node()
@@ -109,6 +109,27 @@ pub enum UnresolvedLocus {
 }
 
 impl Locus {
+    /// The position in words, with an occurrence's node spelled completely
+    /// under `spelling`'s bounds. [`Display`](core::fmt::Display) names that node
+    /// by its bounded debug summary instead, since a formatter has no bounds.
+    ///
+    /// # Errors
+    /// The kernel stop when the node or its spelling exceeds a bound.
+    pub fn render(
+        &self,
+        spelling: &crate::diagnostic::Spelling<'_>,
+    ) -> Result<String, filament_exact::Stop> {
+        match self {
+            Self::Occurrence(location) => Ok(alloc::format!(
+                "the {} occurrence {} of node `{}`",
+                location.occurrence().role(),
+                location.occurrence().ordinal(),
+                spelling.key(location.node())?
+            )),
+            other => Ok(alloc::string::ToString::to_string(other)),
+        }
+    }
+
     /// The source regions this locus denotes: a region locus is its own
     /// region, and an occurrence locus resolves through `map` (ADR-013
     /// T-5). Artifact and input loci name no source region.
@@ -219,7 +240,7 @@ impl fmt::Display for JsonPointer {
 mod tests {
     use alloc::string::ToString;
     use alloc::vec;
-    use filament_exact::{NodeKey, Origin, PathSegment, Role};
+    use filament_exact::{Origin, PathSegment};
     use ix_trace_rs::trace;
 
     use super::*;
@@ -231,7 +252,7 @@ mod tests {
     }
 
     fn origin(ordinal: u64) -> Origin {
-        Origin::new(Role::new("expression"), ordinal)
+        crate::test_context::origin("expression", ordinal)
     }
 
     /// QSL-4593: an occurrence locus names its role, its ordinal and its node by
@@ -240,12 +261,15 @@ mod tests {
     /// and a derived node with an operand node each print distinctly.
     #[test]
     fn an_occurrence_locus_names_its_node_by_its_id() {
+        let (bounds, storage) = crate::test_context::context();
+        let spelling = crate::diagnostic::Spelling::new(&bounds, &storage);
         let text = |path: vec::Vec<PathSegment>, ordinal: u64, role: &str, occurrence: u64| {
-            Locus::Occurrence(Location::new(
-                NodeKey::new("p", path, ordinal).unwrap(),
-                Origin::new(Role::new(role), occurrence),
+            Locus::Occurrence(crate::test_context::location(
+                crate::test_context::node_key("p", path, ordinal).unwrap(),
+                crate::test_context::origin(role, occurrence),
             ))
-            .to_string()
+            .render(&spelling)
+            .unwrap()
         };
         let point = || PathSegment::Text("Point".into());
         assert_eq!(
@@ -268,7 +292,7 @@ mod tests {
             ),
             "the expression occurrence 2 of node `p:[\"expression\",\"add\",]:0`"
         );
-        let operand = NodeKey::new("p", vec![point()], 0).unwrap();
+        let operand = crate::test_context::node_key("p", vec![point()], 0).unwrap();
         assert_eq!(
             text(
                 vec![
@@ -292,7 +316,8 @@ mod tests {
     #[trace("TC-422", "FR-095-AC-5")]
     #[test]
     fn each_locus_variant_resolves_to_regions_by_its_own_rule() {
-        let node = NodeKey::new("test", vec![PathSegment::Text("9".into())], 0).unwrap();
+        let node =
+            crate::test_context::node_key("test", vec![PathSegment::Text("9".into())], 0).unwrap();
         let map = PackageSourceMap::from_entries([(
             OccurrenceKey::new(node.clone(), origin(0)),
             vec![region(3, 8), region(12, 14)],
@@ -302,12 +327,12 @@ mod tests {
             Locus::Region(region(1, 2)).regions(&map),
             Ok(&[region(1, 2)][..])
         );
-        let located = Locus::Occurrence(Location::new(node.clone(), origin(0)));
+        let located = Locus::Occurrence(crate::test_context::location(node.clone(), origin(0)));
         assert_eq!(
             located.regions(&map),
             Ok(&[region(3, 8), region(12, 14)][..])
         );
-        let unmapped = Location::new(node, origin(1));
+        let unmapped = crate::test_context::location(node, origin(1));
         assert_eq!(
             Locus::Occurrence(unmapped.clone()).regions(&map),
             Err(UnresolvedLocus::Occurrence(

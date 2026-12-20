@@ -7,14 +7,14 @@
 use std::collections::BTreeMap;
 
 use filament_checked::node::NodeKind;
-use filament_exact::{DecimalType, Integer, RoundingMode, ValueType};
+use filament_exact::{DecimalType, RoundingMode, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, ModelPackageInput, UnitIntakeCause};
+use fsl_semantics::model::intake::{ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, ObservationLimits,
 };
@@ -60,13 +60,13 @@ fn check_result(document: &[u8], unit: &str) -> Result<Checked, Vec<SemanticChec
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let assemble = || {
         let built = build_unit(&parsed).expect("S2 builds the unit");
-        let selected = admit_unit(
+        let selected = crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
         )
         .unwrap_or_else(|refusal| panic!("I1 admits the package: {refusal:?}"));
-        PackageDeclarations::assemble(
+        crate::kernel::assemble(
             parsed.source().reference().clone(),
             crate::TEST_PACKAGE_NAME.to_owned(),
             built,
@@ -112,7 +112,7 @@ impl Checked {
             .expect("Meter has attributes")
             .iter()
             .find(|attribute| attribute.field().name() == field)
-            .map(|attribute| attribute.field().value_type().clone())
+            .map(|attribute| crate::kernel::type_copy(attribute.field().value_type()))
             .unwrap_or_else(|| panic!("{field} is declared"))
     }
 
@@ -124,28 +124,30 @@ impl Checked {
             .declared_by(self.meter())
             .iter()
             .find(|operation| operation.name() == "adjust")
-            .expect("adjust is declared")
-            .clone();
+            .expect("adjust is declared");
         let by = operation
             .parameters()
             .iter()
             .find(|(name, _)| name == "by")
-            .map(|(_, ty)| ty.clone())
+            .map(|(_, ty)| crate::kernel::type_copy(ty))
             .expect("adjust has by");
-        let result = operation.result().cloned().expect("adjust has a result");
+        let result = crate::kernel::type_copy(operation.result().expect("adjust has a result"));
         (by, result)
     }
 }
 
 fn decimal(lo: &str, hi: &str, scale: u64) -> ValueType {
     ValueType::Decimal(
-        DecimalType::new(
-            lo.parse::<Integer>().expect("lo"),
-            hi.parse::<Integer>().expect("hi"),
+        DecimalType::from_bounds(
+            crate::kernel::parse_integer(lo),
+            crate::kernel::parse_integer(hi),
             scale,
             scale,
             RoundingMode::Exact,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
+        .expect("the roomy test limits stop nothing")
         .expect("ordered bounds"),
     )
 }
@@ -172,7 +174,7 @@ fn intake_refusals(document: &Value) -> Vec<Refused> {
     )
     .expect("S1 reads the unit");
     let built = build_unit(&parsed).expect("S2 builds the unit");
-    let refusal = admit_unit(
+    let refusal = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -209,8 +211,8 @@ fn decimal_members_have_the_golden_policy_types() {
     for entry in expected["members"].as_array().expect("members") {
         let member = entry["member"].as_str().expect("member");
         let declared = match member {
-            "Meter.adjust.by" => by.clone(),
-            "Meter.adjust.result" => result.clone(),
+            "Meter.adjust.by" => by.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
+            "Meter.adjust.result" => result.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
             other => checked.field(other.strip_prefix("Meter.").expect("a Meter member")),
         };
         let scale = entry["smax"].as_u64().expect("a scale");
@@ -290,13 +292,13 @@ fn target_bound_cash_without_policy_is_operator_ineligible() {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = build_unit(&parsed).expect("S2 builds the unit");
-    let selected = admit_unit(
+    let selected = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("I1 admits Cash: {refusal:?}"));
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -856,6 +858,8 @@ fn admit_meter(
         &provision,
         &reference,
         ObservationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         Ok(_) => Ok(()),
         Err(AdmissionFailure::Refused(record)) => {

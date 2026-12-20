@@ -2,6 +2,7 @@
 //! Scalar requirement facts survive emission and strict native admission.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::wire_id::WireGraph;
 use filament_contract_model::{
@@ -16,7 +17,7 @@ use crate::CheckedPackage;
 
 const GUARDED: &str = "function Guarded using v(x: Int[0, 9], p: Boolean): Integer pure { if p then x + 1 else x * 2 }";
 
-fn admitted_package(declarations: &str) -> (CheckedPackage, Emission, CheckedPackageV2) {
+fn admitted_package(declarations: &str) -> (CheckedPackage, Arc<Emission>, CheckedPackageV2) {
     let (_, package) = crate::emit::tests::package_from_text(declarations);
     let emission = emit(
         &package,
@@ -38,7 +39,7 @@ fn emitted_records(
     declarations: &str,
 ) -> (
     CheckedPackage,
-    Emission,
+    Arc<Emission>,
     CheckedPackageV2,
     Vec<ValueValidityRecord>,
 ) {
@@ -96,9 +97,11 @@ fn source_chain(
 #[trace("FR-940-AC-1", "FR-940-AC-13", "FR-062-AC-17")]
 #[test]
 fn bare_parameter_guard_is_one_shared_frame_per_outcome() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, emission, admitted, records) = emitted_records(GUARDED);
     let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-    let identities = WireGraph::of_package_value(&wire).expect("the emitted graph has identities");
+    let identities = WireGraph::of_package_value(&wire, &bounds, &storage)
+        .expect("the emitted graph has identities");
     let frames = admitted.path_condition_frames();
     assert_eq!(frames.len(), 2, "one frame per outcome of the one guard");
     assert_eq!(frames[0].parent, None);
@@ -308,7 +311,7 @@ type AdmittedChain = (u64, Vec<(String, u64, bool)>);
 
 /// The emission of `declarations` and its records as the strict reader admits
 /// them, in ascending order.
-fn admitted_chains(declarations: &str) -> (Emission, Vec<AdmittedChain>) {
+fn admitted_chains(declarations: &str) -> (Arc<Emission>, Vec<AdmittedChain>) {
     let (_, emission, admitted, records) = emitted_records(declarations);
     let nodes = crate::emit::tests::typed_nodes(&emission);
     let mut chains = records
@@ -465,16 +468,17 @@ fn package_order_sorts_by_claim_key_then_role_ordinal_and_kind() {
     use filament_exact::{NodeKey, PathSegment};
 
     let text = |value: &str| PathSegment::Text(value.to_owned());
-    let leaf = |name: &str, ordinal| NodeKey::new("p", vec![text(name)], ordinal).unwrap();
-    let nested =
-        |inner: NodeKey| NodeKey::new("p", vec![text("b"), PathSegment::Node(inner)], 0).unwrap();
+    let leaf = |name: &str, ordinal| crate::emit::tests::node_key("p", vec![text(name)], ordinal);
+    let nested = |inner: NodeKey| {
+        crate::emit::tests::node_key("p", vec![text("b"), PathSegment::Node(inner)], 0)
+    };
     let keys = [
         nested(leaf("z", 0)),
         leaf("b", 1),
         nested(leaf("a", 0)),
         leaf("b", 0),
-        NodeKey::new("o", vec![text("z")], 0).unwrap(),
-        NodeKey::new("p", vec![text("b"), text("c")], 0).unwrap(),
+        crate::emit::tests::node_key("o", vec![text("z")], 0),
+        crate::emit::tests::node_key("p", vec![text("b"), text("c")], 0),
     ];
     let ids = crate::wire_id::StructuralIds::default();
     let mut by_key = keys.to_vec();
@@ -802,11 +806,13 @@ fn records_of_a_shared_application_follow_the_owner_walk() {
 #[trace("FSpec-FR-825-AC-11", "FSpec-FR-322", "FR-062-AC-17")]
 #[test]
 fn bounded_mutual_recursion_emits_guarded_range_records() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let declarations = "function a using v(n: Int[0, 9]): Integer pure decreases(n) { if n > 0 then b(n - 1) else 0 }\n\
          function b using v(n: Int[0, 9]): Integer pure decreases(n) { if n > 0 then a(n - 1) else 0 }\n";
     let (package, emission, admitted, records) = emitted_records(declarations);
     let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-    let identities = WireGraph::of_package_value(&wire).expect("the emitted graph has identities");
+    let identities = WireGraph::of_package_value(&wire, &bounds, &storage)
+        .expect("the emitted graph has identities");
     let subtraction_node = crate::emit::tests::typed_nodes(&emission)
         .iter()
         .find(|node| {
@@ -925,6 +931,7 @@ fn bounded_mutual_recursion_emits_guarded_range_records() {
 )]
 #[test]
 fn body_locations_follow_final_ordinals_for_bodies_and_effective_preconditions() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let recursive = "function a using v(n: Int[0, 9]): Integer pure decreases(n) { if n > 0 then b(n - 1) + b(n - 1) else 0 }\n\
          function b using v(n: Int[0, 9]): Integer pure decreases(n) { if n > 0 then a(n - 1) + a(n - 1) else 0 }\n";
     let (_, _, admitted, records) = emitted_records(recursive);
@@ -960,7 +967,9 @@ fn body_locations_follow_final_ordinals_for_bodies_and_effective_preconditions()
             .expect("the recursive function has its checked record")
     };
     let recursive_paths = |owner: &CheckedNodeId, expected: &[(u64, Vec<CheckedKeyOrdinal>)]| {
-        let mut cursor = admitted.body_locations(owner, 100_000).unwrap();
+        let mut cursor = admitted
+            .body_locations_with_native_budget(owner, &bounds, &storage)
+            .unwrap();
         let mut paths = Vec::new();
         while let Some(view) = cursor.next_location().unwrap() {
             if view.row.application == subtraction.application {
@@ -1095,7 +1104,9 @@ fn body_locations_follow_final_ordinals_for_bodies_and_effective_preconditions()
     assert_eq!(precondition_row.occurrence.ordinal, 0);
     for (row, expected_path) in [(body_row, vec![]), (precondition_row, vec![])] {
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &row.location.origin;
-        let mut cursor = admitted.body_locations(function, 10_000).unwrap();
+        let mut cursor = admitted
+            .body_locations_with_native_budget(function, &bounds, &storage)
+            .unwrap();
         let mut found = Vec::new();
         while let Some(view) = cursor.next_location().unwrap() {
             if view.row.application == application {
@@ -1111,11 +1122,13 @@ fn body_locations_follow_final_ordinals_for_bodies_and_effective_preconditions()
 #[trace("FSpec-FR-825-AC-11", "FSpec-FR-322", "FR-062-AC-17")]
 #[test]
 fn mutual_recursion_preserves_repeated_syntax_owner_regions() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let declarations = "function a using v(n: Int[0, 9]): Integer pure decreases(n) { if n > 0 then b(n - 1) + b(n - 1) else 0 }\n\
          function b using v(n: Int[0, 9]): Integer pure decreases(n) { if n > 0 then a(n - 1) + a(n - 1) else 0 }\n";
     let (package, emission, admitted, records) = emitted_records(declarations);
     let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-    let identities = WireGraph::of_package_value(&wire).expect("the emitted graph has identities");
+    let identities = WireGraph::of_package_value(&wire, &bounds, &storage)
+        .expect("the emitted graph has identities");
     let subtraction_node = crate::emit::tests::typed_nodes(&emission)
         .iter()
         .find(|node| {

@@ -14,10 +14,10 @@ impl Funding<'_, '_> {
         if let Some(native) = self.0 {
             native
                 .rows(|rows| native_row::text_length(rows, locus(), length))
-                .map_err(|_| SourceReadFailure::Stopped)?;
+                .map_err(|_| SourceReadFailure::Preparation)?;
             native
                 .permit(length)
-                .map_err(|_| SourceReadFailure::Stopped)?;
+                .map_err(|_| SourceReadFailure::Preparation)?;
         }
         Ok(())
     }
@@ -54,7 +54,7 @@ impl SourceRowFunding for Funding<'_, '_> {
                 if let Some(native) = self.0 {
                     native.overflow();
                 }
-                SourceReadFailure::Stopped
+                SourceReadFailure::Preparation
             })?;
         }
         self.length(length)
@@ -67,7 +67,7 @@ impl SourceRowFunding for Funding<'_, '_> {
             if let Some(native) = self.0 {
                 native.overflow();
             }
-            SourceReadFailure::Stopped
+            SourceReadFailure::Preparation
         })?;
         for segment in path {
             self.step()?;
@@ -78,7 +78,7 @@ impl SourceRowFunding for Funding<'_, '_> {
                     if let Some(native) = self.0 {
                         native.overflow();
                     }
-                    SourceReadFailure::Stopped
+                    SourceReadFailure::Preparation
                 })?;
         }
         self.length(length)
@@ -94,13 +94,13 @@ impl SourceRowFunding for Funding<'_, '_> {
                 if let Some(native) = self.0 {
                     native
                         .storage(1, std::mem::size_of::<ValueType>())
-                        .map_err(|_| SourceReadFailure::Stopped)?;
+                        .map_err(|_| SourceReadFailure::Preparation)?;
                     native
                         .permit(std::mem::size_of::<ValueType>())
-                        .map_err(|_| SourceReadFailure::Stopped)?;
+                        .map_err(|_| SourceReadFailure::Preparation)?;
                     native
                         .rows(|rows| native_row::value_type(rows, locus(), value))
-                        .map_err(|_| SourceReadFailure::Stopped)?;
+                        .map_err(|_| SourceReadFailure::Preparation)?;
                 }
                 Ok(())
             }
@@ -120,17 +120,17 @@ impl SourceRowFunding for Funding<'_, '_> {
             if let Some(native) = self.0 {
                 native
                     .rows(|rows| native_row::items(rows, locus(), declarations.len()))
-                    .map_err(|_| SourceReadFailure::Stopped)?;
+                    .map_err(|_| SourceReadFailure::Preparation)?;
                 let requested = declarations
                     .len()
                     .checked_mul(std::mem::size_of::<DeclarationKey>())
                     .ok_or_else(|| {
                         native.overflow();
-                        SourceReadFailure::Stopped
+                        SourceReadFailure::Preparation
                     })?;
                 native
                     .permit(requested)
-                    .map_err(|_| SourceReadFailure::Stopped)?;
+                    .map_err(|_| SourceReadFailure::Preparation)?;
             }
             for declaration in declarations {
                 self.step()?;
@@ -140,7 +140,7 @@ impl SourceRowFunding for Funding<'_, '_> {
         if let Some(native) = self.0 {
             native
                 .rows(|rows| native_row::items(rows, locus(), value.deletes_arguments.len()))
-                .map_err(|_| SourceReadFailure::Stopped)?;
+                .map_err(|_| SourceReadFailure::Preparation)?;
         }
         if let Some(native) = self.0 {
             native
@@ -151,10 +151,10 @@ impl SourceRowFunding for Funding<'_, '_> {
                         .checked_mul(std::mem::size_of::<String>())
                         .ok_or_else(|| {
                             native.overflow();
-                            SourceReadFailure::Stopped
+                            SourceReadFailure::Preparation
                         })?,
                 )
-                .map_err(|_| SourceReadFailure::Stopped)?;
+                .map_err(|_| SourceReadFailure::Preparation)?;
         }
         for argument in &value.deletes_arguments {
             self.step()?;

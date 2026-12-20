@@ -106,13 +106,27 @@ pub(crate) fn derive_state_clause_witness(
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    let prepared = super::state_clause_replay::prepare_state_clause(
+    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut prepared = super::state_clause_replay::prepare_state_clause(
         request,
         packages,
         envelope,
         replay_limits,
+        &bounds,
+        &mut ctx,
     )?;
+    // A stop the check carried is the derivation's refusal, never a
+    // witness or its absence.
+    if let Some(stop) = prepared.check.report.disposition.take_stop(&ctx) {
+        return Err(match stop {
+            Ok(record) => DerivationRefusal::Replay(ReplayRefusal::Stopped(record)),
+            Err(fault) => DerivationRefusal::Fault(fault),
+        });
+    }
     let range_violations = prepared
         .check
         .observations

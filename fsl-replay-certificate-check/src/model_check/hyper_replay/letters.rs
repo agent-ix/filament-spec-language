@@ -16,13 +16,14 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_eval::CallFailure;
-use filament_exact::{EffectiveId, Meter, ObjectReference, Value};
+use filament_exact::{EffectiveId, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{HyperSlot, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelInstance};
 use fsl_eval::simulation::model::{
     rows_of, verdict, ClauseEvaluationVerdict, ClauseOutcome, ModelEvaluator, ModelSimState,
-    ModelSystem, ReferenceBindings,
+    ModelSystem, ReferenceBinding, ReferenceBindings,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_semantics::model::key::PopulationKey;
@@ -47,6 +48,8 @@ pub(crate) enum LettersRefusal {
         /// The first two disagreeing components.
         components: [usize; 2],
     },
+    /// The kernel stopped reading the bindings.
+    Stopped(filament_exact::Stop),
 }
 
 /// The `holds` atoms of one checked hyper clause over the systems of its
@@ -82,6 +85,7 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
         evaluator: &dyn ModelEvaluator,
         clause: &'r CheckedHyperClause,
         systems: Vec<&'r ModelSystem<'s>>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, LettersRefusal> {
         if systems.len() != clause.quantifiers().len() {
             return Err(LettersRefusal::ComponentsMismatch);
@@ -90,7 +94,7 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
         for system in &systems {
             bindings.push(
                 evaluator
-                    .hyper_reference_bindings(clause, system)
+                    .hyper_reference_bindings(clause, system, ctx.bounds(), ctx.builder())
                     .map_err(|refusal| LettersRefusal::Bindings(format!("{refusal:?}")))?,
             );
         }
@@ -98,10 +102,10 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
         let components = (clause.profile() == TemporalProfile::EventPositionFalseExtension)
             .then_some(&mut package_components);
         let literals = evaluator
-            .hyper_reference_literals(clause, components)
+            .hyper_reference_literals(clause, components, ctx.bounds(), ctx.builder())
             .map_err(|refusal| LettersRefusal::Bindings(format!("{refusal:?}")))?;
         for (object_type, identity) in &literals {
-            let mut first: Option<(usize, String)> = None;
+            let mut first: Option<(usize, Option<&ReferenceBinding>)> = None;
             for (component, (system, component_bindings)) in
                 systems.iter().zip(&bindings).enumerate()
             {
@@ -112,11 +116,15 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
                 {
                     continue;
                 }
-                let current = format!("{:?}", component_bindings.get(object_type, identity));
+                let current = component_bindings.get(object_type, identity);
                 match &first {
                     Some((earlier, binding)) if *binding != current => {
                         return Err(LettersRefusal::ReferenceBindingsDisagree {
-                            object_type: format!("{object_type:?}"),
+                            object_type: object_type
+                                .to_debug_text(ctx.bounds(), ctx.builder())
+                                .map_err(LettersRefusal::Stopped)?
+                                .as_str()
+                                .to_owned(),
                             components: [*earlier, component],
                         });
                     }
@@ -136,22 +144,28 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
                 .type_key(object.clone())
                 .ok_or(LettersRefusal::OverTypeUndeclared)?;
             let types = system.reference_model().type_environment();
-            overlapping.push(
-                system
-                    .populations()
-                    .iter()
-                    .filter(|population| {
-                        population.member_types.iter().any(|member_type| {
-                            let Some(member) = system.type_identity(member_type) else {
-                                return false;
-                            };
-                            types.conforms(member.clone(), object.clone())
-                                || types.conforms(object.clone(), member)
-                        })
-                    })
-                    .map(|population| population.key.clone())
-                    .collect(),
-            );
+            let mut keys = BTreeSet::new();
+            for population in system.populations() {
+                let mut overlaps = false;
+                for member_type in &population.member_types {
+                    let Some(member) = system.type_identity(member_type) else {
+                        continue;
+                    };
+                    let conforms = |sub: &EffectiveId, sup: &EffectiveId| {
+                        types
+                            .conforms(sub, sup, ctx.bounds(), ctx.builder())
+                            .map_err(LettersRefusal::Stopped)
+                    };
+                    if conforms(&member, &object)? || conforms(&object, &member)? {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if overlaps {
+                    keys.insert(population.key.clone());
+                }
+            }
+            overlapping.push(keys);
         }
         Ok(Self {
             package,
@@ -170,6 +184,7 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
         index: usize,
         rows: &[fsl_eval::simulation::model::ModelRow],
         instance: &ModelInstance,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperSlot, AtomStop> {
         let slot = self
             .clause
@@ -187,14 +202,23 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
             .get(index)
             .ok_or_else(|| broken("a-slot-has-overlapping-populations"))?;
         let types = system.input().types;
-        let bound = rows
-            .iter()
-            .find(|row| {
-                row.key == instance.key
-                    && overlapping.contains(&row.population)
-                    && types.conforms(row.reference.object_type().clone(), object.clone())
-            })
-            .map(|row| row.reference.clone());
+        let mut bound = None;
+        for row in rows {
+            if row.key == instance.key
+                && overlapping.contains(&row.population)
+                && types
+                    .conforms(
+                        row.reference.object_type(),
+                        &object,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(AtomStop::Stopped)?
+            {
+                bound = Some(row.reference.clone());
+                break;
+            }
+        }
         match bound {
             Some(reference) => Ok(HyperSlot::Bound(Value::Reference(reference))),
             None => {
@@ -203,7 +227,7 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
                     .type_key(object)
                     .ok_or_else(|| broken("a-parameter-type-is-declared"))?;
                 let key: ObjectReference = system
-                    .object_reference(type_key, &instance.key)
+                    .object_reference(type_key, &instance.key, ctx)
                     .map_err(|_| broken("instance-key-names-a-reference"))?;
                 Ok(HyperSlot::Absent {
                     key,
@@ -227,7 +251,7 @@ fn parameter_type(
 }
 
 impl ReplayLetters<'_, '_, '_> {
-    /// An exhausted meter is [`AtomStop::Incomplete`], never a reading; a
+    /// A stop of the route's context is [`AtomStop::Stopped`], never a reading; a
     /// state that is no state of its component's system is
     /// [`AtomStop::Unobservable`].
     #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
@@ -237,7 +261,7 @@ impl ReplayLetters<'_, '_, '_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         if states.len() != self.systems.len() {
             return Err(broken("one-state-for-each-trace-variable"));
@@ -246,9 +270,9 @@ impl ReplayLetters<'_, '_, '_> {
         let mut rows = Vec::with_capacity(states.len());
         for (system, state) in self.systems.iter().zip(states) {
             let observation = system
-                .observe(state.state())
+                .observe(state.state(), ctx)
                 .map_err(AtomStop::Unobservable)?;
-            rows.push(rows_of(system, state.state()).map_err(AtomStop::Unobservable)?);
+            rows.push(rows_of(system, state.state(), ctx).map_err(AtomStop::Unobservable)?);
             observations.push(observation);
         }
         let mut slots = Vec::with_capacity(self.clause.atom_slots().len());
@@ -265,7 +289,7 @@ impl ReplayLetters<'_, '_, '_> {
             let component = rows
                 .get(slot.trace())
                 .ok_or_else(|| broken("a-component-has-a-state"))?;
-            slots.push(self.slot(index, component, &binding.instance)?);
+            slots.push(self.slot(index, component, &binding.instance, ctx)?);
         }
         let environments = self
             .systems
@@ -285,7 +309,7 @@ impl ReplayLetters<'_, '_, '_> {
             slots,
             &environments,
             Some(bindings.as_slice()),
-            meter,
+            ctx.exec_mut(),
         )
         .map_err(|failure| match failure {
             CallFailure::Fault(internal) => AtomStop::Fault(internal),
@@ -297,8 +321,8 @@ impl ReplayLetters<'_, '_, '_> {
             ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(cause) = outcome.undefined_cause() {
                     Ok(AtomReading::Undefined(cause))
-                } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
-                    Err(AtomStop::Incomplete(incomplete))
+                } else if let ClauseOutcome::KernelStopped(stop) = outcome {
+                    Err(AtomStop::Stopped(stop))
                 } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
                     Err(AtomStop::FamilyIncomplete(cause))
                 } else {
@@ -322,9 +346,9 @@ impl fsl_eval::hyper::HyperLetters for ReplayLetters<'_, '_, '_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        ReplayLetters::atom(self, atom, instance, states, meter)
+        ReplayLetters::atom(self, atom, instance, states, ctx)
     }
 }
 
@@ -333,7 +357,7 @@ mod tests {
     use super::*;
     use crate::certificate::subject::subject_input;
     use crate::spine::{self, ComposedUnit};
-    use filament_exact::{Cancel, LimitKind, ValueType};
+    use filament_exact::{Cancel, CancelCause, ValueType};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
     };
@@ -466,7 +490,6 @@ mod tests {
                 expansion: ExpansionLimits {
                     max_candidates: 10_000,
                 },
-                meter: crate::spine::default_accounting(1_000_000),
                 emit: EmitLimits::new(16_777_216),
             },
         })
@@ -501,10 +524,6 @@ mod tests {
         FormulaNodeId::from_arena_index(index)
     }
 
-    fn meter(cancel: &Cancel) -> Meter {
-        Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone())
-    }
-
     const EQUAL: &str = "always holds(v.versionNumber @ a = v.versionNumber @ b)";
 
     #[test]
@@ -521,7 +540,8 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let evaluator = subject_input(&package).evaluator;
         let letters = ReplayLetters::new(&package, evaluator, clause, vec![&first, &second])
             .expect("the letters admit");
@@ -530,19 +550,12 @@ mod tests {
             system.initial_states().expect("the initial state")[0].clone()
         };
         let (left, right) = (initial(&first), initial(&second));
-        let mut spent = meter(&cancel);
         assert!(matches!(
-            letters.atom(atom_of(clause), &bound, &[&left, &left], &mut spent),
+            letters.atom(atom_of(clause), &bound, &[&left, &left], &ctx),
             Ok(AtomReading::True)
         ));
-        assert!(spent.consumed(LimitKind::WorkUnits) > 0);
         assert!(matches!(
-            letters.atom(
-                atom_of(clause),
-                &bound,
-                &[&left, &right],
-                &mut meter(&cancel)
-            ),
+            letters.atom(atom_of(clause), &bound, &[&left, &right], &ctx),
             Ok(AtomReading::False)
         ));
     }
@@ -560,7 +573,8 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let letters = ReplayLetters::new(
             &package,
             subject_input(&package).evaluator,
@@ -573,7 +587,7 @@ mod tests {
             atom_of(clause),
             &[instance(&with_b, clause, "b")],
             &[&state, &state],
-            &mut meter(&cancel),
+            &ctx,
         );
         assert!(
             matches!(reading, Ok(AtomReading::Undefined(_))),
@@ -595,7 +609,8 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let letters = ReplayLetters::new(
             &package,
             subject_input(&package).evaluator,
@@ -608,7 +623,7 @@ mod tests {
             atom_of(clause),
             &[instance(&own, clause, "a")],
             &[&foreign, &foreign],
-            &mut meter(&cancel),
+            &ctx,
         );
         assert!(
             matches!(reading, Err(AtomStop::Unobservable(_))),
@@ -618,7 +633,7 @@ mod tests {
 
     #[test]
     #[trace("FR-487-AC-12")]
-    fn exhausted_meter_is_incomplete_never_a_reading() {
+    fn a_stopped_context_is_a_stop_never_a_reading() {
         let unit = unit(EQUAL);
         let clause = &unit.package.checked().hyper_clauses()[0];
         let world = inputs(&[("a", 1)], &["a"], false);
@@ -628,6 +643,8 @@ mod tests {
             read: None,
         };
         let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::with_cancel(&cancel);
+        let ctx = root.ctx();
         let letters = ReplayLetters::new(
             &package,
             subject_input(&package).evaluator,
@@ -636,19 +653,14 @@ mod tests {
         )
         .expect("the letters admit");
         let state = only.initial_states().expect("the initial state")[0].clone();
-        let mut limits = crate::AccountingLimits::default().0;
-        limits.work_units = 0;
-        let mut empty = Meter::new(limits).with_cancel(cancel.clone());
+        cancel.cancel(CancelCause::Deadline);
         let reading = letters.atom(
             atom_of(clause),
             &[instance(&only, clause, "a")],
             &[&state, &state],
-            &mut empty,
+            &ctx,
         );
-        assert!(
-            matches!(reading, Err(AtomStop::Incomplete(_))),
-            "{reading:?}"
-        );
+        assert!(matches!(reading, Err(AtomStop::Stopped(_))), "{reading:?}");
     }
 
     #[test]

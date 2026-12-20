@@ -18,7 +18,8 @@
 //! live instances the `activate` steps stay unexpanded and the state is
 //! instance-limited (AE-4).
 
-use filament_exact::{ObjectReference, Value};
+use crate::context::EvalContext;
+use filament_exact::{ObjectReference, StorageBox, Value};
 use ix_trace_rs::implements;
 
 use super::compensation::Decided;
@@ -95,37 +96,34 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         ordinal: u64,
         trigger: Option<Bound>,
         model: &ModelSimState,
-        over: &Value,
+        over: &StorageBox<Value>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Started, SettleError> {
         let root = ThreadPath::root(ordinal);
-        let mut instance = Instance {
-            trigger,
-            over: over.clone(),
-            ..Instance::default()
-        };
+        let mut instance = Instance::new(over.clone(), trigger);
         for capture in &self.program.captures {
-            let mut frame = vec![Some(instance.over.clone())];
-            frame.extend(self.activation_value(&instance));
-            frame.extend(Self::protocol_values(&instance));
+            let mut frame = vec![super::frame_value(Some(&instance.over), ctx)?];
+            frame.extend(self.activation_value(&instance, ctx)?);
+            frame.extend(Self::protocol_values(&instance, ctx)?);
             let owner = format!("{}::{}", self.protocol_name, capture.name);
             let decided = match &capture.initializer {
-                CaptureInitializer::Source(body) => self.decide_body(&owner, body, frame, model)?,
+                CaptureInitializer::Source(body) => {
+                    self.decide_body(&owner, body, frame, model, ctx)?
+                }
                 CaptureInitializer::Package(slot) => {
                     let package = self.package_program.as_ref().ok_or_else(super::broken)?;
-                    let observation = self.package_observation(model)?;
+                    let observation = self.package_observation(model, ctx)?;
                     // Bind by admitted identity; later captures have no value yet.
-                    frame.resize(self.program.slots.len(), None);
-                    let binders = self.package_binder_values(frame, &observation, slot)?;
+                    frame.resize_with(self.program.slots.len(), || None);
+                    let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
                     let supply = package
-                        .supply_for_slot(slot, binders, Some(&observation))
-                        .map_err(|_| super::broken())?;
-                    let mut meter = self.model.fresh_meter();
+                        .supply_for_slot(slot, binders, Some(&observation), ctx)
+                        .map_err(super::program_stop)?;
                     let result = self
                         .evaluator
-                        .evaluate_package_protocol_slot(slot, &supply, &mut meter)
+                        .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)
                         .map_err(|_| super::broken())?;
-                    let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = result
-                    else {
+                    let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation) = result else {
                         return Err(super::broken().into());
                     };
                     self.model.check_replay_evaluation(&evaluation.outcome)?;
@@ -151,10 +149,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             };
             match decided {
-                Decided::Value(value) => instance.captures.push(Bound {
-                    enc: value_enc(&value, self.model.typing()),
-                    value: Some(value),
-                }),
+                Decided::Value(value) => {
+                    let enc = value_enc(&value, self.model.typing());
+                    instance.captures.push(Bound::retained(value, enc, ctx)?);
+                }
                 Decided::Undecided(finding) => {
                     return Ok(Started::Undecided {
                         instance: Box::new(instance),
@@ -168,6 +166,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             &root,
             Cursor::Enter(self.program.root),
             model,
+            ctx,
         )? {
             Settled::Rest(rest) => rest,
             Settled::Undecided(finding) => {
@@ -314,6 +313,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         ordinal: u64,
         instance: &Instance,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         for (index, role) in self.program.replicated.iter().enumerate() {
             let known = instance.lifecycle.roles.get(&index);
@@ -348,11 +348,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 if *status != RoleStatus::Live {
                     continue;
                 }
-                let mut frame = vec![Some(instance.over.clone())];
-                frame.extend(self.activation_value(instance));
-                frame.extend(Self::protocol_values(instance));
+                let mut frame = vec![super::frame_value(Some(&instance.over), ctx)?];
+                frame.extend(self.activation_value(instance, ctx)?);
+                frame.extend(Self::protocol_values(instance, ctx)?);
                 frame.push(Some(Value::Reference(object.clone())));
-                let evaluation = self.evaluate_expression(predicate, frame, &state.model)?;
+                let evaluation = self.evaluate_expression(predicate, frame, &state.model, ctx)?;
                 match crate::simulation::model::verdict(
                     evaluation.outcome,
                     evaluation.location.as_ref(),
@@ -441,44 +441,46 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         guard: &super::program::ActivationGuard<'_>,
         record: &Value,
         state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<filament_eval::Evaluation, ExpansionStop> {
-        let mut meter = self.model.fresh_meter();
         match guard {
             super::program::ActivationGuard::Source(body) => {
-                let observation = self.model.observation_of(&state.model)?;
+                let observation = self.model.observation_of(&state.model, ctx)?;
+                let record = record.checked_copy(ctx.bounds(), ctx.builder())?;
+                let over = state.over.checked_copy(ctx.bounds(), ctx.builder())?;
                 self.evaluator
                     .evaluate_protocol_slot(
                         body,
-                        vec![Some(record.clone()), Some(state.over.clone())],
+                        vec![Some(record), Some(over)],
                         &observation.environment,
-                        &mut meter,
+                        &mut *ctx,
                     )
                     .map_err(|_| super::broken())
             }
             super::program::ActivationGuard::Package(slot) => {
                 let package = self.package_program.as_ref().ok_or_else(super::broken)?;
-                let observation = self.package_observation(&state.model)?;
-                let mut frame = vec![None; self.program.slots.len()];
+                let observation = self.package_observation(&state.model, ctx)?;
+                let mut frame: Vec<Option<Value>> = std::iter::repeat_with(|| None)
+                    .take(self.program.slots.len())
+                    .collect();
                 let over = frame.get_mut(0).ok_or_else(super::broken)?;
-                *over = Some(state.over.clone());
+                *over = Some(state.over.checked_copy(ctx.bounds(), ctx.builder())?);
                 let trigger = self
                     .program
                     .activation_slot
                     .and_then(|index| frame.get_mut(index))
                     .ok_or_else(super::broken)?;
-                *trigger = Some(record.clone());
-                let binders = self.package_binder_values(frame, &observation, slot)?;
+                *trigger = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
+                let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
                 let supply = package
-                    .supply_for_slot(slot, binders, Some(&observation))
-                    .map_err(|_| super::broken())?;
+                    .supply_for_slot(slot, binders, Some(&observation), ctx)
+                    .map_err(super::program_stop)?;
                 match self
                     .evaluator
-                    .evaluate_package_protocol_slot(slot, &supply, &mut meter)
+                    .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)
                     .map_err(|_| super::broken())?
                 {
-                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
-                        Ok(evaluation)
-                    }
+                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation) => Ok(evaluation),
                     crate::value::ProtocolSlotEvaluation::Unavailable { .. } => {
                         Err(super::broken())
                     }
@@ -498,6 +500,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let Some(activation) = &self.program.activation else {
             return Ok(false);
@@ -506,12 +509,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let ordinal = Self::free_instance_ordinal(state)?;
         let records = self
             .model
-            .values_of(&activation.record_type, &state.model, &mut gathered.budget)?
+            .values_of(&activation.record_type, &state.model, &mut gathered.budget, ctx)?
             .ok_or_else(|| ProtocolRefusal::fault("an-activation-type-is-bounded"))?;
         let mut enabled = false;
         for record in records {
             if let Some(guard) = &activation.guard {
-                let evaluation = self.evaluate_activation_guard(guard, &record, state)?;
+                let evaluation = self.evaluate_activation_guard(guard, &record, state, ctx)?;
                 self.model.check_replay_evaluation(&evaluation.outcome)?;
                 match crate::simulation::model::verdict(
                     evaluation.outcome,
@@ -532,11 +535,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 continue;
             }
             let enc = value_enc(&record, self.model.typing());
-            let trigger = Bound {
-                value: Some(record),
-                enc: enc.clone(),
-            };
-            match self.start(ordinal, Some(trigger), &state.model, &state.over)? {
+            let trigger = Bound::retained(record, enc.clone(), ctx)?;
+            match self.start(ordinal, Some(trigger), &state.model, &state.over, ctx)? {
                 Started::Instance(started) => {
                     let mut next = state.clone();
                     next.instances.insert(ordinal, *started);
@@ -564,7 +564,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// # Errors
     ///
     /// An [`ExpansionStop`] when the guard's evaluation stops.
-    pub fn instance_limited(&self, state: &ProtocolState<M>) -> Result<bool, ExpansionStop> {
+    pub fn instance_limited(
+        &self,
+        state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, ExpansionStop> {
         let mut scratch = Gathered {
             rejected: None,
             identity: self.identity_limits(),
@@ -573,6 +577,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             findings: Vec::new(),
             cut: Cut::default(),
         };
-        self.activate_steps(state, &mut scratch)
+        self.activate_steps(state, &mut scratch, ctx)
     }
 }

@@ -47,7 +47,7 @@ fn unit(clauses: &str) -> String {
 
 fn compile(document: &Value, clauses: &str) -> (CheckedPackage, Vec<u8>) {
     let bytes = crate::emit::tests::wire_bytes(document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([bytes.as_slice()]).unwrap();
     let graph = assemble_with_models(unit(clauses).as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -88,9 +88,8 @@ fn emit(document: &Value, clauses: &str) -> Emitted {
 
 #[test]
 #[trace("FR-531-AC-84", "FR-531-AC-68")]
-fn emitted_model_aliases_use_the_original_producer_allowance_and_cancel() {
+fn emitted_model_aliases_copy_and_cancel() {
     use fsl_package_base::internal::emission_model_aliases;
-    use fsl_semantics::check::SourceUseLocus;
 
     struct Probe<'a> {
         cancel: &'a filament_exact::Cancel,
@@ -98,62 +97,65 @@ fn emitted_model_aliases_use_the_original_producer_allowance_and_cancel() {
     }
     impl EmitProbe for Probe<'_> {
         fn event(&mut self, event: EmitProbeEvent<'_>) {
-            if self.cancel_at_aliases && matches!(
-                event,
-                EmitProbeEvent::PhaseStarted(S4Phase::RetainedEmissionAssembly)
-            ) {
+            if self.cancel_at_aliases
+                && matches!(
+                    event,
+                    EmitProbeEvent::PhaseStarted(S4Phase::RetainedEmissionAssembly)
+                )
+            {
                 self.cancel.cancel(filament_exact::CancelCause::Requested);
             }
         }
     }
 
     let bytes = crate::emit::tests::wire_bytes(&k2::k2()).unwrap();
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([bytes.as_slice()]).unwrap();
     let run = |limits, cancel_at_aliases| {
         let cancel = filament_exact::Cancel::new();
         let mut owner = crate::UseEmissionBudget::new(limits, &cancel);
         let declarations = assemble_with_models(unit("").as_bytes(), &packages).unwrap();
-        let graph = owner.check_source(
-            declarations, CheckMode::Linked, CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator, false,
-        ).unwrap_or_else(|refusal| panic!("{refusal:?}"));
+        let graph = owner
+            .check_source(
+                declarations,
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+                false,
+            )
+            .unwrap_or_else(|refusal| panic!("{refusal:?}"));
         let checked = crate::link_prepared(graph, owner).unwrap();
         let mut owner = crate::UseEmissionBudget::from_shared(Arc::clone(
             crate::test_support::source_use_owner_for_test(&checked).expect("original owner"),
         ));
-        let mut probe = Probe { cancel: &cancel, cancel_at_aliases };
+        let mut probe = Probe {
+            cancel: &cancel,
+            cancel_at_aliases,
+        };
         let result = emit_package_nodes(
-            &checked, |location| checked.checker_record().region(location), |_| None,
-            &cancel, &ir_decodes, &[], limits, false, None, &mut probe, Some(&mut owner),
+            &checked,
+            |location| checked.checker_record().region(location),
+            |_| None,
+            &cancel,
+            &ir_decodes,
+            &[],
+            limits,
+            false,
+            None,
+            &mut probe,
+            Some(&mut owner),
         );
-        (result, owner.consumed())
+        result
     };
-    let (measured, (work, storage)) = run(EmitLimits::fixture(), false);
+    let measured = run(EmitLimits::fixture(), false);
     let (measured, _) = measured.expect("the real alias emits");
     let binding = [(String::from("M"), String::from(fixture::PACKAGE))];
     assert_eq!(emission_model_aliases(&measured), &binding);
-    let exact = EmitLimits::fixture().with_use_location_limits(work, storage);
-    let (at_limit, consumed) = run(exact, false);
-    assert_eq!(consumed, (work, storage));
-    assert_eq!(emission_model_aliases(&at_limit.unwrap().0), &binding);
-    for (bound, want) in [
-        (exact.with_use_location_limits(work - 1, storage), work),
-        (exact.with_use_location_limits(work, storage - 1), storage),
-    ] {
-        let (result, _) = run(bound, false);
-        let refusal = result.expect_err("one short stops the real alias copy");
-        let (native, native_locus) = refusal.native_use_charge().expect("original charge");
-        assert!(native.amount > 0);
-        assert_eq!(native_locus.form, "identities.model_aliases");
-        let EmitRefusal::UseLocationLimit { limit, locus, .. } = refusal else {
-            panic!("{refusal:?}");
-        };
-        assert_eq!(locus, SourceUseLocus::ModelAlias(0));
-        assert_eq!(limit.configured_bound(), want - 1);
-        assert_eq!(limit.actual(), u128::from(want));
-    }
-    assert!(matches!(run(exact, true).0,
-        Err(EmitRefusal::Cancelled { cause: filament_exact::CancelCause::Requested })));
+    assert!(matches!(
+        run(EmitLimits::fixture(), true),
+        Err(EmitRefusal::Cancelled {
+            cause: filament_exact::CancelCause::Requested
+        })
+    ));
 }
 
 impl Emitted {
@@ -740,10 +742,8 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
         )
         .collect();
     let graph = package.graph().to_owned_wire();
-    let mut ledger = crate::NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let cancel = filament_exact::Cancel::new();
-    let mut funded =
-        filament_contract_model::CheckedNativeTraversalBudget::new(&mut ledger, &cancel);
+    let (bounds, storage) = crate::emit::tests::execution();
+    let mut funded = filament_contract_model::CheckedNativeTraversalBudget::new(&bounds, &storage);
     let type_invariant_forms: Option<Vec<_>> = package
         .type_invariant_forms_with_budget(&mut funded)
         .expect("an unbounded ledger funds the table read")
@@ -776,7 +776,13 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
     )
     .expect("the typed writer encodes an admitted package");
     let mut wire = serde_json::from_slice(&bytes).expect("the wire is JSON");
-    crate::wire_id::resolve_operand_slots(&mut wire).expect("every operand slot names a row entry");
+    crate::wire_id::resolve_operand_slots(
+        &mut wire,
+        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("every operand slot names a row entry");
     wire
 }
 
@@ -819,15 +825,13 @@ fn the_member_is_the_only_difference_from_the_package_without_it() {
 
 #[trace("FR-496-AC-5", "FR-531-AC-65", "FR-531-AC-68")]
 #[test]
-fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
+fn omitted_root_metadata_refuses_without_storage_and_on_cancellation() {
     use filament_exact::{Cancel, CancelCause};
     #[derive(Default)]
-    struct Spend<'a> {
-        work: u64,
-        storage: u64,
+    struct Stopping<'a> {
         stop: Option<&'a Cancel>,
     }
-    impl EmitProbe for Spend<'_> {
+    impl EmitProbe for Stopping<'_> {
         fn event(&mut self, event: EmitProbeEvent<'_>) {
             if matches!(
                 event,
@@ -838,10 +842,6 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
                 }
             }
         }
-        fn use_location_spend(&mut self, work: u64, storage: u64) {
-            self.work = work;
-            self.storage = storage;
-        }
     }
     let document = document(&OPERATIONS, false);
     let clauses = fixture::posts(&OPERATIONS);
@@ -849,7 +849,7 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
         !(tag == CheckedNodeTag::Relation && form == "relationship")
             && CheckedNodeKind::decode(tag, form).is_some()
     };
-    let run = |limits: EmitLimits, cancel: &Cancel, probe: &mut Spend<'_>| {
+    let run = |limits: EmitLimits, cancel: &Cancel, probe: &mut Stopping<'_>| {
         let (package, _) = compile(&document, &clauses);
         emit_package_nodes(
             &package,
@@ -865,70 +865,21 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
             None,
         )
     };
-    let mut spend = Spend::default();
-    let (expected, _) = run(EmitLimits::fixture(), &Cancel::new(), &mut spend).unwrap();
+    let limits = EmitLimits::fixture();
+    let (expected, _) = run(limits, &Cancel::new(), &mut Stopping::default()).unwrap();
     assert!(!expected.omitted().is_empty());
-    let exact = EmitLimits::fixture().with_use_location_limits(spend.work, spend.storage);
-    let (actual, _) = run(exact, &Cancel::new(), &mut Spend::default()).unwrap();
-    assert_eq!(actual.package().bytes(), expected.package().bytes());
-    for (work, storage, kind) in [
-        (
-            spend.work - 1,
-            spend.storage,
-            filament_contract_model::NativeJoinChargeKind::Work,
-        ),
-        (
-            spend.work,
-            spend.storage - 1,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-        ),
-        (
-            0,
-            spend.storage,
-            filament_contract_model::NativeJoinChargeKind::Work,
-        ),
-        (
-            spend.work,
-            0,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-        ),
-    ] {
-        let refusal = run(
-            EmitLimits::fixture().with_use_location_limits(work, storage),
+    assert!(matches!(
+        run(
+            limits.with_use_location_limits(u64::MAX, 0),
             &Cancel::new(),
-            &mut Spend::default(),
-        )
-        .unwrap_err();
-        let (native, _) = refusal
-            .native_use_charge()
-            .expect("the original first unpaid charge");
-        assert_eq!(native.kind, kind);
-        assert!(native.amount > 0);
-        let EmitRefusal::UseLocationLimit { limit, .. } = refusal else {
-            panic!("the original limit envelope is retained");
-        };
-        assert_eq!(
-            limit.setting(),
-            if kind == filament_contract_model::NativeJoinChargeKind::Work {
-                fsl_foundation::Setting::EmitUseLocationWorkUnits
-            } else {
-                fsl_foundation::Setting::EmitUseLocationStorage
-            }
-        );
-        assert_eq!(
-            limit.configured_bound(),
-            if kind == filament_contract_model::NativeJoinChargeKind::Work {
-                work
-            } else {
-                storage
-            }
-        );
-        assert!(limit.actual() > u128::from(limit.configured_bound()));
-    }
+            &mut Stopping::default()
+        ),
+        Err(EmitRefusal::Stopped(_))
+    ));
     let before = Cancel::new();
     before.cancel(CancelCause::Requested);
     assert!(matches!(
-        run(exact, &before, &mut Spend::default()),
+        run(limits, &before, &mut Stopping::default()),
         Err(EmitRefusal::Cancelled {
             cause: CancelCause::Requested
         })
@@ -936,11 +887,10 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
     let during = Cancel::new();
     assert!(matches!(
         run(
-            exact,
+            limits,
             &during,
-            &mut Spend {
+            &mut Stopping {
                 stop: Some(&during),
-                ..Spend::default()
             }
         ),
         Err(EmitRefusal::Cancelled {

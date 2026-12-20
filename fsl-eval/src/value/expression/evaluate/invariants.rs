@@ -2,38 +2,58 @@
 //! FR-090 producer probes and FR-096 received-kernel provenance.
 
 use super::*;
+use crate::context::StorageSettings;
 use filament_checked::node::{CheckedLiteral, RecordSlot};
 use filament_checked::CheckedBody;
-use filament_exact::{IntegerInterval, ValueArc};
+use filament_eval::StorageLimits;
+use filament_exact::{
+    Bounds, Cancel, EffectiveId, IntegerInterval, SemanticStop, StorageBudget, ValueArc,
+};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use ix_trace_rs::trace;
 
-#[path = "../../../../../tests/support/admitted_charge.rs"]
-mod admitted_charge;
-use admitted_charge::admitted_charge_points;
+/// The shared fixture limits, never cancelled.
+fn fixture_bounds() -> Bounds {
+    Bounds::new(crate::test_support::value_limits(), Cancel::new())
+}
+
+/// A route context over `bounds` with generous storage.
+fn fixture_context(bounds: &Bounds) -> EvalContext<'_> {
+    EvalContext::route_root(
+        bounds,
+        StorageLimits {
+            pending_bytes: 1 << 20,
+            builder_bytes: 1 << 20,
+        },
+        StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
+}
+
+/// Run `build` over fixture bounds and a builder owner that outlives it.
+fn built<T>(build: impl FnOnce(&Bounds, &StorageBudget) -> Result<T, filament_exact::Stop>) -> T {
+    let (bounds, storage) = crate::test_support::context();
+    build(&bounds, &storage).expect("the fixture value is admitted")
+}
 
 macro_rules! probe {
-    ($identifier:expr, $machine:ident, $charges:expr, $action:block) => {{
-        probe_environment!(
-            $identifier,
-            $machine,
-            ObjectEnvironment::default(),
-            $charges,
-            $action
-        )
+    ($identifier:expr, $machine:ident, $action:block) => {{
+        probe_environment!($identifier, $machine, ObjectEnvironment::default(), $action)
     }};
 }
 
 macro_rules! probe_environment {
-    ($identifier:expr, $machine:ident, $objects:expr, $charges:expr, $action:block) => {{
+    ($identifier:expr, $machine:ident, $objects:expr, $action:block) => {{
         let (package, _) = super::tests::population_function_package();
-        probe_package!($identifier, $machine, package, $objects, $charges, $action)
+        probe_package!($identifier, $machine, package, $objects, $action)
     }};
 }
 
 macro_rules! probe_package {
-    ($identifier:expr, $machine:ident, $package:expr, $objects:expr, $charges:expr, $action:block) => {{
+    ($identifier:expr, $machine:ident, $package:expr, $objects:expr, $action:block) => {{
         let package = $package;
         let graph = package.checked();
         let objects = $objects;
@@ -43,7 +63,6 @@ macro_rules! probe_package {
             $machine,
             graph,
             objects,
-            $charges,
             dispatch_tables,
             $action
         )
@@ -51,18 +70,19 @@ macro_rules! probe_package {
 }
 
 macro_rules! probe_package_with_dispatch_tables {
-    ($identifier:expr, $machine:ident, $graph:expr, $objects:expr, $charges:expr, $dispatch_tables:expr, $action:block) => {{
+    ($identifier:expr, $machine:ident, $graph:expr, $objects:expr, $dispatch_tables:expr, $action:block) => {{
         let graph = $graph;
         let objects = $objects;
         let dispatch_tables = $dispatch_tables;
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = fixture_bounds();
+        let mut ctx = fixture_context(&bounds);
         let _fault = {
             let mut __probe_machine_storage = CheckedMachine::new(
                 graph.scope(),
                 graph,
                 None,
                 &objects,
-                &mut meter,
+                &mut ctx,
                 &dispatch_tables,
             );
             let $machine = &mut __probe_machine_storage;
@@ -81,14 +101,12 @@ macro_rules! probe_package_with_dispatch_tables {
             );
             fault
         };
-        let expected: &[ChargePoint] = &$charges;
-        assert_eq!(admitted_charge_points(&meter), expected, "{}", $identifier);
     }};
 }
 
 type SourceCheckedBody = CheckedBody;
 
-fn seed_value<'a, 'm, N: NodeSource<'a>>(machine: &mut Machine<'a, 'm, N>, value: Value) {
+fn seed_value<'a, N: NodeSource<'a>>(machine: &mut Machine<'a, '_, '_, N>, value: Value) {
     machine
         .push_value(value, false)
         .unwrap_or_else(|_| panic!("the probe fixture admits its seed value"));
@@ -99,7 +117,7 @@ fn evaluator_body(
     kind: impl FnOnce(&[filament_checked::node::NodeId]) -> NodeKind<filament_checked::node::NodeId>,
     result: ValueType,
 ) -> filament_checked::CheckedBody {
-    SourceCheckedBody::fixture(operands, kind, result).clone()
+    SourceCheckedBody::fixture(operands, kind, result)
 }
 
 fn body(
@@ -113,10 +131,19 @@ fn body(
 }
 
 fn collection(elements: Vec<Value>) -> ValueArc<CollectionValue> {
-    let Value::Collection(value) = filament_exact::from_admitted(
-        filament_exact::CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
-        elements,
-    ) else {
+    let collection_type =
+        filament_exact::CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None);
+    let deferred: Vec<filament_exact::Deferred<'static>> = elements
+        .into_iter()
+        .map(|element| {
+            Box::new(move |_: &Bounds| Outcome::Completed(element))
+                as filament_exact::Deferred<'static>
+        })
+        .collect();
+    let (bounds, storage) = crate::test_support::context();
+    let Outcome::Completed(Value::Collection(value)) =
+        filament_exact::construct_collection(&collection_type, deferred, &bounds, &storage)
+    else {
         panic!("collection fixture");
     };
     value
@@ -132,13 +159,11 @@ fn iteration<'a>(node: CheckedNode<'a>) -> Box<Iteration<CheckedNode<'a>>> {
             results: vec![],
             sources: vec![],
             accumulator: None,
-            count: Integer::zero(),
+            count: 0,
         },
         source_origins: ReferenceOrigins::default(),
         population_origin: None,
         stable_sequence: true,
-        source_owner: Owner::None,
-        owner: Owner::None,
     })
 }
 
@@ -152,11 +177,60 @@ fn reference() -> ObjectReference {
         .next()
         .unwrap()
         .key();
-    ObjectReference::new(
-        crate::test_ids::universe_id([0]),
-        object_type,
-        filament_exact::ObjectId::new("receiver").unwrap(),
-    )
+    object_reference(object_type, "receiver")
+}
+
+/// A bounded copy of `value`.
+fn copy(value: &Value) -> Value {
+    built(|bounds, storage| value.checked_copy(bounds, storage))
+}
+
+/// A bounded copy of `value_type`.
+fn copy_type(value_type: &ValueType) -> ValueType {
+    built(|bounds, storage| value_type.checked_copy(bounds, storage))
+}
+
+/// The collection value type of `collection_type`.
+fn collection_type_of(collection_type: filament_exact::CollectionType) -> ValueType {
+    built(|bounds, storage| ValueType::collection(collection_type, bounds, storage))
+}
+
+/// The option value type over `payload`.
+fn option_of(payload: ValueType) -> ValueType {
+    built(|bounds, storage| ValueType::option(payload, bounds, storage))
+}
+
+/// The enumeration member `variant` at `rank`.
+fn enum_value(variant: filament_exact::VariantId, rank: u32) -> Value {
+    built(|bounds, storage| {
+        filament_exact::EnumMember::construct(variant, rank, bounds, storage).map(Value::Enum)
+    })
+}
+
+/// The fixture rational `numerator / denominator`.
+fn rational(numerator: i64, denominator: i64) -> Rational {
+    built(|bounds, storage| {
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            bounds,
+            storage,
+        )
+    })
+}
+
+/// A fixture reference to object `name` of `object_type`.
+fn object_reference(object_type: EffectiveId, name: &str) -> ObjectReference {
+    built(|bounds, storage| {
+        let object = filament_exact::ObjectId::construct(name.to_owned(), bounds, storage)?;
+        ObjectReference::construct(
+            crate::test_ids::universe_id([0]),
+            object_type,
+            object,
+            bounds,
+            storage,
+        )
+    })
 }
 
 fn admitted_owner_fixture(
@@ -174,6 +248,7 @@ fn admitted_owner_fixture(
     use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
+    let (bounds, storage) = crate::test_support::context();
     let owner_key = DeclarationKey::fixture("model.A");
     let domain = DomainPackage::new(
         DomainPackageRef::fixture("bundle.qsl174-ac10-seam"),
@@ -184,7 +259,12 @@ fn admitted_owner_fixture(
             supertypes: Vec::new(),
         })],
     );
-    let view = match normalize(&domain, ModelNormalizationLimits::UNLIMITED) {
+    let view = match normalize(
+        &domain,
+        ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
+    ) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected the Owner model fixture to normalize: {other:?}"),
     };
@@ -194,21 +274,21 @@ fn admitted_owner_fixture(
         .cloned()
         .expect("the Owner model identity is present");
     assert_eq!(owner, reference().object_type().clone());
-    let types = filament_semantic_value::declaration::TypeEnvironment::new(
-        [],
+    let types = crate::value::expression::native_allocation_tests::type_environment(
+        Vec::new(),
         [
             filament_semantic_value::declaration::ObjectTypeDeclaration::new(
                 owner, "Owner", fields,
             ),
         ],
     )
-    .unwrap();
-    let model = fsl_semantics::check::AdmittedModel::new(&domain, &view)
+    .expect("the Owner type environment admits");
+    let model = fsl_semantics::check::AdmittedModel::new(&domain, &view, &bounds, &storage)
         .expect("the effective view belongs to the Owner fixture");
     (types, model)
 }
 
-fn claim_level(machine: &mut CheckedMachine<'_, '_>) {
+fn claim_level(machine: &mut CheckedMachine<'_, '_, '_>) {
     set_frames(machine, vec![vec![]]);
     machine.iterations = 0;
     machine.trail = Some(Trail::new(
@@ -221,83 +301,16 @@ fn claim_level(machine: &mut CheckedMachine<'_, '_>) {
 }
 
 /// A machine over `graph` with the graph's own dispatch tables.
-fn graph_machine<'a, 'meter>(
+fn graph_machine<'a, 'm, 'b>(
     graph: &'a filament_checked::CheckedGraph,
     objects: &'a ObjectEnvironment,
-    meter: &'meter mut Meter,
-) -> CheckedMachine<'a, 'meter> {
+    ctx: &'m mut EvalContext<'b>,
+) -> CheckedMachine<'a, 'm, 'b> {
     let tables = graph.dispatch_tables();
-    Machine::new(graph.scope(), graph, None, objects, meter, tables)
+    Machine::new(graph.scope(), graph, None, objects, ctx, tables)
 }
 
-fn earlier_charge_controls<'a>(
-    package: &'a fsl_package_base::CheckedPackage,
-    objects: &'a ObjectEnvironment,
-    point: ChargePoint,
-    action: impl for<'meter> FnMut(&mut CheckedMachine<'a, 'meter>) -> Result<(), Halt>,
-) {
-    let graph = package.checked();
-    earlier_charge_controls_with_dispatch_tables(
-        graph,
-        objects,
-        point,
-        graph.dispatch_tables(),
-        action,
-    );
-}
-
-fn earlier_charge_controls_with_dispatch_tables<'a>(
-    graph: &'a filament_checked::CheckedGraph,
-    objects: &'a ObjectEnvironment,
-    point: ChargePoint,
-    dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
-    mut action: impl for<'meter> FnMut(&mut CheckedMachine<'a, 'meter>) -> Result<(), Halt>,
-) {
-    for cause in [
-        None,
-        Some(filament_exact::CancelCause::Requested),
-        Some(filament_exact::CancelCause::Deadline),
-    ] {
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let cancel = cause.map(|cause| {
-            let cancel = filament_exact::Cancel::new();
-            cancel.cancel(cause);
-            cancel
-        });
-        if let Some(cancel) = &cancel {
-            meter = meter.with_cancel(cancel.clone());
-        } else {
-            meter = meter.with_injected_denial(filament_exact::InjectedDenial {
-                point,
-                occurrence: std::num::NonZeroU64::new(1).unwrap(),
-            });
-        }
-        let mut machine = Machine::new(
-            graph.scope(),
-            graph,
-            None,
-            objects,
-            &mut meter,
-            dispatch_tables,
-        );
-        let stop = match action(&mut machine) {
-            Err(Halt::Stop(Stop::Incomplete(record))) => record,
-            Err(Halt::Located(located)) => match located.stop {
-                Stop::Incomplete(record) => record,
-                _ => panic!("earlier charge did not stay Incomplete"),
-            },
-            _ => panic!("earlier charge failed to precede the producer"),
-        };
-        assert_eq!(stop.charge_point, point);
-        drop(machine);
-        assert!(meter.admitted_charges().is_empty());
-        if let Some(cancel) = cancel {
-            assert_eq!(cancel.tripped(), cause);
-        }
-    }
-}
-
-fn finish_tasks(machine: &mut CheckedMachine<'_, '_>) -> Result<(), Halt> {
+fn finish_tasks(machine: &mut CheckedMachine<'_, '_, '_>) -> Result<(), Halt> {
     while let Some(task) = machine.tasks.pop() {
         machine.step(task)?;
     }
@@ -397,13 +410,13 @@ fn evaluator_dispatch_table_with_candidate(
     )]
 }
 
-fn set_values(machine: &mut CheckedMachine<'_, '_>, values: Vec<Value>) {
+fn set_values(machine: &mut CheckedMachine<'_, '_, '_>, values: Vec<Value>) {
     machine.values = values;
     machine.value_guard_provenance = vec![false; machine.values.len()];
     machine.value_reference_origins = vec![ReferenceOrigins::default(); machine.values.len()];
 }
 
-fn set_frames(machine: &mut CheckedMachine<'_, '_>, frames: Vec<Vec<Option<Value>>>) {
+fn set_frames(machine: &mut CheckedMachine<'_, '_, '_>, frames: Vec<Vec<Option<Value>>>) {
     machine.frame_reference_origins = frames
         .iter()
         .map(|frame| vec![ReferenceOrigins::default(); frame.len()])
@@ -429,7 +442,6 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         m,
         checked_dispatch_package(),
         ObjectEnvironment::default(),
-        [],
         {
             seed_value(m, Value::Reference(reference()));
             m.apply(node.root())
@@ -441,31 +453,16 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         table: 0,
         arguments: vec![],
     });
-    let foreign = ObjectReference::new(
-        crate::test_ids::universe_id([0]),
-        crate::test_ids::effective_id([0xfe]),
-        filament_exact::ObjectId::new("foreign-subtype").unwrap(),
-    );
+    let foreign = object_reference(crate::test_ids::effective_id([0xfe]), "foreign-subtype");
     probe_package!(
         "dispatch-candidate-unresolved",
         m,
         checked_dispatch_package(),
         ObjectEnvironment::default(),
-        [ChargePoint::DispatchSelect],
         {
             seed_value(m, Value::Reference(foreign.clone()));
             m.apply(node.root())
         }
-    );
-    let package = checked_dispatch_package();
-    earlier_charge_controls(
-        &package,
-        &ObjectEnvironment::default(),
-        ChargePoint::DispatchSelect,
-        |m| {
-            seed_value(m, Value::Reference(foreign.clone()));
-            m.apply(node.root())
-        },
     );
     // Mutate exactly one callable index in an otherwise linked table:
     // precondition lookup, selected body after precondition lookup, bare body.
@@ -484,22 +481,11 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
             m,
             graph,
             ObjectEnvironment::default(),
-            [ChargePoint::DispatchSelect],
             dispatch_tables.as_slice(),
             {
                 seed_value(m, Value::Reference(reference()));
                 m.apply(node.root())
             }
-        );
-        earlier_charge_controls_with_dispatch_tables(
-            graph,
-            &ObjectEnvironment::default(),
-            ChargePoint::DispatchSelect,
-            &dispatch_tables,
-            |m| {
-                seed_value(m, Value::Reference(reference()));
-                m.apply(node.root())
-            },
         );
     }
     probe_package!(
@@ -507,9 +493,8 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         m,
         checked_dispatch_package(),
         ObjectEnvironment::default(),
-        [],
         {
-            m.push_frame(vec![], vec![], None)
+            m.push_frame(vec![], vec![])
                 .unwrap_or_else(|_| panic!("the empty fixture frame admits"));
             seed_value(m, Value::Boolean(true));
             m.step(Task::DispatchGuard(Box::new(DispatchGuard {
@@ -521,7 +506,6 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
                     reference(),
                 ),
                 node: node.root(),
-                owners: Vec::new(),
                 reference_origins: Vec::new(),
             })))
         }
@@ -552,8 +536,9 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
             ),
         );
         let graph = package.checked();
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = graph_machine(graph, &objects, &mut meter);
+        let bounds = fixture_bounds();
+        let mut ctx = fixture_context(&bounds);
+        let mut machine = graph_machine(graph, &objects, &mut ctx);
         seed_value(&mut machine, Value::Reference(receiver.clone()));
         machine
             .apply(node.root())
@@ -562,18 +547,14 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
         assert!(matches!(machine.values.as_slice(), [Value::Boolean(true)]));
         assert!(machine.frames.is_empty());
         drop(machine);
-        let mut expected = vec![ChargePoint::DispatchSelect, ChargePoint::FunctionCall];
-        if guarded {
-            expected.push(ChargePoint::FunctionCall);
-        }
-        assert_eq!(admitted_charge_points(&meter), expected);
     }
     let package = checked_dispatch_package();
     let graph = package.checked();
-    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = graph_machine(graph, &objects, &mut meter);
+    let bounds = fixture_bounds();
+    let mut ctx = fixture_context(&bounds);
+    let mut machine = graph_machine(graph, &objects, &mut ctx);
     machine
-        .push_frame(vec![Some(Value::Reference(receiver.clone()))], vec![], None)
+        .push_frame(vec![Some(Value::Reference(receiver.clone()))], vec![])
         .unwrap_or_else(|_| panic!("the receiver fixture frame admits"));
     seed_value(&mut machine, Value::Boolean(true));
     machine
@@ -586,14 +567,12 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
                 receiver.clone(),
             ),
             node: node.root(),
-            owners: Vec::new(),
             reference_origins: Vec::new(),
         })))
         .unwrap_or_else(|_| panic!("linked guard body"));
     finish_tasks(&mut machine).unwrap_or_else(|_| panic!("guard result"));
     assert!(matches!(machine.values.as_slice(), [Value::Boolean(true)]));
     drop(machine);
-    assert_eq!(admitted_charge_points(&meter), [ChargePoint::FunctionCall]);
     let node = evaluator_body(
         vec![ValueType::Reference(receiver.object_type().clone())],
         |ids| NodeKind::Call {
@@ -602,8 +581,9 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
         },
         ValueType::Boolean,
     );
-    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = graph_machine(graph, &objects, &mut meter);
+    let bounds = fixture_bounds();
+    let mut ctx = fixture_context(&bounds);
+    let mut machine = graph_machine(graph, &objects, &mut ctx);
     seed_value(&mut machine, Value::Reference(receiver));
     machine
         .apply(node.root())
@@ -611,7 +591,6 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
     finish_tasks(&mut machine).unwrap_or_else(|_| panic!("local call result"));
     assert!(matches!(machine.values.as_slice(), [Value::Boolean(true)]));
     drop(machine);
-    assert_eq!(admitted_charge_points(&meter), [ChargePoint::FunctionCall]);
 }
 
 fn quantity_units() -> filament_semantic_value::quantity::UnitTable {
@@ -640,8 +619,8 @@ fn quantity_units() -> filament_semantic_value::quantity::UnitTable {
             UnitNode::checked(
                 dimension_a.clone(),
                 None,
-                Rational::from_integer(Integer::one()),
-                Rational::from_integer(Integer::zero()),
+                rational(1, 1),
+                rational(0, 1),
                 nominal("Metre"),
             )
             .unwrap(),
@@ -651,15 +630,19 @@ fn quantity_units() -> filament_semantic_value::quantity::UnitTable {
             UnitNode::checked(
                 dimension_b.clone(),
                 None,
-                Rational::from_integer(Integer::one()),
-                Rational::from_integer(Integer::zero()),
+                rational(1, 1),
+                rational(0, 1),
                 nominal("Second"),
             )
             .unwrap(),
         ),
     ]);
-    let graph = UnitGraph::from_checked_nodes(&dimensions, &units).unwrap();
-    filament_semantic_value::quantity::UnitTable::declared(&graph)
+    let (bounds, storage) = crate::test_support::context();
+    let graph = UnitGraph::from_checked_nodes(&dimensions, &units, &bounds, &storage)
+        .expect("the unit graph admits");
+    built(|bounds, storage| {
+        filament_semantic_value::quantity::UnitTable::declared(&graph, bounds, storage)
+    })
 }
 
 #[test]
@@ -759,7 +742,6 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         m,
         &package,
         ObjectEnvironment::default(),
-        [],
         { m.apply(node.root()) }
     );
     let node = body(|_| NodeKind::ImportedCall {
@@ -769,8 +751,9 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
     });
     let graph = package.checked();
     let objects = ObjectEnvironment::default();
-    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = graph_machine(graph, &objects, &mut meter);
+    let bounds = fixture_bounds();
+    let mut ctx = fixture_context(&bounds);
+    let mut machine = graph_machine(graph, &objects, &mut ctx);
     machine
         .apply(node.root())
         .unwrap_or_else(|_| panic!("admitted imported callable"));
@@ -778,7 +761,6 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
     assert!(matches!(machine.values.as_slice(), [Value::Boolean(true)]));
     assert!(machine.imported.is_empty());
     drop(machine);
-    assert_eq!(admitted_charge_points(&meter), [ChargePoint::FunctionCall]);
 }
 
 #[test]
@@ -787,20 +769,20 @@ fn quantity_operation_and_ordering_rejections_reach_the_real_typed_operators() {
     let units = quantity_units();
     let mut ids = units.ids();
     let left = Value::Quantity(filament_exact::Quantity::new(
-        Rational::from_integer(Integer::one()),
+        rational(1, 1),
         ids.next().unwrap(),
     ));
     let right = Value::Quantity(filament_exact::Quantity::new(
-        Rational::from_integer(Integer::one()),
+        rational(1, 1),
         ids.next().unwrap(),
     ));
     let node = body(|ids| NodeKind::Quantity(ArithmeticOperator::Add, ids[0], ids[1]));
-    probe!("quantity-operation-rejected", m, [], {
+    probe!("quantity-operation-rejected", m, {
         m.units = UnitScope::new(&units);
-        set_values(m, vec![left.clone(), right.clone()]);
+        set_values(m, vec![copy(&left), copy(&right)]);
         m.apply(node.root())
     });
-    probe!("ordered-quantity-comparison-rejected", m, [], {
+    probe!("ordered-quantity-comparison-rejected", m, {
         m.units = UnitScope::new(&units);
         m.order(
             OrderingOperator::Less,
@@ -813,8 +795,9 @@ fn quantity_operation_and_ordering_rejections_reach_the_real_typed_operators() {
     let (package, _) = super::tests::population_function_package();
     let objects = ObjectEnvironment::default();
     let graph = package.checked();
-    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = graph_machine(graph, &objects, &mut meter);
+    let bounds = fixture_bounds();
+    let mut ctx = fixture_context(&bounds);
+    let mut machine = graph_machine(graph, &objects, &mut ctx);
     machine.units = UnitScope::new(&units);
     assert!(!machine
         .order(
@@ -824,7 +807,7 @@ fn quantity_operation_and_ordering_rejections_reach_the_real_typed_operators() {
             &left
         )
         .unwrap_or_else(|_| panic!("same-unit comparison")));
-    set_values(&mut machine, vec![left.clone(), left.clone()]);
+    set_values(&mut machine, vec![copy(&left), copy(&left)]);
     machine
         .apply(node.root())
         .unwrap_or_else(|_| panic!("same-unit addition"));
@@ -834,10 +817,7 @@ fn quantity_operation_and_ordering_rejections_reach_the_real_typed_operators() {
     let Value::Quantity(left) = left else {
         unreachable!()
     };
-    assert_eq!(
-        sum.magnitude(),
-        &Rational::from_integer(Integer::from(2_i64))
-    );
+    assert_eq!(sum.magnitude(), &rational(2, 1));
     assert_eq!(sum.unit(), left.unit());
 }
 
@@ -861,15 +841,15 @@ fn quantity_operation_and_ordering_rejections_reach_the_real_typed_operators() {
 fn an_unresolved_unit_past_admission_is_an_internal_fault() {
     let units = quantity_units();
     let metre = Value::Quantity(filament_exact::Quantity::new(
-        Rational::from_integer(Integer::one()),
+        rational(1, 1),
         units.ids().next().unwrap(),
     ));
     let node = body(|ids| NodeKind::Quantity(ArithmeticOperator::Add, ids[0], ids[1]));
-    probe!("quantity-unit-unresolved-past-admission", m, [], {
-        set_values(m, vec![metre.clone(), metre.clone()]);
+    probe!("quantity-unit-unresolved-past-admission", m, {
+        set_values(m, vec![copy(&metre), copy(&metre)]);
         m.apply(node.root())
     });
-    probe!("quantity-unit-unresolved-past-admission", m, [], {
+    probe!("quantity-unit-unresolved-past-admission", m, {
         m.order(
             OrderingOperator::Less,
             OrderedKind::Quantities,
@@ -922,8 +902,9 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
     let node = graph.functions().function_state(0).unwrap().body();
     let objects = ObjectEnvironment::default();
     for missing_position in [true, false] {
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = graph_machine(graph, &objects, &mut meter);
+        let bounds = fixture_bounds();
+        let mut ctx = fixture_context(&bounds);
+        let mut machine = graph_machine(graph, &objects, &mut ctx);
         claim_level(&mut machine);
         let mut i = iteration(node);
         i.state.next = 1;
@@ -936,7 +917,8 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
             "items".to_owned(),
         );
         let provenance = if missing_position {
-            provenance.select(&[]).unwrap()
+            built(|bounds, storage| provenance.select(&[], bounds, storage))
+                .expect("an empty selection has every position")
         } else {
             provenance
         };
@@ -967,7 +949,6 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
             );
         }
         drop(machine);
-        assert!(meter.admitted_charges().is_empty());
     }
 }
 
@@ -975,7 +956,7 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
 #[trace("TC-917", "FR-090-AC-15", "FR-090-AC-16")]
 fn result_stack_reference_and_import_shapes_reach_their_actual_producers() {
     let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
-    probe!("evaluation-result-stack-invalid", m, [], {
+    probe!("evaluation-result-stack-invalid", m, {
         seed_value(m, Value::Boolean(false));
         m.drive(literal.root()).map(|_| ()).map_err(Halt::Fault)
     });
@@ -989,7 +970,7 @@ fn result_stack_reference_and_import_shapes_reach_their_actual_producers() {
         vec![Value::Boolean(true), Value::Boolean(true)],
         vec![Value::Boolean(true), Value::Reference(reference())],
     ] {
-        probe!("reaches-reference-value-expected", m, [], {
+        probe!("reaches-reference-value-expected", m, {
             set_values(m, values);
             m.apply(reaches.root())
         });
@@ -1000,11 +981,11 @@ fn result_stack_reference_and_import_shapes_reach_their_actual_producers() {
         optional: false,
         derefed: false,
     });
-    probe!("attribute-reference-value-expected", m, [], {
+    probe!("attribute-reference-value-expected", m, {
         seed_value(m, Value::Boolean(true));
         m.apply(attribute.root())
     });
-    probe!("attribute-slot-unresolved", m, [], {
+    probe!("attribute-slot-unresolved", m, {
         seed_value(m, Value::Reference(reference()));
         m.apply(attribute.root())
     });
@@ -1014,7 +995,7 @@ fn result_stack_reference_and_import_shapes_reach_their_actual_producers() {
         table: 0,
         arguments: vec![],
     });
-    probe!("dispatch-operation-unresolved", m, [], {
+    probe!("dispatch-operation-unresolved", m, {
         seed_value(m, Value::Reference(reference()));
         m.apply(dispatch.root())
     });
@@ -1025,11 +1006,11 @@ fn result_stack_reference_and_import_shapes_reach_their_actual_producers() {
         function: 0,
         arguments: vec![],
     });
-    probe!("evaluation-imported-graph-unresolved", m, [], {
+    probe!("evaluation-imported-graph-unresolved", m, {
         m.apply(imported.root())
     });
     let edge = FieldRef::new(reference().object_type().clone(), "missing");
-    probe!("edge-attribute-unresolved", m, [], {
+    probe!("edge-attribute-unresolved", m, {
         m.edge_targets(literal.root(), &reference(), &edge)
             .map(|_| ())
     });
@@ -1045,8 +1026,8 @@ fn query_type_consumers_are_exercised_individually_after_population_resolution()
         |ids| NodeKind::AllInstances { population: ids[0] },
         ValueType::Boolean,
     );
-    probe!("all-instances-collection-result-expected", m, [], {
-        seed_value(m, population.clone());
+    probe!("all-instances-collection-result-expected", m, {
+        seed_value(m, copy(&population));
         m.apply(all.root())
     });
     let lookup = body(|ids| NodeKind::Lookup {
@@ -1054,8 +1035,8 @@ fn query_type_consumers_are_exercised_individually_after_population_resolution()
         reference: ids[1],
         absence: filament_semantic_value::absence::AbsenceMode::Empty,
     });
-    probe!("query-population-type-expected", m, [], {
-        set_values(m, vec![population.clone(), Value::Boolean(true)]);
+    probe!("query-population-type-expected", m, {
+        set_values(m, vec![copy(&population), Value::Boolean(true)]);
         m.apply(lookup.root())
     });
     let lookup = evaluator_body(
@@ -1073,13 +1054,12 @@ fn query_type_consumers_are_exercised_individually_after_population_resolution()
         ObjectEnvironment::default()
             .with_population(binding.clone())
             .unwrap(),
-        [],
         {
-            set_values(m, vec![population.clone(), Value::Boolean(true)]);
+            set_values(m, vec![copy(&population), Value::Boolean(true)]);
             m.apply(lookup.root())
         }
     );
-    for result_type in [ValueType::Boolean, ValueType::option(ValueType::Boolean)] {
+    for result_type in [ValueType::Boolean, option_of(ValueType::Boolean)] {
         let lookup = evaluator_body(
             vec![
                 ValueType::Population(Some(3)),
@@ -1098,9 +1078,8 @@ fn query_type_consumers_are_exercised_individually_after_population_resolution()
             ObjectEnvironment::default()
                 .with_population(binding.clone())
                 .unwrap(),
-            [],
             {
-                set_values(m, vec![population.clone(), Value::Reference(reference())]);
+                set_values(m, vec![copy(&population), Value::Reference(reference())]);
                 m.apply(lookup.root())
             }
         );
@@ -1118,7 +1097,7 @@ fn both_ieee_profile_checks_and_conversion_operand_check_are_real_producers() {
             ids[1],
         )
     });
-    probe!("ieee-profile-unresolved", m, [], {
+    probe!("ieee-profile-unresolved", m, {
         set_values(
             m,
             vec![
@@ -1128,17 +1107,19 @@ fn both_ieee_profile_checks_and_conversion_operand_check_are_real_producers() {
         );
         m.apply(ieee.root())
     });
-    let domain = filament_exact::RationalDomain::new(
-        IntegerInterval::spanning(Integer::zero(), Integer::one()),
-        IntegerInterval::spanning(Integer::one(), Integer::one()),
-    )
-    .unwrap();
+    let domain = built(|bounds, storage| {
+        let numerators =
+            IntegerInterval::construct(Integer::zero(), Integer::one(), bounds, storage)?;
+        let denominators =
+            IntegerInterval::construct(Integer::one(), Integer::one(), bounds, storage)?;
+        filament_exact::RationalDomain::construct(numerators, denominators, bounds, storage)
+    });
     let convert = body(|ids| NodeKind::IeeeToRational(ids[0], domain));
-    probe!("ieee-conversion-float-value-expected", m, [], {
+    probe!("ieee-conversion-float-value-expected", m, {
         seed_value(m, Value::Boolean(true));
         m.apply(convert.root())
     });
-    probe!("ieee-profile-unresolved", m, [], {
+    probe!("ieee-profile-unresolved", m, {
         seed_value(m, Value::Float(filament_exact::IeeeValue::binary32(0)));
         m.apply(convert.root())
     });
@@ -1169,7 +1150,6 @@ fn both_ieee_profile_checks_and_conversion_operand_check_are_real_producers() {
         m,
         package,
         ObjectEnvironment::default(),
-        [],
         {
             set_values(
                 m,
@@ -1191,7 +1171,7 @@ fn a_declared_type() -> filament_semantic_value::declaration::TypeEnvironment {
         "Placeholder",
         CompositeShape::Record(vec![]),
     );
-    filament_semantic_value::declaration::TypeEnvironment::new([declaration], []).unwrap()
+    crate::value::expression::native_allocation_tests::type_environment([declaration], []).unwrap()
 }
 
 #[test]
@@ -1203,14 +1183,16 @@ fn field_slot_and_record_constructor_fail_at_the_actual_application_sites() {
         field: filament_checked::node::RecordField::new(key.clone(), "absent"),
         optional: false,
     });
-    probe!("field-slot-unresolved", m, [], {
-        seed_value(
-            m,
-            filament_exact::from_admitted_slots(
+    probe!("field-slot-unresolved", m, {
+        seed_value(m, {
+            let (bounds, storage) = crate::test_support::context();
+            crate::test_support::completed(filament_exact::from_admitted_slots(
                 key.clone(),
                 vec![FieldValue::Present(Value::Boolean(true))].into_boxed_slice(),
-            ),
-        );
+                &bounds,
+                &storage,
+            ))
+        });
         m.apply(field.root())
     });
     let declaration = filament_semantic_value::declaration::CompositeDeclaration::new(
@@ -1231,7 +1213,8 @@ fn field_slot_and_record_constructor_fail_at_the_actual_application_sites() {
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types =
-            filament_semantic_value::declaration::TypeEnvironment::new([declaration], []).unwrap();
+            crate::value::expression::native_allocation_tests::type_environment([declaration], [])
+                .unwrap();
         declarations
     }
     .check(
@@ -1250,7 +1233,6 @@ fn field_slot_and_record_constructor_fail_at_the_actual_application_sites() {
         m,
         package,
         ObjectEnvironment::default(),
-        [],
         { m.apply(record.root()) }
     );
 }
@@ -1292,7 +1274,7 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
     let reference_type = ValueType::Reference(reference().object_type().clone());
     let field = FieldRef::new(reference().object_type().clone(), "edge");
     let storage = object_package(ValueType::Boolean, filament_exact::Presence::Optional);
-    let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+    let closure = crate::value::expression::native_allocation_tests::fixture_closure(
         storage.checked().scope().types(),
         [(
             reference(),
@@ -1301,11 +1283,21 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
         &[],
     )
     .unwrap();
-    let package = object_package(reference_type.clone(), filament_exact::Presence::Required);
+    let package = object_package(
+        copy_type(&reference_type),
+        filament_exact::Presence::Required,
+    );
     let graph = package.checked();
     let objects = ObjectEnvironment::new(closure);
-    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = graph_machine(graph, &objects, &mut meter);
+    let bounds = fixture_bounds();
+    let mut ctx = fixture_context(&bounds);
+    let attribute = body(|ids| NodeKind::Attribute {
+        reference: ids[0],
+        field: field.clone(),
+        optional: false,
+        derefed: false,
+    });
+    let mut machine = graph_machine(graph, &objects, &mut ctx);
     let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     assert!(matches!(
         machine.edge_targets(literal.root(), &reference(), &field),
@@ -1313,12 +1305,6 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
     ));
     // The reader's attribute read is the machine's own `Attribute` arm
     // (FR-390-AC-16), here over the reference operand already evaluated.
-    let attribute = body(|ids| NodeKind::Attribute {
-        reference: ids[0],
-        field: field.clone(),
-        optional: false,
-        derefed: false,
-    });
     seed_value(&mut machine, Value::Reference(reference()));
     assert!(matches!(
         machine.apply(attribute.root()),
@@ -1331,12 +1317,8 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
 fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
     let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     let field = FieldRef::new(reference().object_type().clone(), "edge");
-    let unknown = ObjectReference::new(
-        crate::test_ids::universe_id([0]),
-        crate::test_ids::effective_id([0xfe]),
-        filament_exact::ObjectId::new("unknown").unwrap(),
-    );
-    probe!("edge-attribute-declarations-unresolved", m, [], {
+    let unknown = object_reference(crate::test_ids::effective_id([0xfe]), "unknown");
+    probe!("edge-attribute-declarations-unresolved", m, {
         m.edge_targets(literal.root(), &unknown, &field).map(|_| ())
     });
     let package = object_package(
@@ -1348,34 +1330,35 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
         m,
         package,
         ObjectEnvironment::default(),
-        [],
         {
             m.edge_targets(literal.root(), &reference(), &field)
                 .map(|_| ())
         }
     );
     let reference_type = ValueType::Reference(reference().object_type().clone());
-    let sequence = ValueType::collection(filament_exact::CollectionType::new(
-        CollectionKind::Sequence,
-        reference_type.clone(),
-        None,
-    ));
+    let sequence = || {
+        collection_type_of(filament_exact::CollectionType::new(
+            CollectionKind::Sequence,
+            copy_type(&reference_type),
+            None,
+        ))
+    };
     for (expected, stored_type, stored, identifier) in [
         (
-            reference_type.clone(),
+            copy_type(&reference_type),
             ValueType::Boolean,
             FieldValue::Present(Value::Boolean(true)),
             "edge-reference-slot-invalid",
         ),
         (
-            sequence.clone(),
+            sequence(),
             ValueType::Boolean,
             FieldValue::Absent,
             "edge-sequence-slot-invalid",
         ),
         (
-            sequence,
-            ValueType::collection(filament_exact::CollectionType::new(
+            sequence(),
+            collection_type_of(filament_exact::CollectionType::new(
                 CollectionKind::Sequence,
                 ValueType::Boolean,
                 None,
@@ -1393,7 +1376,7 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
         // Each closure is genuinely admitted against its storage environment.
         // Only the checked machine's field declaration is deliberately mismatched.
         let storage = object_package(stored_type, filament_exact::Presence::Optional);
-        let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+        let closure = crate::value::expression::native_allocation_tests::fixture_closure(
             storage.checked().scope().types(),
             [(reference(), vec![("edge", stored)])],
             &[],
@@ -1414,9 +1397,8 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
             .unwrap();
         let slot = closure
             .attribute(storage.checked().scope().types(), &reference(), &field)
-            .unwrap()
-            .clone();
-        let fault = match CheckedMachine::slot_edge_targets(declared.field(), &slot) {
+            .unwrap();
+        let fault = match CheckedMachine::slot_edge_targets(declared.field(), slot) {
             Err(Halt::Fault(fault)) => fault,
             _ => panic!("producer was not reached: {identifier}"),
         };
@@ -1424,8 +1406,11 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
         assert_eq!(fault.invariant(), identifier);
     }
     for stored in [FieldValue::Absent, FieldValue::Null] {
-        let package = object_package(reference_type.clone(), filament_exact::Presence::Optional);
-        let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+        let package = object_package(
+            copy_type(&reference_type),
+            filament_exact::Presence::Optional,
+        );
+        let closure = crate::value::expression::native_allocation_tests::fixture_closure(
             package.checked().scope().types(),
             [(reference(), vec![("edge", stored)])],
             &[],
@@ -1433,56 +1418,74 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
         .unwrap();
         let objects = ObjectEnvironment::new(closure);
         let graph = package.checked();
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let m = graph_machine(graph, &objects, &mut meter);
+        let bounds = fixture_bounds();
+        let mut ctx = fixture_context(&bounds);
+        let m = graph_machine(graph, &objects, &mut ctx);
         assert!(m
             .edge_targets(literal.root(), &reference(), &field)
             .unwrap_or_else(|_| panic!("optional empty edge"))
             .is_empty());
-        assert!(meter.admitted_charges().is_empty());
     }
 }
 
 #[test]
 #[trace("TC-917", "FR-090-AC-15", "FR-090-AC-16")]
 fn ordering_lookup_and_profile_rejections_are_not_kernel_refusals() {
-    let member = Value::Enum(filament_exact::EnumMember::new(
-        crate::test_ids::variant_id([0xfd]),
-        0,
-    ));
-    probe!("ordered-enumeration-variant-unresolved", m, [], {
+    let member = enum_value(crate::test_ids::variant_id([0xfd]), 0);
+    probe!("ordered-enumeration-variant-unresolved", m, {
         m.order(OrderingOperator::Less, OrderedKind::Enums, &member, &member)
             .map(|_| ())
     });
     for distinct in [false, true] {
+        let (bounds, storage) = crate::test_support::context();
         let declaration = filament_semantic_value::enumeration::EnumDeclaration::new(
             crate::test_ids::node_key([0xfa]),
             distinct,
             vec!["A".to_owned()],
+            &bounds,
+            &storage,
         )
-        .unwrap();
+        .expect("the declaration bounds hold")
+        .expect("the declaration is well formed");
         let other = if distinct {
             filament_semantic_value::enumeration::EnumDeclaration::new(
                 crate::test_ids::node_key([0xfb]),
                 true,
                 vec!["A".to_owned()],
+                &bounds,
+                &storage,
             )
-            .unwrap()
+            .expect("the declaration bounds hold")
+            .expect("the declaration is well formed")
         } else {
-            declaration.clone()
+            filament_semantic_value::enumeration::EnumDeclaration::new(
+                crate::test_ids::node_key([0xfa]),
+                false,
+                vec!["A".to_owned()],
+                &bounds,
+                &storage,
+            )
+            .expect("the declaration bounds hold")
+            .expect("the declaration is well formed")
         };
         let left = declaration
-            .member("A", crate::test_ids::node_key([0xfc]))
-            .unwrap();
+            .member("A", crate::test_ids::node_key([0xfc]), &bounds, &storage)
+            .expect("the member bounds hold")
+            .expect("the member is declared");
         let right = other
-            .member("A", crate::test_ids::node_key([0xfd]))
-            .unwrap();
-        let left_value = Value::Enum(filament_exact::EnumMember::new(left.variant(), 0));
-        let right_value = Value::Enum(filament_exact::EnumMember::new(right.variant(), 0));
+            .member("A", crate::test_ids::node_key([0xfd]), &bounds, &storage)
+            .expect("the member bounds hold")
+            .expect("the member is declared");
+        let left_value = enum_value(left.variant(), 0);
+        let right_value = enum_value(right.variant(), 0);
         let mut index = EnumMemberIndex::default();
-        index.record(left);
-        index.record(right);
-        probe!("ordered-enumeration-comparison-rejected", m, [], {
+        index
+            .record(left, &bounds, &storage)
+            .expect("the left member records");
+        index
+            .record(right, &bounds, &storage)
+            .expect("the right member records");
+        probe!("ordered-enumeration-comparison-rejected", m, {
             m.enum_members = &index;
             m.order(
                 OrderingOperator::Less,
@@ -1493,11 +1496,10 @@ fn ordering_lookup_and_profile_rejections_are_not_kernel_refusals() {
             .map(|_| ())
         });
     }
-    let payload = filament_exact::TextPayload::from_utf8(b"a").unwrap();
-    let mut admission = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut text = |profile| {
+    let text = |profile| {
         let kind = filament_exact::TextType::new(0, 1, profile).unwrap();
-        let Outcome::Completed(text) = filament_exact::admit_text(&payload, &kind, &mut admission)
+        let (bounds, storage) = crate::test_support::context();
+        let Outcome::Completed(text) = filament_exact::text_from_str("a", &kind, &bounds, &storage)
         else {
             panic!("text fixture admission");
         };
@@ -1505,7 +1507,7 @@ fn ordering_lookup_and_profile_rejections_are_not_kernel_refusals() {
     };
     let left = text(filament_exact::TextProfile::UnicodeScalars);
     let right = text(filament_exact::TextProfile::BinaryUtf8);
-    probe!("ordered-text-comparison-rejected", m, [], {
+    probe!("ordered-text-comparison-rejected", m, {
         m.order(OrderingOperator::Less, OrderedKind::Texts, &left, &right)
             .map(|_| ())
     });
@@ -1513,24 +1515,46 @@ fn ordering_lookup_and_profile_rejections_are_not_kernel_refusals() {
 
 #[test]
 #[trace("TC-917", "FR-090-AC-16")]
-fn real_required_reference_and_sequence_edges_have_the_uncharged_valid_prefix() {
+fn real_required_reference_and_sequence_edges_have_the_valid_prefix() {
     let receiver = reference();
     let reference_type = ValueType::Reference(receiver.object_type().clone());
-    let sequence_type =
-        filament_exact::CollectionType::new(CollectionKind::Sequence, reference_type.clone(), None);
-    let sequence = filament_exact::from_admitted(
-        sequence_type.clone(),
-        vec![Value::Reference(receiver.clone())],
+    let sequence_type = filament_exact::CollectionType::new(
+        CollectionKind::Sequence,
+        copy_type(&reference_type),
+        None,
     );
     let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     let field = FieldRef::new(receiver.object_type().clone(), "edge");
+    let sequence = || {
+        let (bounds, storage) = crate::test_support::context();
+        let elements: Vec<filament_exact::Deferred<'static>> = vec![Box::new({
+            let element = Value::Reference(receiver.clone());
+            move |_: &Bounds| Outcome::Completed(element)
+        })];
+        let Outcome::Completed(sequence) = filament_exact::construct_collection(
+            &filament_exact::CollectionType::new(
+                CollectionKind::Sequence,
+                copy_type(&reference_type),
+                None,
+            ),
+            elements,
+            &bounds,
+            &storage,
+        ) else {
+            panic!("sequence fixture");
+        };
+        sequence
+    };
     for (value_type, stored) in [
-        (reference_type.clone(), Value::Reference(receiver.clone())),
-        (ValueType::collection(sequence_type), sequence),
+        (
+            copy_type(&reference_type),
+            Value::Reference(receiver.clone()),
+        ),
+        (collection_type_of(sequence_type), sequence()),
     ] {
-        let package = object_package(value_type.clone(), filament_exact::Presence::Required);
+        let package = object_package(copy_type(&value_type), filament_exact::Presence::Required);
         let graph = package.checked();
-        let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+        let closure = crate::value::expression::native_allocation_tests::fixture_closure(
             graph.scope().types(),
             [(
                 receiver.clone(),
@@ -1540,14 +1564,10 @@ fn real_required_reference_and_sequence_edges_have_the_uncharged_valid_prefix() 
         )
         .unwrap();
         let objects = ObjectEnvironment::new(closure);
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = graph_machine(graph, &objects, &mut meter);
-        let targets = machine
-            .edge_targets(literal.root(), &receiver, &field)
-            .unwrap_or_else(|_| panic!("admitted required edge"));
-        assert_eq!(targets, vec![receiver.clone()]);
+        let bounds = fixture_bounds();
+        let mut ctx = fixture_context(&bounds);
         let attribute = evaluator_body(
-            vec![reference_type.clone()],
+            vec![copy_type(&reference_type)],
             |ids| NodeKind::Attribute {
                 reference: ids[0],
                 field: field.clone(),
@@ -1556,6 +1576,11 @@ fn real_required_reference_and_sequence_edges_have_the_uncharged_valid_prefix() 
             },
             value_type,
         );
+        let mut machine = graph_machine(graph, &objects, &mut ctx);
+        let targets = machine
+            .edge_targets(literal.root(), &receiver, &field)
+            .unwrap_or_else(|_| panic!("admitted required edge"));
+        assert_eq!(targets, vec![receiver.clone()]);
         seed_value(&mut machine, Value::Reference(receiver.clone()));
         machine
             .apply(attribute.root())
@@ -1568,7 +1593,6 @@ fn real_required_reference_and_sequence_edges_have_the_uncharged_valid_prefix() 
             _ => panic!("attribute changed its admitted value kind"),
         }
         drop(machine);
-        assert!(meter.admitted_charges().is_empty());
     }
 }
 
@@ -1587,12 +1611,13 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
     use fsl_forms::{BinaryOperator, BuiltinType, Expression, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::PackageDeclarations;
     let span = fsl_foundation::Span { start: 0, end: 0 };
-    let expected =
-        ValueType::Int(IntegerInterval::new(Integer::zero(), Integer::from(9_i64)).unwrap());
+    let expected = ValueType::Int(built(|bounds, storage| {
+        IntegerInterval::construct(Integer::zero(), Integer::from(9_i64), bounds, storage)
+    }));
     let (types, model) = admitted_owner_fixture(vec![
         filament_semantic_value::declaration::FieldDeclaration::new(
             "edge",
-            expected.clone(),
+            expected,
             filament_exact::Presence::Required,
         ),
     ]);
@@ -1642,7 +1667,7 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
     // checked Int[0,9] declaration. No fault/result/cause is injected.
     let storage = object_package(ValueType::Integer, filament_exact::Presence::Required);
     for stored in [-1_i64, 1_i64] {
-        let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+        let closure = crate::value::expression::native_allocation_tests::fixture_closure(
             storage.checked().scope().types(),
             [(
                 reference(),
@@ -1656,21 +1681,17 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
         .unwrap();
         let objects = ObjectEnvironment::new(closure);
         for call in [false, true] {
-            let mut input_meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+            let bounds = fixture_bounds();
+            let mut ctx = fixture_context(&bounds);
             let input = if call {
                 package.call(
-                    &QualifiedName::unqualified("Compare").unwrap(),
+                    &QualifiedName::unqualified("Compare", ctx.bounds(), ctx.builder()).unwrap(),
                     vec![Value::Boolean(true)],
                     &objects,
-                    &mut input_meter,
+                    &mut ctx,
                 )
             } else {
-                package.evaluate(
-                    &checked,
-                    vec![Value::Boolean(true)],
-                    &objects,
-                    &mut input_meter,
-                )
+                package.evaluate(&checked, vec![Value::Boolean(true)], &objects, &mut ctx)
             };
             assert!(matches!(
                 input,
@@ -1678,23 +1699,21 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
                     filament_semantic_value::call::InputRefusal::WrongValueKind { .. }
                 ))
             ));
-            assert!(input_meter.admitted_charges().is_empty());
-            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
             let arguments = vec![Value::Reference(reference())];
             let result = if call {
                 package.call(
-                    &QualifiedName::unqualified("Compare").unwrap(),
+                    &QualifiedName::unqualified("Compare", ctx.bounds(), ctx.builder()).unwrap(),
                     arguments,
                     &objects,
-                    &mut meter,
+                    &mut ctx,
                 )
             } else {
-                package.evaluate(&checked, arguments, &objects, &mut meter)
+                package.evaluate(&checked, arguments, &objects, &mut ctx)
             };
             if stored < 0 {
                 // QSL-1565 (FR-049-AC-2/AC-3): the stored -1 is caller input
                 // outside the declared `Int[0, 9]`, so the entry refuses the
-                // object environment before any charge, rather than reaching
+                // object environment before evaluation, rather than reaching
                 // the equality-source fault.
                 let record = match result {
                     Err(CallFailure::Admission(failure)) => match *failure {
@@ -1707,86 +1726,12 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
                     (record.record.catalog.code(), record.record.catalog.cause()),
                     ("invalid_runtime_input", "wrong-value-kind")
                 );
-                assert!(meter.admitted_charges().is_empty());
                 continue;
             }
             assert!(matches!(
                 result.unwrap().outcome,
                 filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
             ));
-            if call {
-                let mut denied = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-                    .with_injected_denial(filament_exact::InjectedDenial {
-                        point: ChargePoint::FunctionCall,
-                        occurrence: std::num::NonZeroU64::new(1).unwrap(),
-                    });
-                let outcome = package
-                    .call(
-                        &QualifiedName::unqualified("Compare").unwrap(),
-                        vec![Value::Reference(reference())],
-                        &objects,
-                        &mut denied,
-                    )
-                    .unwrap();
-                assert!(
-                    matches!(outcome.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-                    if record.charge_point == ChargePoint::FunctionCall)
-                );
-                assert!(denied.admitted_charges().is_empty());
-                for cause in [
-                    filament_exact::CancelCause::Requested,
-                    filament_exact::CancelCause::Deadline,
-                ] {
-                    let cancel = filament_exact::Cancel::new();
-                    cancel.cancel(cause);
-                    let mut stopped = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-                        .with_cancel(cancel.clone());
-                    let outcome = package
-                        .call(
-                            &QualifiedName::unqualified("Compare").unwrap(),
-                            vec![Value::Reference(reference())],
-                            &objects,
-                            &mut stopped,
-                        )
-                        .unwrap();
-                    assert!(
-                        matches!(outcome.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-                        if record.charge_point == ChargePoint::FunctionCall)
-                    );
-                    assert_eq!(cancel.tripped(), Some(cause));
-                    assert!(stopped.admitted_charges().is_empty());
-
-                    // FR-401-AC-10: `call_supplied` under a run over a
-                    // different, uncancelled handle gives the same located
-                    // incomplete result, and leaves the run's handle alone.
-                    let caller = filament_exact::Cancel::new();
-                    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
-                        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-                        caller.clone(),
-                    )
-                    .unwrap();
-                    let meter_handle = filament_exact::Cancel::new();
-                    meter_handle.cancel(cause);
-                    let mut supplied = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-                        .with_cancel(meter_handle.clone());
-                    let outcome = package
-                        .call_supplied(
-                            &QualifiedName::unqualified("Compare").unwrap(),
-                            vec![Value::Reference(reference())],
-                            &objects,
-                            &mut supplied,
-                            &mut run,
-                        )
-                        .unwrap();
-                    assert!(
-                        matches!(outcome.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-                        if record.charge_point == ChargePoint::FunctionCall)
-                    );
-                    assert!(supplied.admitted_charges().is_empty());
-                    assert_eq!(meter_handle.tripped(), Some(cause));
-                    assert_eq!(caller.tripped(), None);
-                }
-            }
         }
     }
 }
@@ -1797,8 +1742,22 @@ fn native_integer_capacity_breach_becomes_a_typed_internal_fault() {
     let cause = filament_exact::CheckedInvariantCause::NativeIntegerCapacityBreach;
     assert!(fsl_semantics::check::received_kernel_causes().contains(&cause));
     let refusal = Refusal::CheckedInvariant { cause };
-    assert_eq!(kernel_refusal_record(&refusal, None), None);
-    let fault = CheckedMachine::stopped_at_depth(Stop::Refused(refusal), None, 0).unwrap_err();
+    let (spelling_bounds, spelling_storage) = crate::test_support::context();
+    assert_eq!(
+        kernel_refusal_record(
+            &refusal,
+            None,
+            &fsl_foundation::diagnostic::Spelling::new(&spelling_bounds, &spelling_storage),
+        )
+        .expect("a received cause spells under roomy bounds"),
+        None
+    );
+    let (package, _) = super::tests::population_function_package();
+    let objects = ObjectEnvironment::default();
+    let bounds = fixture_bounds();
+    let mut ctx = fixture_context(&bounds);
+    let machine = graph_machine(package.checked(), &objects, &mut ctx);
+    let fault = machine.stopped(refused(refusal), None).unwrap_err();
     assert_eq!(fault.stage(), "S6a");
     assert_eq!(fault.invariant(), "checked-program-invariant");
     assert_eq!(fault.kernel_cause(), Some(cause));
@@ -1809,18 +1768,29 @@ fn native_integer_capacity_breach_becomes_a_typed_internal_fault() {
 #[trace("TC-918", "FR-096-AC-19", "FR-090-AC-17")]
 fn every_received_kernel_payload_survives_stop_and_public_fault_conversion() {
     let location = Location::root(Origin::Expression);
+    let (package, _) = super::tests::population_function_package();
+    let objects = ObjectEnvironment::default();
+    let bounds = fixture_bounds();
+    let mut ctx = fixture_context(&bounds);
+    let machine = graph_machine(package.checked(), &objects, &mut ctx);
     for cause in fsl_semantics::check::received_kernel_causes() {
         let refusal = Refusal::CheckedInvariant { cause };
         assert_eq!(refusal.code(), None);
         assert_eq!(refusal.cause(), None);
-        assert_eq!(kernel_refusal_record(&refusal, None), None);
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        charge_call(&mut meter).unwrap();
-        let before = meter.admitted_charges().to_vec();
+        let (spelling_bounds, spelling_storage) = crate::test_support::context();
+        assert_eq!(
+            kernel_refusal_record(
+                &refusal,
+                None,
+                &fsl_foundation::diagnostic::Spelling::new(&spelling_bounds, &spelling_storage),
+            )
+            .expect("a received cause spells under roomy bounds"),
+            None
+        );
         for location in [None, Some(&location)] {
-            let fault =
-                CheckedMachine::stopped_at_depth(Stop::Refused(refusal.clone()), location, 0)
-                    .unwrap_err();
+            let fault = machine
+                .stopped(refused(refusal.clone()), location)
+                .unwrap_err();
             assert_eq!(fault.stage(), "S6a");
             assert_eq!(fault.invariant(), "checked-program-invariant");
             assert_eq!(fault.kernel_cause(), Some(cause));
@@ -1836,64 +1806,65 @@ fn every_received_kernel_payload_survives_stop_and_public_fault_conversion() {
                 panic!("public call/evaluate fault conversion changed category");
             };
             assert_eq!(carried, fault);
-            assert_eq!(meter.admitted_charges(), before);
         }
     }
-    let evaluation =
-        CheckedMachine::stopped_at_depth(Stop::Undefined(Undefined::NoneValue), Some(&location), 0)
-            .unwrap();
+    let evaluation = machine
+        .stopped(undefined(Undefined::NoneValue), Some(&location))
+        .unwrap();
     assert!(matches!(
         evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::NoneValue))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::NoneValue
+        ))))
     ));
 }
 
 #[test]
 #[trace("TC-917", "FR-090-AC-15", "FR-090-AC-16")]
 fn stack_extraction_and_frame_producers_report_their_own_invariants() {
-    probe!("evaluation-value-stack-underflow", m, [], {
+    probe!("evaluation-value-stack-underflow", m, {
         m.pop().map(|_| ())
     });
-    probe!("evaluation-value-stack-underflow", m, [], {
+    probe!("evaluation-value-stack-underflow", m, {
         m.pop_many(2).map(|_| ())
     });
-    probe!("integer-value-expected", m, [], {
+    probe!("integer-value-expected", m, {
         seed_value(m, Value::Boolean(true));
         m.pop_integer().map(|_| ())
     });
-    probe!("boolean-value-expected", m, [], {
+    probe!("boolean-value-expected", m, {
         seed_value(m, Value::Integer(Integer::one()));
         m.pop_boolean().map(|_| ())
     });
-    probe!("collection-value-expected", m, [], {
+    probe!("collection-value-expected", m, {
         seed_value(m, Value::Boolean(true));
         m.pop_collection().map(|_| ())
     });
-    probe!("rational-value-expected", m, [], {
+    probe!("rational-value-expected", m, {
         seed_value(m, Value::Boolean(true));
         m.pop_rational().map(|_| ())
     });
-    probe!("decimal-value-expected", m, [], {
+    probe!("decimal-value-expected", m, {
         seed_value(m, Value::Boolean(true));
         m.pop_decimal().map(|_| ())
     });
     for frame in [vec![], vec![vec![]]] {
-        probe!("evaluation-local-slot-unresolved", m, [], {
+        probe!("evaluation-local-slot-unresolved", m, {
             set_frames(m, frame);
             m.slot(0).map(|_| ())
         });
     }
     let local = body(|_| NodeKind::Local(0));
-    probe!("evaluation-local-value-unbound", m, [], {
-        m.push_frame(vec![None], vec![], None)
+    probe!("evaluation-local-value-unbound", m, {
+        m.push_frame(vec![None], vec![])
             .unwrap_or_else(|_| panic!("the unbound fixture frame admits"));
         m.eval(local.root())
     });
-    probe!("evaluation-return-frame-missing", m, [], {
+    probe!("evaluation-return-frame-missing", m, {
         m.step(Task::Return)
     });
     let root = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
-    probe!("evaluation-return-frame-missing", m, [], {
+    probe!("evaluation-return-frame-missing", m, {
         seed_value(m, Value::Boolean(true));
         m.step(Task::DispatchGuard(Box::new(DispatchGuard {
             body_function: 0,
@@ -1901,21 +1872,19 @@ fn stack_extraction_and_frame_producers_report_their_own_invariants() {
             failure: PreconditionFailure::new(
                 "probe".to_owned(),
                 "probe".to_owned(),
-                ObjectReference::new(
-                    crate::test_ids::universe_id([0]),
+                object_reference(
                     m.world.types().object_types().next().unwrap().key(),
-                    filament_exact::ObjectId::new("receiver").unwrap(),
+                    "receiver",
                 ),
             ),
             node: root.root(),
-            owners: Vec::new(),
             reference_origins: Vec::new(),
         })))
     });
-    probe!("evaluation-branch-node-expected", m, [], {
+    probe!("evaluation-branch-node-expected", m, {
         m.step(Task::Branch(root.root()))
     });
-    probe!("evaluation-connective-node-expected", m, [], {
+    probe!("evaluation-connective-node-expected", m, {
         m.step(Task::Short(root.root(), None))
     });
     for root in [
@@ -1937,20 +1906,36 @@ fn stack_extraction_and_frame_producers_report_their_own_invariants() {
         }),
         body(|ids| NodeKind::Pre(ids[0])),
     ] {
-        probe!("evaluation-apply-node-invalid", m, [], {
-            m.apply(root.root())
-        });
+        probe!("evaluation-apply-node-invalid", m, { m.apply(root.root()) });
     }
 }
 
 #[test]
 #[trace("TC-917", "FR-090-AC-16")]
-fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix() {
+fn admitted_stack_values_bound_locals_and_branch_keep_the_valid_prefix() {
     let (package, _) = super::tests::population_function_package();
     let graph = package.checked();
     let objects = ObjectEnvironment::default();
-    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-    let mut machine = graph_machine(graph, &objects, &mut meter);
+    let bounds = fixture_bounds();
+    let mut ctx = fixture_context(&bounds);
+    let local = body(|_| NodeKind::Local(0));
+    let branch_expression = fsl_forms::Expression::if_then_else(
+        fsl_forms::Expression::boolean(false),
+        fsl_forms::Expression::boolean(true),
+        fsl_forms::Expression::boolean(false),
+    );
+    let branch = package
+        .checker_record()
+        .check_expression(
+            vec![],
+            &branch_expression,
+            None,
+            CheckMode::Kernel,
+            filament_semantic_value::checking::CheckingLimits::default(),
+        )
+        .unwrap_or_else(|_| panic!("typed branch fixture"));
+    let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
+    let mut machine = graph_machine(graph, &objects, &mut ctx);
     seed_value(&mut machine, Value::Boolean(true));
     assert!(matches!(
         machine.pop().unwrap_or_else(|_| panic!("pop")),
@@ -1979,26 +1964,27 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
             .unwrap_or_else(|_| panic!("Integer extraction")),
         Integer::one()
     );
-    let rational = Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
-    seed_value(&mut machine, Value::Rational(rational.clone()));
+    seed_value(&mut machine, Value::Rational(rational(1, 2)));
     assert_eq!(
         machine
             .pop_rational()
             .unwrap_or_else(|_| panic!("Rational extraction")),
-        rational
+        rational(1, 2)
     );
-    let decimal = Decimal::new(Integer::from(125_i64), 2);
-    seed_value(&mut machine, Value::Decimal(decimal.clone()));
+    let decimal = built(|bounds, storage| {
+        Decimal::from_coefficient(Integer::from(125_i64), 2, bounds, storage)
+    });
+    seed_value(&mut machine, Value::Decimal(decimal));
     let extracted = machine
         .pop_decimal()
         .unwrap_or_else(|_| panic!("Decimal extraction"));
     assert_eq!(
-        extracted.normalized().coefficient(),
+        extracted.representation().coefficient(),
         &Integer::from(125_i64)
     );
-    assert_eq!(extracted.normalized().scale(), 2);
+    assert_eq!(extracted.representation().scale(), 2);
     let source = collection(vec![Value::Boolean(true)]);
-    seed_value(&mut machine, Value::Collection(source.clone()));
+    seed_value(&mut machine, Value::Collection(ValueArc::clone(&source)));
     assert!(ValueArc::ptr_eq(
         &machine
             .pop_collection()
@@ -2009,14 +1995,12 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         .push_frame(
             vec![Some(Value::Boolean(true)), Some(Value::Boolean(false))],
             vec![false, false],
-            None,
         )
         .unwrap_or_else(|_| panic!("the Boolean fixture frame admits"));
     assert!(matches!(
         machine.slot(0).unwrap_or_else(|_| panic!("bound slot")),
         Some(Value::Boolean(true))
     ));
-    let local = body(|_| NodeKind::Local(0));
     machine
         .eval(local.root())
         .unwrap_or_else(|_| panic!("bound local"));
@@ -2024,21 +2008,6 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         machine.pop().unwrap_or_else(|_| panic!("local result")),
         Value::Boolean(true)
     ));
-    let branch_expression = fsl_forms::Expression::if_then_else(
-        fsl_forms::Expression::boolean(false),
-        fsl_forms::Expression::boolean(true),
-        fsl_forms::Expression::boolean(false),
-    );
-    let branch = package
-        .checker_record()
-        .check_expression(
-            vec![],
-            &branch_expression,
-            None,
-            CheckMode::Kernel,
-            filament_semantic_value::checking::CheckingLimits::default(),
-        )
-        .unwrap_or_else(|_| panic!("typed branch fixture"));
     seed_value(&mut machine, Value::Boolean(false));
     machine
         .step(Task::Branch(branch.term().body().root()))
@@ -2053,19 +2022,19 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         .unwrap_or_else(|_| panic!("existing return frame"));
     assert!(machine.frames.is_empty());
     assert!(machine.values.is_empty());
-    let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     let result = machine.drive(literal.root()).unwrap();
     assert!(matches!(
         result.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
     drop(machine);
-    assert!(meter.admitted_charges().is_empty());
 }
 
 #[test]
 #[trace("TC-917", "FR-090-AC-16")]
-fn valid_required_and_optional_projection_preserves_values_without_a_charge() {
+fn valid_required_and_optional_projection_preserves_values() {
+    let bounds = fixture_bounds();
+    let ctx = fixture_context(&bounds);
     let slot = FieldValue::Present(Value::Boolean(true));
     let required = CheckedMachine::project(
         &TypeEnvironment::default(),
@@ -2073,6 +2042,7 @@ fn valid_required_and_optional_projection_preserves_values_without_a_charge() {
         false,
         &ValueType::Boolean,
         false,
+        &ctx,
     )
     .unwrap_or_else(|_| panic!("required projection"));
     assert!(matches!(required, Value::Boolean(true)));
@@ -2080,8 +2050,9 @@ fn valid_required_and_optional_projection_preserves_values_without_a_charge() {
         &TypeEnvironment::default(),
         &slot,
         true,
-        &ValueType::option(ValueType::Boolean),
+        &option_of(ValueType::Boolean),
         false,
+        &ctx,
     )
     .unwrap_or_else(|_| panic!("optional projection"));
     assert!(
@@ -2093,17 +2064,23 @@ fn valid_required_and_optional_projection_preserves_values_without_a_charge() {
 #[trace("TC-917", "FR-090-AC-15", "FR-090-AC-16")]
 fn application_shapes_and_constructor_rejections_reach_their_detecting_sites() {
     let bad_key = crate::test_ids::node_key([0xfe]);
-    let target = DecimalType::new(
-        Integer::from(-10_i64),
-        Integer::from(10_i64),
-        0,
-        2,
-        filament_exact::RoundingMode::Exact,
-    )
-    .unwrap();
+    let target = || {
+        built(|bounds, storage| {
+            DecimalType::from_bounds(
+                Integer::from(-10_i64),
+                Integer::from(10_i64),
+                0,
+                2,
+                filament_exact::RoundingMode::Exact,
+                bounds,
+                storage,
+            )
+            .map(|admitted| admitted.expect("the fixture decimal type is well formed"))
+        })
+    };
     for (root, values, expected) in [
         (
-            body(|ids| NodeKind::ConvertDecimal(ids[0], target.clone())),
+            body(|ids| NodeKind::ConvertDecimal(ids[0], target())),
             vec![Value::Boolean(true)],
             "decimal-conversion-operand-invalid",
         ),
@@ -2200,7 +2177,7 @@ fn application_shapes_and_constructor_rejections_reach_their_detecting_sites() {
             "dispatch-reference-value-expected",
         ),
     ] {
-        probe!(expected, m, [], {
+        probe!(expected, m, {
             set_values(m, values);
             m.apply(root.root())
         });
@@ -2208,33 +2185,18 @@ fn application_shapes_and_constructor_rejections_reach_their_detecting_sites() {
     let root = evaluator_body(
         vec![ValueType::Boolean],
         |ids| NodeKind::Flatten(ids[0]),
-        ValueType::collection(filament_exact::CollectionType::new(
+        collection_type_of(filament_exact::CollectionType::new(
             CollectionKind::Sequence,
             ValueType::Boolean,
             None,
         )),
     );
-    probe!(
-        "flatten-inner-collection-expected",
-        m,
-        [ChargePoint::CollectionVisit],
-        {
-            seed_value(m, Value::Collection(collection(vec![Value::Boolean(true)])));
-            m.apply(root.root())
-        }
-    );
-    let (package, _) = super::tests::population_function_package();
-    earlier_charge_controls(
-        &package,
-        &ObjectEnvironment::default(),
-        ChargePoint::CollectionVisit,
-        |m| {
-            seed_value(m, Value::Collection(collection(vec![Value::Boolean(true)])));
-            m.apply(root.root())
-        },
-    );
+    probe!("flatten-inner-collection-expected", m, {
+        seed_value(m, Value::Collection(collection(vec![Value::Boolean(true)])));
+        m.apply(root.root())
+    });
     let root = body(|ids| NodeKind::AllInstances { population: ids[0] });
-    probe!("query-population-type-expected", m, [], {
+    probe!("query-population-type-expected", m, {
         // Use a genuine binding identity; failure precedes population resolution.
         let binding = super::tests::population_binding(Some(3));
         seed_value(m, Value::Population(binding.population_id()));
@@ -2245,27 +2207,29 @@ fn application_shapes_and_constructor_rejections_reach_their_detecting_sites() {
 #[test]
 #[trace("TC-917", "FR-090-AC-15", "FR-090-AC-16")]
 fn projection_and_ordering_shape_faults_keep_their_original_channels() {
+    let bounds = fixture_bounds();
+    let ctx = fixture_context(&bounds);
     let slot = FieldValue::Present(Value::Integer(Integer::one()));
-    probe!("field-option-payload-rejected", m, [], {
-        let _ = m;
+    probe!("field-option-payload-rejected", m, {
         CheckedMachine::project(
             &TypeEnvironment::default(),
             &slot,
             true,
-            &ValueType::option(ValueType::Boolean),
+            &option_of(ValueType::Boolean),
             false,
+            &*m.ctx,
         )
         .map(|_| ())
     });
     for slot in [FieldValue::Absent, FieldValue::Null] {
-        probe!("field-projection-shape-invalid", m, [], {
-            let _ = m;
+        probe!("field-projection-shape-invalid", m, {
             CheckedMachine::project(
                 &TypeEnvironment::default(),
                 &slot,
                 false,
                 &ValueType::Boolean,
                 false,
+                &*m.ctx,
             )
             .map(|_| ())
         });
@@ -2273,12 +2237,13 @@ fn projection_and_ordering_shape_faults_keep_their_original_channels() {
             &TypeEnvironment::default(),
             &slot,
             true,
-            &ValueType::option(ValueType::Boolean),
+            &option_of(ValueType::Boolean),
             false,
+            &ctx,
         );
         assert!(matches!(control, Ok(Value::Option(option)) if option.payload().is_none()));
     }
-    probe!("ordered-operand-kind-invalid", m, [], {
+    probe!("ordered-operand-kind-invalid", m, {
         m.order(
             OrderingOperator::Less,
             OrderedKind::Integers,
@@ -2295,6 +2260,8 @@ fn projection_and_ordering_shape_faults_keep_their_original_channels() {
 #[test]
 #[trace("FR-359-AC-10", "TC-1002")]
 fn a_conforming_option_payload_projects_and_an_unrelated_one_is_rejected() {
+    let bounds = fixture_bounds();
+    let ctx = fixture_context(&bounds);
     use filament_semantic_value::declaration::{CompositeDeclaration, FieldDeclaration};
     let [money, taxed, fee] = [1, 2, 3].map(|byte| crate::test_ids::node_key([byte]));
     let record = |key, name: &str, supertypes: Vec<filament_exact::NodeKey>| {
@@ -2309,7 +2276,7 @@ fn a_conforming_option_payload_projects_and_an_unrelated_one_is_rejected() {
         )
         .with_supertypes(supertypes)
     };
-    let types = TypeEnvironment::new(
+    let types = crate::value::expression::native_allocation_tests::type_environment(
         [
             record(money.clone(), "Money", vec![]),
             record(taxed.clone(), "TaxedMoney", vec![money.clone()]),
@@ -2319,6 +2286,7 @@ fn a_conforming_option_payload_projects_and_an_unrelated_one_is_rejected() {
     )
     .unwrap();
     let value = |key| {
+        let (bounds, storage) = crate::test_support::context();
         types
             .record(
                 key,
@@ -2326,16 +2294,19 @@ fn a_conforming_option_payload_projects_and_an_unrelated_one_is_rejected() {
                     "amount",
                     FieldValue::Present(Value::Integer(Integer::one())),
                 )],
+                &bounds,
+                &storage,
             )
             .unwrap()
     };
-    let payload = ValueType::option(ValueType::Composite(money));
+    let payload = option_of(ValueType::Composite(money));
     let child = CheckedMachine::project(
         &types,
         &FieldValue::Present(value(taxed.clone())),
         true,
         &payload,
         false,
+        &ctx,
     )
     .ok()
     .expect("a conforming payload projects");
@@ -2346,14 +2317,14 @@ fn a_conforming_option_payload_projects_and_an_unrelated_one_is_rejected() {
         format!("{:?}", option.payload()),
         format!("{:?}", Some(&value(taxed)))
     );
-    probe!("field-option-payload-rejected", m, [], {
-        let _ = m;
+    probe!("field-option-payload-rejected", m, {
         CheckedMachine::project(
             &types,
             &FieldValue::Present(value(fee)),
             true,
             &payload,
             false,
+            &*m.ctx,
         )
         .map(|_| ())
     });
@@ -2363,33 +2334,23 @@ fn a_conforming_option_payload_projects_and_an_unrelated_one_is_rejected() {
 #[trace("TC-917", "FR-090-AC-15", "FR-090-AC-16")]
 fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
     let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
-    probe!("iteration-node-invalid", m, [], {
+    probe!("iteration-node-invalid", m, {
         m.start_iteration(literal.root())
     });
-    probe!("iteration-node-invalid", m, [], {
+    probe!("iteration-node-invalid", m, {
         let mut i = iteration(literal.root());
         i.state.awaiting = true;
         i.state.next = 1;
         seed_value(m, Value::Boolean(true));
         m.iterate(i)
     });
-    probe!(
-        "iteration-node-invalid",
-        m,
-        [ChargePoint::CollectionVisit],
-        { m.iterate(iteration(literal.root())) }
-    );
-    let (package, _) = super::tests::population_function_package();
-    earlier_charge_controls(
-        &package,
-        &ObjectEnvironment::default(),
-        ChargePoint::CollectionVisit,
-        |m| m.iterate(iteration(literal.root())),
-    );
-    probe!("iteration-node-invalid", m, [], {
+    probe!("iteration-node-invalid", m, {
+        m.iterate(iteration(literal.root()))
+    });
+    probe!("iteration-node-invalid", m, {
         m.finish(*iteration(literal.root()))
     });
-    probe!("query-stop-node-expected", m, [], {
+    probe!("query-stop-node-expected", m, {
         claim_level(m);
         m.note_stop(&iteration(literal.root()))
     });
@@ -2402,7 +2363,7 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
             body: ids[1],
         });
         let wrong = Value::Integer(Integer::one());
-        probe!("query-body-value-invalid", m, [], {
+        probe!("query-body-value-invalid", m, {
             let mut i = iteration(root.root());
             i.state.awaiting = true;
             i.state.next = 1;
@@ -2417,7 +2378,7 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
         source: ids[0],
         body: ids[1],
     });
-    probe!("sum-accumulator-value-invalid", m, [], {
+    probe!("sum-accumulator-value-invalid", m, {
         let mut i = iteration(sum.root());
         i.state.awaiting = true;
         i.state.next = 1;
@@ -2434,19 +2395,10 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
         step: ids[1],
         identity: Some(ids[0]),
     });
-    probe!(
-        "fold-accumulator-missing",
-        m,
-        [ChargePoint::CollectionVisit],
-        { m.iterate(iteration(fold.root())) }
-    );
-    earlier_charge_controls(
-        &package,
-        &ObjectEnvironment::default(),
-        ChargePoint::CollectionVisit,
-        |m| m.iterate(iteration(fold.root())),
-    );
-    probe!("fold-accumulator-missing", m, [], {
+    probe!("fold-accumulator-missing", m, {
+        m.iterate(iteration(fold.root()))
+    });
+    probe!("fold-accumulator-missing", m, {
         m.finish(*iteration(fold.root()))
     });
     let query = body(|ids| NodeKind::Query {
@@ -2457,14 +2409,14 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
         body: ids[1],
     });
     for next in [0, 2] {
-        probe!("iteration-source-position-invalid", m, [], {
+        probe!("iteration-source-position-invalid", m, {
             let mut i = iteration(query.root());
             i.state.awaiting = true;
             i.state.next = next;
             seed_value(m, Value::Boolean(true));
             m.iterate(i)
         });
-        probe!("query-stop-position-invalid", m, [], {
+        probe!("query-stop-position-invalid", m, {
             claim_level(m);
             let mut i = iteration(query.root());
             i.state.next = next;
@@ -2479,7 +2431,7 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
             source: ids[0],
             body: ids[1],
         });
-        probe!("query-collection-result-expected", m, [], {
+        probe!("query-collection-result-expected", m, {
             m.finish(*iteration(root.root()))
         });
     }
@@ -2487,7 +2439,7 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
 
 #[test]
 #[trace("TC-917", "FR-090-AC-16")]
-fn scalar_query_resume_retains_the_valid_result_and_preserves_earlier_stops() {
+fn scalar_query_resume_retains_the_valid_result() {
     let (package, _) = super::tests::population_function_package();
     let graph = package.checked();
     let objects = ObjectEnvironment::default();
@@ -2497,7 +2449,7 @@ fn scalar_query_resume_retains_the_valid_result_and_preserves_earlier_stops() {
         (Visit::Count, Value::Boolean(true)),
         (Visit::Sum, Value::Integer(Integer::one())),
     ] {
-        let source_type = ValueType::collection(filament_exact::CollectionType::new(
+        let source_type = collection_type_of(filament_exact::CollectionType::new(
             CollectionKind::Sequence,
             ValueType::Boolean,
             None,
@@ -2522,13 +2474,14 @@ fn scalar_query_resume_retains_the_valid_result_and_preserves_earlier_stops() {
             },
             result_type,
         );
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = graph_machine(graph, &objects, &mut meter);
+        let bounds = fixture_bounds();
+        let mut ctx = fixture_context(&bounds);
+        let mut machine = graph_machine(graph, &objects, &mut ctx);
         let mut pending = iteration(root.root());
         pending.state.awaiting = true;
         pending.state.next = 1;
         machine.iterations = 1;
-        seed_value(&mut machine, result.clone());
+        seed_value(&mut machine, result);
         machine
             .iterate(pending)
             .unwrap_or_else(|_| panic!("valid scalar query resume"));
@@ -2542,31 +2495,14 @@ fn scalar_query_resume_retains_the_valid_result_and_preserves_earlier_stops() {
             _ => panic!("unselected query visit"),
         }
         drop(machine);
-        assert_eq!(
-            admitted_charge_points(&meter),
-            [ChargePoint::CollectionResultRetain]
-        );
-        earlier_charge_controls(
-            &package,
-            &objects,
-            ChargePoint::CollectionResultRetain,
-            |machine| {
-                let mut pending = iteration(root.root());
-                pending.state.awaiting = true;
-                pending.state.next = 1;
-                machine.iterations = 1;
-                seed_value(machine, result.clone());
-                machine.iterate(pending)
-            },
-        );
     }
 }
 
 #[test]
 #[trace("TC-917", "FR-090-AC-16")]
-fn fold_resume_and_finish_retain_the_real_accumulator_and_earlier_stop() {
+fn fold_resume_and_finish_retain_the_real_accumulator() {
     fn run<'a>(
-        machine: &mut CheckedMachine<'a, '_>,
+        machine: &mut CheckedMachine<'a, '_, '_>,
         node: CheckedNode<'a>,
         resume: bool,
     ) -> Result<(), Halt> {
@@ -2585,7 +2521,7 @@ fn fold_resume_and_finish_retain_the_real_accumulator_and_earlier_stop() {
     let (package, _) = super::tests::population_function_package();
     let graph = package.checked();
     let objects = ObjectEnvironment::default();
-    let source_type = ValueType::collection(filament_exact::CollectionType::new(
+    let source_type = collection_type_of(filament_exact::CollectionType::new(
         CollectionKind::Sequence,
         ValueType::Boolean,
         None,
@@ -2604,24 +2540,14 @@ fn fold_resume_and_finish_retain_the_real_accumulator_and_earlier_stop() {
         ValueType::Boolean,
     );
     for resume in [false, true] {
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = graph_machine(graph, &objects, &mut meter);
+        let bounds = fixture_bounds();
+        let mut ctx = fixture_context(&bounds);
+        let mut machine = graph_machine(graph, &objects, &mut ctx);
         run(&mut machine, root.root(), resume).unwrap_or_else(|_| panic!("valid fold accumulator"));
         assert!(matches!(machine.values.as_slice(), [Value::Boolean(true)]));
         assert_eq!(machine.iterations, 0);
         assert!(machine.tasks.is_empty());
         drop(machine);
-        assert_eq!(
-            admitted_charge_points(&meter),
-            [ChargePoint::CollectionResultRetain]
-        );
-        assert_eq!(meter.consumed(filament_exact::LimitKind::ResultUnits), 1);
-        earlier_charge_controls(
-            &package,
-            &objects,
-            ChargePoint::CollectionResultRetain,
-            |machine| run(machine, root.root(), resume),
-        );
     }
 }
 
@@ -2642,7 +2568,9 @@ fn record_present_value_branch_has_a_local_count_and_zip_proof() {
     // The evaluator pops exactly the present slots' values and hands them to
     // the shared construction, whose count and zip carry the proof.
     assert!(record.contains("self.pop_many(present_slots(slots))?"));
-    assert!(record.contains("construct_record(self.world.types(),declaration,slots,values)"));
+    assert!(
+        record.contains("construct_record(self.world.types(),declaration,slots,values,self.ctx)")
+    );
     let shared: String = include_str!("../../composite.rs")
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -2672,264 +2600,4 @@ fn record_present_value_branch_has_a_local_count_and_zip_proof() {
     // pop_many supplies exactly present values or stops earlier; zip visits
     // only a prefix of slots and consumes one value per Present slot.
     // Thus the defensive values.next() failure has no executable fixture.
-}
-
-/// Run `$step` as one evaluation step of a machine that tracks binder owners
-/// and evaluate to the owner of `$slot` afterwards.
-macro_rules! slot_owner_after_step {
-    ($slots:expr, $slot:expr, |$m:ident| $step:expr) => {{
-        let (package, _) = super::tests::population_function_package();
-        let graph = package.checked();
-        let objects = ObjectEnvironment::default();
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = graph_machine(graph, &objects, &mut meter);
-        machine.owners = Some(Owners::default());
-        machine
-            .push_frame(
-                vec![None; $slots],
-                Vec::new(),
-                Some(vec![Owner::None; $slots]),
-            )
-            .unwrap_or_else(|_| panic!("the absent fixture slots admit"));
-        if let Some(owners) = machine.owners.as_mut() {
-            owners.begin_step();
-        }
-        machine.iterations = 1;
-        let $m = &mut machine;
-        $step.unwrap_or_else(|_| panic!("the iteration step runs"));
-        machine
-            .owners
-            .as_ref()
-            .map_or(Owner::None, |owners| owners.slot($slot))
-    }};
-}
-
-#[test]
-#[trace("FR-520-AC-11", "TC-1315")]
-fn a_query_binds_each_element_to_the_owner_of_its_source() {
-    let query = body(|ids| NodeKind::Query {
-        visit: Visit::Exists,
-        slot: 0,
-        name: "x".to_owned(),
-        source: ids[0],
-        body: ids[1],
-    });
-    let owner = slot_owner_after_step!(2, 0, |m| {
-        let mut pending = iteration(query.root());
-        pending.source_owner = Owner::Binder(7);
-        pending.owner = Owner::Binder(7);
-        m.iterate(pending)
-    });
-    assert_eq!(owner, Owner::Binder(7));
-}
-
-#[test]
-#[trace("FR-520-AC-11", "TC-1315")]
-fn a_fold_binds_its_accumulator_and_element_to_the_owner_of_its_source() {
-    let fold = body(|ids| NodeKind::Fold {
-        accumulator: 0,
-        binder: 1,
-        accumulator_name: "acc".to_owned(),
-        binder_name: "x".to_owned(),
-        source: ids[0],
-        step: ids[1],
-        identity: Some(ids[0]),
-    });
-    for slot in [0, 1] {
-        let owner = slot_owner_after_step!(2, slot, |m| {
-            let mut pending = iteration(fold.root());
-            pending.source_owner = Owner::Binder(7);
-            pending.owner = Owner::Binder(7);
-            pending.state.accumulator = Some(Value::Boolean(true));
-            m.iterate(pending)
-        });
-        assert_eq!(owner, Owner::Binder(7), "slot {slot}");
-    }
-}
-
-#[test]
-#[trace("FR-520-AC-11", "TC-1315")]
-fn a_seq_binds_each_integer_to_the_owner_of_its_bounds() {
-    let seq = body(|ids| NodeKind::Seq {
-        slot: 0,
-        name: "x".to_owned(),
-        low: ids[0],
-        high: ids[1],
-        body: ids[1],
-    });
-    let owner = slot_owner_after_step!(2, 0, |m| {
-        m.iterate_seq(Box::new(SeqIteration {
-            node: seq.root(),
-            state: Sequence {
-                next: Integer::zero(),
-                high: Integer::one(),
-                awaiting: false,
-                results: Vec::new(),
-            },
-            source_owner: Owner::Binder(7),
-            owner: Owner::Binder(7),
-        }))
-    });
-    assert_eq!(owner, Owner::Binder(7));
-}
-
-/// A result of the previous body, owned by a binder other than the source's,
-/// is on the stack: the machine tracks owners and the step has just begun.
-fn push_other_binders_result<'a, N: NodeSource<'a>>(m: &mut Machine<'a, '_, N>, result: Value) {
-    if let Some(owners) = m.owners.as_mut() {
-        owners.absorb(Owner::Binder(9));
-    }
-    seed_value(m, result);
-    if let Some(owners) = m.owners.as_mut() {
-        owners.begin_step();
-    }
-}
-
-#[test]
-#[trace("FR-520-AC-11", "TC-1315")]
-fn a_query_element_after_the_first_keeps_its_source_owner_not_the_merged_results() {
-    let query = body(|ids| NodeKind::Query {
-        visit: Visit::Exists,
-        slot: 0,
-        name: "x".to_owned(),
-        source: ids[0],
-        body: ids[1],
-    });
-    let owner = slot_owner_after_step!(2, 0, |m| {
-        let mut pending = iteration(query.root());
-        pending.state.source = collection(vec![Value::Boolean(true), Value::Boolean(true)]);
-        pending.source_owner = Owner::Binder(7);
-        pending.owner = Owner::Binder(7);
-        pending.state.awaiting = true;
-        pending.state.next = 1;
-        push_other_binders_result(m, Value::Boolean(false));
-        m.iterate(pending)
-    });
-    assert_eq!(owner, Owner::Binder(7));
-}
-
-#[test]
-#[trace("FR-520-AC-11", "TC-1315")]
-fn a_fold_element_after_the_first_keeps_its_source_owner_and_the_accumulator_takes_the_merge() {
-    let fold = body(|ids| NodeKind::Fold {
-        accumulator: 0,
-        binder: 1,
-        accumulator_name: "acc".to_owned(),
-        binder_name: "x".to_owned(),
-        source: ids[0],
-        step: ids[1],
-        identity: Some(ids[0]),
-    });
-    for (slot, expected) in [(0, Owner::Mixed), (1, Owner::Binder(7))] {
-        let owner = slot_owner_after_step!(2, slot, |m| {
-            let mut pending = iteration(fold.root());
-            pending.state.source = collection(vec![Value::Boolean(true), Value::Boolean(true)]);
-            pending.source_owner = Owner::Binder(7);
-            pending.owner = Owner::Binder(7);
-            pending.state.accumulator = Some(Value::Boolean(true));
-            pending.state.awaiting = true;
-            pending.state.next = 1;
-            push_other_binders_result(m, Value::Boolean(true));
-            m.iterate(pending)
-        });
-        assert_eq!(owner, expected, "slot {slot}");
-    }
-}
-
-#[test]
-#[trace("FR-520-AC-11", "TC-1315")]
-fn a_seq_integer_after_the_first_keeps_its_bounds_owner_not_the_merged_results() {
-    let seq = body(|ids| NodeKind::Seq {
-        slot: 0,
-        name: "x".to_owned(),
-        low: ids[0],
-        high: ids[1],
-        body: ids[1],
-    });
-    let owner = slot_owner_after_step!(2, 0, |m| {
-        push_other_binders_result(m, Value::Boolean(true));
-        m.iterate_seq(Box::new(SeqIteration {
-            node: seq.root(),
-            state: Sequence {
-                next: Integer::one(),
-                high: Integer::one().add(&Integer::one()),
-                awaiting: true,
-                results: Vec::new(),
-            },
-            source_owner: Owner::Binder(7),
-            owner: Owner::Binder(7),
-        }))
-    });
-    assert_eq!(owner, Owner::Binder(7));
-}
-
-#[test]
-#[trace("FR-520-AC-11", "TC-1315")]
-fn a_dispatched_call_binds_the_receivers_owner_to_its_callee_frames() {
-    let objects = ObjectEnvironment::default();
-    let receiver = reference();
-    let node = evaluator_body(
-        vec![ValueType::Reference(receiver.object_type().clone())],
-        |ids| NodeKind::Dispatch {
-            receiver: ids[0],
-            operation: 0,
-            table: 0,
-            arguments: vec![],
-        },
-        ValueType::Boolean,
-    );
-    for guarded in [true, false] {
-        let package = checked_dispatch_package_with_candidate(
-            filament_checked::construct::dispatch_candidate(
-                0,
-                guarded.then_some(1),
-                guarded.then_some(1).into_iter().collect(),
-            ),
-        );
-        let graph = package.checked();
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = graph_machine(graph, &objects, &mut meter);
-        machine.owners = Some(Owners::default());
-        if let Some(owners) = machine.owners.as_mut() {
-            owners.begin_step();
-            owners.absorb(Owner::Binder(3));
-        }
-        seed_value(&mut machine, Value::Reference(receiver.clone()));
-        if let Some(owners) = machine.owners.as_mut() {
-            owners.begin_step();
-        }
-        machine
-            .apply(node.root())
-            .unwrap_or_else(|_| panic!("linked dispatch"));
-        let owner_of_top_frame = |machine: &CheckedMachine<'_, '_>| {
-            machine
-                .owners
-                .as_ref()
-                .map_or(Owner::None, |owners| owners.slot(0))
-        };
-        assert_eq!(
-            owner_of_top_frame(&machine),
-            Owner::Binder(3),
-            "the frame the dispatch pushes, guarded: {guarded}"
-        );
-        let mut guard_steps = 0;
-        while let Some(task) = machine.tasks.pop() {
-            let is_guard = matches!(task, Task::DispatchGuard(_));
-            if let Some(owners) = machine.owners.as_mut() {
-                owners.begin_step();
-            }
-            machine
-                .step(task)
-                .unwrap_or_else(|_| panic!("linked callable bodies"));
-            if is_guard {
-                guard_steps += 1;
-                assert_eq!(
-                    owner_of_top_frame(&machine),
-                    Owner::Binder(3),
-                    "the body frame the guard pushes"
-                );
-            }
-        }
-        assert_eq!(guard_steps, usize::from(guarded));
-    }
 }

@@ -72,7 +72,9 @@ fn malformed_deep_enum_and_quantity_members_keep_delayed_kind_refusals() {
             &packages, &crate::spine::DependencyInput::default(), crate::spine::SpineLimits::default(),
         ).expect("the actual enum and unit declarations check");
         let scope = compiled.package.checker_record().scope();
-        let forms = Forms::new(scope.types(), compiled.package.checked().scope().enums()).in_world(compiled.package.checked().package_name(), None);
+        let bounds = crate::route::test_bounds();
+        let exec = crate::route::route_exec(&bounds);
+        let forms = Forms::new(scope.types(), compiled.package.checked().scope().enums(), &exec).in_world(compiled.package.checked().package_name(), None);
         let shape = scope.enums()[0].shape();
         let owner = shape.variants().next().expect("enum has members").owner().clone();
         let name = declaration_form(&owner).expect("enum declaration has a canonical name");
@@ -145,7 +147,9 @@ fn convert(
 #[trace("FR-650-AC-11", "FR-650-AC-13", "FR-650-AC-20")]
 fn canonical_mixed_conversion_matches_prior_output_errors_charges_and_polls() {
     let (types, cases) = super::super::read_stack_tests::fixtures();
-    let forms = Forms::new(&types, &[]);
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let forms = Forms::new(&types, &[], &exec);
     for (ty, native, canonical) in cases {
         let expected = convert(&forms, &canonical, &ty, u64::MAX, false, true);
         let actual = convert(&forms, &canonical, &ty, u64::MAX, false, false);
@@ -191,7 +195,9 @@ fn canonical_mixed_conversion_matches_prior_output_errors_charges_and_polls() {
 #[trace("FR-650-AC-11", "FR-650-AC-20")]
 fn canonical_map_stops_before_later_entry_validation_and_disposes_completed_children() {
     let types = TypeEnvironment::new([], []).unwrap();
-    let forms = Forms::new(&types, &[]);
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let forms = Forms::new(&types, &[], &exec);
     let ty = ValueType::Map(Arc::new(
         MapType::new(
             ValueType::String,
@@ -224,7 +230,9 @@ fn canonical_map_stops_before_later_entry_validation_and_disposes_completed_chil
 #[trace("FR-650-AC-11", "FR-650-AC-20")]
 fn record_children_refuse_before_later_field_descriptors_are_validated() {
     let (types, cases) = super::super::read_stack_tests::fixtures();
-    let forms = Forms::new(&types, &[]);
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let forms = Forms::new(&types, &[], &exec);
     let (ty, _, mut form) = cases.into_iter().next().expect("record fixture");
     form["fields"][0]["value"]["elements"][0] = json!({"type":"boolean","value":true});
     form["fields"][1]["name"] = Json::Bool(false);
@@ -255,7 +263,9 @@ fn record_children_refuse_before_later_field_descriptors_are_validated() {
 fn a_later_map_refusal_releases_actual_completed_deep_conversion_children() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
         let types = TypeEnvironment::new([], []).unwrap();
-        let forms = Forms::new(&types, &[]);
+        let bounds = crate::route::test_bounds();
+        let exec = crate::route::route_exec(&bounds);
+        let forms = Forms::new(&types, &[], &exec);
         let map_type = |value| ValueType::Map(Arc::new(MapType::new(ValueType::String, value, None).unwrap()));
         let shallow_type = map_type(ValueType::Boolean);
         let native_shallow = json!({"map":[{"key":{"kind":"string","text":"a"},"value":{"boolean":true}},{"extra":true}]});
@@ -317,7 +327,9 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let types = TypeEnvironment::new([], []).unwrap();
-            let forms = Forms::new(&types, &[]);
+            let bounds = crate::route::test_bounds();
+            let exec = crate::route::route_exec(&bounds);
+            let forms = Forms::new(&types, &[], &exec);
             let mut ty = ValueType::Boolean;
             let mut native = ConvertedJson(single("boolean", Json::Bool(true)));
             let mut canonical = ConvertedJson(pair([

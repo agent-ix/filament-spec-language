@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original S1 synthesis and ordered verification-plan near-neighbours.
 use super::time_declaration::{accepts, refuses, PREFIX};
-use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, Production};
+use fsl_cst::{CompleteCause, CompleteCode, Production, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

@@ -69,7 +69,7 @@ pub struct ValueBoundsPolicyHint {
 }
 
 /// A value-bounds probability certificate and its wrapper metadata.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ValueBoundsProbabilityCertificate {
     /// Strictly read base certificate document.
     pub document: ProbabilityCertificateDocument,
@@ -80,7 +80,7 @@ pub struct ValueBoundsProbabilityCertificate {
 }
 
 /// A value-bounds finite-horizon measure certificate and its wrapper metadata.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ValueBoundsMeasureCertificate {
     /// Strictly read base measure document.
     pub document: MeasureProbabilityDocument,
@@ -91,7 +91,7 @@ pub struct ValueBoundsMeasureCertificate {
 }
 
 /// A value-bounds probability proof and its wrapper metadata.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ValueBoundsProbabilityProofDocument {
     /// Strictly read base proof document.
     pub document: ProbabilityProofDocument,
@@ -759,7 +759,7 @@ pub fn write_value_bounds_proof_document(
     members: BoundMembers,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let exact = match work {
         Some(work) => {
@@ -788,12 +788,8 @@ pub fn write_value_bounds_measure_certificate(
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let exact = measure::encode(document, limits, cancel)?;
-    measure::decode_measure_probability_certificate(
-        &exact,
-        limits,
-        cancel,
-        &mut filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone()),
-        &mut 0,
-    )?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    measure::decode_measure_probability_certificate(&exact, limits, cancel, &own_check, &mut 0)?;
     encode(&exact, side, members, limits)
 }

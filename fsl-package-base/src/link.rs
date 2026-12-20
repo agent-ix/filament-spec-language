@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Link inputs and refusals exchanged by the compiler and the package writer.
 
-use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use crate::{CheckedPackage, EmitRefusal, ResolvedDependency};
+use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 

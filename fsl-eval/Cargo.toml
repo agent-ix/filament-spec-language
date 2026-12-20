@@ -54,6 +54,8 @@ serde = { version = "1.0.228", features = ["derive"] }
 # The derived `Error` impls of `InputRefusal`, `CallFailure` and
 # `InvalidQualifiedName`.
 thiserror = "2.0.20"
+# The size of the integer image a measured value can grow later (FR-277).
+num-bigint = "0.4.8"
 
 [features]
 # `ProtocolTransition::carrying` and `SendRecord::with_outcome`, with which
@@ -99,10 +101,10 @@ fsl-package = { path = "../fsl-package", features = ["test-support"] }
 # The ordered charge log (`Meter::admitted_charges`) the
 # charge-sequence tests assert. A production meter keeps a count only; only
 # this dev-dependency enables `test-support`.
-filament-exact = { workspace = true, features = ["test-support"] }
+filament-exact = { workspace = true }
 # `SuppliedRun::with_reservation_permit`, the test-only reservation permit of
 # the supplied-value run (FR-403). Only this dev-dependency enables it.
-filament-semantic-value = { workspace = true, features = ["test-support"] }
+filament-semantic-value = { workspace = true }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"

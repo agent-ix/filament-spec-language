@@ -20,7 +20,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use super::{PathConditionBuilder, RequirementRecord};
+use crate::check::exact_ops::Exact;
 use crate::check::key_order;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_checked::model::capability::Capability;
 
 /// Requirement records keyed by occurrence and capability, iterated in
@@ -39,10 +41,20 @@ impl RequirementMap {
         Self::default()
     }
 
-    /// `records` ranked by occurrence, then capability label. Later duplicate
-    /// occurrence and capability pairs replace earlier records.
+    /// `records` ranked by occurrence, then capability label, the occurrence
+    /// nodes ordered under `bounds` and `storage`. A later record for one
+    /// occurrence and capability replaces its earlier record; different
+    /// capabilities may share the occurrence.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of ordering the occurrence nodes.
     #[implements("FR-062-AC-13")]
-    fn ranked(records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>) -> Self {
+    pub fn from_records(
+        records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let mut entries: Vec<(OccurrenceKey, RequirementRecord)> = Vec::new();
         let mut positions: HashMap<(OccurrenceKey, Capability), usize> = HashMap::new();
         let mut path_conditions = PathConditionBuilder::default();
@@ -62,20 +74,31 @@ impl RequirementMap {
                     .cmp(capability_wire(right.requirements().kind()))
             })
         });
-        let entries = key_order::sorted_by_key(entries, |(occurrence, _)| occurrence.node());
+        let entries = key_order::sorted_by_key(
+            entries,
+            |(occurrence, _)| occurrence.node(),
+            bounds,
+            storage,
+        )?;
         let mut index: HashMap<OccurrenceKey, Vec<usize>> = HashMap::new();
         for (at, (occurrence, _)) in entries.iter().enumerate() {
             index.entry(occurrence.clone()).or_default().push(at);
         }
-        Self { entries, index }
+        Ok(Self { entries, index })
     }
 
-    /// The map with `records` added, ranked once, or the map unchanged as
-    /// the error when an occurrence and capability pair already exists.
+    /// The map with `records` added, ranked once under `exact`, or the map
+    /// unchanged as the inner error when an occurrence and capability pair
+    /// already exists.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of ranking.
     pub(crate) fn extended(
         self,
         records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>,
-    ) -> Result<Self, Self> {
+        exact: Exact<'_>,
+    ) -> Result<Result<Self, Self>, Stop> {
         let records: Vec<_> = records.into_iter().collect();
         let mut pairs = std::collections::HashSet::new();
         for (occurrence, record) in &records {
@@ -83,23 +106,33 @@ impl RequirementMap {
             if !pairs.insert((occurrence.clone(), kind))
                 || self.get_kind(occurrence, kind).is_some()
             {
-                return Err(self);
+                return Ok(Err(self));
             }
         }
         let mut all = self.entries;
         all.extend(records);
-        Ok(Self::ranked(all))
+        Self::from_records(all, exact.bounds(), exact.storage()).map(Ok)
     }
 
-    /// The map without the records of `occurrences`.
-    pub(crate) fn without(self, occurrences: &std::collections::HashSet<OccurrenceKey>) -> Self {
+    /// The map without the records of `occurrences`, ranked under `exact`.
+    ///
+    /// # Errors
+    ///
+    /// The [`Stop`] of ranking.
+    pub(crate) fn without(
+        self,
+        occurrences: &std::collections::HashSet<OccurrenceKey>,
+        exact: Exact<'_>,
+    ) -> Result<Self, Stop> {
         if occurrences.is_empty() {
-            return self;
+            return Ok(self);
         }
-        Self::ranked(
+        Self::from_records(
             self.entries
                 .into_iter()
                 .filter(|(occurrence, _)| !occurrences.contains(occurrence)),
+            exact.bounds(),
+            exact.storage(),
         )
     }
 
@@ -162,20 +195,6 @@ impl RequirementMap {
     }
 }
 
-/// A later record for one occurrence and capability replaces its earlier
-/// record. Different capabilities may share the occurrence.
-impl FromIterator<(OccurrenceKey, RequirementRecord)> for RequirementMap {
-    fn from_iter<I: IntoIterator<Item = (OccurrenceKey, RequirementRecord)>>(records: I) -> Self {
-        Self::ranked(records)
-    }
-}
-
-impl From<HashMap<OccurrenceKey, RequirementRecord>> for RequirementMap {
-    fn from(records: HashMap<OccurrenceKey, RequirementRecord>) -> Self {
-        Self::ranked(records)
-    }
-}
-
 /// The sole record at `key`; panics when absent or ambiguous by capability.
 impl std::ops::Index<&OccurrenceKey> for RequirementMap {
     type Output = RequirementRecord;
@@ -231,7 +250,8 @@ impl fmt::Debug for RequirementMap {
 mod tests {
     use std::collections::BTreeMap;
 
-    use filament_exact::{NodeKey, Origin, PathSegment, Role};
+    use crate::check::test_exact::{bounds, exact, node_key_of, origin, storage};
+    use filament_exact::{PathSegment};
 
     use super::*;
     use crate::family::{ClaimExtent, Requirements};
@@ -239,28 +259,36 @@ mod tests {
     use filament_exact::ValueType;
     use ix_trace_rs::trace;
 
+    fn map_of(
+        records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>,
+    ) -> RequirementMap {
+        RequirementMap::from_records(records, bounds(), storage()).expect("the records rank")
+    }
+
     fn record(fill: u64) -> RequirementRecord {
         record_for(Capability::ValueValidity, fill)
     }
 
     fn record_for(kind: Capability, fill: u64) -> RequirementRecord {
-        let node = NodeKey::new("p", vec![PathSegment::Text(format!("t{fill}"))], fill).unwrap();
+        let node = node_key_of("p", vec![PathSegment::Text(format!("t{fill}"))], fill).unwrap();
         RequirementRecord::unguarded(
             Requirements::new(kind, ClaimExtent::Bounded),
             ValueType::Boolean,
             node,
             Default::default(),
+            exact(),
         )
+        .expect("the record retains its bound")
     }
 
     /// Keys over two origins and a nested chain, so node order, origin
     /// order and deep nesting all decide some pair.
     fn keys() -> Vec<OccurrenceKey> {
-        let mut chain = vec![NodeKey::new("p", vec![PathSegment::Text("x".into())], 0).unwrap()];
+        let mut chain = vec![node_key_of("p", vec![PathSegment::Text("x".into())], 0).unwrap()];
         for _ in 0..200 {
             let inner = chain.last().cloned().unwrap();
             chain.push(
-                NodeKey::new(
+                node_key_of(
                     "p",
                     vec![PathSegment::Text("add".into()), PathSegment::Node(inner)],
                     0,
@@ -272,10 +300,10 @@ mod tests {
         for (at, node) in chain.into_iter().enumerate().rev() {
             keys.push(OccurrenceKey::new(
                 node.clone(),
-                Origin::new(Role::new("expression"), 0),
+                origin("expression", 0),
             ));
             if at % 3 == 0 {
-                keys.push(OccurrenceKey::new(node, Origin::new(Role::new("claim"), 1)));
+                keys.push(OccurrenceKey::new(node, origin("claim", 1)));
             }
         }
         keys
@@ -291,7 +319,7 @@ mod tests {
             .map(|(key, fill)| (key, record(fill)))
             .collect();
         let expected: BTreeMap<_, _> = records.iter().cloned().collect();
-        let map: RequirementMap = records.into_iter().collect();
+        let map = map_of(records);
         assert_eq!(map.len(), expected.len());
         assert!(map.iter().eq(expected.iter()));
         assert!(map.keys().eq(expected.keys()));
@@ -301,7 +329,11 @@ mod tests {
             assert_eq!(map.get(key), Some(value));
             assert!(map.contains_key(key));
         }
-        assert_eq!(format!("{map:?}"), format!("{expected:?}"));
+        // A node renders through the map's table, not as a plain `BTreeMap` entry
+        // would render it: the shape is the map's, one `origin` per key.
+        let rendered = format!("{map:?}");
+        assert!(rendered.starts_with('{') && rendered.ends_with('}'), "{rendered}");
+        assert_eq!(rendered.matches("origin: Origin").count(), expected.len());
     }
 
     /// Extending ranks the added records among the present ones and refuses
@@ -314,14 +346,18 @@ mod tests {
             .map(|(key, fill)| (key, record(fill)))
             .collect();
         let (first, second) = all.split_at(all.len() / 2);
-        let map: RequirementMap = first.iter().cloned().collect();
+        let map = map_of(first.iter().cloned());
         let map = map
-            .extended(second.iter().cloned())
+            .extended(second.iter().cloned(), exact())
+            .expect("ranking completes")
             .unwrap_or_else(|_| panic!("distinct keys extend"));
-        let expected: RequirementMap = all.iter().cloned().collect();
+        let expected = map_of(all.iter().cloned());
         assert_eq!(map, expected);
         let present: HashMap<_, _> = [all[0].clone()].into_iter().collect();
-        let refused = map.extended(present).expect_err("a present key refuses");
+        let refused = map
+            .extended(present, exact())
+            .expect("ranking completes")
+            .expect_err("a present key refuses");
         assert_eq!(refused, expected, "a refused extension adds nothing");
     }
 
@@ -333,12 +369,10 @@ mod tests {
         let key = keys().remove(0);
         let temporal = record_for(Capability::TemporalSatisfaction, 1);
         let operation = record_for(Capability::OperationContract, 2);
-        let map: RequirementMap = [
+        let map = map_of([
             (key.clone(), temporal.clone()),
             (key.clone(), operation.clone()),
-        ]
-        .into_iter()
-        .collect();
+        ]);
         assert_eq!(map.len(), 2);
         assert_eq!(map.get(&key), None, "an unqualified lookup is ambiguous");
         assert_eq!(

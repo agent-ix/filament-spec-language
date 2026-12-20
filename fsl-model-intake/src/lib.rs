@@ -10,13 +10,17 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 pub use agent_ix_extraction_frontend::ArtifactInput;
+use filament_exact::{Bounds, StorageBudget};
 use fsl_forms::cst::ParserContext;
 pub use fsl_foundation::IntakeLimits;
-pub use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
+pub use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput, ReadFailure};
 use fsl_semantics::model::normalize::ModelRefusal;
 pub use fsl_semantics::model::normalize::ModelRefusalCause;
 use fsl_semantics::model::normalize::Refusals;
 use ix_trace_rs::implements;
+
+/// A package input with the original bytes of its direct package documents.
+pub type PackageInputWithBytes = (ModelPackageInput, BTreeMap<String, Vec<u8>>);
 
 /// Lower Quire flow reports into generated native model inputs.
 pub mod flow_report;
@@ -28,7 +32,7 @@ pub use inventory::{
 };
 pub use model_unit::{
     compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
-    package_input_from_sources, CompiledModelUnit,
+    package_input_from_sources, CompileFailure, CompiledModelUnit,
 };
 
 /// Reads Semantic IR documents or compiles model units into FSL's neutral input.
@@ -39,8 +43,10 @@ pub use model_unit::{
 #[implements("NFR-141-AC-10", "NFR-141-AC-5", "NFR-141-AC-30")]
 pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
-) -> Result<ModelPackageInput, ModelRefusal> {
-    package_input_inner(documents, false).map(|(input, _)| input)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelPackageInput, ReadFailure<ModelRefusal>> {
+    package_input_inner(documents, false, bounds, storage).map(|(input, _)| input)
 }
 
 /// Reads package documents while retaining the exact bytes of direct package
@@ -50,23 +56,27 @@ pub fn package_input<'a>(
 #[implements("FR-517-AC-2")]
 pub fn package_input_with_original_bytes<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
-) -> Result<(ModelPackageInput, BTreeMap<String, Vec<u8>>), ModelRefusal> {
-    package_input_inner(documents, true)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<PackageInputWithBytes, ReadFailure<ModelRefusal>> {
+    package_input_inner(documents, true, bounds, storage)
 }
 
 fn package_input_inner<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
     retain_original_bytes: bool,
-) -> Result<(ModelPackageInput, BTreeMap<String, Vec<u8>>), ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<PackageInputWithBytes, ReadFailure<ModelRefusal>> {
     let mut input = ModelPackageInput::new();
     let mut original_bytes = BTreeMap::new();
     let context = ParserContext::new();
     for bytes in documents {
         if model_unit::looks_like_model_unit(&context, bytes) {
-            let compiled = model_unit::compile_model_unit_bytes(&context, bytes)?;
-            insert_compiled_document(&mut input, compiled)?;
+            let compiled = model_unit::compile_model_unit_bytes(&context, bytes, bounds, storage)?;
+            insert_compiled_document(&mut input, compiled, bounds, storage)?;
         } else {
-            let identity = insert_document(&mut input, bytes)?;
+            let identity = insert_document(&mut input, bytes, bounds, storage)?;
             if retain_original_bytes {
                 original_bytes.insert(identity, bytes.to_vec());
             }
@@ -79,11 +89,15 @@ fn package_input_inner<'a>(
 /// snapshot documents for the observation reader.
 pub fn package_input_from_documents<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
-) -> Result<ModelPackageInput, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelPackageInput, ReadFailure<ModelRefusal>> {
     package_input(
         documents
             .into_iter()
             .filter(|bytes| fsl_semantics::model::observation::document_reference(bytes).is_none()),
+        bounds,
+        storage,
     )
 }
 
@@ -93,8 +107,13 @@ pub fn package_input_from_documents<'a>(
 pub fn parse_document(
     bytes: &[u8],
     limits: IntakeLimits,
-) -> Result<ModelPackageDocument, ModelRefusal> {
-    read_document(bytes, limits).map_err(|(summary, _)| summary)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelPackageDocument, ReadFailure<ModelRefusal>> {
+    read_document(bytes, limits, bounds, storage).map_err(|failure| match failure {
+        ReadFailure::Refused((summary, _)) => ReadFailure::Refused(summary),
+        ReadFailure::Stopped(stop) => ReadFailure::Stopped(stop),
+    })
 }
 
 /// Reads duplicate-free JSON into the existing neutral package value without
@@ -120,22 +139,36 @@ mod neutral_adapter_tests;
 pub fn parse_document_with_causes(
     bytes: &[u8],
     limits: IntakeLimits,
-) -> Result<ModelPackageDocument, Refusals> {
-    read_document(bytes, limits).map_err(|(_, causes)| causes)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelPackageDocument, ReadFailure<Refusals>> {
+    read_document(bytes, limits, bounds, storage).map_err(|failure| match failure {
+        ReadFailure::Refused((_, causes)) => ReadFailure::Refused(causes),
+        ReadFailure::Stopped(stop) => ReadFailure::Stopped(stop),
+    })
 }
 
 fn single_refusal(refusal: ModelRefusal) -> (ModelRefusal, Refusals) {
     (refusal.clone(), Refusals::new(refusal, Vec::new()))
 }
 
+/// A refusal with no further causes, or the caller's stop.
+type DocumentFailure = ReadFailure<(ModelRefusal, Refusals)>;
+
+fn refused(refusal: ModelRefusal) -> DocumentFailure {
+    ReadFailure::Refused(single_refusal(refusal))
+}
+
 #[implements("FR-260-AC-2", "FR-260-AC-6", "FR-506-AC-2")]
 fn read_document(
     bytes: &[u8],
     limits: IntakeLimits,
-) -> Result<ModelPackageDocument, (ModelRefusal, Refusals)> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelPackageDocument, DocumentFailure> {
     let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if actual > limits.input_bytes {
-        return Err(single_refusal(ModelRefusal {
+        return Err(refused(ModelRefusal {
             code: fsl_foundation::Code::ResourceExhausted,
             cause: ModelRefusalCause::IntakeLimitExceeded {
                 limit: fsl_semantics::model::normalize::IntakeLimit::InputBytes,
@@ -148,11 +181,11 @@ fn read_document(
             ),
         }));
     }
-    let value = parse_and_validate(bytes)?;
+    let value = parse_and_validate(bytes, bounds, storage)?;
     let document = ModelPackageDocument::from_value(value);
     document
         .check_collection_maxima(limits.sequence_maximum)
-        .map_err(single_refusal)?;
+        .map_err(refused)?;
     Ok(document)
 }
 
@@ -160,15 +193,18 @@ fn read_document(
 #[implements("NFR-141-AC-5", "NFR-141-AC-10", "NFR-141-AC-30")]
 pub fn package_input_shared(
     documents: impl IntoIterator<Item = Arc<Vec<u8>>>,
-) -> Result<ModelPackageInput, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ModelPackageInput, ReadFailure<ModelRefusal>> {
     let mut input = ModelPackageInput::new();
     let context = ParserContext::new();
     for bytes in documents {
         if model_unit::looks_like_model_unit(&context, bytes.as_slice()) {
-            let compiled = model_unit::compile_model_unit_bytes(&context, bytes.as_slice())?;
-            insert_compiled_document(&mut input, compiled)?;
+            let compiled =
+                model_unit::compile_model_unit_bytes(&context, bytes.as_slice(), bounds, storage)?;
+            insert_compiled_document(&mut input, compiled, bounds, storage)?;
         } else {
-            insert_document(&mut input, bytes.as_slice())?;
+            insert_document(&mut input, bytes.as_slice(), bounds, storage)?;
         }
     }
     Ok(input)
@@ -177,13 +213,17 @@ pub fn package_input_shared(
 fn insert_compiled_document(
     input: &mut ModelPackageInput,
     compiled: CompiledModelUnit,
-) -> Result<(), ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), ReadFailure<ModelRefusal>> {
     let document = parse_document(
         compiled.bytes(),
         IntakeLimits {
             input_bytes: u64::MAX,
             sequence_maximum: u32::MAX,
         },
+        bounds,
+        storage,
     )?;
     input
         .insert(
@@ -191,25 +231,34 @@ fn insert_compiled_document(
             document,
             compiled.bytes().len() as u64,
         )
-        .map_err(|_| ModelRefusal {
-            code: fsl_foundation::Code::InvalidPackage,
-            cause: ModelRefusalCause::ConflictingPackage {
-                identity: compiled.identity().to_owned(),
-            },
-            detail: format!(
-                "two supplied domain packages declare identity {:?}; one domain package is supplied per identity",
-                compiled.identity()
-            ),
+        .map_err(|_| {
+            ReadFailure::Refused(ModelRefusal {
+                code: fsl_foundation::Code::InvalidPackage,
+                cause: ModelRefusalCause::ConflictingPackage {
+                    identity: compiled.identity().to_owned(),
+                },
+                detail: format!(
+                    "two supplied domain packages declare identity {:?}; one domain package is supplied per identity",
+                    compiled.identity()
+                ),
+            })
         })
 }
 
-fn insert_document(input: &mut ModelPackageInput, bytes: &[u8]) -> Result<String, ModelRefusal> {
+fn insert_document(
+    input: &mut ModelPackageInput,
+    bytes: &[u8],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<String, ReadFailure<ModelRefusal>> {
     let document = parse_document(
         bytes,
         IntakeLimits {
             input_bytes: u64::MAX,
             sequence_maximum: u32::MAX,
         },
+        bounds,
+        storage,
     )?;
     let identity = document
         .tree()
@@ -246,9 +295,12 @@ fn refusal(detail: impl Into<String>) -> ModelRefusal {
     "FR-505-AC-1"
 )]
 #[implements("FSpec-FR-154-AC-10")]
-fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, Refusals)> {
-    let text =
-        std::str::from_utf8(bytes).map_err(|error| single_refusal(refusal(error.to_string())))?;
+fn parse_and_validate(
+    bytes: &[u8],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<serde_json::Value, DocumentFailure> {
+    let text = std::str::from_utf8(bytes).map_err(|error| refused(refusal(error.to_string())))?;
     let parsed = agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
         text,
         agent_ix_semantic_ir::json::ReadLimits {
@@ -269,11 +321,9 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
             )),
         }
     })
-    .map_err(single_refusal)?;
+    .map_err(refused)?;
     if let Some((pointer, inexact, lexeme)) = first_inexact_number(&parsed) {
-        return Err(single_refusal(noncanonical_number(
-            pointer, inexact, lexeme,
-        )));
+        return Err(refused(noncanonical_number(pointer, inexact, lexeme)));
     }
     let envelope = agent_ix_semantic_ir::json::Json::Object(vec![("ir".to_owned(), parsed)]);
     let ir = envelope
@@ -289,8 +339,11 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
     diagnostics.extend(identity_overrides);
     diagnostics.sort_by(|left, right| left.pointer.cmp(&right.pointer));
     if !diagnostics.is_empty() {
-        if let Some(refusals) = repeated_rational_bound_refusals(ir, &diagnostics) {
-            return Err(refusals);
+        if let Some(found) = repeated_rational_bound_refusals(ir, &diagnostics, bounds, storage) {
+            return Err(match found {
+                Ok(refusals) => ReadFailure::Refused(refusals),
+                Err(stop) => ReadFailure::Stopped(stop),
+            });
         }
         let causes = grouped_reader_refusals(&envelope, &diagnostics);
         let first = causes
@@ -332,9 +385,9 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        return Err((refusal, causes));
+        return Err(ReadFailure::Refused((refusal, causes)));
     }
-    value_from_json(ir).map_err(|error| single_refusal(refusal(error.to_string())))
+    value_from_json(ir).map_err(|error| refused(refusal(error.to_string())))
 }
 
 /// Preserve FR-154-AC-14's duplicate-parameter precedence when FCD's
@@ -416,7 +469,9 @@ fn repeated_parameter_identity_diagnostics(
 fn repeated_rational_bound_refusals(
     ir: &agent_ix_semantic_ir::json::Json,
     diagnostics: &[agent_ix_semantic_ir::diag::Located],
-) -> Option<(ModelRefusal, Refusals)> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Option<Result<(ModelRefusal, Refusals), filament_exact::Stop>> {
     let position = |diagnostic: &agent_ix_semantic_ir::diag::Located| {
         if diagnostic.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY {
             return None;
@@ -469,17 +524,31 @@ fn repeated_rational_bound_refusals(
 
         let node = definition.get("identity")?.as_str()?;
         let value = value_from_json(definition).ok()?;
-        fsl_semantics::model::intake::read_value_type(
+        match fsl_semantics::model::intake::read_value_type(
             package,
             &value,
             node,
             &format!("$.types[{owner}]"),
-        )
-        .err()
+            bounds,
+            storage,
+        ) {
+            Err(ReadFailure::Refused(refusal)) => Some(Ok(refusal)),
+            Err(ReadFailure::Stopped(stop)) => Some(Err(stop)),
+            Ok(_) => None,
+        }
     });
-    let first = refusals.next()??;
-    let rest = refusals.collect::<Option<Vec<_>>>()?;
-    Some((first.clone(), Refusals::new(first, rest)))
+    let first = match refusals.next()?? {
+        Ok(first) => first,
+        Err(stop) => return Some(Err(stop)),
+    };
+    let mut rest = Vec::new();
+    for item in refusals {
+        match item? {
+            Ok(refusal) => rest.push(refusal),
+            Err(stop) => return Some(Err(stop)),
+        }
+    }
+    Some(Ok((first.clone(), Refusals::new(first, rest))))
 }
 
 #[implements(
@@ -822,11 +891,9 @@ fn located_span(
             column: coordinate(column)?,
         })
     };
-    let span = point("startLine", "startColumn").map(|start| {
-        fsl_foundation::SourceCoordinates {
-            start,
-            end: point("endLine", "endColumn").unwrap_or(start),
-        }
+    let span = point("startLine", "startColumn").map(|start| fsl_foundation::SourceCoordinates {
+        start,
+        end: point("endLine", "endColumn").unwrap_or(start),
     });
     (artifact, span)
 }
@@ -886,19 +953,20 @@ fn fcd_refusal(
         && reference
             .as_deref()
             .is_some_and(|reference| model_member_exists(document, reference));
-    let unresolved_reference = matches!(
-        diagnostic.code,
-        "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
-            | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
-            | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
-            | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
-            | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
-            | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
-    ) || (matches!(
-        diagnostic.code,
-        agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
-            | agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
-    ) && package_type_is_absent(document, &package, reference.as_deref()));
+    let unresolved_reference =
+        matches!(
+            diagnostic.code,
+            "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
+                | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
+                | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
+                | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
+                | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
+                | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
+        ) || (matches!(
+            diagnostic.code,
+            agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
+                | agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
+        ) && package_type_is_absent(document, &package, reference.as_deref()));
     let unresolved_reference = unresolved_reference && !existing_redefinition;
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {
@@ -1196,9 +1264,35 @@ fn value_from_json(
 
 #[cfg(test)]
 mod conversion_tests {
-    use super::{fcd_refusal, value_from_json};
+    use super::{fcd_refusal, value_from_json, ReadFailure};
     use fsl_semantics::model::normalize::ModelRefusalCause;
     use ix_trace_rs::trace;
+
+    fn test_limits() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let values = filament_exact::ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        };
+        (
+            filament_exact::Bounds::new(values, filament_exact::Cancel::new()),
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
+        )
+    }
+
+    /// The refusal of a failure; a stop under the generous test limits is a
+    /// test failure.
+    fn refusal_of<R>(failure: ReadFailure<R>) -> R {
+        match failure {
+            ReadFailure::Refused(refusal) => refusal,
+            ReadFailure::Stopped(stop) => panic!("the generous limits stopped intake: {stop:?}"),
+        }
+    }
 
     #[trace("FR-517-AC-2")]
     #[test]
@@ -1206,8 +1300,9 @@ mod conversion_tests {
         let fixture = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
         let mut bytes = b" \n".to_vec();
         bytes.extend_from_slice(fixture);
+        let (bounds, storage) = test_limits();
         let (documents, original_bytes) =
-            super::package_input_with_original_bytes([bytes.as_slice()])
+            super::package_input_with_original_bytes([bytes.as_slice()], &bounds, &storage)
                 .expect("the package document admits");
 
         assert!(documents.get("acme/orders").is_some());
@@ -1223,7 +1318,8 @@ mod conversion_tests {
     fn reader_cause_lists_preserve_valid_documents_and_single_failures() {
         let bytes = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
         let limits = super::IntakeLimits::default();
-        let document = super::parse_document_with_causes(bytes, limits)
+        let (bounds, storage) = test_limits();
+        let document = super::parse_document_with_causes(bytes, limits, &bounds, &storage)
             .expect("the complete model document admits");
         assert_eq!(
             document.tree(),
@@ -1235,9 +1331,14 @@ mod conversion_tests {
             (bytes.as_slice(), limits.with_input_bytes(1)),
             (bytes.as_slice(), limits.with_sequence_maximum(0)),
         ] {
-            let summary = super::parse_document(input, limits).expect_err("the input refuses");
-            let causes = super::parse_document_with_causes(input, limits)
-                .expect_err("the same input refuses through the ordered API");
+            let summary = refusal_of(
+                super::parse_document(input, limits, &bounds, &storage)
+                    .expect_err("the input refuses"),
+            );
+            let causes = refusal_of(
+                super::parse_document_with_causes(input, limits, &bounds, &storage)
+                    .expect_err("the same input refuses through the ordered API"),
+            );
             assert_eq!(causes.iter().collect::<Vec<_>>(), vec![&summary]);
         }
     }

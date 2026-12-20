@@ -2,15 +2,16 @@
 //! Exact native timing constraints over the timestamps of one plan prefix.
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Integer, ObjectReference, Rational, Value};
+use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
 use super::{GuardedStep, ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem};
-use crate::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 use crate::automaton::{
     copy_policy_delay, subtract_policy_times, AutomatonError, PolicyStateError,
 };
+use crate::context::EvalContext;
+use crate::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 
 #[derive(Clone, Copy)]
 enum Offset {
@@ -40,9 +41,9 @@ pub enum PlanRegionFailure {
     /// The original native relation refused a reading.
     #[error("native timed relation stopped")]
     Native(TimedStop),
-    /// Original accounting or storage refusal of the plan session.
+    /// Original kernel stop or storage refusal of the plan session.
     #[error(transparent)]
-    Accounting(#[from] PolicyStateError),
+    Stopped(#[from] PolicyStateError),
 }
 
 impl From<TimedStop> for PlanRegionFailure {
@@ -84,7 +85,9 @@ pub fn native_plan_regions<'a, 'state, Z>(
         &mut Z,
         Z::Zone,
         &dyn Fn(&mut Z) -> Result<ClockLineage, Z::Stop>,
+        &EvalContext<'_>,
     ) -> Result<(), Z::Stop>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), Z::Stop>
 where
     Z: JointClockZone,
@@ -123,7 +126,9 @@ where
     let mut cells = Vec::new();
     owner.reserve(&mut cells, 1)?;
     cells.push((zone, roots));
-    let zero = Rational::from_integer(Integer::zero());
+    let zero = crate::temporal::Numbers::of(ctx)
+        .zero()
+        .map_err(PolicyStateError::from)?;
     let mut previous = states.next().ok_or_else(malformed)?;
     for (index, ((call, receiver, arguments), post)) in invocations.zip(states).enumerate() {
         if cells.is_empty() {
@@ -132,13 +137,14 @@ where
         owner.visit()?;
         let before = previous;
         previous = post;
-        let moves = timed.guarded_steps_for_candidate(before, call, receiver, arguments, post)?;
+        let moves =
+            timed.guarded_steps_for_candidate(before, call, receiver, arguments, post, ctx)?;
         if moves.is_empty() {
             return Ok(());
         }
-        let invariants = timed.invariants(before)?;
-        let urgent = timed.is_urgent(before)?;
-        let following = timed.invariants(post)?;
+        let invariants = timed.invariants(before, ctx)?;
+        let urgent = timed.is_urgent(before, ctx)?;
+        let following = timed.invariants(post, ctx)?;
         stages.push(moves);
         let sources = (initial, parent, stages.as_slice());
         let mut next = Vec::new();
@@ -155,15 +161,8 @@ where
             else {
                 continue;
             };
-            let Some(domain) = restrict_native(
-                timed,
-                owner,
-                domain,
-                position,
-                &resets,
-                &invariants,
-                sources,
-            )?
+            let Some(domain) =
+                restrict_native(owner, domain, position, &resets, &invariants, sources, ctx)?
             else {
                 continue;
             };
@@ -171,14 +170,13 @@ where
                 for part in step.parts() {
                     let domain = owner.copy_zone(&domain)?;
                     let Some(before) =
-                        restrict_native(timed, owner, domain, position, &resets, part, sources)?
+                        restrict_native(owner, domain, position, &resets, part, sources, ctx)?
                     else {
                         continue;
                     };
                     let post = reset(owner, &resets, step, position, index, alternative)?;
-                    let Some(after) = restrict_native(
-                        timed, owner, before, position, &post, &following, sources,
-                    )?
+                    let Some(after) =
+                        restrict_native(owner, before, position, &post, &following, sources, ctx)?
                     else {
                         continue;
                     };
@@ -191,9 +189,12 @@ where
     }
     let sources = (initial, parent, stages.as_slice());
     for (zone, lineage) in cells {
-        emit(owner, zone, &|owner| {
-            copy_lineage(timed, owner, &lineage, sources)
-        })?;
+        emit(
+            owner,
+            zone,
+            &|owner| copy_lineage(owner, &lineage, sources, ctx),
+            ctx,
+        )?;
     }
     Ok(())
 }
@@ -206,40 +207,37 @@ pub fn advance_native_plan_frontier(
     timed: &TimedSystem<'_, '_>,
     current: &[TimedState],
     invocation: &ModelTransition,
-    receiver: &ObjectReference,
-    arguments: &[Value],
+    (receiver, arguments): (&ObjectReference, &[Value]),
     post: &ModelSimState,
     delay: &Rational,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<TimedState>, PlanRegionFailure> {
-    use crate::automaton::{fund_plan_matrix, grow_policy_storage, policy_states_equal};
+    use crate::automaton::{grow_policy_storage, policy_states_equal};
 
     let system = timed.system();
     let mut retained: Vec<TimedState> = Vec::new();
     for valuation in current {
-        fund_plan_matrix(system, |admission, _| admission.work(1))?
-            .map_err(PolicyStateError::from)?;
-        let Some(delayed) = timed.delay(valuation, delay)? else {
+        ctx.bounds().poll().map_err(PolicyStateError::from)?;
+        let Some(delayed) = timed.delay(valuation, delay, ctx)? else {
             continue;
         };
-        for (step, reached) in timed.steps_for_candidate(
-            &delayed, invocation, receiver, arguments, post,
-        )? {
-            if !policy_states_equal(
-                system, step.post(), post, &mut system.evaluation_meter(),
-            )? || !policy_states_equal(
-                system, reached.discrete(), post, &mut system.evaluation_meter(),
-            )? {
+        for (step, reached) in
+            timed.steps_for_candidate(&delayed, invocation, receiver, arguments, post, ctx)?
+        {
+            if !policy_states_equal(system, step.post(), post, ctx)?
+                || !policy_states_equal(system, reached.discrete(), post, ctx)?
+            {
                 continue;
             }
             let mut duplicate = false;
             for existing in &retained {
-                if clocks_equal(system, existing, &reached)? {
+                if clocks_equal(existing, &reached) {
                     duplicate = true;
                     break;
                 }
             }
             if !duplicate {
-                grow_policy_storage(&mut retained, 1, &mut system.evaluation_meter())?;
+                grow_policy_storage(&mut retained, 1, ctx)?;
                 retained.push(reached);
             }
         }
@@ -248,22 +246,8 @@ pub fn advance_native_plan_frontier(
 }
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-808-AC-2")]
-fn clocks_equal(
-    system: &super::ModelSystem<'_>,
-    left: &TimedState,
-    right: &TimedState,
-) -> Result<bool, PolicyStateError> {
-    use crate::automaton::policy_number;
-    let (left, right) = (left.clocks().values(), right.clocks().values());
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (left, right) in left.iter().zip(right) {
-        if !policy_number(system, |mut fund| left.same_with_funding(right, &mut fund))? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+fn clocks_equal(left: &TimedState, right: &TimedState) -> bool {
+    left.clocks().values() == right.clocks().values()
 }
 
 #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-1")]
@@ -294,10 +278,10 @@ fn offset_value<'a>(
 
 #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-1")]
 fn copy_lineage<Z>(
-    timed: &TimedSystem<'_, '_>,
     owner: &mut Z,
     aliases: &[Reset],
     sources: OffsetSources<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<ClockLineage, Z::Stop>
 where
     Z: JointClockZone,
@@ -308,22 +292,21 @@ where
     owner.reserve(&mut retained, aliases.len())?;
     for &(since, offset) in aliases {
         owner.visit()?;
-        let system = timed.system();
         let value = offset_value(offset, sources)?;
-        let copy = copy_policy_delay(system, value, &mut system.evaluation_meter())?;
+        let copy = copy_policy_delay(value, ctx)?;
         retained.push((since, copy));
     }
     Ok(retained)
 }
 
 fn restrict_native<Z>(
-    timed: &TimedSystem<'_, '_>,
     owner: &mut Z,
     mut zone: Z::Zone,
     position: usize,
     resets: &[Reset],
     constraints: &[PlaceConstraint],
     sources: OffsetSources<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<Z::Zone>, Z::Stop>
 where
     Z: JointClockZone,
@@ -336,11 +319,7 @@ where
             .ok_or(AutomatonError::Invariant {
                 invariant: "original-timed-constraint-has-a-live-clock",
             })?;
-        let bound = subtract_policy_times(
-            timed.system(),
-            constraint.bound(),
-            offset_value(offset, sources)?,
-        )?;
+        let bound = subtract_policy_times(ctx, constraint.bound(), offset_value(offset, sources)?)?;
         let Some(next) = restrict_clock(owner, &zone, position, since, constraint.op(), &bound)?
         else {
             return Ok(None);

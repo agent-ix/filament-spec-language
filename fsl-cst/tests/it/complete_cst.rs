@@ -6,7 +6,7 @@
 //! which stays covered by the root's own `tests/it/complete_cst.rs`.
 use std::collections::BTreeSet;
 
-use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, Production, TokenClass};
+use fsl_cst::{CompleteCause, CompleteCode, Production, SyntaxLimits, TokenClass};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
@@ -577,12 +577,14 @@ fn recover_under(body: &str, limits: SyntaxLimits) -> Result<fsl_cst::ParsedSour
 #[test]
 fn recovery_stops_at_the_work_budget() {
     let records_first_error = |work: usize| {
-        recover_under(THREE_RECORDS, SyntaxLimits::default().with_work_units(work)).is_ok_and(|parsed| {
-            parsed
-                .diagnostics()
-                .first()
-                .is_some_and(|diagnostic| diagnostic.cause == CompleteCause::UnexpectedToken)
-        })
+        recover_under(THREE_RECORDS, SyntaxLimits::default().with_work_units(work)).is_ok_and(
+            |parsed| {
+                parsed
+                    .diagnostics()
+                    .first()
+                    .is_some_and(|diagnostic| diagnostic.cause == CompleteCause::UnexpectedToken)
+            },
+        )
     };
     let (mut low, mut high) = (0_usize, SyntaxLimits::default().work_units);
     assert!(records_first_error(high));

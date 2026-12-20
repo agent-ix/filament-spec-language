@@ -5,7 +5,7 @@
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-use filament_exact::{IntegerDecimalBudget, NodeKey, ObjectReference, ReservationDenied};
+use filament_exact::{NodeKey, ObjectReference};
 use filament_semantic_value::declaration::FieldRef;
 
 use super::{
@@ -85,25 +85,6 @@ impl ObjectEnvironment {
             contexts: self.context_origins,
             populations: self.population_provenance,
         }
-    }
-
-    /// Share only the actual original metadata roots with funded outgoing
-    /// handles. The SAME caller must already have registered their payloads.
-    ///
-    /// # Errors
-    /// The first original handle/work admission denial, unchanged.
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub fn reference_origin_indices_with_budget(
-        &self,
-        budget: &mut (impl IntegerDecimalBudget + ?Sized),
-    ) -> Result<ReferenceOriginIndices, ReservationDenied> {
-        clone_indices(
-            &self.field_origins,
-            &self.field_origin_delta,
-            &self.context_origins,
-            &self.population_provenance,
-            budget,
-        )
     }
 
     /// Borrow the actual environment's original metadata roots without
@@ -261,26 +242,6 @@ impl ReferenceOriginIndices {
         }
     }
 
-    /// Copy only the actual outgoing root handles, after their backing has
-    /// been registered by the same storage sink/retainer. This does not fund
-    /// an index's payload, keys, entries or nested origin backing again.
-    ///
-    /// # Errors
-    /// The original caller denial; earlier admitted references remain charged.
-    #[implements("FR-226-AC-13")]
-    pub fn try_clone_with_budget(
-        &self,
-        budget: &mut (impl IntegerDecimalBudget + ?Sized),
-    ) -> Result<Self, ReservationDenied> {
-        clone_indices(
-            &self.fields,
-            &self.delta,
-            &self.contexts,
-            &self.populations,
-            budget,
-        )
-    }
-
     /// Visit the SAME full original storage, including base entries shadowed
     /// by delta rows. All four roots stay alive; an empty shadow has a real
     /// original entry and locus even when it has no selected population.
@@ -339,39 +300,6 @@ pub fn visit_reference_origin_writes<S: ReferenceOriginIndexStorageSink>(
         sink.owned_text(&field.node)?;
     }
     Ok(())
-}
-
-#[implements("FR-226-AC-13")]
-fn clone_indices(
-    fields: &Option<Arc<FieldOriginIndex>>,
-    delta: &Option<Arc<FieldOriginIndex>>,
-    contexts: &Option<Arc<ContextOriginIndex>>,
-    populations: &Arc<std::collections::BTreeMap<NodeKey, super::PopulationProvenance>>,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-) -> Result<ReferenceOriginIndices, ReservationDenied> {
-    fn copy<T>(
-        original: &Option<Arc<T>>,
-        budget: &mut (impl IntegerDecimalBudget + ?Sized),
-    ) -> Result<Option<Arc<T>>, ReservationDenied> {
-        match original {
-            Some(index) => {
-                budget.work(1)?;
-                budget.reserve(8)?;
-                Ok(Some(Arc::clone(index)))
-            }
-            None => Ok(None),
-        }
-    }
-    Ok(ReferenceOriginIndices {
-        fields: copy(fields, budget)?,
-        delta: copy(delta, budget)?,
-        contexts: copy(contexts, budget)?,
-        populations: {
-            budget.work(1)?;
-            budget.reserve(8)?;
-            Arc::clone(populations)
-        },
-    })
 }
 
 #[implements("FR-226-AC-9")]

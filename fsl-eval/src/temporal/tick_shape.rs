@@ -17,20 +17,17 @@ use std::collections::BTreeMap;
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, FormulaNode, UnaryTemporal,
 };
-use filament_exact::{Integer, Rational};
+use filament_exact::{Bounds, Integer, Rational, Stop, StorageBox, StorageBudget};
 
+use super::numbers::Numbers;
 use super::tick_monitor::TickBound;
 
-fn int(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+fn int(value: i64, numbers: Numbers<'_>) -> Result<Rational, Stop> {
+    numbers.rational(&Integer::from(value))
 }
 
-fn larger(a: Rational, b: Rational) -> Rational {
-    if a >= b {
-        a
-    } else {
-        b
-    }
+fn larger(a: Rational, b: Rational, numbers: Numbers<'_>) -> Result<Rational, Stop> {
+    Ok(if numbers.order(&a, &b)?.is_ge() { a } else { b })
 }
 
 /// The timing facts of one temporal operator.
@@ -49,24 +46,24 @@ pub struct NodeShape {
     pub bound: Option<TickBound>,
     /// Ticks after an instance's tick at which its value is settled, or
     /// `None` when it never settles by time (an unbounded operator below).
-    pub lookahead: Option<Rational>,
+    pub lookahead: Option<StorageBox<Rational>>,
     /// For a buffered operator, the ticks an entry is retained for. For an
     /// unbounded past operator this is also the age at which an entry is
     /// folded into the operator's summary cell (FR-251 "Folding").
-    pub retention: Rational,
+    pub retention: StorageBox<Rational>,
     /// Whether the operator keeps a buffer: an interval operator with an
     /// upper bound, or any past operator (FR-251 "Unbounded past operators").
     pub buffered: bool,
     /// The settling delay `S(n)` of the operator's operands: the largest sum
     /// of the upper bounds of the future operators on a path through them.
-    pub settling: Rational,
+    pub settling: StorageBox<Rational>,
 }
 
 /// The timing shape of a whole formula.
 #[derive(Clone, Debug)]
 pub struct TickShape {
     nodes: BTreeMap<usize, NodeShape>,
-    width: Rational,
+    width: StorageBox<Rational>,
 }
 
 /// The temporal operators reached from `index` through Boolean nodes only.
@@ -119,13 +116,22 @@ pub fn operator_parts(node: &FormulaNode) -> Option<(bool, bool, Option<usize>, 
 
 impl TickShape {
     /// The shape of `formula` under the interval `bounds` (by node index) and
-    /// the clock `uncertainty` in ticks.
+    /// the clock `uncertainty` in ticks, computed under `limits` and held
+    /// from `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The stop of an exact sum, order or copy, or of holding a result.
     pub fn of(
         formula: &CheckedFormula,
         bounds: &BTreeMap<usize, TickBound>,
         uncertainty: &Rational,
-    ) -> Self {
-        let width = int(1).add(&int(2).mul(uncertainty));
+        limits: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let numbers = Numbers::under(limits, storage);
+        let zero = || int(0, numbers);
+        let width = numbers.add(&int(1, numbers)?, &numbers.mul(&int(2, numbers)?, uncertainty)?)?;
         let arena = formula.nodes();
         let operands = |index: usize| -> Vec<usize> {
             let (_, _, left, right) =
@@ -142,18 +148,21 @@ impl TickShape {
         // arena, so descending index order visits operands before operators.
         let mut lookahead: BTreeMap<usize, Option<Rational>> = BTreeMap::new();
         for &index in temporal.iter().rev() {
+            limits.poll()?;
             let (future, _, _, _) =
                 operator_parts(&arena[index]).unwrap_or((false, false, None, 0));
-            let mut below = Some(int(0));
+            let mut below = Some(zero()?);
             for child in operands(index) {
-                below = match (below, lookahead.get(&child).cloned().flatten()) {
-                    (Some(a), Some(b)) => Some(larger(a, b)),
+                below = match (below, lookahead.get(&child).and_then(Option::as_ref)) {
+                    (Some(a), Some(b)) => Some(larger(a, numbers.copy(b)?, numbers)?),
                     _ => None,
                 };
             }
             let value = match bounds.get(&index) {
                 Some(bound) if future => match (&bound.upper, below) {
-                    (Some(upper), Some(b)) => Some(upper.add(&width).add(&b)),
+                    (Some(upper), Some(b)) => {
+                        Some(numbers.add(&numbers.add(upper, &width)?, &b)?)
+                    }
                     _ => None,
                 },
                 Some(_) => below,
@@ -163,48 +172,58 @@ impl TickShape {
             };
             lookahead.insert(index, value);
         }
-        let finite = |index: usize| -> Rational {
-            lookahead
-                .get(&index)
-                .cloned()
-                .flatten()
-                .unwrap_or_else(|| int(0))
+        let finite = |index: usize| -> Result<Rational, Stop> {
+            match lookahead.get(&index).and_then(Option::as_ref) {
+                Some(value) => numbers.copy(value),
+                None => zero(),
+            }
         };
         // The delay `S` of every operator: the sum of the upper bounds of the
         // future operators on the longest path from it down (an unbounded
         // future operator adds none, its instance settles by activation).
         let mut delays: BTreeMap<usize, Rational> = BTreeMap::new();
         for &index in temporal.iter().rev() {
+            limits.poll()?;
             let (future, ..) = operator_parts(&arena[index]).unwrap_or((false, false, None, 0));
-            let own = match bounds.get(&index).and_then(|bound| bound.upper.clone()) {
-                Some(upper) if future => upper,
-                _ => int(0),
+            let own = match bounds.get(&index).and_then(|bound| bound.upper.as_ref()) {
+                Some(upper) if future => numbers.copy(upper)?,
+                _ => zero()?,
             };
-            let below = operands(index).into_iter().fold(int(0), |acc, leaf| {
-                larger(acc, delays.get(&leaf).cloned().unwrap_or_else(|| int(0)))
-            });
-            delays.insert(index, own.add(&below));
+            let mut below = zero()?;
+            for leaf in operands(index) {
+                if let Some(delay) = delays.get(&leaf) {
+                    below = larger(below, numbers.copy(delay)?, numbers)?;
+                }
+            }
+            delays.insert(index, numbers.add(&own, &below)?);
         }
-        let delay = |index: usize| delays.get(&index).cloned().unwrap_or_else(|| int(0));
+        let delay = |index: usize| -> Result<Rational, Stop> {
+            delays
+                .get(&index)
+                .map_or_else(zero, |value| numbers.copy(value))
+        };
         // The evaluation reach `E` of every operator, parents first.
         let root = formula.root().index();
         let mut reach: BTreeMap<usize, Rational> = BTreeMap::new();
         let mut rooted: BTreeMap<usize, bool> = BTreeMap::new();
-        let join = |leaves: &[usize]| -> Rational {
-            leaves
-                .iter()
-                .fold(int(0), |acc, leaf| larger(acc, finite(*leaf)))
+        let join = |leaves: &[usize]| -> Result<Rational, Stop> {
+            let mut most = zero()?;
+            for leaf in leaves {
+                most = larger(most, finite(*leaf)?, numbers)?;
+            }
+            Ok(most)
         };
         let root_leaves = temporal_leaves(formula, root);
         for &index in &temporal {
-            let mut candidates = vec![finite(index)];
+            limits.poll()?;
+            let mut candidates = vec![finite(index)?];
             let mut is_rooted = false;
             if index == root {
                 is_rooted = true;
             }
             if root_leaves.contains(&index) && !temporal.contains(&root) {
                 is_rooted = true;
-                candidates.push(join(&root_leaves));
+                candidates.push(join(&root_leaves)?);
             }
             for &parent in temporal.iter().filter(|p| **p < index) {
                 if !operands(parent).contains(&index) {
@@ -212,58 +231,79 @@ impl TickShape {
                 }
                 let (future, ..) =
                     operator_parts(&arena[parent]).unwrap_or((false, false, None, 0));
-                let upper = bounds.get(&parent).and_then(|bound| bound.upper.clone());
+                let upper = bounds.get(&parent).and_then(|bound| bound.upper.as_ref());
                 if future && upper.is_none() {
                     // An unbounded consumer: its instances fold an entry when
                     // it is dropped, so the operands of one context are kept
                     // for the context's longest lookahead.
                     is_rooted = true;
-                    candidates.push(join(&operands(parent)));
+                    candidates.push(join(&operands(parent))?);
                     continue;
                 }
                 // An enclosing unbounded past operator adds 0 to `L` for its
                 // operand and one tick cover to `d` (FR-251).
                 let offset = if future {
-                    int(0)
+                    zero()?
                 } else {
-                    upper.unwrap_or_else(|| int(0)).add(&width)
+                    match upper {
+                        Some(upper) => numbers.add(upper, &width)?,
+                        None => numbers.copy(&width)?,
+                    }
                 };
-                let parent_reach = reach.get(&parent).cloned().unwrap_or_else(|| int(0));
-                candidates.push(offset.add(&parent_reach));
+                candidates.push(match reach.get(&parent) {
+                    Some(parent_reach) => numbers.add(&offset, parent_reach)?,
+                    None => offset,
+                });
             }
             rooted.insert(index, is_rooted);
-            reach.insert(index, candidates.into_iter().fold(int(0), larger));
+            let mut most = zero()?;
+            for candidate in candidates {
+                most = larger(most, candidate, numbers)?;
+            }
+            reach.insert(index, most);
         }
+        let held = |value: Rational| StorageBox::admitted(value, limits, storage);
         let mut nodes = BTreeMap::new();
         for &index in &temporal {
+            limits.poll()?;
             let Some((future, dual, left, right)) = operator_parts(&arena[index]) else {
                 continue;
             };
             let bound = bounds.get(&index).cloned();
-            let settling = operands(index)
-                .into_iter()
-                .fold(int(0), |acc, leaf| larger(acc, delay(leaf)));
+            let mut settling = zero()?;
+            for leaf in operands(index) {
+                settling = larger(settling, delay(leaf)?, numbers)?;
+            }
             // The span an entry of the operator is kept for on its own:
             // `b + w` for a bounded past operator, `T(n) + w` with
             // `T(n) = a + S(n)` for an unbounded past one (FR-251).
             let own = if future {
-                int(0)
+                zero()?
             } else {
-                match bound.as_ref().and_then(|bound| bound.upper.clone()) {
-                    Some(upper) => upper.add(&width),
-                    None => bound
-                        .as_ref()
-                        .map_or_else(|| int(0), |bound| bound.lower.clone())
-                        .add(&settling)
-                        .add(&width),
+                match bound.as_ref().and_then(|bound| bound.upper.as_ref()) {
+                    Some(upper) => numbers.add(upper, &width)?,
+                    None => {
+                        let start = match bound.as_ref() {
+                            Some(bound) => numbers.add(&bound.lower, &settling)?,
+                            None => numbers.copy(&settling)?,
+                        };
+                        numbers.add(&start, &width)?
+                    }
                 }
             };
             let buffered = !future || bound.as_ref().is_some_and(|bound| bound.upper.is_some());
-            let e = reach.get(&index).cloned().unwrap_or_else(|| int(0));
+            let e = match reach.get(&index) {
+                Some(e) => numbers.copy(e)?,
+                None => zero()?,
+            };
             let retention = if rooted.get(&index).copied().unwrap_or(false) {
-                larger(own, e)
+                larger(own, e, numbers)?
             } else {
-                own.add(&e)
+                numbers.add(&own, &e)?
+            };
+            let settles = match lookahead.get(&index).and_then(Option::as_ref) {
+                Some(value) => Some(held(numbers.copy(value)?)?),
+                None => None,
             };
             nodes.insert(
                 index,
@@ -273,14 +313,17 @@ impl TickShape {
                     left,
                     right,
                     bound,
-                    lookahead: lookahead.get(&index).cloned().flatten(),
-                    retention,
+                    lookahead: settles,
+                    retention: held(retention)?,
                     buffered,
-                    settling,
+                    settling: held(settling)?,
                 },
             );
         }
-        Self { nodes, width }
+        Ok(Self {
+            nodes,
+            width: held(width)?,
+        })
     }
 
     /// The shape of the temporal operator at `index`.

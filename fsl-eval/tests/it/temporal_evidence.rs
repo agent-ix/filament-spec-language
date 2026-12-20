@@ -8,9 +8,9 @@
 //! rows a recipe package carries, built from their wire form.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits};
+use filament_exact::CancelCause;
 use fsl_eval::temporal::evidence::{
-    CallMeter, ClauseSelection, ClauseStop, ClauseWork, EvidenceCounter, EvidenceStop,
+    CallCounters, ClauseSelection, ClauseStop, ClauseWork, EvidenceCounter, EvidenceStop,
     EvidenceUsage, IdentityBuilder, IdentityMember, MemberEncoder, MismatchedDimension, NodeReach,
     NodeShape, ReachFault, TemporalEvidenceLimits, TraceBinding, Visit,
 };
@@ -19,7 +19,6 @@ use fsl_eval::temporal::{
     TemporalTrace,
 };
 use fsl_package::{CheckedNodeId, CheckedSelection, ClockConfiguration, TemporalBinding};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -277,18 +276,18 @@ fn an_agreeing_binding_retains_the_rows_it_agreed_with() {
     }
 }
 
-/// FR-522-AC-10, AC-11: a refused binding is decided before the meter is
-/// charged and before any stamp or position is read, so the meter's charge
-/// log is empty and a trace with no positions reports the clock, not an
-/// empty trace.
+/// FR-522-AC-10, AC-11: a refused binding is decided before any counter is
+/// charged and before any stamp or position is read, so the call's usage
+/// is empty and a trace with no positions reports the clock, not an empty
+/// trace.
 #[trace("FR-522-AC-10", "FR-522-AC-11", "TC-1317")]
 #[test]
 fn a_refused_binding_charges_nothing_and_precedes_the_trace() {
     let recipe = timestamped_event();
     let mut binding = recipe.agreeing.clone();
     binding.clock_name = "another-clock".into();
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let call = CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
+    let mut meter = crate::ctx();
+    let call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     // Authentication takes the selection and the binding alone: no meter,
     // no stamp and no position, so no trace condition can decide first.
     let mismatch = binding
@@ -297,8 +296,6 @@ fn a_refused_binding_charges_nothing_and_precedes_the_trace() {
     assert_eq!(mismatch.dimension, MismatchedDimension::Clock);
     assert_eq!(call.usage(), EvidenceUsage::default());
     drop(call);
-    assert!(meter.admitted_charges().is_empty());
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 }
 
 /// FR-522-AC-12: a clause whose declaration has no `temporal_bindings` row
@@ -339,7 +336,6 @@ struct Request {
     retained: u64,
     ledger_entry: u64,
     ceilings: TemporalEvidenceLimits,
-    meter_ceiling: u64,
 }
 
 impl Request {
@@ -359,7 +355,6 @@ impl Request {
             retained: 1,
             ledger_entry: 1,
             ceilings: TemporalEvidenceLimits::default(),
-            meter_ceiling: 1_000_000,
         }
     }
 
@@ -412,7 +407,6 @@ impl Request {
                 MemberEncoder::new().u64(self.ledger_entry).finish(),
             )
             .ceilings(&self.ceilings)
-            .meter_ceiling(self.meter_ceiling)
     }
 }
 
@@ -507,7 +501,6 @@ fn each_member_of_the_identity_list_changes_the_identity_alone() {
         ("lower boundary".into(), changed(|r| r.lower_boundary = 1)),
         ("retained instance".into(), changed(|r| r.retained += 1)),
         ("progress ledger".into(), changed(|r| r.ledger_entry += 1)),
-        ("meter ceiling".into(), changed(|r| r.meter_ceiling -= 1)),
     ];
     for counter in EvidenceCounter::ALL {
         variants.push((
@@ -519,7 +512,7 @@ fn each_member_of_the_identity_list_changes_the_identity_alone() {
             }),
         ));
     }
-    assert_eq!(variants.len(), 30);
+    assert_eq!(variants.len(), 29);
     for (name, builder) in &variants {
         assert_ne!(builder.result_identity(), base, "{name}");
     }
@@ -604,7 +597,7 @@ fn clause_with_five_tick_reach() -> crate::temporal_trace::Fixture {
 /// The charge sequence FR-501-AC-12 gives `eventually[0,5] holds(p)` `on
 /// origin` with three eligible positions, plus the retained members of the
 /// other counters, charged through one call.
-fn exercise(call: &mut CallMeter<'_>) -> Result<(), EvidenceStop> {
+fn exercise(call: &mut CallCounters<'_, '_>) -> Result<(), EvidenceStop> {
     let fixture = clause_with_five_tick_reach();
     call.admit_clause(fixture.clause.formula(), None, [0])
         .map_err(|stop| match stop {
@@ -631,27 +624,20 @@ fn exercise(call: &mut CallMeter<'_>) -> Result<(), EvidenceStop> {
     Ok(())
 }
 
-fn work_limit(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        work_units,
-        ..SCALAR_LIMITS_UNLIMITED
-    }
-}
-
 fn run(
     limits: TemporalEvidenceLimits,
-    meter: &mut Meter,
+    meter: &mut fsl_eval::context::EvalContext<'_>,
 ) -> (
     Result<(), EvidenceStop>,
     fsl_eval::temporal::evidence::EvidenceUsage,
 ) {
-    let mut call = CallMeter::new(limits, meter);
+    let mut call = CallCounters::new(limits, meter);
     let result = exercise(&mut call);
     (result, call.usage())
 }
 
 fn measured() -> fsl_eval::temporal::evidence::EvidenceUsage {
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let (result, usage) = run(TemporalEvidenceLimits::default(), &mut meter);
     result.expect("the default ceilings admit the call");
     usage
@@ -701,13 +687,13 @@ fn each_counter_completes_at_its_usage_and_stops_one_below() {
             continue;
         }
         let at = TemporalEvidenceLimits::default().with_ceiling(counter, used);
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let (result, again) = run(at, &mut meter);
         assert_eq!(result, Ok(()), "{} at its usage", counter.name());
         assert_eq!(again, usage);
 
         let below = TemporalEvidenceLimits::default().with_ceiling(counter, used - 1);
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let (result, _) = run(below, &mut meter);
         let Err(EvidenceStop::Limit(reached)) = result else {
             panic!(
@@ -732,9 +718,9 @@ fn each_counter_completes_at_its_usage_and_stops_one_below() {
 #[trace("FR-523-AC-7", "FR-523-AC-9", "TC-1318", "NFR-008-AC-5")]
 #[test]
 fn a_zero_ceiling_stops_at_the_first_charge_and_raises_nothing() {
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let limits = TemporalEvidenceLimits::default().with_ceiling(EvidenceCounter::Positions, 0);
-    let mut call = CallMeter::new(limits, &mut meter);
+    let mut call = CallCounters::new(limits, &mut meter);
     let Err(EvidenceStop::Limit(reached)) = exercise(&mut call) else {
         panic!("positions 0 must stop the first scan");
     };
@@ -758,8 +744,8 @@ fn a_ceiling_above_its_default_is_not_clamped() {
     assert_eq!(default.positions, 1_000_000);
     let raised = default.with_ceiling(EvidenceCounter::Positions, 2_000_000);
     assert_eq!(raised.ceiling(EvidenceCounter::Positions), 2_000_000);
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let mut call = CallMeter::new(raised, &mut meter);
+    let mut meter = crate::ctx();
+    let mut call = CallCounters::new(raised, &mut meter);
     call.charge(&[(EvidenceCounter::Positions, 2_000_000)])
         .expect("2,000,000 positions are within the raised ceiling");
     assert_eq!(call.usage().get(EvidenceCounter::Positions), 2_000_000);
@@ -769,41 +755,30 @@ fn a_ceiling_above_its_default_is_not_clamped() {
     assert_eq!(reached.value, 2_000_000);
 }
 
-/// The charge log of a scripted call stopped one below its usage equals the
-/// log of the successful prefix of the full call; a retry under sufficient
-/// ceilings gives the result of a call that never stopped. The script is not
-/// an evaluation, so FR-523-AC-10, AC-11 and AC-19 are not claimed.
+/// A scripted call stopped one below its usage is refused, and a retry under
+/// sufficient ceilings gives the result of a call that never stopped. The
+/// script is not an evaluation, so FR-523-AC-11 and AC-19 are not claimed.
 #[trace("TC-1318")]
 #[test]
-fn a_stopped_call_logs_the_prefix_and_a_retry_equals_an_unstopped_call() {
-    let mut full = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let (result, usage) = run(TemporalEvidenceLimits::default(), &mut full);
+fn a_stopped_call_is_refused_and_a_retry_equals_an_unstopped_call() {
+    let (result, usage) = run(TemporalEvidenceLimits::default(), &mut crate::ctx());
     assert_eq!(result, Ok(()));
-    let full_log = full.admitted_charges().to_vec();
-    assert_eq!(full_log.len(), 8);
-    assert!(full_log
-        .iter()
-        .all(|charge| charge.point == ChargePoint::TemporalVisit));
 
     let below = TemporalEvidenceLimits::default().with_ceiling(
         EvidenceCounter::EvaluationSteps,
         usage.get(EvidenceCounter::EvaluationSteps) - 1,
     );
-    let mut stopped = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let (result, _) = run(below, &mut stopped);
+    let (result, _) = run(below, &mut crate::ctx());
     assert!(matches!(result, Err(EvidenceStop::Limit(_))));
-    assert_eq!(stopped.admitted_charges(), &full_log[..7]);
 
-    let mut retry = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let (result, again) = run(TemporalEvidenceLimits::default(), &mut retry);
+    let (result, again) = run(TemporalEvidenceLimits::default(), &mut crate::ctx());
     assert_eq!(result, Ok(()));
     assert_eq!(again, usage);
-    assert_eq!(retry.admitted_charges(), full_log.as_slice());
 }
 
 /// FR-523-AC-12, AC-13: a clause whose `history_span` or `formula_nodes`
 /// exceeds its ceiling stops the call before any instance is assessed: the
-/// stop names no instance and the meter is untouched.
+/// stop names no instance.
 #[trace("FR-523-AC-12", "FR-523-AC-13", "TC-1318")]
 #[test]
 fn a_clause_level_counter_stops_before_any_instance_is_assessed() {
@@ -812,9 +787,9 @@ fn a_clause_level_counter_stops_before_any_instance_is_assessed() {
         (EvidenceCounter::HistorySpan, 4),
         (EvidenceCounter::FormulaNodes, 1),
     ] {
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let limits = TemporalEvidenceLimits::default().with_ceiling(counter, ceiling);
-        let mut call = CallMeter::new(limits, &mut meter);
+        let mut call = CallCounters::new(limits, &mut meter);
         let Err(ClauseStop::Limit(reached)) =
             call.admit_clause(fixture.clause.formula(), None, [0])
         else {
@@ -823,8 +798,6 @@ fn a_clause_level_counter_stops_before_any_instance_is_assessed() {
         assert_eq!(reached.counter, counter);
         assert_eq!(reached.value, ceiling);
         assert_eq!(reached.instance, None);
-        drop(call);
-        assert!(meter.admitted_charges().is_empty());
     }
 }
 
@@ -908,79 +881,55 @@ fn formula_nodes_counts_distinct_reachable_nodes() {
     assert_eq!(work.future_reach, 5);
 }
 
-/// Two scripted calls share one meter whose work-unit ceiling is
-/// the first call's usage plus one: the first completes and the second
-/// stops at the `temporal.visit` charge point naming its instance. With
-/// `evaluation_steps` at 1000 and the meter one below the visits, the stop
-/// is at `temporal.visit`; with the meter unbounded and `evaluation_steps`
-/// one below it names `evaluation_steps`.
-#[trace("TC-1318")]
+/// A scripted call under a cancelled context stops at its first visit naming
+/// the assessed instance. The context admits a unit before any counter is
+/// raised (FR-523-AC-9), so with `evaluation_steps` one below the usage the
+/// cancelled context still stops the call, and only a live context reaches
+/// the ceiling.
+#[trace("TC-1318", "FR-523-AC-9")]
 #[test]
-fn calls_sharing_a_meter_accumulate_and_the_counter_is_charged_first() {
+fn a_cancelled_context_stops_the_call_before_any_counter_is_charged() {
     let steps = measured().get(EvidenceCounter::EvaluationSteps);
-    let mut shared = Meter::new(work_limit(steps + 1));
-    let (first, first_usage) = run(TemporalEvidenceLimits::default(), &mut shared);
-    assert_eq!(first, Ok(()));
-    let (second, _) = run(TemporalEvidenceLimits::default(), &mut shared);
-    let Err(EvidenceStop::Meter {
-        incomplete,
-        instance,
-    }) = second
-    else {
-        panic!("the shared meter must stop the second call: {second:?}");
-    };
-    assert_eq!(incomplete.charge_point, ChargePoint::TemporalVisit);
-    assert_eq!(instance.as_deref(), Some(b"t1".as_slice()));
-    // The first call kept its measured usage, and replayed on a fresh meter
-    // it gives the same usage (AC-19).
-    let mut fresh = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let (replayed, replayed_usage) = run(TemporalEvidenceLimits::default(), &mut fresh);
-    assert_eq!(replayed, Ok(()));
-    assert_eq!(replayed_usage, first_usage);
-
-    let thousand =
-        TemporalEvidenceLimits::default().with_ceiling(EvidenceCounter::EvaluationSteps, 1000);
-    let mut meter = Meter::new(work_limit(steps - 1));
-    let (result, _) = run(thousand, &mut meter);
-    assert!(matches!(
-        result,
-        Err(EvidenceStop::Meter { ref incomplete, .. }) if incomplete.charge_point == ChargePoint::TemporalVisit
-    ));
+    let cancelled = crate::support::route::cancelled(CancelCause::Deadline);
     let below =
         TemporalEvidenceLimits::default().with_ceiling(EvidenceCounter::EvaluationSteps, steps - 1);
-    let mut unbounded = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let (result, _) = run(below, &mut unbounded);
-    let Err(EvidenceStop::Limit(reached)) = result else {
-        panic!("the counter must stop first: {result:?}");
+    for limits in [TemporalEvidenceLimits::default(), below] {
+        let (result, _) = run(limits, &mut crate::support::route::root(&cancelled));
+        let Err(EvidenceStop::Stopped { instance, .. }) = result else {
+            panic!("the cancelled context must stop the call: {result:?}");
+        };
+        assert_eq!(instance.as_deref(), Some(b"t1".as_slice()));
+    }
+
+    let (unbounded, _) = run(below, &mut crate::ctx());
+    let Err(EvidenceStop::Limit(reached)) = unbounded else {
+        panic!("a live context reaches the ceiling: {unbounded:?}");
     };
     assert_eq!(reached.counter, EvidenceCounter::EvaluationSteps);
 }
 
-/// FR-523-AC-9: a charge the meter denies leaves every counter at its last
-/// successful value, as a charge a counter refuses does. The counters are
-/// raised only once the meter has admitted the unit.
+/// FR-523-AC-9: a unit the execution context refuses leaves every counter at
+/// its last successful value, as a charge a counter refuses does. The
+/// counters are raised only once the context has admitted the unit.
 #[trace("FR-523-AC-9", "TC-1318", "NFR-008-AC-5")]
 #[test]
-fn a_meter_denial_leaves_every_counter_at_its_last_value() {
-    let mut meter = Meter::new(work_limit(1));
-    let mut call = CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
+fn a_context_stop_leaves_every_counter_at_its_last_value() {
+    let bounds = crate::support::route::bounds();
+    let mut ctx = crate::support::route::root(&bounds);
+    let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut ctx);
     call.assess(b"t1".to_vec());
-    call.visit(Visit::Scan).expect("the meter admits one visit");
+    call.visit(Visit::Scan)
+        .expect("the context admits one visit");
     let admitted = call.usage();
     assert_eq!(admitted.get(EvidenceCounter::Positions), 1);
     assert_eq!(admitted.get(EvidenceCounter::EvaluationSteps), 1);
     assert_eq!(admitted.get(EvidenceCounter::Visited), 1);
-    let Err(EvidenceStop::Meter {
-        incomplete,
-        instance,
-    }) = call.visit(Visit::Scan)
-    else {
-        panic!("the meter must deny the second visit");
+    bounds.cancel().cancel(CancelCause::Requested);
+    let Err(EvidenceStop::Stopped { instance, .. }) = call.visit(Visit::Scan) else {
+        panic!("the cancelled context must refuse the second visit");
     };
-    assert_eq!(incomplete.charge_point, ChargePoint::TemporalVisit);
     assert_eq!(instance.as_deref(), Some(b"t1".as_slice()));
     assert_eq!(call.usage(), admitted);
-    assert_eq!(call.meter().admitted_charges().len(), 1);
 }
 
 /// FR-523-AC-4, AC-5: `captures` is spent by a capture established and
@@ -990,9 +939,9 @@ fn a_meter_denial_leaves_every_counter_at_its_last_value() {
 #[trace("FR-523-AC-4", "FR-523-AC-5", "TC-1318", "NFR-008-AC-2")]
 #[test]
 fn captures_are_charged_by_a_capture_and_an_evicted_record_spends_no_capture() {
-    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut meter = crate::ctx();
     let limits = TemporalEvidenceLimits::default().with_ceiling(EvidenceCounter::Captures, 2);
-    let mut call = CallMeter::new(limits, &mut meter);
+    let mut call = CallCounters::new(limits, &mut meter);
     call.visit(Visit::Capture).expect("the first capture");
     call.visit(Visit::Capture).expect("the second capture");
     let usage = call.usage();
@@ -1016,9 +965,9 @@ fn captures_are_charged_by_a_capture_and_an_evicted_record_spends_no_capture() {
     assert_eq!(after.get(EvidenceCounter::Visited), 3);
 
     for counter in [EvidenceCounter::EvaluationSteps, EvidenceCounter::Visited] {
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut meter = crate::ctx();
         let limits = TemporalEvidenceLimits::default().with_ceiling(counter, 0);
-        let mut call = CallMeter::new(limits, &mut meter);
+        let mut call = CallCounters::new(limits, &mut meter);
         let Err(EvidenceStop::Limit(reached)) = call.visit(Visit::Evicted) else {
             panic!(
                 "an evicted record is over a ceiling of zero on {}",
@@ -1038,11 +987,10 @@ fn a_tick_sum_that_overflows_u64_stops_at_history_span() {
     let fixture = clause_with_five_tick_reach();
     let formula = fixture.clause.formula();
     let admit = |uncertainty: Option<u64>, anchors: Vec<u64>| {
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let mut call = CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
+        let mut meter = crate::ctx();
+        let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
         let result = call.admit_clause(formula, uncertainty, anchors);
         drop(call);
-        assert!(meter.admitted_charges().is_empty());
         result
     };
     assert!(admit(None, vec![u64::MAX - 5]).is_ok());
@@ -1074,7 +1022,7 @@ impl TemporalLetters for AlwaysTrue {
         &mut self,
         _atom: FormulaNodeId,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(AtomReading::True)
     }
@@ -1082,7 +1030,7 @@ impl TemporalLetters for AlwaysTrue {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(AtomReading::True)
     }
@@ -1115,8 +1063,8 @@ fn a_formula_nested_one_hundred_thousand_deep_evaluates_on_a_small_stack() {
                 .with_ceiling(EvidenceCounter::FormulaNodes, DEPTH as u64 + 1)
                 .with_ceiling(EvidenceCounter::EvaluationSteps, DEPTH as u64 + 1)
                 .with_ceiling(EvidenceCounter::Visited, DEPTH as u64 + 1);
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-            let mut call = CallMeter::new(limits, &mut meter);
+            let mut meter = crate::ctx();
+            let mut call = CallCounters::new(limits, &mut meter);
             let work = call
                 .admit_clause(built.clause.formula(), None, [0])
                 .expect("the raised ceilings admit the clause");
@@ -1147,8 +1095,7 @@ fn a_formula_nested_one_hundred_thousand_deep_evaluates_on_a_small_stack() {
 /// position of its window, so the traversal needs no recursion in formula
 /// depth. An even number of negations holds and an odd number is violated at
 /// the first position, so the walk computes the value rather than settling
-/// it early. Every (node, position) is visited once and charged one work
-/// unit.
+/// it early.
 #[trace("NFR-008-AC-4", "TC-124")]
 #[test]
 fn deep_branching_quantification_evaluates_on_a_small_stack() {
@@ -1169,7 +1116,7 @@ fn deep_branching_quantification_evaluates_on_a_small_stack() {
                 std::thread::Builder::new()
                     .stack_size(512 * 1024)
                     .spawn(move || {
-                        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+                        let mut meter = crate::ctx();
                         let outcome = evaluate(
                             &built.clause,
                             TemporalTrace::Finite { len: 2 },
@@ -1177,9 +1124,8 @@ fn deep_branching_quantification_evaluates_on_a_small_stack() {
                             &mut meter,
                         )
                         .expect("the trace is readable");
-                        let work = meter.consumed(LimitKind::WorkUnits);
                         drop(built);
-                        (outcome, work)
+                        outcome
                     })
                     .expect("an evaluation thread")
                     .join()
@@ -1189,20 +1135,11 @@ fn deep_branching_quantification_evaluates_on_a_small_stack() {
             .join()
             .expect("the deep clause checks")
     };
-    let (outcome, work) = run(DEPTH);
+    let outcome = run(DEPTH);
     assert_temporal_outcome(&outcome, &TemporalOutcome::Holds);
-    let (odd, odd_work) = run(DEPTH + 1);
+    let odd = run(DEPTH + 1);
     assert!(
         matches!(odd, TemporalOutcome::Violated { .. }),
         "an odd number of negations over a true atom is false: {odd:?}"
     );
-    // The counts are measured: the even walk charges one unit per visited
-    // (operator node, position) over both positions (2 * 100,002 for the
-    // negations, the `and` and its atom, plus the `always` root), and the odd
-    // walk stops at position 0 and charges about half. They differ from the
-    // 200,008 the retired evaluator charged for this shape because the two
-    // evaluators count different nodes (here the constant `true` operand is
-    // not a visit).
-    assert_eq!(work, 200_005);
-    assert_eq!(odd_work, 100_005);
 }

@@ -2,7 +2,7 @@
 //! FR-710: S1 parses a model unit, the language's own route to a domain
 //! package (TC-1942, TC-1943).
 
-use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource};
+use fsl_cst::{CompleteCause, CompleteCode, ParsedSource, SyntaxLimits};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 

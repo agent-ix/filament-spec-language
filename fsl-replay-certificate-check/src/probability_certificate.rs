@@ -3,7 +3,6 @@
 //! core. The bounded graph adapter below enumerates a checker-owned model
 //! graph through `fsl-eval::ModelSystem`; it does not consume analyzer output.
 
-use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 pub(crate) use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 pub(crate) use crate::proof_result::claim_forms::ProbabilityBoundSide;
 use filament_checked::model::probabilistic::Bound;
@@ -11,6 +10,8 @@ use filament_checked::model::task::Workload;
 #[cfg(test)]
 use filament_exact::CancelCause;
 use filament_exact::{Cancel, Integer, Rational};
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,7 +23,7 @@ use filament_checked::model::state_graph::StatePredicate;
 use filament_exact::ObjectReference;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::simulation::{InitialStream, TransitionSystem};
 use serde_json::{json, Value};
 
 use fsl_package_base::ObligationIdentity;
@@ -31,8 +32,8 @@ use ix_trace_rs::implements;
 use crate::certificate::scc::{ComponentPass, ComponentVisit};
 
 /// Whether `claims` is the source claim list `system` was built from, and
-/// names exactly the evaluator claims it admitted, compared through the
-/// field-for-field projection used at checker assembly. An equal list checked
+/// names exactly the evaluator claims it admitted: the same claim records, by
+/// identity, since a checked claim has no value equality. An equal list checked
 /// separately is another list.
 #[implements("FR-1051-AC-24")]
 pub(crate) fn claims_match_evaluator(
@@ -49,10 +50,12 @@ pub(crate) fn claims_match_evaluator(
         && evaluator_claims
             .iter()
             .zip(claims)
-            .all(|(evaluator, source)| evaluator == source)
+            .all(|(evaluator, source)| std::ptr::eq(evaluator, source))
 }
 
 mod bounded;
+mod check;
+pub use check::{ProbabilityBounds, ProbabilityCheck, MAX_STATE_EDGE_VISITS};
 mod bounded_monitor;
 mod initial_roots;
 mod key_admission;
@@ -77,13 +80,13 @@ pub use source::*;
 pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub mod witness;
-pub use witness::*;
-use fsl_replay_base::probability_certificate::monitor_member;
-pub use monitor_member::MonitorMember;
-use fsl_replay_base::probability_certificate::vocabulary;
 pub use self::vocabulary::{
     ActivationPhase, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
 };
+use fsl_replay_base::probability_certificate::monitor_member;
+use fsl_replay_base::probability_certificate::vocabulary;
+pub use monitor_member::MonitorMember;
+pub use witness::*;
 mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, NativeRegionKey, RegionClock, RegionKey};
@@ -95,10 +98,10 @@ pub use timed_chain::{
 pub use crate::exact_probabilistic::{
     ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
 };
+pub use crate::product_action::ProbabilityProductKey;
 pub(crate) use fsl_replay_base::probability_certificate_data::{
     ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificatePart,
 };
-pub use crate::product_action::ProbabilityProductKey;
 
 /// Encode the FR-196 canonical ProductKey for one admitted digital state.
 ///
@@ -444,8 +447,7 @@ fn digital_product_key_members(root: &Value) -> Option<DigitalProductKeyInput> {
     if model_tag.as_str()? != "filament.simulation.state-key/v1" {
         return None;
     }
-    let [digital, discrete, unit, scale, clocks, claim_clock, tail] =
-        state.as_array()?.as_slice()
+    let [digital, discrete, unit, scale, clocks, claim_clock, tail] = state.as_array()?.as_slice()
     else {
         return None;
     };
@@ -534,7 +536,7 @@ pub enum ProbabilityObjective {
 
 /// Evidence produced only by the independent exact certificate checker.
 /// Its checked value cannot be constructed or changed by downstream callers.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ExactProbabilityAcceptance {
     // Total admitted initial coverage. None retains the older single-root profiles;
     // a None value in this list is independently proved nonactivation.
@@ -550,7 +552,7 @@ pub struct ExactProbabilityAcceptance {
     policy: Vec<(ProbabilityProductKey, crate::ProductAction)>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 struct CheckedInitialValues {
     values: Vec<(u32, Option<Rational>)>,
     // The instance each entry of `values` was read for, in the same order.
@@ -613,8 +615,13 @@ impl ExactProbabilityAcceptance {
     #[implements("FR-1042-AC-37")]
     pub fn is_counterpart_of(&self, claim: &Self) -> bool {
         let (Some(counterpart), Some(claim)) = (
-            self.bound.as_ref().and_then(|bound| bound.settlement.as_ref()),
-            claim.bound.as_ref().and_then(|bound| bound.settlement.as_ref()),
+            self.bound
+                .as_ref()
+                .and_then(|bound| bound.settlement.as_ref()),
+            claim
+                .bound
+                .as_ref()
+                .and_then(|bound| bound.settlement.as_ref()),
         ) else {
             return false;
         };
@@ -666,7 +673,7 @@ impl ProbabilityValueFreeAcceptance {
 }
 
 /// The result of checking an exact-value certificate against a graph.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ExactProbabilityCertificateCheck {
     /// Every value matches the independently evaluated graph and the initial
     /// value satisfies the claim bound.
@@ -703,6 +710,7 @@ fn enumerate_model_graph<P: StatePredicate>(
     max_states: usize,
     max_edges: usize,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     stop_at_target: bool,
     visit: &mut impl FnMut(&ProbabilityProductKey, &ModelSimState),
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
@@ -712,8 +720,9 @@ fn enumerate_model_graph<P: StatePredicate>(
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &meter.ctx(),
             )
-            .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            .map_err(state_key_error)?;
         model_state_product_key(binding, &model_bytes)
     };
     enumerate_model_graph_with_keys(
@@ -724,6 +733,7 @@ fn enumerate_model_graph<P: StatePredicate>(
         max_states,
         max_edges,
         cancel,
+        meter,
         stop_at_target,
         &key_of,
         &mut |key, state| {
@@ -743,6 +753,7 @@ fn enumerate_model_graph_with_keys<P: StatePredicate>(
     max_states: usize,
     max_edges: usize,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     stop_at_target: bool,
     key_of: &impl Fn(&ModelSimState) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
     visit: &mut impl FnMut(
@@ -759,6 +770,7 @@ fn enumerate_model_graph_with_keys<P: StatePredicate>(
         max_states,
         max_edges,
         cancel,
+        meter,
         stop_at_target,
         key_of,
         &mut |_| Ok(()),
@@ -778,6 +790,7 @@ fn enumerate_model_graph_with_keys_and_reservation<P: StatePredicate>(
     max_states: usize,
     max_edges: usize,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     stop_at_target: bool,
     key_of: &impl Fn(&ModelSimState) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
     reserve: &mut impl FnMut(usize) -> Result<(), ExactProbabilityGraphError>,
@@ -795,6 +808,7 @@ fn enumerate_model_graph_with_keys_and_reservation<P: StatePredicate>(
                 state,
                 workload,
                 cancel,
+                meter,
                 #[cfg(feature = "test-support")]
                 observe,
                 failure,
@@ -807,6 +821,7 @@ fn enumerate_model_graph_with_keys_and_reservation<P: StatePredicate>(
         max_states,
         max_edges,
         cancel,
+        meter,
         stop_at_target,
         key_of,
         reserve,
@@ -824,6 +839,7 @@ fn enumerate_model_graph_with_distributions<P: StatePredicate>(
     max_states: usize,
     max_edges: usize,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     stop_at_target: bool,
     key_of: &impl Fn(&ModelSimState) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
     reserve: &mut impl FnMut(usize) -> Result<(), ExactProbabilityGraphError>,
@@ -844,6 +860,7 @@ fn enumerate_model_graph_with_distributions<P: StatePredicate>(
         max_states,
         max_edges,
         cancel,
+        meter,
         stop_at_target,
         None,
         key_of,
@@ -878,6 +895,7 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
     max_states: usize,
     max_edges: usize,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     stop_at_target: bool,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
     key_of: &impl Fn(&ModelSimState) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
@@ -903,6 +921,7 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
         max_states,
         max_edges,
         cancel,
+        meter,
         stop_at_target,
         expand,
         &|state, _| key_of(state),
@@ -924,6 +943,7 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
     max_states: usize,
     max_edges: usize,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     stop_at_target: bool,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
     key_of: &impl Fn(
@@ -946,7 +966,7 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
 ) -> Result<CheckerGraph, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
     let initial = system
-        .try_initial()
+        .try_initial(&mut meter.ctx_mut())
         .map_err(ExactProbabilityGraphError::NativeConstruction)?;
     if initial.is_empty() {
         return Err(ExactProbabilityGraphError::NoInitialState);
@@ -987,7 +1007,7 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
         }
         let terminal = if let Some(target) = target {
             let reading = system
-                .state_predicates_with_cancel(&state, &[(target, binding)], cancel)
+                .state_predicates(&state, &[(target, binding)], &mut meter.ctx_mut())
                 .map_err(|stop| {
                     if let Err(error) = poll_cancel(cancel) {
                         return error;
@@ -1044,7 +1064,7 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
                 let mut choice = Vec::new();
                 for (probability, successor) in distribution {
                     poll_cancel(cancel)?;
-                    if probability == rational(0) {
+                    if probability.is_zero() {
                         continue;
                     }
                     let target_key = key_of(&successor, binding)?;
@@ -1156,6 +1176,7 @@ fn model_distributions(
     state: &ModelSimState,
     workload: Option<&Workload>,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
 ) -> Result<Vec<ModelDistribution>, ExactProbabilityGraphError> {
     model_distributions_observing(
@@ -1163,6 +1184,7 @@ fn model_distributions(
         state,
         workload,
         cancel,
+        meter,
         #[cfg(feature = "test-support")]
         &mut |_| {},
         failure,
@@ -1174,6 +1196,7 @@ fn model_distributions_observing(
     state: &ModelSimState,
     workload: Option<&Workload>,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
     failure: &mut dyn FnMut(crate::ExactProbBuildIssue),
 ) -> Result<Vec<ModelDistribution>, ExactProbabilityGraphError> {
@@ -1187,7 +1210,7 @@ fn model_distributions_observing(
     if let Some(workload) = workload {
         #[cfg(feature = "test-support")]
         observe(ProbabilityWitnessSemanticPhase::ExpansionEntered);
-        let result = system.weighted_steps_with_cancel(state, workload, cancel);
+        let result = system.weighted_steps(state, workload, &mut meter.ctx_mut());
         #[cfg(feature = "test-support")]
         if cancel.tripped().is_none() {
             observe(ProbabilityWitnessSemanticPhase::ExpansionReturned);
@@ -1207,7 +1230,7 @@ fn model_distributions_observing(
     }
     #[cfg(feature = "test-support")]
     observe(ProbabilityWitnessSemanticPhase::ExpansionEntered);
-    let result = system.actions_with_cancel(state, cancel);
+    let result = system.actions(state, &mut meter.ctx_mut());
     #[cfg(feature = "test-support")]
     if cancel.tripped().is_none() {
         observe(ProbabilityWitnessSemanticPhase::ExpansionReturned);
@@ -1224,12 +1247,12 @@ fn model_distributions_with_budget(
     state: &ModelSimState,
     workload: Option<&Workload>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut ProbabilityKeyAdmission<'_, '_>,
     cancel: &Cancel,
 ) -> Result<Vec<ModelDistribution>, ProbabilityDocumentError> {
     if let Some(workload) = workload {
         let steps = system
-            .weighted_steps_with_budget(state, workload, identity, admission, cancel)
+            .weighted_steps_with_budget(state, workload, identity, &mut admission.meter().ctx_mut())
             .map_err(|error| admission.expansion_refusal(error))?
             .map_err(|stop| {
                 ProbabilityDocumentError::Build(Box::new(match stop {
@@ -1244,7 +1267,7 @@ fn model_distributions_with_budget(
         return workload_distribution(steps).map_err(Into::into);
     }
     let actions = system
-        .actions_with_budget(state, identity, admission, cancel)
+        .actions_with_budget(state, identity, &mut admission.meter().ctx_mut())
         .map_err(|error| admission.expansion_refusal(error))?
         .map_err(|_| {
             ProbabilityDocumentError::Build(Box::new(
@@ -1289,7 +1312,7 @@ fn action_distributions(
         let mut distribution = Vec::with_capacity(action.draws.len());
         for draw in action.draws {
             poll_cancel(cancel)?;
-            if draw.probability == rational(0) {
+            if draw.probability.is_zero() {
                 continue;
             }
             if draw.successors.len() != 1 {
@@ -1307,6 +1330,95 @@ fn action_distributions(
         distributions.push((Some(schedule), distribution));
     }
     Ok(distributions)
+}
+
+/// Whether `value` is above zero: a sign test, no arithmetic.
+pub(crate) fn positive(value: &Rational) -> bool {
+    !value.is_zero() && !value.numerator().is_negative()
+}
+
+/// Whether `value` is below zero: a sign test, no arithmetic.
+pub(crate) fn negative(value: &Rational) -> bool {
+    value.numerator().is_negative()
+}
+
+/// A bounded copy of a step's reward values, under the check.
+pub(crate) fn copy_rewards(
+    rewards: &[(filament_exact::Identifier, filament_exact::Value)],
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Vec<(filament_exact::Identifier, filament_exact::Value)>, ProbabilityDocumentError> {
+    let mut copied = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut copied,
+        rewards.len(),
+        meter,
+    ))?;
+    for (name, value) in rewards {
+        let value = meter.kernel(value.checked_copy(meter.bounds(), meter.storage()))?;
+        copied.push((name.clone(), value));
+    }
+    Ok(copied)
+}
+
+/// A bounded copy of a claim bound.
+pub(crate) fn copy_bound(
+    bound: &Bound,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Bound, ProbabilityDocumentError> {
+    Ok(match bound {
+        Bound::AtLeast(value) => Bound::AtLeast(meter.copy(value)?),
+        Bound::AtMost(value) => Bound::AtMost(meter.copy(value)?),
+    })
+}
+
+/// Where a claim's subject is placed in time, read under the caller's check.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SubjectClock {
+    /// The subject has a timed model.
+    Timed,
+    /// The subject has no timed model.
+    Untimed,
+    /// The timed subject is refused for another cause.
+    Refused,
+}
+
+/// Place `claim`'s subject in time. Placing it may stop; that stop is the
+/// error, never an answer.
+pub(crate) fn subject_clock(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<SubjectClock, ProbabilityDocumentError> {
+    Ok(match timed_subject(system, claim, meter)? {
+        Ok(_) => SubjectClock::Timed,
+        Err(clock) => clock,
+    })
+}
+
+/// `claim`'s timed subject, built under the caller's check, or where the
+/// subject is placed when it has none. A stop building it is the error.
+pub(crate) fn timed_subject<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    claim: &CheckedProbabilisticClaim,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<
+    Result<fsl_eval::simulation::model::TimedSystem<'s, 'a>, SubjectClock>,
+    ProbabilityDocumentError,
+> {
+    use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
+    let built = TimedSystem::for_subject(system, claim.subject(), &meter.ctx());
+    match built {
+        Ok(timed) => Ok(Ok(timed)),
+        Err(TimedSubjectRefusal::NoTimedModel { .. }) => Ok(Err(SubjectClock::Untimed)),
+        Err(TimedSubjectRefusal::Construction(stop)) => match stop.kernel {
+            Some(kernel) => Err(meter.stop_error(*kernel)),
+            None => Ok(Err(SubjectClock::Refused)),
+        },
+        Err(TimedSubjectRefusal::Cancelled(cause)) => {
+            Err(ProbabilityDocumentError::Cancelled(cause))
+        }
+        Err(_) => Ok(Err(SubjectClock::Refused)),
+    }
 }
 
 fn claim_workload<'a>(
@@ -1354,6 +1466,7 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
     bound: &Bound,
     (max_states, max_edges): (usize, usize),
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     let graph = enumerate_model_graph(
         system,
@@ -1363,6 +1476,7 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
         max_states,
         max_edges,
         cancel,
+        meter,
         true,
         &mut |_, _| {},
         &mut |_| {},
@@ -1374,7 +1488,17 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
         bound,
         GraphCycles::Reject,
         cancel,
+        meter,
     )
+}
+
+/// The state and edge ceilings of one independent exact probability graph.
+#[derive(Clone, Copy, Debug)]
+pub struct ExactGraphLimits {
+    /// The most product states the graph may hold.
+    pub max_states: usize,
+    /// The most edges the graph may hold.
+    pub max_edges: usize,
 }
 
 /// Bind `item` to its checked claim by complete obligation identity, then check the
@@ -1391,16 +1515,16 @@ pub(crate) fn check_claim_exact_reachability(
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
-    max_states: usize,
-    max_edges: usize,
+    limits: ExactGraphLimits,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     if !claims_match_evaluator(system, claims) {
         return Err(ExactProbabilityGraphError::ClaimNotBound);
     }
     let claim = bind_claim(claims, item, cancel)?;
     // The instancing outcomes come before the claim form is admitted.
-    if let Some(outcome) = instancing_outcome(system, claim)? {
+    if let Some(outcome) = instancing_outcome(system, claim, &mut meter.ctx_mut())? {
         return Ok(outcome);
     }
     let ProbForm::Reach {
@@ -1411,7 +1535,7 @@ pub(crate) fn check_claim_exact_reachability(
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
     };
     let objective = claim_objective(claim.scheduler(), bound);
-    let instance = claim_binding(system, claim)?;
+    let instance = claim_binding(system, claim, meter.bounds(), meter.storage())?;
     check_model_exact_reachability(
         system,
         predicate,
@@ -1420,8 +1544,9 @@ pub(crate) fn check_claim_exact_reachability(
         certificate,
         objective,
         bound,
-        (max_states, max_edges),
+        (limits.max_states, limits.max_edges),
         cancel,
+        meter,
     )
 }
 
@@ -1464,7 +1589,7 @@ pub(crate) fn claim_occurrence<'a>(
         .source_probabilistic?
         .claims()
         .iter()
-        .find(|candidate| *candidate == claim)
+        .find(|candidate| std::ptr::eq(*candidate, claim))
         .and_then(CheckedProbabilisticClaim::occurrence)
 }
 
@@ -1517,8 +1642,10 @@ pub struct ClaimBinding {
 pub(crate) fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
-    let mut bindings = claim_bindings(system, claim)?;
+    let mut bindings = claim_bindings(system, claim, bounds, storage)?;
     match bindings.len() {
         0 => Ok(None),
         1 => Ok(bindings.pop()),
@@ -1532,6 +1659,8 @@ pub(crate) fn claim_binding(
 pub(crate) fn claim_bindings(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
     let Some(over) = &claim.over() else {
         return Ok(Vec::new());
@@ -1539,32 +1668,35 @@ pub(crate) fn claim_bindings(
     let filament_exact::ValueType::Reference(object) = over.1 else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
-    let instances = system
-        .claim_instances(over.1)
-        .map_err(|refusal| match refusal {
-            fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
-                instance_graph_error(error)
-            }
-            fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
-                ExactProbabilityGraphError::NoInitialState
-            }
-            fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                ExactProbabilityGraphError::NoInstance
-            }
-        })?;
-    instances
-        .as_slice()
-        .iter()
-        .map(|instance| {
-            let reference = system
-                .written_reference(object.clone(), instance)
-                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-            Ok(ClaimBinding {
-                instance: instance.clone(),
-                reference,
-            })
-        })
-        .collect()
+    let instances =
+        system
+            .claim_instances(over.1, bounds, storage)
+            .map_err(|refusal| match refusal {
+                fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
+                    instance_graph_error(error)
+                }
+                fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+                    ExactProbabilityGraphError::NoInitialState
+                }
+                fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                    ExactProbabilityGraphError::NoInstance
+                }
+            })?;
+    let mut bindings = Vec::new();
+    bindings
+        .try_reserve_exact(instances.as_slice().len())
+        .map_err(|_| ExactProbabilityGraphError::TooManyEdges)?;
+    for instance in instances.as_slice() {
+        let reference = system
+            .written_reference(object.clone(), instance, bounds, storage)
+            .map_err(|stop| ExactProbabilityGraphError::NativeConstruction(stop.into()))?
+            .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+        bindings.push(ClaimBinding {
+            instance: instance.clone(),
+            reference,
+        });
+    }
+    Ok(bindings)
 }
 
 /// The checker's refusal for an instance set the subject could not list.
@@ -1601,6 +1733,7 @@ pub(crate) fn instance_graph_error(
 pub(crate) fn instancing_outcome(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ExactProbabilityGraphError> {
     use fsl_eval::simulation::model::NoClaimInstances;
     let each = claim.activation().value_type();
@@ -1612,13 +1745,13 @@ pub(crate) fn instancing_outcome(
     for value_type in claim.over().iter().map(|over| over.1).chain(each) {
         if let filament_exact::ValueType::Reference(object) = value_type {
             system
-                .check_parameter_bound(object)
+                .check_parameter_bound(object, ctx.bounds(), ctx.builder())
                 .map_err(instance_graph_error)?;
         }
     }
     for value_type in claim.over().iter().map(|over| over.1).chain(each) {
         typed = true;
-        match system.claim_instances(value_type) {
+        match system.claim_instances(value_type, ctx.bounds(), ctx.builder()) {
             Ok(_) => {}
             Err(NoClaimInstances::NotSimulated(error)) => return Err(instance_graph_error(error)),
             Err(NoClaimInstances::NoInitialState) => no_initial = true,
@@ -1627,7 +1760,7 @@ pub(crate) fn instancing_outcome(
     }
     // A claim over no object type has no instance to miss, only an initial state.
     if !typed {
-        no_initial = system.initial_iter().next().is_none();
+        no_initial = system.initial_iter().next_with(ctx).is_none();
     }
     Ok(if no_initial {
         Some(ExactProbabilityCertificateCheck::NoInitialState)
@@ -1650,7 +1783,7 @@ fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjec
 }
 
 /// One successor and its exact probability mass.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct ProbabilityEdge {
     target: ProbabilityProductKey,
     probability: Rational,
@@ -1662,14 +1795,14 @@ type ModelDistribution = (Option<crate::Schedule>, Vec<(Rational, ModelSimState)
 
 /// One checker-enumerated state. This type is private so an eventual replay
 /// facade owns graph construction instead of trusting solver data.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct CheckerState {
     terminal: Option<bool>,
     choices: Vec<ProbabilityChoice>,
 }
 
 /// The graph produced by a checker-side enumerator.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct CheckerGraph {
     initial: ProbabilityProductKey,
     initial_states: Vec<ProbabilityProductKey>,
@@ -1712,7 +1845,6 @@ fn topological_order(
     graph: &CheckerGraph,
     cancel: &Cancel,
 ) -> Result<Vec<ProbabilityProductKey>, ExactProbabilityGraphError> {
-    let zero = rational(0);
     let mut indegree = BTreeMap::new();
     for key in graph.states.keys() {
         poll_cancel(cancel)?;
@@ -1721,7 +1853,7 @@ fn topological_order(
     for state in graph.states.values() {
         for edge in state.choices.iter().flatten() {
             poll_cancel(cancel)?;
-            if edge.probability == zero {
+            if edge.probability.is_zero() {
                 continue;
             }
             let Some(count) = indegree.get_mut(&edge.target) else {
@@ -1748,7 +1880,7 @@ fn topological_order(
         };
         for edge in state.choices.iter().flatten() {
             poll_cancel(cancel)?;
-            if edge.probability == zero {
+            if edge.probability.is_zero() {
                 continue;
             }
             let Some(count) = indegree.get_mut(&edge.target) else {
@@ -1795,6 +1927,7 @@ fn check_exact_reachability(
     bound: &Bound,
     cycles: GraphCycles,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     check_reachability_values(
         graph,
@@ -1804,7 +1937,7 @@ fn check_exact_reachability(
         cycles,
         ValueRelation::Exact,
         cancel,
-        &mut GraphWork::default(),
+        &mut GraphWork::unmetered(meter),
     )
 }
 
@@ -1845,12 +1978,17 @@ impl ValueRelation {
     }
 
     /// Whether `certified` stands in this relation to the recomputed `actual`.
-    fn holds(self, certified: &Rational, actual: &Rational) -> bool {
-        match self {
+    fn holds(
+        self,
+        certified: &Rational,
+        actual: &Rational,
+        work: &GraphWork<'_, '_>,
+    ) -> Result<bool, ExactProbabilityGraphError> {
+        Ok(match self {
             Self::Exact => certified == actual,
-            Self::Lower(_) => certified <= actual,
-            Self::Upper(_) => certified >= actual,
-        }
+            Self::Lower(_) => work.cmp(certified, actual)?.is_le(),
+            Self::Upper(_) => work.cmp(certified, actual)?.is_ge(),
+        })
     }
 
     /// Whether the claim bound is tested at the initial value: for an exact
@@ -1881,42 +2019,183 @@ fn misplaced_kind() -> ExactProbabilityCertificateCheck {
     })
 }
 
-/// The checker's work meter for the graph passes of a cyclic check. The
-/// default charges nothing, for a caller that holds no meter.
-#[derive(Default)]
-struct GraphWork<'a> {
-    meter: Option<&'a mut filament_exact::Meter>,
-    /// The meter's refusal, once a charge stopped a pass: the caller reports
-    /// it in place of the pass's `LimitReached`.
-    spent: Option<Box<filament_exact::Incomplete>>,
+/// The check a graph pass runs under: its exact arithmetic always, and its
+/// visit count when `counted`. An uncounted pass is for a caller that holds
+/// no count.
+struct GraphWork<'a, 'c> {
+    check: &'a ProbabilityCheck<'c>,
+    counted: bool,
+    /// The stop that ended a pass: the caller reports it in place of the
+    /// pass's `LimitReached`.
+    spent: Option<ProbabilityDocumentError>,
 }
 
-impl<'a> GraphWork<'a> {
-    fn metered(meter: &'a mut filament_exact::Meter) -> Self {
+/// A kernel stop of a graph pass, kept as the stop of its native expansion.
+fn graph_stop(stop: filament_exact::Stop) -> ExactProbabilityGraphError {
+    ExactProbabilityGraphError::NativeConstruction(stop.into())
+}
+
+impl<'a, 'c> GraphWork<'a, 'c> {
+    /// A pass that counts its visits on `check`.
+    fn metered(check: &'a ProbabilityCheck<'c>) -> Self {
         Self {
-            meter: Some(meter),
+            check,
+            counted: true,
             spent: None,
         }
     }
 
-    /// Charge the `edges` a pass reads.
+    /// A pass that runs its arithmetic under `check` and counts no visits.
+    fn unmetered(check: &'a ProbabilityCheck<'c>) -> Self {
+        Self {
+            check,
+            counted: false,
+            spent: None,
+        }
+    }
+
+    /// Count the `edges` a pass reads, each checked before it is visited.
     fn charge(&mut self, cancel: &Cancel, edges: usize) -> Result<(), ExactProbabilityGraphError> {
-        let Some(meter) = self.meter.as_deref_mut() else {
+        if !self.counted {
             return Ok(());
-        };
-        let units = u64::try_from(edges).unwrap_or(u64::MAX);
-        let charge = filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-            .work(filament_exact::Integer::from(units));
-        meter
-            .charge(charge)
-            .map_err(|error| match cancel.tripped() {
+        }
+        self.check
+            .visit_edges(edges)
+            .map_err(|stop| match cancel.tripped() {
                 Some(cause) => ExactProbabilityGraphError::Cancelled(cause),
                 None => {
-                    self.spent = Some(Box::new(error));
+                    self.spent = Some(stop);
                     ExactProbabilityGraphError::LimitReached
                 }
             })
     }
+
+    fn rational(
+        &self,
+        operation: filament_exact::RationalArithmetic<'_>,
+    ) -> Result<Rational, ExactProbabilityGraphError> {
+        crate::certificate::exact_ops::rational(operation, self.check).map_err(graph_stop)
+    }
+
+    fn add(&self, a: &Rational, b: &Rational) -> Result<Rational, ExactProbabilityGraphError> {
+        self.rational(filament_exact::RationalArithmetic::Add(a, b))
+    }
+
+    fn sub(&self, a: &Rational, b: &Rational) -> Result<Rational, ExactProbabilityGraphError> {
+        self.rational(filament_exact::RationalArithmetic::Subtract(a, b))
+    }
+
+    fn mul(&self, a: &Rational, b: &Rational) -> Result<Rational, ExactProbabilityGraphError> {
+        self.rational(filament_exact::RationalArithmetic::Multiply(a, b))
+    }
+
+    fn div(&self, a: &Rational, b: &Rational) -> Result<Rational, ExactProbabilityGraphError> {
+        self.rational(filament_exact::RationalArithmetic::Divide(a, b))
+    }
+
+    fn cmp(&self, a: &Rational, b: &Rational) -> Result<Ordering, ExactProbabilityGraphError> {
+        crate::certificate::exact_ops::order(a, b, self.check).map_err(graph_stop)
+    }
+
+    fn copy(&self, value: &Rational) -> Result<Rational, ExactProbabilityGraphError> {
+        crate::certificate::exact_ops::copy_rational(value, self.check).map_err(graph_stop)
+    }
+
+    fn whole(&self, value: u64) -> Result<Rational, ExactProbabilityGraphError> {
+        crate::certificate::exact_ops::whole(&Integer::from(value), self.check).map_err(graph_stop)
+    }
+
+    /// Admit `extra` more entries of `values` before it grows.
+    fn grow<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ExactProbabilityGraphError> {
+        crate::certificate::exact_ops::growth(values, extra, self.check).map_err(graph_stop)
+    }
+
+    /// The least (`Minimum`) or greatest (`Maximum`) of `values`, the first
+    /// such in order; `None` for no value.
+    fn best<'v>(
+        &self,
+        values: impl IntoIterator<Item = &'v Rational>,
+        greatest: bool,
+    ) -> Result<Option<&'v Rational>, ExactProbabilityGraphError> {
+        let mut best: Option<&'v Rational> = None;
+        for value in values {
+            let replaces = match best {
+                None => true,
+                Some(held) => {
+                    let order = self.cmp(value, held)?;
+                    if greatest {
+                        order.is_gt()
+                    } else {
+                        order.is_lt()
+                    }
+                }
+            };
+            if replaces {
+                best = Some(value);
+            }
+        }
+        Ok(best)
+    }
+
+    /// The initial state whose certified value is least (`AtLeast`) or
+    /// greatest (`AtMost`), the first such in initial order: the root a claim
+    /// bound is tested at.
+    fn bound_initial<'v>(
+        &self,
+        graph: &'v CheckerGraph,
+        values: &'v BTreeMap<ProbabilityProductKey, Rational>,
+        bound: &Bound,
+    ) -> Result<Option<(&'v ProbabilityProductKey, &'v Rational)>, ExactProbabilityGraphError> {
+        let greatest = matches!(bound, Bound::AtMost(_));
+        let mut chosen: Option<(&'v ProbabilityProductKey, &'v Rational)> = None;
+        for key in &graph.initial_states {
+            let Some(value) = values.get(key) else {
+                continue;
+            };
+            let replaces = match chosen {
+                None => true,
+                Some((_, held)) => {
+                    let order = self.cmp(value, held)?;
+                    if greatest {
+                        order.is_gt()
+                    } else {
+                        order.is_lt()
+                    }
+                }
+            };
+            if replaces {
+                chosen = Some((key, value));
+            }
+        }
+        Ok(chosen)
+    }
+
+    /// A bounded copy of `certificate`.
+    fn certificate(
+        &self,
+        certificate: &ExactProbabilityCertificate,
+    ) -> Result<ExactProbabilityCertificate, ExactProbabilityGraphError> {
+        copy_certificate(certificate, self.check).map_err(graph_stop)
+    }
+}
+
+/// A bounded copy of `certificate`: each value copied under `route`, the
+/// list reserved before it grows.
+pub(crate) fn copy_certificate(
+    certificate: &ExactProbabilityCertificate,
+    route: &impl crate::certificate::exact_ops::Route,
+) -> Result<ExactProbabilityCertificate, filament_exact::Stop> {
+    let mut values = Vec::new();
+    crate::certificate::exact_ops::growth(&mut values, certificate.values.len(), route)?;
+    for entry in &certificate.values {
+        values.push(
+            fsl_replay_base::probability_certificate_data::ExactProbabilityValue {
+                state: entry.state.clone(),
+                value: crate::certificate::exact_ops::copy_rational(&entry.value, route)?,
+            },
+        );
+    }
+    Ok(ExactProbabilityCertificate { values })
 }
 
 /// FR-204 "Zero-delay cycles": the value of the end component `members`
@@ -1933,11 +2212,11 @@ fn component_exit_value(
     values: &BTreeMap<ProbabilityProductKey, Rational>,
     objective: ProbabilityObjective,
     cancel: &Cancel,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork<'_, '_>,
 ) -> Result<Result<Rational, ProbabilityProductKey>, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
-    let zero = rational(0);
-    let one = rational(1);
+    let zero = work.whole(0)?;
+    let one = work.whole(1)?;
     let member_set = members.iter().collect::<BTreeSet<_>>();
     let mut exit_values = Vec::new();
     for key in members {
@@ -1947,48 +2226,50 @@ fn component_exit_value(
         for choice in &state.choices {
             poll_cancel(cancel)?;
             work.charge(cancel, choice.len())?;
-            let mut mass = zero.clone();
-            let mut internal = zero.clone();
-            let mut outside = zero.clone();
+            let mut mass = work.copy(&zero)?;
+            let mut internal = work.copy(&zero)?;
+            let mut outside = work.copy(&zero)?;
             for edge in choice {
                 poll_cancel(cancel)?;
-                if edge.probability < zero {
+                if work.cmp(&edge.probability, &zero)?.is_lt() {
                     return Ok(Err(key.clone()));
                 }
-                if edge.probability == zero {
+                if edge.probability.is_zero() {
                     continue;
                 }
                 let Some(successor) = values.get(&edge.target) else {
                     return Ok(Err(key.clone()));
                 };
-                mass = mass.add(&edge.probability);
+                mass = work.add(&mass, &edge.probability)?;
                 if member_set.contains(&edge.target) {
-                    internal = internal.add(&edge.probability);
+                    internal = work.add(&internal, &edge.probability)?;
                 } else {
-                    outside = outside.add(&edge.probability.mul(successor));
+                    outside = work.add(&outside, &work.mul(&edge.probability, successor)?)?;
                 }
             }
             if mass != one {
                 return Ok(Err(key.clone()));
             }
-            let denominator = one.sub(&internal);
+            let denominator = work.sub(&one, &internal)?;
             if !denominator.is_zero() {
-                if let Some(value) = outside.div(&denominator) {
-                    exit_values.push(value);
-                }
+                work.grow(&mut exit_values, 1)?;
+                exit_values.push(work.div(&outside, &denominator)?);
             }
         }
     }
-    let best = match objective {
-        ProbabilityObjective::Minimum => exit_values.into_iter().min(),
-        ProbabilityObjective::Maximum => exit_values.into_iter().max(),
+    let greatest = match objective {
+        ProbabilityObjective::Minimum => false,
+        ProbabilityObjective::Maximum => true,
         ProbabilityObjective::Workload
         | ProbabilityObjective::WorkloadMinimum
         | ProbabilityObjective::WorkloadMaximum => {
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
         }
     };
-    Ok(Ok(best.unwrap_or(zero)))
+    Ok(Ok(match work.best(&exit_values, greatest)? {
+        Some(best) => work.copy(best)?,
+        None => zero,
+    }))
 }
 
 /// FR-921 item 5's stopping check: whether every scheduler reaches a
@@ -2009,9 +2290,9 @@ fn stops_for_every_scheduler(
     graph: &CheckerGraph,
     components: &[Vec<ProbabilityProductKey>],
     cancel: &Cancel,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork<'_, '_>,
 ) -> Result<Option<ProbabilityProductKey>, ExactProbabilityGraphError> {
-    let zero = rational(0);
+    let zero = work.whole(0)?;
     let keys: Vec<&ProbabilityProductKey> = graph.states.keys().collect();
     let index: BTreeMap<&ProbabilityProductKey, usize> = keys
         .iter()
@@ -2061,7 +2342,7 @@ fn stops_for_every_scheduler(
             let mut targets = Vec::new();
             for edge in choice {
                 poll_cancel(cancel)?;
-                if edge.probability <= zero {
+                if work.cmp(&edge.probability, &zero)?.is_le() {
                     continue;
                 }
                 let target = node[*index
@@ -2115,13 +2396,13 @@ fn check_reachability_values(
     cycles: GraphCycles,
     relation: ValueRelation,
     cancel: &Cancel,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
     if relation.misplaced(bound) {
         return Ok(misplaced_kind());
     }
-    let values = match certificate_values(graph, certificate, cancel, false)? {
+    let values = match certificate_values(graph, certificate, cancel, false, work.check)? {
         CertificateValues::Complete(values) => values,
         CertificateValues::Partial { .. } => {
             return Err(ExactProbabilityGraphError::ExpansionRefused)
@@ -2130,8 +2411,8 @@ fn check_reachability_values(
             return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
         }
     };
-    let zero = rational(0);
-    let one = rational(1);
+    let zero = work.whole(0)?;
+    let one = work.whole(1)?;
     let components = match cycles {
         GraphCycles::Reject => {
             topological_order(graph, cancel)?;
@@ -2155,10 +2436,11 @@ fn check_reachability_values(
             }
         };
         for key in members {
-            if !values
-                .get(key)
-                .is_some_and(|certified| relation.holds(certified, &actual))
-            {
+            let holds = match values.get(key) {
+                Some(certified) => relation.holds(certified, &actual, work)?,
+                None => false,
+            };
+            if !holds {
                 return Ok(rejected(
                     ProbabilityCertificateRule::InequalityFails,
                     key.clone(),
@@ -2173,9 +2455,9 @@ fn check_reachability_values(
         }
         let actual = if let Some(target) = state.terminal {
             if target {
-                one.clone()
+                work.copy(&one)?
             } else {
-                zero.clone()
+                work.copy(&zero)?
             }
         } else {
             if state.choices.is_empty()
@@ -2186,20 +2468,21 @@ fn check_reachability_values(
                     key.clone(),
                 ));
             }
-            let mut choice_values = Vec::with_capacity(state.choices.len());
+            let mut choice_values = Vec::new();
+            work.grow(&mut choice_values, state.choices.len())?;
             for choice in &state.choices {
                 poll_cancel(cancel)?;
-                let mut mass = zero.clone();
-                let mut value = zero.clone();
+                let mut mass = work.copy(&zero)?;
+                let mut value = work.copy(&zero)?;
                 for edge in choice {
                     poll_cancel(cancel)?;
-                    if edge.probability < zero {
+                    if work.cmp(&edge.probability, &zero)?.is_lt() {
                         return Ok(rejected(
                             ProbabilityCertificateRule::InequalityFails,
                             key.clone(),
                         ));
                     }
-                    if edge.probability == zero {
+                    if edge.probability.is_zero() {
                         continue;
                     }
                     let Some(successor) = values.get(&edge.target) else {
@@ -2208,8 +2491,8 @@ fn check_reachability_values(
                             key.clone(),
                         ));
                     };
-                    mass = mass.add(&edge.probability);
-                    value = value.add(&edge.probability.mul(successor));
+                    mass = work.add(&mass, &edge.probability)?;
+                    value = work.add(&value, &work.mul(&edge.probability, successor)?)?;
                 }
                 if mass != one {
                     return Ok(rejected(
@@ -2219,14 +2502,17 @@ fn check_reachability_values(
                 }
                 choice_values.push(value);
             }
-            match objective {
-                ProbabilityObjective::Minimum => choice_values.into_iter().min(),
-                ProbabilityObjective::Maximum => choice_values.into_iter().max(),
+            let best = match objective {
+                ProbabilityObjective::Minimum => work.best(&choice_values, false)?,
+                ProbabilityObjective::Maximum => work.best(&choice_values, true)?,
                 ProbabilityObjective::Workload
                 | ProbabilityObjective::WorkloadMinimum
-                | ProbabilityObjective::WorkloadMaximum => choice_values.into_iter().next(),
+                | ProbabilityObjective::WorkloadMaximum => choice_values.first(),
+            };
+            match best {
+                Some(best) => work.copy(best)?,
+                None => work.copy(&zero)?,
             }
-            .unwrap_or_else(|| zero.clone())
         };
         let Some(certified) = values.get(key) else {
             return Ok(rejected(ProbabilityCertificateRule::Malformed, key.clone()));
@@ -2237,7 +2523,7 @@ fn check_reachability_values(
         } else {
             relation
         };
-        if !state_relation.holds(certified, &actual) {
+        if !state_relation.holds(certified, &actual, work)? {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
                 key.clone(),
@@ -2245,32 +2531,13 @@ fn check_reachability_values(
         }
     }
 
-    let initial_key = graph
-        .initial_states
-        .iter()
-        .filter_map(|key| values.get(key).map(|value| (key, value)))
-        .reduce(|left, right| match bound {
-            Bound::AtLeast(_) => {
-                if left.1 <= right.1 {
-                    left
-                } else {
-                    right
-                }
-            }
-            Bound::AtMost(_) => {
-                if left.1 >= right.1 {
-                    left
-                } else {
-                    right
-                }
-            }
-        })
+    let (initial_key, initial) = work
+        .bound_initial(graph, &values, bound)?
         .ok_or(ExactProbabilityGraphError::NoInitialState)?;
-    let (initial_key, initial) = initial_key;
     let meets_bound = !relation.tests_threshold()
         || match bound {
-            Bound::AtLeast(threshold) => initial >= threshold,
-            Bound::AtMost(threshold) => initial <= threshold,
+            Bound::AtLeast(threshold) => work.cmp(initial, threshold)?.is_ge(),
+            Bound::AtMost(threshold) => work.cmp(initial, threshold)?.is_le(),
         };
     if !meets_bound {
         return Ok(rejected(
@@ -2279,20 +2546,20 @@ fn check_reachability_values(
         ));
     }
     poll_cancel(cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
             document: None,
-            value: initial.clone(),
-            certificate: certificate.clone(),
+            value: work.copy(initial)?,
+            certificate: work.certificate(certificate)?,
             side: match bound {
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        }),
-    ))
+        },
+    )))
 }
 
 /// How the certificate's values relate to the terminal-reward equations.
@@ -2343,10 +2610,10 @@ fn check_exact_terminal_rewards(
     activated: &BTreeSet<ProbabilityProductKey>,
     order: TerminalOrder,
     cancel: &Cancel,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
-    let values = match certificate_values(graph, certificate, cancel, false)? {
+    let values = match certificate_values(graph, certificate, cancel, false, work.check)? {
         CertificateValues::Complete(values) => values,
         CertificateValues::Partial { .. } => {
             return Err(ExactProbabilityGraphError::ExpansionRefused)
@@ -2379,10 +2646,11 @@ fn check_exact_terminal_rewards(
             }
         };
         for key in members {
-            if !values
-                .get(key)
-                .is_some_and(|certified| relation.holds(certified, &actual))
-            {
+            let holds = match values.get(key) {
+                Some(certified) => relation.holds(certified, &actual, work)?,
+                None => false,
+            };
+            if !holds {
                 return Ok(rejected(
                     ProbabilityCertificateRule::InequalityFails,
                     key.clone(),
@@ -2391,17 +2659,18 @@ fn check_exact_terminal_rewards(
             collapsed.insert(key);
         }
     }
-    let zero = rational(0);
-    let one = rational(1);
+    let zero = work.whole(0)?;
+    let one = work.whole(1)?;
     for (key, state) in &graph.states {
         poll_cancel(cancel)?;
         if collapsed.contains(key) {
             continue;
         }
         let actual = if state.terminal.is_some() {
-            rewards.get(key).cloned().unwrap_or_else(|| zero.clone())
+            work.copy(rewards.get(key).unwrap_or(&zero))?
         } else {
-            let Some((best, _)) = choice_values(state, &values, objective, &zero, &one, cancel)?
+            let Some((best, _)) =
+                choice_values(state, &values, objective, &zero, &one, cancel, work)?
             else {
                 return Ok(rejected(
                     ProbabilityCertificateRule::InequalityFails,
@@ -2417,9 +2686,10 @@ fn check_exact_terminal_rewards(
         } else {
             relation
         };
-        let sound = match reading {
-            RewardValues::Exact => certified.is_some_and(|value| relation.holds(value, &actual)),
-            RewardValues::StrictUpper => certified.is_some_and(|value| *value >= actual),
+        let sound = match (reading, certified) {
+            (_, None) => false,
+            (RewardValues::Exact, Some(value)) => relation.holds(value, &actual, work)?,
+            (RewardValues::StrictUpper, Some(value)) => work.cmp(value, &actual)?.is_ge(),
         };
         if !sound {
             return Ok(rejected(
@@ -2428,52 +2698,36 @@ fn check_exact_terminal_rewards(
             ));
         }
     }
-    let (initial_key, initial) = graph
-        .initial_states
-        .iter()
-        .filter_map(|key| values.get(key).map(|value| (key, value)))
-        .reduce(|left, right| match bound {
-            Bound::AtLeast(_) => {
-                if left.1 <= right.1 {
-                    left
-                } else {
-                    right
-                }
-            }
-            Bound::AtMost(_) => {
-                if left.1 >= right.1 {
-                    left
-                } else {
-                    right
-                }
-            }
-        })
+    let (initial_key, initial) = work
+        .bound_initial(graph, &values, bound)?
         .ok_or(ExactProbabilityGraphError::NoInitialState)?;
     let initial_key = initial_key.clone();
     let meets_bound = match (bound, reading) {
-        (Bound::AtLeast(threshold), RewardValues::Exact) => initial >= threshold,
-        (Bound::AtMost(threshold), RewardValues::Exact) => initial <= threshold,
-        (Bound::AtMost(threshold), RewardValues::StrictUpper) => initial < threshold,
+        (Bound::AtLeast(threshold), RewardValues::Exact) => work.cmp(initial, threshold)?.is_ge(),
+        (Bound::AtMost(threshold), RewardValues::Exact) => work.cmp(initial, threshold)?.is_le(),
+        (Bound::AtMost(threshold), RewardValues::StrictUpper) => {
+            work.cmp(initial, threshold)?.is_lt()
+        }
         // An upper certificate cannot prove a lower bound.
         (Bound::AtLeast(_), RewardValues::StrictUpper) => {
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
         }
     };
-    let accepted = |value: &Rational| {
-        Ok(ExactProbabilityCertificateCheck::Accepted(
-            Box::new(ExactProbabilityAcceptance {
+    let accepted = |value: &Rational, work: &GraphWork<'_, '_>| {
+        Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+            ExactProbabilityAcceptance {
                 initial_values: None,
                 bound: None,
                 policy: Vec::new(),
                 document: None,
-                value: value.clone(),
-                certificate: certificate.clone(),
+                value: work.copy(value)?,
+                certificate: work.certificate(certificate)?,
                 side,
-            }),
-        ))
+            },
+        )))
     };
     if meets_bound || !relation.tests_threshold() {
-        return accepted(initial);
+        return accepted(initial, work);
     }
     let at_threshold = matches!(bound, Bound::AtLeast(t) | Bound::AtMost(t) if t == initial);
     if reading != RewardValues::StrictUpper || !at_threshold {
@@ -2508,7 +2762,8 @@ fn check_exact_terminal_rewards(
             let Some(own) = values.get(key) else {
                 return Err(ExactProbabilityGraphError::MissingSuccessor);
             };
-            let Some((_, each)) = choice_values(state, &values, objective, &zero, &one, cancel)?
+            let Some((_, each)) =
+                choice_values(state, &values, objective, &zero, &one, cancel, work)?
             else {
                 continue;
             };
@@ -2517,7 +2772,7 @@ fn check_exact_terminal_rewards(
                     continue;
                 }
                 for edge in choice {
-                    if edge.probability != zero && seen.insert(edge.target.clone()) {
+                    if !edge.probability.is_zero() && seen.insert(edge.target.clone()) {
                         next.insert(edge.target.clone());
                     }
                 }
@@ -2525,7 +2780,7 @@ fn check_exact_terminal_rewards(
         }
         layer = next;
     }
-    accepted(initial)
+    accepted(initial, work)
 }
 
 /// The expectation of each choice of a nonterminal state under `values` and
@@ -2539,28 +2794,30 @@ fn choice_values(
     zero: &Rational,
     one: &Rational,
     cancel: &Cancel,
+    work: &GraphWork<'_, '_>,
 ) -> Result<Option<(Rational, Vec<Rational>)>, ExactProbabilityGraphError> {
     if state.choices.is_empty() {
         return Ok(None);
     }
-    let mut each = Vec::with_capacity(state.choices.len());
+    let mut each = Vec::new();
+    work.grow(&mut each, state.choices.len())?;
     for choice in &state.choices {
         poll_cancel(cancel)?;
-        let mut mass = zero.clone();
-        let mut value = zero.clone();
+        let mut mass = work.copy(zero)?;
+        let mut value = work.copy(zero)?;
         for edge in choice {
             poll_cancel(cancel)?;
-            if edge.probability < *zero {
+            if work.cmp(&edge.probability, zero)?.is_lt() {
                 return Ok(None);
             }
-            if edge.probability == *zero {
+            if edge.probability.is_zero() {
                 continue;
             }
             let Some(successor) = values.get(&edge.target) else {
                 return Ok(None);
             };
-            mass = mass.add(&edge.probability);
-            value = value.add(&edge.probability.mul(successor));
+            mass = work.add(&mass, &edge.probability)?;
+            value = work.add(&value, &work.mul(&edge.probability, successor)?)?;
         }
         if mass != *one {
             return Ok(None);
@@ -2568,8 +2825,8 @@ fn choice_values(
         each.push(value);
     }
     let best = match objective {
-        ProbabilityObjective::Minimum => each.iter().min(),
-        ProbabilityObjective::Maximum => each.iter().max(),
+        ProbabilityObjective::Minimum => work.best(&each, false)?,
+        ProbabilityObjective::Maximum => work.best(&each, true)?,
         ProbabilityObjective::Workload if each.len() == 1 => each.first(),
         ProbabilityObjective::Workload => {
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
@@ -2578,7 +2835,13 @@ fn choice_values(
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
         }
     };
-    Ok(best.cloned().map(|best| (best, each)))
+    match best {
+        Some(best) => {
+            let best = work.copy(best)?;
+            Ok(Some((best, each)))
+        }
+        None => Ok(None),
+    }
 }
 
 enum CertificateValues {
@@ -2596,6 +2859,7 @@ fn certificate_values(
     certificate: &ExactProbabilityCertificate,
     cancel: &Cancel,
     allow_partial_lower: bool,
+    route: &(impl crate::certificate::exact_ops::Route + ?Sized),
 ) -> Result<CertificateValues, ExactProbabilityGraphError> {
     let mut values = BTreeMap::new();
     let mut previous = None;
@@ -2610,10 +2874,9 @@ fn certificate_values(
             ));
         }
         previous = Some(entry.state.clone());
-        if values
-            .insert(entry.state.clone(), entry.value.clone())
-            .is_some()
-        {
+        let value = crate::certificate::exact_ops::copy_rational(&entry.value, route)
+            .map_err(graph_stop)?;
+        if values.insert(entry.state.clone(), value).is_some() {
             return Ok(CertificateValues::Rejected(
                 ProbabilityCertificateRejection {
                     rule: ProbabilityCertificateRule::Malformed,
@@ -2634,9 +2897,11 @@ fn certificate_values(
     if values.len() != graph.states.len() && allow_partial_lower {
         let named = values.keys().cloned().collect::<BTreeSet<_>>();
         for key in graph.states.keys() {
-            values
-                .entry(key.clone())
-                .or_insert_with(|| Rational::from_integer(0_i64.into()));
+            if !values.contains_key(key) {
+                let zero = crate::certificate::exact_ops::whole(&Integer::from(0_u64), route)
+                    .map_err(graph_stop)?;
+                values.insert(key.clone(), zero);
+            }
         }
         return Ok(CertificateValues::Partial { values, named });
     }
@@ -2674,8 +2939,9 @@ fn nonprogressive_end_components_by_kind(
     graph: &CheckerGraph,
     cancel: &Cancel,
     costs: Option<&BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>>,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork<'_, '_>,
 ) -> Result<Vec<(ComponentKind, Vec<ProbabilityProductKey>)>, ExactProbabilityGraphError> {
+    let zero = work.whole(0)?;
     let mut found: Vec<(ComponentKind, Vec<ProbabilityProductKey>)> = Vec::new();
     for members in end_components(graph, cancel, costs, ComponentKind::ZeroTime, work)? {
         found.push((ComponentKind::ZeroTime, members));
@@ -2695,15 +2961,19 @@ fn nonprogressive_end_components_by_kind(
                 .get(key)
                 .ok_or(ExactProbabilityGraphError::MissingSuccessor)?;
             for choice in &state.choices {
-                let inside = choice
-                    .iter()
-                    .filter(|edge| edge.probability > rational(0))
-                    .all(|edge| set.contains(&edge.target));
-                if !inside {
+                let mut positive = Vec::new();
+                work.grow(&mut positive, choice.len())?;
+                for edge in choice {
+                    if work.cmp(&edge.probability, &zero)?.is_gt() {
+                        positive.push(edge);
+                    }
+                }
+                if !positive.iter().all(|edge| set.contains(&edge.target)) {
                     continue;
                 }
-                for edge in choice.iter().filter(|edge| edge.probability > rational(0)) {
+                for edge in positive {
                     if let Some(to) = index.get(&edge.target) {
+                        work.grow(&mut edges, 1)?;
                         edges.push((from, *to));
                     }
                 }
@@ -2744,7 +3014,7 @@ fn nonprogressive_end_components(
     graph: &CheckerGraph,
     cancel: &Cancel,
     costs: Option<&BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>>,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork<'_, '_>,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ExactProbabilityGraphError> {
     Ok(
         nonprogressive_end_components_by_kind(graph, cancel, costs, work)?
@@ -2761,7 +3031,7 @@ fn end_components(
     cancel: &Cancel,
     costs: Option<&BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>>,
     kind: ComponentKind,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork<'_, '_>,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ExactProbabilityGraphError> {
     let keys = graph.states.keys().cloned().collect::<Vec<_>>();
     let indices = keys
@@ -2771,7 +3041,7 @@ fn end_components(
         .collect::<BTreeMap<_, _>>();
     let mut pending = vec![(0..keys.len()).collect::<BTreeSet<_>>()];
     let mut result: Vec<Vec<ProbabilityProductKey>> = Vec::new();
-    let zero = rational(0);
+    let zero = work.whole(0)?;
     while let Some(mut candidate) = pending.pop() {
         loop {
             poll_cancel(cancel)?;
@@ -2794,10 +3064,13 @@ fn end_components(
                         key,
                         choice,
                         choice_costs,
-                        &candidate,
-                        &indices,
+                        ComponentView {
+                            candidate: &candidate,
+                            indices: &indices,
+                        },
                         &zero,
                         kind,
+                        work,
                     )? {
                         has_internal_action = true;
                         break;
@@ -2837,14 +3110,20 @@ fn end_components(
                     key,
                     choice,
                     choice_costs,
-                    &candidate,
-                    &indices,
+                    ComponentView {
+                        candidate: &candidate,
+                        indices: &indices,
+                    },
                     &zero,
                     kind,
+                    work,
                 )? {
                     continue;
                 }
-                for edge in choice.iter().filter(|edge| edge.probability > zero) {
+                for edge in choice {
+                    if !work.cmp(&edge.probability, &zero)?.is_gt() {
+                        continue;
+                    }
                     let target = *indices
                         .get(&edge.target)
                         .ok_or(ExactProbabilityGraphError::MissingSuccessor)?;
@@ -2864,21 +3143,28 @@ fn end_components(
     Ok(result)
 }
 
+/// A candidate component and the graph indices of its states.
+struct ComponentView<'a> {
+    candidate: &'a BTreeSet<usize>,
+    indices: &'a BTreeMap<ProbabilityProductKey, usize>,
+}
+
 fn internal_nonprogressive_choice(
     source: &ProbabilityProductKey,
     choice: &ProbabilityChoice,
     costs: Option<&[Rational]>,
-    candidate: &BTreeSet<usize>,
-    indices: &BTreeMap<ProbabilityProductKey, usize>,
+    component: ComponentView<'_>,
     zero: &Rational,
     kind: ComponentKind,
+    work: &GraphWork<'_, '_>,
 ) -> Result<bool, ExactProbabilityGraphError> {
+    let ComponentView { candidate, indices } = component;
     let mut has_support = false;
     let clocks = timed_clock_count(source);
     let has_deadline = timed_has_deadline(source);
     let mut positive_cost = false;
     for (edge_index, edge) in choice.iter().enumerate() {
-        if edge.probability <= *zero {
+        if work.cmp(&edge.probability, zero)?.is_le() {
             continue;
         }
         has_support = true;
@@ -2973,8 +3259,18 @@ fn rejected(
     })
 }
 
-fn rational(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+/// A model state key refusal as a graph error: a kernel stop keeps its stop.
+pub(crate) fn state_key_error(
+    error: fsl_eval::simulation::StateKeyError,
+) -> ExactProbabilityGraphError {
+    match error {
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            ExactProbabilityGraphError::NativeConstruction(stop.into())
+        }
+        fsl_eval::simulation::StateKeyError::Encoding(_) => {
+            ExactProbabilityGraphError::ExpansionRefused
+        }
+    }
 }
 
 #[cfg(test)]

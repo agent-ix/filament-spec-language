@@ -6,7 +6,7 @@
 //! key and observation identity, and the valuations read there. The blocks
 //! are chained: link `i` is the digest of `[link i-1, block i]`, from an
 //! empty link. The identity is the digest of the clause, profile and clock,
-//! the last link and the block count, the progress and the meter ceilings.
+//! the last link and the block count, the progress and the value limits.
 //! A block is chained once no later evaluation can read another valuation
 //! at its position, so [`IdentityStream`] carries the chain and a report
 //! chains only the blocks still open: the batch run and the carried run
@@ -15,7 +15,7 @@
 //! (ADR-013 §2).
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use filament_semantic_value::catalog::InternalFault;
 
 use super::cover::{ClockCover, StampInterval};
@@ -165,7 +165,7 @@ struct Head<'a> {
     blocks: u64,
     progress: &'a WindowProgress,
     lateness: &'a Lateness,
-    ceilings: &'a ScalarLimits,
+    ceilings: &'a ValueLimits,
 }
 
 fn closure(value: ProgressClosure) -> &'static str {
@@ -178,7 +178,7 @@ fn closure(value: ProgressClosure) -> &'static str {
 impl Encode for Head<'_> {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         writer.begin_array()?;
-        writer.string("filament.fsl.finite-window-result/v2")?;
+        writer.string("filament.fsl.finite-window-result/v3")?;
         writer.string(self.clause_identity)?;
         writer.string(self.profile)?;
         writer.string(&self.clock.unit)?;
@@ -222,8 +222,6 @@ impl Encode for Head<'_> {
             ceilings.normalized_scalars,
             ceilings.unit_edges,
             ceilings.value_occurrences,
-            ceilings.work_units,
-            ceilings.result_units,
         ] {
             count(writer, u128::from(ceiling))?;
         }
@@ -272,7 +270,7 @@ impl IdentityStream {
         clock: &WindowClock,
         open: &[Block<'_>],
         (progress, lateness): (&WindowProgress, &Lateness),
-        ceilings: &ScalarLimits,
+        ceilings: &ValueLimits,
     ) -> Result<ResultIdentity, InternalFault> {
         let mut chain = self.clone();
         for block in open {

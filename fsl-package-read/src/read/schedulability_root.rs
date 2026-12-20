@@ -19,7 +19,9 @@ use filament_contract_model::{
     CheckedSchedulabilityClaimRef, CheckedSemanticNodeV2, ClaimForm,
 };
 
-use filament_exact::{Origin, Role};
+use filament_exact::{Bounds, Stop, StorageBudget};
+
+use super::unless_stopped;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
@@ -70,43 +72,67 @@ fn is_schedulability(node: &CheckedSemanticNodeV2) -> bool {
         == Some(CheckedNodeKind::Claim(ClaimForm::Schedulability))
 }
 
-fn triple(key: &filament_exact::NodeKey, ordinal: u64) -> OccurrenceKey {
-    OccurrenceKey::new(
+fn triple(
+    key: &filament_exact::NodeKey,
+    ordinal: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<OccurrenceKey, Stop> {
+    Ok(OccurrenceKey::new(
         key.clone(),
-        Origin::new(Role::new(CheckedOccurrenceRole::Claim.as_wire()), ordinal),
-    )
+        crate::exact::origin(CheckedOccurrenceRole::Claim.as_wire(), ordinal, bounds, storage)?,
+    ))
 }
 
 /// Every declaration of every schedulability claim of `package`: one
 /// [`SchedulabilityRoot`] per `claim` occurrence, in IR's canonical order.
-pub fn schedulability_roots(
-    package: &CheckedPackageV2,
-) -> Result<Vec<SchedulabilityRoot<'_>>, InternalFault> {
-    let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
-    package
-        .schedulability_claims()
-        .map(|claim| {
-            let key = graph.key(claim.declaration()).map_err(|_| NODE_ID_FAULT)?;
-            Ok(SchedulabilityRoot {
-                occurrence: triple(&key, claim.occurrence().ordinal),
-                claim,
-            })
-        })
-        .collect()
+///
+/// # Errors
+/// A broken admission invariant (inner); a stop of `bounds` or `storage`
+/// (outer).
+pub fn schedulability_roots<'a>(
+    package: &'a CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Vec<SchedulabilityRoot<'a>>, InternalFault>, Stop> {
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+        Ok(graph) => graph,
+        Err(fault) => return Ok(Err(fault)),
+    };
+    let mut roots = Vec::new();
+    for claim in package.schedulability_claims() {
+        let key = match unless_stopped(graph.key(claim.declaration(), bounds, storage), || {
+            NODE_ID_FAULT
+        })? {
+            Ok(key) => key,
+            Err(fault) => return Ok(Err(fault)),
+        };
+        roots.push(SchedulabilityRoot {
+            occurrence: triple(&key, claim.occurrence().ordinal, bounds, storage)?,
+            claim,
+        });
+    }
+    Ok(Ok(roots))
 }
 
 /// Resolve the schedulability claim `triple` in `package`: the declaration
 /// it names, or [`ClauseRootUnresolved`] at `triple` when it names no
 /// `claim` occurrence of a `claim`/`schedulability` node of the package
-/// (FR-454 "Behavior").
+/// (FR-454 "Behavior"). A broken admission invariant is the middle
+/// `Result`; a stop of `bounds` or `storage` the outer one.
 pub fn resolve_schedulability_root<'a>(
     package: &'a CheckedPackageV2,
     triple: &OccurrenceKey,
-) -> Result<Result<SchedulabilityRoot<'a>, ClauseRootUnresolved>, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Result<SchedulabilityRoot<'a>, ClauseRootUnresolved>, InternalFault>, Stop> {
     let unresolved = || ClauseRootUnresolved {
         root: triple.clone(),
     };
-    let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+        Ok(graph) => graph,
+        Err(fault) => return Ok(Err(fault)),
+    };
     let Some(node) = graph
         .index_of(triple.node())
         .and_then(|at| {
@@ -117,21 +143,19 @@ pub fn resolve_schedulability_root<'a>(
         })
         .filter(|node| is_schedulability(node))
     else {
-        return Ok(Err(unresolved()));
+        return Ok(Ok(Err(unresolved())));
     };
     if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
         != Some(CheckedOccurrenceRole::Claim)
     {
-        return Ok(Err(unresolved()));
+        return Ok(Ok(Err(unresolved())));
     }
     let found = package.schedulability_claims().find(|claim| {
         claim.declaration() == &node.node_id
             && claim.occurrence().ordinal == triple.origin().ordinal()
     });
-    Ok(found
-        .ok_or_else(unresolved)
-        .map(|claim| SchedulabilityRoot {
-            occurrence: triple.clone(),
-            claim,
-        }))
+    Ok(Ok(found.ok_or_else(unresolved).map(|claim| SchedulabilityRoot {
+        occurrence: triple.clone(),
+        claim,
+    })))
 }

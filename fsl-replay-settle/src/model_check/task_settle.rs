@@ -29,6 +29,19 @@ pub enum TaskTerminalRefusal {
     OutputAdmission(OutputAdmissionFailure),
 }
 
+/// The task-product counterexample to replay and the checked subject and
+/// claim it refutes.
+pub struct TaskCounterexample<'r, 's> {
+    /// The checked subject the run explored.
+    pub subject: &'r CheckedSubject<'s>,
+    /// The refuted claim.
+    pub claim: &'r OccurrenceKey,
+    /// The run's live-clock ceiling.
+    pub max_clocks: NonZeroU64,
+    /// The counterexample the run reported.
+    pub payload: &'r TemporalCounterexample<TaskProductTransition>,
+}
+
 /// Independently replay the request data and seal its refutation immediately.
 /// An observation returned by a caller is never accepted as authority.
 /// The original replay meter, identity and cancellation are used unchanged;
@@ -37,13 +50,16 @@ pub enum TaskTerminalRefusal {
 pub fn settle_task_counterexample(
     request_index: RequestIndex,
     backend: BackendId,
-    subject: &CheckedSubject<'_>,
-    claim: &OccurrenceKey,
-    max_clocks: NonZeroU64,
-    payload: &TemporalCounterexample<TaskProductTransition>,
-    resources: &mut TaskReplayResources<'_>,
+    counterexample: TaskCounterexample<'_, '_>,
+    resources: &mut TaskReplayResources<'_, '_>,
     output: &mut OutputAdmission,
 ) -> Result<Option<crate::TerminalRecord>, TaskTerminalRefusal> {
+    let TaskCounterexample {
+        subject,
+        claim,
+        max_clocks,
+        payload,
+    } = counterexample;
     let result =
         replay_task_product_counterexample(subject, claim, max_clocks, payload, resources)?;
     if !matches!(
@@ -68,10 +84,12 @@ pub fn settle_task_counterexample(
     let record = crate::settling::refuted_record(request_index, backend, None);
     let context = crate::settling::transfer_context(
         owner,
-        claim,
-        &subject.binding,
-        None,
-        false,
+        crate::settling::TransferSubject {
+            claim,
+            binding: &subject.binding,
+            abstract_initial: None,
+            stutter_closure: false,
+        },
         &TerminalValue::Refuted,
         filament_checked::model::capability::Capability::Schedulability,
         None,

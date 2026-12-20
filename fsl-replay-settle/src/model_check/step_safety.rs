@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked per-query simulation settlement and its separate aggregate safety.
 
-use filament_exact::Cancel;
 use filament_semantic_value::step_simulation::StepObligation;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_replay_base::limits::CertificateCheckLimits;
 use fsl_replay_base::model_check::settle::vocabulary::Row;
@@ -52,7 +52,6 @@ pub struct StepCertification<'r, 'p> {
     output_owner: OutputAdmission,
     request: &'r RefinementSmtRequest<'p>,
     entries: &'r [StepSimulationEntry],
-    cancel: &'r Cancel,
 }
 
 impl std::fmt::Debug for StepCertification<'_, '_> {
@@ -145,7 +144,7 @@ pub fn certify_step_records<'r, 'p>(
     request: &'r RefinementSmtRequest<'p>,
     certificate: Option<&RefinementSmtCertificate>,
     limits: &CertificateCheckLimits,
-    cancel: &'r Cancel,
+    ctx: &mut EvalContext<'_>,
     mut output_owner: OutputAdmission,
 ) -> Result<StepCertification<'r, 'p>, StepCertificationError> {
     let entries = request
@@ -166,7 +165,7 @@ pub fn certify_step_records<'r, 'p>(
         return Err(StepCertificationError::Selection);
     }
     let check = certificate
-        .map(|certificate| check_refinement_smt_proof(request, certificate, limits, cancel));
+        .map(|certificate| check_refinement_smt_proof(request, certificate, limits, ctx));
     let (standing, rejection) = match check {
         Some(Ok(SmtProofCheck::NativeConstruction(stop))) => {
             return Err(StepCertificationError::NativeConstruction(stop))
@@ -183,6 +182,15 @@ pub fn certify_step_records<'r, 'p>(
                 .map_err(StepCertificationError::OutputAdmission)?;
             (BackendCertificate::StoppedShared(Arc::new(cause)), None)
         }
+        Some(Ok(SmtProofCheck::Kernel(stop))) => match crate::settling::ctx_stop_cause(ctx, stop) {
+            Some(cause) => {
+                output_owner
+                    .admit_output_materialization(shared_cause_layout_bytes())
+                    .map_err(StepCertificationError::OutputAdmission)?;
+                (BackendCertificate::StoppedShared(Arc::new(cause)), None)
+            }
+            None => (BackendCertificate::Fault, None),
+        },
         Some(Ok(SmtProofCheck::Fault(_))) => (BackendCertificate::Fault, None),
     };
     let rejected = match rejection {
@@ -199,7 +207,6 @@ pub fn certify_step_records<'r, 'p>(
         output_owner,
         request,
         entries,
-        cancel,
     })
 }
 
@@ -317,6 +324,7 @@ pub fn settle_step_records(
     hypotheses: &[HypothesisVerdict<'_>],
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
     replay_initial: Option<InitialRefinementReplay<'_>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepRecordsSettlement, StepSimulationRefusal> {
     if verdicts.len() != certification.entries.len() {
         return Err(StepSimulationRefusal::RecordCount {
@@ -345,7 +353,7 @@ pub fn settle_step_records(
     {
         return Err(StepSimulationRefusal::Hypotheses);
     }
-    fold_selected_records(verdicts, certification, hypotheses, replay_initial)
+    fold_selected_records(verdicts, certification, hypotheses, replay_initial, ctx)
 }
 
 /// Fold effective decisions only after the public entry has authenticated
@@ -356,6 +364,7 @@ fn fold_selected_records(
     mut certification: StepCertification<'_, '_>,
     hypotheses: &[HypothesisVerdict<'_>],
     replay_initial: Option<InitialRefinementReplay<'_>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepRecordsSettlement, StepSimulationRefusal> {
     let bytes = verdicts
         .len()
@@ -415,8 +424,14 @@ fn fold_selected_records(
             }
         });
     }
-    let safety = match decisive_row(verdicts, hypotheses, &mut certification, replay_initial)
-        .map_err(StepSimulationRefusal::Settlement)?
+    let safety = match decisive_row(
+        verdicts,
+        hypotheses,
+        &mut certification,
+        replay_initial,
+        ctx,
+    )
+    .map_err(StepSimulationRefusal::Settlement)?
     {
         Some(row) => StepSafety::Settlement(Box::new(settled(row))),
         None => match records.iter().position(|row| row.certification().is_none()) {
@@ -570,12 +585,13 @@ fn decisive_row(
     hypotheses: &[HypothesisVerdict<'_>],
     certification: &mut StepCertification<'_, '_>,
     replay_initial: Option<InitialRefinementReplay<'_>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Row>, ModelCheckSettlementError> {
     if matches!(verdicts[0].decision, EffectiveStepDecision::Counterexample) {
         let replayed = match replay_initial {
             Some(candidate) if candidate.record == 0 && candidate.query == QueryPart::Base =>
                 fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-                    certification.request, candidate.initial, candidate.payload, certification.cancel, &mut certification.output_owner,
+                    certification.request, candidate.initial, candidate.payload, ctx, &mut certification.output_owner,
                 ),
             _ => Ok(RefinementTraceSettlement::Inconclusive(initial_no_value_cause())),
         };
@@ -584,7 +600,7 @@ fn decisive_row(
             Ok(RefinementTraceSettlement::Reproduced { .. }) => row_inconclusive(InconclusiveCause::ReplayParity(initial_no_value_cause())),
             Ok(RefinementTraceSettlement::Inconclusive(cause)) => row_inconclusive(InconclusiveCause::ReplayParity(cause)),
             Ok(RefinementTraceSettlement::Stopped(reached)) => row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
-            Err(ReplayRefusal::Cancelled(source)) => row_stopped_run(IncompleteCause::Cancelled { source }, None),
+            Err(ReplayRefusal::Stopped(stop)) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
             Err(refusal) => row_refused(refusal)?,
         }));
     }

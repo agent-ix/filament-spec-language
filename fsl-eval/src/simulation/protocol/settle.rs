@@ -11,12 +11,14 @@
 //! evaluator does not decide ends the settling with its finding instead of
 //! a rest point, and the step that caused it is not taken.
 
+use crate::context::EvalContext;
 use filament_checked::model::protocol::ControlStep;
 use std::ops::ControlFlow;
 
 use filament_checked::model::protocol::ProtocolNodeId;
 
 use filament_checked::CheckedBody;
+use filament_exact::StorageBox;
 use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
@@ -56,6 +58,12 @@ impl From<ExpansionStop> for SettleError {
     }
 }
 
+impl From<filament_exact::Stop> for SettleError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop.into())
+    }
+}
+
 impl From<SettleError> for ExpansionStop {
     fn from(error: SettleError) -> Self {
         match error {
@@ -82,6 +90,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         node: ProtocolNodeId,
         model: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<filament_exact::Value>, ExpansionStop> {
         let Some(target) = self
             .loop_proof_target
@@ -95,7 +104,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .as_ref()
             .ok_or_else(|| ProtocolRefusal::fault("a-loop-proof-target-has-proof"))
             .map_err(ExpansionStop::from)?;
-        let frame = self.frame(instance, path, node);
+        let frame = self.frame(instance, path, node, ctx)?;
         let evaluation = match proof {
             super::program::LoopProof::Source(proof) => self.evaluate_loop_value(
                 match target.kind {
@@ -104,6 +113,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 },
                 frame,
                 model,
+                ctx,
             )?,
             super::program::LoopProof::Package(proof) => self.evaluate_package_loop_value(
                 match target.kind {
@@ -112,6 +122,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 },
                 frame,
                 model,
+                ctx,
             )?,
         };
         match target.kind {
@@ -168,7 +179,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         &value,
                         variant_type,
                         self.model.value_typing(),
-                    ) {
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(ExpansionStop::from_stop)?
+                    {
                         Some(std::cmp::Ordering::Greater) => {}
                         Some(_) => {
                             instance.loop_proof_violation.get_or_insert(
@@ -190,7 +205,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         previous,
                         variant_type,
                         self.model.value_typing(),
-                    ) {
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(ExpansionStop::from_stop)?
+                    {
                         instance.loop_proof_violation.get_or_insert(
                             super::ProtocolLoopProofViolation {
                                 repeat: node,
@@ -217,6 +236,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         mut cursor: Cursor,
         model: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Settled, SettleError> {
         // Each move enters a child, leaves a node for its parent's
         // continuation or passes a `repeat`'s guard. A `repeat` body takes a
@@ -257,11 +277,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     ControlStep::Await => return Ok(Settled::Rest(Rest::Await(node))),
                     ControlStep::Check => {
                         let decision = if let Some(condition) = self.program.checks.get(&node) {
-                            self.decide(instance, path, node, condition, model)?
+                            self.decide(instance, path, node, condition, model, ctx)?
                         } else {
-                            let frame = self.frame(instance, path, node);
+                            let frame = self.frame(instance, path, node, ctx)?;
                             match self
-                                .evaluate_package_control(node, frame, model)?
+                                .evaluate_package_control(node, frame, model, ctx)?
                                 .ok_or_else(|| ProtocolRefusal::fault("a-check-has-a-condition"))?
                             {
                                 ClauseEvaluationVerdict::True => Decision::Value(true),
@@ -285,18 +305,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             .ok_or_else(|| ProtocolRefusal::fault("a-choice-has-cases"))?;
                         let mut entered = None;
                         for (case, guard) in cases {
-                            #[cfg(feature = "test-support")]
-                            {
-                                use crate::simulation::model::finite_replay_probe::{visit, ReplayWorkEvent};
-                                visit(&self.model, ReplayWorkEvent::Guard);
-                            }
                             let decision = match guard {
                                 super::program::ChoiceGuard::Source(guard) => {
-                                    self.decide(instance, path, node, guard, model)?
+                                    self.decide(instance, path, node, guard, model, ctx)?
                                 }
                                 super::program::ChoiceGuard::Package(slot) => {
-                                    let frame = self.frame(instance, path, node);
-                                    match self.evaluate_package_slot(slot, frame, model)? {
+                                    let frame = self.frame(instance, path, node, ctx)?;
+                                    match self.evaluate_package_slot(slot, frame, model, ctx)? {
                                         ClauseEvaluationVerdict::True => Decision::Value(true),
                                         ClauseEvaluationVerdict::False => Decision::Value(false),
                                         ClauseEvaluationVerdict::Undecided(outcome) => {
@@ -344,15 +359,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 },
                 Cursor::Guard(node) => {
                     let repeat = self.program.repeat(node)?;
-                    let variant = self.loop_proof_decision(instance, path, node, model)?;
+                    let variant = self.loop_proof_decision(instance, path, node, model, ctx)?;
                     let decision = match &repeat.guard {
                         super::program::LoopGuard::Source(guard) => {
-                            self.decide(instance, path, node, guard, model)?
+                            self.decide(instance, path, node, guard, model, ctx)?
                         }
                         super::program::LoopGuard::Package => {
-                            let frame = self.frame(instance, path, node);
+                            let frame = self.frame(instance, path, node, ctx)?;
                             match self
-                                .evaluate_package_control(node, frame, model)?
+                                .evaluate_package_control(node, frame, model, ctx)?
                                 .ok_or_else(|| {
                                     ProtocolRefusal::fault("a-package-repeat-has-a-guard")
                                 })? {
@@ -372,7 +387,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         }
                         Decision::Value(true) => {
                             if let Some(value) = variant {
-                                instance.loop_variants.insert((node, path.clone()), value);
+                                instance.loop_variants.insert(
+                                    (node, path.clone()),
+                                    StorageBox::admitted(value, ctx.bounds(), ctx.builder())?,
+                                );
                             }
                             match repeat.max {
                                 None => Cursor::Enter(repeat.body),
@@ -420,9 +438,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         body: &CheckedBody,
         model: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Decision, ExpansionStop> {
-        let frame = self.frame(instance, path, node);
-        Ok(match self.evaluate(body, frame, model)? {
+        let frame = self.frame(instance, path, node, ctx)?;
+        Ok(match self.evaluate(body, frame, model, ctx)? {
             ClauseEvaluationVerdict::True => Decision::Value(true),
             ClauseEvaluationVerdict::False => Decision::Value(false),
             ClauseEvaluationVerdict::Undecided(outcome) => {

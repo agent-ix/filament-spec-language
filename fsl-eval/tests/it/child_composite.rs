@@ -8,14 +8,15 @@
 //! slot (item 1), a field is read by identity (item 2), and equality over a
 //! child at a parent-typed slot is a Boolean (item 4).
 
+use crate::support::kernel::same_value;
+use crate::support::route;
+use crate::RouteCopy as _;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    FieldValue, Integer, Meter, NodeKey, ObjectId, ObjectReference, Outcome, ScalarLimits, Value,
-};
+use filament_exact::{FieldValue, Integer, NodeKey, Outcome, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::hyper::HyperSlot;
@@ -30,20 +31,6 @@ use ix_trace_rs::trace;
 
 #[path = "../../../fsl-semantics/tests/support/child_composite.rs"]
 mod fixture;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 /// `declarations` checked and linked as a unit selecting the FR-359 package
 /// as model `alias`.
@@ -74,7 +61,12 @@ fn declarations_over(
 ) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -100,6 +92,8 @@ fn declarations_over(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the fixture package");
     PackageDeclarations::assemble(
@@ -108,6 +102,8 @@ fn declarations_over(
         unit,
         selected,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("assembly succeeds")
 }
@@ -131,16 +127,12 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
         .expect("ConfigVersion's object declaration")
         .key();
     let universe = crate::support::ids::universe_id([0x31]);
-    let first = ObjectReference::new(
+    let first = crate::object_reference(
         universe.clone(),
         ledger_type.clone(),
-        ObjectId::new("n1").expect("object key"),
+        crate::object_id("n1"),
     );
-    let second = ObjectReference::new(
-        universe,
-        ledger_type,
-        ObjectId::new("n2").expect("object key"),
-    );
+    let second = crate::object_reference(universe, ledger_type, crate::object_id("n2"));
     let environment = |linked: bool, second_level: i64| {
         let next = if linked {
             FieldValue::Present(Value::Reference(second.clone()))
@@ -166,6 +158,8 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
                 ),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the linked ledgers form a closed object environment");
         ObjectEnvironment::new(closure)
@@ -183,7 +177,8 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
             let atom =
                 filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
             let evaluator_clause = clause;
-            let mut meter = Meter::new(UNLIMITED);
+            let meter_bounds = route::bounds();
+            let mut meter = route::root(&meter_bounds);
             let result = package
                 .evaluate_hyper_holds(
                     evaluator_clause,
@@ -226,7 +221,12 @@ fn linked_ledger_clause(
         "hyper Linked using inf over behaviours (v: M::ConfigVersion) forall trace a of M forall trace b of M {{ always holds((let r = v.parent in present(r) and deref(value(r)).versionNumber = 1) @ {trace}) }}\n"
     );
     let bytes = serde_json::to_vec(&document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -252,6 +252,8 @@ fn linked_ledger_clause(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model selection admits");
     let declarations = PackageDeclarations::assemble(
@@ -260,6 +262,8 @@ fn linked_ledger_clause(
         unit,
         selected,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("assembly succeeds");
     let checked = check_hyper_clauses(&declarations);
@@ -275,10 +279,10 @@ fn linked_ledger_clause(
     )
     .unwrap_or_else(|refusals| panic!("the linked-reference unit checks: {refusals:?}"));
     let package = CheckedPackage::link(graph);
-    let [Ok(CheckedHyper::Behaviours(clause))] = checked.as_slice() else {
-        panic!("one checked behaviours clause: {checked:?}");
+    let Ok([Ok(CheckedHyper::Behaviours(clause))]) = <[_; 1]>::try_from(checked) else {
+        panic!("one checked behaviours clause");
     };
-    (package, clause.as_ref().0.clone())
+    (package, clause.0)
 }
 
 /// The declaration key of the model record `name`.
@@ -311,6 +315,8 @@ fn record(package: &CheckedPackage, name: &str, fields: Vec<(&str, Value)>) -> V
                 .into_iter()
                 .map(|(field, value)| (field, FieldValue::Present(value)))
                 .collect(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap_or_else(|refusal| panic!("{name} constructs: {refusal:?}"))
 }
@@ -340,10 +346,16 @@ fn gift(package: &CheckedPackage, amount: i64, tax: i64, wrap: i64) -> Value {
 }
 
 fn run(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Outcome<Value> {
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(function).expect("an identifier"),
+            &QualifiedName::unqualified(
+                function,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an identifier"),
             arguments,
             &ObjectEnvironment::default(),
             &mut meter,
@@ -372,15 +384,11 @@ fn boolean(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> b
 
 fn integer(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> i64 {
     match completed(package, function, arguments) {
-        Value::Integer(value) => value.to_string().parse().expect("a small integer"),
+        Value::Integer(value) => crate::kernel::integer_text(&value)
+            .parse()
+            .expect("a small integer"),
         other => panic!("{function} gives an Integer, not {other:?}"),
     }
-}
-
-/// Whether two values are one value: the same declarations and every field
-/// equal, by the kernel's canonical key order, not by their printed form.
-fn same_value(left: &Value, right: &Value) -> bool {
-    filament_exact::compare_keys(left, right) == Some(std::cmp::Ordering::Equal)
 }
 
 fn declaration_of(value: &Value) -> NodeKey {
@@ -397,7 +405,12 @@ fn field_of(package: &CheckedPackage, value: &Value, name: &str) -> Value {
     };
     let types = package.checked().scope().types();
     let declaration = types
-        .composite(composite.declaration().clone())
+        .composite(
+            &composite.declaration().clone(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the record is declared")
         .expect("the record is declared");
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
     else {
@@ -408,14 +421,18 @@ fn field_of(package: &CheckedPackage, value: &Value, name: &str) -> Value {
         .position(|field| field.name() == name)
         .unwrap_or_else(|| panic!("{name} is a field"));
     match &composite.slots()[index] {
-        FieldValue::Present(value) => value.clone(),
+        FieldValue::Present(value) => value.route_copy(),
         other => panic!("{name} is present, not {other:?}"),
     }
 }
 
 fn elements(value: &Value) -> Vec<Value> {
     match value {
-        Value::Collection(collection) => collection.elements().to_vec(),
+        Value::Collection(collection) => collection
+            .elements()
+            .iter()
+            .map(|element| element.route_copy())
+            .collect(),
         other => panic!("a collection, not {other:?}"),
     }
 }
@@ -472,7 +489,7 @@ fn a_field_read_at_a_parent_typed_parameter_reads_the_childs_field_by_identity()
     ];
     for (value, (occurred_at, order_id)) in cases {
         assert_eq!(
-            integer(&package, "occurredAt", vec![value.clone()]),
+            integer(&package, "occurredAt", vec![value.route_copy()]),
             occurred_at
         );
         assert_eq!(integer(&package, "orderId", vec![value]), order_id);
@@ -507,27 +524,33 @@ fn a_child_is_read_through_a_record_field_an_option_and_a_sequence_element() {
         vec![("promised_by", 19)],
     );
     let plain = order_placed(&package, "OrderPlaced", 7, 8, vec![]);
-    let many = filament_exact::from_admitted(
+    let many = crate::admitted(
         filament_exact::CollectionType::new(
             filament_exact::CollectionKind::Sequence,
             filament_exact::ValueType::Composite(declaration(&package, "OrderPlaced")),
             Some(filament_exact::CardinalityBound::new(0, 8).unwrap()),
         ),
-        vec![rush.clone(), express.clone(), plain],
+        vec![rush.route_copy(), express.route_copy(), plain],
     );
     let holder = record(
         &package,
         "Holder",
         vec![
-            ("placed", rush.clone()),
-            ("maybe", express.clone()),
+            ("placed", rush.route_copy()),
+            ("maybe", express.route_copy()),
             ("many", many),
         ],
     );
-    assert_eq!(integer(&package, "throughField", vec![holder.clone()]), 28);
-    assert_eq!(integer(&package, "throughOption", vec![holder.clone()]), 17);
     assert_eq!(
-        integer(&package, "throughSequence", vec![holder.clone()]),
+        integer(&package, "throughField", vec![holder.route_copy()]),
+        28
+    );
+    assert_eq!(
+        integer(&package, "throughOption", vec![holder.route_copy()]),
+        17
+    );
+    assert_eq!(
+        integer(&package, "throughSequence", vec![holder.route_copy()]),
         28 + 18 + 8
     );
     let unwrapped = completed(&package, "unwrapped", vec![holder]);
@@ -566,14 +589,14 @@ fn a_redefining_child_is_read_through_its_redefining_slot() {
         18,
         vec![("promised_by", 19)],
     );
-    let express_stamp = record(&package, "ExpressStamp", vec![("at", express.clone())]);
+    let express_stamp = record(&package, "ExpressStamp", vec![("at", express.route_copy())]);
     assert_eq!(
-        integer(&package, "stamped", vec![express_stamp.clone()]),
+        integer(&package, "stamped", vec![express_stamp.route_copy()]),
         18
     );
     assert_eq!(integer(&package, "stampedId", vec![express_stamp]), 17);
     let renamed = record(&package, "RenamedStamp", vec![("when", express)]);
-    assert_eq!(integer(&package, "stamped", vec![renamed.clone()]), 18);
+    assert_eq!(integer(&package, "stamped", vec![renamed.route_copy()]), 18);
     assert_eq!(integer(&package, "stampedId", vec![renamed]), 17);
     let parent = record(
         &package,
@@ -608,8 +631,9 @@ fn lines(package: &CheckedPackage, members: Vec<Value>) -> Value {
     let form = |kind| {
         filament_exact::form(
             &collection(kind, (0, 8)),
-            members.clone(),
-            &mut Meter::new(UNLIMITED),
+            members.route_copy(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
     };
     let formed = |kind| match form(kind) {
@@ -645,12 +669,12 @@ fn equality_over_a_child_at_a_parent_typed_slot_is_a_boolean() {
         assert!(!boolean(
             &package,
             "same",
-            vec![left.clone(), right.clone()]
+            vec![left.route_copy(), right.route_copy()]
         ));
         assert!(boolean(
             &package,
             "differ",
-            vec![left.clone(), right.clone()]
+            vec![left.route_copy(), right.route_copy()]
         ));
     }
     // A grandchild against its ancestors and against another grandchild.
@@ -658,22 +682,22 @@ fn equality_over_a_child_at_a_parent_typed_slot_is_a_boolean() {
     assert!(!boolean(
         &package,
         "same",
-        vec![gifted.clone(), money.clone()]
+        vec![gifted.route_copy(), money.route_copy()]
     ));
     assert!(!boolean(
         &package,
         "same",
-        vec![gifted.clone(), taxed_money.clone()]
+        vec![gifted.route_copy(), taxed_money.route_copy()]
     ));
     assert!(boolean(
         &package,
         "same",
-        vec![gifted.clone(), gift(&package, 100, 20, 3)]
+        vec![gifted.route_copy(), gift(&package, 100, 20, 3)]
     ));
     assert!(!boolean(
         &package,
         "same",
-        vec![gifted.clone(), gift(&package, 100, 20, 4)]
+        vec![gifted.route_copy(), gift(&package, 100, 20, 4)]
     ));
     // Equal effective fields are equal; only `tax_minor` differing is not.
     assert!(boolean(
@@ -773,7 +797,12 @@ fn equality_reaches_a_child_inside_another_value_by_the_same_rule() {
     let types = package.checked().scope().types();
     let priced = |money: Value| {
         types
-            .tuple(declaration_named(&package, "Priced"), vec![money, int(5)])
+            .tuple(
+                declaration_named(&package, "Priced"),
+                vec![money, int(5)],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect("a tuple of a Money and an Integer")
     };
     assert!(!boolean(
@@ -823,23 +852,23 @@ function asMoney using v(m: M::GiftTaxedMoney): M::Money pure { m }\n";
 fn an_optional_field_holding_a_child_reads_back_the_same_child() {
     let package = package(HOLDING);
     let child = taxed(&package, 100, 20);
-    let invoice = completed(&package, "build", vec![child.clone()]);
+    let invoice = completed(&package, "build", vec![child.route_copy()]);
     assert_eq!(declaration_of(&invoice), declaration(&package, "Invoice"));
-    let read = completed(&package, "read", vec![invoice.clone()]);
+    let read = completed(&package, "read", vec![invoice.route_copy()]);
     let Value::Option(option) = &read else {
         panic!("an option, not {read:?}");
     };
     let payload = option.payload().expect("present");
     assert_eq!(declaration_of(payload), declaration(&package, "TaxedMoney"));
     assert!(same_value(payload, &child));
-    assert!(boolean(&package, "has", vec![invoice.clone()]));
+    assert!(boolean(&package, "has", vec![invoice.route_copy()]));
     let unwrapped = completed(&package, "unwrap", vec![invoice, plain(&package, 0)]);
     assert!(same_value(&unwrapped, &child));
     // A function argument and result keep the child's own type as well.
-    let passed = completed(&package, "pass", vec![child.clone()]);
+    let passed = completed(&package, "pass", vec![child.route_copy()]);
     assert!(same_value(&passed, &child));
     let grand = gift(&package, 1, 2, 3);
-    let upcast = completed(&package, "asMoney", vec![grand.clone()]);
+    let upcast = completed(&package, "asMoney", vec![grand.route_copy()]);
     assert_eq!(
         declaration_of(&upcast),
         declaration(&package, "GiftTaxedMoney")
@@ -872,10 +901,14 @@ fn collections_of_the_parent_hold_children_and_order_by_declaration_key() {
         [child_key.clone(), money_key]
     };
     for (first, second) in [
-        (money.clone(), child.clone()),
-        (child.clone(), money.clone()),
+        (money.route_copy(), child.route_copy()),
+        (child.route_copy(), money.route_copy()),
     ] {
-        let built = completed(&package, "sequenceOf", vec![first.clone(), second.clone()]);
+        let built = completed(
+            &package,
+            "sequenceOf",
+            vec![first.route_copy(), second.route_copy()],
+        );
         let keys = |name: &str| -> Vec<NodeKey> {
             elements(&field_of(&package, &built, name))
                 .iter()
@@ -895,11 +928,11 @@ fn collections_of_the_parent_hold_children_and_order_by_declaration_key() {
             supplied,
             "an OrderedSet keeps first-occurrence order"
         );
-        assert_eq!(integer(&package, "tally", vec![built.clone()]), 2);
+        assert_eq!(integer(&package, "tally", vec![built.route_copy()]), 2);
         assert!(boolean(
             &package,
             "found",
-            vec![built.clone(), child.clone()]
+            vec![built.route_copy(), child.route_copy()]
         ));
         // The child inside keeps its own fields.
         let held = elements(&field_of(&package, &built, "tags"))
@@ -954,6 +987,8 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                     ("amount_minor", FieldValue::Present(int(100))),
                     ("currency", FieldValue::Present(int(978))),
                 ],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .unwrap();
         let taxed = types
@@ -964,17 +999,24 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                     ("currency", FieldValue::Present(int(978))),
                     ("tax_minor", FieldValue::Present(int(20))),
                 ],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .unwrap();
-        let money_copy = money.clone();
-        let built = completed(&package, "made", vec![taxed.clone(), money]);
+        let money_copy = money.route_copy();
+        let built = completed(&package, "made", vec![taxed.route_copy(), money]);
         let tags: Vec<NodeKey> = {
             let Value::Composite(lines) = &built else {
                 panic!("a record");
             };
             let filament_semantic_value::declaration::CompositeShape::Record(fields) = types
-                .composite(lines.declaration().clone())
+                .composite(
+                    &lines.declaration().clone(),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
                 .unwrap()
+                .expect("the record is declared")
                 .shape()
             else {
                 panic!("a record shape");
@@ -1019,7 +1061,13 @@ fn a_mixed_pair_with_equal_text_leaves_is_unequal() {
         "function same using v(a: M::Ticket, b: M::Ticket): Boolean pure { a = b }",
     );
     let ticket = |name: &str, extra: Vec<(&str, Value)>| {
-        let mut fields = vec![("label", Value::String("EUR".to_owned()))];
+        let label = Value::string(
+            "EUR",
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("a short label");
+        let mut fields = vec![("label", label)];
         fields.extend(extra);
         record(&package, name, fields)
     };
@@ -1089,7 +1137,12 @@ fn admit_invocation(
     result: Option<serde_json::Value>,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let model = json!({
         "identity": fixture::PACKAGE,
     });
@@ -1148,7 +1201,10 @@ fn admit_invocation(
         context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: operation
+                .declaration()
+                .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route bounds admit the copy"),
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
@@ -1168,15 +1224,22 @@ fn admit_invocation(
             input: ClauseSelectionInput::Invocation { invocation },
         },
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
 }
 
 fn holds(package: &CheckedPackage, clause: &str, observations: &AdmittedObservations) -> bool {
     let evaluated = package
         .evaluate_clause(
-            &QualifiedName::unqualified(clause).unwrap(),
+            &QualifiedName::unqualified(
+                clause,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             observations,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("admitted observations evaluate");
     match evaluated.evaluation.outcome {

@@ -77,7 +77,7 @@ impl Admission<'_> {
     ) -> Result<filament_exact::NodeKey, BuildError> {
         match self.0 {
             Some(caller) => caller.key(&index.graph, id).map_err(BuildError::from),
-            None => index.key(id).map_err(BuildError::Fault),
+            None => index.key(id),
         }
     }
     #[implements("FR-226-AC-13")]
@@ -96,14 +96,7 @@ impl Admission<'_> {
             }
             BuildError::Preparation
         })?;
-        table
-            .insert(
-                0,
-                self.copy_id(id)?,
-                next,
-                self.0.map(MapFunding::Diagnostic),
-            )
-            .map_err(BuildError::from)?;
+        table.insert(0, self.copy_id(id)?, next, self.0.map(MapFunding::Diagnostic))?;
         Ok(previous)
     }
     #[implements("FR-226-AC-13")]
@@ -177,17 +170,19 @@ impl Admission<'_> {
             .ok_or_else(|| fault("reader-location-ordinal-fits"))?;
             location = LocationAdmission {
                 caller: None,
+                held: None,
                 provision: self.0,
                 native: None,
                 failure: None,
             }
             .child(&location, at)
-            .map_err(|original| match self.0 {
-                Some(caller) => {
+            .map_err(|original| match (self.0, original) {
+                (Some(_), super::LocationError::Retained) => BuildError::Preparation,
+                (Some(caller), super::LocationError::Wire(original)) => {
                     caller.fail(original.into());
                     BuildError::Preparation
                 }
-                None => BuildError::Fault(fault("reader-location-ordinal-fits")),
+                (None, _) => BuildError::Fault(fault("reader-location-ordinal-fits")),
             })?;
         }
         Ok(location)
@@ -307,14 +302,12 @@ impl<'a> OriginRows<'a> {
                 .get(0, &row.application, caller.map(MapFunding::Diagnostic))?
                 .is_none()
             {
-                applications
-                    .insert(
-                        0,
-                        admission.copy_id(&row.application)?,
-                        Vec::new(),
-                        caller.map(MapFunding::Diagnostic),
-                    )
-                    .map_err(BuildError::from)?;
+                applications.insert(
+                    0,
+                    admission.copy_id(&row.application)?,
+                    Vec::new(),
+                    caller.map(MapFunding::Diagnostic),
+                )?;
             }
             let group = applications
                 .get_mut(0, &row.application, caller.map(MapFunding::Diagnostic))?
@@ -454,17 +447,17 @@ impl<'a> OriginRows<'a> {
                         Some(caller) => caller.copy_key(key).map_err(BuildError::from)?,
                         None => key.clone(),
                     };
-                    let role = admission.text(row.occurrence.role.as_wire())?;
+                    let origin = crate::exact::origin(
+                        row.occurrence.role.as_wire(),
+                        row.occurrence.ordinal,
+                        index.bounds,
+                        index.storage,
+                    )?;
                     let node = &mut projection.nodes[position];
                     node.location = Some(location);
-                    node.occurrence =
-                        Some(filament_semantic_value::provenance::OccurrenceKey::new(
-                            key,
-                            filament_exact::Origin::new(
-                                filament_exact::Role::new(role),
-                                row.occurrence.ordinal,
-                            ),
-                        ));
+                    node.occurrence = Some(
+                        filament_semantic_value::provenance::OccurrenceKey::new(key, origin),
+                    );
                 }
             }
         }

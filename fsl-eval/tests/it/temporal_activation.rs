@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use filament_exact::Meter;
 use fsl_eval::temporal::evidence::SubjectOccurrence;
 use fsl_eval::temporal::evidence::{
     activate, evaluate_temporal_evidence, ActivationInput, ActivationRow, ActivationState,
@@ -24,11 +23,10 @@ use fsl_eval::temporal::evidence::{
     SemanticTriggerIdentity, TemporalEvidenceLimits, TemporalEvidenceSettlement, TriggerDelivery,
     TriggerEvidence, TriggerRecord, TriggerScope, Truth,
 };
-use fsl_eval::temporal::evidence::{CallMeter, ClauseFacts, ClauseShape, TraceBinding};
+use fsl_eval::temporal::evidence::{CallCounters, ClauseFacts, ClauseShape, TraceBinding};
 use fsl_eval::temporal::{ClockCover, Valuation};
 use fsl_foundation::progress::{LedgerBinding, ProgressClosure, ProgressCompleteness};
 use fsl_package::{CheckedNodeId, CheckedSelection, ClockConfiguration, TemporalBinding};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -207,14 +205,15 @@ impl Env {
                     fsl_eval::temporal::evidence::ClockScale::Count
                 }
                 ClockConfiguration::FixedSample { .. } => {
-                    fsl_eval::temporal::evidence::ClockScale::PerSecond(
-                        filament_exact::Rational::from_integer(1_i64.into()),
-                    )
+                    fsl_eval::temporal::evidence::ClockScale::PerSecond(crate::boxed(
+                        crate::support::kernel::whole(1_i64.into()),
+                    ))
                 }
                 ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. } => {
-                    fsl_eval::temporal::evidence::ClockScale::PerSecond(
-                        filament_exact::Rational::new(1_i64.into(), 1000_i64.into()).expect("ms"),
-                    )
+                    fsl_eval::temporal::evidence::ClockScale::PerSecond(crate::boxed(
+                        crate::support::kernel::rational(1_i64.into(), 1000_i64.into())
+                            .expect("ms"),
+                    ))
                 }
             },
             signal: &self.declaration,
@@ -225,7 +224,12 @@ impl Env {
                 clock: Some(&self.row),
                 source_map: &self.source,
             }],
-            facts: ClauseFacts::of_checked(&self.fixture.clause),
+            facts: ClauseFacts::of_checked(
+                &self.fixture.clause,
+                crate::shared_bounds(),
+                &crate::builder(),
+            )
+            .expect("admitted"),
             instance_bound: bound.iter().copied().collect(),
             activation_map: &self.rows,
             progress: LedgerBinding {
@@ -380,8 +384,8 @@ pub(crate) fn delivery(
     }
 }
 
-pub(crate) fn unlimited() -> Meter {
-    Meter::new(SCALAR_LIMITS_UNLIMITED)
+pub(crate) fn unlimited() -> fsl_eval::context::EvalContext<'static> {
+    crate::ctx()
 }
 
 pub(crate) fn producer() -> filament_observation::AdmittedStaticBundle {
@@ -424,9 +428,16 @@ pub(crate) fn run(
     input: ActivationInput,
 ) -> Result<fsl_eval::temporal::evidence::ActivationResult, ActivationStop> {
     let mut meter = unlimited();
-    let mut call = CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
+    let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
-        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause)),
+        &ClauseShape::of(
+            &ClauseFacts::of_checked(
+                &env.fixture.clause,
+                crate::shared_bounds(),
+                &crate::builder(),
+            )
+            .expect("admitted"),
+        ),
         &env.obligation(),
         input,
         &mut call,
@@ -847,9 +858,16 @@ fn an_evicted_capture_of_a_retained_instance_is_a_missing_fault_and_recomputes_n
 
 pub(crate) fn charges(env: &Env, input: ActivationInput) -> [u64; 4] {
     let mut meter = unlimited();
-    let mut call = CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
+    let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
-        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause)),
+        &ClauseShape::of(
+            &ClauseFacts::of_checked(
+                &env.fixture.clause,
+                crate::shared_bounds(),
+                &crate::builder(),
+            )
+            .expect("admitted"),
+        ),
         &env.obligation(),
         input,
         &mut call,
@@ -1094,7 +1112,6 @@ fn deliveries_resolve_instances_and_a_contradiction_is_refused_uncharged() {
         &mut meter,
     );
     expect_refusal(refused, "delivery-contradiction");
-    assert!(meter.admitted_charges().is_empty());
 }
 
 #[trace("FR-516-AC-19", "FR-516-AC-20", "FR-516-AC-21", "TC-1311")]
@@ -1300,7 +1317,6 @@ fn a_regressing_watermark_is_refused_and_the_progress_ledger_is_unchanged() {
         &mut meter,
     );
     expect_refusal(refused, "progress-contradiction");
-    assert!(meter.admitted_charges().is_empty());
     let binding = {
         let mut b = subject.progress.clone();
         b.occurrence = 0;

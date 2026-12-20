@@ -10,7 +10,7 @@ use filament_exact::{EffectiveId, MemberId, MemberOwner, PathSegmentView};
 use fsl_package_base::{Emission, SelectedSourceRecordRow as PackageSourceRecordRow};
 use ix_trace_rs::implements;
 
-use crate::native_row as charge;
+use crate::native_row::{self as charge, NativeLedger};
 use crate::{IdentityFileRefusal, NativeRowError, ReadIdentityRows};
 
 macro_rules! test_support_api {
@@ -29,21 +29,22 @@ macro_rules! test_support_api {
 pub fn identity_rows(
     emission: &Emission,
     package: &filament_contract_model::CheckedPackageV2,
-    budget: &mut NativeJoinBudget,
+    owner: &mut NativeJoinBudget,
 ) -> Result<ReadIdentityRows, IdentityFileRefusal> {
-    let (declarations, fields) = identity_input_rows(emission, budget)?;
-    let joined = SelectedExactIdentities::from_stage_rows(package, declarations, fields, budget)
-        .map_err(|error| match budget.first_unpaid() {
-            Some(denied) => IdentityFileRefusal::Rows(NativeRowError::exhausted(denied, budget)),
-            None => IdentityFileRefusal::Native(Box::new(error)),
-        })?;
-    identity_output_rows(emission, package, &joined, budget)
+    // The ledger stays open across the provider join, which borrows the owner.
+    let (bounds, storage) = (owner.bounds().clone(), owner.storage().clone());
+    let mut ledger = NativeLedger::new(&bounds, &storage)
+        .map_err(crate::row_ledger::stopped("identity_rows"))?;
+    let (declarations, fields) = identity_input_rows(emission, &mut ledger)?;
+    let joined = SelectedExactIdentities::from_stage_rows(package, declarations, fields, owner)
+        .map_err(|error| IdentityFileRefusal::Native(Box::new(error)))?;
+    identity_output_rows(emission, package, &joined, &mut ledger)
 }
 
 test_support_api! {
 fn identity_input_rows(
     emission: &Emission,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
 ) -> Result<(Vec<SelectedExactDeclarationRow>, Vec<SelectedExactFieldRow>), IdentityFileRefusal> {
     let (declaration_indexes, field_indexes) =
         fsl_package_base::internal::emission_identity_selection(emission);
@@ -81,7 +82,7 @@ fn identity_output_rows(
     emission: &Emission,
     package: &filament_contract_model::CheckedPackageV2,
     joined: &SelectedExactIdentities,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
 ) -> Result<ReadIdentityRows, IdentityFileRefusal> {
     let locus = package_locus("identity_declaration_output");
     let count = joined.declaration_rows().count();
@@ -297,7 +298,7 @@ fn identity_output_rows(
         }
     }
     let model_tuples = emission.selected_tuple_declaration_rows().to_vec();
-    Ok(ReadIdentityRows::of_rows_with_source_rows(
+    ReadIdentityRows::of_rows_with_source_rows(
         package,
         declarations,
         fields,
@@ -319,13 +320,13 @@ fn identity_output_rows(
     )
     .with_model_tuples(model_tuples)
     .with_model_unions(emission.selected_model_union_rows().to_vec())
-    .with_model_aliases(fsl_package_base::internal::emission_model_aliases(emission), budget)?)
+    .with_model_aliases(fsl_package_base::internal::emission_model_aliases(emission), budget)
 }
 }
 
 fn copy_source_object(
     row: &SelectedSourceObjectRow,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
 ) -> Result<SelectedSourceObjectRow, NativeRowError> {
     charge::work(budget, locus, 1)?;
@@ -363,7 +364,7 @@ fn copy_source_object(
 
 fn copy_source_operation(
     row: &SelectedSourceOperationRow,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
 ) -> Result<SelectedSourceOperationRow, NativeRowError> {
     charge::work(budget, locus, 1)?;
@@ -378,7 +379,7 @@ test_support_api! {
 /// Convert one authentic retained record after all of its copies are paid.
 fn copy_source_record(
     row: &PackageSourceRecordRow,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
 ) -> Result<SelectedSourceRecordRow, NativeRowError> {
     let (
@@ -431,7 +432,7 @@ fn copy_source_record(
                 admitted_name,
                 presence,
                 type_node,
-                value_type,
+                _,
                 member_type,
                 collections,
             ) = fsl_package_base::internal::source_record_member_fields(member);
@@ -440,7 +441,8 @@ fn copy_source_record(
                 admitted_name: admitted_name.into(),
                 presence,
                 type_node: type_node.cloned(),
-                value_type: value_type.cloned(),
+                // The IR row shares its value type; no value is copied.
+                value_type: member.value_type.clone(),
                 member_type: member_type.map(Into::into),
                 collections: collections.to_vec(),
             }
@@ -461,7 +463,7 @@ test_support_api! {
 /// Copy one authentic retained union only after charging its full owned payload.
 fn copy_source_union(
     row: &SelectedSourceUnionRow,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
 ) -> Result<SelectedSourceUnionRow, NativeRowError> {
     charge::work(budget, locus, 1)?;
@@ -485,7 +487,7 @@ fn package_locus(form: &'static str) -> NativeJoinLocus {
 }
 
 fn effective(
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
     value: &EffectiveId,
 ) -> Result<(), NativeRowError> {
@@ -498,7 +500,7 @@ fn effective(
 }
 
 fn member(
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
     value: &MemberId,
 ) -> Result<(), NativeRowError> {
@@ -510,7 +512,7 @@ fn member(
 }
 
 fn declaration(
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
     row: &SelectedExactDeclarationRow,
 ) -> Result<(), NativeRowError> {
@@ -525,7 +527,7 @@ fn declaration(
 }
 
 fn field(
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
     row: &SelectedExactFieldRow,
 ) -> Result<(), NativeRowError> {
@@ -537,7 +539,7 @@ fn field(
 }
 
 fn union(
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
     row: &SelectedSourceUnionRow,
 ) -> Result<(), NativeRowError> {
@@ -559,7 +561,7 @@ fn union(
             charge::node(budget, locus, node)?;
         }
         charge::items(budget, locus, member.payload.len())?;
-        for value in &member.payload {
+        for value in member.payload.iter() {
             charge::value_type(budget, locus, value)?;
         }
         charge::items(budget, locus, member.clock_payload.len())?;
@@ -575,7 +577,7 @@ fn union(
 /// document, and each case's name, original identity, sealed member and
 /// payload.
 fn model_union(
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
     row: &filament_contract_model::SelectedModelUnionRow,
 ) -> Result<(), NativeRowError> {

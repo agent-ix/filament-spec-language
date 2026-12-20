@@ -7,7 +7,6 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_eval::SessionLimits;
-use filament_exact::{Charge, ChargePoint, Integer};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
@@ -100,7 +99,7 @@ impl Source<'_> {
         } = self;
         let mut selected = None;
         for expression in keys.expressions() {
-            work(owner, 1)?;
+            work(owner)?;
             if expression.location() == body.root().location() {
                 selected = Some(expression);
                 break;
@@ -119,7 +118,7 @@ impl Source<'_> {
         let origin_entry =
             u64::try_from(std::mem::size_of::<ReferenceOrigins>()).map_err(|_| overflow())?;
         for binding in slots {
-            work(owner, 1)?;
+            work(owner)?;
             let (value, origin) = match binding {
                 Binding::Produced(index) => producers.frame_value(*index)?.ok_or_else(|| {
                     SourceStop::Invariant(ProtocolRefusal::fault(
@@ -144,7 +143,7 @@ impl Source<'_> {
         }
         let mut unavailable = BTreeMap::new();
         for binder in selected.binders() {
-            work(owner, 1)?;
+            work(owner)?;
             match slots.get(binder.level()) {
                 Some(Binding::Produced(_)) => {}
                 Some(Binding::Rejected | Binding::Unvisited) | None => {
@@ -153,10 +152,7 @@ impl Source<'_> {
                     // resolved below only if this binder is actually read.
                     producers.retain_node(binder.node())?;
                     owner.retain(256 + 8 + 8).map_err(ProjectionStop::Owned)?;
-                    work(
-                        owner,
-                        unavailable.len().checked_add(1).ok_or_else(overflow)?,
-                    )?;
+                    work(owner)?;
                     unavailable.insert(
                         binder.level(),
                         (binder.node().clone(), unavailable_marker()),
@@ -173,25 +169,30 @@ impl Source<'_> {
             binder_slots: BTreeMap::new(),
         };
         let native = match points {
-            Some(points) => producers
-                .with_copy_inputs(|admission| {
-                    evaluator.evaluate_protocol_slot_with_points_diagnostic(
-                        body,
-                        frame,
-                        observation,
-                        (*session, *identity),
-                        owner,
-                        (points, admission),
-                    )
-                })?
+            Some(points) => evaluator
+                .evaluate_protocol_slot_with_points_diagnostic(
+                    body,
+                    frame,
+                    observation,
+                    (
+                        &mut super::admission::diagnostic_context(owner),
+                        *session,
+                        *identity,
+                    ),
+                    owner,
+                    points,
+                )
                 .map_err(frame_projection_stop)?,
             None => evaluator
                 .evaluate_protocol_slot_diagnostic(
                     body,
                     frame,
                     observation,
-                    *session,
-                    *identity,
+                    (
+                        &mut super::admission::diagnostic_context(owner),
+                        *session,
+                        *identity,
+                    ),
                     owner,
                 )
                 .map_err(|fault| SourceStop::Invariant(ProtocolRefusal::Fault(fault)))?,
@@ -242,10 +243,11 @@ fn resolve_availability(
 fn unavailable_marker() -> CatalogCode {
     CatalogCode::new("unavailable_observation", "missing-required-artifact")
 }
-fn work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
-    let units = u64::try_from(units).map_err(|_| overflow())?;
+fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 fn overflow() -> ProjectionStop {

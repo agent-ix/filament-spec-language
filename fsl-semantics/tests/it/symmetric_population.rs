@@ -17,7 +17,7 @@ use fsl_semantics::check::{
     CheckCause, IdentityForm, IdentityNode, IdentityObserving, SemanticCheckRefusal,
 };
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use fsl_semantics::model::intake::{read_records, ModelPackageDocument};
+use fsl_semantics::model::intake::ModelPackageDocument;
 use fsl_semantics::model::refusal::{MemberSegment, ModelRefusalCause};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -246,7 +246,7 @@ fn an_annotated_population_checks_and_changes_the_package_selection() {
     for (bytes, symmetric) in [(document(), false), (annotated(&document()), true)] {
         let package =
             ModelPackageDocument::from_value(serde_json::from_slice(&bytes).expect("fixture JSON"));
-        let records = read_records(PACKAGE_IDENTITY, &package).expect("reads");
+        let records = crate::kernel::read_records(PACKAGE_IDENTITY, &package).expect("reads");
         let flags: Vec<bool> = records
             .iter()
             .filter_map(|record| match record {
@@ -654,7 +654,8 @@ fn a_malformed_marker_refuses() {
     let bytes = serde_json::to_vec(&envelope).expect("valid JSON");
     let package =
         ModelPackageDocument::from_value(serde_json::from_slice(&bytes).expect("fixture JSON"));
-    let refusals = read_records(PACKAGE_IDENTITY, &package).expect_err("symmetric refuses");
+    let refusals =
+        crate::kernel::read_records(PACKAGE_IDENTITY, &package).expect_err("symmetric refuses");
     let [refusal] = &refusals[..] else {
         panic!("one refusal, not {refusals:?}");
     };

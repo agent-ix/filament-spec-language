@@ -46,14 +46,16 @@ fn delay_fraction(horizon: u64, scale: u64) -> WindowQuery {
     }
 }
 
-fn with_arithmetic<T>(f: impl FnOnce(&mut Arithmetic<'_>) -> T) -> T {
+fn with_arithmetic<T>(f: impl FnOnce(&mut Arithmetic<'_, '_>) -> T) -> T {
     let limits = crate::probability_certificate::document::tests::limits();
     let cancel = Cancel::new();
-    let mut meter = limits.accounting_meter(&cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     f(&mut Arithmetic {
         limits,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
         cancel: &cancel,
     })
@@ -823,7 +825,7 @@ fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
                 &policies,
                 &ranks,
                 objective,
-                &mut meter(),
+                meter(),
                 &Cancel::new(),
             ))
             .unwrap(),
@@ -914,7 +916,7 @@ fn reset_checker_rejects_each_forged_reset_part() {
             &policies,
             &ranks,
             ProbabilityObjective::Minimum,
-            &mut meter(),
+            meter(),
             &Cancel::new(),
         )
     };
@@ -954,8 +956,13 @@ fn reset_checker_rejects_each_forged_reset_part() {
     ));
 }
 
-fn meter() -> filament_exact::Meter {
-    filament_exact::Meter::new(crate::AccountingLimits::default().0)
+/// A fresh check that lives for the whole test process, so the call sites can
+/// pass it inline.
+fn meter() -> &'static ProbabilityCheck<'static> {
+    let limits = crate::probability_certificate::document::tests::limits();
+    let bounds: &'static ProbabilityBounds =
+        Box::leak(Box::new(ProbabilityBounds::new(&limits, &Cancel::new())));
+    Box::leak(Box::new(ProbabilityCheck::start(bounds)))
 }
 
 /// FR-921-AC-22: a two-state class with no terminal is not absorbing and
@@ -969,7 +976,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         (key(0), None, vec![vec![(key(1), int(1))]]),
         (key(1), None, vec![vec![(key(0), int(1))]]),
     ]);
-    assert!(!(absorbing(&closed, &mut meter(), &Cancel::new())).unwrap());
+    assert!(!(absorbing(&closed, meter(), &Cancel::new())).unwrap());
     let leaky = graph_of(vec![
         (
             key(0),
@@ -978,7 +985,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         ),
         (key(1), Some(true), Vec::new()),
     ]);
-    assert!((absorbing(&leaky, &mut meter(), &Cancel::new())).unwrap());
+    assert!((absorbing(&leaky, meter(), &Cancel::new())).unwrap());
     // A choice that stays in a closed pair keeps its state out, though
     // another choice exits.
     let partly = graph_of(vec![
@@ -990,7 +997,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         (key(1), None, vec![vec![(key(0), int(1))]]),
         (key(2), Some(false), Vec::new()),
     ]);
-    assert!(!(absorbing(&partly, &mut meter(), &Cancel::new())).unwrap());
+    assert!(!(absorbing(&partly, meter(), &Cancel::new())).unwrap());
 }
 
 /// FR-921-AC-22: a member of a zero-time end component with no exit is

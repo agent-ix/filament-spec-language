@@ -5,107 +5,27 @@ mod tests {
     use fsl_semantics::model::state::ModelState;
     use ix_trace_rs::trace;
 
-    fn incomplete_finding() -> ModelFinding {
-        ModelFinding::ProtocolExpressionUndetermined {
-            node: "receive".to_owned(),
-            evaluation: std::sync::Arc::new(ClauseOutcome::FamilyIncomplete(Box::new(
-                crate::semantic_incomplete::snapshot(Box::new(
-                    filament_semantic_value::incomplete::UnavailableObservation::new(7),
-                )),
-            ))),
-        }
-    }
-
     #[test]
-    #[trace("FSpec-FR-331-AC-87")]
-    fn repeated_candidate_checks_share_the_request_output_allowance() {
-        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 1024,
-        }));
-        let actual = [incomplete_finding()];
-        let recorded = [incomplete_finding()];
-        assert!(model_findings_equal_for_request(&actual, &recorded, &owner)
-            .expect("two original empty-field hooks fit"));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 2);
-        assert!(matches!(
-            model_findings_equal_for_request(&actual, &recorded, &owner),
-            Err(ModelFindingCompareFailure::SemanticIncomplete(
-                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Policy(
-                        fsl_foundation::budget::OutputAdmissionFailure::Work {
-                            limit: 3,
-                            consumed: 3,
-                            requested: 1,
-                        },
-                    ),
-                ),
-            ))
-        ));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 3);
-    }
-
-    #[test]
-    #[trace("FSpec-FR-331-AC-87")]
-    fn trace_and_finding_comparisons_share_the_request_output_allowance() {
-        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 1024,
-        }));
-        let trace = || {
-            let initial = crate::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
-            ModelTrace {
-                initial_context: TraceInitial::default(),
-                trace: Trace {
-                    findings: vec![StateFindings {
-                        state: initial.clone(),
-                        depth: 0,
-                        findings: fsl_foundation::NonEmptyVec::new(incomplete_finding(), []),
-                    }],
-                    initial,
-                    steps: Vec::new(),
-                    provenance: None,
-                },
-                effects: Vec::new(),
-                attempted: None,
-                boundary_partitions: Vec::new(),
-            }
+    #[trace("FR-262-AC-14")]
+    fn a_kernel_stop_carried_by_a_domain_expansion_stays_a_stop() {
+        let kernel = filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::LiveOccurrences,
+            bound: 1,
+            needed: filament_exact::Needed::Unrepresentable,
         };
-        let actual = trace();
-        let mut recorded = trace();
-        recorded.trace.findings[0].depth = 1;
-        assert!(!model_traces_equal_for_request(&actual, &recorded, &owner)
-            .expect("finding depth differs without projecting a cause"));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 0);
-        recorded.trace.findings[0].depth = 0;
-        recorded.initial_context.max_states = Some(7);
-        assert!(model_traces_equal_for_request(&actual, &recorded, &owner)
-            .expect("the recorded payload matches regardless of operational context"));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 2);
-        assert!(matches!(
-            model_findings_equal_for_request(
-                &actual.trace.findings[0].findings,
-                &recorded.trace.findings[0].findings,
-                &owner,
-            ),
-            Err(ModelFindingCompareFailure::SemanticIncomplete(
-                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
-                    filament_exact::ValueFundingError::Policy(
-                        fsl_foundation::budget::OutputAdmissionFailure::Work {
-                            limit: 3,
-                            consumed: 3,
-                            requested: 1,
-                        },
-                    ),
-                ),
-            ))
+        let failure = expansion_failure(ModelKeyExpansionError::Expansion(
+            ExpansionStop::from_stop(kernel.clone()),
         ));
-        assert_eq!(owner.lock().expect("request owner").work_units(), 3);
+        assert!(matches!(
+            failure,
+            AdmissionFailure::Stopped(stop) if stop == kernel
+        ));
     }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn a_poisoned_output_owner_is_a_typed_comparison_stop() {
+        let (bounds, storage) = crate::test_support::context();
         let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
             work_units: 10,
             output_bytes: 1024,
@@ -116,7 +36,7 @@ mod tests {
         }));
         assert!(panic.is_err());
         assert!(matches!(
-            model_findings_equal_for_request(&[], &[], &owner),
+            model_findings_equal_for_request(&[], &[], &owner, &bounds, &storage),
             Err(ModelFindingCompareFailure::OutputOwnerUnavailable)
         ));
     }
@@ -148,16 +68,12 @@ mod tests {
             "family refusal remains a distinct outcome"
         );
         assert!(
-            ClauseOutcome::Incomplete(Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 0,
-                next_charge: filament_exact::Integer::from(1_u64),
-                charge_point: filament_exact::ChargePoint::FunctionCall,
+            ClauseOutcome::KernelStopped(Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
             })
             .into_family_incomplete(|cause| cause)
             .is_none(),
-            "meter incompleteness remains a distinct outcome"
+            "a kernel stop remains a distinct outcome"
         );
     }
 
@@ -202,11 +118,15 @@ mod tests {
         #[cfg(feature = "test-support")]
         let generated_initial = std::sync::atomic::AtomicU64::new(0);
         #[cfg(feature = "test-support")]
-        let pulled: Vec<ModelSimState> = generated(&base, &stages, &generated_initial)
-            .take(3)
-            .collect();
+        let mut states = generated(&base, &stages, &generated_initial);
         #[cfg(not(feature = "test-support"))]
-        let pulled: Vec<ModelSimState> = generated(&base, &stages).take(3).collect();
+        let mut states = generated(&base, &stages);
+        let pulled: Vec<ModelSimState> = crate::simulation::test_route::with_ctx(|ctx| {
+            (0..3)
+                .map_while(|_| states.next_with(ctx))
+                .collect::<Result<_, _>>()
+                .expect("no stop")
+        });
         #[cfg(feature = "test-support")]
         assert_eq!(
             generated_initial.load(std::sync::atomic::Ordering::Relaxed),
@@ -216,7 +136,7 @@ mod tests {
         let set = |state: &ModelSimState| -> Vec<bool> {
             state.state().populations[&population]
                 .values()
-                .map(|object| matches!(object.fields[&flag], Value::Boolean(true)))
+                .map(|object| matches!(*object.fields[&flag], Value::Boolean(true)))
                 .collect()
         };
         let at = |bits: &[usize]| -> Vec<bool> { (0..40).map(|i| bits.contains(&i)).collect() };
@@ -233,26 +153,40 @@ mod tests {
     fn quantity_root_types_classify_as_integer() {
         use filament_exact::{
             BoundedQuantityType, CarriedQuantityType, Integer, IntegerInterval, QuantityCarrier,
-            RoundingMode, UnitId,
+            RoundingMode, StorageBox, UnitId,
         };
 
-        let unit = UnitId::declared(crate::test_ids::node_key("metre"));
-        let quantity = ValueType::Quantity(unit.clone());
+        let (bounds, storage) = crate::test_support::context();
+        let unit = || UnitId::Declared(crate::test_ids::node_key("metre"));
+        let quantity = ValueType::Quantity(unit());
         let bounded = ValueType::BoundedQuantity(
-            BoundedQuantityType::new(unit.clone(), None, None)
-                .expect("empty bounds are admitted")
-                .into(),
+            StorageBox::admitted(
+                BoundedQuantityType::construct(unit(), None, None, &bounds, &storage)
+                    .expect("empty bounds are admitted"),
+                &bounds,
+                &storage,
+            )
+            .expect("a small box"),
         );
         let carried = ValueType::CarriedQuantity(
-            CarriedQuantityType::new(
-                unit,
-                QuantityCarrier::Integer {
-                    domain: IntegerInterval::new(Integer::from(0_i64), Integer::from(10_i64))
+            StorageBox::admitted(
+                CarriedQuantityType::new(
+                    unit(),
+                    QuantityCarrier::Integer {
+                        domain: IntegerInterval::construct(
+                            Integer::from(0_i64),
+                            Integer::from(10_i64),
+                            &bounds,
+                            &storage,
+                        )
                         .expect("ordered carrier bounds"),
-                    rounding: RoundingMode::Exact,
-                },
+                        rounding: RoundingMode::Exact,
+                    },
+                ),
+                &bounds,
+                &storage,
             )
-            .into(),
+            .expect("a small box"),
         );
 
         for (kind, root) in [
@@ -261,7 +195,7 @@ mod tests {
             ("carried", carried),
         ] {
             assert_eq!(
-                root_classification_type(&root),
+                root_classification_type(root),
                 ValueType::Integer,
                 "the {kind} root is classified as Integer",
             );
@@ -285,7 +219,10 @@ mod tests {
     fn text_boundary_partitions_follow_length_then_content_order() {
         let text_type = filament_exact::TextType::new(0, 2, filament_exact::TextProfile::Nfc)
             .expect("ordered Text bounds");
-        let actual = text_boundary_specs(&text_type);
+        let actual = {
+            let (bounds, storage) = crate::test_support::context();
+            text_boundary_specs(&text_type, &bounds, &storage).expect("the specs fit")
+        };
         assert_eq!(
             actual,
             [
@@ -311,10 +248,12 @@ mod tests {
     #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-19")]
     #[test]
     fn text_normalization_partitions_follow_profile_retention() {
+        let (bounds, storage) = crate::test_support::context();
         let actual = |profile, max| {
             let text_type =
                 filament_exact::TextType::new(0, max, profile).expect("ordered Text bounds");
-            text_normalization_specs(&text_type)
+            text_normalization_specs(&text_type, &bounds, &storage)
+                .expect("the specs fit")
                 .into_iter()
                 .map(|(_, _, text)| text)
                 .collect::<Vec<_>>()

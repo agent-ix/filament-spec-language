@@ -14,15 +14,22 @@ use super::vocabulary::{
     AbstractInitial, ProtocolBindingData, ProtocolSystemsRefusal, RefinementSystemsData,
     SubjectRefusal,
 };
+use filament_exact::Stop;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelSubject, ProtocolSubject, RoleBinding,
 };
-use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, PopulationUniverse};
+use fsl_eval::simulation::model::{
+    ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
+};
 use fsl_eval::simulation::protocol::{Capacities, ResolvedMemory};
-use fsl_eval::simulation::{ExpansionStop, InitialStateRefusal, SubjectSystem};
+use fsl_eval::simulation::{
+    ExpansionStop, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
+};
+use fsl_foundation::bound::ProofBound;
 use fsl_semantics::check::AbstractSide;
 
-use fsl_semantics::model::observation::SelectedAnchor;
+use fsl_semantics::model::observation::{AdmissionFailure, SelectedAnchor};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -37,7 +44,6 @@ pub(crate) fn with_refinement_abstract_world<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
     root: &dyn RefinementWorld,
-    cancel: &filament_exact::Cancel,
     visit: impl FnOnce(&dyn RefinementWorld) -> R,
 ) -> Result<R, ProtocolSystemsRefusal> {
     match refinement.member_view() {
@@ -93,18 +99,20 @@ pub(crate) fn with_refinement_abstract_world<R>(
                     dependency,
                     concrete.packages,
                     concrete.limits.normalization,
-                    cancel,
-                    Some(&mut budget),
+                    &mut budget,
                 )
                 .map_err(|refusal| {
                     ProtocolSystemsRefusal::Package(Box::new(match refusal {
                         fsl_eval::simulation::model::PendingPackageForm::World(mut failure) => {
                             *failure = match *failure {
                                 fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                    original,
-                                ) => fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                    original.with_budget(&budget),
-                                ),
+                                    mut original,
+                                ) => {
+                                    *original = (*original).with_budget(&budget);
+                                    fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
+                                        original,
+                                    )
+                                }
                                 original => original,
                             };
                             fsl_eval::simulation::model::PendingPackageForm::World(failure)
@@ -112,10 +120,13 @@ pub(crate) fn with_refinement_abstract_world<R>(
                         fsl_eval::simulation::model::PendingPackageForm::Reward(mut failure) => {
                             *failure = match *failure {
                                 fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                    original,
-                                ) => fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                    original.with_budget(&budget),
-                                ),
+                                    mut original,
+                                ) => {
+                                    *original = (*original).with_budget(&budget);
+                                    fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
+                                        original,
+                                    )
+                                }
                                 original => original,
                             };
                             fsl_eval::simulation::model::PendingPackageForm::Reward(failure)
@@ -134,6 +145,70 @@ pub(crate) fn with_refinement_abstract_world<R>(
 pub type RefinementSystems<'a> =
     RefinementSystemsData<'a, super::protocol_system::vocabulary::AbstractProtocolSystem<'a>>;
 
+/// A kernel stop of opening the subjects, carried as the subject's stop.
+fn stopped(stop: Stop) -> SubjectRefusal {
+    SubjectRefusal::Stopped(ExpansionStop::from_stop(stop))
+}
+
+/// A system admission failure as the subject's refusal; a stop stays a stop.
+fn admit(failure: AdmissionFailure) -> SubjectRefusal {
+    match failure {
+        AdmissionFailure::Stopped(stop) => stopped(stop),
+        other => SubjectRefusal::Admission(Box::new(other)),
+    }
+}
+
+/// The initial states of a concrete system as a stream of refusable states.
+struct Refusable<S>(S);
+
+impl<S: InitialStream<ModelSimState, ExpansionStop>>
+    InitialStream<ModelSimState, InitialStateRefusal> for Refusable<S>
+{
+    fn next_with(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, InitialStateRefusal>> {
+        self.0
+            .next_with(ctx)
+            .map(|state| state.map_err(InitialStateRefusal::Expansion))
+    }
+}
+
+/// A copy of each of `proof_bounds`, admitted against the route.
+fn copy_proof_bounds(
+    proof_bounds: &[ProofBound],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<ProofBound>, SubjectRefusal> {
+    let mut copied = Vec::new();
+    super::map::reserve(&mut copied, proof_bounds.len()).map_err(SubjectRefusal::Stopped)?;
+    for bound in proof_bounds {
+        copied.push(
+            bound
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(stopped)?,
+        );
+    }
+    Ok(copied)
+}
+
+/// The initial states the abstract system already holds, with their anchors,
+/// for the protocol system over the same model.
+fn held_initial(
+    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<(ModelState, SelectedAnchor)>, SubjectRefusal> {
+    let states = system
+        .initial_states(ctx)
+        .map_err(SubjectRefusal::Stopped)?;
+    let mut initial = Vec::new();
+    super::map::reserve(&mut initial, states.len()).map_err(SubjectRefusal::Stopped)?;
+    for state in states {
+        let anchor = state.required_anchor().map_err(SubjectRefusal::Stopped)?;
+        initial.push((state.state().clone(), anchor.clone()));
+    }
+    Ok(initial)
+}
+
 /// Build both systems of `refinement`: the concrete one from `concrete`, the
 /// abstract one over `abstract_package` from `abstract_initial` and the
 /// derived universes.
@@ -141,12 +216,14 @@ pub type RefinementSystems<'a> =
 /// # Errors
 ///
 /// [`SubjectRefusal`] when a system does not admit, a universe cannot be
-/// derived or the concrete subject is a protocol.
+/// derived or the concrete subject is a protocol; the route's stop as
+/// [`SubjectRefusal::Stopped`].
 pub fn open_systems<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
     abstract_package: &'a dyn RefinementWorld,
     abstract_initial: impl Into<AbstractInitial>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementSystems<'a>, SubjectRefusal> {
     if refinement.concrete_protocol().is_some() {
         return Err(SubjectRefusal::ProtocolSubject);
@@ -158,6 +235,7 @@ pub fn open_systems<'a>(
         abstract_initial.into(),
         false,
         None,
+        ctx,
     )
 }
 
@@ -173,6 +251,7 @@ pub fn open_systems_with_initial_limit<'a>(
     abstract_package: &'a dyn RefinementWorld,
     abstract_initial: AbstractInitial,
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementSystems<'a>, SubjectRefusal> {
     if refinement.concrete_protocol().is_some() {
         return Err(SubjectRefusal::ProtocolSubject);
@@ -184,6 +263,7 @@ pub fn open_systems_with_initial_limit<'a>(
         abstract_initial,
         false,
         Some(max_states),
+        ctx,
     )
 }
 
@@ -205,15 +285,16 @@ pub fn open_protocol_systems<'a>(
     abstract_initial: impl Into<AbstractInitial>,
     over: ModelInstance,
     capacities: &[CapacityBinding],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementSystems<'a>, ProtocolSystemsRefusal> {
     open_protocol_systems_with_initial_limit(
         refinement,
         concrete,
         abstract_package,
         abstract_initial.into(),
-        over,
-        capacities,
+        (over, capacities),
         None,
+        ctx,
     )
 }
 
@@ -228,9 +309,9 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
     concrete: &ModelSimulationRequest<'a>,
     abstract_package: &'a dyn RefinementWorld,
     abstract_initial: AbstractInitial,
-    over: ModelInstance,
-    capacities: &[CapacityBinding],
+    (over, capacities): (ModelInstance, &[CapacityBinding]),
     max_states: Option<usize>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementSystems<'a>, ProtocolSystemsRefusal> {
     let mapped = matches!(abstract_initial, AbstractInitial::Mapped);
     let mut systems = open_systems_inner(
@@ -240,6 +321,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
         abstract_initial,
         true,
         max_states,
+        ctx,
     )?;
     let AbstractSide::Protocol { clause, .. } = refinement.abstract_side() else {
         return Err(SubjectRefusal::ProtocolAbstractSide.into());
@@ -250,24 +332,22 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
         .checked()
         .protocol(clause)
         .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
-    let roles = protocol
-        .roles()
-        .iter()
-        .filter(|role| !role.replicated())
-        .map(|role| {
-            role.model_selection()
-                .map(str::to_owned)
-                .or_else(|| {
-                    role.context()
-                        .map(|context| context.original().package().to_owned())
-                })
-                .map(|model| RoleBinding {
-                    role: role.name().to_owned(),
-                    model,
-                })
-                .ok_or(SubjectRefusal::ProtocolAbstractSide)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut roles = Vec::new();
+    for role in protocol.roles().iter().filter(|role| !role.replicated()) {
+        let model = role
+            .model_selection()
+            .map(str::to_owned)
+            .or_else(|| {
+                role.context()
+                    .map(|context| context.original().package().to_owned())
+            })
+            .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
+        super::map::reserve(&mut roles, 1).map_err(SubjectRefusal::Stopped)?;
+        roles.push(RoleBinding {
+            role: role.name().to_owned(),
+            model,
+        });
+    }
     let admitted =
         Capacities::admit(protocol, capacities).map_err(ProtocolSystemsRefusal::Capacity)?;
     if !admitted.unbound().is_empty() {
@@ -291,39 +371,40 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
         capacities: capacities.to_vec(),
         memory,
     };
-    let model = ModelSystem::over_model(systems.abstract_request.clone(), &systems.abstract_model)
-        .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?;
+    let model = ModelSystem::over_model(
+        systems.abstract_request.clone(),
+        &systems.abstract_model,
+        ctx,
+    )
+    .map_err(admit)?;
     let model = if mapped {
-        let initial = systems
-            .abstract_system
-            .initial_states()
-            .map_err(SubjectRefusal::Stopped)?
-            .iter()
-            .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
-            .collect::<Result<Vec<_>, ExpansionStop>>()
-            .map_err(SubjectRefusal::Stopped)?;
-        model
-            .with_initial_states(initial)
-            .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?
+        let initial = held_initial(&systems.abstract_system, ctx)?;
+        model.with_initial_states(initial, ctx).map_err(admit)?
     } else {
         model
     };
-    let protocol_system = super::protocol_system::protocol_new(model, &subject)
+    let protocol_system = super::protocol_system::protocol_new(model, &subject, ctx)
         .map_err(ProtocolSystemsRefusal::Protocol)?;
     systems.abstract_protocol = Some(protocol_system);
     Ok(systems)
 }
 
 /// Keep the admitted protocol subject alive throughout replay and its output.
+/// `visit` reads the systems under the caller's context.
+///
+/// # Errors
+///
+/// As [`open_protocol_systems`]; the route's stop as
+/// [`SubjectRefusal::Stopped`].
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
-pub fn with_protocol_systems_with_initial_limit<R>(
+pub fn with_protocol_systems_with_initial_limit<'c, R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
     abstract_package: &dyn RefinementWorld,
-    abstract_initial: AbstractInitial,
-    binding: &ProtocolBindingData,
+    (abstract_initial, binding): (AbstractInitial, &ProtocolBindingData),
     max_states: Option<usize>,
-    visit: impl FnOnce(RefinementSystems<'_>) -> R,
+    ctx: &mut EvalContext<'c>,
+    visit: impl FnOnce(RefinementSystems<'_>, &mut EvalContext<'c>) -> R,
 ) -> Result<R, ProtocolSystemsRefusal> {
     let mapped = matches!(abstract_initial, AbstractInitial::Mapped);
     let mut systems = open_systems_inner(
@@ -333,6 +414,7 @@ pub fn with_protocol_systems_with_initial_limit<R>(
         abstract_initial,
         true,
         max_states,
+        ctx,
     )?;
     let AbstractSide::Protocol { clause, .. } = refinement.abstract_side() else {
         return Err(SubjectRefusal::ProtocolAbstractSide.into());
@@ -345,26 +427,22 @@ pub fn with_protocol_systems_with_initial_limit<R>(
         &systems.abstract_request,
         binding,
         Side::Abstract,
+        ctx,
     )?;
-    let model = ModelSystem::over_model(subject.model.simulation.clone(), &systems.abstract_model)
-        .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?;
+    let model = ModelSystem::over_model(
+        subject.model.simulation.clone(),
+        &systems.abstract_model,
+        ctx,
+    )
+    .map_err(admit)?;
     let model = if mapped {
-        let initial = systems
-            .abstract_system
-            .initial_states()
-            .map_err(SubjectRefusal::Stopped)?
-            .iter()
-            .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
-            .collect::<Result<Vec<_>, ExpansionStop>>()
-            .map_err(SubjectRefusal::Stopped)?;
-        model
-            .with_initial_states(initial)
-            .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?
+        let initial = held_initial(&systems.abstract_system, ctx)?;
+        model.with_initial_states(initial, ctx).map_err(admit)?
     } else {
         model
     };
-    systems.abstract_protocol = Some(open_protocol(model, &subject)?);
-    Ok(visit(systems))
+    systems.abstract_protocol = Some(open_protocol(model, &subject, ctx)?);
+    Ok(visit(systems, ctx))
 }
 
 enum Side {
@@ -376,12 +454,13 @@ enum Side {
 fn open_protocol<'a>(
     model: ModelSystem<'a>,
     subject: &'a ProtocolSubject<'a>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<super::protocol_system::vocabulary::AbstractProtocolSystem<'a>, ProtocolSystemsRefusal>
 {
     if subject.model.simulation.source_package().is_some() {
-        super::protocol_system::protocol_new(model, subject)
+        super::protocol_system::protocol_new(model, subject, ctx)
     } else {
-        super::protocol_system::protocol_new_package(model, subject)
+        super::protocol_system::protocol_new_package(model, subject, ctx)
     }
     .map_err(ProtocolSystemsRefusal::Protocol)
 }
@@ -394,6 +473,7 @@ fn bound_subject<'a>(
     simulation: &ModelSimulationRequest<'a>,
     binding: &ProtocolBindingData,
     side: Side,
+    ctx: &EvalContext<'_>,
 ) -> Result<ProtocolSubject<'a>, ProtocolSystemsRefusal> {
     use fsl_eval::simulation::model::ProtocolDefinition;
     use fsl_eval::simulation::protocol::{MemorySelection, ProtocolRefusal};
@@ -424,15 +504,15 @@ fn bound_subject<'a>(
             admitted.unbound().to_vec(),
         ));
     }
-    let selections = binding
-        .memory
-        .parallels()
-        .iter()
-        .map(|entry| MemorySelection {
+    let parallels = binding.memory.parallels();
+    let mut selections = Vec::new();
+    super::map::reserve(&mut selections, parallels.len()).map_err(SubjectRefusal::Stopped)?;
+    for entry in parallels {
+        selections.push(MemorySelection {
             parallel: entry.parallel.clone(),
             model: entry.model,
-        })
-        .collect::<Vec<_>>();
+        });
+    }
     let memory = ResolvedMemory::resolve_definition(&definition, &selections)
         .map_err(|cause| ProtocolSystemsRefusal::Protocol(ProtocolRefusal::Memory(cause)))?;
     if memory != binding.memory {
@@ -448,10 +528,14 @@ fn bound_subject<'a>(
             let selected = form.protocol.clause();
             match side {
                 Side::Concrete => {
-                    let key = input
-                        .package_owner()
-                        .and_then(|owner| owner.package().node_key(selected))
-                        .ok_or_else(mismatch)?;
+                    let key = match input.package_owner() {
+                        Some(owner) => owner
+                            .package()
+                            .node_key(selected, ctx.bounds(), ctx.builder())
+                            .map_err(stopped)?,
+                        None => None,
+                    }
+                    .ok_or_else(mismatch)?;
                     let RefinementMemberView::Package(package) = refinement.member_view() else {
                         return Err(mismatch().into());
                     };
@@ -513,37 +597,45 @@ fn bound_subject<'a>(
 }
 
 /// Hold both request-owned protocol subjects for the duration of replay.
+/// `visit` reads the systems under the caller's context.
 #[implements("FR-149-AC-13", "FR-145-AC-1")]
-pub(crate) fn with_bound_systems<R>(
+pub(crate) fn with_bound_systems<'c, R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
     world: &dyn RefinementWorld,
     request: &crate::certificate::simulation::SimulationCertificateRequest<'_>,
     max_states: Option<usize>,
-    visit: impl FnOnce(RefinementSystems<'_>) -> R,
+    ctx: &mut EvalContext<'c>,
+    visit: impl FnOnce(RefinementSystems<'_>, &mut EvalContext<'c>) -> R,
 ) -> Result<R, ProtocolSystemsRefusal> {
-    let with_concrete = |systems: RefinementSystems<'_>| match (
+    let with_concrete = |systems: RefinementSystems<'_>, ctx: &mut EvalContext<'c>| match (
         refinement.concrete_protocol(),
         request.concrete_protocol_binding.as_ref(),
     ) {
-        (None, None) => Ok(visit(systems)),
+        (None, None) => Ok(visit(systems, ctx)),
         (Some(_), Some(binding)) => {
             let mut simulation = concrete.clone();
             simulation.input = systems.concrete.input().clone();
-            let mut subject = bound_subject(refinement, &simulation, binding, Side::Concrete)?;
-            subject.model.proof_bounds = request.concrete.proof_bounds.clone();
+            let mut subject = bound_subject(refinement, &simulation, binding, Side::Concrete, ctx)?;
+            subject.model.proof_bounds = copy_proof_bounds(&request.concrete.proof_bounds, ctx)?;
             let model = ModelSystem::over_model(
                 subject.model.simulation.clone(),
                 subject_models(refinement)
                     .ok_or(SubjectRefusal::NoModels)?
                     .0,
+                ctx,
             )
-            .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?
-            .with_proof_bounds(&subject.model.proof_bounds);
-            Ok(visit(RefinementSystemsData {
-                concrete_protocol: Some(open_protocol(model, &subject)?),
-                ..systems
-            }))
+            .map_err(admit)?
+            .with_proof_bounds(&subject.model.proof_bounds, ctx.bounds(), ctx.builder())
+            .map_err(stopped)?;
+            let concrete_protocol = open_protocol(model, &subject, ctx)?;
+            Ok(visit(
+                RefinementSystemsData {
+                    concrete_protocol: Some(concrete_protocol),
+                    ..systems
+                },
+                ctx,
+            ))
         }
         _ => Err(SubjectRefusal::ProtocolSubject.into()),
     };
@@ -551,21 +643,25 @@ pub(crate) fn with_bound_systems<R>(
         refinement.abstract_side(),
         request.abstract_protocol_binding.as_ref(),
     ) {
-        (AbstractSide::Model, None) => with_concrete(open_systems_inner(
-            refinement,
-            concrete,
-            world,
-            request.abstract_initial.clone(),
-            false,
-            max_states,
-        )?),
+        (AbstractSide::Model, None) => {
+            let systems = open_systems_inner(
+                refinement,
+                concrete,
+                world,
+                request.abstract_initial.clone(),
+                false,
+                max_states,
+                ctx,
+            )?;
+            with_concrete(systems, ctx)
+        }
         (AbstractSide::Protocol { .. }, Some(binding)) => with_protocol_systems_with_initial_limit(
             refinement,
             concrete,
             world,
-            request.abstract_initial.clone(),
-            binding,
+            (request.abstract_initial.clone(), binding),
             max_states,
+            ctx,
             with_concrete,
         )?,
         _ => Err(SubjectRefusal::ProtocolAbstractSide.into()),
@@ -580,31 +676,35 @@ fn open_systems_inner<'a>(
     abstract_initial: AbstractInitial,
     allow_protocol: bool,
     max_states: Option<usize>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementSystems<'a>, SubjectRefusal> {
     if !allow_protocol && !matches!(refinement.abstract_side(), AbstractSide::Model) {
         return Err(SubjectRefusal::ProtocolAbstractSide);
     }
     let (concrete_model, abstract_model) =
         subject_models(refinement).ok_or(SubjectRefusal::NoModels)?;
-    let universes = refinement
-        .populations()
-        .map(|row| {
-            concrete
-                .universes
-                .iter()
-                .find(|universe| &universe.population == row.concrete_population())
-                .map(|universe| PopulationUniverse {
-                    population: row.abstract_population().clone(),
-                    keys: universe.keys.clone(),
-                })
-                .ok_or(SubjectRefusal::NoUniverse)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let admit = |failure| SubjectRefusal::Admission(Box::new(failure));
+    let mut universes = Vec::new();
+    for row in refinement.populations() {
+        let universe = concrete
+            .universes
+            .iter()
+            .find(|universe| &universe.population == row.concrete_population())
+            .ok_or(SubjectRefusal::NoUniverse)?;
+        super::map::reserve(&mut universes, 1).map_err(SubjectRefusal::Stopped)?;
+        universes.push(PopulationUniverse {
+            population: row.abstract_population().clone(),
+            keys: universe.keys.clone(),
+        });
+    }
     let mut concrete_request = concrete.clone();
     concrete_request
         .input
-        .prepare_normalized_models(concrete.packages, concrete.limits.normalization)
+        .prepare_normalized_models(
+            concrete.packages,
+            concrete.limits.normalization,
+            ctx.bounds(),
+            ctx.builder(),
+        )
         .map_err(admit)?;
     let concrete = &concrete_request;
     let (snapshots, mapped) = match abstract_initial {
@@ -639,12 +739,20 @@ fn open_systems_inner<'a>(
         limits: concrete.limits,
     };
     let concrete_system =
-        ModelSystem::over_model(concrete.clone(), concrete_model).map_err(admit)?;
+        ModelSystem::over_model(concrete.clone(), concrete_model, ctx).map_err(admit)?;
     let mut abstract_system =
-        ModelSystem::over_model(abstract_request.clone(), abstract_model).map_err(admit)?;
+        ModelSystem::over_model(abstract_request.clone(), abstract_model, ctx).map_err(admit)?;
     if mapped {
-        let images = mapped_initial(refinement, &concrete_system, &abstract_system, max_states)?;
-        abstract_system = abstract_system.with_initial_states(images).map_err(admit)?;
+        let images = mapped_initial(
+            refinement,
+            &concrete_system,
+            &abstract_system,
+            max_states,
+            ctx,
+        )?;
+        abstract_system = abstract_system
+            .with_initial_states(images, ctx)
+            .map_err(admit)?;
     }
     Ok(RefinementSystems {
         concrete: concrete_system,
@@ -663,28 +771,24 @@ fn open_systems_inner<'a>(
 /// over the values the abstract model's invariants admit, so one concrete
 /// state can give several abstract states, and none when the image violates
 /// the abstract constraint (the initial check then refutes at position 0).
+/// The route's stop is [`SubjectRefusal::Stopped`], never a skipped state.
 fn mapped_initial(
     refinement: &dyn RefinementRead,
     concrete: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
     max_states: Option<usize>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<(ModelState, SelectedAnchor)>, SubjectRefusal> {
     let mut images = Vec::new();
     let mut admitted_roots = std::collections::BTreeSet::new();
     // One budget for every concrete initial state: the total of assignments.
     let mut budget = u128::from(abstract_system.max_candidates());
-    let initial_states: Box<
-        dyn Iterator<Item = Result<fsl_eval::simulation::model::ModelSimState, InitialStateRefusal>>
-            + '_,
-    > = match max_states {
-        Some(limit) => Box::new(concrete.initial_for_check(limit)),
-        None => Box::new(
-            concrete
-                .generated_initial()
-                .map(|state| state.map_err(InitialStateRefusal::Expansion)),
-        ),
-    };
-    for initial in initial_states {
+    let mut initial_states: Box<dyn InitialStream<ModelSimState, InitialStateRefusal> + '_> =
+        match max_states {
+            Some(limit) => Box::new(concrete.initial_for_check(limit)),
+            None => Box::new(Refusable(concrete.generated_initial())),
+        };
+    while let Some(initial) = initial_states.next_with(ctx) {
         let initial = match initial {
             Ok(initial) => initial,
             Err(InitialStateRefusal::OverBudget(limit)) => {
@@ -705,38 +809,47 @@ fn mapped_initial(
                 .state_key(
                     &initial,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ctx,
                 )
-                .map_err(|_| SubjectRefusal::InitialEncoding)?;
+                .map_err(|error| match error {
+                    StateKeyError::Encoding(_) => SubjectRefusal::InitialEncoding,
+                    StateKeyError::Stopped(stop) => stopped(stop),
+                })?;
             if !admitted_roots.insert(key) {
                 continue;
             }
         }
-        let history = initial_history(refinement, concrete, initial.state());
-        let Ok(mapped) = map_state(
+        let history =
+            initial_history(refinement, concrete, initial.state(), ctx).map_err(stopped)?;
+        let mapped = match map_state(
             refinement,
             concrete,
             abstract_system,
             initial.state(),
             &history,
-        ) else {
-            continue;
+            ctx,
+        ) {
+            Ok(Ok(mapped)) => mapped,
+            Ok(Err(_)) => continue,
+            Err(stop) => return Err(SubjectRefusal::Stopped(stop)),
         };
-        let slots: Vec<_> = mapped
-            .hidden
-            .iter()
-            .map(|slot| {
-                (
-                    slot.object.population.clone(),
-                    slot.object.key.clone(),
-                    slot.field.clone(),
-                )
-            })
-            .collect();
+        let mut slots = Vec::new();
+        super::map::reserve(&mut slots, mapped.hidden.len()).map_err(SubjectRefusal::Stopped)?;
+        for slot in &mapped.hidden {
+            slots.push((
+                slot.object.population.clone(),
+                slot.object.key.clone(),
+                slot.field.clone(),
+            ));
+        }
         let anchor = initial.required_anchor().map_err(SubjectRefusal::Stopped)?;
         let states = abstract_system
-            .complete_open_fields(&mapped.visible, anchor, &slots, &mut budget)
+            .complete_open_fields(&mapped.visible, anchor, &slots, &mut budget, ctx)
             .map_err(SubjectRefusal::Stopped)?;
-        images.extend(states.into_iter().map(|state| (state, anchor.clone())));
+        super::map::reserve(&mut images, states.len()).map_err(SubjectRefusal::Stopped)?;
+        for state in states {
+            images.push((state, anchor.clone()));
+        }
     }
     Ok(images)
 }

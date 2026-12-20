@@ -31,6 +31,7 @@ pub mod budget;
 pub mod canonical_json;
 pub mod consequent;
 pub mod diagnostic;
+pub mod exec;
 pub mod ident;
 pub mod identifier_mangling;
 pub mod identity_limits;
@@ -55,11 +56,14 @@ pub mod setting;
 pub mod significant_content;
 pub mod source;
 pub mod source_map;
+pub mod stop_record;
 /// Gated on 64-bit atomics: the total is a `u64` that a shared reference adds
 /// to, which targets without them (such as `thumbv7em-none-eabi`) cannot hold.
 #[cfg(target_has_atomic = "64")]
 pub mod tally;
 pub mod task_transition;
+#[cfg(test)]
+pub(crate) mod test_context;
 pub mod walk;
 pub mod wire_format;
 
@@ -72,7 +76,7 @@ pub use backend::{BackendId, EmptyBackendIdentity};
 pub use diagnostic::{Code, Diagnostic, Phase, SyntaxLimit};
 pub use ident::{PopulationName, PopulationRef};
 pub use nonempty::{EmptyCollection, NonEmptyVec, PairedItem};
-pub use qualified_name::{InvalidQualifiedName, QualifiedName};
+pub use qualified_name::{InvalidQualifiedName, QualifiedName, QualifiedNameError};
 pub use significant_content::SignificantContent;
 /// FR-286: catalog pairs produced by this crate's typed diagnostic causes.
 pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[

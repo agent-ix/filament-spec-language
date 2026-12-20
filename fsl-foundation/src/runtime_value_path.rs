@@ -2,9 +2,9 @@
 //! Funded exact comparisons for shared FR-207 runtime value paths.
 
 use core::cmp::Ordering;
-use filament_exact::{compare_keys_with_funding, ValueFundingError, ValueFundingRequest};
+use filament_exact::{compare_keys, Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::projection::{
-    incomplete_fields_with_funding, ProjectedFields,
+    incomplete_fields, ProjectedFields, ProjectionError,
 };
 use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep};
@@ -18,8 +18,8 @@ use crate::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
 pub enum RuntimeValuePathCompareFailure {
     /// The request's output owner refused comparison work.
     Admission(OutputAdmissionFailure),
-    /// Typed map-key comparison failed while requesting its work funding.
-    ValueFunding(ValueFundingError<OutputAdmissionFailure>),
+    /// Typed map-key comparison stopped under the shared bounds.
+    Stopped(Stop),
     /// A typed map key has no canonical comparison order.
     IncomparableMapKey,
     /// The private rank table assigned equal ranks to different step variants.
@@ -35,8 +35,8 @@ pub enum SemanticIncompleteCompareFailure {
     Unavailable,
     /// The request's output owner refused work or retained projection bytes.
     Admission(OutputAdmissionFailure),
-    /// The owner hook refused while projecting catalog fields.
-    ValueFunding(ValueFundingError<OutputAdmissionFailure>),
+    /// The owner hook refused or the kernel stopped while projecting catalog fields.
+    Projection(ProjectionError<OutputAdmissionFailure>),
     /// Exact typed path comparison was refused.
     Path(RuntimeValuePathCompareFailure),
 }
@@ -47,15 +47,17 @@ pub enum SemanticIncompleteCompareFailure {
 /// `IncompleteCoded` hook. Native field storage and typed MapKey comparisons
 /// are charged to the same request owner. No diagnostic surrogate is built.
 #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-pub fn semantic_incomplete_equal_with_funding(
+pub fn semantic_incomplete_equal(
     left: &SemanticIncomplete,
     right: &SemanticIncomplete,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<bool, SemanticIncompleteCompareFailure> {
     let left_path = left.source_value_path();
     let right_path = right.source_value_path();
     let paths_equal = match (left_path, right_path) {
-        (Some(left), Some(right)) => runtime_value_path_equal_with_funding(left, right, owner)
+        (Some(left), Some(right)) => runtime_value_path_equal(left, right, bounds, storage, owner)
             .map_err(SemanticIncompleteCompareFailure::Path)?,
         (None, None) => true,
         _ => false,
@@ -68,8 +70,8 @@ pub fn semantic_incomplete_equal_with_funding(
         return Ok(false);
     }
 
-    let left_fields = project_view(left, owner)?;
-    let right_fields = project_view(right, owner)?;
+    let left_fields = project_view(left, bounds, storage, owner)?;
+    let right_fields = project_view(right, bounds, storage, owner)?;
     match (left_fields, right_fields) {
         (ProjectionView::Unavailable, ProjectionView::Unavailable) => Ok(true),
         (ProjectionView::Unavailable, _) | (_, ProjectionView::Unavailable) => Ok(false),
@@ -139,6 +141,8 @@ fn projected_fields_equal(
 
 fn project_view<'a>(
     incomplete: &'a SemanticIncomplete,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<ProjectionView<'a>, SemanticIncompleteCompareFailure> {
     match &incomplete.fields {
@@ -153,9 +157,9 @@ fn project_view<'a>(
         .source
         .as_deref()
         .ok_or(SemanticIncompleteCompareFailure::Pending)?;
-    let mut funding = |request| owner.admit_value_funding(request);
-    match incomplete_fields_with_funding(source as &dyn IncompleteCoded, &mut funding)
-        .map_err(SemanticIncompleteCompareFailure::ValueFunding)?
+    let mut retain = |bytes| owner.admit_output_materialization(bytes);
+    match incomplete_fields(source as &dyn IncompleteCoded, bounds, storage, &mut retain)
+        .map_err(SemanticIncompleteCompareFailure::Projection)?
     {
         Ok(Some(fields)) => Ok(ProjectionView::Fields(Some(FieldsView::Owned(fields)))),
         Ok(None) => Ok(ProjectionView::Fields(None)),
@@ -171,9 +175,11 @@ fn project_view<'a>(
 /// retains no wire bytes; callers that serialize a path must separately use
 /// the canonical path wire serializer and charge those retained bytes there.
 #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-pub fn runtime_value_path_equal_with_funding(
+pub fn runtime_value_path_equal(
     left: &RuntimeValuePath,
     right: &RuntimeValuePath,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<bool, RuntimeValuePathCompareFailure> {
     let structural_work = path_structural_work(left)
@@ -204,10 +210,8 @@ pub fn runtime_value_path_equal_with_funding(
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                compare_keys_with_funding(left, right, &mut |request: ValueFundingRequest| {
-                    owner.admit_value_funding(request)
-                })
-                .map_err(RuntimeValuePathCompareFailure::ValueFunding)?
+                compare_keys(left, right, bounds, storage)
+                    .map_err(RuntimeValuePathCompareFailure::Stopped)?
                     == Some(Ordering::Equal)
             }
             _ => false,
@@ -225,9 +229,11 @@ pub fn runtime_value_path_equal_with_funding(
 /// Unlike equality, ordering cannot treat an incomparable map key as unequal:
 /// that would turn an unsupported comparison into a valid ordering decision.
 #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-pub fn runtime_value_path_cmp_with_funding(
+pub fn runtime_value_path_cmp(
     left: &RuntimeValuePath,
     right: &RuntimeValuePath,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
     let structural_work = path_structural_work(left)
@@ -347,11 +353,9 @@ pub fn runtime_value_path_cmp_with_funding(
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left.cmp(right),
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left.cmp(right),
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                compare_keys_with_funding(left, right, &mut |request: ValueFundingRequest| {
-                    owner.admit_value_funding(request)
-                })
-                .map_err(RuntimeValuePathCompareFailure::ValueFunding)?
-                .ok_or(RuntimeValuePathCompareFailure::IncomparableMapKey)?
+                compare_keys(left, right, bounds, storage)
+                    .map_err(RuntimeValuePathCompareFailure::Stopped)?
+                    .ok_or(RuntimeValuePathCompareFailure::IncomparableMapKey)?
             }
             _ => return Err(RuntimeValuePathCompareFailure::InvalidStepRank),
         };
@@ -409,15 +413,16 @@ fn path_structural_work(path: &RuntimeValuePath) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        runtime_value_path_cmp_with_funding, semantic_incomplete_equal_with_funding,
-        RuntimeValuePathCompareFailure, SemanticIncompleteCompareFailure,
+        runtime_value_path_cmp, semantic_incomplete_equal, RuntimeValuePathCompareFailure,
+        SemanticIncompleteCompareFailure,
     };
     use crate::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use crate::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use alloc::boxed::Box;
     use alloc::vec;
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::projection::{
-        incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
+        incomplete_fields, FieldFormatter, ProjectionError, ProjectionFailure,
     };
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::incomplete::IncompleteCoded;
@@ -443,6 +448,23 @@ mod tests {
             output.text("type", self.0)?;
             Ok(Some(()))
         }
+    }
+
+    fn context() -> (Bounds, StorageBudget) {
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 64,
+                decimal_digits: 64,
+                scale_expansion: 64,
+                text_input_bytes: 64,
+                text_scalars: 64,
+                normalized_scalars: 64,
+                unit_edges: 64,
+                value_occurrences: 64,
+            },
+            Cancel::new(),
+        );
+        (bounds, StorageBudget::new(StorageClass::Builder, 1 << 20))
     }
 
     fn incomplete(value: &'static str) -> SemanticIncomplete {
@@ -477,19 +499,20 @@ mod tests {
     fn semantic_incomplete_comparison_projects_both_sources_under_one_owner() {
         let left = incomplete("Vehicle");
         let right = incomplete("Vehicle");
+        let (bounds, storage) = context();
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 1_000,
             output_bytes: 1_000,
         });
         assert!(
-            semantic_incomplete_equal_with_funding(&left, &right, &mut owner)
+            semantic_incomplete_equal(&left, &right, &bounds, &storage, &mut owner)
                 .expect("both owner hooks complete")
         );
         assert!(owner.output_bytes() > 0);
 
         let different = incomplete("Aircraft");
         assert!(
-            !semantic_incomplete_equal_with_funding(&left, &different, &mut owner)
+            !semantic_incomplete_equal(&left, &different, &bounds, &storage, &mut owner)
                 .expect("both owner hooks complete")
         );
 
@@ -498,12 +521,9 @@ mod tests {
             output_bytes: 0,
         });
         assert!(matches!(
-            semantic_incomplete_equal_with_funding(&left, &right, &mut denied),
-            Err(SemanticIncompleteCompareFailure::ValueFunding(
-                filament_exact::IdentityCopyError::Policy(OutputAdmissionFailure::OutputBytes {
-                    limit: 0,
-                    ..
-                })
+            semantic_incomplete_equal(&left, &right, &bounds, &storage, &mut denied),
+            Err(SemanticIncompleteCompareFailure::Projection(
+                ProjectionError::Caller(OutputAdmissionFailure::OutputBytes { limit: 0, .. })
             ))
         ));
         assert_eq!(denied.output_bytes(), 0);
@@ -513,16 +533,32 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     fn semantic_incomplete_projected_field_comparison_requires_work() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 26,
+        let (bounds, storage) = context();
+        let project = |owner: &mut OutputAdmission| {
+            let mut retain = |bytes| owner.admit_output_materialization(bytes);
+            incomplete_fields(
+                &Cause("a long projected value"),
+                &bounds,
+                &storage,
+                &mut retain,
+            )
+            .expect("hook admission succeeds")
+            .expect("projection completes")
+            .expect("fields are available")
+        };
+        // The projection's own work, measured, so the owner below holds exactly
+        // one unit beyond it.
+        let mut probe = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000,
             output_bytes: 1_000,
         });
-        let mut funding = |request| owner.admit_value_funding(request);
-        let fields = incomplete_fields_with_funding(&Cause("a long projected value"), &mut funding)
-            .expect("hook funding succeeds")
-            .expect("projection completes")
-            .expect("fields are available");
-        drop(funding);
+        drop(project(&mut probe));
+        let limit = probe.work_units() + 1;
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: limit,
+            output_bytes: 1_000,
+        });
+        let fields = project(&mut owner);
         let projected = || SemanticIncomplete {
             code: "incomplete_population".into(),
             cause: "unclosed-subtypes".into(),
@@ -536,22 +572,18 @@ mod tests {
         // The hook's projection and prior caller work leave exactly one unit.
         owner.admit_work(1).expect("prior hook work fits");
 
-        let comparison = semantic_incomplete_equal_with_funding(&left, &right, &mut owner);
+        let comparison = semantic_incomplete_equal(&left, &right, &bounds, &storage, &mut owner);
         assert!(
             matches!(
                 &comparison,
                 Err(SemanticIncompleteCompareFailure::Admission(
-                    OutputAdmissionFailure::Work {
-                        limit: 26,
-                        consumed: 26,
-                        requested: 52,
-                    }
-                ))
+                    OutputAdmissionFailure::Work { limit: bound, consumed, .. }
+                )) if *bound == limit && *consumed == limit
             ),
             "comparison={comparison:?}, work={}",
             owner.work_units()
         );
-        assert_eq!(owner.work_units(), 26);
+        assert_eq!(owner.work_units(), limit);
     }
 
     /// Canonical path ordering distinguishes typed step text and reports owner refusal.
@@ -560,12 +592,13 @@ mod tests {
     fn runtime_path_order_is_exact_and_funded() {
         let left = path("a");
         let right = path("b");
+        let (bounds, storage) = context();
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 1_000,
             output_bytes: 0,
         });
         assert_eq!(
-            runtime_value_path_cmp_with_funding(&left, &right, &mut owner)
+            runtime_value_path_cmp(&left, &right, &bounds, &storage, &mut owner)
                 .expect("funded typed comparison completes"),
             Ordering::Less
         );
@@ -576,7 +609,7 @@ mod tests {
             output_bytes: 0,
         });
         assert!(matches!(
-            runtime_value_path_cmp_with_funding(&left, &right, &mut refused),
+            runtime_value_path_cmp(&left, &right, &bounds, &storage, &mut refused),
             Err(RuntimeValuePathCompareFailure::Admission(
                 OutputAdmissionFailure::Work { limit: 0, .. }
             ))

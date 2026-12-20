@@ -1,26 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-561, FR-562: the kernel operation behind each shim.
+//!
+//! Every operation runs under the execution's [`EvalContext`]: its [`Bounds`] and
+//! builder budget decide value-limit refusals exactly as they do for the
+//! interpreter, and its one step counter counts the shim call that reached
+//! the operation (see [`KernelState::dispatch`]).
 
 use filament_checked::node::Visit;
+use filament_eval::{FrameRecord, StopRecord};
 use filament_exact::{
-    charge_native_integer_schedule, evaluate_boolean, evaluate_decimal,
-    evaluate_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers, retain_boolean,
-    retain_composite, ArithmeticOperator, BooleanConnective, Charge, ChargePoint, Decimal,
-    DecimalOperation, FieldValue, Integer, IntegerArithmetic, Meter, NativeInteger,
-    NativeIntegerOperands, NativeIntegerSchedule, OrderedOperands, Rational, RationalArithmetic,
-    Refusal, Undefined, Value, ValueType,
+    evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
+    evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
+    ArithmeticOperator, BooleanConnective, Bounds, Decimal, DecimalOperation, DecimalResult,
+    FieldValue, Integer, IntegerArithmetic, LimitKind, NativeInteger, NativeIntegerOperands,
+    Needed, NodeKey, OrderedOperands, Outcome, PhysicalStop, Rational, RationalArithmetic, Refusal,
+    SemanticStop, Stop, StorageBox, Undefined, Value, ValueType,
 };
 use filament_semantic_value::declaration::{operand_value, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
-use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
+use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
-use filament_semantic_value::stop::{outcome_into_stop, Stop};
+use fsl_eval::context::EvalContext;
 
+use crate::analysis::analysis;
 use crate::invariant::JitInvariant;
-use crate::translate::{divide, NativeCharge, Op, OpKind, Repr};
-use filament_checked::node::{Arithmetic, OrderedKind};
+use crate::translate::{divide, NativeArithmetic, Op, OpKind, Repr};
+use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
-use fsl_eval::value::composite::{construct_record, construct_tuple, CompositeFault};
+use fsl_eval::value::composite::{
+    construct_record, construct_tuple, CompositeFault, CompositeHalt,
+};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -28,19 +37,27 @@ use ix_trace_rs::implements;
 
 #[cfg(feature = "test-support")]
 std::thread_local! {
-    static INTEGER_ARITHMETIC_CALLS: std::cell::RefCell<Vec<(Arithmetic, Integer, Integer)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static INTEGER_ARITHMETIC_CALLS: std::cell::RefCell<Vec<(Arithmetic, String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Drain the current thread's exact integer arithmetic calls through the fixed shim.
+/// Drain the current thread's exact integer arithmetic calls through the fixed
+/// shim, each as the operator and the canonical spelling of its two operands.
 #[cfg(feature = "test-support")]
-pub fn take_integer_arithmetic_calls_for_test() -> Vec<(Arithmetic, Integer, Integer)> {
+pub fn take_integer_arithmetic_calls_for_test() -> Vec<(Arithmetic, String, String)> {
     INTEGER_ARITHMETIC_CALLS.with(|calls| std::mem::take(&mut *calls.borrow_mut()))
+}
+
+#[cfg(feature = "test-support")]
+fn spelled(integer: &Integer) -> String {
+    let context = analysis();
+    integer
+        .to_decimal_text(context.bounds(), context.storage())
+        .map_or_else(|_| String::new(), |text| text.as_str().to_owned())
 }
 
 /// Why a kernel operation did not return a value.
 pub(crate) enum Halt {
-    /// The kernel's own stop (`Undefined`, `Refused` or `Incomplete`), passed
-    /// up unchanged with the node's location.
+    /// The kernel's own stop, passed up unchanged with the node's location.
     Stop(Stop),
     /// A collection operation could not evaluate an unavailable source value.
     FamilyIncomplete(Box<UnavailableObservation>),
@@ -51,6 +68,15 @@ pub(crate) enum Halt {
 impl From<CompositeFault> for Halt {
     fn from(fault: CompositeFault) -> Self {
         Self::Fault(fault.invariant())
+    }
+}
+
+impl From<CompositeHalt> for Halt {
+    fn from(halt: CompositeHalt) -> Self {
+        match halt {
+            CompositeHalt::Stop(stop) => Self::Stop(stop),
+            CompositeHalt::Fault(fault) => fault.into(),
+        }
     }
 }
 
@@ -66,22 +92,49 @@ impl From<fsl_eval::value::collections::ValueCollectionHalt> for Halt {
     }
 }
 
-#[implements("FR-560-AC-2")]
-fn integer(values: &[Value], handle: i64) -> Result<Integer, Halt> {
-    match value(values, handle)? {
-        Value::Integer(integer) => Ok(integer),
-        _ => Err(Halt::Fault("jit-integer-handle-is-valid")),
+/// The completed value of a kernel outcome, or its stop.
+fn completed<T>(outcome: Outcome<T>) -> Result<T, Halt> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(Halt::Stop(stop)),
     }
 }
 
-fn integer_operand(op: &Op, values: &[Value], word: i64, position: usize) -> Result<Integer, Halt> {
-    match op.operands[position] {
-        Repr::Register => Ok(Integer::from(word)),
-        Repr::Handle => integer(values, word),
+/// An operand the operation reads: a value built from a register word, or the
+/// call-local table's retained value.
+enum Operand {
+    Built(Value),
+    Held(StorageBox<Value>),
+}
+
+impl Operand {
+    fn get(&self) -> &Value {
+        match self {
+            Self::Built(value) => value,
+            Self::Held(held) => held,
+        }
+    }
+
+    #[implements("FR-560-AC-2")]
+    fn integer(&self) -> Result<&Integer, Halt> {
+        match self.get() {
+            Value::Integer(integer) => Ok(integer),
+            _ => Err(Halt::Fault("jit-integer-handle-is-valid")),
+        }
+    }
+
+    /// The operand as an owned value, copied under the execution's bounds
+    /// unless it was built from a register.
+    fn into_owned(self, exec: &EvalContext<'_>) -> Result<Value, Halt> {
+        match self {
+            Self::Built(value) => Ok(value),
+            Self::Held(held) => Ok(held.checked_copy(exec.bounds(), exec.builder())?),
+        }
     }
 }
 
-fn value(values: &[Value], handle: i64) -> Result<Value, Halt> {
+/// The table value at `handle`, sharing its payload.
+fn held(values: &[StorageBox<Value>], handle: i64) -> Result<StorageBox<Value>, Halt> {
     usize::try_from(handle)
         .ok()
         .and_then(|index| values.get(index))
@@ -89,36 +142,69 @@ fn value(values: &[Value], handle: i64) -> Result<Value, Halt> {
         .ok_or(Halt::Fault("jit-value-handle-is-valid"))
 }
 
-fn rational(values: &[Value], handle: i64) -> Result<Rational, Halt> {
-    match usize::try_from(handle)
-        .ok()
-        .and_then(|index| values.get(index))
-    {
-        Some(Value::Rational(value)) => Ok(value.clone()),
+/// A bounded integer operand: a register word, or an exact table value.
+fn integer_operand(
+    op: &Op<'_>,
+    values: &[StorageBox<Value>],
+    word: i64,
+    position: usize,
+) -> Result<Operand, Halt> {
+    match op.operands[position] {
+        Repr::Register => Ok(Operand::Built(Value::Integer(Integer::from(word)))),
+        Repr::Handle => {
+            let operand = Operand::Held(held(values, word)?);
+            operand.integer()?;
+            Ok(operand)
+        }
+    }
+}
+
+/// An operand carried as a Boolean word, a bounded integer, or a table handle.
+fn scalar_operand(
+    op: &Op<'_>,
+    values: &[StorageBox<Value>],
+    (word, position): (i64, usize),
+    (boolean, integer): (bool, bool),
+) -> Result<Operand, Halt> {
+    if boolean {
+        Ok(Operand::Built(Value::Boolean(word != 0)))
+    } else if integer {
+        integer_operand(op, values, word, position)
+    } else {
+        Ok(Operand::Held(held(values, word)?))
+    }
+}
+
+fn rational(value: &Value) -> Result<&Rational, Halt> {
+    match value {
+        Value::Rational(value) => Ok(value),
         _ => Err(Halt::Fault("jit-rational-handle-is-valid")),
     }
 }
 
-fn decimal(values: &[Value], handle: i64) -> Result<Decimal, Halt> {
-    match usize::try_from(handle)
-        .ok()
-        .and_then(|index| values.get(index))
-    {
-        Some(Value::Decimal(value)) => Ok(value.clone()),
+fn decimal(value: &Value) -> Result<&Decimal, Halt> {
+    match value {
+        Value::Decimal(value) => Ok(value),
         _ => Err(Halt::Fault("jit-decimal-handle-is-valid")),
     }
 }
 
+/// Retain `value` in the call-local table under the execution's builder
+/// budget and return its handle.
 #[implements("FR-560-AC-2")]
-fn store_integer(values: &mut Vec<Value>, value: Integer) -> Result<i64, Halt> {
-    store_value(values, Value::Integer(value))
-}
-
-#[implements("FR-560-AC-2")]
-fn store_value(values: &mut Vec<Value>, value: Value) -> Result<i64, Halt> {
-    let handle =
-        i64::try_from(values.len()).map_err(|_| Halt::Fault("jit-value-handle-overflow"))?;
-    values.push(value);
+fn store(
+    values: &mut Vec<StorageBox<Value>>,
+    exec: &EvalContext<'_>,
+    value: &Value,
+) -> Result<i64, Halt> {
+    let handle = i64::try_from(values.len())
+        .map_err(|_| Halt::Fault(JitInvariant::ValueHandleOverflow.invariant()))?;
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    values.push(StorageBox::admitted(
+        value.checked_copy(bounds, storage)?,
+        bounds,
+        storage,
+    )?);
     Ok(handle)
 }
 
@@ -129,67 +215,93 @@ fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usiz
         .ok_or(Halt::Fault("jit-iteration-handle-is-valid"))
 }
 
+/// The stop a bounded interval membership test reports instead of an answer,
+/// as the interpreter reports it.
+fn membership_stop(failure: filament_exact::NumericMembershipFailure) -> Stop {
+    match failure {
+        filament_exact::NumericMembershipFailure::UnsupportedSize {
+            measured_bits,
+            limit_bits,
+            ..
+        } => Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            bound: limit_bits,
+            needed: Needed::Exact(measured_bits),
+        },
+        filament_exact::NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
+    }
+}
+
 fn iteration_halt(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Halt {
     match halt {
         fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => Halt::Stop(stop),
         fsl_eval::value::collections::ValueCollectionHalt::Fault(invariant) => {
             Halt::Fault(invariant)
         }
-        fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain => {
-            Halt::Stop(Stop::Undefined(Undefined::SumOutOfDomain))
-        }
+        fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain => Halt::Stop(
+            Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain)),
+        ),
         fsl_eval::value::collections::ValueCollectionHalt::OnlyNotOne { .. } => {
             Halt::Fault("jit-only-cardinality-family-result-unimplemented")
         }
     }
 }
 
-fn decimal_conversion(
-    operation: DecimalOperation<'_>,
-    target: &filament_exact::DecimalType,
-    location: &filament_semantic_value::location::ExpressionLocation,
-    meter: &mut Meter,
-    values: &mut Vec<Value>,
-    losses: &mut Vec<LocatedLoss>,
-) -> Result<i64, Halt> {
-    let result = outcome_into_stop(evaluate_decimal(operation, target, meter))?;
-    if let Some(loss) = result.loss() {
-        losses.push(LocatedLoss {
-            location: location.clone(),
-            loss: ValueLoss::Decimal(loss.clone()),
-        });
+/// The decimal a kernel decimal operation completed with, copied under the
+/// execution's bounds. A result that rounded carries a loss record the kernel
+/// does not export an owned copy of, so it has none to report here.
+fn decimal_value(outcome: Outcome<DecimalResult>, exec: &EvalContext<'_>) -> Result<Value, Halt> {
+    let result = completed(outcome)?;
+    if result.loss().is_some() {
+        return Err(Halt::Fault("jit-decimal-loss-not-recordable"));
     }
-    store_value(values, Value::Decimal(result.value().clone()))
+    Ok(Value::Decimal(
+        result.value().checked_copy(exec.bounds(), exec.builder())?,
+    ))
 }
 
-/// What the kernel operations of one run read and write: the meter, the
-/// checked context, and the values and stacks the operations share.
-pub(crate) struct KernelState<'a> {
-    meter: &'a mut Meter,
+/// The decimal `(n, 0)` of an integer, copied under the execution's bounds.
+fn decimal_of(n: &Integer, exec: &EvalContext<'_>) -> Result<Decimal, Halt> {
+    let coefficient = n.checked_copy(exec.bounds(), exec.builder())?;
+    Ok(Decimal::from_coefficient(
+        coefficient,
+        0,
+        exec.bounds(),
+        exec.builder(),
+    )?)
+}
+
+/// What the kernel operations of one run read and write: the execution
+/// context, the checked context, and the values and stacks the operations
+/// share.
+pub(crate) struct KernelState<'a, 'e> {
+    exec: &'a mut EvalContext<'e>,
     types: &'a TypeEnvironment,
     graph: &'a SourceCheckedGraph,
     environment: Option<&'a ObjectEnvironment>,
-    /// The exact values register handles index.
-    pub(crate) values: Vec<Value>,
+    /// The exact values register handles index, each holding its storage.
+    values: Vec<StorageBox<Value>>,
     builders: Vec<Vec<Value>>,
-    call_arguments: Vec<Vec<Value>>,
-    call_argument_occurrences: Vec<Vec<Integer>>,
+    /// The callee of each call frame started, for the frame stack.
+    call_callees: Vec<NodeKey>,
+    /// The occurrences of each argument of each call frame started; `None`
+    /// when the count is beyond `u64`.
+    call_argument_occurrences: Vec<Vec<Option<u64>>>,
     call_slots: Vec<Vec<i64>>,
+    /// The calls entered and not yet left: the frame and its occurrences.
     call_frames: Vec<(usize, u64)>,
     #[expect(
         clippy::vec_box,
         reason = "continuation addresses escape to generated code and remain stable as the vector grows"
     )]
     continuations: Vec<Box<ContinuationRecord>>,
-    /// The calls entered and not yet left.
-    pub(crate) frame_depth: u32,
     live_occurrences: u64,
     live_occurrence_limit: u64,
     /// The most value occurrences live at once.
     pub(crate) peak_live_occurrences: u64,
     iterations: Vec<Option<Iteration>>,
     /// The loss records produced by completed kernel operations.
-    pub(crate) losses: Vec<LocatedLoss>,
+    losses: Vec<LocatedLoss>,
 }
 
 struct ContinuationRecord {
@@ -197,57 +309,28 @@ struct ContinuationRecord {
     slots: Vec<i64>,
 }
 
-impl<'a> KernelState<'a> {
-    #[implements("FR-560-AC-2", "NFR-130-AC-5")]
-    fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
-        let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-        let occurrences = self
-            .call_argument_occurrences
-            .get(index)
-            .ok_or(Halt::Fault("jit-call-frame-index"))?;
-        let occurrences = occurrences
-            .iter()
-            .fold(Integer::one(), |sum, occurrences| sum.add(occurrences));
-        self.live_occurrences = admit_live_frame(
-            self.live_occurrences,
-            &occurrences,
-            self.live_occurrence_limit,
-        )
-        .map_err(|stop| Halt::Stop(Stop::Incomplete(stop)))?;
-        let occurrences = occurrences
-            .to_u64()
-            .ok_or(Halt::Fault("jit-admitted-frame-count-fits"))?;
-        self.peak_live_occurrences = self.peak_live_occurrences.max(self.live_occurrences);
-        self.frame_depth = self
-            .frame_depth
-            .checked_add(1)
-            .ok_or(Halt::Fault("jit-frame-depth-overflow"))?;
-        self.call_frames.push((index, occurrences));
-        Ok(0)
-    }
-
-    /// The state before any operation, metering into `meter`.
+impl<'a, 'e> KernelState<'a, 'e> {
+    /// The state before any operation, running under `exec`.
     #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
-        meter: &'a mut Meter,
+        exec: &'a mut EvalContext<'e>,
         graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
         live_occurrence_limit: u64,
     ) -> Self {
         Self {
-            meter,
+            exec,
             types: graph.scope().types(),
             graph,
             environment,
             values: Vec::new(),
             builders: Vec::new(),
-            call_arguments: Vec::new(),
+            call_callees: Vec::new(),
             call_argument_occurrences: Vec::new(),
             call_slots: Vec::new(),
             call_frames: Vec::new(),
             continuations: Vec::new(),
-            frame_depth: 0,
             live_occurrences: initial_live_occurrences,
             live_occurrence_limit,
             peak_live_occurrences: initial_live_occurrences,
@@ -256,992 +339,1091 @@ impl<'a> KernelState<'a> {
         }
     }
 
+    /// The execution context.
+    pub(crate) fn exec(&self) -> &EvalContext<'e> {
+        self.exec
+    }
+
+    /// Take one dispatch of the execution's step counter and poll
+    /// cancellation: the entry of every shim call, and with it every compiled
+    /// backedge, since a loop iteration and a call both cross a shim. A
+    /// `stop-at-step` request or an observed cancel stops here, before the
+    /// operation's effects.
+    ///
+    /// # Errors
+    /// The cancellation stop at this dispatch.
+    pub(crate) fn dispatch(&mut self) -> Result<(), Stop> {
+        self.exec.begin_dispatch().map(|_| ())
+    }
+
+    /// The record of a stop arising now: the frame stack and the step.
+    pub(crate) fn stop_record(&self) -> Box<StopRecord> {
+        Box::new(self.exec.stop_record(None))
+    }
+
+    /// Retain `value` in the call-local table and return its register handle.
+    ///
+    /// # Errors
+    /// The kernel stop of the copy; a handle that overflows is a capacity
+    /// stop.
+    pub(crate) fn store_value(&mut self, value: &Value) -> Result<i64, Stop> {
+        store(&mut self.values, self.exec, value).map_err(|halt| match halt {
+            Halt::Stop(stop) => stop,
+            Halt::FamilyIncomplete(_) | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }),
+        })
+    }
+
+    /// The value a register handle names.
+    pub(crate) fn value(&self, handle: i64) -> Option<&Value> {
+        usize::try_from(handle)
+            .ok()
+            .and_then(|index| self.values.get(index))
+            .map(|held| &**held)
+    }
+
+    /// Lose the live-occurrence count while keeping the open activations, so
+    /// that releasing them underflows.
+    #[cfg(test)]
+    pub(crate) fn forget_live_occurrences_for_test(&mut self) {
+        self.live_occurrences = 0;
+    }
+
+    /// The loss records of the completed operations, moved out.
+    pub(crate) fn take_losses(&mut self) -> Vec<LocatedLoss> {
+        std::mem::take(&mut self.losses)
+    }
+
+    #[implements("FR-560-AC-2", "NFR-130-AC-5")]
+    fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
+        let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let occurrences = self
+            .call_argument_occurrences
+            .get(index)
+            .ok_or(Halt::Fault("jit-call-frame-index"))?;
+        let frame_occurrences = occurrences.iter().try_fold(1_u64, |sum, occurrences| {
+            occurrences.and_then(|occurrences| sum.checked_add(occurrences))
+        });
+        self.live_occurrences = admit_live_frame(
+            self.live_occurrences,
+            frame_occurrences,
+            self.live_occurrence_limit,
+        )
+        .map_err(Halt::Stop)?;
+        let occurrences = frame_occurrences.ok_or(Halt::Fault("jit-admitted-frame-count-fits"))?;
+        self.peak_live_occurrences = self.peak_live_occurrences.max(self.live_occurrences);
+        let callee = self.call_callees.get(index).cloned();
+        self.exec.push_frame(FrameRecord { callee, site: None });
+        self.call_frames.push((index, occurrences));
+        Ok(0)
+    }
+
     /// Release every activation still open after a stop or an abnormal exit.
     #[implements("FR-1056-AC-3")]
     pub(crate) fn unwind_calls(&mut self) -> Result<(), JitInvariant> {
         while let Some((index, occurrences)) = self.call_frames.pop() {
-            self.frame_depth = self
-                .frame_depth
-                .checked_sub(1)
-                .ok_or(JitInvariant::FrameDepthUnderflow)?;
+            self.exec.pop_frame();
             self.live_occurrences = self
                 .live_occurrences
                 .checked_sub(occurrences)
                 .ok_or(JitInvariant::LiveOccurrencesUnderflow)?;
-            self.call_arguments
-                .get_mut(index)
-                .ok_or(JitInvariant::CallFrameIndex)?
-                .clear();
-            self.call_argument_occurrences
-                .get_mut(index)
-                .ok_or(JitInvariant::CallFrameIndex)?
-                .clear();
-            self.call_slots
-                .get_mut(index)
-                .ok_or(JitInvariant::CallFrameIndex)?
-                .clear();
+            self.clear_call(index)?;
         }
         self.continuations.clear();
         Ok(())
     }
-}
 
-/// Admit a root or nested frame without changing the live count on denial.
-#[implements("NFR-130-AC-4", "NFR-130-AC-5")]
-pub(crate) fn admit_live_frame(
-    live: u64,
-    next: &Integer,
-    limit: u64,
-) -> Result<u64, filament_exact::Incomplete> {
-    next.to_u64()
-        .and_then(|next| live.checked_add(next))
-        .filter(|total| *total <= limit)
-        .ok_or_else(|| filament_exact::Incomplete {
-            limit_kind: filament_exact::LimitKind::LiveOccurrences,
-            limit,
-            consumed: live,
-            next_charge: next.clone(),
-            charge_point: ChargePoint::FunctionCall,
-        })
-}
+    fn clear_call(&mut self, index: usize) -> Result<(), JitInvariant> {
+        self.call_argument_occurrences
+            .get_mut(index)
+            .ok_or(JitInvariant::CallFrameIndex)?
+            .clear();
+        self.call_slots
+            .get_mut(index)
+            .ok_or(JitInvariant::CallFrameIndex)?
+            .clear();
+        Ok(())
+    }
 
-/// Run `op` on the operands `a` and `b` over `state`.
-#[implements(
-    "FR-560-AC-2",
-    "FR-1056-AC-1",
-    "FR-1056-AC-2",
-    "FR-1056-AC-3",
-    "NFR-130-AC-5"
-)]
-pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Result<i64, Halt> {
-    let KernelState {
-        meter,
-        types,
-        graph,
-        environment,
-        values,
-        builders,
-        call_arguments,
-        call_argument_occurrences,
-        call_slots,
-        call_frames,
-        continuations,
-        frame_depth,
-        live_occurrences,
-        iterations,
-        losses,
-        ..
-    } = state;
-    let meter: &mut Meter = meter;
-    let (types, graph, environment) = (*types, *graph, *environment);
-    match &op.kind {
-        OpKind::ChargeNative(NativeCharge::Arithmetic { plan, unary }) => {
-            let operands = if *unary {
-                NativeIntegerOperands::Unary {
-                    operand: NativeInteger::new(i128::from(a)),
-                }
-            } else {
-                NativeIntegerOperands::Binary {
-                    left: NativeInteger::new(i128::from(a)),
-                    right: NativeInteger::new(i128::from(b)),
-                }
-            };
-            let admitted = plan
-                .admit(operands)
-                .map_err(|_| Halt::Fault("jit-native-operands-fit-checked-intervals"))?;
-            outcome_into_stop(charge_native_integer_schedule(
-                NativeIntegerSchedule::Arithmetic(admitted),
-                meter,
-            ))?;
-            Ok(0)
-        }
-        OpKind::Literal(value) => store_value(values, value.clone()),
-        OpKind::MaterializeInteger => store_integer(values, integer_operand(op, values, a, 0)?),
-        OpKind::UnboxInteger => match value(values, a)? {
-            Value::Integer(integer) => crate::translate::integer_to_i64(&integer)
-                .ok_or(Halt::Fault("jit-bounded-integer-fits-register")),
-            _ => Err(Halt::Fault("jit-unboxed-value-is-integer")),
-        },
-        OpKind::FrameStart => Ok(start_frame(
-            call_arguments,
-            call_argument_occurrences,
-            call_slots,
-        )),
-        OpKind::FrameArgument {
-            boolean,
-            integer: is_integer,
-            target_boolean,
-            target_integer,
-            count_occurrence,
-        } => {
-            let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-            let argument = if *boolean {
-                Value::Boolean(b != 0)
-            } else if *is_integer {
-                Value::Integer(integer_operand(op, values, b, 1)?)
-            } else {
-                value(values, b)?
-            };
-            let slot = if *target_boolean {
-                match &argument {
-                    Value::Boolean(value) => i64::from(*value),
-                    _ => return Err(Halt::Fault("jit-call-boolean-argument-kind")),
-                }
-            } else if *target_integer {
-                match &argument {
-                    Value::Integer(value) => crate::translate::integer_to_i64(value)
-                        .ok_or(Halt::Fault("jit-call-integer-argument-fits"))?,
-                    _ => return Err(Halt::Fault("jit-call-integer-argument-kind")),
-                }
-            } else if matches!(op.operands[1], Repr::Handle) {
-                b
-            } else {
-                store_value(values, argument.clone())?
-            };
-            call_arguments
-                .get_mut(index)
-                .ok_or(Halt::Fault("jit-call-frame-index"))?
-                .push(argument);
-            call_argument_occurrences
-                .get_mut(index)
-                .ok_or(Halt::Fault("jit-call-frame-index"))?
-                .push(if *count_occurrence {
-                    call_arguments[index]
-                        .last()
-                        .ok_or(Halt::Fault("jit-call-argument-present"))?
-                        .occ()
-                } else {
-                    Integer::zero()
-                });
-            call_slots
-                .get_mut(index)
-                .ok_or(Halt::Fault("jit-call-frame-index"))?
-                .push(slot);
-            Ok(0)
-        }
-        OpKind::FrameEnter => state.enter_frame(a),
-        OpKind::FrameAddress => {
-            let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-            let slots = call_slots
-                .get_mut(index)
-                .ok_or(Halt::Fault("jit-call-frame-index"))?;
-            Ok(i64::try_from(slots.as_mut_ptr() as usize)
-                .map_err(|_| Halt::Fault("jit-call-frame-address"))?)
-        }
-        OpKind::ContinuationStart => {
-            let mut continuation = Box::new(ContinuationRecord {
-                base_call_depth: call_frames.len(),
-                slots: Vec::new(),
-            });
-            let address = continuation.as_mut() as *mut ContinuationRecord as usize;
-            let address =
-                i64::try_from(address).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-            continuations.push(continuation);
-            Ok(address)
-        }
-        OpKind::ContinuationStore { slot } => {
-            let address =
-                usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-            let continuation = continuations
-                .iter_mut()
-                .rfind(|continuation| {
-                    continuation.as_ref() as *const ContinuationRecord as usize == address
-                })
-                .ok_or(Halt::Fault("jit-continuation-is-live"))?;
-            let slots = &mut continuation.slots;
-            if slots.len() <= *slot {
-                slots.resize(slot + 1, 0);
-            }
-            slots[*slot] = b;
-            Ok(0)
-        }
-        OpKind::ContinuationLoad { slot } => {
-            let address =
-                usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-            let continuation = continuations
-                .iter()
-                .rfind(|continuation| {
-                    continuation.as_ref() as *const ContinuationRecord as usize == address
-                })
-                .ok_or(Halt::Fault("jit-continuation-is-live"))?;
-            continuation
-                .slots
-                .get(*slot)
-                .copied()
-                .ok_or(Halt::Fault("jit-continuation-slot-present"))
-        }
-        OpKind::ContinuationRelease => {
-            let address =
-                usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-            let position = continuations
-                .iter()
-                .rposition(|continuation| {
-                    continuation.as_ref() as *const ContinuationRecord as usize == address
-                })
-                .ok_or(Halt::Fault("jit-continuation-is-live"))?;
-            let base_call_depth = continuations[position].base_call_depth;
-            if base_call_depth > call_frames.len() {
-                return Err(Halt::Fault("jit-continuation-call-depth-is-valid"));
-            }
-            while call_frames.len() > base_call_depth {
-                let (opened_index, occurrences) = call_frames
-                    .pop()
-                    .ok_or(Halt::Fault("jit-call-frame-stack-present"))?;
-                *frame_depth = frame_depth
-                    .checked_sub(1)
-                    .ok_or(Halt::Fault("jit-frame-depth-does-not-underflow"))?;
-                *live_occurrences = (*live_occurrences)
-                    .checked_sub(occurrences)
-                    .ok_or(Halt::Fault("jit-live-occurrences-do-not-underflow"))?;
-                call_arguments
-                    .get_mut(opened_index)
-                    .ok_or(Halt::Fault("jit-call-frame-index"))?
-                    .clear();
-                call_argument_occurrences
-                    .get_mut(opened_index)
-                    .ok_or(Halt::Fault("jit-call-frame-index"))?
-                    .clear();
-                call_slots
-                    .get_mut(opened_index)
-                    .ok_or(Halt::Fault("jit-call-frame-index"))?
-                    .clear();
-            }
-            continuations.remove(position);
-            Ok(0)
-        }
-        OpKind::FrameLeave => {
-            let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-            let (opened_index, occurrences) = call_frames
-                .pop()
-                .ok_or(Halt::Fault("jit-call-frame-stack-present"))?;
-            if opened_index != index {
-                return Err(Halt::Fault("jit-call-frame-stack-matches"));
-            }
-            *frame_depth = frame_depth
-                .checked_sub(1)
-                .ok_or(Halt::Fault("jit-frame-depth-does-not-underflow"))?;
-            *live_occurrences = (*live_occurrences)
-                .checked_sub(occurrences)
-                .ok_or(Halt::Fault("jit-live-occurrences-do-not-underflow"))?;
-            call_arguments[index].clear();
-            call_argument_occurrences[index].clear();
-            call_slots[index].clear();
-            Ok(0)
-        }
-        OpKind::PopulationObjects {
-            population,
-            value_type,
-        } => {
-            let environment =
-                environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
-            let members = environment
-                .population_members(&PopulationKey::from_declaration(population))
-                .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
-            let elements = members.iter().cloned().map(Value::Reference).collect();
-            let ValueType::Collection(result_type) = value_type else {
-                return Err(Halt::Fault("jit-population-objects-result-is-collection"));
-            };
-            store_value(
-                values,
-                outcome_into_stop(form(result_type, elements, meter))?,
-            )
-        }
-        OpKind::NamedAllInstances {
-            population,
-            members,
-            value_type,
-        } => {
-            let environment =
-                environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
-            if !environment.population_complete(&PopulationKey::from_declaration(population)) {
-                return Err(Halt::Fault("jit-named-population-is-complete"));
-            }
-            let ValueType::Collection(result_type) = value_type else {
-                return Err(Halt::Fault("jit-all-instances-result-is-collection"));
-            };
-            let ValueType::Reference(target) = result_type.element() else {
-                return Err(Halt::Fault("jit-all-instances-element-is-reference"));
-            };
-            if !members
-                .iter()
-                .any(|member| types.conforms(target.clone(), member.clone()))
-            {
-                return Err(Halt::Fault(
-                    "jit-all-instances-target-has-declared-coverage",
-                ));
-            }
-            let listed = environment
-                .population_members(&PopulationKey::from_declaration(population))
-                .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
-            let mut selected = Vec::new();
-            for reference in listed {
-                meter
-                    .charge(Charge::new(ChargePoint::PopulationVisit))
-                    .map_err(Stop::Incomplete)?;
-                if types.conforms(reference.object_type().clone(), target.clone()) {
-                    selected.push(Value::Reference(reference.clone()));
-                }
-            }
-            let count = u64::try_from(selected.len()).unwrap_or(u64::MAX);
-            meter
-                .charge(
-                    Charge::new(ChargePoint::CollectionBound)
-                        .size(filament_exact::LimitKind::ValueOccurrences, count),
-                )
-                .map_err(Stop::Incomplete)?;
-            store_value(
-                values,
-                outcome_into_stop(form(result_type, selected, meter))?,
-            )
-        }
-        OpKind::BuildStart => {
-            let index = i64::try_from(builders.len())
-                .map_err(|_| Halt::Fault("jit-builder-handle-overflow"))?;
-            builders.push(Vec::new());
-            Ok(index)
-        }
-        OpKind::BuildValue {
-            boolean,
-            integer: is_integer,
-        } => {
-            let index = usize::try_from(a)
-                .ok()
-                .filter(|index| *index < builders.len())
-                .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
-            let value = if *boolean {
-                Value::Boolean(b != 0)
-            } else if *is_integer {
-                Value::Integer(integer_operand(op, values, b, 1)?)
-            } else {
-                value(values, b)?
-            };
-            builders[index].push(value);
-            Ok(a)
-        }
-        OpKind::ChargeElement => {
-            fsl_eval::value::collections::charge_element(meter)?;
-            Ok(0)
-        }
-        OpKind::BuildRecord { declaration, slots } => {
-            let index = usize::try_from(a)
-                .ok()
-                .filter(|index| *index < builders.len())
-                .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
-            let arguments = std::mem::take(&mut builders[index]);
-            let value =
-                construct_record(types, declaration, slots, arguments).map_err(Halt::from)?;
-            let value = outcome_into_stop(retain_composite(value, meter))?;
-            store_value(values, value)
-        }
-        OpKind::BuildTuple { declaration } => {
-            let index = usize::try_from(a)
-                .ok()
-                .filter(|index| *index < builders.len())
-                .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
-            let arguments = std::mem::take(&mut builders[index]);
-            let value = construct_tuple(types, declaration, arguments).map_err(Halt::from)?;
-            let value = outcome_into_stop(retain_composite(value, meter))?;
-            store_value(values, value)
-        }
-        OpKind::BuildCollection { collection_type } => {
-            let index = usize::try_from(a)
-                .ok()
-                .filter(|index| *index < builders.len())
-                .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
-            let arguments = std::mem::take(&mut builders[index]);
-            let value = outcome_into_stop(form(collection_type, arguments, meter))?;
-            store_value(values, value)
-        }
-        OpKind::Arithmetic(operator) => {
-            let left = integer_operand(op, values, a, 0)?;
-            let right = integer_operand(op, values, b, 1)?;
-            #[cfg(feature = "test-support")]
-            INTEGER_ARITHMETIC_CALLS.with(|calls| {
-                calls
-                    .borrow_mut()
-                    .push((*operator, left.clone(), right.clone()))
-            });
-            let operation = match operator {
-                Arithmetic::Add => IntegerArithmetic::Add(&left, &right),
-                Arithmetic::Subtract => IntegerArithmetic::Subtract(&left, &right),
-                Arithmetic::Multiply => IntegerArithmetic::Multiply(&left, &right),
-            };
-            let result = outcome_into_stop(evaluate_integer_arithmetic(operation, None, meter))?;
-            store_integer(values, result)
-        }
-        OpKind::Rational { operator, domain } => {
-            let left = rational(values, a)?;
-            let right = rational(values, b)?;
-            let operation = match operator {
-                ArithmeticOperator::Add => RationalArithmetic::Add(&left, &right),
-                ArithmeticOperator::Subtract => RationalArithmetic::Subtract(&left, &right),
-                ArithmeticOperator::Multiply => RationalArithmetic::Multiply(&left, &right),
-                ArithmeticOperator::Divide => RationalArithmetic::Divide(&left, &right),
-            };
-            let result =
-                outcome_into_stop(evaluate_rational_arithmetic(operation, Some(domain), meter))?;
-            store_value(values, Value::Rational(result))
-        }
-        OpKind::RationalNegate(domain) => {
-            let operand = rational(values, a)?;
-            let result = outcome_into_stop(filament_exact::evaluate_rational_arithmetic(
-                RationalArithmetic::Negate(&operand),
-                Some(domain),
-                meter,
-            ))?;
-            store_value(values, Value::Rational(result))
-        }
-        OpKind::Decimal { operator, target } => {
-            let left = decimal(values, a)?;
-            let right = decimal(values, b)?;
-            let operation = match operator {
-                ArithmeticOperator::Add => DecimalOperation::Add(&left, &right),
-                ArithmeticOperator::Subtract => DecimalOperation::Subtract(&left, &right),
-                ArithmeticOperator::Multiply => DecimalOperation::Multiply(&left, &right),
-                ArithmeticOperator::Divide => DecimalOperation::Divide(&left, &right),
-            };
-            let result = outcome_into_stop(evaluate_decimal(operation, target, meter))?;
-            if let Some(loss) = result.loss() {
-                losses.push(LocatedLoss {
-                    location: op.location.clone(),
-                    loss: ValueLoss::Decimal(loss.clone()),
-                });
-            }
-            store_value(values, Value::Decimal(result.value().clone()))
-        }
-        OpKind::DecimalNegate(target) => {
-            let operand = decimal(values, a)?;
-            let result = outcome_into_stop(evaluate_decimal(
-                DecimalOperation::Negate(&operand),
-                target,
-                meter,
-            ))?;
-            if let Some(loss) = result.loss() {
-                losses.push(LocatedLoss {
-                    location: op.location.clone(),
-                    loss: ValueLoss::Decimal(loss.clone()),
-                });
-            }
-            store_value(values, Value::Decimal(result.value().clone()))
-        }
-        OpKind::ConvertDecimal { target } => match value(values, a)? {
-            Value::Decimal(source) => decimal_conversion(
-                DecimalOperation::Round(&source),
-                target,
-                &op.location,
-                meter,
-                values,
-                losses,
-            ),
-            Value::Rational(source) => {
-                let numerator = Decimal::new(source.numerator().clone(), 0);
-                let denominator = Decimal::new(source.denominator().clone(), 0);
-                decimal_conversion(
-                    DecimalOperation::Divide(&numerator, &denominator),
-                    target,
-                    &op.location,
-                    meter,
-                    values,
-                    losses,
-                )
-            }
-            _ => Err(Halt::Fault("jit-convert-decimal-source-is-covered")),
-        },
-        OpKind::ConvertText { target } => {
-            let source = match op.operands[0] {
-                Repr::Register => Value::Integer(Integer::from(a)),
-                Repr::Handle => value(values, a)?,
-            };
-            let (converted, loss) =
-                fsl_eval::value::convert_text_value(types, target, &source, meter)?;
-            if let Some(loss) = loss {
-                losses.push(LocatedLoss {
-                    location: op.location.clone(),
-                    loss,
-                });
-            }
-            if let Value::Boolean(value) = converted {
-                Ok(i64::from(value))
-            } else {
-                store_value(values, converted)
-            }
-        }
-        OpKind::ConvertScalar {
-            operand,
-            source_boolean,
-            source_integer,
-            integer_result,
-        } => {
-            let source = if *source_boolean {
-                Value::Boolean(a != 0)
-            } else if *source_integer {
-                Value::Integer(integer_operand(op, values, a, 0)?)
-            } else {
-                value(values, a)?
-            };
-            let converted = operand_value(
-                types,
-                operand,
-                &source,
-                &UnitScope::new(types.units()),
-                meter,
-            )?;
-            if *integer_result {
-                let Value::Integer(converted) = converted else {
-                    return Err(Halt::Fault("jit-convert-scalar-integer-result-is-integer"));
-                };
-                store_integer(values, converted)
-            } else {
-                store_value(values, converted)
-            }
-        }
-        OpKind::IterationStart {
-            shape,
-            value_type,
-            only_source_filter,
-            reduce,
-            has_identity,
-            identity_boolean,
-            identity_integer,
-        } => {
-            let Value::Collection(source) = value(values, a)? else {
-                return Err(Halt::Fault("jit-iteration-source-is-collection"));
-            };
-            let spec = Spec::new(*shape, value_type, *only_source_filter);
-            let identity = if *has_identity {
-                Some(if *identity_boolean {
-                    Value::Boolean(b != 0)
-                } else if *identity_integer {
-                    Value::Integer(integer_operand(op, values, b, 1)?)
-                } else {
-                    value(values, b)?
-                })
-            } else {
-                None
-            };
-            let state = Iteration::start(&spec, source, identity, *reduce, meter)
-                .map_err(iteration_halt)?;
-            let index = i64::try_from(iterations.len())
-                .map_err(|_| Halt::Fault("jit-iteration-handle-overflow"))?;
-            iterations.push(Some(state));
-            Ok(index)
-        }
-        OpKind::IterationNext {
-            shape,
-            value_type,
-            only_source_filter,
-            element_boolean,
-            element_integer,
-        } => {
-            let index = iteration_index(iterations, a)?;
-            let spec = Spec::new(*shape, value_type, *only_source_filter);
-            let state = iterations[index]
-                .as_mut()
-                .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
-            match state.next(&spec, meter).map_err(iteration_halt)? {
-                Flow::Exhausted => Ok(-1),
-                Flow::Visit { element, .. } => {
-                    if *element_boolean {
-                        match element {
-                            Value::Boolean(value) => Ok(i64::from(value)),
-                            _ => Err(Halt::Fault("jit-iteration-boolean-element")),
-                        }
-                    } else if *element_integer {
-                        match element {
-                            Value::Integer(value) => store_value(values, Value::Integer(value)),
-                            _ => Err(Halt::Fault("jit-iteration-integer-element")),
-                        }
-                    } else {
-                        store_value(values, element)
-                    }
-                }
-            }
-        }
-        OpKind::IterationAccumulator {
-            boolean,
-            integer: is_integer,
-        } => {
-            let index = iteration_index(iterations, a)?;
-            let accumulator = iterations[index]
-                .as_ref()
-                .and_then(Iteration::accumulator)
-                .cloned()
-                .ok_or(Halt::Fault("jit-fold-accumulator-is-present"))?;
-            if *boolean {
-                match accumulator {
-                    Value::Boolean(value) => Ok(i64::from(value)),
-                    _ => Err(Halt::Fault("jit-fold-boolean-accumulator")),
-                }
-            } else if *is_integer {
-                match accumulator {
-                    Value::Integer(value) => crate::translate::integer_to_i64(&value)
-                        .ok_or(Halt::Fault("jit-fold-integer-accumulator-fits-register")),
-                    _ => Err(Halt::Fault("jit-fold-integer-accumulator")),
-                }
-            } else {
-                store_value(values, accumulator)
-            }
-        }
-        OpKind::IterationAbsorb {
-            shape,
-            value_type,
-            only_source_filter,
-            result_boolean,
-            result_integer,
-        } => {
-            let index = iteration_index(iterations, a)?;
-            let result = if *result_boolean {
-                Value::Boolean(b != 0)
-            } else if *result_integer {
-                Value::Integer(integer_operand(op, values, b, 1)?)
-            } else {
-                value(values, b)?
-            };
-            let spec = Spec::new(*shape, value_type, *only_source_filter);
-            let mut decimal_loss = None;
-            let state = iterations[index]
-                .as_mut()
-                .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
-            let absorbed = state.absorb(&spec, result, |total, summand| {
-                if matches!(shape, IterationShape::Query(Visit::Sum)) {
-                    let Some(sum) =
-                        fsl_eval::value::collections::sum_exact(value_type, total, summand, meter)
-                    else {
-                        return Err(Halt::Fault("jit-query-sum-type-is-exact"));
-                    };
-                    match sum {
-                        Ok((value, loss)) => {
-                            decimal_loss = loss;
-                            Ok(value)
-                        }
-                        Err(error) => Err(iteration_halt(error)),
-                    }
-                } else {
-                    Ok(summand)
-                }
-            })?;
-            if !matches!(absorbed, Absorbed::Continue) {
-                return Err(Halt::Fault("jit-covered-iteration-does-not-short-circuit"));
-            }
-            if let Some(loss) = decimal_loss {
-                losses.push(LocatedLoss {
-                    location: op.location.clone(),
-                    loss: ValueLoss::Decimal(loss),
-                });
-            }
-            Ok(0)
-        }
-        OpKind::IterationFinish {
-            shape,
-            value_type,
-            only_source_filter,
-            result_boolean,
-            result_integer,
-        } => {
-            let index = iteration_index(iterations, a)?;
-            let state = iterations[index]
-                .take()
-                .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
-            let spec = Spec::new(*shape, value_type, *only_source_filter);
-            let finished = state.finish(&spec, false, meter).map_err(iteration_halt)?;
-            if *result_boolean {
-                match finished.value {
-                    Value::Boolean(value) => Ok(i64::from(value)),
-                    _ => Err(Halt::Fault("jit-iteration-boolean-result")),
-                }
-            } else if *result_integer {
-                match finished.value {
-                    Value::Integer(value) => store_value(values, Value::Integer(value)),
-                    _ => Err(Halt::Fault("jit-iteration-integer-result")),
-                }
-            } else {
-                store_value(values, finished.value)
-            }
-        }
-        OpKind::Field {
-            field,
-            optional,
-            value_type,
-        } => {
-            let record = value(values, a)?;
-            let read = fsl_eval::value::composite::read_field(
-                types,
-                record,
-                field,
-                |declaration, field| graph.scope().record_slot(declaration, field),
-                *optional,
-                value_type,
-            )
-            .map_err(|_| Halt::Fault("jit-record-field-read-valid"))?;
-            match read.value {
-                Value::Boolean(value) => Ok(i64::from(value)),
-                value => store_value(values, value),
-            }
-        }
-        OpKind::Contains {
-            item_boolean,
-            item_integer,
-        } => {
-            let item = if *item_boolean {
-                Value::Boolean(b != 0)
-            } else if *item_integer {
-                Value::Integer(integer_operand(op, values, b, 1)?)
-            } else {
-                value(values, b)?
-            };
-            let Value::Collection(collection) = value(values, a)? else {
-                return Err(Halt::Fault("jit-contains-collection-is-covered"));
-            };
-            let result = fsl_eval::value::collections::contains(&item, &collection, meter)?;
-            match result {
-                Value::Boolean(found) => Ok(i64::from(found)),
-                _ => Err(Halt::Fault("jit-contains-result-is-boolean")),
-            }
-        }
-        OpKind::TupleProject {
-            declaration,
-            position,
-        } => {
-            let Value::Composite(tuple) = value(values, a)? else {
-                return Err(Halt::Fault("jit-tuple-project-composite-is-covered"));
-            };
-            if tuple.declaration() != declaration {
-                return Err(Halt::Fault("jit-tuple-project-declaration-is-covered"));
-            }
-            let Some(FieldValue::Present(value)) = tuple.slots().get(*position) else {
-                return Err(Halt::Fault("jit-tuple-project-position-is-covered"));
-            };
-            match value.clone() {
-                Value::Boolean(value) => Ok(i64::from(value)),
-                value => store_value(values, value),
-            }
-        }
-        OpKind::Index => {
-            let position = integer_operand(op, values, b, 1)?;
-            let Value::Collection(collection) = value(values, a)? else {
-                return Err(Halt::Fault("jit-index-collection-is-covered"));
-            };
-            let Some(position) = position
-                .to_u64()
-                .and_then(|position| usize::try_from(position).ok())
-            else {
-                return Err(Halt::Stop(Stop::Undefined(Undefined::NoElement)));
-            };
-            let Some(value) = collection.elements().get(position).cloned() else {
-                return Err(Halt::Stop(Stop::Undefined(Undefined::NoElement)));
-            };
-            fsl_eval::value::collections::charge_element(meter)?;
-            let value = fsl_eval::value::collections::retain_scalar(value, meter)?;
-            match value {
-                Value::Boolean(value) => Ok(i64::from(value)),
-                value => store_value(values, value),
-            }
-        }
-        OpKind::DropFirst => {
-            let Value::Collection(collection) = value(values, a)? else {
-                return Err(Halt::Fault("jit-drop-first-collection-is-covered"));
-            };
-            let result = filament_eval::collection::drop_first(&collection, meter)
-                .map_err(|_| Halt::Fault("jit-drop-first-valid-collection"))?;
-            store_value(values, outcome_into_stop(result)?)
-        }
-        OpKind::RemoveOne {
-            item_boolean,
-            item_integer,
-        } => {
-            let item = if *item_boolean {
-                Value::Boolean(b != 0)
-            } else if *item_integer {
-                Value::Integer(integer_operand(op, values, b, 1)?)
-            } else {
-                value(values, b)?
-            };
-            let Value::Collection(collection) = value(values, a)? else {
-                return Err(Halt::Fault("jit-remove-one-collection-is-covered"));
-            };
-            let result = filament_eval::collection::remove_one(&collection, &item, types, meter)
-                .map_err(|_| Halt::Fault("jit-remove-one-valid-collection"))?;
-            match result {
-                filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
-                    store_value(values, outcome_into_stop(outcome)?)
-                }
-                filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
-                    Err(Halt::FamilyIncomplete(Box::new(cause)))
-                }
-            }
-        }
-        OpKind::Flatten { result_type } => {
-            let Value::Collection(outer) = value(values, a)? else {
-                return Err(Halt::Fault("jit-flatten-collection-is-covered"));
-            };
-            let result = fsl_eval::value::collections::flatten(result_type, &outer, meter)
-                .map_err(|halt| match halt {
-                    fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => {
-                        Halt::Stop(stop)
-                    }
-                    _ => Halt::Fault("jit-flatten-valid-collection"),
-                })?;
-            store_value(values, result)
-        }
-        OpKind::ConvertCollection { target } => {
-            let Value::Collection(source) = value(values, a)? else {
-                return Err(Halt::Fault("jit-convert-collection-source-is-covered"));
-            };
-            let (result, _) = fsl_eval::value::collections::convert(target, &source, false, meter)?;
-            store_value(values, result)
-        }
-        OpKind::Size => {
-            let size = match value(values, a)? {
-                Value::Text(text) => Integer::from(text.length()),
-                Value::Collection(collection) => Integer::from(collection.elements().len()),
-                _ => return Err(Halt::Fault("jit-size-operand-is-covered")),
-            };
-            meter
-                .charge(Charge::new(ChargePoint::CollectionResultRetain).results(1))
-                .map_err(Stop::Incomplete)?;
-            store_value(values, Value::Integer(size))
-        }
-        OpKind::Negate => {
-            let value = integer_operand(op, values, a, 0)?;
-            let result = outcome_into_stop(evaluate_integer_arithmetic(
-                IntegerArithmetic::Negate(&value),
-                None,
-                meter,
-            ))?;
-            store_integer(values, result)
-        }
-        OpKind::Divide {
-            operator,
-            selection,
-        } => {
-            let left = integer_operand(op, values, a, 0)?;
-            let right = integer_operand(op, values, b, 1)?;
-            let outcome = divide(*operator, selection.as_ref(), &left, &right, meter)
-                .ok_or(Halt::Fault("jit-division-selection-missing"))?;
-            let result = outcome_into_stop(outcome)?;
-            store_integer(values, result)
-        }
-        OpKind::ExactDivide(domain) => {
-            let left = Rational::from_integer(integer_operand(op, values, a, 0)?);
-            let right = Rational::from_integer(integer_operand(op, values, b, 1)?);
-            let result = outcome_into_stop(evaluate_rational_arithmetic(
-                RationalArithmetic::Divide(&left, &right),
-                Some(domain),
-                meter,
-            ))?;
-            store_value(values, Value::Rational(result))
-        }
-        OpKind::Order { operator, kind } => {
-            let outcome = match kind {
-                OrderedKind::Integers => {
-                    let left = integer_operand(op, values, a, 0)?;
-                    let right = integer_operand(op, values, b, 1)?;
-                    order_numbers(*operator, OrderedOperands::Integers(&left, &right), meter)
-                }
-                OrderedKind::Rationals => {
-                    let left = rational(values, a)?;
-                    let right = rational(values, b)?;
-                    order_numbers(*operator, OrderedOperands::Rationals(&left, &right), meter)
-                }
-                OrderedKind::Decimals => {
-                    let left = decimal(values, a)?;
-                    let right = decimal(values, b)?;
-                    order_numbers(*operator, OrderedOperands::Decimals(&left, &right), meter)
-                }
-                OrderedKind::Texts => {
-                    let left = match value(values, a)? {
-                        Value::Text(value) => value,
-                        _ => return Err(Halt::Fault("jit-left-text-handle-is-valid")),
-                    };
-                    let right = match value(values, b)? {
-                        Value::Text(value) => value,
-                        _ => return Err(Halt::Fault("jit-right-text-handle-is-valid")),
-                    };
-                    let operator = match operator {
-                        filament_exact::OrderingOperator::Less => {
-                            filament_exact::ComparisonOperator::Less
-                        }
-                        filament_exact::OrderingOperator::LessOrEqual => {
-                            filament_exact::ComparisonOperator::LessOrEqual
-                        }
-                        filament_exact::OrderingOperator::Greater => {
-                            filament_exact::ComparisonOperator::Greater
-                        }
-                        filament_exact::OrderingOperator::GreaterOrEqual => {
-                            filament_exact::ComparisonOperator::GreaterOrEqual
-                        }
-                    };
-                    filament_exact::compare_text(operator, &left, &right, meter)
-                        .map_err(|_| Halt::Fault("jit-text-order-types-are-compatible"))?
-                }
-                _ => return Err(Halt::Fault("jit-order-kind-is-supported")),
-            };
-            let holds = outcome_into_stop(outcome)?;
-            Ok(i64::from(holds))
-        }
-        OpKind::Equality {
-            checked,
-            left_boolean,
-            left_integer,
-            right_boolean,
-            right_integer,
-        } => {
-            let left = if *left_boolean {
-                Value::Boolean(a != 0)
-            } else if *left_integer {
-                Value::Integer(integer_operand(op, values, a, 0)?)
-            } else {
-                value(values, a).map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?
-            };
-            let right = if *right_boolean {
-                Value::Boolean(b != 0)
-            } else if *right_integer {
-                Value::Integer(integer_operand(op, values, b, 1)?)
-            } else {
-                value(values, b).map_err(|_| Halt::Fault("jit-right-equality-handle-is-valid"))?
-            };
-            let holds = outcome_into_stop(checked.evaluate(types, &left, &right, meter))?;
-            Ok(i64::from(holds))
-        }
-        OpKind::Not => {
-            let result =
-                outcome_into_stop(evaluate_boolean(BooleanConnective::Not(a != 0), meter))?;
-            Ok(i64::from(result))
-        }
-        OpKind::Retain => {
-            let result = retain_boolean(a != 0, meter).map_err(Stop::Incomplete)?;
-            Ok(i64::from(result))
-        }
-        OpKind::ChargeCall => {
-            meter
-                .charge(Charge::new(ChargePoint::FunctionCall))
-                .map_err(Stop::Incomplete)?;
-            Ok(0)
-        }
-        OpKind::Coerce(target) => {
-            let value = integer_operand(op, values, a, 0)?;
-            if target.contains(&value) {
-                store_integer(values, value)
-            } else {
-                Err(Halt::Stop(Stop::Refused(Refusal::IntegerOutOfDomain {
-                    target: Box::new(target.clone()),
-                })))
-            }
-        }
+    /// Close the innermost activation: pop its frame record and release its
+    /// occurrences and argument slots.
+    fn leave_innermost(&mut self) -> Result<usize, Halt> {
+        let (index, occurrences) = self
+            .call_frames
+            .pop()
+            .ok_or(Halt::Fault("jit-call-frame-stack-present"))?;
+        self.exec.pop_frame();
+        self.live_occurrences = self
+            .live_occurrences
+            .checked_sub(occurrences)
+            .ok_or(Halt::Fault("jit-live-occurrences-do-not-underflow"))?;
+        self.clear_call(index)
+            .map_err(|invariant| Halt::Fault(invariant.invariant()))?;
+        Ok(index)
     }
 }
 
-#[implements("FR-560-AC-2")]
-fn start_frame(
-    call_arguments: &mut Vec<Vec<Value>>,
-    call_argument_occurrences: &mut Vec<Vec<Integer>>,
-    call_slots: &mut Vec<Vec<i64>>,
-) -> i64 {
-    let index = call_arguments.len();
-    call_arguments.push(Vec::new());
-    call_argument_occurrences.push(Vec::new());
-    call_slots.push(Vec::new());
-    i64::try_from(index).unwrap_or(i64::MAX)
+/// Admit a root or nested frame without changing the live count on denial.
+/// `next` is the frame's occurrence count, `None` when it is beyond `u64`.
+#[implements("NFR-130-AC-4", "NFR-130-AC-5")]
+pub(crate) fn admit_live_frame(live: u64, next: Option<u64>, limit: u64) -> Result<u64, Stop> {
+    next.and_then(|next| live.checked_add(next))
+        .filter(|total| *total <= limit)
+        .ok_or_else(|| Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound: limit,
+            needed: next.map_or(Needed::Unrepresentable, |next| {
+                Needed::from_size(u128::from(live) + u128::from(next))
+            }),
+        })
+}
+
+/// The occurrences of a frame holding `arguments`: one for the frame and the
+/// occurrences of each argument. `None` when the count is beyond `u64`.
+///
+/// # Errors
+/// The kernel stop of a count over the execution's bounds.
+#[implements("NFR-130-AC-5")]
+pub(crate) fn frame_occurrences(
+    arguments: &[&Value],
+    exec: &EvalContext<'_>,
+) -> Result<Option<u64>, Stop> {
+    let mut total = Some(1_u64);
+    for argument in arguments {
+        let occurrences = argument.occ(exec.bounds(), exec.builder())?.to_u64();
+        total = total.and_then(|total| occurrences.and_then(|o| total.checked_add(o)));
+    }
+    Ok(total)
+}
+
+impl KernelState<'_, '_> {
+    /// Run `op` on the operands `a` and `b`.
+    #[implements(
+        "FR-560-AC-2",
+        "FR-1056-AC-1",
+        "FR-1056-AC-2",
+        "FR-1056-AC-3",
+        "NFR-130-AC-5"
+    )]
+    pub(crate) fn run(&mut self, op: &Op<'_>, a: i64, b: i64) -> Result<i64, Halt> {
+        match &op.kind {
+            OpKind::FrameEnter => return self.enter_frame(a),
+            OpKind::FrameLeave => return self.leave_frame(a),
+            OpKind::ContinuationRelease => return self.release_continuation(a),
+            _ => {}
+        }
+        let Self {
+            exec,
+            types,
+            graph,
+            environment,
+            values,
+            builders,
+            call_callees,
+            call_argument_occurrences,
+            call_slots,
+            call_frames,
+            continuations,
+            iterations,
+            losses,
+            ..
+        } = self;
+        let exec: &mut EvalContext<'_> = exec;
+        let bounds: &Bounds = exec.bounds();
+        let (types, graph, environment) = (*types, *graph, *environment);
+        match &op.kind {
+            OpKind::CheckNative(NativeArithmetic { plan, unary }) => {
+                let operands = if *unary {
+                    NativeIntegerOperands::Unary {
+                        operand: NativeInteger::new(i128::from(a)),
+                    }
+                } else {
+                    NativeIntegerOperands::Binary {
+                        left: NativeInteger::new(i128::from(a)),
+                        right: NativeInteger::new(i128::from(b)),
+                    }
+                };
+                let admitted = plan
+                    .admit(operands)
+                    .map_err(|_| Halt::Fault("jit-native-operands-fit-checked-intervals"))?;
+                completed(evaluate_native_integer_arithmetic(
+                    admitted,
+                    bounds,
+                    exec.builder(),
+                ))?;
+                Ok(0)
+            }
+            OpKind::Literal(value) => store(values, exec, value),
+            OpKind::MaterializeInteger => {
+                let operand = integer_operand(op, values, a, 0)?;
+                store(values, exec, operand.get())
+            }
+            OpKind::UnboxInteger => match &*held(values, a)? {
+                Value::Integer(integer) => analysis()
+                    .to_i64(integer)
+                    .ok_or(Halt::Fault("jit-bounded-integer-fits-register")),
+                _ => Err(Halt::Fault("jit-unboxed-value-is-integer")),
+            },
+            OpKind::FrameStart { callee } => {
+                let index = call_argument_occurrences.len();
+                call_callees.push(callee.clone());
+                call_argument_occurrences.push(Vec::new());
+                call_slots.push(Vec::new());
+                Ok(i64::try_from(index).unwrap_or(i64::MAX))
+            }
+            OpKind::FrameArgument {
+                boolean,
+                integer: is_integer,
+                target_boolean,
+                target_integer,
+                count_occurrence,
+            } => {
+                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+                let argument = scalar_operand(op, values, (b, 1), (*boolean, *is_integer))?;
+                let slot = if *target_boolean {
+                    match argument.get() {
+                        Value::Boolean(value) => i64::from(*value),
+                        _ => return Err(Halt::Fault("jit-call-boolean-argument-kind")),
+                    }
+                } else if *target_integer {
+                    match argument.get() {
+                        Value::Integer(value) => analysis()
+                            .to_i64(value)
+                            .ok_or(Halt::Fault("jit-call-integer-argument-fits"))?,
+                        _ => return Err(Halt::Fault("jit-call-integer-argument-kind")),
+                    }
+                } else if matches!(op.operands[1], Repr::Handle) {
+                    b
+                } else {
+                    store(values, exec, argument.get())?
+                };
+                let occurrences = if *count_occurrence {
+                    argument
+                        .get()
+                        .occ(bounds, exec.builder())
+                        .map_err(Halt::Stop)?
+                        .to_u64()
+                } else {
+                    Some(0)
+                };
+                call_argument_occurrences
+                    .get_mut(index)
+                    .ok_or(Halt::Fault("jit-call-frame-index"))?
+                    .push(occurrences);
+                call_slots
+                    .get_mut(index)
+                    .ok_or(Halt::Fault("jit-call-frame-index"))?
+                    .push(slot);
+                Ok(0)
+            }
+            OpKind::FrameAddress => {
+                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+                let slots = call_slots
+                    .get_mut(index)
+                    .ok_or(Halt::Fault("jit-call-frame-index"))?;
+                Ok(i64::try_from(slots.as_mut_ptr() as usize)
+                    .map_err(|_| Halt::Fault("jit-call-frame-address"))?)
+            }
+            OpKind::ContinuationStart => {
+                let mut continuation = Box::new(ContinuationRecord {
+                    base_call_depth: call_frames.len(),
+                    slots: Vec::new(),
+                });
+                let address = continuation.as_mut() as *mut ContinuationRecord as usize;
+                let address =
+                    i64::try_from(address).map_err(|_| Halt::Fault("jit-continuation-address"))?;
+                continuations.push(continuation);
+                Ok(address)
+            }
+            OpKind::ContinuationStore { slot } => {
+                let address =
+                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
+                let continuation = continuations
+                    .iter_mut()
+                    .rfind(|continuation| {
+                        continuation.as_ref() as *const ContinuationRecord as usize == address
+                    })
+                    .ok_or(Halt::Fault("jit-continuation-is-live"))?;
+                let slots = &mut continuation.slots;
+                if slots.len() <= *slot {
+                    slots.resize(slot + 1, 0);
+                }
+                slots[*slot] = b;
+                Ok(0)
+            }
+            OpKind::ContinuationLoad { slot } => {
+                let address =
+                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
+                let continuation = continuations
+                    .iter()
+                    .rfind(|continuation| {
+                        continuation.as_ref() as *const ContinuationRecord as usize == address
+                    })
+                    .ok_or(Halt::Fault("jit-continuation-is-live"))?;
+                continuation
+                    .slots
+                    .get(*slot)
+                    .copied()
+                    .ok_or(Halt::Fault("jit-continuation-slot-present"))
+            }
+            OpKind::PopulationObjects {
+                population,
+                value_type,
+            } => {
+                let environment =
+                    environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
+                let members = environment
+                    .population_members(&PopulationKey::from_declaration(population))
+                    .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
+                let elements = members.iter().cloned().map(Value::Reference).collect();
+                let ValueType::Collection(result_type) = value_type else {
+                    return Err(Halt::Fault("jit-population-objects-result-is-collection"));
+                };
+                let formed = completed(form(result_type, elements, bounds, exec.builder()))?;
+                store(values, exec, &formed)
+            }
+            OpKind::NamedAllInstances {
+                population,
+                members,
+                kind,
+                target,
+                bound,
+            } => {
+                let environment =
+                    environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
+                if !environment.population_complete(&PopulationKey::from_declaration(population)) {
+                    return Err(Halt::Fault("jit-named-population-is-complete"));
+                }
+                let mut covered = false;
+                for member in members.iter() {
+                    if types.conforms(target, member, bounds, exec.builder())? {
+                        covered = true;
+                        break;
+                    }
+                }
+                if !covered {
+                    return Err(Halt::Fault(
+                        "jit-all-instances-target-has-declared-coverage",
+                    ));
+                }
+                let listed = environment
+                    .population_members(&PopulationKey::from_declaration(population))
+                    .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
+                let mut selected = Vec::new();
+                for reference in listed {
+                    bounds.poll()?;
+                    if types.conforms(reference.object_type(), target, bounds, exec.builder())? {
+                        selected.push(Value::Reference(reference.clone()));
+                    }
+                }
+                let result_type = filament_exact::CollectionType::new(
+                    *kind,
+                    ValueType::Reference((*target).clone()),
+                    *bound,
+                );
+                let formed = completed(form(&result_type, selected, bounds, exec.builder()))?;
+                store(values, exec, &formed)
+            }
+            OpKind::BuildStart => {
+                let index = i64::try_from(builders.len())
+                    .map_err(|_| Halt::Fault("jit-builder-handle-overflow"))?;
+                builders.push(Vec::new());
+                Ok(index)
+            }
+            OpKind::BuildValue {
+                boolean,
+                integer: is_integer,
+            } => {
+                let index = usize::try_from(a)
+                    .ok()
+                    .filter(|index| *index < builders.len())
+                    .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+                let value = scalar_operand(op, values, (b, 1), (*boolean, *is_integer))?
+                    .into_owned(exec)?;
+                builders[index].push(value);
+                Ok(a)
+            }
+            OpKind::BuildRecord { declaration, slots } => {
+                let index = usize::try_from(a)
+                    .ok()
+                    .filter(|index| *index < builders.len())
+                    .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+                let arguments = std::mem::take(&mut builders[index]);
+                let built = construct_record(types, declaration, slots, arguments, exec)?;
+                store(values, exec, &built)
+            }
+            OpKind::BuildTuple { declaration } => {
+                let index = usize::try_from(a)
+                    .ok()
+                    .filter(|index| *index < builders.len())
+                    .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+                let arguments = std::mem::take(&mut builders[index]);
+                let built = construct_tuple(types, declaration, arguments, exec)?;
+                store(values, exec, &built)
+            }
+            OpKind::BuildCollection { collection_type } => {
+                let index = usize::try_from(a)
+                    .ok()
+                    .filter(|index| *index < builders.len())
+                    .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+                let arguments = std::mem::take(&mut builders[index]);
+                let formed = completed(form(collection_type, arguments, bounds, exec.builder()))?;
+                store(values, exec, &formed)
+            }
+            OpKind::Arithmetic(operator) => {
+                let left = integer_operand(op, values, a, 0)?;
+                let right = integer_operand(op, values, b, 1)?;
+                let (left, right) = (left.integer()?, right.integer()?);
+                #[cfg(feature = "test-support")]
+                INTEGER_ARITHMETIC_CALLS.with(|calls| {
+                    calls
+                        .borrow_mut()
+                        .push((*operator, spelled(left), spelled(right)));
+                });
+                let operation = match operator {
+                    Arithmetic::Add => IntegerArithmetic::Add(left, right),
+                    Arithmetic::Subtract => IntegerArithmetic::Subtract(left, right),
+                    Arithmetic::Multiply => IntegerArithmetic::Multiply(left, right),
+                };
+                let result = completed(evaluate_integer_arithmetic(
+                    operation,
+                    None,
+                    bounds,
+                    exec.builder(),
+                ))?;
+                store(values, exec, &Value::Integer(result))
+            }
+            OpKind::Rational { operator, domain } => {
+                let (left, right) = (held(values, a)?, held(values, b)?);
+                let (left, right) = (rational(&left)?, rational(&right)?);
+                let operation = match operator {
+                    ArithmeticOperator::Add => RationalArithmetic::Add(left, right),
+                    ArithmeticOperator::Subtract => RationalArithmetic::Subtract(left, right),
+                    ArithmeticOperator::Multiply => RationalArithmetic::Multiply(left, right),
+                    ArithmeticOperator::Divide => RationalArithmetic::Divide(left, right),
+                };
+                let result = completed(evaluate_rational_arithmetic(
+                    operation,
+                    Some(domain),
+                    bounds,
+                    exec.builder(),
+                ))?;
+                store(values, exec, &Value::Rational(result))
+            }
+            OpKind::RationalNegate(domain) => {
+                let operand = held(values, a)?;
+                let result = completed(evaluate_rational_arithmetic(
+                    RationalArithmetic::Negate(rational(&operand)?),
+                    Some(domain),
+                    bounds,
+                    exec.builder(),
+                ))?;
+                store(values, exec, &Value::Rational(result))
+            }
+            OpKind::Decimal { operator, target } => {
+                let (left, right) = (held(values, a)?, held(values, b)?);
+                let (left, right) = (decimal(&left)?, decimal(&right)?);
+                let operation = match operator {
+                    ArithmeticOperator::Add => DecimalOperation::Add(left, right),
+                    ArithmeticOperator::Subtract => DecimalOperation::Subtract(left, right),
+                    ArithmeticOperator::Multiply => DecimalOperation::Multiply(left, right),
+                    ArithmeticOperator::Divide => DecimalOperation::Divide(left, right),
+                };
+                let result = decimal_value(
+                    evaluate_decimal(operation, target, bounds, exec.builder()),
+                    exec,
+                )?;
+                store(values, exec, &result)
+            }
+            OpKind::DecimalNegate(target) => {
+                let operand = held(values, a)?;
+                let result = decimal_value(
+                    evaluate_decimal(
+                        DecimalOperation::Negate(decimal(&operand)?),
+                        target,
+                        bounds,
+                        exec.builder(),
+                    ),
+                    exec,
+                )?;
+                store(values, exec, &result)
+            }
+            OpKind::ConvertDecimal { target } => {
+                let source = held(values, a)?;
+                let result = match &*source {
+                    Value::Decimal(source) => decimal_value(
+                        evaluate_decimal(
+                            DecimalOperation::Round(source),
+                            target,
+                            bounds,
+                            exec.builder(),
+                        ),
+                        exec,
+                    )?,
+                    Value::Rational(source) => {
+                        let numerator = decimal_of(source.numerator(), exec)?;
+                        let denominator = decimal_of(source.denominator(), exec)?;
+                        decimal_value(
+                            evaluate_decimal(
+                                DecimalOperation::Divide(&numerator, &denominator),
+                                target,
+                                bounds,
+                                exec.builder(),
+                            ),
+                            exec,
+                        )?
+                    }
+                    _ => return Err(Halt::Fault("jit-convert-decimal-source-is-covered")),
+                };
+                store(values, exec, &result)
+            }
+            OpKind::ConvertText { target } => {
+                let source = match op.operands[0] {
+                    Repr::Register => Operand::Built(Value::Integer(Integer::from(a))),
+                    Repr::Handle => Operand::Held(held(values, a)?),
+                };
+                let (converted, loss) =
+                    fsl_eval::value::convert_text_value(types, target, source.get(), exec)?;
+                if let Some(loss) = loss {
+                    losses.push(LocatedLoss {
+                        location: op.location.clone(),
+                        loss,
+                    });
+                }
+                if let Value::Boolean(value) = converted {
+                    Ok(i64::from(value))
+                } else {
+                    store(values, exec, &converted)
+                }
+            }
+            OpKind::ConvertScalar {
+                operand,
+                source_boolean,
+                source_integer,
+                integer_result,
+            } => {
+                let source =
+                    scalar_operand(op, values, (a, 0), (*source_boolean, *source_integer))?;
+                let converted = operand_value(
+                    types,
+                    operand,
+                    source.get(),
+                    &UnitScope::new(types.units()),
+                    bounds,
+                    exec.builder(),
+                )?;
+                if *integer_result && !matches!(converted.as_value(), Value::Integer(_)) {
+                    return Err(Halt::Fault("jit-convert-scalar-integer-result-is-integer"));
+                }
+                store(values, exec, converted.as_value())
+            }
+            OpKind::IterationStart {
+                shape,
+                value_type,
+                reduce,
+                has_identity,
+                identity_boolean,
+                identity_integer,
+            } => {
+                let source = held(values, a)?;
+                let Value::Collection(source) = &*source else {
+                    return Err(Halt::Fault("jit-iteration-source-is-collection"));
+                };
+                let spec = Spec::new(*shape, value_type);
+                let identity = if *has_identity {
+                    Some(
+                        scalar_operand(op, values, (b, 1), (*identity_boolean, *identity_integer))?
+                            .into_owned(exec)?,
+                    )
+                } else {
+                    None
+                };
+                let state = Iteration::start(&spec, source.clone(), identity, *reduce, exec)
+                    .map_err(iteration_halt)?;
+                let index = i64::try_from(iterations.len())
+                    .map_err(|_| Halt::Fault("jit-iteration-handle-overflow"))?;
+                iterations.push(Some(state));
+                Ok(index)
+            }
+            OpKind::IterationNext {
+                element_boolean,
+                element_integer,
+            } => {
+                let index = iteration_index(iterations, a)?;
+                let state = iterations[index]
+                    .as_mut()
+                    .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
+                match state.next(exec).map_err(iteration_halt)? {
+                    Flow::Exhausted => Ok(-1),
+                    Flow::Visit { element, .. } => {
+                        if *element_boolean {
+                            match element {
+                                Value::Boolean(value) => Ok(i64::from(value)),
+                                _ => Err(Halt::Fault("jit-iteration-boolean-element")),
+                            }
+                        } else if *element_integer {
+                            match element {
+                                Value::Integer(_) => store(values, exec, &element),
+                                _ => Err(Halt::Fault("jit-iteration-integer-element")),
+                            }
+                        } else {
+                            store(values, exec, &element)
+                        }
+                    }
+                }
+            }
+            OpKind::IterationAccumulator {
+                boolean,
+                integer: is_integer,
+            } => {
+                let index = iteration_index(iterations, a)?;
+                let accumulator = iterations[index]
+                    .as_ref()
+                    .and_then(Iteration::accumulator)
+                    .ok_or(Halt::Fault("jit-fold-accumulator-is-present"))?;
+                if *boolean {
+                    match accumulator {
+                        Value::Boolean(value) => Ok(i64::from(*value)),
+                        _ => Err(Halt::Fault("jit-fold-boolean-accumulator")),
+                    }
+                } else if *is_integer {
+                    match accumulator {
+                        Value::Integer(value) => analysis()
+                            .to_i64(value)
+                            .ok_or(Halt::Fault("jit-fold-integer-accumulator-fits-register")),
+                        _ => Err(Halt::Fault("jit-fold-integer-accumulator")),
+                    }
+                } else {
+                    store(values, exec, accumulator)
+                }
+            }
+            OpKind::IterationAbsorb {
+                shape,
+                value_type,
+                result_boolean,
+                result_integer,
+            } => {
+                let index = iteration_index(iterations, a)?;
+                let result =
+                    scalar_operand(op, values, (b, 1), (*result_boolean, *result_integer))?
+                        .into_owned(exec)?;
+                let spec = Spec::new(*shape, value_type);
+                let mut decimal_loss = None;
+                let state = iterations[index]
+                    .as_mut()
+                    .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
+                let absorbed = state.absorb(&spec, result, |total, summand| {
+                    if matches!(shape, IterationShape::Query(Visit::Sum)) {
+                        let Some(sum) = fsl_eval::value::collections::sum_exact(
+                            value_type, total, summand, exec,
+                        ) else {
+                            return Err(Halt::Fault("jit-query-sum-type-is-exact"));
+                        };
+                        match sum {
+                            Ok((value, loss)) => {
+                                decimal_loss = loss;
+                                Ok(value)
+                            }
+                            Err(error) => Err(iteration_halt(error)),
+                        }
+                    } else {
+                        Ok(summand)
+                    }
+                })?;
+                if !matches!(absorbed, Absorbed::Continue) {
+                    return Err(Halt::Fault("jit-covered-iteration-does-not-short-circuit"));
+                }
+                if let Some(loss) = decimal_loss {
+                    losses.push(LocatedLoss {
+                        location: op.location.clone(),
+                        loss: filament_semantic_value::loss::ValueLoss::Decimal(loss),
+                    });
+                }
+                Ok(0)
+            }
+            OpKind::IterationFinish {
+                shape,
+                value_type,
+                result_boolean,
+                result_integer,
+            } => {
+                let index = iteration_index(iterations, a)?;
+                let state = iterations[index]
+                    .take()
+                    .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
+                let spec = Spec::new(*shape, value_type);
+                let finished = state.finish(&spec, false, exec).map_err(iteration_halt)?;
+                if *result_boolean {
+                    match finished.value {
+                        Value::Boolean(value) => Ok(i64::from(value)),
+                        _ => Err(Halt::Fault("jit-iteration-boolean-result")),
+                    }
+                } else if *result_integer {
+                    match finished.value {
+                        Value::Integer(_) => store(values, exec, &finished.value),
+                        _ => Err(Halt::Fault("jit-iteration-integer-result")),
+                    }
+                } else {
+                    store(values, exec, &finished.value)
+                }
+            }
+            OpKind::Field {
+                field,
+                optional,
+                value_type,
+            } => {
+                let record = held(values, a)?.checked_copy(bounds, exec.builder())?;
+                let read = fsl_eval::value::composite::read_field(
+                    types,
+                    record,
+                    field,
+                    |declaration, field| {
+                        graph
+                            .scope()
+                            .record_slot(&declaration, field, bounds, exec.builder())
+                    },
+                    *optional,
+                    value_type,
+                    exec,
+                )?;
+                match read.value {
+                    Value::Boolean(value) => Ok(i64::from(value)),
+                    value => store(values, exec, &value),
+                }
+            }
+            OpKind::Contains {
+                item_boolean,
+                item_integer,
+            } => {
+                let item = scalar_operand(op, values, (b, 1), (*item_boolean, *item_integer))?;
+                let collection = held(values, a)?;
+                let Value::Collection(collection) = &*collection else {
+                    return Err(Halt::Fault("jit-contains-collection-is-covered"));
+                };
+                let result = fsl_eval::value::collections::contains(item.get(), collection, exec)?;
+                match result {
+                    Value::Boolean(found) => Ok(i64::from(found)),
+                    _ => Err(Halt::Fault("jit-contains-result-is-boolean")),
+                }
+            }
+            OpKind::TupleProject {
+                declaration,
+                position,
+            } => {
+                let tuple = held(values, a)?;
+                let Value::Composite(tuple) = &*tuple else {
+                    return Err(Halt::Fault("jit-tuple-project-composite-is-covered"));
+                };
+                if tuple.declaration() != declaration {
+                    return Err(Halt::Fault("jit-tuple-project-declaration-is-covered"));
+                }
+                let Some(FieldValue::Present(value)) = tuple.slots().get(*position) else {
+                    return Err(Halt::Fault("jit-tuple-project-position-is-covered"));
+                };
+                match value {
+                    Value::Boolean(value) => Ok(i64::from(*value)),
+                    value => store(values, exec, value),
+                }
+            }
+            OpKind::Index => {
+                let position = integer_operand(op, values, b, 1)?;
+                let collection = held(values, a)?;
+                let Value::Collection(collection) = &*collection else {
+                    return Err(Halt::Fault("jit-index-collection-is-covered"));
+                };
+                let Some(position) = position
+                    .integer()?
+                    .to_u64()
+                    .and_then(|position| usize::try_from(position).ok())
+                else {
+                    return Err(Halt::Stop(Stop::Semantic(SemanticStop::Undefined(
+                        Undefined::NoElement,
+                    ))));
+                };
+                let Some(value) = collection.elements().get(position) else {
+                    return Err(Halt::Stop(Stop::Semantic(SemanticStop::Undefined(
+                        Undefined::NoElement,
+                    ))));
+                };
+                match value {
+                    Value::Boolean(value) => Ok(i64::from(*value)),
+                    value => store(values, exec, value),
+                }
+            }
+            OpKind::DropFirst => {
+                let collection = held(values, a)?;
+                let Value::Collection(collection) = &*collection else {
+                    return Err(Halt::Fault("jit-drop-first-collection-is-covered"));
+                };
+                let result = filament_eval::collection::drop_first(collection, exec.exec_mut())
+                    .map_err(|_| Halt::Fault("jit-drop-first-valid-collection"))?;
+                store(values, exec, &completed(result)?)
+            }
+            OpKind::RemoveOne {
+                item_boolean,
+                item_integer,
+            } => {
+                let item = scalar_operand(op, values, (b, 1), (*item_boolean, *item_integer))?;
+                let collection = held(values, a)?;
+                let Value::Collection(collection) = &*collection else {
+                    return Err(Halt::Fault("jit-remove-one-collection-is-covered"));
+                };
+                let result = filament_eval::collection::remove_one(
+                    collection,
+                    item.get(),
+                    types,
+                    exec.exec_mut(),
+                )
+                .map_err(|_| Halt::Fault("jit-remove-one-valid-collection"))?;
+                match result {
+                    filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
+                        store(values, exec, &completed(outcome)?)
+                    }
+                    filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
+                        Err(Halt::FamilyIncomplete(Box::new(cause)))
+                    }
+                }
+            }
+            OpKind::Flatten { result_type } => {
+                let outer = held(values, a)?;
+                let Value::Collection(outer) = &*outer else {
+                    return Err(Halt::Fault("jit-flatten-collection-is-covered"));
+                };
+                let result = fsl_eval::value::collections::flatten(result_type, outer, exec)
+                    .map_err(|halt| match halt {
+                        fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => {
+                            Halt::Stop(stop)
+                        }
+                        _ => Halt::Fault("jit-flatten-valid-collection"),
+                    })?;
+                store(values, exec, &result)
+            }
+            OpKind::ConvertCollection { target } => {
+                let source = held(values, a)?;
+                let Value::Collection(source) = &*source else {
+                    return Err(Halt::Fault("jit-convert-collection-source-is-covered"));
+                };
+                let (result, _) =
+                    fsl_eval::value::collections::convert(target, source, false, exec)?;
+                store(values, exec, &result)
+            }
+            OpKind::Size => {
+                let operand = held(values, a)?;
+                let size = match &*operand {
+                    Value::Text(text) => {
+                        Value::Integer(Integer::from(text.text_type().profile().length(
+                            text.retained(),
+                            bounds,
+                            exec.builder(),
+                        )?))
+                    }
+                    Value::Collection(collection) => {
+                        fsl_eval::value::collections::size(collection, exec)?
+                    }
+                    _ => return Err(Halt::Fault("jit-size-operand-is-covered")),
+                };
+                store(values, exec, &size)
+            }
+            OpKind::Negate => {
+                let operand = integer_operand(op, values, a, 0)?;
+                let result = completed(evaluate_integer_arithmetic(
+                    IntegerArithmetic::Negate(operand.integer()?),
+                    None,
+                    bounds,
+                    exec.builder(),
+                ))?;
+                store(values, exec, &Value::Integer(result))
+            }
+            OpKind::Divide {
+                operator,
+                selection,
+            } => {
+                let left = integer_operand(op, values, a, 0)?;
+                let right = integer_operand(op, values, b, 1)?;
+                let outcome = divide(
+                    *operator,
+                    selection.as_ref(),
+                    left.integer()?,
+                    right.integer()?,
+                    exec,
+                )
+                .ok_or(Halt::Fault("jit-division-selection-missing"))?;
+                store(values, exec, &Value::Integer(completed(outcome)?))
+            }
+            OpKind::ExactDivide(domain) => {
+                let left = integer_operand(op, values, a, 0)?;
+                let right = integer_operand(op, values, b, 1)?;
+                let left =
+                    Rational::from_parts(left.integer()?, &Integer::one(), bounds, exec.builder())?;
+                let right = Rational::from_parts(
+                    right.integer()?,
+                    &Integer::one(),
+                    bounds,
+                    exec.builder(),
+                )?;
+                let result = completed(evaluate_rational_arithmetic(
+                    RationalArithmetic::Divide(&left, &right),
+                    Some(domain),
+                    bounds,
+                    exec.builder(),
+                ))?;
+                store(values, exec, &Value::Rational(result))
+            }
+            OpKind::Order { operator, kind } => {
+                let storage = exec.builder();
+                let outcome = match kind {
+                    OrderedKind::Integers => {
+                        let left = integer_operand(op, values, a, 0)?;
+                        let right = integer_operand(op, values, b, 1)?;
+                        order_numbers(
+                            *operator,
+                            OrderedOperands::Integers(left.integer()?, right.integer()?),
+                            bounds,
+                            storage,
+                        )
+                    }
+                    OrderedKind::Rationals => {
+                        let (left, right) = (held(values, a)?, held(values, b)?);
+                        order_numbers(
+                            *operator,
+                            OrderedOperands::Rationals(rational(&left)?, rational(&right)?),
+                            bounds,
+                            storage,
+                        )
+                    }
+                    OrderedKind::Decimals => {
+                        let (left, right) = (held(values, a)?, held(values, b)?);
+                        order_numbers(
+                            *operator,
+                            OrderedOperands::Decimals(decimal(&left)?, decimal(&right)?),
+                            bounds,
+                            storage,
+                        )
+                    }
+                    OrderedKind::Texts => {
+                        let (left, right) = (held(values, a)?, held(values, b)?);
+                        let Value::Text(left) = &*left else {
+                            return Err(Halt::Fault("jit-left-text-handle-is-valid"));
+                        };
+                        let Value::Text(right) = &*right else {
+                            return Err(Halt::Fault("jit-right-text-handle-is-valid"));
+                        };
+                        let operator = match operator {
+                            filament_exact::OrderingOperator::Less => {
+                                filament_exact::ComparisonOperator::Less
+                            }
+                            filament_exact::OrderingOperator::LessOrEqual => {
+                                filament_exact::ComparisonOperator::LessOrEqual
+                            }
+                            filament_exact::OrderingOperator::Greater => {
+                                filament_exact::ComparisonOperator::Greater
+                            }
+                            filament_exact::OrderingOperator::GreaterOrEqual => {
+                                filament_exact::ComparisonOperator::GreaterOrEqual
+                            }
+                        };
+                        filament_exact::compare_text(operator, left, right, bounds, storage)
+                            .map_err(|_| Halt::Fault("jit-text-order-types-are-compatible"))?
+                    }
+                    _ => return Err(Halt::Fault("jit-order-kind-is-supported")),
+                };
+                Ok(i64::from(completed(outcome)?))
+            }
+            OpKind::Equality {
+                checked,
+                left_boolean,
+                left_integer,
+                right_boolean,
+                right_integer,
+            } => {
+                let left = scalar_operand(op, values, (a, 0), (*left_boolean, *left_integer))
+                    .map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?;
+                let right = scalar_operand(op, values, (b, 1), (*right_boolean, *right_integer))
+                    .map_err(|_| Halt::Fault("jit-right-equality-handle-is-valid"))?;
+                let holds = completed(checked.evaluate(
+                    types,
+                    left.get(),
+                    right.get(),
+                    bounds,
+                    exec.builder(),
+                ))?;
+                Ok(i64::from(holds))
+            }
+            OpKind::Not => {
+                let result = completed(evaluate_boolean(BooleanConnective::Not(a != 0), bounds))?;
+                Ok(i64::from(result))
+            }
+            OpKind::Connective(connective) => {
+                let (left, right) = (a != 0, b != 0);
+                let decided = match connective {
+                    Connective::And => BooleanConnective::And(left, right),
+                    Connective::Or => BooleanConnective::Or(left, right),
+                    Connective::Implies => BooleanConnective::Implies(left, right),
+                };
+                Ok(i64::from(completed(evaluate_boolean(decided, bounds))?))
+            }
+            OpKind::Coerce(target) => {
+                let operand = integer_operand(op, values, a, 0)?;
+                let contained = target
+                    .try_contains_bounded(
+                        operand.integer()?,
+                        bounds.limits().integer_bits,
+                        bounds.cancel(),
+                    )
+                    .map_err(membership_stop)?;
+                if contained {
+                    store(values, exec, operand.get())
+                } else {
+                    let storage = exec.builder();
+                    Err(Halt::Stop(Stop::Semantic(SemanticStop::Refused(
+                        Refusal::IntegerOutOfDomain {
+                            target: StorageBox::admitted(
+                                target.checked_copy(bounds, storage)?,
+                                bounds,
+                                storage,
+                            )?,
+                        },
+                    ))))
+                }
+            }
+            OpKind::FrameEnter | OpKind::FrameLeave | OpKind::ContinuationRelease => {
+                Err(Halt::Fault("jit-frame-operation-is-handled"))
+            }
+        }
+    }
+
+    #[implements("FR-1056-AC-3")]
+    fn leave_frame(&mut self, frame: i64) -> Result<i64, Halt> {
+        let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let opened = self.leave_innermost()?;
+        if opened != index {
+            return Err(Halt::Fault("jit-call-frame-stack-matches"));
+        }
+        Ok(0)
+    }
+
+    #[implements("FR-1056-AC-3")]
+    fn release_continuation(&mut self, address: i64) -> Result<i64, Halt> {
+        let address =
+            usize::try_from(address).map_err(|_| Halt::Fault("jit-continuation-address"))?;
+        let position = self
+            .continuations
+            .iter()
+            .rposition(|continuation| {
+                continuation.as_ref() as *const ContinuationRecord as usize == address
+            })
+            .ok_or(Halt::Fault("jit-continuation-is-live"))?;
+        let base_call_depth = self.continuations[position].base_call_depth;
+        if base_call_depth > self.call_frames.len() {
+            return Err(Halt::Fault("jit-continuation-call-depth-is-valid"));
+        }
+        while self.call_frames.len() > base_call_depth {
+            self.leave_innermost()?;
+        }
+        self.continuations.remove(position);
+        Ok(0)
+    }
 }
 
 #[cfg(test)]
@@ -1252,17 +1434,26 @@ mod backend_conformance {
     #[trace("FR-294-AC-8", "NFR-130-AC-5")]
     #[test]
     fn oversized_frame_counts_are_not_truncated_into_an_admission() {
-        let too_large = Integer::from(u64::MAX).add(&Integer::one());
-        for (live, next) in [(0, too_large), (u64::MAX, Integer::one())] {
-            let stopped =
-                admit_live_frame(live, &next, u64::MAX).expect_err("exact count exceeds the bound");
+        for (live, next) in [(0, None), (u64::MAX, Some(1))] {
+            let stopped = admit_live_frame(live, next, u64::MAX)
+                .expect_err("the exact count exceeds the bound");
             assert_eq!(
-                stopped.limit_kind,
-                filament_exact::LimitKind::LiveOccurrences
+                stopped,
+                Stop::ValueLimit {
+                    limit: LimitKind::LiveOccurrences,
+                    bound: u64::MAX,
+                    needed: Needed::Unrepresentable,
+                }
             );
-            assert_eq!(stopped.consumed, live);
-            assert_eq!(stopped.next_charge, next);
-            assert_eq!(stopped.limit, u64::MAX);
         }
+        assert_eq!(
+            admit_live_frame(3, Some(5), 7),
+            Err(Stop::ValueLimit {
+                limit: LimitKind::LiveOccurrences,
+                bound: 7,
+                needed: Needed::Exact(8),
+            })
+        );
+        assert_eq!(admit_live_frame(3, Some(4), 7), Ok(7));
     }
 }

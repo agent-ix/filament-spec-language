@@ -66,7 +66,7 @@ mod integer_division_range;
 mod modulo_interval;
 mod native_literal;
 mod typing;
-use typing::{is_option_some_constructor, TypedOperand};
+use typing::{is_option_some_constructor, OperandRole, TypedOperand};
 
 use super::ir::EqualityProducerData;
 use super::lowering::AdmittedModel;
@@ -96,6 +96,7 @@ use filament_exact::MapType;
 use filament_exact::NodeKey;
 use filament_exact::Presence;
 use filament_exact::Rational;
+use filament_exact::StorageBox;
 use filament_exact::{ArithmeticOperator, OrderingOperator};
 use filament_exact::{CardinalityBound, CollectionKind, CollectionType, Integer};
 use filament_exact::{Decimal, DecimalType};
@@ -104,7 +105,7 @@ use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     admits_equality_conversion, CompositeShape, EqualityOperand, EqualityOperator,
-    FieldDeclaration, StorageRequest, StorageUnit, TypeEnvironment,
+    FieldDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::{EnumMemberIndex, EnumValue};
 use filament_semantic_value::location::{
@@ -133,17 +134,43 @@ pub struct EnumBinding {
     /// for an ordered enum, case-identifier byte order otherwise --
     /// `AdmittedEnumDeclaration::admit` already refuses any other order).
     pub members: Vec<EnumValue>,
+    /// The kernel shape of `members`, admitted once when the binding is made.
+    shape: EnumShape,
 }
 
 impl EnumBinding {
+    /// Bind `declaration` to `name` with its admitted `members`, admitting
+    /// its kernel shape under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel's stop when the shape cannot be admitted.
+    pub fn new(
+        name: String,
+        declaration: AdmittedEnumDeclaration,
+        members: Vec<EnumValue>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let shape = EnumShape::construct(
+            declaration.declaration().is_ordered(),
+            members.iter().map(EnumValue::variant).collect(),
+            bounds,
+            storage,
+        )?;
+        Ok(Self {
+            name,
+            declaration,
+            members,
+            shape,
+        })
+    }
+
     /// This binding's kernel `ValueType::Enum` shape (ADR-013 O-14): the
     /// FR-141 canonical, ranked member list. `self.members` is already in
-    /// that order, so each member's rank is exactly its index here.
+    /// that order, so each member's rank is exactly its index here. The
+    /// returned shape shares the binding's admitted storage.
     pub fn shape(&self) -> EnumShape {
-        EnumShape::new(
-            self.declaration.declaration().is_ordered(),
-            self.members.iter().map(EnumValue::variant),
-        )
+        self.shape.clone()
     }
 }
 
@@ -158,7 +185,7 @@ pub(crate) type ResolvedSignature = (Vec<(String, ValueType)>, ValueType);
 /// already-resolved model signature, and the FR-091 assembler records the
 /// check-owned signature it resolved from each source function's type
 /// forms. Every other caller holds the empty default.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ResolvedSignatures(std::collections::BTreeMap<usize, ResolvedSignature>);
 
 impl ResolvedSignatures {
@@ -168,6 +195,11 @@ impl ResolvedSignatures {
 
     pub(crate) fn get(&self, index: usize) -> Option<&ResolvedSignature> {
         self.0.get(&index)
+    }
+
+    /// Take the signature recorded at `index`, if any.
+    pub(crate) fn remove(&mut self, index: usize) -> Option<ResolvedSignature> {
+        self.0.remove(&index)
     }
 
     /// The first index at or past `function_count`, if any: an entry naming
@@ -180,9 +212,60 @@ impl ResolvedSignatures {
     }
 }
 
-/// The staged model type admission, held until the conformance stage has
-/// judged every redefinition.
-pub struct StagedTypes(pub filament_semantic_value::declaration::PendingTypeEnvironment<'static>);
+/// The declarations of the staged model type admission, held until the
+/// check stage stages them under its own bounds and storage.
+pub struct StagedTypes {
+    composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
+    objects: Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>,
+    limits: filament_semantic_value::declaration::TypeEnvironmentLimits,
+}
+
+impl StagedTypes {
+    pub(crate) fn new(
+        composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
+        objects: Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>,
+        limits: filament_semantic_value::declaration::TypeEnvironmentLimits,
+    ) -> Self {
+        Self {
+            composites,
+            objects,
+            limits,
+        }
+    }
+
+    /// Begin the model admission under `bounds` and `storage`. The pending
+    /// admission keeps both until the conformance stage completes it.
+    pub(crate) fn stage<'a>(
+        self,
+        bounds: &'a filament_exact::Bounds,
+        storage: &'a filament_exact::StorageBudget,
+    ) -> filament_semantic_value::declaration::Admission<
+        filament_semantic_value::declaration::PendingTypeEnvironment<'a>,
+    > {
+        TypeEnvironment::stage_model(self.composites, self.objects, self.limits, bounds, storage)
+    }
+}
+
+/// Read access to a pending model admission whose bounds and storage
+/// lifetime the reader does not name.
+pub(crate) trait StagedReads {
+    /// Run `read` over the pending admission.
+    fn read(
+        &self,
+        read: &mut dyn FnMut(&mut filament_semantic_value::declaration::PendingTypeEnvironment<'_>),
+    );
+}
+
+impl StagedReads
+    for std::cell::RefCell<filament_semantic_value::declaration::PendingTypeEnvironment<'_>>
+{
+    fn read(
+        &self,
+        read: &mut dyn FnMut(&mut filament_semantic_value::declaration::PendingTypeEnvironment<'_>),
+    ) {
+        read(&mut self.borrow_mut());
+    }
+}
 
 impl std::fmt::Debug for StagedTypes {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -196,7 +279,7 @@ pub struct PackageDeclarations {
     pub(crate) authoring: Option<super::AuthoringObservation>,
     /// The staged model admission, completed once the conformance stage has
     /// judged every model redefinition.
-    pub pending_types: Option<StagedTypes>,
+    pub staged_types: Option<StagedTypes>,
     /// The models and the meter their admission counted on, which the
     /// conformance stage continues.
     pub model_inputs: Option<(
@@ -610,13 +693,6 @@ impl PackageDeclarations {
         self
     }
 
-    /// The work units the staged model type admission has spent so far
-    /// (structural admission plus its metered reads), when one is staged.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn staged_work_units(&self) -> Option<u64> {
-        self.pending_types.as_ref().map(|staged| staged.0.spent())
-    }
-
     /// Test fixture declarations retaining the genuine admission operation.
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture_with_selected_models(
@@ -624,7 +700,9 @@ impl PackageDeclarations {
         package_name: impl Into<String>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         selected: crate::model::intake::SelectedModels,
-    ) -> Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         let crate::model::intake::SelectedModelsParts {
             entries,
             versions,
@@ -634,11 +712,11 @@ impl PackageDeclarations {
         let mut declarations = Self::new(source, package_name, identity);
         declarations.models = entries
             .iter()
-            .map(|entry| super::AdmittedModel::from_view(&entry.view))
-            .collect();
+            .map(|entry| super::AdmittedModel::from_view(&entry.view, bounds, storage))
+            .collect::<Result<_, _>>()?;
         declarations.model_inputs = Some((entries, versions, meter));
         declarations.selected_rows = rows;
-        declarations
+        Ok(declarations)
     }
 
     /// A package declared by the source unit `source` names, with no
@@ -653,7 +731,7 @@ impl PackageDeclarations {
             authoring: None,
             model_inputs: None,
             selected_rows: Default::default(),
-            pending_types: None,
+            staged_types: None,
             source: source.clone(),
             sources: vec![source],
             source_owners: BTreeMap::new(),
@@ -898,7 +976,6 @@ impl Default for DecimalLiteralLimits {
 }
 
 /// Everything names resolve against, apart from function bodies.
-#[derive(Clone)]
 pub struct Scope {
     pub(crate) authoring: Option<super::AuthoringObservation>,
     /// The limits on decimal literal scale, and the total counted so far.
@@ -999,6 +1076,8 @@ pub(crate) struct SourceScope<'a> {
     pub(crate) scope: &'a Scope,
     pub(crate) source: Option<&'a RawSourceRef>,
     domain_owner: Option<&'a DeclarationKey>,
+    /// The bounds and storage the types this unit resolves are built under.
+    pub(crate) exact: super::exact_ops::Exact<'a>,
 }
 
 impl<'a> SourceScope<'a> {
@@ -1029,7 +1108,8 @@ impl<'a> SourceScope<'a> {
     }
 
     fn form_bounds(&self, form: &fsl_forms::TypeForm) -> Vec<MemberBound> {
-        self.scope.form_bounds_by(form, |name| self.alias_declaration(name))
+        self.scope
+            .form_bounds_by(form, |name| self.alias_declaration(name))
     }
 
     /// Every type `name` binds in this unit; see [`Scope::named_types`].
@@ -1072,7 +1152,12 @@ impl<'a> SourceScope<'a> {
     /// [`Scope::object_type_named`].
     pub(crate) fn object_type_named(&self, name: &str) -> Option<EffectiveId> {
         match self.domain_qualifier(name) {
-            Some(owner) => self.scope.model_spellings.domain_type(owner, name)?.object.clone(),
+            Some(owner) => self
+                .scope
+                .model_spellings
+                .domain_type(owner, name)?
+                .object
+                .clone(),
             None => self.scope.object_type_named(self.source, name),
         }
     }
@@ -1090,7 +1175,10 @@ impl<'a> SourceScope<'a> {
     fn variant_case_named(&self, name: &str) -> Option<(EnumShape, &'a EnumValue)> {
         let (type_name, case) = name.rsplit_once("::")?;
         let declared = self.variant_type_named(type_name)?;
-        let member = declared.members().iter().find(|value| value.case() == case)?;
+        let member = declared
+            .members()
+            .iter()
+            .find(|value| value.case() == case)?;
         Some((declared.shape(), member))
     }
 
@@ -1137,7 +1225,7 @@ impl Drop for Scope {
 
 /// `Scope`'s by-name lookups, keyed by the parsed parts of a name,
 /// so resolving a name is a map lookup, not a scan of every declaration.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct ScopeIndex {
     /// Every type a declared name binds, in resolution order: aliases,
     /// composites, enums, then object types. More than one is ambiguous.
@@ -1204,15 +1292,15 @@ fn unit_ids_by_name(
 /// the same name (the compiling unit's own unit of that name takes the name).
 pub(crate) fn model_unit_ids(
     model: &crate::check::AdmittedModel,
-) -> BTreeMap<String, filament_exact::UnitId> {
-    model
-        .units
-        .iter()
-        .filter_map(|unit| {
-            let key = crate::check::assemble::package_unit_key(model, unit)?;
-            Some((unit.name.clone(), filament_exact::UnitId::declared(key)))
-        })
-        .collect()
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<BTreeMap<String, filament_exact::UnitId>, filament_exact::Stop> {
+    let mut units = BTreeMap::new();
+    for unit in &model.units {
+        if let Some(key) = crate::check::assemble::package_unit_key(model, unit, exact)? {
+            units.insert(unit.name.clone(), filament_exact::UnitId::Declared(key));
+        }
+    }
+    Ok(units)
 }
 
 /// The units a type of `model` resolves its `unit` against: `declared`, the
@@ -1221,12 +1309,13 @@ pub(crate) fn model_unit_ids(
 pub(crate) fn package_unit_ids(
     declared: &BTreeMap<String, filament_exact::UnitId>,
     model: &crate::check::AdmittedModel,
-) -> BTreeMap<String, filament_exact::UnitId> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<BTreeMap<String, filament_exact::UnitId>, filament_exact::Stop> {
     let mut units = declared.clone();
-    for (name, id) in model_unit_ids(model) {
+    for (name, id) in model_unit_ids(model, exact)? {
         units.entry(name).or_insert(id);
     }
-    units
+    Ok(units)
 }
 
 /// The units `graph` declares by their declared name (FSpec FR-142
@@ -1234,12 +1323,11 @@ pub(crate) fn package_unit_ids(
 pub(crate) fn declared_unit_ids(
     graph: &filament_semantic_value::unit::UnitGraph,
     packages: &[filament_exact::UnitId],
-) -> BTreeMap<String, filament_exact::UnitId> {
-    unit_ids_by_name(
-        graph,
-        &filament_semantic_value::quantity::UnitTable::declared(graph),
-        packages,
-    )
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<BTreeMap<String, filament_exact::UnitId>, filament_exact::Stop> {
+    let declared = filament_semantic_value::quantity::UnitTable::declared(graph, bounds, storage)?;
+    Ok(unit_ids_by_name(graph, &declared, packages))
 }
 
 /// Whether an untyped member is a field or an operation.
@@ -1271,15 +1359,46 @@ pub struct UntypedMember {
 }
 
 impl ScopeIndex {
+    /// This index copied under `bounds` and `storage`.
+    fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut types = BTreeMap::new();
+        for (name, bound) in &self.types {
+            let mut copies = Vec::with_capacity(bound.len());
+            for value_type in bound {
+                copies.push(value_type.checked_copy(bounds, storage)?);
+            }
+            types.insert(name.clone(), copies);
+        }
+        Ok(Self {
+            types,
+            enum_members: self.enum_members.clone(),
+            model_operations: self.model_operations.clone(),
+            enum_shapes: self.enum_shapes.clone(),
+            object_types: self.object_types.clone(),
+            enum_member_index: self.enum_member_index.clone(),
+            variant_cases: self.variant_cases.clone(),
+            variant_shapes: self.variant_shapes.clone(),
+            bare_cases: self.bare_cases.clone(),
+            protocols: self.protocols.clone(),
+            units: self.units.clone(),
+        })
+    }
+
     fn new(
         types: &TypeEnvironment,
         enums: &[EnumBinding],
-        aliases: &[(String, ValueType)],
+        aliases: Vec<(String, ValueType)>,
         model_operations: &[String],
-    ) -> Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         let mut index = Self::default();
         for (alias, value_type) in aliases {
-            index.named_type(alias, value_type.clone());
+            index.named_type(&alias, value_type);
         }
         for declaration in types.composites() {
             index.named_type(declaration.name(), ValueType::Composite(declaration.key()));
@@ -1287,7 +1406,9 @@ impl ScopeIndex {
         for (position, binding) in enums.iter().enumerate() {
             index.named_type(&binding.name, ValueType::Enum(binding.shape()));
             for member in &binding.members {
-                index.enum_member_index.record(member.clone());
+                index
+                    .enum_member_index
+                    .record(member.clone(), bounds, storage)?;
             }
             let cases = index.enum_members.entry(binding.name.clone()).or_default();
             for (member, value) in binding.members.iter().enumerate() {
@@ -1309,17 +1430,25 @@ impl ScopeIndex {
         for (position, binding) in enums.iter().enumerate() {
             let shape = binding.shape();
             if !index.enum_shapes.contains_key(&shape) {
-                let members = index.enum_member_index.filtered(shape.variants().cloned());
+                let members =
+                    index
+                        .enum_member_index
+                        .filtered(shape.variants().cloned(), bounds, storage)?;
                 index.enum_shapes.insert(shape, (position, members));
             }
         }
         index.model_operations = model_operations.iter().cloned().collect();
-        index
+        Ok(index)
     }
 
     /// Index `variant_types`: each type's name resolves to its enum shape
     /// and each `T::Case` to its runtime member (FR-360 item 4).
-    fn variant_types(&mut self, variant_types: &[VariantTypeDeclaration]) {
+    fn variant_types(
+        &mut self,
+        variant_types: &[VariantTypeDeclaration],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), filament_exact::Stop> {
         for (position, declared) in variant_types.iter().enumerate() {
             let shape = declared.shape();
             self.named_type(declared.name(), ValueType::Enum(shape.clone()));
@@ -1331,9 +1460,11 @@ impl ScopeIndex {
             for (member, value) in declared.members().iter().enumerate() {
                 cases.insert(value.case().to_owned(), (position, member));
                 self.bare_cases.insert(value.case().to_owned());
-                self.enum_member_index.record(value.clone());
+                self.enum_member_index
+                    .record(value.clone(), bounds, storage)?;
             }
         }
+        Ok(())
     }
 
     fn named_type(&mut self, name: &str, value_type: ValueType) {
@@ -1345,7 +1476,15 @@ impl ScopeIndex {
 }
 
 impl Scope {
-    /// A scope over these declarations, with its by-name lookups built once.
+    /// A scope over these declarations, with its by-name lookups built once
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel's stop when the lookups cannot be admitted.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the scope's declaration parts and the context its lookups are admitted under"
+    )]
     pub(crate) fn new(
         types: TypeEnvironment,
         operations: OperationTable,
@@ -1354,9 +1493,11 @@ impl Scope {
         model_operations: Vec<String>,
         ieee_profile: Option<AdmittedIeeeProfile>,
         dispatch_operations: Vec<DispatchOperation>,
-    ) -> Self {
-        let index = ScopeIndex::new(&types, &enums, &aliases, &model_operations);
-        Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let index = ScopeIndex::new(&types, &enums, aliases, &model_operations, bounds, storage)?;
+        Ok(Self {
             decimal_literal_limits: DecimalLiteralLimits::default(),
             decimal_literal_total: fsl_foundation::tally::Tally::default(),
             types,
@@ -1390,7 +1531,7 @@ impl Scope {
             symmetric_objects: BTreeMap::new(),
             index,
             imports: BTreeMap::new(),
-        }
+        })
     }
 
     /// The admitted operation declaration of `name` on its declaring type.
@@ -1405,10 +1546,46 @@ impl Scope {
             .find(|operation| operation.name() == name)
     }
 
+    /// This scope's type environment with `composites` and `units` added,
+    /// copied under `bounds` and `storage`: `None` when the environment
+    /// refuses them beside its own (a duplicate key, or a different unit
+    /// under one id).
+    fn extended_types(
+        &self,
+        composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
+        units: filament_semantic_value::quantity::UnitTable,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<TypeEnvironment>, filament_exact::Stop> {
+        use filament_semantic_value::declaration::EnvironmentError;
+        match self.types.extended(
+            composites,
+            [],
+            units,
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            bounds,
+            storage,
+        ) {
+            Ok(types) => Ok(Some(types)),
+            Err(EnvironmentError::Failure(_)) => Ok(None),
+            Err(EnvironmentError::Stopped(stop)) => Err(stop),
+        }
+    }
+
     /// This temporal scope with the canonical opaque identity declarations.
-    /// Their reserved types do not add authored name lookup entries.
+    /// Their reserved types do not add authored name lookup entries. `None`
+    /// when the declarations do not form or the environment refuses them.
+    ///
+    /// # Errors
+    /// The kernel stop of copying the environment under `bounds` and
+    /// `storage`.
     #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
-    pub(crate) fn with_step_identity_types(&self, package: &str) -> Option<Self> {
+    pub(crate) fn with_step_identity_types(
+        mut self,
+        package: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Self>, filament_exact::Stop> {
         use filament_checked::node::StepIdentityField;
         let declarations = [
             StepIdentityField::Message,
@@ -1416,40 +1593,117 @@ impl Scope {
             StepIdentityField::Effect,
         ]
         .into_iter()
-        .map(|kind| crate::check::step_read::identity_declaration(kind, package))
-        .collect::<Option<Vec<_>>>()?;
-        let mut scope = self.clone();
+        .map(|kind| crate::check::step_read::identity_declaration(kind, package, bounds, storage))
+        .collect::<Result<Vec<_>, _>>()?;
         // Reserved intrinsic types have no authored name lookup entries.
-        scope.types = TypeEnvironment::new(
-            self.types.composites().cloned().chain(declarations),
-            self.types.object_types().cloned(),
-        )
-        .ok()?
-        .with_units(self.types.units().clone());
-        Some(scope)
+        let units = filament_semantic_value::quantity::UnitTable::default();
+        let Some(types) = self.extended_types(declarations, units, bounds, storage)? else {
+            return Ok(None);
+        };
+        self.types = types;
+        Ok(Some(self))
     }
 
     /// This scope with a plan synthesis's plan value declared (FSpec
     /// FR-800): its `composites` and the `operations` enum, whose cases a
     /// qualified name `Alias::Op::case` reads. `None` when the type
     /// environment does not admit the composites beside its own.
+    ///
+    /// # Errors
+    /// The kernel stop of copying the environment or indexing the enum
+    /// under `bounds` and `storage`.
     pub(crate) fn with_plan_types(
         &self,
         composites: Vec<filament_semantic_value::declaration::CompositeDeclaration>,
         operations: EnumBinding,
-    ) -> Option<Self> {
-        let mut scope = self.clone();
-        scope.types = TypeEnvironment::new(
-            self.types.composites().cloned().chain(composites),
-            self.types.object_types().cloned(),
-        )
-        .ok()?
-        .with_units(self.types.units().clone());
-        let position = scope.enums.len();
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Self>, filament_exact::Stop> {
+        let units = filament_semantic_value::quantity::UnitTable::default();
+        let Some(types) = self.extended_types(composites, units, bounds, storage)? else {
+            return Ok(None);
+        };
+        let mut scope = self.copied_over(types, bounds, storage)?;
+        scope.add_plan_operations(operations, bounds, storage)?;
+        Ok(Some(scope))
+    }
+
+    /// This scope copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        self.copied_over(self.types.checked_copy(bounds, storage)?, bounds, storage)
+    }
+
+    /// This scope over `types`, every other part copied under `bounds` and
+    /// `storage`.
+    fn copied_over(
+        &self,
+        types: TypeEnvironment,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            authoring: self.authoring.clone(),
+            decimal_literal_limits: self.decimal_literal_limits,
+            decimal_literal_total: self.decimal_literal_total.clone(),
+            types,
+            model_records: self.model_records.clone(),
+            unit_bounds: self.unit_bounds.clone(),
+            signature_bounds: self.signature_bounds.clone(),
+            relationships: self.relationships.clone(),
+            enums: self.enums.clone(),
+            variant_types: self.variant_types.clone(),
+            operations: self.operations.checked_copy(bounds, storage)?,
+            ieee_profile: self.ieee_profile.clone(),
+            ieee_operation: self.ieee_operation,
+            integer_division: self.integer_division,
+            complete_value: self.complete_value,
+            facts: self.facts.clone(),
+            known_populations: self.known_populations.clone(),
+            clock_places: self.clock_places.clone(),
+            clock_presence_places: self.clock_presence_places.clone(),
+            clock_reading: self.clock_reading.clone(),
+            history_names: self.history_names.clone(),
+            complete_model: self.complete_model,
+            model_spellings: self.model_spellings.checked_copy(bounds, storage)?,
+            untyped_members: self.untyped_members.clone(),
+            source_owners: self.source_owners.clone(),
+            primary_source: self.primary_source.clone(),
+            own_aliases: self.own_aliases.clone(),
+            model_aliases: self.model_aliases.clone(),
+            model_ports: self.model_ports.clone(),
+            dispatch_operations: self
+                .dispatch_operations
+                .iter()
+                .map(|operation| operation.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            symmetric_objects: self.symmetric_objects.clone(),
+            index: self.index.checked_copy(bounds, storage)?,
+            imports: self.imports.clone(),
+        })
+    }
+
+    /// Declare a plan synthesis's `operations` enum in this scope.
+    fn add_plan_operations(
+        &mut self,
+        operations: EnumBinding,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(), filament_exact::Stop> {
+        let position = self.enums.len();
         for member in &operations.members {
-            scope.index.enum_member_index.record(member.clone());
+            self.index
+                .enum_member_index
+                .record(member.clone(), bounds, storage)?;
         }
-        let cases = scope
+        let cases = self
             .index
             .enum_members
             .entry(operations.name.clone())
@@ -1461,35 +1715,54 @@ impl Scope {
                 .push((position, member));
         }
         let shape = operations.shape();
-        if !scope.index.enum_shapes.contains_key(&shape) {
-            let members = scope
-                .index
-                .enum_member_index
-                .filtered(shape.variants().cloned());
-            scope.index.enum_shapes.insert(shape, (position, members));
+        if !self.index.enum_shapes.contains_key(&shape) {
+            let members = self.index.enum_member_index.filtered(
+                shape.variants().cloned(),
+                bounds,
+                storage,
+            )?;
+            self.index.enum_shapes.insert(shape, (position, members));
         }
-        scope.enums.push(operations);
-        Some(scope)
+        self.enums.push(operations);
+        Ok(())
     }
 
-    /// Seal one generated plan union with the actual lowered declaration id.
-    pub(crate) fn seal_plan_union(&mut self, handle: NodeKey, settled: NodeKey) -> Option<()> {
-        let CompositeShape::Union(members) = self.types.composite(handle.clone())?.shape() else {
-            return None;
+    /// Seal one generated plan union with the actual lowered declaration id
+    /// under `bounds` and `storage`: `Ok(None)` when `handle` names no
+    /// union the environment admits sealed this way.
+    ///
+    /// # Errors
+    /// The kernel's stop.
+    pub(crate) fn seal_plan_union(
+        &mut self,
+        handle: NodeKey,
+        settled: NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<()>, filament_exact::Stop> {
+        let Some(declaration) = self.types.composite(&handle, bounds, storage)? else {
+            return Ok(None);
         };
-        let bindings = members
-            .iter()
-            .map(|member| {
-                filament_exact::UnionMember::from_admitted(
-                    settled.clone(),
-                    member.identifier().to_owned(),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?;
-        self.types
-            .seal_union_verified(handle, settled, bindings)
-            .ok()
+        let CompositeShape::Union(members) = declaration.shape() else {
+            return Ok(None);
+        };
+        let mut bindings = Vec::new();
+        for member in members {
+            bindings.push(filament_exact::UnionMember::construct(
+                settled.clone(),
+                member.identifier().to_owned(),
+                bounds,
+                storage,
+            )?);
+        }
+        match self
+            .types
+            .seal_union_verified(handle, settled, bindings, bounds, storage)
+        {
+            Ok(()) => Ok(Some(())),
+            Err(filament_semantic_value::declaration::EnvironmentError::Stopped(stop)) => Err(stop),
+            Err(filament_semantic_value::declaration::EnvironmentError::Failure(_)) => Ok(None),
+        }
     }
 
     /// This scope with the object types the admitted models' `symmetric`
@@ -1509,17 +1782,20 @@ impl Scope {
     pub(crate) fn symmetric_population_in(
         &self,
         value_type: &ValueType,
-    ) -> Option<&DeclarationKey> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<&DeclarationKey>, filament_exact::Stop> {
         if self.symmetric_objects.is_empty() {
-            return None;
+            return Ok(None);
         }
         let mut pending = vec![value_type];
         let mut seen = BTreeSet::new();
         while let Some(current) = pending.pop() {
+            bounds.poll()?;
             match current {
                 ValueType::Reference(object) => {
                     if let Some(population) = self.symmetric_objects.get(object) {
-                        return Some(population);
+                        return Ok(Some(population));
                     }
                 }
                 ValueType::Option(payload) => pending.push(payload),
@@ -1528,13 +1804,13 @@ impl Scope {
                 ValueType::Composite(key) if seen.insert(key.clone()) => {
                     match self
                         .types
-                        .composite(key.clone())
+                        .composite(key, bounds, storage)?
                         .map(|declaration| declaration.shape())
                     {
                         Some(CompositeShape::Record(fields)) => {
                             pending.extend(fields.iter().map(|field| field.value_type()));
                         }
-                        Some(CompositeShape::Tuple(positions)) => pending.extend(positions),
+                        Some(CompositeShape::Tuple(positions)) => pending.extend(positions.iter()),
                         Some(CompositeShape::Union(members)) => {
                             pending.extend(members.iter().flat_map(|member| member.positions()))
                         }
@@ -1544,7 +1820,7 @@ impl Scope {
                 _ => {}
             }
         }
-        None
+        Ok(None)
     }
 
     /// This scope with `imports`, each admitted import by its qualifier.
@@ -1595,32 +1871,37 @@ impl Scope {
 
     /// Attach the structural keys S3 assigns to timed models' clock
     /// places, in their time-source and place order (FSpec FR-322).
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`](filament_exact::Stop) of matching a time source's model or minting a
+    /// place key under `bounds` and `storage`.
     pub(crate) fn with_clock_place_keys(
         mut self,
         models: &[super::AdmittedModel],
         time_sources: &[super::temporal_clause::ModelTimeSource],
         package_name: &str,
-    ) -> Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let exact = super::exact_ops::Exact::new(bounds, storage);
         let mut ordinal = 0_u64;
-        let keys: Vec<_> = time_sources
-            .iter()
-            .filter_map(|source| models.iter().find(|model| source.times(model)))
-            .flat_map(|model| {
-                self.clock_presence_places
-                    .extend(super::timed_model::presence_places(
-                        &super::timed_model::clock_fields(model),
-                    ));
-                super::AdmittedModel::clock_places(model)
-                    .iter()
-                    .map(|place| (place.owner.clone(), place.path.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .map(|(owner, path)| {
-                let key = super::clock_place_node_key(package_name, ordinal).ok();
+        let mut keys = Vec::new();
+        for source in time_sources {
+            let Some(model) = super::temporal_clause::timed::timed_model_of(source, models, exact)?
+            else {
+                continue;
+            };
+            self.clock_presence_places
+                .extend(super::timed_model::presence_places(
+                    &super::timed_model::clock_fields(model),
+                ));
+            for place in super::AdmittedModel::clock_places(model) {
+                let key = super::clock_place_node_key(package_name, ordinal, bounds, storage)?;
                 ordinal = ordinal.saturating_add(1);
-                (owner, path, key)
-            })
-            .collect();
+                keys.push((place.owner.clone(), place.path.clone(), key));
+            }
+        }
         for (owner, path, key) in keys {
             if let Some(place) =
                 self.clock_places
@@ -1629,10 +1910,10 @@ impl Scope {
                         *candidate == owner && *candidate_path == path
                     })
             {
-                place.2 = key;
+                place.2 = Some(key);
             }
         }
-        self
+        Ok(self)
     }
 
     pub(crate) fn with_known_populations(mut self, names: Vec<String>) -> Self {
@@ -1647,13 +1928,19 @@ impl Scope {
 
     /// This scope with the unit bounds on the slots of `models`' records and
     /// tuples.
-    pub(crate) fn with_unit_bounds(mut self, models: &[AdmittedModel]) -> Self {
+    pub(crate) fn with_unit_bounds(
+        mut self,
+        models: &[AdmittedModel],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         let packages: Vec<_> = models
             .iter()
             .filter_map(AdmittedModel::records_with_unit_bounds)
             .collect();
-        self.unit_bounds = CompositeBounds::of_records(packages.iter().map(Vec::as_slice));
-        self
+        self.unit_bounds =
+            CompositeBounds::of_records(packages.iter().map(Vec::as_slice), bounds, storage)?;
+        Ok(self)
     }
 
     /// The unit bounds a source position typed `form` holds: those of the
@@ -1661,7 +1948,7 @@ impl Scope {
     /// the payload of an option, empty for any other type (FSpec FR-154-AC-31).
     #[implements("FSpec-FR-154-AC-31")]
     pub(crate) fn form_bounds(&self, form: &fsl_forms::TypeForm) -> Vec<MemberBound> {
-        self.in_source(None).form_bounds(form)
+        self.form_bounds_by(form, |name| self.alias_declaration(name))
     }
 
     fn form_bounds_by(
@@ -1776,10 +2063,20 @@ impl Scope {
             .find(|member| member.kind == kind && &member.owner == owner && member.name == name)
     }
 
-    pub(crate) fn with_variant_types(mut self, variant_types: Vec<VariantTypeDeclaration>) -> Self {
-        self.index.variant_types(&variant_types);
+    /// This scope with the admitted models' variant types indexed under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel's stop when the index cannot be admitted.
+    pub(crate) fn with_variant_types(
+        mut self,
+        variant_types: Vec<VariantTypeDeclaration>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        self.index.variant_types(&variant_types, bounds, storage)?;
         self.variant_types = variant_types;
-        self
+        Ok(self)
     }
 
     /// This scope with each unit's model aliases, through which a
@@ -1839,8 +2136,12 @@ impl Scope {
 
     /// This scope as the unit declaring the top-level declaration `name`
     /// reads its type names.
-    pub(crate) fn for_declaration(&self, name: &str) -> SourceScope<'_> {
-        self.in_source(self.source_of(name))
+    pub(crate) fn for_declaration<'a>(
+        &'a self,
+        name: &str,
+        exact: super::exact_ops::Exact<'a>,
+    ) -> SourceScope<'a> {
+        self.in_source(self.source_of(name), exact)
     }
 
     pub(crate) fn with_complete_model(mut self, complete_model: bool) -> Self {
@@ -1900,22 +2201,33 @@ impl Scope {
     /// table, so a quantity of it types and lowers (FR-094), and is named by
     /// its declared name for a quantity literal (FR-185). An empty graph
     /// leaves the scope unchanged.
+    ///
+    /// A unit the table already holds under an id keeps its held entry: the
+    /// package's aggregate table (cross-unit equivalences applied) is the
+    /// one the scope was admitted with.
+    ///
+    /// # Errors
+    /// The kernel stop of copying the unit table under `bounds` and
+    /// `storage`.
     pub(crate) fn with_declared_units(
         mut self,
         graph: &filament_semantic_value::unit::UnitGraph,
-    ) -> Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> filament_semantic_value::declaration::Admission<Self> {
         if graph.units().next().is_none() {
-            return self;
+            return Ok(self);
         }
-        let declared = filament_semantic_value::quantity::UnitTable::declared(graph);
+        let declared =
+            filament_semantic_value::quantity::UnitTable::declared(graph, bounds, storage)?;
         let packages = self.model_spellings.package_unit_ids();
         self.index
             .units
             .extend(unit_ids_by_name(graph, &declared, &packages));
-        let mut units = self.types.units().clone();
+        let mut units = self.types.units().checked_copy(bounds, storage)?;
         units.append(declared);
         self.types = std::mem::take(&mut self.types).with_units(units);
-        self
+        Ok(self)
     }
 
     /// The unit `name`, written in the source unit `source`, names as a
@@ -2005,11 +2317,16 @@ impl Scope {
 
     /// This scope as the source unit `source` (the primary unit when `None`)
     /// reads its type names.
-    pub(crate) fn in_source<'a>(&'a self, source: Option<&'a RawSourceRef>) -> SourceScope<'a> {
+    pub(crate) fn in_source<'a>(
+        &'a self,
+        source: Option<&'a RawSourceRef>,
+        exact: super::exact_ops::Exact<'a>,
+    ) -> SourceScope<'a> {
         SourceScope {
             scope: self,
             source,
             domain_owner: None,
+            exact,
         }
     }
 
@@ -2098,13 +2415,19 @@ impl Scope {
 
     /// The member index holding exactly `shape`'s members (SR-511 M2),
     /// shared, not copied, when `shape` is a declared enum's.
-    pub(crate) fn enum_members_of(&self, shape: &EnumShape) -> EnumMemberIndex {
+    pub(crate) fn enum_members_of(
+        &self,
+        shape: &EnumShape,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<EnumMemberIndex, filament_exact::Stop> {
         match self.index.enum_shapes.get(shape) {
-            Some((_, members)) => members.clone(),
-            None => self
-                .index
-                .enum_member_index
-                .filtered(shape.variants().cloned()),
+            Some((_, members)) => Ok(members.clone()),
+            None => {
+                self.index
+                    .enum_member_index
+                    .filtered(shape.variants().cloned(), bounds, storage)
+            }
         }
     }
 
@@ -2171,11 +2494,13 @@ impl Scope {
     pub(crate) fn seal_unions(
         &mut self,
         nodes: &BTreeMap<filament_exact::NodeKey, filament_exact::NodeKey>,
+        exec: &super::stage_exec::StageExec,
     ) -> Result<(), SemanticCheckRefusal> {
+        let location =
+            Location::root(filament_semantic_value::location::ExpressionOwner::Expression);
+        let stopped = |stop: filament_exact::Stop| super::stage_exec::stop_refusal(&location, &stop);
         let fault = |invariant: &'static str| SemanticCheckRefusal {
-            location: Location::root(
-                filament_semantic_value::location::ExpressionOwner::Expression,
-            ),
+            location: location.clone(),
             cause: Box::new(CheckCause::InternalFault(Box::new(
                 super::refusal::KeyFault::StageFault(
                     filament_semantic_value::catalog::InternalFault::new("S3", invariant),
@@ -2200,23 +2525,44 @@ impl Scope {
             let node = nodes
                 .get(&handle)
                 .ok_or_else(|| fault("union-node-missing"))?;
-            let bindings = members
-                .into_iter()
-                .map(|member| filament_exact::UnionMember::from_admitted(node.clone(), member))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| fault("union-empty-member"))?;
+            let mut bindings = Vec::with_capacity(members.len());
+            for member in members {
+                let binding = filament_exact::UnionMember::construct(
+                    node.clone(),
+                    member,
+                    exec.bounds(),
+                    exec.storage(),
+                )
+                .map_err(|stop| match stop {
+                    filament_exact::Stop::Semantic(_) => fault("union-empty-member"),
+                    stop => stopped(stop),
+                })?;
+                bindings.push(binding);
+            }
             self.types
-                .seal_union_verified(handle, node.clone(), bindings)
-                .map_err(|_| fault("union-seal"))?;
+                .seal_union_verified(handle, node.clone(), bindings, exec.bounds(), exec.storage())
+                .map_err(|error| match error {
+                    filament_semantic_value::declaration::EnvironmentError::Failure(_) => {
+                        fault("union-seal")
+                    }
+                    filament_semantic_value::declaration::EnvironmentError::Stopped(stop) => {
+                        stopped(stop)
+                    }
+                })?;
         }
         Ok(())
     }
 
     /// Whether a value of `value_type` holds an event type anywhere inside
     /// it: FR-208 gives an event type no equality, so none compares one.
-    pub(crate) fn reaches_event(&self, value_type: &ValueType) -> bool {
+    pub(crate) fn reaches_event(
+        &self,
+        value_type: &ValueType,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         if self.model_records.events.is_empty() {
-            return false;
+            return Ok(false);
         }
         reaches_leaf(
             value_type,
@@ -2227,24 +2573,35 @@ impl Scope {
                         if self.model_records.events.contains(declaration)
                 )
             },
-            |declaration| self.composite_members(declaration),
+            |declaration| self.composite_members(declaration, bounds, storage),
         )
     }
 
     /// Whether a value type contains an IEEE float directly or through an
     /// option, collection, map value, or declared composite field.
-    pub(crate) fn reaches_float(&self, value_type: &ValueType) -> bool {
+    pub(crate) fn reaches_float(
+        &self,
+        value_type: &ValueType,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         reaches_leaf(
             value_type,
             |leaf| matches!(leaf, ValueType::Float(_)),
-            |declaration| self.composite_members(declaration),
+            |declaration| self.composite_members(declaration, bounds, storage),
         )
     }
 
     /// The types a declared composite holds: a record's fields, a tuple's
     /// positions or every position of a union's members.
-    fn composite_members(&self, declaration: &filament_exact::NodeKey) -> Vec<&ValueType> {
-        match self.types.composite(declaration.clone()).map(|c| c.shape()) {
+    fn composite_members(
+        &self,
+        declaration: &filament_exact::NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Vec<&ValueType>, filament_exact::Stop> {
+        let declaration = self.types.composite(declaration, bounds, storage)?;
+        Ok(match declaration.map(|declaration| declaration.shape()) {
             Some(CompositeShape::Record(fields)) => {
                 fields.iter().map(FieldDeclaration::value_type).collect()
             }
@@ -2254,7 +2611,7 @@ impl Scope {
                 .flat_map(|member| member.positions())
                 .collect(),
             None => Vec::new(),
-        }
+        })
     }
 
     /// The position, in the record `declaration`'s own fields, of the field
@@ -2264,15 +2621,20 @@ impl Scope {
     /// holds no such field.
     pub fn record_slot(
         &self,
-        declaration: filament_exact::NodeKey,
+        declaration: &filament_exact::NodeKey,
         field: &RecordField,
-    ) -> Option<usize> {
-        let CompositeShape::Record(fields) = self.types.composite(declaration.clone())?.shape()
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
+        let Some(CompositeShape::Record(fields)) = self
+            .types
+            .composite(declaration, bounds, storage)?
+            .map(|declaration| declaration.shape())
         else {
-            return None;
+            return Ok(None);
         };
-        let name = self.model_records.own_name(declaration, field);
-        fields.iter().position(|candidate| candidate.name() == name)
+        let name = self.model_records.own_name(declaration.clone(), field);
+        Ok(fields.iter().position(|candidate| candidate.name() == name))
     }
 
     pub(crate) fn tuple_data_position(
@@ -2357,7 +2719,11 @@ impl Scope {
 
     /// Build the bounded, source-free scope view consumed by evaluators.
     #[implements("FR-359-AC-2")]
-    pub fn scope_view(&self) -> filament_checked::model::scope::CheckedScopeView {
+    pub fn scope_view(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<filament_checked::model::scope::CheckedScopeView, filament_exact::Stop> {
         use filament_checked::construct;
 
         let enums = self
@@ -2413,13 +2779,15 @@ impl Scope {
                 if !visited.insert(read_declaration.clone()) {
                     continue;
                 }
-                let Some(read_type) = self.types.composite(read_declaration.clone()) else {
+                let Some(read_type) = self.types.composite(&read_declaration, bounds, storage)?
+                else {
                     continue;
                 };
                 if let CompositeShape::Record(fields) = read_type.shape() {
                     for field in fields {
                         let field = RecordField::new(read_declaration.clone(), field.name());
-                        if let Some(slot) = self.record_slot(declaration.clone(), &field) {
+                        if let Some(slot) = self.record_slot(&declaration, &field, bounds, storage)?
+                        {
                             record_slots.insert((declaration.clone(), field), slot);
                         }
                     }
@@ -2427,7 +2795,11 @@ impl Scope {
                 pending.extend(read_type.supertypes().iter().cloned());
             }
         }
-        let dispatch_operations = self.dispatch_operations.clone();
+        let dispatch_operations = self
+            .dispatch_operations
+            .iter()
+            .map(|operation| operation.checked_copy(bounds, storage))
+            .collect::<Result<Vec<_>, _>>()?;
         // FR-400 "Imported graphs": once per library, in qualifier order,
         // each sharing the imported record's own checked graph.
         let imports = self
@@ -2443,17 +2815,17 @@ impl Scope {
                 )
             })
             .collect();
-        construct::checked_scope_view(
-            self.types.clone(),
+        Ok(construct::checked_scope_view(
+            self.types.checked_copy(bounds, storage)?,
             variant_types,
             enums,
-            self.operations.clone(),
+            self.operations.checked_copy(bounds, storage)?,
             record_slots,
             self.ieee_profile.is_some(),
             self.enum_member_index().clone(),
             dispatch_operations,
             imports,
-        )
+        ))
     }
 }
 
@@ -2465,7 +2837,7 @@ mod scope_view_tests {
     use ix_trace_rs::trace;
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new(
+        crate::check::test_exact::node_key_of(
             "evaluator-view",
             vec![PathSegment::Text(name.to_owned())],
             0,
@@ -2486,7 +2858,7 @@ mod scope_view_tests {
         let child_prefix = FieldDeclaration::new("prefix", ValueType::Integer, Presence::Required);
         let unrelated_field =
             FieldDeclaration::new("value", ValueType::Integer, Presence::Required);
-        let types = TypeEnvironment::new(
+        let types = crate::check::test_exact::type_environment(
             [
                 CompositeDeclaration::new(
                     base_key.clone(),
@@ -2506,19 +2878,25 @@ mod scope_view_tests {
                 ),
             ],
             [],
-        )
-        .expect("the type environment admits the declarations");
-        let scope = Scope::new(
-            types,
-            OperationTable::default(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-            Vec::new(),
         );
+        let scope = crate::check::test_exact::scope_over(types);
 
-        let evaluator_scope = scope.scope_view();
+        let values = filament_exact::ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        };
+        let bounds = filament_exact::Bounds::new(values, filament_exact::Cancel::new());
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34);
+        let evaluator_scope = scope
+            .scope_view(&bounds, &storage)
+            .expect("the projection fits the bounds");
         let inherited = RecordField::new(base_key, "value");
         assert_eq!(evaluator_scope.record_slot(&child_key, &inherited), Some(1));
         assert_eq!(
@@ -2545,7 +2923,7 @@ pub(crate) fn source_import_key(
 /// Every declared function signature, index-aligned with the package's
 /// functions, with a by-name index built once so resolving a call
 /// is a map lookup, not a scan of every signature.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Signatures {
     entries: Vec<Signature>,
     /// Each declared name's first positions in `entries`.
@@ -2620,7 +2998,7 @@ pub(crate) struct SignatureBounds {
 }
 
 /// A function's declared signature.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Signature {
     pub(crate) name: String,
     pub(crate) parameters: Vec<(String, ValueType)>,
@@ -2630,6 +3008,29 @@ pub(crate) struct Signature {
     /// dispatch candidate body or precondition clause is never callable by
     /// plain name, only reachable through a real dispatched call).
     pub(crate) callable_by_name: bool,
+}
+
+impl Signature {
+    /// This signature copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The kernel stop of copying a declared type.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut parameters = Vec::with_capacity(self.parameters.len());
+        for (name, value_type) in &self.parameters {
+            parameters.push((name.clone(), value_type.checked_copy(bounds, storage)?));
+        }
+        Ok(Self {
+            name: self.name.clone(),
+            parameters,
+            result: self.result.checked_copy(bounds, storage)?,
+            callable_by_name: self.callable_by_name,
+        })
+    }
 }
 
 /// Whether a [`Local`] is an operation/function parameter (bound once, for
@@ -2669,7 +3070,6 @@ pub(crate) struct Typer<'a> {
     context: Option<crate::family::CheckContext<'a, Scope>>,
     limits: CheckingLimits,
     nodes: &'a mut u64,
-    integer_division_work: u64,
     /// Whether the current expression is a Set/Bag fold step (FR-701).
     min_max_fold_step: bool,
     /// Let slots whose bound integer value lowers at Integer despite a
@@ -2678,6 +3078,9 @@ pub(crate) struct Typer<'a> {
     /// The caller's cancellation handle, polled at every node charge
     /// (FR-276).
     cancel: Option<&'a Cancel>,
+    /// The bounds and storage this pass copies and builds kernel values
+    /// under; the cancellation handle is the one set by [`Self::with_cancel`].
+    exec: super::stage_exec::StageExec,
     locals: Vec<Local>,
     /// The index in `locals` of the local each name is bound to. A name is
     /// bound at most once at a time ([`Self::bind`] refuses a second
@@ -2713,7 +3116,7 @@ pub(crate) struct Typer<'a> {
     named: Option<NamedScope>,
     /// The history fields a refinement row reads (FR-138); empty outside a
     /// refinement declaration, where the name of one is a missing field.
-    history: Vec<ScopedHistory>,
+    history: &'a [ScopedHistory],
     /// What a `hyper` clause's condition reads beyond a state clause's
     /// (FR-487); `None` everywhere else.
     hyper: Option<HyperTyping>,
@@ -2735,7 +3138,7 @@ pub(crate) struct Typer<'a> {
 /// What the typer reads of a `hyper` clause's atom or `match` conjunct
 /// (FR-487): an indexed read `e @ t` types as `e` and a step label as the
 /// slot [`hyper_lowering::step_slot_name`] names, bound beforehand.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct HyperTyping {
     /// Hyper roots that must not be rebound by a value-level local.
     pub(crate) reserved_roots: BTreeSet<String>,
@@ -2751,7 +3154,7 @@ pub(crate) struct HyperTyping {
 }
 
 /// One history field a refinement row's expression may read (FR-138).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct ScopedHistory {
     /// The concrete object type the refinement adds the field to.
     pub(crate) object_type: EffectiveId,
@@ -2765,14 +3168,18 @@ pub(crate) struct ScopedHistory {
 /// own canonical rank (ADR-013 O-14/OQ-D), which `member.position()` is,
 /// verified at `AdmittedEnumDeclaration::admit_member`
 /// (`value/enumeration.rs`).
-pub(crate) fn enum_value(binding: &EnumBinding, member: &EnumValue) -> Value {
+pub(crate) fn enum_value(
+    binding: &EnumBinding,
+    member: &EnumValue,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, filament_exact::Stop> {
     let rank = u32::try_from(member.position())
         .expect("an admitted enum has far fewer than u32::MAX members");
-    Value::Enum(EnumMember::new(
-        mint_variant_id(binding.declaration.key(), member.case())
-            .expect("an admitted enum member has a nonempty case"),
-        rank,
-    ))
+    let variant = mint_variant_id(binding.declaration.key(), member.case(), bounds, storage)?;
+    Ok(Value::Enum(EnumMember::construct(
+        variant, rank, bounds, storage,
+    )?))
 }
 
 /// The concrete populations a refinement row's expression may name (FR-139,
@@ -2939,7 +3346,7 @@ fn alias_of(name: &str) -> Option<&str> {
 /// A state clause's own typing context (FR-104 "Typing"): its kind, the
 /// operation a `pre` or `post` clause names, and the slots `self` and
 /// `result` are bound to.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct StateContext {
     pub(crate) parent_projections:
         BTreeMap<filament_semantic_value::declaration::FieldRef, (ValueType, Presence)>,
@@ -2959,22 +3366,6 @@ pub(crate) struct StateContext {
     pub(crate) result_slot: Option<Slot>,
 }
 
-/// A meter that admits no charge: the first charge of an operation is denied,
-/// so an operation typed against it computes nothing (`Typer::power`).
-pub(super) const NO_CHARGE: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
-};
-
 fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: location.clone(),
@@ -2982,107 +3373,39 @@ fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
     }
 }
 
-/// The refusal a charge returns when it saw a cancelled [`Cancel`]. It is a
-/// stand-in for the denial: the operation that owns the handle reports the
-/// cancellation, not this refusal.
-pub(crate) fn cancelled_refusal(location: &Location) -> SemanticCheckRefusal {
-    refuse(
-        location,
-        CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-            stage: CheckingStage::Typing,
-            kind: CheckingLimitKind::WorkBudget,
-            limit: 0,
-            actual: 0,
-            region: None,
-        })),
-    )
+/// One poll of `cancel` at `location`: the refusal of the cancellation the
+/// poll saw, if it saw one.
+pub(crate) fn poll_cancel(
+    cancel: Option<&Cancel>,
+    location: &Location,
+) -> Result<(), SemanticCheckRefusal> {
+    match cancel {
+        Some(cancel) if cancel.poll() => match cancel.tripped() {
+            Some(cause) => Err(refuse(
+                location,
+                CheckCause::Stopped(filament_exact::Stop::Cancelled { cause }),
+            )),
+            None => Ok(()),
+        },
+        _ => Ok(()),
+    }
 }
 
-/// `value_type` with every `Reference<Clock>` replaced by `Boolean`, a leaf
-/// the type environment admits wherever a reference is; `None` when a map
-/// built from the result would have a key that is no leaf.
-///
-/// The walk keeps its own stack, so a type nested to any depth the parser
-/// admits does not consume the thread's stack (FR-356-AC-7).
-#[cfg(all(test, feature = "test-heavy"))]
-fn clock_reference_as_leaf(
-    value_type: &ValueType,
+/// Grow a declared-type walk's worklist by `additional` entries, refusing a
+/// denied allocation as the storage failure it is (FR-534-AC-2).
+fn reserve_pending<T>(
+    pending: &mut Vec<T>,
+    additional: usize,
     location: &Location,
-) -> Result<ValueType, SemanticCheckRefusal> {
-    fn reserve<T>(values: &mut Vec<T>, location: &Location) -> Result<(), SemanticCheckRefusal> {
-        let request = StorageRequest::new(1, StorageUnit::AdditionalElements);
-        values
-            .try_reserve(1)
-            .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))
-    }
-
-    enum Step<'a> {
-        Visit(&'a ValueType),
-        Option,
-        Collection(&'a CollectionType),
-        Map(&'a filament_exact::MapType),
-    }
-    let mut steps = Vec::new();
-    reserve(&mut steps, location)?;
-    steps.push(Step::Visit(value_type));
-    let mut built: Vec<ValueType> = Vec::new();
-    while let Some(step) = steps.pop() {
-        match step {
-            Step::Visit(visited) => match visited {
-                ValueType::ClockReference => {
-                    reserve(&mut built, location)?;
-                    built.push(ValueType::Boolean);
-                }
-                ValueType::Option(payload) => {
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Option);
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Visit(payload));
-                }
-                ValueType::Collection(collection) => {
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Collection(collection));
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Visit(collection.element()));
-                }
-                ValueType::Map(map) => {
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Map(map));
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Visit(map.values()));
-                    reserve(&mut steps, location)?;
-                    steps.push(Step::Visit(map.key()));
-                }
-                other => {
-                    reserve(&mut built, location)?;
-                    built.push(other.clone());
-                }
-            },
-            Step::Option => {
-                let payload = built.pop().ok_or_else(|| mismatch(location))?;
-                reserve(&mut built, location)?;
-                built.push(ValueType::Option(Arc::new(payload)));
-            }
-            Step::Collection(collection) => {
-                let element = built.pop().ok_or_else(|| mismatch(location))?;
-                reserve(&mut built, location)?;
-                built.push(ValueType::collection(CollectionType::new(
-                    collection.kind(),
-                    element,
-                    collection.bound(),
-                )));
-            }
-            Step::Map(map) => {
-                let values = built.pop().ok_or_else(|| mismatch(location))?;
-                let key = built.pop().ok_or_else(|| mismatch(location))?;
-                let map_type = filament_exact::MapType::new(key, values, map.bound())
-                    .map_err(|_| mismatch(location))?;
-                reserve(&mut built, location)?;
-                built.push(ValueType::Map(Arc::new(map_type)));
-            }
-        }
-    }
-    built.pop().ok_or_else(|| mismatch(location))
+) -> Result<(), SemanticCheckRefusal> {
+    pending.try_reserve(additional).map_err(|_| {
+        refuse(
+            location,
+            CheckCause::TypeCheckStorage(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: additional.saturating_mul(std::mem::size_of::<T>()),
+            }),
+        )
+    })
 }
 
 fn mismatch(location: &Location) -> SemanticCheckRefusal {
@@ -3350,17 +3673,7 @@ impl Typer<'_> {
                 (&node.kind, required)
             {
                 if self.lowers_as_integer(&node) {
-                    let location = node.location.clone();
-                    return Ok(NodeDraft {
-                        kind: NodeKind::Coerce(self.push(node), target.clone()),
-                        value_type: required.clone(),
-                        location,
-                        equality_producer: None,
-                        field_population: None,
-                        equality_range_context: None,
-                        type_argument: None,
-                        binder_annotation: None,
-                    });
+                    return self.coerced(node, target, required);
                 }
             }
             return Ok(node);
@@ -3371,13 +3684,17 @@ impl Typer<'_> {
             // no conversion node; its own type stays on the node. A type
             // constructor over a record is not covariant, so only the slot's
             // own record type reaches this arm.
-            (ValueType::Composite(sub), ValueType::Composite(sup))
-                if self
+            (ValueType::Composite(sub), ValueType::Composite(sup)) => {
+                let conforms = self
                     .scope
                     .types
-                    .composite_conforms(sub.clone(), sup.clone()) =>
-            {
-                Ok(node)
+                    .composite_conforms(sub, sup, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&node.location, &stop))?;
+                if conforms {
+                    Ok(node)
+                } else {
+                    Err(mismatch(&node.location))
+                }
             }
             (ValueType::Integer | ValueType::Int(_), ValueType::Integer) => Ok(node),
             (ValueType::Int(source), ValueType::Int(target))
@@ -3388,17 +3705,7 @@ impl Typer<'_> {
                     && source.upper() <= target.upper()
                     && self.lowers_as_integer(&node) =>
             {
-                let location = node.location.clone();
-                Ok(NodeDraft {
-                    kind: NodeKind::Coerce(self.push(node), target.clone()),
-                    value_type: required.clone(),
-                    location,
-                    equality_producer: None,
-                    field_population: None,
-                    equality_range_context: None,
-                    type_argument: None,
-                    binder_annotation: None,
-                })
+                self.coerced(node, target, required)
             }
             (ValueType::Int(source), ValueType::Int(target))
                 if target.lower() <= source.lower() && source.upper() <= target.upper() =>
@@ -3406,20 +3713,35 @@ impl Typer<'_> {
                 Ok(node)
             }
             (ValueType::Integer | ValueType::Int(_), ValueType::Int(target)) => {
-                let location = node.location.clone();
-                Ok(NodeDraft {
-                    kind: NodeKind::Coerce(self.push(node), target.clone()),
-                    value_type: required.clone(),
-                    location,
-                    equality_producer: None,
-                    field_population: None,
-                    equality_range_context: None,
-                    type_argument: None,
-                    binder_annotation: None,
-                })
+                self.coerced(node, target, required)
             }
             _ => Err(mismatch(&node.location)),
         }
+    }
+
+    /// `node` under a range-obligated [`NodeKind::Coerce`] into `target`,
+    /// typed `required`, both copied from the caller's type.
+    fn coerced(
+        &mut self,
+        node: NodeDraft,
+        target: &filament_exact::IntegerInterval,
+        required: &ValueType,
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
+        let location = node.location.clone();
+        let target = target
+            .checked_copy(self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(&location, &stop))?;
+        let value_type = self.copy_type(required, &location)?;
+        Ok(NodeDraft {
+            kind: NodeKind::Coerce(self.push(node), target),
+            value_type,
+            location,
+            equality_producer: None,
+            field_population: None,
+            equality_range_context: None,
+            type_argument: None,
+            binder_annotation: None,
+        })
     }
 }
 
@@ -3453,10 +3775,10 @@ impl<'a> Typer<'a> {
             context: None,
             limits,
             nodes,
-            integer_division_work: 0,
             min_max_fold_step: false,
             integer_lowered_locals: BTreeSet::new(),
             cancel: None,
+            exec: super::stage_exec::StageExec::checking(&limits, Cancel::new()),
             locals: Vec::new(),
             local_names: HashMap::new(),
             slots: 0,
@@ -3467,7 +3789,7 @@ impl<'a> Typer<'a> {
             body: BodyBuilder::default(),
             populations: None,
             named: None,
-            history: Vec::new(),
+            history: &[],
             hyper: None,
             presence_places: Vec::new(),
             step_targets: None,
@@ -3500,7 +3822,10 @@ impl<'a> Typer<'a> {
     pub(crate) fn source_scope(&self) -> SourceScope<'_> {
         SourceScope {
             domain_owner: self.domain_owner,
-            ..self.scope.in_source(self.source_owner.as_ref())
+            ..self.scope.in_source(
+                self.source_owner.as_ref(),
+                super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage()),
+            )
         }
     }
 
@@ -3523,7 +3848,11 @@ impl<'a> Typer<'a> {
     fn invalid_domain_qualifier<'n>(&self, name: &'n str) -> Option<&'n str> {
         let owner = self.domain_owner?;
         let (qualifier, _) = name.split_once("::")?;
-        (!self.scope.model_spellings.names_owner_namespace(owner, qualifier)).then_some(qualifier)
+        (!self
+            .scope
+            .model_spellings
+            .names_owner_namespace(owner, qualifier))
+        .then_some(qualifier)
     }
 
     /// The first token of an unauthorized qualifier with its authored span.
@@ -3550,13 +3879,23 @@ impl<'a> Typer<'a> {
         scope.imported_for_source(self.source_owner.as_ref(), qualifier)
     }
 
-    /// The static range of the integer `node` computes (FR-139).
-    pub(crate) fn static_range(&self, node: &NodeDraft) -> Option<super::ir::IntegerRange> {
-        super::ir::static_integer_range((&node.kind, &node.value_type), &|id| {
-            self.body
-                .get(id)
-                .map(|found| (&found.kind, &found.value_type))
-        })
+    /// The static range of the integer `node` computes (FR-139), its
+    /// arithmetic's stop refused at `location`.
+    pub(crate) fn static_range(
+        &self,
+        node: &NodeDraft,
+        location: &Location,
+    ) -> Result<Option<super::ir::IntegerRange>, SemanticCheckRefusal> {
+        super::ir::static_integer_range(
+            (&node.kind, &node.value_type),
+            &|id| {
+                self.body
+                    .get(id)
+                    .map(|found| (&found.kind, &found.value_type))
+            },
+            super::exact_ops::Exact::new(self.bounds(), self.storage()),
+        )
+        .map_err(|stop| self.stopped(location, &stop))
     }
 
     /// Whether an integer argument already has the catalog's Integer type
@@ -3589,7 +3928,7 @@ impl<'a> Typer<'a> {
     /// `lowered_integer_types`): FR-495-AC-24 compares such an operand as that
     /// node, never as its checked interval.
     fn equality_operand_lowers_as_integer(&self, operand: &TypedOperand) -> bool {
-        operand.conversion_target.is_none()
+        !operand.converts()
             && matches!(
                 operand.node.value_type,
                 ValueType::Int(_) | ValueType::Integer
@@ -3660,18 +3999,77 @@ impl<'a> Typer<'a> {
     /// This pass reading the history fields `history` as a refinement row
     /// does (FR-138).
     #[must_use]
-    pub(crate) fn with_history(mut self, history: Vec<ScopedHistory>) -> Self {
+    pub(crate) fn with_history(mut self, history: &'a [ScopedHistory]) -> Self {
         self.history = history;
         self
     }
 
     /// This pass polling `cancel` at every node charge (FR-276). A cancelled
-    /// handle refuses the next node as a reached work budget; the caller
-    /// that owns the handle reads [`Cancel::tripped`] to tell the two apart.
+    /// handle refuses the next node with the cancellation the poll saw.
     #[must_use]
     pub(crate) fn with_cancel(mut self, cancel: Option<&'a Cancel>) -> Self {
         self.cancel = cancel;
+        if let Some(cancel) = cancel {
+            self.exec = super::stage_exec::StageExec::checking(&self.limits, cancel.clone());
+        }
         self
+    }
+
+    /// `value_type` copied under this pass's bounds and storage, a stop
+    /// refused at `location`.
+    pub(crate) fn copy_type(
+        &self,
+        value_type: &ValueType,
+        location: &Location,
+    ) -> Result<ValueType, SemanticCheckRefusal> {
+        value_type
+            .checked_copy(self.exec.bounds(), self.exec.storage())
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))
+    }
+
+    /// `draft` copied under this pass's bounds and storage, a stop refused at
+    /// `location`.
+    pub(crate) fn copy_draft(
+        &self,
+        draft: &NodeDraft,
+        location: &Location,
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
+        draft
+            .checked_copy(super::exact_ops::Exact::new(self.bounds(), self.storage()))
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))
+    }
+
+    /// The value limits and cancellation this pass's kernel operations run under.
+    pub(crate) const fn bounds(&self) -> &filament_exact::Bounds {
+        self.exec.bounds()
+    }
+
+    /// The live byte owner of the values this pass builds and retains.
+    pub(crate) const fn storage(&self) -> &filament_exact::StorageBudget {
+        self.exec.storage()
+    }
+
+    /// The refusal of a kernel operation this pass ran and the kernel
+    /// stopped, at `location`.
+    pub(crate) fn stopped(
+        &self,
+        location: &Location,
+        stop: &filament_exact::Stop,
+    ) -> SemanticCheckRefusal {
+        super::stage_exec::stop_refusal(location, stop)
+    }
+
+    /// The value of a kernel operation this pass ran, or its stop refused
+    /// at `location`.
+    pub(crate) fn completed<T>(
+        &self,
+        outcome: filament_exact::Outcome<T>,
+        location: &Location,
+    ) -> Result<T, SemanticCheckRefusal> {
+        match outcome {
+            filament_exact::Outcome::Completed(value) => Ok(value),
+            filament_exact::Outcome::Stopped(stop) => Err(self.stopped(location, &stop)),
+        }
     }
 
     pub(crate) fn with_complete_value(mut self, complete_value: bool) -> Self {
@@ -3833,14 +4231,39 @@ impl<'a> Typer<'a> {
     pub(crate) fn include_formed_units(
         &mut self,
         formed: &filament_checked::model::function::FormedUnits,
-    ) {
-        formed.seed(&mut self.units);
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let units = std::mem::replace(&mut self.units, UnitScope::new(self.scope.types.units()));
+        let seeded = units.seed(formed.units(), self.exec.bounds(), self.exec.storage());
+        self.units = seeded.map_err(|stop| self.stopped(location, &stop))?;
+        Ok(())
     }
 
     /// Every compound unit this pass formed (FR-094: kept until lowering
     /// keys each one's type node).
     pub(crate) fn into_formed_units(self) -> filament_semantic_value::quantity::UnitTable {
         self.units.into_formed()
+    }
+
+    /// The units this pass formed, identified under its own bounds.
+    ///
+    /// # Errors
+    ///
+    /// As [`super::formed_units::identify_formed_units`].
+    pub(crate) fn identify_formed_units(
+        self,
+    ) -> Result<
+        Result<
+            filament_checked::model::function::FormedUnits,
+            filament_semantic_value::semantic_node::IdentityRefusal,
+        >,
+        filament_exact::Stop,
+    > {
+        let Self { units, exec, .. } = self;
+        super::formed_units::identify_formed_units(
+            &units.into_formed(),
+            super::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+        )
     }
 
     /// The package-level declarations this typing pass resolves names
@@ -4130,9 +4553,7 @@ impl<'a> Typer<'a> {
                 })),
             )
         };
-        if self.cancel.is_some_and(Cancel::poll) {
-            return Err(cancelled_refusal(location));
-        }
+        poll_cancel(self.cancel, location)?;
         if *self.nodes >= self.limits.nodes() {
             return Err(exhausted(
                 CheckingLimitKind::Nodes,
@@ -4157,26 +4578,21 @@ impl<'a> Typer<'a> {
         // Ask the owner to check the original borrowed type first. This keeps
         // its fallible traversal reservation ahead of the local conversion
         // worklist and preserves the owner's native allocation request.
-        let original_check = self.scope.types.try_check_type(value_type);
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let original_check = self.scope.types.try_check_type(value_type, bounds, storage);
         if matches!(
             &original_check,
-            Err(
-                filament_semantic_value::declaration::TypeCheckError::Allocation(_)
-                    | filament_semantic_value::declaration::TypeCheckError::Capacity(_)
-            )
+            Err(filament_semantic_value::declaration::TypeCheckError::Stopped(_))
         ) {
             return original_check
                 .map_err(|failure| SemanticCheckRefusal::from_type_check(location, failure));
         }
         // Validate leaves directly instead of rebuilding an equivalent
-        // ValueType with Arc allocations. Arc::new and the collection/map
-        // constructors abort on allocation failure, so they cannot preserve
-        // the owner's typed allocation refusal (FR-534-AC-2).
+        // ValueType, whose construction would admit storage the walk does
+        // not retain; the worklist's own growth is a fallible reservation
+        // (FR-534-AC-2).
         let mut pending = Vec::new();
-        let request = StorageRequest::new(1, StorageUnit::AdditionalElements);
-        pending
-            .try_reserve(1)
-            .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+        reserve_pending(&mut pending, 1, location)?;
         pending.push(value_type);
         if matches!(
             &original_check,
@@ -4190,13 +4606,25 @@ impl<'a> Typer<'a> {
             while let Some(value_type) = pending.pop() {
                 match value_type {
                     ValueType::Composite(key)
-                        if crate::check::step_read::identity_of_key(key).is_none()
-                            && self.scope.types.composite(key.clone()).is_none() =>
+                        if crate::check::step_read::identity_of_key(key).is_none() =>
                     {
-                        return Err(refuse(location, CheckCause::MissingName(key.to_string())));
+                        let declared = self
+                            .scope
+                            .types
+                            .composite(key, bounds, storage)
+                            .map_err(|stop| self.stopped(location, &stop))?;
+                        if declared.is_none() {
+                            let name = key
+                                .to_identity_text(bounds, storage)
+                                .map_err(|stop| self.stopped(location, &stop))?;
+                            return Err(refuse(
+                                location,
+                                CheckCause::MissingName(name.as_str().to_owned()),
+                            ));
+                        }
                     }
                     ValueType::Reference(key)
-                        if self.scope.types.object_type(key.clone()).is_none() =>
+                        if self.scope.types.object_type_ref(key).is_none() =>
                     {
                         return Err(refuse(
                             location,
@@ -4204,30 +4632,22 @@ impl<'a> Typer<'a> {
                         ));
                     }
                     ValueType::Option(payload) => {
-                        pending.try_reserve(1).map_err(|_| {
-                            refuse(location, CheckCause::TypeCheckAllocation(request))
-                        })?;
+                        reserve_pending(&mut pending, 1, location)?;
                         pending.push(payload);
                     }
                     ValueType::Collection(collection) => {
-                        pending.try_reserve(1).map_err(|_| {
-                            refuse(location, CheckCause::TypeCheckAllocation(request))
-                        })?;
+                        reserve_pending(&mut pending, 1, location)?;
                         pending.push(collection.element());
                     }
                     ValueType::Map(map) => {
-                        pending.try_reserve(2).map_err(|_| {
-                            refuse(location, CheckCause::TypeCheckAllocation(request))
-                        })?;
+                        reserve_pending(&mut pending, 2, location)?;
                         pending.push(map.key());
                         pending.push(map.values());
                     }
                     _ => {}
                 }
             }
-            pending
-                .try_reserve(1)
-                .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+            reserve_pending(&mut pending, 1, location)?;
             pending.push(value_type);
         }
         while let Some(value_type) = pending.pop() {
@@ -4253,9 +4673,7 @@ impl<'a> Typer<'a> {
                     // admit (FR-230-AC-71).
                 }
                 ValueType::Option(payload) => {
-                    pending
-                        .try_reserve(1)
-                        .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+                    reserve_pending(&mut pending, 1, location)?;
                     pending.push(payload);
                 }
                 ValueType::Collection(collection) => {
@@ -4266,20 +4684,16 @@ impl<'a> Typer<'a> {
                     if original_check.is_err() {
                         self.scope
                             .types
-                            .try_check_type(value_type)
+                            .try_check_type(value_type, bounds, storage)
                             .map_err(|refusal| {
                                 SemanticCheckRefusal::from_type_check(location, refusal)
                             })?;
                     }
-                    pending
-                        .try_reserve(1)
-                        .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+                    reserve_pending(&mut pending, 1, location)?;
                     pending.push(collection.element());
                 }
                 ValueType::Map(map) => {
-                    pending
-                        .try_reserve(2)
-                        .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+                    reserve_pending(&mut pending, 2, location)?;
                     pending.push(map.key());
                     pending.push(map.values());
                 }
@@ -4295,7 +4709,7 @@ impl<'a> Typer<'a> {
                 ValueType::Reference(_) | ValueType::Composite(_) if original_check.is_err() => {
                     self.scope
                         .types
-                        .try_check_type(value_type)
+                        .try_check_type(value_type, bounds, storage)
                         .map_err(|refusal| {
                             SemanticCheckRefusal::from_type_check(location, refusal)
                         })?
@@ -4319,7 +4733,7 @@ impl<'a> Typer<'a> {
                 ValueType::Population(_) if original_check.is_err() => self
                     .scope
                     .types
-                    .try_check_type(value_type)
+                    .try_check_type(value_type, bounds, storage)
                     .map_err(|refusal| SemanticCheckRefusal::from_type_check(location, refusal))?,
                 ValueType::Population(_) => {}
             }
@@ -4366,7 +4780,9 @@ impl<'a> Typer<'a> {
 
     fn element_type(&self, collection: &NodeDraft) -> Result<ValueType, SemanticCheckRefusal> {
         match &collection.value_type {
-            ValueType::Collection(collection_type) => Ok(collection_type.element().clone()),
+            ValueType::Collection(collection_type) => {
+                self.copy_type(collection_type.element(), &collection.location)
+            }
             _ => Err(mismatch(&collection.location)),
         }
     }
@@ -4385,21 +4801,27 @@ impl<'a> Typer<'a> {
                 location,
                 IllTypedCause::AmbiguousLiteral,
             )),
-            Some(ValueType::Option(payload)) => Ok(node(
-                NodeKind::Literal(CheckedLiteral(filament_exact::OptionValue::none(
-                    (**payload).clone(),
-                ))),
-                ValueType::Option(payload.clone()),
-                location,
-            )),
+            Some(ValueType::Option(payload)) => {
+                let none = filament_exact::OptionValue::construct(
+                    self.copy_type(payload.payload(), location)?,
+                    None,
+                    self.bounds(),
+                    self.storage(),
+                );
+                Ok(node(
+                    NodeKind::Literal(CheckedLiteral(self.completed(none, location)?)),
+                    ValueType::Option(payload.clone()),
+                    location,
+                ))
+            }
             Some(_) => Err(mismatch(location)),
         }
     }
 
     fn rational_literal(
         &self,
-        numerator: &Integer,
-        denominator: &Integer,
+        numerator: &fsl_forms::IntegerLiteral,
+        denominator: &fsl_forms::IntegerLiteral,
         hint: Option<&ValueType>,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
@@ -4414,28 +4836,21 @@ impl<'a> Typer<'a> {
             Some(_) => return Err(mismatch(location)),
         };
         // FR-039: a zero denominator is refused before any normalization work;
-        // the normalization (a gcd over both written integers) is then charged
-        // by their larger bit length against `s3.rational_bits`, so exhausting
-        // it is resource incompleteness and never a value (FR-039-AC-5).
-        if denominator.is_zero() {
+        // the normalization (a gcd over both written integers) is then bounded
+        // by their bit length against `s3.rational_bits`, so exhausting it is
+        // resource incompleteness and never a value (FR-039-AC-5).
+        if denominator.as_str() == "0" {
             return Err(refuse(location, CheckCause::Unproved(Obligation::Nonzero)));
         }
-        let bits = numerator.magnitude_bits().max(denominator.magnitude_bits());
-        if bits > self.limits.rational_bits() {
-            return Err(refuse(
-                location,
-                CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                    stage: CheckingStage::Typing,
-                    kind: CheckingLimitKind::RationalBits,
-                    limit: self.limits.rational_bits(),
-                    actual: u128::from(bits),
-                    region: None,
-                })),
-            ));
-        }
-        let value = Rational::new(numerator.clone(), denominator.clone())
-            .map_err(|_| refuse(location, CheckCause::Unproved(Obligation::Nonzero)))?;
-        if !domain.contains(&value) {
+        let rational = self.exec.rational_bounds();
+        let (bounds, storage) = (&rational, self.storage());
+        let stopped = |stop| self.stopped(location, &stop);
+        let numerator = numerator.to_integer(bounds, storage).map_err(stopped)?;
+        let denominator = denominator.to_integer(bounds, storage).map_err(stopped)?;
+        let value =
+            Rational::from_parts(&numerator, &denominator, bounds, storage).map_err(stopped)?;
+        let ops = super::exact_ops::Exact::new(bounds, storage);
+        if !ops.contains_rational(domain, &value).map_err(stopped)? {
             return Err(refuse(
                 location,
                 CheckCause::Unproved(Obligation::RationalRange),
@@ -4443,7 +4858,11 @@ impl<'a> Typer<'a> {
         }
         Ok(node(
             NodeKind::Literal(CheckedLiteral(Value::Rational(value))),
-            ValueType::Rational(domain.clone()),
+            ValueType::Rational(
+                domain
+                    .checked_copy(self.bounds(), storage)
+                    .map_err(stopped)?,
+            ),
             location,
         ))
     }
@@ -4457,7 +4876,7 @@ impl<'a> Typer<'a> {
     /// mismatch at check time, before any charge (FSpec FR-140-AC-8).
     fn decimal_literal(
         &self,
-        coefficient: &Integer,
+        coefficient: &fsl_forms::IntegerLiteral,
         scale: u32,
         hint: Option<&ValueType>,
         location: &Location,
@@ -4505,13 +4924,17 @@ impl<'a> Typer<'a> {
                 total,
             ));
         }
-        let value = Decimal::new(coefficient.clone(), scale);
-        if !domain.contains(&value) {
+        let (bounds, storage) = (self.bounds(), self.storage());
+        let stopped = |stop| self.stopped(location, &stop);
+        let coefficient = coefficient.to_integer(bounds, storage).map_err(stopped)?;
+        let value =
+            Decimal::from_coefficient(coefficient, scale, bounds, storage).map_err(stopped)?;
+        if !domain.try_contains(&value, bounds, storage).map_err(stopped)? {
             return Err(mismatch(location));
         }
         Ok(node(
             NodeKind::Literal(CheckedLiteral(Value::Decimal(value))),
-            ValueType::Decimal(domain.clone()),
+            ValueType::Decimal(domain.checked_copy(bounds, storage).map_err(stopped)?),
             location,
         ))
     }
@@ -4549,7 +4972,7 @@ impl<'a> Typer<'a> {
         if let Some(local) = self.local(name) {
             return Ok(node(
                 NodeKind::Local(local.slot),
-                local.value_type.clone(),
+                self.copy_type(&local.value_type, location)?,
                 location,
             ));
         }
@@ -4568,21 +4991,18 @@ impl<'a> Typer<'a> {
                 {
                     return Ok(node(
                         NodeKind::Local(local.slot),
-                        local.value_type.clone(),
+                        self.copy_type(&local.value_type, location)?,
                         location,
                     ));
                 }
             }
         }
-        let members: Vec<(&EnumBinding, &EnumValue)> = if self
-            .source_scope()
-            .domain_qualifier(name)
-            .is_some()
-        {
-            Vec::new()
-        } else {
-            self.scope.enum_members_named(name).collect()
-        };
+        let members: Vec<(&EnumBinding, &EnumValue)> =
+            if self.source_scope().domain_qualifier(name).is_some() {
+                Vec::new()
+            } else {
+                self.scope.enum_members_named(name).collect()
+            };
         match members.as_slice() {
             [(binding, member)] => {
                 if let (Some(query), Some(spans)) = (&self.scope.authoring, self.authoring_spans) {
@@ -4599,8 +5019,10 @@ impl<'a> Typer<'a> {
                 // canonical position, never a value this site invents --
                 // `member.position()` is exactly that, verified at
                 // `AdmittedEnumDeclaration::admit_member` (`value/enumeration.rs`).
+                let value = enum_value(binding, member, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
                 Ok(node(
-                    NodeKind::Literal(CheckedLiteral(enum_value(binding, member))),
+                    NodeKind::Literal(CheckedLiteral(value)),
                     ValueType::Enum(binding.shape()),
                     location,
                 ))
@@ -4634,11 +5056,10 @@ impl<'a> Typer<'a> {
         if let Some((shape, member)) = names.variant_case_named(name) {
             let rank = u32::try_from(member.position())
                 .expect("an admitted variant type has far fewer than u32::MAX members");
+            let member = EnumMember::construct(member.variant(), rank, self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop))?;
             return Ok(node(
-                NodeKind::Literal(CheckedLiteral(Value::Enum(EnumMember::new(
-                    member.variant(),
-                    rank,
-                )))),
+                NodeKind::Literal(CheckedLiteral(Value::Enum(member))),
                 ValueType::Enum(shape),
                 location,
             ));
@@ -4708,9 +5129,12 @@ impl<'a> Typer<'a> {
         }
         // FR-359 item 4: FR-208 gives an event type no equality, so an
         // operand holding one is ineligible, not compared.
-        if self.scope.reaches_event(&left.node.value_type)
-            || self.scope.reaches_event(&right.node.value_type)
-        {
+        let reaches_event = |value_type| {
+            self.scope
+                .reaches_event(value_type, self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop))
+        };
+        if reaches_event(&left.node.value_type)? || reaches_event(&right.node.value_type)? {
             return Err(ineligible(location));
         }
         let mismatch_operator = match operator {
@@ -4724,42 +5148,40 @@ impl<'a> Typer<'a> {
                 (&left.node.value_type, &right.node.value_type),
                 (ValueType::Float(left), ValueType::Float(right)) if left == right
             );
-            if !same_float_type
-                || left.conversion_target.is_some()
-                || right.conversion_target.is_some()
-            {
+            if !same_float_type || left.converts() || right.converts() {
                 return Err(operand_mismatch(
                     location,
                     mismatch_operator,
-                    left.node.value_type.clone(),
-                    right.node.value_type.clone(),
+                    self.copy_type(&left.node.value_type, location)?,
+                    self.copy_type(&right.node.value_type, location)?,
                 ));
             }
         }
         if let (ValueType::Float(left_type), ValueType::Float(right_type)) =
             (&left.node.value_type, &right.node.value_type)
         {
-            if left_type != right_type {
+            if left_type != right_type || left.converts() || right.converts() {
                 return Err(mismatch(location));
             }
-            if left.conversion_target.is_some() || right.conversion_target.is_some() {
-                return Err(mismatch(location));
+            let mut operand_type_facts = Vec::new();
+            for (operand_position, operand) in [(0, &left), (1, &right)] {
+                operand_type_facts.push(super::ir::EqualityOperandTypeFact {
+                    operand_position,
+                    role: super::ir::EqualityUnitOperandRole::Source,
+                    value_type: self.copy_type(operand.source_type(), location)?,
+                });
             }
-            let operand_type_facts = [(0, &left.source_type), (1, &right.source_type)]
-                .into_iter()
-                .map(
-                    |(operand_position, value_type)| super::ir::EqualityOperandTypeFact {
-                        operand_position,
-                        role: super::ir::EqualityUnitOperandRole::Source,
-                        value_type: value_type.clone(),
-                    },
-                )
-                .collect();
             let producer = EqualityProducerData {
                 operator,
                 schedule: filament_semantic_value::declaration::EqualitySchedule::Float,
-                authored_operands: [left.authored.clone(), right.authored.clone()],
-                compared_operands: [left.stored.clone(), right.stored.clone()],
+                authored_operands: [
+                    left.operand(self, OperandRole::Authored)?,
+                    right.operand(self, OperandRole::Authored)?,
+                ],
+                compared_operands: [
+                    left.operand(self, OperandRole::Stored)?,
+                    right.operand(self, OperandRole::Stored)?,
+                ],
                 operand_type_facts,
                 units: UnitTable::default(),
                 unit_type_facts: Vec::new(),
@@ -4770,7 +5192,10 @@ impl<'a> Typer<'a> {
                 ValueType::Boolean,
                 location,
             );
-            equal.equality_producer = Some(Box::new(producer));
+            equal.equality_producer = Some(
+                filament_exact::StorageBox::admitted(producer, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&equal.location, &stop))?,
+            );
             return Ok(if operator == EqualityOperator::Equal {
                 equal
             } else {
@@ -4790,11 +5215,8 @@ impl<'a> Typer<'a> {
         if self.equality_operand_lowers_as_integer(&left)
             && self.equality_operand_lowers_as_integer(&right)
         {
-            for operand in [&mut left, &mut right] {
-                let integer = EqualityOperand::typed(ValueType::Integer);
-                operand.checked = integer.clone();
-                operand.stored = integer;
-            }
+            left.compare_as_integer();
+            right.compare_as_integer();
         }
         // FSpec FR-828 "Identities and types": a step identity (bare or `Option`) is
         // compared only with an identity of the same kind. Both routes retain
@@ -4809,85 +5231,60 @@ impl<'a> Typer<'a> {
         match (identity_of(&left), identity_of(&right)) {
             (None, None) => {}
             (Some(left_kind), Some(right_kind))
-                if left_kind == right_kind
-                    && left.conversion_target.is_none()
-                    && right.conversion_target.is_none() => {}
+                if left_kind == right_kind && !left.converts() && !right.converts() => {}
             _ => return Err(mismatch(location)),
         }
-        let conversion_location = if left.conversion_target.is_some() {
-            Some(left.node.location.clone())
-        } else if right.conversion_target.is_some() {
-            Some(right.node.location.clone())
+        let conversion_location = if left.converts() {
+            Some(&left.node.location)
+        } else if right.converts() {
+            Some(&right.node.location)
         } else {
             None
         };
-        let check = |left_equivalent: &EqualityOperand, right_equivalent: &EqualityOperand| {
+        let check = |role: OperandRole| {
             self.scope
                 .types
                 .check_equality_in(
                     &self.units,
                     operator,
-                    left_equivalent.clone(),
-                    right_equivalent.clone(),
-                    &|shape: &EnumShape| self.scope.enum_members_of(shape),
+                    left.operand(self, role)?,
+                    right.operand(self, role)?,
+                    &|shape: &EnumShape, bounds, storage| {
+                        self.scope.enum_members_of(shape, bounds, storage)
+                    },
+                    self.bounds(),
+                    self.storage(),
                 )
-                .map_err(|refusal| {
+                .map_err(|error| match error {
                     // A type mismatch discovered while admitting an explicit
                     // equality conversion belongs to that conversion operand,
                     // whose target is part of the authored operation. Keep
                     // other equality refusals at the equality expression.
-                    let refusal_location = if refusal.cause == IllTypedCause::TypeMismatch {
-                        conversion_location.as_ref().unwrap_or(location)
-                    } else {
-                        location
-                    };
-                    SemanticCheckRefusal::from_ill_typed(refusal_location, refusal)
+                    filament_semantic_value::declaration::EqualityCheckError::IllTyped(refusal) => {
+                        let refusal_location = if refusal.cause == IllTypedCause::TypeMismatch {
+                            conversion_location.unwrap_or(location)
+                        } else {
+                            location
+                        };
+                        SemanticCheckRefusal::from_ill_typed(refusal_location, refusal)
+                    }
+                    filament_semantic_value::declaration::EqualityCheckError::Stopped(stop) => {
+                        self.stopped(location, &stop)
+                    }
                 })
         };
-        let mut checked = check(&left.checked, &right.checked)?;
-        if (&left.stored, &right.stored) != (&left.checked, &right.checked) {
-            checked = check(&left.stored, &right.stored)?;
+        let mut checked = check(OperandRole::Checked)?;
+        if left.stores_differently() || right.stores_differently() {
+            checked = check(OperandRole::Stored)?;
         }
         let mut units = UnitTable::default();
         for value_type in [
-            &left.source_type,
-            left.conversion_target
-                .as_ref()
-                .unwrap_or(&left.node.value_type),
+            left.source_type(),
             &left.node.value_type,
-            &right.source_type,
-            right
-                .conversion_target
-                .as_ref()
-                .unwrap_or(&right.node.value_type),
+            right.source_type(),
             &right.node.value_type,
         ] {
-            let unit_id = match value_type {
-                ValueType::Quantity(unit) => Some(unit.clone()),
-                ValueType::BoundedQuantity(quantity) => Some(quantity.unit().clone()),
-                ValueType::CarriedQuantity(quantity) => Some(quantity.unit().clone()),
-                ValueType::Boolean
-                | ValueType::Integer
-                | ValueType::Int(_)
-                | ValueType::Rational(_)
-                | ValueType::Decimal(_)
-                | ValueType::Float(_)
-                | ValueType::Text(_)
-                | ValueType::String
-                | ValueType::Uuid
-                | ValueType::Timestamp
-                | ValueType::Bytes
-                | ValueType::JsonObject
-                | ValueType::Enum(_)
-                | ValueType::Option(_)
-                | ValueType::Composite(_)
-                | ValueType::Collection(_)
-                | ValueType::Map(_)
-                | ValueType::Reference(_)
-                | ValueType::ClockReference
-                | ValueType::Population(_) => None,
-            };
-            if let Some(unit_id) = unit_id {
+            if let Some(unit_id) = quantity_unit(value_type).cloned() {
                 let unit = self
                     .units
                     .get(unit_id.clone())
@@ -4897,8 +5294,12 @@ impl<'a> Typer<'a> {
                             unit_id,
                         )))),
                     })?;
+                let unit = unit
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
                 units
-                    .insert(unit.clone())
+                    .insert(unit, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?
                     .map_err(|refusal| SemanticCheckRefusal {
                         location: location.clone(),
                         cause: Box::new(CheckCause::Identity(refusal)),
@@ -4907,37 +5308,17 @@ impl<'a> Typer<'a> {
         }
         let mut unit_type_facts = Vec::new();
         let mut operand_type_facts = Vec::new();
-        for (operand_position, source_type, conversion_target, node_type) in [
-            (
-                0,
-                left.source_type,
-                left.conversion_target,
-                &left.node.value_type,
-            ),
-            (
-                1,
-                right.source_type,
-                right.conversion_target,
-                &right.node.value_type,
-            ),
-        ] {
-            let typed_roles =
-                std::iter::once((source_type, super::ir::EqualityUnitOperandRole::Source)).chain(
-                    conversion_target.map(|_| {
-                        (
-                            node_type.clone(),
-                            super::ir::EqualityUnitOperandRole::ConversionTarget,
-                        )
-                    }),
-                );
-            for (value_type, role) in typed_roles {
-                let unit_id = match &value_type {
-                    ValueType::Quantity(unit) => Some(unit.clone()),
-                    ValueType::BoundedQuantity(quantity) => Some(quantity.unit().clone()),
-                    ValueType::CarriedQuantity(quantity) => Some(quantity.unit().clone()),
-                    _ => None,
-                };
-                if let Some(unit_id) = unit_id {
+        for (operand_position, operand) in [(0, &left), (1, &right)] {
+            let source = (
+                operand.source_type(),
+                super::ir::EqualityUnitOperandRole::Source,
+            );
+            let target = operand.converts().then_some((
+                &operand.node.value_type,
+                super::ir::EqualityUnitOperandRole::ConversionTarget,
+            ));
+            for (value_type, role) in std::iter::once(source).chain(target) {
+                if let Some(unit_id) = quantity_unit(value_type).cloned() {
                     if !units.ids().any(|held| held == unit_id) {
                         return Err(SemanticCheckRefusal {
                             location: location.clone(),
@@ -4950,23 +5331,27 @@ impl<'a> Typer<'a> {
                         operand_position,
                         role,
                         unit_id,
-                        value_type: value_type.clone(),
+                        value_type: self.copy_type(value_type, location)?,
                     });
                 }
                 operand_type_facts.push(super::ir::EqualityOperandTypeFact {
                     operand_position,
                     role,
-                    value_type,
+                    value_type: self.copy_type(value_type, location)?,
                 });
             }
         }
-        let authored_operands = [left.authored, right.authored];
-        let compared_operands = [left.stored, right.stored];
         let producer = EqualityProducerData {
             operator,
             schedule: checked.schedule(),
-            authored_operands,
-            compared_operands,
+            authored_operands: [
+                left.operand(self, OperandRole::Authored)?,
+                right.operand(self, OperandRole::Authored)?,
+            ],
+            compared_operands: [
+                left.operand(self, OperandRole::Stored)?,
+                right.operand(self, OperandRole::Stored)?,
+            ],
             operand_type_facts,
             units,
             unit_type_facts,
@@ -4974,7 +5359,10 @@ impl<'a> Typer<'a> {
                 (
                     filament_semantic_value::declaration::EqualitySchedule::Enum,
                     ValueType::Enum(shape),
-                ) => self.scope.enum_members_of(shape),
+                ) => self
+                    .scope
+                    .enum_members_of(shape, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?,
                 _ => EnumMemberIndex::default(),
             },
         };
@@ -4982,14 +5370,17 @@ impl<'a> Typer<'a> {
         let mut equality = node(
             NodeKind::Equality(
                 operator,
-                Box::new(checked),
+                Arc::new(checked),
                 self.push(left),
                 self.push(right),
             ),
             ValueType::Boolean,
             location,
         );
-        equality.equality_producer = Some(Box::new(producer));
+        equality.equality_producer = Some(
+            filament_exact::StorageBox::admitted(producer, self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(&equality.location, &stop))?,
+        );
         Ok(equality)
     }
 
@@ -5029,7 +5420,8 @@ impl<'a> Typer<'a> {
                 let (Some(l), Some(r)) = (uncarried_quantity_unit(l).and_then(|id| self.units.get(id.clone())), uncarried_quantity_unit(r).and_then(|id| self.units.get(id.clone()))) else {
                     return Err(mismatch(location));
                 };
-                check_comparable(l, r)
+                check_comparable(l, r, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?
                     .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?;
                 OrderedKind::Quantities
             }
@@ -5077,16 +5469,16 @@ impl<'a> Typer<'a> {
             return Err(operand_mismatch(
                 location,
                 ordering_binary_operator(operator),
-                left.value_type.clone(),
-                right.value_type.clone(),
+                self.copy_type(&left.value_type, location)?,
+                self.copy_type(&right.value_type, location)?,
             ));
         };
         if left_type != right_type {
             return Err(operand_mismatch(
                 location,
                 ordering_binary_operator(operator),
-                left.value_type.clone(),
-                right.value_type.clone(),
+                self.copy_type(&left.value_type, location)?,
+                self.copy_type(&right.value_type, location)?,
             ));
         }
         // Each operand is evaluated once and read by every part of the
@@ -5096,15 +5488,15 @@ impl<'a> Typer<'a> {
         let mut bindings = Vec::new();
         let mut operand = |this: &mut Self, operand: NodeDraft| {
             if matches!(operand.kind, NodeKind::Local(_) | NodeKind::Literal(_)) {
-                return this.push(operand);
+                return Ok(this.push(operand));
             }
-            let value_type = operand.value_type.clone();
+            let value_type = this.copy_type(&operand.value_type, location)?;
             let value = this.push(operand);
             let slot = this.fresh_slot("#ieee_operand");
             bindings.push((slot, value));
-            this.push(node(NodeKind::Local(slot), value_type, location))
+            Ok::<_, SemanticCheckRefusal>(this.push(node(NodeKind::Local(slot), value_type, location)))
         };
-        let (left, right) = (operand(self, left), operand(self, right));
+        let (left, right) = (operand(self, left)?, operand(self, right)?);
         let (lesser, greater, strict) = match operator {
             OrderingOperator::Less => (left, right, true),
             OrderingOperator::LessOrEqual => (left, right, false),
@@ -5203,9 +5595,13 @@ impl<'a> Typer<'a> {
         hint: Option<&ValueType>,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
-        let (left_type, right_type) = (left.value_type.clone(), right.value_type.clone());
-        let left_literal = super::facts::rational_literal_domain(&left.kind);
-        let right_literal = super::facts::rational_literal_domain(&right.kind);
+        let left_type = self.copy_type(&left.value_type, location)?;
+        let right_type = self.copy_type(&right.value_type, location)?;
+        let exact = super::exact_ops::Exact::new(self.bounds(), self.storage());
+        let left_literal = super::facts::rational_literal_domain(&left.kind, exact)
+            .map_err(|stop| self.stopped(location, &stop))?;
+        let right_literal = super::facts::rational_literal_domain(&right.kind, exact)
+            .map_err(|stop| self.stopped(location, &stop))?;
         let (left_box, right_box) = (self.push(left), self.push(right));
         let (kind, value_type) = match (&left_type, &right_type, operator) {
             (
@@ -5252,14 +5648,21 @@ impl<'a> Typer<'a> {
                 )
             }
             (l, r, ArithmeticOperator::Divide) if is_integer(l) && is_integer(r) => match hint {
-                Some(ValueType::Rational(domain)) if self.complete_value => (
-                    NodeKind::Divide {
-                        left: left_box,
-                        right: right_box,
-                        domain: domain.clone(),
-                    },
-                    ValueType::Rational(domain.clone()),
-                ),
+                Some(ValueType::Rational(domain)) if self.complete_value => {
+                    let copy = || {
+                        domain
+                            .checked_copy(self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(location, &stop))
+                    };
+                    (
+                        NodeKind::Divide {
+                            left: left_box,
+                            right: right_box,
+                            domain: copy()?,
+                        },
+                        ValueType::Rational(copy()?),
+                    )
+                }
                 Some(ValueType::Rational(_)) => {
                     return Err(refuse(
                         location,
@@ -5291,18 +5694,28 @@ impl<'a> Typer<'a> {
             }
             (ValueType::Rational(l), ValueType::Rational(r), _) => {
                 let domain = match hint {
-                    Some(ValueType::Rational(expected)) => expected.clone(),
+                    Some(ValueType::Rational(expected)) => expected
+                        .checked_copy(self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
                     _ => left_literal
                         .as_ref()
                         .unwrap_or(l)
-                        .result_of(operator, right_literal.as_ref().unwrap_or(r)),
+                        .result_of(
+                            operator,
+                            right_literal.as_ref().unwrap_or(r),
+                            self.bounds(),
+                            self.storage(),
+                        )
+                        .map_err(|stop| self.stopped(location, &stop))?,
                 };
                 (
                     NodeKind::Rational {
                         operator,
                         left: left_box,
                         right: right_box,
-                        domain: domain.clone(),
+                        domain: domain
+                            .checked_copy(self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(location, &stop))?,
                     },
                     ValueType::Rational(domain),
                 )
@@ -5312,23 +5725,28 @@ impl<'a> Typer<'a> {
                     return Err(mismatch(location));
                 }
                 let target = match hint {
-                    Some(ValueType::Decimal(target)) if target == left_decimal => target.clone(),
+                    Some(ValueType::Decimal(target)) if target == left_decimal => target,
                     Some(ValueType::Decimal(_)) => return Err(mismatch(location)),
                     Some(_) => return Err(mismatch(location)),
                     // No expected type: decimal operands and result share one
                     // named type (FSpec FR-140-AC-7), so `+`, `-`, `*` and `/`
                     // are typed by their operands' type wherever they are
                     // written (FR-104). A literal operand took its peer's type.
-                    None => left_decimal.clone(),
+                    None => left_decimal,
+                };
+                let copy = || {
+                    target
+                        .checked_copy(self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))
                 };
                 (
                     NodeKind::Decimal {
                         operator,
                         left: left_box,
                         right: right_box,
-                        target: target.clone(),
+                        target: copy()?,
                     },
-                    ValueType::Decimal(target),
+                    ValueType::Decimal(copy()?),
                 )
             }
             (ValueType::Float(l), ValueType::Float(r), _) => {
@@ -5361,15 +5779,21 @@ impl<'a> Typer<'a> {
                 ) else {
                     return Err(mismatch(location));
                 };
-                let unit = result_unit(operation, l, r)
+                let (bounds, storage) = (self.exec.bounds(), self.exec.storage());
+                let stopped = |stop| super::stage_exec::stop_refusal(location, &stop);
+                let unit = result_unit(operation, l, r, bounds, storage)
+                    .map_err(stopped)?
                     .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?;
-                let unit = IdentifiedUnit::new(unit).map_err(|refusal| SemanticCheckRefusal {
-                    location: location.clone(),
-                    cause: Box::new(CheckCause::Identity(refusal)),
-                })?;
+                let unit = IdentifiedUnit::new(unit, self.exec.canonical_limits(), bounds, storage)
+                    .map_err(stopped)?
+                    .map_err(|refusal| SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::Identity(refusal)),
+                    })?;
+                let unit = self.units.form(unit, bounds, storage).map_err(stopped)?;
                 (
                     NodeKind::Quantity(operator, left_box, right_box),
-                    ValueType::Quantity(self.units.form(unit)),
+                    ValueType::Quantity(unit),
                 )
             }
             _ if matches!(left_type, ValueType::Bytes | ValueType::JsonObject)
@@ -5401,7 +5825,7 @@ impl<'a> Typer<'a> {
     /// literal (FR-093 "Integer power"): a non-affine quantity, the result in
     /// the compound unit with every root exponent multiplied by `exponent`.
     /// The unit is the quantity core's own: the power is typed against a
-    /// probe quantity under a meter that admits no charge, so only the
+    /// probe quantity under a context that admits no work, so only the
     /// type-time half of the operation runs (FSpec FR-142 "integer power").
     fn power(
         &mut self,
@@ -5415,22 +5839,13 @@ impl<'a> Typer<'a> {
             ValueType::CarriedQuantity(_) => return Err(mismatch(location)),
             _ => return Err(mismatch(&location.child(0))),
         };
-        let probe = filament_exact::Quantity::new(Rational::from_integer(Integer::one()), unit);
-        let Some(base) = self.units.resolve(&probe) else {
-            return Err(mismatch(&location.child(0)));
-        };
         // An affine base is the only type-time refusal of a power.
-        let (_, result) = evaluate_quantity_unit(
-            QuantityOperation::Power(base, &exponent),
-            &mut filament_exact::Meter::new(NO_CHARGE),
-        )
-        .map_err(|refusal| match refusal {
-            QuantityRefusal::IllTyped(_) => ineligible(location),
-            QuantityRefusal::Identity(refusal) => SemanticCheckRefusal {
-                location: location.clone(),
-                cause: Box::new(CheckCause::Identity(refusal)),
-            },
-        })?;
+        let result =
+            self.probe_quantity_unit(&unit, Some(&exponent), &location.child(0), location)?;
+        let unit = self
+            .units
+            .form(result, self.exec.bounds(), self.exec.storage())
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))?;
         let base = self.push(operand);
         let exponent = self.push(node(
             NodeKind::Literal(CheckedLiteral(Value::Integer(exponent))),
@@ -5439,9 +5854,60 @@ impl<'a> Typer<'a> {
         ));
         Ok(node(
             NodeKind::QuantityPower(base, exponent),
-            ValueType::Quantity(self.units.form(result)),
+            ValueType::Quantity(unit),
             location,
         ))
+    }
+
+    /// Whether `object` conforms to `owner` under the pass's bounds.
+    fn conforms_to(
+        &self,
+        object: &EffectiveId,
+        owner: &EffectiveId,
+        location: &Location,
+    ) -> Result<bool, SemanticCheckRefusal> {
+        self.scope
+            .types
+            .conforms(object, owner, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))
+    }
+
+    /// The unit `-q` (no `exponent`) or `q ^ exponent` yields for a quantity
+    /// `q` of `unit`, typed against a probe quantity of magnitude one under
+    /// the pass's bounds (FSpec FR-142): an affine unit is ineligible, a unit
+    /// the pass does not hold is a mismatch at `missing`.
+    fn probe_quantity_unit(
+        &self,
+        unit: &filament_exact::UnitId,
+        exponent: Option<&Integer>,
+        missing: &Location,
+        location: &Location,
+    ) -> Result<IdentifiedUnit, SemanticCheckRefusal> {
+        let (bounds, storage) = (self.exec.bounds(), self.exec.storage());
+        let stopped = |stop| super::stage_exec::stop_refusal(location, &stop);
+        let one = Integer::one();
+        let one = Rational::from_parts(&one, &one, bounds, storage).map_err(stopped)?;
+        let probe = filament_exact::Quantity::new(one, unit.clone());
+        let Some(base) = self.units.resolve(&probe) else {
+            return Err(mismatch(missing));
+        };
+        let operation = match exponent {
+            Some(exponent) => QuantityOperation::Power(base, exponent),
+            None => QuantityOperation::Negate(base),
+        };
+        let evaluation =
+            evaluate_quantity_unit(operation, self.exec.canonical_limits(), bounds, storage)
+                .map_err(|refusal| match refusal {
+                    QuantityRefusal::IllTyped(_) => ineligible(location),
+                    QuantityRefusal::Identity(refusal) => SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::Identity(refusal)),
+                    },
+                })?;
+        match evaluation {
+            filament_exact::Outcome::Completed((_, unit)) => Ok(unit),
+            filament_exact::Outcome::Stopped(stop) => Err(stopped(stop)),
+        }
     }
 
     /// Unary `-` over its typed operand: integers, rationals, decimals and
@@ -5458,28 +5924,46 @@ impl<'a> Typer<'a> {
             }
             ValueType::Rational(domain) => {
                 let domain = match hint {
-                    Some(ValueType::Rational(expected)) => expected.clone(),
-                    _ => domain.negated(),
+                    Some(ValueType::Rational(expected)) => expected
+                        .checked_copy(self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
+                    _ => domain
+                        .negated(self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
                 };
+                let negated = domain
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
                 (
-                    NodeKind::RationalNegate(self.push(operand), domain.clone()),
+                    NodeKind::RationalNegate(self.push(operand), negated),
                     ValueType::Rational(domain),
                 )
             }
             ValueType::Decimal(source) => {
+                let (bounds, storage) = (self.bounds(), self.storage());
+                let stopped = |stop| self.stopped(location, &stop);
                 let target = match hint {
-                    Some(ValueType::Decimal(expected)) => expected.clone(),
-                    _ => DecimalType::new(
-                        source.upper().neg(),
-                        source.lower().neg(),
-                        u64::from(source.min_scale()),
-                        u64::from(source.max_scale()),
-                        source.rounding(),
-                    )
-                    .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?,
+                    Some(ValueType::Decimal(expected)) => {
+                        expected.checked_copy(bounds, storage).map_err(stopped)?
+                    }
+                    _ => {
+                        let exact = super::exact_ops::Exact::new(bounds, storage);
+                        DecimalType::from_bounds(
+                            exact.neg(source.upper()).map_err(stopped)?,
+                            exact.neg(source.lower()).map_err(stopped)?,
+                            u64::from(source.min_scale()),
+                            u64::from(source.max_scale()),
+                            source.rounding(),
+                            bounds,
+                            storage,
+                        )
+                        .map_err(stopped)?
+                        .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?
+                    }
                 };
+                let negated = target.checked_copy(bounds, storage).map_err(stopped)?;
                 (
-                    NodeKind::DecimalNegate(self.push(operand), target.clone()),
+                    NodeKind::DecimalNegate(self.push(operand), negated),
                     ValueType::Decimal(target),
                 )
             }
@@ -5498,24 +5982,7 @@ impl<'a> Typer<'a> {
             // one, as a power does.
             ValueType::Quantity(unit) => {
                 let unit = unit.clone();
-                let probe = filament_exact::Quantity::new(
-                    Rational::from_integer(Integer::one()),
-                    unit.clone(),
-                );
-                let Some(base) = self.units.resolve(&probe) else {
-                    return Err(mismatch(location));
-                };
-                let (_, _) = evaluate_quantity_unit(
-                    QuantityOperation::Negate(base),
-                    &mut filament_exact::Meter::new(NO_CHARGE),
-                )
-                .map_err(|refusal| match refusal {
-                    QuantityRefusal::IllTyped(_) => ineligible(location),
-                    QuantityRefusal::Identity(refusal) => SemanticCheckRefusal {
-                        location: location.clone(),
-                        cause: Box::new(CheckCause::Identity(refusal)),
-                    },
-                })?;
+                self.probe_quantity_unit(&unit, None, location, location)?;
                 (
                     NodeKind::QuantityNegate(self.push(operand)),
                     ValueType::Quantity(unit),
@@ -5730,19 +6197,17 @@ impl<'a> Typer<'a> {
         let ValueType::Reference(object) = &owner.value_type else {
             return Err(mismatch(location));
         };
-        let place = self
-            .clock_presence_places()
-            .iter()
-            .find(|place| {
-                place.slot
-                    && place.field == field
-                    && self
-                        .scope
-                        .types
-                        .conforms(object.clone(), place.owner.clone())
-            })
-            .cloned()
-            .ok_or_else(|| mismatch(location))?;
+        let mut found = None;
+        for place in self.clock_presence_places() {
+            if place.slot
+                && place.field == field
+                && self.conforms_to(object, &place.owner, location)?
+            {
+                found = Some(place.clone());
+                break;
+            }
+        }
+        let place = found.ok_or_else(|| mismatch(location))?;
         Ok(node(
             NodeKind::SlotPresence {
                 reference: self.push(owner),
@@ -5769,19 +6234,20 @@ impl<'a> Typer<'a> {
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let place = match &owner.value_type {
-            ValueType::Reference(object) => self
-                .clock_presence_places()
-                .iter()
-                .find(|place| {
-                    !place.slot
+            ValueType::Reference(object) => {
+                let mut found = None;
+                for place in self.clock_presence_places() {
+                    if !place.slot
                         && place.field == field
                         && place.case.as_deref() == case
-                        && self
-                            .scope
-                            .types
-                            .conforms(object.clone(), place.owner.clone())
-                })
-                .cloned(),
+                        && self.conforms_to(object, &place.owner, location)?
+                    {
+                        found = Some(place.clone());
+                        break;
+                    }
+                }
+                found
+            }
             _ => None,
         };
         let Some(place) = place else {
@@ -5791,7 +6257,7 @@ impl<'a> Typer<'a> {
             // A field of the same name that is no guarded place: `present`
             // of the field read, as the typer reads it elsewhere.
             let field_location = location.child(0);
-            let read = if self.is_model_receiver(&owner.value_type, field) {
+            let read = if self.is_model_receiver(&owner.value_type, field, &field_location)? {
                 self.attribute(
                     owner,
                     field,
@@ -5849,22 +6315,22 @@ impl<'a> Typer<'a> {
             return Err(mismatch(location));
         };
         let object = object.clone();
-        let scope = self.scope;
-        let find_place = |object: EffectiveId, path: &[(Option<&str>, Option<Location>)]| {
-            scope
-                .clock_places
-                .iter()
-                .find_map(|(place_owner, steps, node)| {
-                    (scope.types.conforms(object.clone(), place_owner.clone()))
-                        .then(|| {
-                            named_by(steps, path).map(|slots| (steps.clone(), slots, node.clone()))
-                        })
-                        .flatten()
-                })
+        let find_place = |typer: &Self,
+                          object: &EffectiveId,
+                          path: &[(Option<&str>, Option<Location>)]|
+         -> Result<_, SemanticCheckRefusal> {
+            for (place_owner, steps, node) in &typer.scope.clock_places {
+                if typer.conforms_to(object, place_owner, location)? {
+                    if let Some(slots) = named_by(steps, path) {
+                        return Ok(Some((steps.clone(), slots, node.clone())));
+                    }
+                }
+            }
+            Ok(None)
         };
         let mut selected_owner = owner;
         let mut path_offset = 0;
-        let mut place = find_place(object, path);
+        let mut place = find_place(self, &object, path)?;
         if place.is_none() && path.len() > 1 {
             // A longer path can cross an object-reference field. Read that
             // field as the owner of the remaining clock place, preserving
@@ -5874,7 +6340,7 @@ impl<'a> Typer<'a> {
                     break;
                 };
                 let field_location = location;
-                selected_owner = match selected_owner.value_type.clone() {
+                selected_owner = match &selected_owner.value_type {
                     ValueType::Reference(_) => match self.attribute(
                         selected_owner,
                         field,
@@ -5897,7 +6363,7 @@ impl<'a> Typer<'a> {
                 };
                 if let ValueType::Reference(object) = &selected_owner.value_type {
                     path_offset = index + 1;
-                    place = find_place(object.clone(), &path[path_offset..]);
+                    place = find_place(self, object, &path[path_offset..])?;
                     if place.is_some() {
                         break;
                     }
@@ -5948,7 +6414,7 @@ impl<'a> Typer<'a> {
         // Index node. Facts can then prove its slot live from `size(q) > i`
         // (or refuse `unproved-presence` at the selector) while S4 unwraps
         // the same node back to its authored selector for the place-ref call.
-        let mut current = selected_owner.clone();
+        let mut current = self.copy_draft(&selected_owner, location)?;
         let mut checked_slots = Vec::new();
         let mut selector = selectors.iter().skip(selector_offset);
         for (index, (field, selector_location)) in path[path_offset..].iter().enumerate() {
@@ -5959,8 +6425,9 @@ impl<'a> Typer<'a> {
                 continue;
             }
             if let Some(field) = field {
+                let owner = self.copy_draft(&current, location)?;
                 current = if let Some(collection) =
-                    self.clock_collection_field(current.clone(), field, location)?
+                    self.clock_collection_field(owner, field, location)?
                 {
                     collection
                 } else {
@@ -5988,7 +6455,7 @@ impl<'a> Typer<'a> {
                         }
                         _ => return Err(mismatch(selector_location.as_ref().unwrap_or(location))),
                     };
-                    (kind, collection.element().clone())
+                    (kind, self.copy_type(collection.element(), location)?)
                 }
                 _ => return Err(mismatch(selector_location.as_ref().unwrap_or(location))),
             };
@@ -5996,13 +6463,17 @@ impl<'a> Typer<'a> {
             let checked = node(
                 NodeKind::Index {
                     collection: self.push(current),
-                    index: self.push(index.clone()),
+                    index: {
+                        let index = self.copy_draft(index, location)?;
+                        self.push(index)
+                    },
                     kind,
                 },
                 value_type,
                 selector_location,
             );
-            checked_slots.push(self.push(checked.clone()));
+            let slot = self.copy_draft(&checked, selector_location)?;
+            checked_slots.push(self.push(slot));
             current = checked;
         }
         let reference = self.push(selected_owner);
@@ -6032,23 +6503,21 @@ impl<'a> Typer<'a> {
         let ValueType::Reference(object) = &owner.value_type else {
             return Ok(None);
         };
-        let Some((shape, place_key)) =
-            self.scope
-                .clock_places
-                .iter()
-                .find_map(|(candidate, path, key)| {
-                    (self.scope.types.conforms(object.clone(), candidate.clone()))
-                        .then(|| match path.as_slice() {
-                            [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)]
-                                if name == field =>
-                            {
-                                key.as_ref().map(|key| (*shape, key.clone()))
-                            }
-                            _ => None,
-                        })
-                        .flatten()
-                })
-        else {
+        let mut found = None;
+        for (candidate, path, key) in &self.scope.clock_places {
+            if !self.conforms_to(object, candidate, location)? {
+                continue;
+            }
+            if let ([ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)], Some(key)) =
+                (path.as_slice(), key)
+            {
+                if name == field {
+                    found = Some((*shape, key.clone()));
+                    break;
+                }
+            }
+        }
+        let Some((shape, place_key)) = found else {
             return Ok(None);
         };
         let kind = match (shape.ordered(), shape.unique(), shape.is_map()) {
@@ -6061,11 +6530,16 @@ impl<'a> Typer<'a> {
             .max()
             .map(|maximum| bound(shape.min(), maximum, location))
             .transpose()?;
-        let value_type = ValueType::collection(CollectionType::new(
-            kind,
-            crate::model::clock_reference::clock_reference_type(),
-            cardinality,
-        ));
+        let value_type = ValueType::collection(
+            CollectionType::new(
+                kind,
+                crate::model::clock_reference::clock_reference_type(),
+                cardinality,
+            ),
+            self.bounds(),
+            self.storage(),
+        )
+        .map_err(|stop| self.stopped(location, &stop))?;
         Ok(Some(node(
             NodeKind::Field {
                 operand: self.push(owner),
@@ -6093,7 +6567,7 @@ impl<'a> Typer<'a> {
         operand: &NodeDraft,
         field: &str,
         location: &Location,
-    ) -> Option<NodeDraft> {
+    ) -> Result<Option<NodeDraft>, SemanticCheckRefusal> {
         use ClockPlaceStep;
         let mut names: Vec<Option<String>> = vec![None, Some(field.to_owned())];
         // The selector nodes, innermost first while walking; `None` is the
@@ -6103,7 +6577,10 @@ impl<'a> Typer<'a> {
         let (owner_id, object) = loop {
             let node = match current {
                 None => operand,
-                Some(id) => self.body.get(id)?,
+                Some(id) => match self.body.get(id) {
+                    Some(node) => node,
+                    None => return Ok(None),
+                },
             };
             let (next, name) = match &node.kind {
                 NodeKind::Index { collection, .. } => {
@@ -6118,54 +6595,63 @@ impl<'a> Typer<'a> {
                 NodeKind::Attribute {
                     reference, field, ..
                 } => (*reference, Some(field.name.clone())),
-                _ => return None,
+                _ => return Ok(None),
             };
             names.push(name);
             current = Some(next);
-            if let ValueType::Reference(object) = &self.body.get(next)?.value_type {
+            let Some(next_node) = self.body.get(next) else {
+                return Ok(None);
+            };
+            if let ValueType::Reference(object) = &next_node.value_type {
                 break (next, object.clone());
             }
         };
         names.reverse();
         slot_nodes.reverse();
-        let (shape, place_key) =
-            self.scope
-                .clock_places
-                .iter()
-                .find_map(|(owner, steps, key)| {
-                    (steps.len() == names.len()
-                        && self.scope.types.conforms(object.clone(), owner.clone())
-                        && steps
-                            .iter()
-                            .zip(&names)
-                            .all(|(step, name)| match (step, name) {
-                                (ClockPlaceStep::Field(step), Some(name)) => step == name,
-                                (ClockPlaceStep::Slot(_), None) => true,
-                                _ => false,
-                            }))
-                    .then(|| match steps.last() {
-                        Some(ClockPlaceStep::Slot(shape)) if !shape.is_map() => {
-                            key.clone().map(|key| (*shape, key))
-                        }
-                        _ => None,
-                    })
-                    .flatten()
-                })?;
+        let mut found = None;
+        for (owner, steps, key) in &self.scope.clock_places {
+            let named = steps.len() == names.len()
+                && steps
+                    .iter()
+                    .zip(&names)
+                    .all(|(step, name)| match (step, name) {
+                        (ClockPlaceStep::Field(step), Some(name)) => step == name,
+                        (ClockPlaceStep::Slot(_), None) => true,
+                        _ => false,
+                    });
+            if !named || !self.conforms_to(&object, owner, location)? {
+                continue;
+            }
+            found = match (steps.last(), key) {
+                (Some(ClockPlaceStep::Slot(shape)), Some(key)) if !shape.is_map() => {
+                    Some((*shape, key.clone()))
+                }
+                _ => None,
+            };
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some((shape, place_key)) = found else {
+            return Ok(None);
+        };
         // The slot domain of the collection (FSpec FR-772): the selectors of
         // its live slots, `Set<Integer>` bounded by the collection's maximum.
         // Its slot terms are the selectors of the slot steps before the last.
-        let operand_id = self.push(operand.clone());
+        let operand = self.copy_draft(operand, location)?;
+        let operand_id = self.push(operand);
         let slot_nodes = slot_nodes
             .into_iter()
             .map(|slot| slot.unwrap_or(operand_id))
             .collect();
         let cardinality = shape.max().map(CardinalityBound::at_most);
-        let value_type = ValueType::collection(CollectionType::new(
-            CollectionKind::Set,
-            ValueType::Integer,
-            cardinality,
-        ));
-        Some(node(
+        let value_type = ValueType::collection(
+            CollectionType::new(CollectionKind::Set, ValueType::Integer, cardinality),
+            self.bounds(),
+            self.storage(),
+        )
+        .map_err(|stop| self.stopped(location, &stop))?;
+        Ok(Some(node(
             NodeKind::PlaceReference {
                 reference: owner_id,
                 place: place_key,
@@ -6173,20 +6659,32 @@ impl<'a> Typer<'a> {
             },
             value_type,
             location,
-        ))
+        )))
     }
 
-    pub(crate) fn is_model_receiver(&self, value_type: &ValueType, name: &str) -> bool {
-        match value_type {
+    /// Whether a `value_type` receiver can be a model receiver of `name`, its
+    /// relationship lookup's stop refused at `location`.
+    pub(crate) fn is_model_receiver(
+        &self,
+        value_type: &ValueType,
+        name: &str,
+        location: &Location,
+    ) -> Result<bool, SemanticCheckRefusal> {
+        Ok(match value_type {
             ValueType::Reference(object) => {
                 self.in_state_clause()
                     || self.model_family
-                    || self
+                    || !self
                         .scope
                         .relationships()
-                        .navigable(&self.scope.types, object.clone(), name)
-                        .next()
-                        .is_some()
+                        .navigable(
+                            &self.scope.types,
+                            object.clone(),
+                            name,
+                            super::exact_ops::Exact::new(self.bounds(), self.storage()),
+                        )
+                        .map_err(|stop| self.stopped(location, &stop))?
+                        .is_empty()
             }
             ValueType::Option(element) => Self::holds_references(element),
             ValueType::Collection(collection) => Self::holds_references(collection.element()),
@@ -6211,7 +6709,7 @@ impl<'a> Typer<'a> {
             // never a model receiver (FR-230-AC-71).
             ValueType::ClockReference => false,
             ValueType::Bytes | ValueType::JsonObject => false,
-        }
+        })
     }
 
     /// Whether `value_type` is, or holds through an option, a collection or a
@@ -6264,16 +6762,18 @@ impl<'a> Typer<'a> {
         derefed: bool,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         if let ValueType::Reference(object) = &reference.value_type {
-            let history = self.history.iter().find(|history| {
-                history.name == field
-                    && self
-                        .scope
-                        .types
-                        .conforms(object.clone(), history.object_type.clone())
-            });
-            if let Some(history) = history {
-                let (object_type, value_type) =
-                    (history.object_type.clone(), history.value_type.clone());
+            let mut found = None;
+            for history in self.history {
+                if history.name == field
+                    && self.conforms_to(object, &history.object_type, location)?
+                {
+                    found = Some(history);
+                    break;
+                }
+            }
+            if let Some(history) = found {
+                let object_type = history.object_type.clone();
+                let value_type = self.copy_type(&history.value_type, location)?;
                 return Ok(node(
                     NodeKind::History {
                         reference: self.push(reference),
@@ -6286,7 +6786,7 @@ impl<'a> Typer<'a> {
             }
         }
         let field_reads = derefed || self.in_state_clause() || self.model_family;
-        let value_type = reference.value_type.clone();
+        let value_type = self.copy_type(&reference.value_type, location)?;
         let on_self = self.state.as_ref().is_some_and(
             |state| matches!(&reference.kind, NodeKind::Local(slot) if *slot == state.self_slot),
         );
@@ -6317,10 +6817,12 @@ impl<'a> Typer<'a> {
                     .and_then(|state| state.parent_projections.get(&*field));
                 if let Some((declared, presence)) = projected {
                     *optional = *presence == Presence::Optional;
+                    let declared = self.copy_type(declared, location)?;
                     attribute.value_type = if *optional {
-                        ValueType::option(declared.clone())
+                        ValueType::option(declared, self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(location, &stop))?
                     } else {
-                        declared.clone()
+                        declared
                     };
                 }
             }
@@ -6377,7 +6879,7 @@ impl<'a> Typer<'a> {
             .ok_or_else(|| mismatch(location))?;
         Ok(node(
             NodeKind::Local(slot),
-            local.value_type.clone(),
+            self.copy_type(&local.value_type, location)?,
             location,
         ))
     }
@@ -6396,8 +6898,8 @@ impl<'a> Typer<'a> {
         edge: &str,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
-        let source_type = source.value_type.clone();
-        let target_type = target.value_type.clone();
+        let source_type = self.copy_type(&source.value_type, location)?;
+        let target_type = self.copy_type(&target.value_type, location)?;
         let source = self.push(source);
         let target = self.push(target);
         self.model_node(
@@ -6503,8 +7005,10 @@ impl<'a> Typer<'a> {
                     super::step_read::identity_value_type(
                         filament_checked::node::StepIdentityField::Message,
                         key.package(),
+                        self.bounds(),
+                        self.storage(),
                     )
-                    .ok_or_else(|| mismatch(location))?,
+                    .map_err(|stop| self.stopped(location, &stop))?,
                 ),
                 _ => return Err(ineligible(location)),
             };
@@ -6517,7 +7021,12 @@ impl<'a> Typer<'a> {
                 location,
             ));
         }
-        let Some(declaration) = self.scope.types.composite(key.clone()) else {
+        let declaration = self
+            .scope
+            .types
+            .composite(key, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))?;
+        let Some(declaration) = declaration else {
             return Err(mismatch(location));
         };
         let CompositeShape::Record(fields) = declaration.shape() else {
@@ -6527,7 +7036,7 @@ impl<'a> Typer<'a> {
             // A record's clock fields are places, not data (FR-230 "Records,
             // tuples and unions"): `size(self.ts[0].ys)` reads the size of
             // the clock collection the selected element holds (FR-230-AC-67).
-            if let Some(collection) = self.record_clock_collection(&operand, field, location) {
+            if let Some(collection) = self.record_clock_collection(&operand, field, location)? {
                 return Ok(collection);
             }
             self.observe_missing_record_field(member_span);
@@ -6549,10 +7058,12 @@ impl<'a> Typer<'a> {
             ));
         };
         let optional = declared.presence() == Presence::Optional;
+        let declared_type = self.copy_type(declared.value_type(), location)?;
         let value_type = if optional {
-            ValueType::option(declared.value_type().clone())
+            ValueType::option(declared_type, self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop))?
         } else {
-            declared.value_type().clone()
+            declared_type
         };
         let field = RecordField::new(key.clone(), field);
         self.observe_record_field(member_span, &field, fields);
@@ -6592,7 +7103,7 @@ impl<'a> Typer<'a> {
     ) -> Result<(usize, &'a DispatchOperation), SemanticCheckRefusal> {
         let index = match self.model_check(
             super::state_model::Form::DispatchOperation {
-                receiver_type: receiver.value_type.clone(),
+                receiver_type: self.copy_type(&receiver.value_type, location)?,
                 member: member.to_owned(),
                 arity,
             },
@@ -6631,8 +7142,8 @@ impl<'a> Typer<'a> {
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let upcast_type = self.model_type(
             super::state_model::Form::Argument {
-                actual: typed.value_type.clone(),
-                required: required.clone(),
+                actual: self.copy_type(&typed.value_type, location)?,
+                required: self.copy_type(required, location)?,
             },
             location,
         )?;
@@ -6643,10 +7154,14 @@ impl<'a> Typer<'a> {
             )
         {
             if let ValueType::Int(target) = required {
+                let target = target
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
+                let value_type = self.copy_type(required, location)?;
                 let location = typed.location.clone();
                 return Ok(NodeDraft {
-                    kind: NodeKind::Coerce(self.push(typed), target.clone()),
-                    value_type: required.clone(),
+                    kind: NodeKind::Coerce(self.push(typed), target),
+                    value_type,
                     location,
                     equality_producer: None,
                     field_population: None,
@@ -6675,10 +7190,12 @@ impl<'a> Typer<'a> {
             return Err(mismatch(location));
         };
         let key = key.clone();
-        let Some(CompositeShape::Record(declared)) = scope
+        let declaration = scope
             .types
-            .composite(key.clone())
-            .map(|declaration| declaration.shape())
+            .composite(&key, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))?;
+        let Some(CompositeShape::Record(declared)) =
+            declaration.map(filament_semantic_value::declaration::CompositeDeclaration::shape)
         else {
             return Err(mismatch(location));
         };
@@ -6688,6 +7205,7 @@ impl<'a> Typer<'a> {
     /// Admit a record literal's initializer of `field` at `field_location`
     /// into `supplied`: a `null` is admitted now; a value expression names
     /// the slot it fills and the type it is checked against once typed.
+    #[allow(clippy::type_complexity)]
     fn record_field<'d>(
         declared: &'d [FieldDeclaration],
         supplied: &mut [Option<RecordSlot<NodeId>>],
@@ -6750,6 +7268,7 @@ impl<'a> Typer<'a> {
     /// The collection type a `kind` literal takes: its unique expected
     /// collection type.
     fn collection_type(
+        &self,
         kind: CollectionKind,
         hint: Option<&ValueType>,
         location: &Location,
@@ -6760,7 +7279,9 @@ impl<'a> Typer<'a> {
                 IllTypedCause::AmbiguousLiteral,
             )),
             Some(ValueType::Collection(collection_type)) if collection_type.kind() == kind => {
-                Ok((**collection_type).clone())
+                collection_type
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))
             }
             Some(_) => Err(mismatch(location)),
         }
@@ -6769,6 +7290,7 @@ impl<'a> Typer<'a> {
     /// The map type a literal takes: its unique expected map type.
     #[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
     fn map_type(
+        &self,
         hint: Option<&ValueType>,
         location: &Location,
     ) -> Result<MapType, SemanticCheckRefusal> {
@@ -6777,7 +7299,9 @@ impl<'a> Typer<'a> {
                 location,
                 IllTypedCause::AmbiguousLiteral,
             )),
-            Some(ValueType::Map(map_type)) => Ok((**map_type).clone()),
+            Some(ValueType::Map(map_type)) => map_type
+                .checked_copy(self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop)),
             Some(_) => Err(mismatch(location)),
         }
     }
@@ -6809,7 +7333,15 @@ impl<'a> Typer<'a> {
         if self.clause_kind == ClauseKind::Body {
             return None;
         }
-        let population = self.scope.symmetric_population_in(operand)?.clone();
+        let population =
+            match self
+                .scope
+                .symmetric_population_in(operand, self.bounds(), self.storage())
+            {
+                Ok(Some(population)) => population.clone(),
+                Ok(None) => return None,
+                Err(stop) => return Some(self.stopped(location, &stop)),
+            };
         Some(refuse(
             location,
             CheckCause::IdentityObservingForm(Box::new(IdentityObserving {
@@ -6844,9 +7376,11 @@ impl<'a> Typer<'a> {
                         | ValueType::Quantity(_)
                 ) =>
             {
+                let converted = self.copy_type(target, location)?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
-                    NodeKind::ConvertText(target.clone(), self.push(operand)),
-                    target.clone(),
+                    NodeKind::ConvertText(converted, self.push(operand)),
+                    value_type,
                     location,
                 ))
             }
@@ -6867,12 +7401,16 @@ impl<'a> Typer<'a> {
                         return Err(refusal);
                     }
                 }
+                let converted = to
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
                     NodeKind::ConvertCollection {
-                        target: (**to).clone(),
+                        target: converted,
                         operand: self.push(operand),
                     },
-                    target.clone(),
+                    value_type,
                     location,
                 ))
             }
@@ -6883,9 +7421,13 @@ impl<'a> Typer<'a> {
                 if self.scope.ieee_profile.is_none() {
                     return Err(refuse(location, CheckCause::IeeeProfileNotAdmitted));
                 }
+                let domain = domain
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
-                    NodeKind::IeeeToRational(self.push(operand), domain.clone()),
-                    target.clone(),
+                    NodeKind::IeeeToRational(self.push(operand), domain),
+                    value_type,
                     location,
                 ))
             }
@@ -6894,7 +7436,7 @@ impl<'a> Typer<'a> {
             // the type; no node is built, nothing is charged.
             (ValueType::Float(source), ValueType::Float(to)) if source.width() == to.width() => {
                 let mut retyped = operand;
-                retyped.value_type = target.clone();
+                retyped.value_type = self.copy_type(target, location)?;
                 Ok(retyped)
             }
             // A cross-width float, or an `Integer`, `Int[..]`, `Rational[..]`
@@ -6910,11 +7452,11 @@ impl<'a> Typer<'a> {
                 if self.scope.ieee_profile.is_none() {
                     return Err(refuse(location, CheckCause::IeeeProfileNotAdmitted));
                 }
-                let converted =
-                    EqualityOperand::converted(operand.value_type.clone(), target.clone());
+                let converted = self.converted(&operand.value_type, target, location)?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
                     NodeKind::ConvertScalar(converted, self.push(operand)),
-                    target.clone(),
+                    value_type,
                     location,
                 ))
             }
@@ -6929,18 +7471,26 @@ impl<'a> Typer<'a> {
                 | ValueType::Decimal(_),
             ) => {
                 use super::numeric_conversion::{classify, Class};
-                let class = classify(&operand.value_type, target).ok_or_else(|| {
+                let class = classify(
+                    &operand.value_type,
+                    target,
+                    super::exact_ops::Exact::new(self.bounds(), self.storage()),
+                )
+                .map_err(|stop| self.stopped(location, &stop))?
+                .ok_or_else(|| {
                     SemanticCheckRefusal::ill_typed(location, IllTypedCause::OperatorIneligible)
                 })?;
                 let kind =
                     if let (Class::ScaleReduction, ValueType::Decimal(decimal)) = (class, target) {
-                        NodeKind::ConvertDecimal(self.push(operand), decimal.clone())
+                        let decimal = decimal
+                            .checked_copy(self.bounds(), self.storage())
+                            .map_err(|stop| self.stopped(location, &stop))?;
+                        NodeKind::ConvertDecimal(self.push(operand), decimal)
                     } else {
-                        let converted =
-                            EqualityOperand::converted(operand.value_type.clone(), target.clone());
+                        let converted = self.converted(&operand.value_type, target, location)?;
                         NodeKind::ConvertScalar(converted, self.push(operand))
                     };
-                Ok(node(kind, target.clone(), location))
+                Ok(node(kind, self.copy_type(target, location)?, location))
             }
             (
                 ValueType::Quantity(_) | ValueType::CarriedQuantity(_),
@@ -6957,25 +7507,37 @@ impl<'a> Typer<'a> {
                 let Some(target_unit) = quantity_unit(target) else {
                     return Err(mismatch(location));
                 };
-                let compatible = self
+                let compatible = match self
                     .units
                     .get(source_unit.clone())
                     .zip(self.units.get(target_unit.clone()))
-                    .is_some_and(|(source, target)| source.converts_to(target));
+                {
+                    Some((source, target)) => source
+                        .converts_to(target, self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
+                    None => false,
+                };
                 if !compatible {
                     return Err(mismatch(location));
                 }
-                let converted =
-                    EqualityOperand::converted(operand.value_type.clone(), target.clone());
+                let converted = self.converted(&operand.value_type, target, location)?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
                     NodeKind::ConvertScalar(converted, self.push(operand)),
-                    target.clone(),
+                    value_type,
                     location,
                 ))
             }
             (source, _) => {
                 if matches!(source, ValueType::Float(_))
-                    || !admits_equality_conversion(source, target, &self.units)
+                    || !admits_equality_conversion(
+                        source,
+                        target,
+                        &self.units,
+                        self.bounds(),
+                        self.storage(),
+                    )
+                    .map_err(|stop| self.stopped(location, &stop))?
                 {
                     return Err(self
                         .identity_observing(
@@ -6986,14 +7548,31 @@ impl<'a> Typer<'a> {
                         )
                         .unwrap_or_else(|| mismatch(location)));
                 }
-                let converted = EqualityOperand::converted(source.clone(), target.clone());
+                let converted = self.converted(source, target, location)?;
+                let value_type = self.copy_type(target, location)?;
                 Ok(node(
                     NodeKind::ConvertScalar(converted, self.push(operand)),
-                    target.clone(),
+                    value_type,
                     location,
                 ))
             }
         }
+    }
+
+    /// The operand `convert<target>(e)` for `e` of static type `source`,
+    /// both types copied under this pass's bounds and storage.
+    fn converted(
+        &self,
+        source: &ValueType,
+        target: &ValueType,
+        location: &Location,
+    ) -> Result<StorageBox<EqualityOperand>, SemanticCheckRefusal> {
+        let operand = EqualityOperand::converted(
+            self.copy_type(source, location)?,
+            self.copy_type(target, location)?,
+        );
+        StorageBox::admitted(operand, self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(location, &stop))
     }
 
     /// The queried type `T` of `allInstances<T>(p)` or `lookup<T>(p, r)`
@@ -7016,12 +7595,13 @@ impl<'a> Typer<'a> {
         population: NodeDraft,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
-        let population_type = population.value_type.clone();
+        let population_type = self.copy_type(&population.value_type, location)?;
+        let target = self.copy_type(target, location)?;
         let operand_location = population.location.clone();
         let population = self.push(population);
         self.model_node(
             super::state_model::Form::AllInstances {
-                target: target.clone(),
+                target,
                 population,
                 population_type,
                 operand_location,
@@ -7035,10 +7615,9 @@ impl<'a> Typer<'a> {
     /// `ill_typed`/`operator-ineligible` (TC-198 L06): the operand is the
     /// wrong kind, not merely the wrong type name.
     fn lookup_population(&mut self, population: &NodeDraft) -> Result<(), SemanticCheckRefusal> {
+        let value_type = self.copy_type(&population.value_type, &population.location)?;
         self.model_check(
-            super::state_model::Form::Population {
-                value_type: population.value_type.clone(),
-            },
+            super::state_model::Form::Population { value_type },
             &population.location,
         )
         .map(|_| ())
@@ -7063,13 +7642,14 @@ impl<'a> Typer<'a> {
         absence: AbsenceMode,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
-        let reference_type = reference.value_type.clone();
+        let reference_type = self.copy_type(&reference.value_type, location)?;
+        let target = self.copy_type(target, location)?;
         let reference_location = reference.location.clone();
         let population = self.push(population);
         let reference = self.push(reference);
         self.model_node(
             super::state_model::Form::Lookup {
-                target: target.clone(),
+                target,
                 population,
                 reference,
                 reference_type,
@@ -7088,14 +7668,15 @@ impl<'a> Typer<'a> {
         source: &NodeDraft,
         binder: &str,
         location: &Location,
-    ) -> Result<(Slot, Arc<CollectionType>), SemanticCheckRefusal> {
+    ) -> Result<(Slot, StorageBox<CollectionType>), SemanticCheckRefusal> {
         let ValueType::Collection(source_type) = &source.value_type else {
             return Err(mismatch(location));
         };
         let source_type = source_type.clone();
+        let element = self.copy_type(source_type.element(), location)?;
         let slot = self.bind_declared(
             binder,
-            source_type.element().clone(),
+            element,
             location,
             LocalKind::Bound,
             Some((location, 0)),
@@ -7103,12 +7684,30 @@ impl<'a> Typer<'a> {
         Ok((slot, source_type))
     }
 
+    /// The `kind` collection of a copy of `element` within `bound`, built
+    /// under this pass's bounds and storage.
+    fn collection_of(
+        &self,
+        kind: CollectionKind,
+        element: &ValueType,
+        bound: Option<CardinalityBound>,
+        location: &Location,
+    ) -> Result<ValueType, SemanticCheckRefusal> {
+        let element = self.copy_type(element, location)?;
+        ValueType::collection(
+            CollectionType::new(kind, element, bound),
+            self.bounds(),
+            self.storage(),
+        )
+        .map_err(|stop| self.stopped(location, &stop))
+    }
+
     /// A one-binder query `q(x in source: body)` over its typed source and
     /// body, the binder bound at `slot`; unbinds the binder.
     fn query(
         &mut self,
         query: BinderQuery,
-        (slot, source_type): (Slot, Arc<CollectionType>),
+        (slot, source_type): (Slot, StorageBox<CollectionType>),
         source: NodeDraft,
         body: NodeDraft,
         location: &Location,
@@ -7128,9 +7727,12 @@ impl<'a> Typer<'a> {
                         super::check::bound(minimum, bound.maximum(), location)
                     })
                     .transpose()?;
-                let mapped =
-                    CollectionType::new(source_type.kind(), body.value_type.clone(), mapped_bound);
-                let value_type = ValueType::collection(mapped);
+                let value_type = self.collection_of(
+                    source_type.kind(),
+                    &body.value_type,
+                    mapped_bound,
+                    location,
+                )?;
                 self.check_declared_type(&value_type, location)?;
                 let map = node(
                     NodeKind::Query {
@@ -7150,14 +7752,15 @@ impl<'a> Typer<'a> {
                 }
             }
             BinderQuery::Filter => {
-                let filtered = CollectionType::new(
+                let filtered = self.collection_of(
                     source_type.kind(),
-                    source_type.element().clone(),
+                    source_type.element(),
                     source_type
                         .bound()
                         .map(|bound| super::check::bound(0, bound.maximum(), location))
                         .transpose()?,
-                );
+                    location,
+                )?;
                 node(
                     NodeKind::Query {
                         visit: Visit::Filter,
@@ -7166,7 +7769,7 @@ impl<'a> Typer<'a> {
                         source: self.push(source),
                         body: self.push(body),
                     },
-                    ValueType::collection(filtered),
+                    filtered,
                     location,
                 )
             }
@@ -7194,7 +7797,7 @@ impl<'a> Typer<'a> {
                 {
                     return Err(mismatch(location));
                 }
-                let value_type = body.value_type.clone();
+                let value_type = self.copy_type(&body.value_type, location)?;
                 node(
                     NodeKind::Query {
                         visit: Visit::Only,
@@ -7248,8 +7851,8 @@ impl<'a> Typer<'a> {
             }
             (None, _) | (_, None) => None,
         };
-        let flattened = CollectionType::new(outer.kind(), inner.element().clone(), flattened_bound);
-        let value_type = ValueType::collection(flattened);
+        let value_type =
+            self.collection_of(outer.kind(), inner.element(), flattened_bound, location)?;
         self.check_declared_type(&value_type, location)?;
         Ok(node(
             NodeKind::Flatten(self.push(source)),
@@ -7269,7 +7872,7 @@ impl<'a> Typer<'a> {
         (accumulator, binder): (&str, &str),
         source: &NodeDraft,
         location: &Location,
-    ) -> Result<(Slot, Slot, Arc<CollectionType>), SemanticCheckRefusal> {
+    ) -> Result<(Slot, Slot, StorageBox<CollectionType>), SemanticCheckRefusal> {
         let ValueType::Collection(source_type) = &source.value_type else {
             return Err(mismatch(location));
         };
@@ -7283,16 +7886,18 @@ impl<'a> Typer<'a> {
         if form == Accumulation::Reduce && source_type.element() != value_type {
             return Err(mismatch(location));
         }
+        let accumulator_type = self.copy_type(value_type, location)?;
         let accumulator_slot = self.bind_declared(
             accumulator,
-            value_type.clone(),
+            accumulator_type,
             location,
             LocalKind::Bound,
             Some((location, 0)),
         )?;
+        let element = self.copy_type(source_type.element(), location)?;
         let binder_slot = self.bind_declared(
             binder,
-            source_type.element().clone(),
+            element,
             location,
             LocalKind::Bound,
             Some((location, 1)),
@@ -7325,17 +7930,29 @@ impl Typer<'_> {
         element: ValueType,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
+        let left = self.copy_type(&element, location)?;
         self.scope
             .types
             .check_equality_in(
                 &self.units,
                 EqualityOperator::Equal,
-                EqualityOperand::typed(element.clone()),
+                EqualityOperand::typed(left),
                 EqualityOperand::typed(element),
-                &|shape: &EnumShape| self.scope.enum_members_of(shape),
+                &|shape: &EnumShape, bounds, storage| {
+                    self.scope.enum_members_of(shape, bounds, storage)
+                },
+                self.bounds(),
+                self.storage(),
             )
             .map(|_| ())
-            .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))
+            .map_err(|error| match error {
+                filament_semantic_value::declaration::EqualityCheckError::IllTyped(refusal) => {
+                    SemanticCheckRefusal::from_ill_typed(location, refusal)
+                }
+                filament_semantic_value::declaration::EqualityCheckError::Stopped(stop) => {
+                    self.stopped(location, &stop)
+                }
+            })
     }
 
     /// `removeOne(c, v)` over its typed collection `c`, of element type
@@ -7360,11 +7977,7 @@ impl Typer<'_> {
             )?),
             None => None,
         };
-        let value_type = ValueType::collection(CollectionType::new(
-            source.kind(),
-            source.element().clone(),
-            shrunk,
-        ));
+        let value_type = self.collection_of(source.kind(), source.element(), shrunk, location)?;
         self.check_declared_type(&value_type, location)?;
         Ok(node(
             NodeKind::RemoveOne(self.push(collection), self.push(item)),
@@ -7398,11 +8011,8 @@ impl Typer<'_> {
             )?),
             None => None,
         };
-        let value_type = ValueType::collection(CollectionType::new(
-            collection.kind(),
-            collection.element().clone(),
-            shrunk,
-        ));
+        let value_type =
+            self.collection_of(collection.kind(), collection.element(), shrunk, location)?;
         self.check_declared_type(&value_type, location)?;
         Ok(node(
             NodeKind::DropFirst(self.push(source)),
@@ -7564,7 +8174,8 @@ pub(crate) fn bind_parameters(
         if !matches!(value_type, ValueType::Population(_)) {
             typer.check_declared_type(value_type, location)?;
         }
-        typer.bind(name, value_type.clone(), location, LocalKind::Parameter)?;
+        let value_type = typer.copy_type(value_type, location)?;
+        typer.bind(name, value_type, location, LocalKind::Parameter)?;
     }
     Ok(())
 }
@@ -7572,11 +8183,16 @@ pub(crate) fn bind_parameters(
 /// Whether `ty` is, or holds through an option, a collection or a map's
 /// values, a `Float` (the IEEE profile is needed exactly then).
 pub(super) fn holds_float(ty: &ValueType) -> bool {
-    reaches_leaf(
-        ty,
-        |leaf| matches!(leaf, ValueType::Float(_)),
-        |_| Vec::new(),
-    )
+    let mut current = ty;
+    loop {
+        current = match current {
+            ValueType::Float(_) => return true,
+            ValueType::Option(option) => option.payload(),
+            ValueType::Collection(collection) => collection.element(),
+            ValueType::Map(map) => map.values(),
+            _ => return false,
+        };
+    }
 }
 
 /// Whether `root` is, or holds through an option, a collection, a map's
@@ -7585,25 +8201,25 @@ pub(super) fn holds_float(ty: &ValueType) -> bool {
 fn reaches_leaf<'a>(
     root: &'a ValueType,
     leaf: impl Fn(&ValueType) -> bool,
-    members: impl Fn(&filament_exact::NodeKey) -> Vec<&'a ValueType>,
-) -> bool {
+    members: impl Fn(&filament_exact::NodeKey) -> Result<Vec<&'a ValueType>, filament_exact::Stop>,
+) -> Result<bool, filament_exact::Stop> {
     let mut seen = BTreeSet::new();
     let mut pending = vec![root];
     while let Some(value_type) = pending.pop() {
         if leaf(value_type) {
-            return true;
+            return Ok(true);
         }
         match value_type {
-            ValueType::Option(payload) => pending.push(payload),
+            ValueType::Option(option) => pending.push(option.payload()),
             ValueType::Collection(collection) => pending.push(collection.element()),
             ValueType::Map(map) => pending.push(map.values()),
-            ValueType::Composite(declaration) if seen.insert(declaration.clone()) => {
-                pending.extend(members(declaration));
+            ValueType::Composite(declaration) if seen.insert(declaration) => {
+                pending.extend(members(declaration)?);
             }
             _ => {}
         }
     }
-    false
+    Ok(false)
 }
 
 #[cfg(all(test, feature = "test-heavy"))]
@@ -7614,39 +8230,20 @@ mod holds_float_tests {
     /// behind an option, a collection or a map's values (filament-exact
     /// FR-386); a bounded quantity is not a float. No FSL criterion pins the
     /// map arm itself.
-    /// FR-356-AC-7: the model-receiver reference test and the clock-leaf
-    /// rewrite walk a 100,000-deep `Option` type on a 512 KiB stack.
+    /// FR-356-AC-7: the model-receiver reference walk reads a 100,000-deep
+    /// `Option` type on a 512 KiB stack.
     #[test]
     fn a_100000_deep_option_type_is_walked_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let nest = |leaf: ValueType| {
-                    let mut value_type = leaf;
-                    for _ in 0..100_000 {
-                        value_type = ValueType::option(value_type);
-                    }
-                    value_type
-                };
-                let clock = ValueType::ClockReference;
-                let held = nest(clock);
-                let plain = nest(ValueType::Integer);
-                assert!(!Typer::holds_references(&plain));
-                let location = Location::at(Origin::Expression, &[]);
-                // A clock reference is the checker's own `ClockReference` type; the
-                // rewrite turns it into its Boolean leaf at the bottom of the nest.
-                let leafed = clock_reference_as_leaf(&held, &location).expect("a leaf rewrite");
-                let (mut depth, mut at) = (0_usize, &leafed);
-                while let ValueType::Option(payload) = at {
-                    depth += 1;
-                    at = payload;
+                let exec = crate::check::stage_exec::StageExec::roomy();
+                let mut plain = ValueType::Integer;
+                for _ in 0..100_000 {
+                    plain = ValueType::option(plain, exec.bounds(), exec.storage())
+                        .expect("a roomy context admits the nest");
                 }
-                assert_eq!((depth, at), (100_000, &ValueType::Boolean));
-                assert_eq!(
-                    clock_reference_as_leaf(&plain, &location)
-                        .expect("a plain type passes through the rewrite"),
-                    plain
-                );
+                assert!(!Typer::holds_references(&plain));
             })
             .expect("the thread spawns")
             .join()
@@ -7697,10 +8294,7 @@ mod source_scope_tests {
                 package: package.to_owned(),
                 node: format!("ix://{package}/out"),
             },
-            EffectiveId::new(
-                None,
-                filament_exact::OriginalDeclarationKey::new(package, format!("ix://{package}/Sys")),
-            ),
+            crate::check::test_exact::effective_id(None, package, &format!("ix://{package}/Sys")),
         )
     }
 
@@ -7729,8 +8323,10 @@ mod source_scope_tests {
                 (("x".to_owned(), "out".to_owned()), port("x")),
                 (("y".to_owned(), "out".to_owned()), port("y")),
             ]));
+        let exec = crate::check::stage_exec::StageExec::roomy();
+        let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
         for (protocol, identity) in [("Pa", "x"), ("Pb", "y"), ("Unowned", "x")] {
-            let unit = scope.for_declaration(protocol);
+            let unit = scope.for_declaration(protocol, exact);
             assert_eq!(
                 unit.model_selection("N")
                     .map(|selection| selection.identity.as_str()),

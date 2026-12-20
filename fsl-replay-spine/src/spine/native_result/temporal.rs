@@ -28,11 +28,9 @@ pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
 #[cfg(test)]
 use crate::result::wire::temporal::replay_outcome_wire;
 use super::{NativeRunReadError, NativeRunResultError};
-use crate::limits::AccountingLimits;
 use crate::model_check::counterexample::{
     CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
 };
-use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::wire::fairness::nullable;
 pub(crate) use crate::result::wire::fairness::{fairness_wire, DeclarationKeyWire};
@@ -262,7 +260,8 @@ fn trace_variant(refusal: &TemporalTraceRefusal) -> Option<TemporalWire> {
         TemporalTraceRefusal::NativeConstruction(_)
         | TemporalTraceRefusal::PopulationRefused { .. }
         | TemporalTraceRefusal::Encoding(_)
-        | TemporalTraceRefusal::Fault(_) => return None,
+        | TemporalTraceRefusal::Fault(_)
+        | TemporalTraceRefusal::Stopped(_) => return None,
     })
 }
 
@@ -313,8 +312,12 @@ fn model_wire(
     reason: Option<&'static str>,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     let encode = |counterexample| {
-        crate::outcome::counterexample::model_clause_wire(counterexample)
-            .map_err(|_| NativeRunResultError::Counterexample)
+        crate::outcome::counterexample::model_clause_wire(counterexample).map_err(|error| match error {
+            crate::outcome::counterexample::CounterexampleWireError::Stopped(stop) => {
+                NativeRunResultError::Stopped(stop)
+            }
+            _ => NativeRunResultError::Counterexample,
+        })
     };
     let evaluation = match (&counterexample.behaviour.kind, reason) {
         (CounterexampleKind::Formula, None) => return encode(counterexample),
@@ -331,9 +334,15 @@ fn model_wire(
         UndefinedLocus::Capture(name) => UndefinedLocusRead::Capture(name.clone()),
         _ => return Err(NativeRunResultError::Counterexample),
     };
-    let mut behaviour = counterexample.clone();
-    behaviour.behaviour.kind = CounterexampleKind::Formula;
-    let mut wire = encode(&behaviour)?;
+    // The behaviour is spelled with the `formula` kind and its `kind` member
+    // replaced below: no copy of the counterexample is made.
+    let mut wire = crate::outcome::counterexample::model_clause_formula_wire(counterexample)
+        .map_err(|error| match error {
+            crate::outcome::counterexample::CounterexampleWireError::Stopped(stop) => {
+                NativeRunResultError::Stopped(stop)
+            }
+            _ => NativeRunResultError::Counterexample,
+        })?;
     wire["kind"] = serde_json::to_value(CounterexampleKindRead::Undefined(UndefinedEnvelope {
         envelope: EnvelopeTag::UndefinedEvaluation,
         point: UndefinedPoint::Model {
@@ -438,6 +447,7 @@ pub fn verdict_wire(
     verdict: &TemporalVerdict,
     counterexample: Option<&crate::ClauseRunCounterexample>,
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    w: fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<(TemporalWire, Option<Outcome>), NativeRunResultError> {
     let checked = |at: u64, reason| checked_counterexample(counterexample, at, reason);
     Ok(match verdict {
@@ -503,23 +513,23 @@ pub fn verdict_wire(
             )),
         ),
         TemporalVerdict::Incomplete(incomplete) => {
-            (TemporalWire::Incomplete, Some(Outcome::metered(incomplete)))
+            (TemporalWire::Incomplete, Some(Outcome::stopped(incomplete)))
         }
         TemporalVerdict::FamilyIncomplete(cause) => (
             TemporalWire::FamilyIncomplete {
                 code: cause.code.clone(),
                 cause: cause.cause.clone(),
-                fields: semantic_incomplete_fields(cause, output_owner.as_deref_mut())?,
+                fields: semantic_incomplete_fields(cause, output_owner.as_deref_mut(), w)?,
                 occurrence_index: cause.occurrence_index,
                 value_path: cause
                     .source_value_path()
-                    .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut()))
+                    .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut(), &w))
                     .transpose()?,
             },
             None,
         ),
         TemporalVerdict::SharedFamilyIncomplete(cause) => (
-            retained_family_wire(cause, output_owner.as_deref_mut())?,
+            retained_family_wire(cause, output_owner.as_deref_mut(), w)?,
             None,
         ),
         TemporalVerdict::SharedWindowFamilyIncomplete(evaluation) => {
@@ -529,7 +539,7 @@ pub fn verdict_wire(
                 return Err(NativeRunResultError::Counterexample);
             };
             (
-                retained_family_wire(cause, output_owner)?,
+                retained_family_wire(cause, output_owner, w)?,
                 None,
             )
         }
@@ -583,12 +593,7 @@ pub fn verdict_wire(
         // bound `max_candidates`, or the `accounting.*` counter), its value
         // and its setting.
         TemporalVerdict::ExpansionLimitReached(reached) => {
-            let limit = match reached.limit {
-                ModelCheckLimit::EvaluationMeter { counter } => {
-                    AccountingLimits::limit_field(counter)
-                }
-                other => other.as_str(),
-            };
+            let limit = reached.limit.as_str();
             (
                 TemporalWire::Incomplete,
                 Some(Outcome::reached(
@@ -963,9 +968,30 @@ impl TemporalRecord {
     /// incomplete rows, which preserve their details in the typed row and
     /// outcome members rather than a `TemporalVerdict`. A family undefined
     /// cause restores with empty `fields`: the outcome carries its reason only.
+    ///
+    /// # Errors
+    /// The kernel stop restoring a typed identity under the caller's bounds.
     #[implements("FR-090-AC-27")]
     #[ix_trace_rs::string_edge]
-    pub fn verdict(&self) -> Option<TemporalVerdict> {
+    pub fn verdict(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<TemporalVerdict>, filament_exact::Stop> {
+        let mut stopped = None;
+        let verdict = self.verdict_within(bounds, storage, &mut stopped);
+        match stopped {
+            Some(stop) => Err(stop),
+            None => Ok(verdict),
+        }
+    }
+
+    fn verdict_within(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        stopped: &mut Option<filament_exact::Stop>,
+    ) -> Option<TemporalVerdict> {
         Some(match self {
             Self::Inactive {} => TemporalVerdict::Inactive,
             Self::Holds {} => TemporalVerdict::Holds,
@@ -1001,11 +1027,13 @@ impl TemporalRecord {
                 at: *position,
                 reason: reason.typed(),
             },
-            Self::MissingFairnessPremise { constraint } => {
-                TemporalVerdict::MissingFairnessPremise {
-                    constraint: constraint.typed(),
+            Self::MissingFairnessPremise { constraint } => match constraint.typed(bounds, storage) {
+                Ok(constraint) => TemporalVerdict::MissingFairnessPremise { constraint },
+                Err(stop) => {
+                    *stopped = Some(stop);
+                    return None;
                 }
-            }
+            },
             Self::FamilyIncomplete {
                 code,
                 cause,
@@ -2029,10 +2057,10 @@ mod shared_family_projection_tests {
                     authority: "test".into(),
                     identity: "original".into(),
                 },
-                subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+                subject: ValuePathSubject::Object(crate::spine::fixture_ids::object_reference(
                     crate::fixture_universe(1),
                     crate::fixture_effective(2),
-                    filament_exact::ObjectId::new("vehicle").unwrap(),
+                    "vehicle",
                 )),
                 steps: vec![
                     ValuePathStep::Member("values".into()),

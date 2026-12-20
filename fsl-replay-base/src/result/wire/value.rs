@@ -6,6 +6,21 @@ use fsl_foundation::value_wire::*;
 use fsl_package_base::CheckedPackage;
 
 #[cfg(test)]
+use crate::test_support::{fixture_bounds, fixture_storage};
+
+#[cfg(test)]
+fn limits() -> fsl_foundation::identity_text::WireLimits<'static> {
+    fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage())
+}
+
+#[cfg(test)]
+fn none(payload_type: ValueType) -> Value {
+    OptionValue::construct(payload_type, None, fixture_bounds(), fixture_storage())
+        .completed()
+        .expect("an empty option admits")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use filament_canonical::Limits;
@@ -19,7 +34,7 @@ mod tests {
             "fixture",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = TypeEnvironment::new(
+        declarations.types = TypeEnvironment::bounded(
             [CompositeDeclaration::new(
                 crate::fixture_node(1),
                 "StringHolder",
@@ -30,6 +45,9 @@ mod tests {
                 )]),
             )],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
         )
         .expect("the String holder type is valid");
         CheckedPackage::link(
@@ -48,7 +66,7 @@ mod tests {
     fn native_string_values_round_trip_in_the_closed_canonical_form() {
         let package = package();
         for text in ["ascii", "λ雪", "", "550e8400-e29b-41d4-a716-446655440000"] {
-            let encoded = encode_element(&Value::String(text.to_owned())).unwrap();
+            let encoded = encode_element(&Value::string(text, fixture_bounds(), fixture_storage()).unwrap(), &limits()).unwrap();
             let expected = String::from_utf8(
                 filament_canonical::to_vec(
                     &serde_json::json!({"kind": "string", "text": text}),
@@ -59,14 +77,14 @@ mod tests {
             .unwrap();
             assert_eq!(encoded.get(), expected);
             let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
-            validate_element_shape(document.root()).unwrap();
+            validate_element_shape(document.root(), &limits()).unwrap();
             match decode_element(
                 document.root(),
-                ValueWireContext::new(package.checked().scope().types()),
+                ValueWireContext::new(package.checked().scope().types(), limits()),
             )
             .unwrap()
             {
-                Value::String(decoded) => assert_eq!(decoded, text),
+                Value::String(decoded) => assert_eq!(decoded.as_str(), text),
                 other => panic!("decoded native String as {other:?}"),
             }
         }
@@ -78,7 +96,7 @@ mod tests {
         let extra =
             filament_canonical::read(br#"{"kind":"string","text":"x","extra":true}"#, u64::MAX)
                 .unwrap();
-        assert!(validate_element_shape(extra.root()).is_err());
+        assert!(validate_element_shape(extra.root(), &limits()).is_err());
 
         assert!(
             filament_canonical::read(br#"{"kind":"string","text":"\ud800"}"#, u64::MAX,).is_err()
@@ -89,15 +107,15 @@ mod tests {
     #[test]
     fn native_string_type_uses_a_string_leaf_tag() {
         let package = package();
-        let value = OptionValue::none(ValueType::String);
-        let encoded = encode_element(&value).unwrap();
+        let value = none(ValueType::String);
+        let encoded = encode_element(&value, &limits()).unwrap();
         assert!(encoded
             .get()
             .contains(r#""payload_type":{"kind":"string"}"#));
         let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
         match decode_element(
             document.root(),
-            ValueWireContext::new(package.checked().scope().types()),
+            ValueWireContext::new(package.checked().scope().types(), limits()),
         )
         .unwrap()
         {
@@ -113,7 +131,7 @@ mod tests {
         let [money, taxed, pair] = [1, 2, 3].map(crate::fixture_node);
         let field =
             |name: &str, value_type| FieldDeclaration::new(name, value_type, Presence::Required);
-        let types = TypeEnvironment::new(
+        let types = TypeEnvironment::bounded(
             [
                 CompositeDeclaration::new(
                     money.clone(),
@@ -139,6 +157,9 @@ mod tests {
                 ),
             ],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
         )
         .expect("the records admit");
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(
@@ -170,7 +191,12 @@ mod tests {
         let types = package.checked().scope().types();
         let int = |value: i64| Value::Integer(Integer::from(value));
         let plain = types
-            .record(money.clone(), vec![("amount", FieldValue::Present(int(1)))])
+            .record(
+                money.clone(),
+                vec![("amount", FieldValue::Present(int(1)))],
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .unwrap();
         let child = types
             .record(
@@ -179,41 +205,48 @@ mod tests {
                     ("amount", FieldValue::Present(int(1))),
                     ("tax", FieldValue::Present(int(2))),
                 ],
+                fixture_bounds(),
+                fixture_storage(),
             )
             .unwrap();
+        let (bounds, storage) = crate::shared_wire::serde_context();
+        let copy = |value: &Value| value.checked_copy(bounds, storage).unwrap();
         let holder = types
             .record(
                 pair,
                 vec![
-                    ("first", FieldValue::Present(child.clone())),
-                    ("second", FieldValue::Present(plain.clone())),
+                    ("first", FieldValue::Present(copy(&child))),
+                    ("second", FieldValue::Present(copy(&plain))),
                 ],
+                bounds,
+                storage,
             )
             .unwrap();
-        let option =
-            OptionValue::from_admitted(ValueType::Composite(money.clone()), Some(child.clone()));
-        let collection = filament_exact::from_admitted(
-            CollectionType::new(
-                CollectionKind::Sequence,
-                ValueType::Composite(money),
-                Some(CardinalityBound::new(0, 4).unwrap()),
-            ),
-            vec![child.clone(), plain],
-        );
-        for value in [holder, option, collection] {
-            let encoded = encode_element(&value).unwrap();
+        let option = OptionValue::construct_admitted(
+            ValueType::Composite(money.clone()),
+            Some(copy(&child)),
+            bounds,
+            storage,
+        )
+        .completed()
+        .expect("the option admits");
+        // A kernel collection no longer admits a child record at an ancestor
+        // element slot (`TypeMismatch`), so only the record and option slots
+        // are exercised here.
+        for value in [holder, option] {
+            let encoded = encode_element(&value, &limits()).unwrap();
             let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
             let decoded = decode_element(
                 document.root(),
-                ValueWireContext::new(package.checked().scope().types()),
+                ValueWireContext::new(package.checked().scope().types(), limits()),
             )
             .unwrap();
             assert_eq!(
-                filament_exact::compare_keys(&decoded, &value),
+                filament_exact::compare_keys(&decoded, &value, fixture_bounds(), fixture_storage()).unwrap(),
                 Some(std::cmp::Ordering::Equal),
                 "the decoded value is the encoded one"
             );
-            let again = encode_element(&decoded).unwrap();
+            let again = encode_element(&decoded, &limits()).unwrap();
             assert_eq!(
                 again.get(),
                 encoded.get(),
@@ -221,8 +254,8 @@ mod tests {
             );
         }
         // The child's own declaration is what the document names.
-        let encoded = encode_element(&child).unwrap();
-        let spelled = crate::id_text::node_text(&taxed).unwrap();
+        let encoded = encode_element(&child, &limits()).unwrap();
+        let spelled = crate::id_text::node_text(&taxed, &limits()).unwrap();
         let escaped = serde_json::to_string(&spelled).unwrap();
         assert!(encoded.get().contains(escaped.trim_matches('"')));
     }
@@ -230,7 +263,7 @@ mod tests {
     #[trace("FR-056-AC-23")]
     #[test]
     fn existing_wire_kind_strings_remain_unchanged() {
-        let encoded = encode_element(&Value::Boolean(true)).unwrap();
+        let encoded = encode_element(&Value::Boolean(true), &limits()).unwrap();
         assert_eq!(encoded.get(), r#"{"kind":"boolean","value":true}"#);
     }
 }
@@ -244,27 +277,32 @@ mod carried_quantity_tests {
     use ix_trace_rs::trace;
 
     fn carried() -> filament_exact::ValueType {
-        let unit = filament_exact::UnitId::declared(
-            filament_exact::NodeKey::new(
-                "fixture",
-                vec![filament_exact::PathSegment::Text("unit".into())],
-                5,
-            )
-            .expect("a key"),
-        );
-        let domain = filament_exact::IntegerInterval::spanning(
+        let unit = filament_exact::UnitId::Declared(crate::test_support::fixture_key(
+            "fixture",
+            vec![filament_exact::PathSegment::Text("unit".into())],
+            5,
+        ));
+        let domain = filament_exact::IntegerInterval::construct(
             filament_exact::Integer::from(-2_i64),
             filament_exact::Integer::from(2_i64),
-        );
-        filament_exact::ValueType::CarriedQuantity(std::sync::Arc::new(
-            filament_exact::CarriedQuantityType::new(
-                unit,
-                filament_exact::QuantityCarrier::Integer {
-                    domain,
-                    rounding: filament_exact::RoundingMode::Exact,
-                },
-            ),
-        ))
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("an interval");
+        filament_exact::ValueType::CarriedQuantity(
+            filament_exact::StorageBox::admitted(
+                filament_exact::CarriedQuantityType::new(
+                    unit,
+                    filament_exact::QuantityCarrier::Integer {
+                        domain,
+                        rounding: filament_exact::RoundingMode::Exact,
+                    },
+                ),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("a carried quantity type"),
+        )
     }
 
     /// FR-497: the strict-reader wire has no form for a carried quantity yet,
@@ -272,7 +310,7 @@ mod carried_quantity_tests {
     #[trace("FR-497-AC-2")]
     #[test]
     fn a_carried_quantity_has_no_leaf_wire_form() {
-        assert!(encode_element(&OptionValue::none(carried())).is_err());
+        assert!(encode_element(&none(carried()), &limits()).is_err());
     }
 }
 
@@ -287,7 +325,7 @@ mod clock_reference_tests {
     #[trace("FR-230-AC-71", "TC-3084")]
     #[test]
     fn a_clock_reference_has_no_cause_wire_form() {
-        assert!(encode_element(&OptionValue::none(ValueType::ClockReference)).is_err());
-        assert!(encode_element(&clock_reference()).is_err());
+        assert!(encode_element(&none(ValueType::ClockReference), &limits()).is_err());
+        assert!(encode_element(&clock_reference(), &limits()).is_err());
     }
 }

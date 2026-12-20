@@ -10,7 +10,10 @@ use ix_trace_rs::implements;
 
 use super::subject::{CheckedSubject, SettlementClockSelection, SubjectPackage};
 use crate::execute::ReplayRefusal;
+use crate::model_check::replay::stop_refusal;
 use crate::trace_refusal::ModelTraceRefusal;
+use fsl_eval::context::EvalContext;
+use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::CheckItem;
 
 fn unresolved(claim: &OccurrenceKey) -> fsl_package_read::ClauseRootUnresolved {
@@ -51,6 +54,7 @@ pub fn validate_stutter_reading(
     subject: &CheckedSubject<'_>,
     item: CheckItem<'_>,
     timed: bool,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let mismatch = || {
         ReplayRefusal::Request(fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch)
@@ -81,6 +85,8 @@ pub fn validate_stutter_reading(
                 .temporal_clause_with_source(
                     claim,
                     filament_semantic_value::checking::CheckingLimits::default().nodes(),
+                    ctx.bounds(),
+                    ctx.builder(),
                 )
                 .map_err(|error| ReplayRefusal::NativeClause(Box::new(error)))?;
             if clause.property_form() == liveness {
@@ -102,6 +108,7 @@ pub fn validate_retained_declaration(
     claim: &OccurrenceKey,
     graph: &fsl_package_base::EmissionGraph,
     rows: &[TemporalClockSelection],
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let SubjectPackage::Source { package, .. } = subject.package else {
         return Err(refused(claim));
@@ -122,11 +129,20 @@ pub fn validate_retained_declaration(
             ))
         })?
         .ok_or_else(|| refused(claim))?;
-    fsl_package_read::source_read::retained_temporal_over(package, node, claim, identity, rows)
-        .map(|_| ())
-        .map_err(|error| {
-            ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::ClockSelection(Box::new(error))))
-        })
+    fsl_package_read::source_read::retained_temporal_over(
+        package,
+        node,
+        claim,
+        identity,
+        rows,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(|stop| stop_refusal(ctx, stop))?
+    .map(|_| ())
+    .map_err(|error| {
+        ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::ClockSelection(Box::new(error))))
+    })
 }
 
 /// Validate the original selected reading against the repeated native request.
@@ -140,6 +156,7 @@ pub fn validate_settlement_clocks(
     item: CheckItem<'_>,
     native: &[TemporalClockSelection],
     selected: &SettlementClockSelection,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let rows = match selected {
         SettlementClockSelection::RetainedNative => &[][..],
@@ -181,8 +198,14 @@ pub fn validate_settlement_clocks(
                 return Err(refused(claim));
             }
             fsl_package_read::source_read::validate_temporal_clock_selection(
-                package, node, claim, rows,
+                package,
+                node,
+                claim,
+                rows,
+                ctx.bounds(),
+                ctx.builder(),
             )
+            .map_err(|stop| stop_refusal(ctx, stop))?
             .map_err(|error| {
                 ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::ClockSelection(Box::new(
                     error,
@@ -193,7 +216,7 @@ pub fn validate_settlement_clocks(
             if native != rows {
                 return Err(refused(claim));
             }
-            let declaration = prepare_package_clock_declaration(owner, claim)?;
+            let declaration = prepare_package_clock_declaration(owner, claim, ctx)?;
             package_clock_binding(
                 owner.package().package(),
                 declaration,
@@ -215,6 +238,7 @@ pub fn validate_settlement_clocks(
 fn prepare_package_clock_declaration<'p>(
     owner: &PackageModelInput<'p>,
     claim: &OccurrenceKey,
+    ctx: &EvalContext<'_>,
 ) -> Result<&'p TemporalClauseName, ReplayRefusal> {
     if claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire() {
         return Err(refused(claim));
@@ -226,7 +250,7 @@ fn prepare_package_clock_declaration<'p>(
         .unwrap_or_default()
     {
         let key = owner
-            .prepare_node_key(package, &row.declaration)
+            .prepare_node_key(package, &row.declaration, ctx.bounds(), ctx.builder())
             .map_err(|failure| ReplayRefusal::NativeClausePreparation(Box::new(failure)))?;
         if key == *claim.node() && row.occurrence == claim.origin().ordinal() {
             return Ok(row);
@@ -242,15 +266,20 @@ pub(crate) fn validate_package_clock(
     clause: &CheckedTemporalClause,
     claim: &OccurrenceKey,
     selections: &[TemporalClockSelection],
-) -> Result<(), fsl_package_read::ClauseRootUnresolved> {
+    ctx: &EvalContext<'_>,
+) -> Result<(), ClauseRootRefusal> {
     let package = owner.package();
     let fail = || unresolved(claim);
     if claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire() {
-        return Err(fail());
+        return Err(fail().into());
     }
-    let node = package
-        .temporal_clause_node(claim.node())
-        .map_err(|_| fail())?;
+    let node = match package.temporal_clause_node(claim.node(), ctx.bounds(), ctx.builder()) {
+        Ok(node) => node,
+        Err(fsl_package_read::BareClauseRefusal::Stopped(stop)) => {
+            return Err(ClauseRootRefusal::Stopped(stop))
+        }
+        Err(_) => return Err(fail().into()),
+    };
     let admitted = package.package();
     let declaration = admitted
         .temporal_clause_names()
@@ -260,7 +289,7 @@ pub(crate) fn validate_package_clock(
         .ok_or_else(fail)?;
     let profile = package_clock_binding(admitted, declaration, claim, selections, false)?;
     if profile != clause.profile() {
-        return Err(unresolved(claim));
+        return Err(unresolved(claim).into());
     }
     Ok(())
 }

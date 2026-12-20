@@ -3,13 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{EffectiveId, OriginalDeclarationKey, ValueType};
+use filament_exact::{EffectiveId, OriginalDeclarationKey, Stop, ValueType};
 use fsl_forms::{BuiltinType, ObjectMemberForm, TypeForm, TypeFormHead};
 use ix_trace_rs::implements;
 
 use super::{
     source_member_declaration_key, ModelSpellings, Names, RawSourceRef, SelectedModel, Unit,
 };
+use crate::check::exact_ops::Exact;
 use crate::check::type_form::{resolve_form, TypeNames};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::type_identity_segment;
@@ -23,7 +24,8 @@ pub(super) fn build(
     owners: &BTreeMap<String, RawSourceRef>,
     source: &SelectedModel,
     models: &[SelectedModel],
-) -> SourceSpellings {
+    exact: Exact<'_>,
+) -> Result<SourceSpellings, Stop> {
     let owner_key = |name: &str| {
         source
             .view
@@ -45,7 +47,7 @@ pub(super) fn build(
         .iter()
         .find(|object| owner_key(&object.name.name).is_some())
         .and_then(|object| owners.get(&object.name.name));
-    let names = all_names.in_unit(spellings, source_unit);
+    let names = all_names.in_unit(spellings, source_unit, exact);
     let mut result = SourceSpellings::default();
     for name in unit
         .composites
@@ -95,14 +97,19 @@ pub(super) fn build(
                     if let Some(key) = names.object_type_named(&name) {
                         result.name_object(key, name);
                     } else if let DomainPackageRecord::ObjectType(object) = record {
+                        let original = OriginalDeclarationKey::construct(
+                            object.key.package.clone(),
+                            object.key.node.clone(),
+                            exact.bounds(),
+                            exact.storage(),
+                        )?;
                         result.name_object(
-                            EffectiveId::new(
+                            EffectiveId::construct(
                                 None,
-                                OriginalDeclarationKey::new(
-                                    object.key.package.clone(),
-                                    object.key.node.clone(),
-                                ),
-                            ),
+                                original,
+                                exact.bounds(),
+                                exact.storage(),
+                            )?,
                             name,
                         );
                     }
@@ -171,7 +178,7 @@ pub(super) fn build(
             }
         }
     }
-    result
+    Ok(result)
 }
 
 fn expanded<'a>(

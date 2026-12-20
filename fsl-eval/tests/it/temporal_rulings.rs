@@ -7,7 +7,6 @@
 //! key, and the identity binds every evidence member.
 
 use filament_eval::CallFailure;
-use filament_exact::{Meter, ScalarLimits};
 use fsl_eval::temporal::evidence::{
     evaluate_temporal_evidence, ActivationState, ActivationStop, CaptureFact, CapturedValue,
     Evicted, EvidenceCounter, EvidenceIncomplete, EvidenceLedger, EvidenceRequest,
@@ -16,7 +15,6 @@ use fsl_eval::temporal::evidence::{
 };
 use fsl_eval::temporal::Valuation;
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -119,7 +117,6 @@ fn a_surplus_capture_fact_is_refused_after_the_contradiction_check_and_uncharged
         &mut meter,
     );
     expect_refusal(refused, "surplus-capture");
-    assert!(meter.admitted_charges().is_empty());
     // An origin's surplus fact is refused the same way.
     let origins = self::env("on origin", ORIGIN_CAPTURE);
     let mut over = input(Vec::new());
@@ -192,11 +189,18 @@ fn a_faulted_instance_is_retained_and_the_instances_counter_counts_creations_onl
     ]);
     later.ledger = Some(first.ledger.clone());
     let mut meter = unlimited();
-    let mut call_meter =
-        fsl_eval::temporal::evidence::CallMeter::new(TemporalEvidenceLimits::default(), &mut meter);
+    let mut call_meter = fsl_eval::temporal::evidence::CallCounters::new(
+        TemporalEvidenceLimits::default(),
+        &mut meter,
+    );
     let activation = fsl_eval::temporal::evidence::activate(
         &fsl_eval::temporal::evidence::ClauseShape::of(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+                &env.fixture.clause,
+                crate::shared_bounds(),
+                &crate::builder(),
+            )
+            .expect("admitted"),
         ),
         &env.obligation(),
         later,
@@ -249,7 +253,7 @@ fn one_evicted_visit_is_charged_per_hit() {
     );
     let usage = |evicted: Vec<Evicted>| {
         let mut meter = unlimited();
-        let mut call_meter = fsl_eval::temporal::evidence::CallMeter::new(
+        let mut call_meter = fsl_eval::temporal::evidence::CallCounters::new(
             TemporalEvidenceLimits::default(),
             &mut meter,
         );
@@ -257,7 +261,12 @@ fn one_evicted_visit_is_charged_per_hit() {
         one.evicted = evicted;
         fsl_eval::temporal::evidence::activate(
             &fsl_eval::temporal::evidence::ClauseShape::of(
-                &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause),
+                &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+                    &env.fixture.clause,
+                    crate::shared_bounds(),
+                    &crate::builder(),
+                )
+                .expect("admitted"),
             ),
             &env.obligation(),
             one,
@@ -546,21 +555,18 @@ fn every_stop_is_an_ok_incomplete_result_that_returns_the_requests_ledgers() {
             "{name}: the request's progress ledger"
         );
     }
-    // A meter stop.
-    let mut tight = Meter::new(ScalarLimits {
-        work_units: 1,
-        ..SCALAR_LIMITS_UNLIMITED
-    });
+    // A stop of the execution context.
+    let cancelled = crate::support::route::cancelled(filament_exact::CancelCause::Deadline);
     let result = evaluate_temporal_evidence(
         &crate::temporal_activation::producer(),
         &subject,
         &base,
-        &mut tight,
+        &mut crate::support::route::root(&cancelled),
     )
     .expect("an Ok result");
     assert!(matches!(
         result.result().incomplete.as_ref(),
-        Some(EvidenceIncomplete::Meter { .. })
+        Some(EvidenceIncomplete::Stopped { .. })
     ));
     assert_eq!(result.result().activation, ActivationState::Unavailable);
     assert_eq!(result.result().ledger, seeded.result().ledger);
@@ -664,7 +670,7 @@ fn a_pending_next_event_verdict_and_a_pending_verdict_are_both_pending() {
     "TC-1318"
 )]
 #[test]
-fn silent_samples_are_charged_at_the_meter_and_to_neither_steps_nor_positions() {
+fn silent_samples_are_charged_to_neither_steps_nor_positions() {
     let fixed = fixed_env("on origin", "eventually[0, 3] holds(p)");
     let p = fixed.atom("p");
     let subject = fixed.subject(&[]);
@@ -700,14 +706,6 @@ fn silent_samples_are_charged_at_the_meter_and_to_neither_steps_nor_positions() 
     assert_eq!(usage.get(EvidenceCounter::Valuations), 4);
     // Visited: formula nodes (2), positions (2) and valuations (4).
     assert_eq!(usage.get(EvidenceCounter::Visited), 8);
-    let admitted = meter.admitted_charges().len() as u64;
-    // The meter point sees every unit: the six, the silent scans (2) and the
-    // silent lookups (2), plus the two silent samples' materialization.
-    assert_eq!(
-        admitted - usage.get(EvidenceCounter::EvaluationSteps),
-        4 + 2,
-        "silent scans, silent lookups and the two silent samples"
-    );
     assert_eq!(usage.entries().len(), 13);
 }
 
@@ -746,13 +744,11 @@ fn an_origin_clause_over_three_positions_measures_the_stated_usage() {
     for (counter, value) in expected {
         assert_eq!(result.result().usage.get(counter), value, "{counter:?}");
     }
-    // FR-501-AC-12's seven charges plus one for the origin resolved.
-    assert_eq!(meter.admitted_charges().len(), 8);
 }
 
 #[trace("FR-523-AC-14", "FR-523-AC-19", "TC-1318")]
 #[test]
-fn a_shared_meter_one_unit_short_stops_the_second_instance_naming_it() {
+fn a_bound_on_the_second_instance_stops_it_naming_it_and_leaves_the_first() {
     let (env, p) = each();
     let subject = env.subject(&[]);
     let mut asked = asked(&env, p);
@@ -760,58 +756,35 @@ fn a_shared_meter_one_unit_short_stops_the_second_instance_naming_it() {
         delivery("t1", "r", "p", &["5"]),
         delivery("t2", "r", "p", &["5"]),
     ];
-    let mut probe = unlimited();
-    let first = evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &subject,
-        &asked,
-        &mut probe,
-    )
-    .expect("a result");
-    let used = probe.admitted_charges().len() as u64;
-    let mut shared = Meter::new(ScalarLimits {
-        work_units: used + 1,
-        ..SCALAR_LIMITS_UNLIMITED
-    });
-    let one = evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &subject,
-        &asked,
-        &mut shared,
-    )
-    .expect("a result");
-    assert_eq!(one.result().truth, first.result().truth);
-    assert_eq!(one.result().settlement, first.result().settlement);
-    assert_eq!(one.result().support.len(), first.result().support.len());
+    let call = |asked: &EvidenceRequest| {
+        evaluate_temporal_evidence(
+            &crate::temporal_activation::producer(),
+            &subject,
+            asked,
+            &mut crate::ctx(),
+        )
+        .expect("a result")
+    };
+    let one = call(&asked);
     asked.trigger = Some(id("t2"));
-    let two = evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &subject,
-        &asked,
-        &mut shared,
-    )
-    .expect("a result");
+    let unbounded_two = call(&asked);
+    assert!(unbounded_two.result().truth.is_some());
+    let mut bounded = asked.clone();
+    bounded.limits = TemporalEvidenceLimits::default().with_ceiling(EvidenceCounter::Positions, 0);
+    let two = call(&bounded);
     assert_eq!(two.result().truth, None);
     match two.result().incomplete.as_ref() {
-        Some(EvidenceIncomplete::Meter { instance, .. }) => {
-            assert_eq!(instance.as_deref(), Some(b"t2".as_slice()));
+        Some(EvidenceIncomplete::Limit(reached)) => {
+            assert_eq!(reached.instance.as_deref(), Some(b"t2".as_slice()));
         }
-        other => panic!("a meter stop naming t2, not {other:?}"),
+        other => panic!("a counter stop naming t2, not {other:?}"),
     }
-    // The first call replayed on a fresh meter of the same ceiling equals its
+    // The first call repeated with the same request and limits equals its
     // first result.
     asked.trigger = Some(id("t1"));
-    let mut fresh = Meter::new(ScalarLimits {
-        work_units: used + 1,
-        ..SCALAR_LIMITS_UNLIMITED
-    });
-    let replay = evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &subject,
-        &asked,
-        &mut fresh,
-    )
-    .expect("a result");
+    let replay = call(&asked);
+    assert_eq!(replay.result().truth, one.result().truth);
+    assert_eq!(replay.result().settlement, one.result().settlement);
     assert_eq!(
         replay.result().result_identity,
         one.result().result_identity
@@ -932,7 +905,6 @@ fn a_conflicting_completeness_revision_is_refused_and_the_progress_entry_is_kept
         ),
         "progress-contradiction",
     );
-    assert!(meter.admitted_charges().is_empty());
     // The entry the refusal left is the retained one: a legal request still
     // finds watermark 100 and completeness through 100.
     let entry = kept.entry(&binding).expect("an entry");
@@ -1234,7 +1206,6 @@ fn twins_pair_their_clock_rows_by_key_and_an_absent_or_unknown_selector_is_refus
         ),
         "occurrence-required",
     );
-    assert!(meter.admitted_charges().is_empty());
     one.occurrence = Some(claim(5));
     let mut meter = unlimited();
     expect_refusal(
@@ -1246,7 +1217,6 @@ fn twins_pair_their_clock_rows_by_key_and_an_absent_or_unknown_selector_is_refus
         ),
         "occurrence-unknown",
     );
-    assert!(meter.admitted_charges().is_empty());
 }
 
 /// FR-515-AC-20 / FR-516-AC-32 (TC-1310/1311): the package route reads a
@@ -1259,10 +1229,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_eval::temporal::evidence::EvidencePackage;
     use fsl_foundation::SourceIdentity;
-    use fsl_package::{
-        read_evaluation_emission, ClockConfiguration,
-        V2ReadLimits,
-    };
+    use fsl_package::{read_evaluation_emission, ClockConfiguration, V2ReadLimits};
     use fsl_semantics::check::PackageDeclarations;
     use fsl_semantics::library::LibraryName;
     use fsl_semantics::model::intake::SelectedModels;
@@ -1293,6 +1260,8 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         built,
         SelectedModels::default(),
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the package assembles");
     let mut owner = fsl_package::UseEmissionBudget::new(
@@ -1387,6 +1356,19 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         }
         rows.sort_by_key(|row| row["occurrence"].as_u64());
     }
+    // The clause population rows are keyed by the clause and its claim
+    // occurrence, ascending, like the binding rows.
+    for table in ["clause_population_bounds", "clause_population_domains"] {
+        if let Some(rows) = wire["checked_term_data"]
+            .get_mut(table)
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for row in rows.iter_mut().filter(|row| is_clause(&row["clause"])) {
+                row["occurrence"]["ordinal"] = renumber(&row["occurrence"]["ordinal"]);
+            }
+            rows.sort_by_key(|row| row["occurrence"]["ordinal"].as_u64());
+        }
+    }
     // Use-location roots name the same claim occurrences. Their separate
     // expression occurrences and captured source facts keep their original keys.
     let uses = wire["checked_term_data"]["use_locations"]
@@ -1438,11 +1420,17 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
             });
         }
     }
-    let forged = emission
-        .clone()
-        .with_package_bytes(serde_json::to_vec(&wire).expect("the package re-encodes"));
-    let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+    let forged = std::sync::Arc::new(
+        std::sync::Arc::try_unwrap(emission)
+            .unwrap_or_else(|_| panic!("the emission has one holder"))
+            .with_package_bytes(serde_json::to_vec(&wire).expect("the package re-encodes")),
+    );
+    let no_domains = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("empty model closure");
     let read = read_evaluation_emission(
         &package,
         &forged,
@@ -1464,7 +1452,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         EvidencePackage::from_read(&read, &mut V2ReadLimits::fixture().native_join_budget())
             .expect("the evaluator reads package rows");
     let subject = evidence
-        .subject(&declaration, Some(&claim(3)))
+        .subject(&declaration, Some(&claim(3)), &crate::ctx())
         .expect("ordinal 3 is a declared occurrence");
     let ordinals: Vec<_> = subject
         .occurrences
@@ -1823,7 +1811,6 @@ fn a_clause_with_no_tick_reach_is_refused_before_anything_is_charged() {
         ),
         "clause-unreadable",
     );
-    assert!(meter.admitted_charges().is_empty());
 }
 
 fn exact_silent_request(env: &Env, p: u64) -> EvidenceRequest {
@@ -1862,11 +1849,6 @@ fn the_spec_vector_of_silent_samples_measures_its_exact_usage() {
     assert_eq!(usage.get(EvidenceCounter::Valuations), 4);
     assert_eq!(usage.get(EvidenceCounter::EvaluationSteps), 4);
     assert_eq!(usage.get(EvidenceCounter::Visited), 7);
-    // The meter at `temporal.visit`: the four evaluated charges, six
-    // charges at the three silent samples (a scan, a node visit and a lookup
-    // each), and three materialization charges, one per silent sample, that
-    // `admit_progressed` makes before any position is evaluated.
-    assert_eq!(meter.admitted_charges().len(), 13);
 }
 
 /// FR-043-AC-1 over both false-extension profiles (event-position and
@@ -1961,7 +1943,7 @@ fn the_declared_population_never_wraps_or_saturates() {
                                 matches!(
                                     result.result().incomplete,
                                     Some(EvidenceIncomplete::Limit(_))
-                                        | Some(EvidenceIncomplete::Meter { .. })
+                                        | Some(EvidenceIncomplete::Stopped { .. })
                                 ) || result.result().non_value.is_some()
                                     || result.result().indeterminate.is_some(),
                                 "{label}: neither a truth nor a typed stop: {result:?}"
@@ -2131,63 +2113,6 @@ fn the_reach_of_the_clause_bounds_the_silent_samples_that_are_materialized() {
     assert_eq!(usage.get(EvidenceCounter::Positions), 1);
     assert_eq!(usage.get(EvidenceCounter::Valuations), 2);
     assert_eq!(usage.get(EvidenceCounter::Visited), 5);
-    assert_eq!(meter.admitted_charges().len(), 7);
-}
-
-#[trace("FR-523-AC-10", "FR-516-AC-27", "TC-1318", "TC-1311")]
-#[test]
-fn a_meter_ceiling_of_nine_stops_at_the_tenth_charge_the_observed_lookup() {
-    let fixed = fixed_env("on origin", "eventually[0, 3] holds(p)");
-    let p = fixed.atom("p");
-    let subject = fixed.subject(&[]);
-    let asked = silent_request(&fixed, p);
-    let mut full = unlimited();
-    evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &subject,
-        &asked,
-        &mut full,
-    )
-    .expect("a result");
-    assert_eq!(full.admitted_charges().len(), 13);
-    let run = |work_units: u64| {
-        let mut meter = Meter::new(ScalarLimits {
-            work_units,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
-        let result = evaluate_temporal_evidence(
-            &crate::temporal_activation::producer(),
-            &subject,
-            &asked,
-            &mut meter,
-        )
-        .expect("an Ok result");
-        (result, meter)
-    };
-    let (nine, nine_meter) = run(9);
-    assert!(matches!(
-        nine.result().incomplete.as_ref(),
-        Some(EvidenceIncomplete::Meter { .. })
-    ));
-    // The charge log of the stopped call is the successful prefix of the
-    // full call's log, in order.
-    assert_eq!(nine_meter.admitted_charges(), &full.admitted_charges()[..9]);
-    // Three materializations, the origin, `eventually` at 0, the scan at the
-    // observed position and the scans at the three silent samples are the
-    // nine; the tenth is the lookup at the observed position 0.
-    assert_eq!(nine.result().usage.get(EvidenceCounter::EvaluationSteps), 3);
-    assert_eq!(nine.result().usage.get(EvidenceCounter::Positions), 1);
-    assert_eq!(nine.result().usage.get(EvidenceCounter::Valuations), 0);
-    let (ten, ten_meter) = run(10);
-    assert!(matches!(
-        ten.result().incomplete.as_ref(),
-        Some(EvidenceIncomplete::Meter { .. })
-    ));
-    assert_eq!(ten_meter.admitted_charges(), &full.admitted_charges()[..10]);
-    // The tenth charge spent `valuations` and `evaluation_steps`: a lookup
-    // at an observed position, not at a silent sample.
-    assert_eq!(ten.result().usage.get(EvidenceCounter::Valuations), 1);
-    assert_eq!(ten.result().usage.get(EvidenceCounter::EvaluationSteps), 4);
 }
 
 #[trace("FR-516-AC-38", "FR-502-AC-8", "TC-1311", "TC-1296")]
@@ -2219,7 +2144,6 @@ fn the_covered_positions_limit_is_an_ok_incomplete_result_with_the_requests_ledg
     }
     assert_eq!(result.result().progress_ledger, asked.progress_ledger);
     assert_eq!(result.result().ledger, EvidenceLedger::new());
-    assert!(meter.admitted_charges().is_empty());
     // Exactly at the setting the call completes and retains the positions.
     subject.progress_capacity = 3;
     let done = evaluate_temporal_evidence(

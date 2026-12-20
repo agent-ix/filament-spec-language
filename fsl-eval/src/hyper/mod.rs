@@ -50,12 +50,12 @@ pub use finite::{
 pub use joint::cartesian;
 pub use product::{
     BodySense, ComponentStep, HyperFinding, HyperInputs, HyperKey, HyperProduct, HyperProductHalt,
-    HyperReconstruction, HyperState, HyperTransition, Property,
+    HyperReconstruction, HyperReconstructionError, HyperState, HyperTransition, Property,
 };
 pub use projected::{ProjectedInputs, ProjectedProduct};
 pub use seam::{
     HyperLetters, HyperSlot, MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel,
     StepMatch,
 };
-pub(crate) use step_value::{decode, slot_value};
+pub(crate) use step_value::{decode, slot_value, SlotFailure};
 pub use witness::{Partner, PartnerStep, WitnessInputs, WitnessMember, WitnessProduct, WitnessSet};

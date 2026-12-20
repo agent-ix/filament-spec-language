@@ -8,14 +8,13 @@ use filament_exact::EffectiveId;
 use filament_exact::FloatType;
 use filament_exact::NodeKey;
 use filament_exact::{
-    CardinalityBound, ChargePoint, CollectionKind, Incomplete, Integer, IntegerInterval, LimitKind,
-    Meter, Outcome, Refusal, ScalarLimits, Undefined,
+    Bounds, CancelCause, CardinalityBound, CollectionKind, Integer, IntegerInterval, LimitKind,
+    Outcome, Refusal, SemanticStop, Stop, StorageBox, Undefined, ValueLimits,
 };
-use filament_exact::{CollectionType, FieldValue, OptionValue, RationalDomain, Value, ValueType};
 use filament_exact::{
-    Decimal, DecimalType, IeeeValue, IeeeWidth, IllTypedCause, ObjectId, ObjectReference, Presence,
-    Rational, RoundingMode,
+    DecimalType, IeeeValue, IeeeWidth, IllTypedCause, ObjectReference, Presence, RoundingMode,
 };
+use filament_exact::{FieldValue, OptionValue, RationalDomain, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
@@ -40,6 +39,9 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionReference, DefinitionRole};
 use ix_trace_rs::trace;
 
+use crate::support::kernel::same_outcome;
+use crate::support::{kernel, route};
+
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:
 /// FamilyOutcome, .. }` (FR-090-OQ-3, ruled option A); every fixture in this
 /// file evaluates through the kernel path, so extracting `Evaluated`'s
@@ -48,27 +50,6 @@ fn evaluated(evaluation: Evaluation) -> Outcome<Value> {
     match evaluation.outcome {
         FamilyOutcome::Evaluated(outcome) => outcome,
         other => panic!("expected FamilyOutcome::Evaluated(_), got {other:?}"),
-    }
-}
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
-fn work_limit(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        work_units,
-        ..UNLIMITED
     }
 }
 
@@ -90,8 +71,46 @@ fn int(value: i64) -> Value {
     Value::Integer(integer(value))
 }
 
+/// A proved-interval end.
+fn boxed(value: i64) -> StorageBox<Integer> {
+    kernel::built(StorageBox::admitted(
+        integer(value),
+        &kernel::bounds(),
+        &kernel::storage(),
+    ))
+}
+
+fn type_copy(value_type: &ValueType) -> ValueType {
+    kernel::built(value_type.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+fn types_copy(types: &TypeEnvironment) -> TypeEnvironment {
+    kernel::built(types.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+fn name_of(spelling: &str) -> QualifiedName {
+    QualifiedName::unqualified(spelling, &kernel::bounds(), &kernel::storage())
+        .expect("a function name is an identifier")
+}
+
+/// The kernel's refusal stop.
+fn refused<T>(outcome: &Outcome<T>) -> Option<&Refusal> {
+    match outcome {
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => Some(refusal),
+        _ => None,
+    }
+}
+
+/// The kernel's undefined stop.
+fn undefined<T>(outcome: &Outcome<T>) -> Option<&Undefined> {
+    match outcome {
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(undefined))) => Some(undefined),
+        _ => None,
+    }
+}
+
 fn interval(lower: i64, upper: i64) -> IntegerInterval {
-    IntegerInterval::new(integer(lower), integer(upper)).unwrap()
+    kernel::built(kernel::interval(integer(lower), integer(upper)))
 }
 
 fn int_type(lower: i64, upper: i64) -> ValueType {
@@ -99,15 +118,23 @@ fn int_type(lower: i64, upper: i64) -> ValueType {
 }
 
 fn quotient_type() -> ValueType {
-    ValueType::Rational(RationalDomain::new(interval(-9, 9), interval(1, 9)).unwrap())
+    ValueType::Rational(
+        RationalDomain::construct(
+            interval(-9, 9),
+            interval(1, 9),
+            &kernel::bounds(),
+            &kernel::storage(),
+        )
+        .unwrap(),
+    )
 }
 
 fn sequence(minimum: u64, maximum: u64) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    kernel::collection_type(
         CollectionKind::Sequence,
         ValueType::Integer,
         Some(CardinalityBound::new(minimum, maximum).unwrap()),
-    ))
+    )
 }
 
 fn name(spelling: &str) -> Expression {
@@ -115,7 +142,7 @@ fn name(spelling: &str) -> Expression {
 }
 
 fn literal(value: i64) -> Expression {
-    Expression::integer(integer(value))
+    Expression::integer(value)
 }
 
 fn binary(operator: BinaryOperator, left: Expression, right: Expression) -> Expression {
@@ -272,7 +299,7 @@ fn names(spellings: &[&str]) -> Vec<String> {
 }
 
 fn node_environment() -> TypeEnvironment {
-    TypeEnvironment::new(
+    kernel::type_environment(
         [CompositeDeclaration::new(
             key("Node"),
             "Node",
@@ -280,7 +307,7 @@ fn node_environment() -> TypeEnvironment {
                 FieldDeclaration::new("head", ValueType::Integer, Presence::Required),
                 FieldDeclaration::new(
                     "next",
-                    ValueType::option(ValueType::Composite(key("Node"))),
+                    kernel::option_type(ValueType::Composite(key("Node"))),
                     Presence::Required,
                 ),
             ]),
@@ -401,7 +428,7 @@ fn p03_mutual_recursion_needs_measures_of_one_arity() {
     ])
     .unwrap();
 
-    let types = TypeEnvironment::new(
+    let types = kernel::type_environment(
         [CompositeDeclaration::new(
             key("M2"),
             "M2",
@@ -446,7 +473,7 @@ fn divide() -> Expression {
 }
 
 fn zero_quotient() -> Expression {
-    Expression::rational(integer(0), integer(1))
+    Expression::rational(0_i64.into(), 1_i64.into())
 }
 
 fn unproved(
@@ -493,7 +520,7 @@ fn p04_division_presence_and_reduction_need_static_proofs() {
 
     let unguarded = function(
         "v",
-        &[("o", ValueType::option(ValueType::Integer))],
+        &[("o", kernel::option_type(ValueType::Integer))],
         ValueType::Integer,
         None,
         value(name("o")),
@@ -517,8 +544,8 @@ fn p04_division_presence_and_reduction_need_static_proofs() {
         (
             Obligation::NonemptyReduction {
                 size: Box::new(ProvedInterval {
-                    lower: Some(integer(0)),
-                    upper: Some(integer(3)),
+                    lower: Some(boxed(0)),
+                    upper: Some(boxed(3)),
                 }),
             },
             "unproved-range"
@@ -585,33 +612,71 @@ fn p05_unreachable_calls_still_resolve_and_model_operations_are_ineligible() {
     assert_eq!(ineligible.location.path(), vec![2]);
 }
 
-fn chain(types: &TypeEnvironment, heads: &[i64]) -> Value {
-    let node_type = ValueType::Composite(key("Node"));
-    let mut next = OptionValue::none(node_type.clone());
-    for head in heads.iter().rev() {
-        let node = types
-            .record(
-                key("Node"),
-                vec![
-                    ("head", FieldValue::Present(int(*head))),
-                    ("next", FieldValue::Present(next)),
-                ],
-            )
-            .unwrap();
-        next = OptionValue::present(node_type.clone(), node).unwrap();
-    }
-    match next {
-        Value::Option(option) => option.payload().cloned().unwrap(),
-        other => panic!("an option, not {other:?}"),
+/// A `Node` record of `head` linking to the option `next`.
+fn node(types: &TypeEnvironment, head: i64, next: Value) -> Value {
+    types
+        .record(
+            key("Node"),
+            vec![
+                ("head", FieldValue::Present(int(head))),
+                ("next", FieldValue::Present(next)),
+            ],
+            &kernel::bounds(),
+            &kernel::storage(),
+        )
+        .unwrap()
+}
+
+fn option_of(payload: Option<Value>) -> Value {
+    match OptionValue::construct(
+        ValueType::Composite(key("Node")),
+        payload,
+        &kernel::bounds(),
+        &kernel::storage(),
+    ) {
+        Outcome::Completed(option) => option,
+        other => panic!("the option forms: {other:?}"),
     }
 }
 
+fn chain(types: &TypeEnvironment, heads: &[i64]) -> Value {
+    let (first, rest) = heads.split_first().expect("a chain has a head");
+    let mut next = option_of(None);
+    for head in rest.iter().rev() {
+        next = option_of(Some(node(types, *head, next)));
+    }
+    node(types, *first, next)
+}
+
+/// `last` over a `Node` chain of `heads` on a context of `bounds`: the
+/// outcome.
+fn last_of(
+    package: &CheckedPackage,
+    types: &TypeEnvironment,
+    heads: &[i64],
+    bounds: &Bounds,
+) -> Outcome<Value> {
+    let mut ctx = route::root(bounds);
+    let evaluation = package
+        .call(
+            &name_of("last"),
+            vec![chain(types, heads)],
+            &ObjectEnvironment::default(),
+            &mut ctx,
+        )
+        .unwrap();
+    evaluated(evaluation)
+}
+
+/// Every nested self-call runs on the caller's context: `last` over a
+/// three-node chain recurses twice more than over one node, and a cancelled
+/// caller handle stops the call before admission with the cause and no value.
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-6")]
 #[test]
-fn p06_each_call_charges_function_call() {
+fn p06_each_call_runs_on_the_callers_context() {
     let types = node_environment();
-    let graph = declarations(types.clone(), vec![last()])
+    let graph = declarations(types_copy(&types), vec![last()])
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
@@ -621,51 +686,29 @@ fn p06_each_call_charges_function_call() {
     // ADR-013 T-1 (FR-087): the S4 link step, over an empty
     // dependency closure -- this fixture declares no import.
     let package = CheckedPackage::link(graph);
-    let objects = ObjectEnvironment::default();
-    let mut meter = Meter::new(UNLIMITED);
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("last").unwrap(),
-            vec![chain(&types, &[1, 2, 3])],
-            &objects,
-            &mut meter,
-        )
-        .unwrap();
-    assert_eq!(
-        format!("{:?}", evaluated(evaluation)),
-        format!("{:?}", Outcome::Completed(int(3)))
+    let three = last_of(&package, &types, &[1, 2, 3], &route::bounds());
+    assert!(
+        same_outcome(&three, &Outcome::Completed(int(3))),
+        "{three:?}"
     );
-    // 3 -- the top-level call's own `function.call`, which
-    // `CheckedPackage::call` now charges to this `meter`, plus one per
-    // *nested* self-call inside `last`'s own body (a 3-node chain recurses
-    // twice before reaching the end of the chain). A top-level charge to a
-    // meter `call` created and dropped would make this read 2. The call is still charged once: `Machine::run` makes no
-    // entry-level charge of its own (PR #302 review finding 2).
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 3);
-
-    // One work unit: the top-level call spends it, so the first nested call
-    // is the one denied.
-    let mut meter = Meter::new(work_limit(1));
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("last").unwrap(),
-            vec![chain(&types, &[1, 2, 3])],
-            &objects,
-            &mut meter,
-        )
-        .unwrap();
-    assert_eq!(
-        format!("{:?}", evaluated(evaluation)),
-        format!(
-            "{:?}",
-            Outcome::<Value>::Incomplete(Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 1,
-                next_charge: integer(1),
-                charge_point: ChargePoint::FunctionCall,
-            })
-        )
+    let one = last_of(&package, &types, &[7], &route::bounds());
+    assert!(same_outcome(&one, &Outcome::Completed(int(7))), "{one:?}");
+    let bounds = route::cancelled(CancelCause::Requested);
+    let mut ctx = route::root(&bounds);
+    let cancelled = package.call(
+        &name_of("last"),
+        vec![chain(&types, &[1, 2, 3])],
+        &ObjectEnvironment::default(),
+        &mut ctx,
+    );
+    assert!(
+        matches!(
+            cancelled,
+            Err(filament_eval::CallFailure::Cancelled(
+                CancelCause::Requested
+            ))
+        ),
+        "{cancelled:?}"
     );
 }
 
@@ -705,31 +748,32 @@ fn call_observation_is_recorded_only_after_the_callee_returns() {
             )
             .expect("the nested calls are admitted"),
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     let result = package.call_observing_applications(
-        &QualifiedName::unqualified("subject").unwrap(),
+        &QualifiedName::unqualified(
+            "subject",
+            &crate::support::kernel::bounds(),
+            &crate::support::kernel::storage(),
+        )
+        .unwrap(),
         vec![Value::Integer(integer(3))],
         &ObjectEnvironment::default(),
-        &mut meter,
+        &mut ctx,
         ApplicationObservationOptions {
             function_case_limit: u64::MAX,
-            max_events: 1000,
-            max_size_requests: 1000,
         },
     );
     let observed = &result.observed;
 
-    assert_eq!(
-        format!(
-            "{:?}",
-            evaluated(result.evaluation.expect("the call evaluates"))
-        ),
-        format!("{:?}", Outcome::Completed(Value::Integer(integer(106))))
-    );
+    assert!(same_outcome(
+        &evaluated(result.evaluation.expect("the call evaluates")),
+        &Outcome::Completed(Value::Integer(integer(106)))
+    ));
     let observed_values: Vec<_> = observed
         .iter()
         .map(|(_, value)| match value {
-            Value::Integer(value) => value.to_string(),
+            Value::Integer(value) => kernel::integer_text(value),
             other => panic!("an integer application result, got {other:?}"),
         })
         .collect();
@@ -864,7 +908,7 @@ fn p08_measures_decrease_lexicographically_by_accepted_forms() {
         MeasureObligation::Decrease
     );
 
-    let types = TypeEnvironment::new(
+    let types = kernel::type_environment(
         [CompositeDeclaration::new(
             key("P2"),
             "P2",
@@ -928,12 +972,12 @@ fn p09_intervals_come_only_from_declared_types_and_literal_guards() {
         (
             Obligation::Range {
                 required: Box::new(ProvedInterval {
-                    lower: Some(integer(0)),
-                    upper: Some(integer(9)),
+                    lower: Some(boxed(0)),
+                    upper: Some(boxed(9)),
                 }),
                 proved: Box::new(ProvedInterval {
-                    lower: Some(integer(lower)),
-                    upper: Some(integer(upper)),
+                    lower: Some(boxed(lower)),
+                    upper: Some(boxed(upper)),
                 }),
                 operand: fsl_semantics::check::OperandText::default(),
             },
@@ -996,10 +1040,10 @@ fn ieee_reference() -> DefinitionReference {
 }
 
 fn object() -> ObjectReference {
-    ObjectReference::new(
+    kernel::object_reference(
         crate::support::ids::universe_id(b"u1"),
         object_type("M::Obj"),
-        ObjectId::new("o1").unwrap(),
+        kernel::object_id("o1").unwrap(),
     )
 }
 
@@ -1010,13 +1054,13 @@ fn obj_model() -> fsl_semantics::check::AdmittedModel {
 }
 
 fn box_environment() -> TypeEnvironment {
-    TypeEnvironment::new(
+    kernel::type_environment(
         [CompositeDeclaration::new(
             key("Box"),
             "Box",
             CompositeShape::Record(vec![FieldDeclaration::new(
                 "o",
-                ValueType::option(ValueType::Integer),
+                kernel::option_type(ValueType::Integer),
                 Presence::Required,
             )]),
         )],
@@ -1042,7 +1086,7 @@ fn p10_stable_paths_ieee_conversion_references_duplicates_and_node_limits() {
         function(
             "pick",
             &[("x", ValueType::Composite(key("Box")))],
-            ValueType::option(ValueType::Integer),
+            kernel::option_type(ValueType::Integer),
             None,
             field(name("x"), "o"),
         )
@@ -1054,7 +1098,7 @@ fn p10_stable_paths_ieee_conversion_references_duplicates_and_node_limits() {
                 "fixture".to_owned(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
-            declarations.types = types.clone();
+            declarations.types = types_copy(&types);
             declarations.functions = vec![
                 pick(),
                 function(
@@ -1064,7 +1108,7 @@ fn p10_stable_paths_ieee_conversion_references_duplicates_and_node_limits() {
                         ("f", ValueType::Float(FloatType::exact(IeeeWidth::Binary64))),
                         (
                             "ro",
-                            ValueType::option(ValueType::Reference(object_type("M::Obj"))),
+                            kernel::option_type(ValueType::Reference(object_type("M::Obj"))),
                         ),
                     ],
                     ValueType::Integer,
@@ -1118,6 +1162,8 @@ fn p10_stable_paths_ieee_conversion_references_duplicates_and_node_limits() {
             &types,
             [(object(), vec![("n", FieldValue::Present(int(7)))])],
             &[],
+            &kernel::bounds(),
+            &kernel::storage(),
         )
         .unwrap(),
     );
@@ -1127,36 +1173,37 @@ fn p10_stable_paths_ieee_conversion_references_duplicates_and_node_limits() {
     // evaluation needs the S4 `CheckedPackage` `admitted` links into.
     let admitted = CheckedPackage::link(admitted);
     let convert = |bits: u64| {
-        let mut meter = Meter::new(UNLIMITED);
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let evaluation = admitted
             .evaluate(
                 &converted,
                 vec![Value::Float(IeeeValue::binary64(bits))],
                 &objects,
-                &mut meter,
+                &mut ctx,
             )
             .unwrap();
-        (
-            evaluated(evaluation),
-            crate::support::admitted_charge_points(&meter),
-        )
+        evaluated(evaluation)
     };
-    let (nan, charges) = convert(0x7FF8_0000_0000_0000);
-    assert!(matches!(nan, Outcome::Undefined(Undefined::IeeeNotFinite)));
-    assert_eq!(charges, vec![ChargePoint::IeeeOperands]);
-    assert!(matches!(
-        convert(0x4034_0000_0000_0000).0,
-        Outcome::Refused(Refusal::IeeeRationalOutOfDomain { .. })
-    ));
-    assert_eq!(
-        format!("{:?}", convert(0x3FE0_0000_0000_0000).0),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Rational(
-                Rational::new(integer(1), integer(2)).unwrap()
-            ))
-        )
+    let nan = convert(0x7FF8_0000_0000_0000);
+    assert!(
+        matches!(undefined(&nan), Some(Undefined::IeeeNotFinite)),
+        "{nan:?}"
     );
+    let twenty = convert(0x4034_0000_0000_0000);
+    assert!(
+        matches!(
+            refused(&twenty),
+            Some(Refusal::IeeeRationalOutOfDomain { .. })
+        ),
+        "{twenty:?}"
+    );
+    assert!(same_outcome(
+        &convert(0x3FE0_0000_0000_0000),
+        &Outcome::Completed(Value::Rational(
+            kernel::rational(integer(1), integer(2)).unwrap()
+        ))
+    ));
 
     let dereference = package(if_then(
         present(name("ro")),
@@ -1367,65 +1414,34 @@ fn p_input_bytes_limit_refuses_through_package_declarations_check() {
     .expect("the unconfigured default is unlimited, so the same package admits");
 }
 
-/// PR #302 review finding 1/3: `CheckingLimits::with_work_budget` is a
-/// real, caller-configurable knob reaching the shared kernel meter
-/// `ValueFunctionFamily::check` charges `ChargePoint::DeclarationCheck`
-/// against (finding 3's own fix) -- zero work units cannot afford even one
-/// checked declaration, so `check` refuses through
-/// `PackageDeclarations::check` naming `CheckingLimitKind::WorkBudget`, and
-/// the unconfigured (unlimited) default admits the identical package.
-#[test]
-fn p_work_budget_limit_refuses_through_package_declarations_check() {
-    let limited = {
-        let mut declarations = PackageDeclarations::new(
-            fsl_semantics::check::fixture_source(),
-            "fixture".to_owned(),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        );
-        declarations.functions = vec![down()];
-        declarations
-    }
-    .check(
-        CheckMode::Linked,
-        CheckingLimits::default().with_work_budget(0),
-        &fsl_eval::value::S6aRewardEvaluator,
-    );
-    let exhausted = refusal(limited);
-    assert!(
-        matches!(
-            exhausted.cause.as_ref(),
-            CheckCause::ResourceExhausted(ref exceeded)
-                if exceeded.stage == CheckingStage::Typing
-                    && exceeded.kind == CheckingLimitKind::WorkBudget
-                    && exceeded.limit == 0
-        ),
-        "{:?}",
-        exhausted
-    );
-    assert_eq!(exhausted.cause.code().as_str(), "stage_limit_exceeded");
-    assert_eq!(exhausted.cause.cause(), Some("work-budget-exceeded"));
-
-    {
-        let mut declarations = PackageDeclarations::new(
-            fsl_semantics::check::fixture_source(),
-            "fixture".to_owned(),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        );
-        declarations.functions = vec![down()];
-        declarations
-    }
-    .check(
-        CheckMode::Linked,
-        CheckingLimits::default(),
-        &fsl_eval::value::S6aRewardEvaluator,
-    )
-    .expect("the unconfigured default is unlimited, so the same package admits");
+/// `package.call(function, arguments)` on a context of `bounds`: the outcome.
+fn invoke_under(
+    package: &CheckedPackage,
+    function: &str,
+    arguments: Vec<Value>,
+    bounds: &Bounds,
+) -> Outcome<Value> {
+    let mut ctx = route::root(bounds);
+    let evaluation = package
+        .call(
+            &name_of(function),
+            arguments,
+            &ObjectEnvironment::default(),
+            &mut ctx,
+        )
+        .unwrap();
+    evaluated(evaluation)
 }
 
+/// Calls, orderings and rational arithmetic evaluate under the caller's
+/// bounds: `down(2)` is 0 and `q(3, 2)` is 3/2; `q`'s arithmetic stops on an
+/// integer-bit bound of 2, naming that bound; a skipped implication operand
+/// is not evaluated, so `a > 0 ==> b * b > 0` under a 50 integer-bit bound
+/// completes with `a = -1` and stops with `a = 3`.
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-6")]
 #[test]
-fn p11_evaluation_charges_calls_orderings_arithmetic_and_skipped_operands() {
+fn p11_evaluation_runs_calls_orderings_arithmetic_and_skips_operands_under_the_bounds() {
     let graph = check_quotient(vec![
         down(),
         quotient(if_then(
@@ -1439,105 +1455,42 @@ fn p11_evaluation_charges_calls_orderings_arithmetic_and_skipped_operands() {
     // dependency closure -- this fixture declares no import.
     let package = CheckedPackage::link(graph);
     let objects = ObjectEnvironment::default();
-    let invoke = |function: &str, arguments: Vec<Value>, limits| {
-        let mut meter = Meter::new(limits);
-        let evaluation = package
-            .call(
-                &QualifiedName::unqualified(function).unwrap(),
-                arguments,
-                &objects,
-                &mut meter,
-            )
-            .unwrap();
-        (
-            format!("{:?}", evaluated(evaluation)),
-            meter.consumed(LimitKind::WorkUnits),
-            meter.consumed(LimitKind::ResultUnits),
-        )
-    };
-    let incomplete = |limit: u64, charge_point| {
-        format!(
-            "{:?}",
-            Outcome::<Value>::Incomplete(Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit,
-                consumed: limit,
-                next_charge: integer(1),
-                charge_point,
-            })
-        )
-    };
 
-    // Every total/threshold below counts the top-level call's own
-    // `function.call`, which `package.call` charges to this `meter` (what
-    // `invoke` reports) ahead of every charge below. Were that charge
-    // to go to a meter `call` created and dropped, each total, and
-    // the `work_limit` that exhausts exactly at a given charge, read one
-    // less.
-    assert_eq!(
-        invoke("down", vec![int(2)], UNLIMITED),
-        (format!("{:?}", Outcome::Completed(int(0))), 18, 5)
-    );
-    assert_eq!(
-        invoke("down", vec![int(2)], work_limit(17)).0,
-        incomplete(17, ChargePoint::OrderingResultRetain)
-    );
-    let half = Value::Rational(Rational::new(integer(3), integer(2)).unwrap());
-    assert_eq!(
-        invoke("q", vec![int(3), int(2)], UNLIMITED),
-        (format!("{:?}", Outcome::Completed(half)), 10, 2)
-    );
-    // `rational-arithmetic.arithmetic` for `3/1` and `2/1`: `N = bits(3) +
-    // bits(1) = 3`, `D = bits(1) + bits(2) = 3`, so `integer_bits` 3; the
-    // operands (2) and normalize (2) stay below it.
-    let mut meter = Meter::new(UNLIMITED);
-    package
-        .call(
-            &QualifiedName::unqualified("q").unwrap(),
-            vec![int(3), int(2)],
-            &objects,
-            &mut meter,
-        )
-        .unwrap();
-    assert_eq!(meter.consumed(LimitKind::IntegerBits), 3);
-    let mut narrow = Meter::new(ScalarLimits {
+    assert!(same_outcome(
+        &invoke_under(&package, "down", vec![int(2)], &route::bounds()),
+        &Outcome::Completed(int(0))
+    ));
+    let half = Value::Rational(kernel::rational(integer(3), integer(2)).unwrap());
+    assert!(same_outcome(
+        &invoke_under(&package, "q", vec![int(3), int(2)], &route::bounds()),
+        &Outcome::Completed(half)
+    ));
+    let narrow = route::bounds_of(ValueLimits {
         integer_bits: 2,
-        ..UNLIMITED
+        ..route::LIMITS
     });
-    assert_eq!(
-        format!(
-            "{:?}",
-            evaluated(
-                package
-                    .call(
-                        &QualifiedName::unqualified("q").unwrap(),
-                        vec![int(3), int(2)],
-                        &objects,
-                        &mut narrow,
-                    )
-                    .unwrap()
-            )
-        ),
-        format!(
-            "{:?}",
-            Outcome::<Value>::Incomplete(Incomplete {
-                limit_kind: LimitKind::IntegerBits,
-                limit: 2,
-                consumed: 2,
-                next_charge: integer(3),
-                charge_point: ChargePoint::RationalArithmeticArithmetic,
+    let stopped = invoke_under(&package, "q", vec![int(3), int(2)], &narrow);
+    assert!(
+        matches!(
+            stopped,
+            Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound: 2,
+                ..
             })
-        )
-    );
-    assert_eq!(
-        invoke("q", vec![int(3), int(2)], work_limit(9)).0,
-        incomplete(9, ChargePoint::RationalArithmeticResultRetain)
+        ),
+        "{stopped:?}"
     );
 
+    // `b * b` exceeds 50 integer bits, so evaluating the right operand stops.
     let implication = binary(
         BinaryOperator::Implies,
         binary(BinaryOperator::Greater, name("a"), literal(0)),
-        binary(BinaryOperator::Greater, name("b"), literal(0)),
+        binary(
+            BinaryOperator::Greater,
+            binary(BinaryOperator::Multiply, name("b"), name("b")),
+            literal(0),
+        ),
     );
     let checked = package
         .checker_record()
@@ -1552,23 +1505,34 @@ fn p11_evaluation_charges_calls_orderings_arithmetic_and_skipped_operands() {
             CheckingLimits::default(),
         )
         .unwrap();
-    for (a, work, results) in [(3, 7, 3), (-1, 4, 2)] {
-        let mut meter = Meter::new(UNLIMITED);
+    let fifty_bits = route::bounds_of(ValueLimits {
+        integer_bits: 50,
+        ..route::LIMITS
+    });
+    let implied = |a: i64| {
+        let mut ctx = route::root(&fifty_bits);
         let evaluation = package
-            .evaluate(&checked, vec![int(a), int(2)], &objects, &mut meter)
+            .evaluate(&checked, vec![int(a), int(1 << 40)], &objects, &mut ctx)
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(evaluation)),
-            format!("{:?}", Outcome::Completed(Value::Boolean(true)))
-        );
-        assert_eq!(
-            (
-                meter.consumed(LimitKind::WorkUnits),
-                meter.consumed(LimitKind::ResultUnits)
-            ),
-            (work, results)
-        );
-    }
+        evaluated(evaluation)
+    };
+    let both = implied(3);
+    assert!(
+        matches!(
+            both,
+            Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound: 50,
+                ..
+            })
+        ),
+        "{both:?}"
+    );
+    let skipped = implied(-1);
+    assert!(
+        same_outcome(&skipped, &Outcome::Completed(Value::Boolean(true))),
+        "the skipped operand is not evaluated: {skipped:?}"
+    );
 }
 
 /// One S6a result through `CheckedPackage::call`: the kernel outcome inside
@@ -1578,15 +1542,20 @@ fn call_evaluated(
     package: &CheckedPackage,
     function: &str,
     arguments: Vec<Value>,
-    limits: ScalarLimits,
+    bounds: &Bounds,
 ) -> (Outcome<Value>, Option<Location>, Vec<LocatedLoss>) {
-    let mut meter = Meter::new(limits);
+    let mut ctx = route::root(bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(function).unwrap(),
+            &QualifiedName::unqualified(
+                function,
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage(),
+            )
+            .unwrap(),
             arguments,
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut ctx,
         )
         .unwrap_or_else(|failure| panic!("{function}: expected Ok, got Err({failure:?})"));
     match evaluation.outcome {
@@ -1607,7 +1576,17 @@ fn call_evaluated(
 #[test]
 fn s6a_returns_kernel_outcomes_unchanged_in_evaluated() {
     let decimal_target = ValueType::Decimal(
-        DecimalType::new(integer(1), integer(10_000), 2, 2, RoundingMode::NearestEven).unwrap(),
+        DecimalType::from_bounds(
+            integer(1),
+            integer(10_000),
+            2,
+            2,
+            RoundingMode::NearestEven,
+            &kernel::bounds(),
+            &kernel::storage(),
+        )
+        .unwrap()
+        .unwrap(),
     );
     let package = {
         let mut declarations = PackageDeclarations::new(
@@ -1628,8 +1607,8 @@ fn s6a_returns_kernel_outcomes_unchanged_in_evaluated() {
             ),
             function(
                 "divide",
-                &[("p", decimal_target.clone())],
-                decimal_target.clone(),
+                &[("p", type_copy(&decimal_target))],
+                type_copy(&decimal_target),
                 None,
                 // The divisor is a nonzero `decimal(c, s)` literal: only such a
                 // literal discharges a decimal divisor's obligation (FR-093
@@ -1637,7 +1616,7 @@ fn s6a_returns_kernel_outcomes_unchanged_in_evaluated() {
                 binary(
                     BinaryOperator::Divide,
                     name("p"),
-                    Expression::decimal(integer(3), 0),
+                    Expression::decimal(3_i64.into(), 0),
                 ),
             ),
         ];
@@ -1653,64 +1632,82 @@ fn s6a_returns_kernel_outcomes_unchanged_in_evaluated() {
     let package = CheckedPackage::link(package);
     let float = |bits: u64| vec![Value::Float(IeeeValue::binary64(bits))];
 
-    let (half, location, losses) =
-        call_evaluated(&package, "f", float(0x3FE0_0000_0000_0000), UNLIMITED);
-    assert_eq!(
-        format!("{half:?}"),
-        format!(
-            "{:?}",
-            Outcome::<Value>::Completed(Value::Rational(
-                Rational::new(integer(1), integer(2)).unwrap()
+    let (half, location, losses) = call_evaluated(
+        &package,
+        "f",
+        float(0x3FE0_0000_0000_0000),
+        &route::bounds(),
+    );
+    assert!(
+        same_outcome(
+            &half,
+            &Outcome::<Value>::Completed(Value::Rational(
+                kernel::rational(integer(1), integer(2)).unwrap()
             ))
-        )
+        ),
+        "{half:?}"
     );
     assert_eq!(location, None);
     assert!(losses.is_empty());
 
-    let (nan, location, losses) =
-        call_evaluated(&package, "f", float(0x7FF8_0000_0000_0000), UNLIMITED);
+    let (nan, location, losses) = call_evaluated(
+        &package,
+        "f",
+        float(0x7FF8_0000_0000_0000),
+        &route::bounds(),
+    );
     assert!(
-        matches!(nan, Outcome::Undefined(Undefined::IeeeNotFinite)),
+        matches!(undefined(&nan), Some(Undefined::IeeeNotFinite)),
         "{nan:?}"
     );
     assert!(location.is_some());
     assert!(losses.is_empty());
 
-    let (twenty, location, losses) =
-        call_evaluated(&package, "f", float(0x4034_0000_0000_0000), UNLIMITED);
+    let (twenty, location, losses) = call_evaluated(
+        &package,
+        "f",
+        float(0x4034_0000_0000_0000),
+        &route::bounds(),
+    );
     assert!(
         matches!(
-            twenty,
-            Outcome::Refused(Refusal::IeeeRationalOutOfDomain { .. })
+            refused(&twenty),
+            Some(Refusal::IeeeRationalOutOfDomain { .. })
         ),
         "{twenty:?}"
     );
     assert!(location.is_some());
     assert!(losses.is_empty());
 
-    let (denied, location, losses) =
-        call_evaluated(&package, "f", float(0x3FE0_0000_0000_0000), work_limit(0));
-    let Outcome::Incomplete(incomplete) = denied else {
-        panic!("expected Incomplete for a zero work limit, got {denied:?}");
-    };
-    assert_eq!(incomplete.charge_point, ChargePoint::FunctionCall);
-    assert_eq!(
-        location,
-        Some(Location::root(Origin::Body {
-            function: "f".to_owned(),
-            index: 0,
-        }))
+    // A handle cancelled before the call stops it before admission: the
+    // call failure carries the cause, and no value.
+    let bounds = route::cancelled(CancelCause::Requested);
+    let mut ctx = route::root(&bounds);
+    let denied = package.call(
+        &name_of("f"),
+        float(0x3FE0_0000_0000_0000),
+        &ObjectEnvironment::default(),
+        &mut ctx,
     );
-    assert!(losses.is_empty());
+    assert!(
+        matches!(
+            denied,
+            Err(filament_eval::CallFailure::Cancelled(
+                CancelCause::Requested
+            ))
+        ),
+        "a cancelled handle stops the call: {denied:?}"
+    );
 
-    let decimal = |coefficient: i64| Value::Decimal(Decimal::new(integer(coefficient), 0));
-    let (third, location, losses) = call_evaluated(&package, "divide", vec![decimal(1)], UNLIMITED);
-    assert_eq!(
-        format!("{third:?}"),
-        format!(
-            "{:?}",
-            Outcome::<Value>::Completed(Value::Decimal(Decimal::new(integer(33), 2)))
-        )
+    let decimal = |coefficient: i64| Value::Decimal(kernel::decimal(integer(coefficient), 0));
+    let (third, location, losses) =
+        call_evaluated(&package, "divide", vec![decimal(1)], &route::bounds());
+    assert!(
+        same_outcome(
+            &third,
+            &Outcome::<Value>::Completed(Value::Decimal(kernel::decimal(integer(33), 2)))
+        ),
+        "{third:?}"
     );
     assert_eq!(location, None);
     assert_eq!(losses.len(), 1, "{losses:?}");

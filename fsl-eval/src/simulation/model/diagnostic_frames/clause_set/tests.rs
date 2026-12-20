@@ -5,11 +5,10 @@
 use super::{resolve_package, CallFailure, InputRefusal};
 use crate::simulation::sampled::world::{coin, World};
 use crate::value::{native_frame_keys_equal, ProjectedClause};
-use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, NodeKey};
+use filament_exact::{Cancel, CancelCause, NodeKey};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_foundation::diagnostic::DiagnosticFrameError;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
@@ -43,13 +42,14 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
             &mut budget,
         )
         .expect("admitted owner");
+    let (bounds, storage) = crate::test_support::context();
     let rows: Vec<_> = bare
-        .state_clause_declarations()
+        .state_clause_declarations(&bounds, &storage)
         .expect("claim rows")
         .into_iter()
         .map(|declaration| {
             let clause = bare
-                .project_state_clause(&declaration.identity, &declaration.name)
+                .project_state_clause(&declaration.identity, &declaration.name, &bounds, &storage)
                 .expect("original projection");
             ProjectedClause {
                 declaration,
@@ -101,13 +101,10 @@ fn prepared_name_alias_preserves_the_next_comparison_stop() {
     let rows = projected(["First", "Second"]);
     let target = &rows[1];
     let selected = target.declaration.name.as_str();
-    let run = |cancel_after_first: bool, work_units| {
+    let run = |cancel_after_first: bool| {
         let owner = DiagnosticBudget::new(
             1_000_000,
-            filament_exact::ScalarLimits {
-                work_units,
-                ..SCALAR_LIMITS_UNLIMITED
-            },
+            crate::test_support::value_limits(),
             &Cancel::new(),
         );
         let mut keys = 0;
@@ -128,12 +125,6 @@ fn prepared_name_alias_preserves_the_next_comparison_stop() {
             },
             |name| {
                 names += 1;
-                owner
-                    .charge(
-                        Charge::new(ChargePoint::GraphEdge)
-                            .work(Integer::from(selected.len() + name.len() + 1)),
-                    )
-                    .expect("name work fits");
                 if cancel_after_first && names == 1 {
                     assert_eq!(name, "First");
                     owner.cancel(CancelCause::Deadline);
@@ -150,12 +141,9 @@ fn prepared_name_alias_preserves_the_next_comparison_stop() {
             ));
         } else {
             assert_eq!(names, 2);
-            assert!(std::ptr::eq(result.expect("funded second row"), target));
+            assert!(std::ptr::eq(result.expect("second row"), target));
         }
-        owner.usage().work_units
     };
-    let full = run(false, 1_000_000_000);
-    assert_eq!(run(false, full), full);
-    let prefix = run(true, full);
-    assert!(0 < prefix && prefix < full);
+    run(false);
+    run(true);
 }

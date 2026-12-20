@@ -399,11 +399,7 @@ fn expected_threshold_expression(
     let expression = match value.kind {
         ExactValueKind::Natural => Expression::integer(value.first),
         ExactValueKind::DecimalLiteral | ExactValueKind::Decimal => {
-            let scale = value
-                .second
-                .to_string()
-                .parse::<u32>()
-                .map_err(|_| unexpected(node))?;
+            let scale = value.second.to_u32().ok_or_else(|| unexpected(node))?;
             Expression::decimal(value.first, scale)
         }
         ExactValueKind::Rational => Expression::rational(value.first, value.second),

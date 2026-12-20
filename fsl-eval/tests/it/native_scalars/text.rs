@@ -2,8 +2,8 @@
 //! Exercise the admitted law, operand descriptors and actual evaluation together.
 
 use super::{
-    operations::both, string, with_routes, Meter, Outcome, TextPayload, TextProfile, TextType,
-    Value, UNLIMITED,
+    bounds, built, operations::both, storage, string, with_routes, Outcome, TextPayload,
+    TextProfile, TextType, Value,
 };
 use filament_checked::node::NodeKind;
 use filament_contract_model::{CheckedTerm, LawRole, OperationModeKind};
@@ -14,11 +14,10 @@ use ix_trace_rs::trace;
 
 fn operand(profile: TextProfile, text: &str) -> Value {
     let ty = TextType::new(0, 8, profile).expect("declared Text type");
-    let Outcome::Completed(value) = filament_exact::admit_text(
-        &TextPayload::from_utf8(text.as_bytes()).expect("UTF-8"),
-        &ty,
-        &mut Meter::new(UNLIMITED),
-    ) else {
+    let payload = built(TextPayload::construct(text, None, &bounds(), &storage()));
+    let Outcome::Completed(value) =
+        filament_exact::admit_text(&payload, &ty, &bounds(), &storage())
+    else {
         panic!("expected admitted Text");
     };
     Value::Text(value)
@@ -31,7 +30,7 @@ fn check_decision(
     profile: TextProfile,
 ) {
     let projection = bare
-        .project_function(entry)
+        .project_function(entry, &bounds(), &storage())
         .expect("checked Text equality projects")
         .expect("function");
     let Some(NodeKind::Equality(actual, decision, left, right)) =

@@ -15,10 +15,10 @@
 //! occurrence's domain (SW-4) sit, so each such node is recorded at most
 //! once. No report is put inside a `Value`.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
-use filament_exact::{ObjectReference, Value, ValueArc};
+use filament_exact::{
+    Bounds, CollectionValue, CompositeValue, ObjectReference, OptionValue, PhysicalStop, Stop,
+    StorageBudget, Value, ValueArc,
+};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
 pub(crate) use filament_semantic_value::value_path::{
@@ -26,28 +26,82 @@ pub(crate) use filament_semantic_value::value_path::{
     ValuePathSubject,
 };
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
-/// Compare a provenance claim's shared path without imposing ordering or
-/// equality traits on typed `Value` map keys.
-pub(crate) fn runtime_value_paths_match(left: &RuntimeValuePath, right: &RuntimeValuePath) -> bool {
-    left.observation == right.observation
-        && left.subject == right.subject
-        && left.steps.len() == right.steps.len()
-        && left
-            .steps
-            .iter()
-            .zip(&right.steps)
-            .all(|(left, right)| match (left, right) {
-                (ValuePathStep::Field(left), ValuePathStep::Field(right))
-                | (ValuePathStep::Member(left), ValuePathStep::Member(right)) => left == right,
-                (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => true,
-                (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
-                (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                    filament_exact::compare_keys(left, right) == Some(Ordering::Equal)
-                }
-                (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
-                _ => false,
-            })
+/// Whether two step sequences are equal, typed map keys compared by the
+/// exact key relation under `bounds` and `storage`.
+fn steps_match(
+    left: &[ValuePathStep],
+    right: &[ValuePathStep],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.iter().zip(right) {
+        let equal = match (left, right) {
+            (ValuePathStep::Field(left), ValuePathStep::Field(right))
+            | (ValuePathStep::Member(left), ValuePathStep::Member(right)) => left == right,
+            (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => true,
+            (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
+            (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
+                filament_exact::compare_keys(left, right, bounds, storage)? == Some(Ordering::Equal)
+            }
+            (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
+            _ => false,
+        };
+        if !equal {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The stop for a refused reservation of `count` items of `T`.
+pub(crate) fn allocation_stop<T>(count: usize) -> Stop {
+    Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: count.saturating_mul(std::mem::size_of::<T>()),
+    })
+}
+
+/// A copy of `steps` with room for `extra` more, each typed map key copied
+/// under `bounds` and `storage`.
+fn copy_steps(
+    steps: &[ValuePathStep],
+    extra: usize,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<ValuePathStep>, Stop> {
+    let wanted = steps.len().saturating_add(extra);
+    let mut copied = Vec::new();
+    copied
+        .try_reserve_exact(wanted)
+        .map_err(|_| allocation_stop::<ValuePathStep>(wanted))?;
+    for step in steps {
+        copied.push(match step {
+            ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
+            ValuePathStep::OptionValue => ValuePathStep::OptionValue,
+            ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
+            ValuePathStep::Index(index) => ValuePathStep::Index(*index),
+            ValuePathStep::MapKey(key) => ValuePathStep::MapKey(key.checked_copy(bounds, storage)?),
+            ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
+        });
+    }
+    Ok(copied)
+}
+
+/// A copy of `path`, each typed map key copied under `bounds` and `storage`.
+pub(crate) fn copy_path(
+    path: &RuntimeValuePath,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<RuntimeValuePath, Stop> {
+    Ok(RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps: copy_steps(&path.steps, 0, bounds, storage)?,
+    })
 }
 use filament_checked::model::semantic_graph::Operator;
 use filament_checked::CheckedGraph;
@@ -69,7 +123,7 @@ pub(crate) fn observation_identity(document: &DocumentRef) -> ObservationIdentit
 /// own level that stopped before its last element: a `forall` at the first
 /// element whose body is `false`, an `exists` at the first element whose
 /// body is `true`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StopReport {
     /// The quantifier's occurrence key (ADR-013 O-07).
     pub quantifier: OccurrenceKey,
@@ -85,7 +139,7 @@ pub struct StopReport {
 }
 
 /// FR-265: an authored comparison evaluated on the claim's own level.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ComparisonReport {
     /// The comparison's occurrence key.
     pub comparison: OccurrenceKey,
@@ -96,7 +150,7 @@ pub struct ComparisonReport {
 }
 
 /// FR-107 "Read paths": one field or member selection a clause evaluated.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ClauseRead {
     /// The location of the selection node.
     pub location: Location,
@@ -197,6 +251,27 @@ impl ClauseEvaluation {
         self.trail.comparisons.get(at)
     }
 
+    /// FR-265: move the stop report of the quantifier node at `at` out of
+    /// the evaluation, so a separating witness owns it without a copy.
+    #[implements("FR-265-AC-3")]
+    pub fn take_stop(&mut self, at: &Location) -> Option<StopReport> {
+        self.trail.stops.remove(at)
+    }
+
+    /// FR-265: move the authored comparison at `at` out of the evaluation,
+    /// so a separating witness owns it without a copy.
+    #[implements("FR-265-AC-3")]
+    pub fn take_comparison(&mut self, at: &Location) -> Option<ComparisonReport> {
+        self.trail.comparisons.remove(at)
+    }
+
+    /// FR-265: move the receiver path out of the evaluation, so a
+    /// separating witness rooted there owns it without a copy.
+    #[implements("FR-265-AC-3")]
+    pub fn take_receiver_path(&mut self) -> Option<RuntimeValuePath> {
+        self.receiver_path.take()
+    }
+
     /// FR-269 (TC-3121): when the evaluation stopped inside the body of a
     /// function the clause called, the location of that call in the
     /// clause, which is the clause expression whose evaluation ended there.
@@ -228,21 +303,21 @@ pub enum Separation {
     /// The step's requirement does not hold.
     Unmet(SeparationStep),
     /// The step's evaluation completed no value: the evaluation, which is
-    /// `undefined`, refused, incomplete (an exhausted meter) or a family
+    /// `undefined`, refused, stopped by a limit or cancellation, or a family
     /// result.
     Stopped(SeparationStep, Box<Evaluation>),
 }
 
 /// Where a collection's elements, or a record read from a stored object,
 /// are stored.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Provenance {
     observation: ObservationIdentity,
     subject: ValuePathSubject,
     steps: Vec<ValuePathStep>,
     /// Each element's position in the stored or built collection, in the
     /// collection's own order; `None` when element `j` is at position `j`.
-    positions: Option<Arc<[u64]>>,
+    positions: Option<Box<[u64]>>,
 }
 
 impl Provenance {
@@ -288,40 +363,69 @@ impl Provenance {
 
     /// The provenance of `field` of the record stored here; `None` for a
     /// selection of elements, which has no fields.
-    pub(crate) fn field(&self, field: &str) -> Option<Self> {
-        self.step(ValuePathStep::Field(field.to_owned()))
+    pub(crate) fn field(
+        &self,
+        field: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
+        self.step(ValuePathStep::Field(field.to_owned()), bounds, storage)
     }
 
     /// The provenance of the payload of the present optional value stored
     /// here (FSpec FR-207's option-value selection); `None` for a selection
     /// of elements.
-    pub(crate) fn option_value(&self) -> Option<Self> {
-        self.step(ValuePathStep::OptionValue)
+    pub(crate) fn option_value(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
+        self.step(ValuePathStep::OptionValue, bounds, storage)
     }
 
-    fn step(&self, step: ValuePathStep) -> Option<Self> {
+    fn step(
+        &self,
+        step: ValuePathStep,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
         if self.positions.is_some() {
-            return None;
+            return Ok(None);
         }
-        let mut steps = self.steps.clone();
+        let mut steps = copy_steps(&self.steps, 1, bounds, storage)?;
         steps.push(step);
-        Some(Self {
+        Ok(Some(Self {
+            observation: self.observation.clone(),
+            subject: self.subject.clone(),
             steps,
-            ..self.clone()
-        })
+            positions: None,
+        }))
     }
 
     /// The provenance of a collection whose element `j` is this
     /// collection's element `sources[j]`.
-    pub(crate) fn select(&self, sources: &[usize]) -> Option<Self> {
-        let positions = sources
-            .iter()
-            .map(|source| self.position(*source))
-            .collect::<Option<Arc<[u64]>>>()?;
-        Some(Self {
-            positions: Some(positions),
-            ..self.clone()
-        })
+    pub(crate) fn select(
+        &self,
+        sources: &[usize],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
+        let mut positions = Vec::new();
+        positions
+            .try_reserve_exact(sources.len())
+            .map_err(|_| allocation_stop::<u64>(sources.len()))?;
+        for source in sources {
+            let Some(position) = self.position(*source) else {
+                return Ok(None);
+            };
+            positions.push(position);
+        }
+        Ok(Some(Self {
+            observation: self.observation.clone(),
+            subject: self.subject.clone(),
+            steps: copy_steps(&self.steps, 0, bounds, storage)?,
+            positions: Some(positions.into_boxed_slice()),
+        }))
     }
 
     /// Element `j`'s position in the stored or built collection.
@@ -335,16 +439,44 @@ impl Provenance {
     /// The value path of the element at `position` (FSpec FR-207): the
     /// stored collection's path, or, for a built collection, the path to
     /// the element itself.
-    pub(crate) fn path(&self, position: u64) -> RuntimeValuePath {
-        let mut steps = self.steps.clone();
-        if matches!(self.subject, ValuePathSubject::Built(_)) {
+    pub(crate) fn path(
+        &self,
+        position: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<RuntimeValuePath, Stop> {
+        let built = matches!(self.subject, ValuePathSubject::Built(_));
+        let mut steps = copy_steps(&self.steps, usize::from(built), bounds, storage)?;
+        if built {
             steps.push(ValuePathStep::Index(position));
         }
-        RuntimeValuePath {
+        Ok(RuntimeValuePath {
             observation: self.observation.clone(),
             subject: self.subject.clone(),
             steps,
-        }
+        })
+    }
+
+    /// Whether `path` is the value path of the element at `position`
+    /// (FSpec FR-207), compared without copying either path.
+    pub(crate) fn path_matches(
+        &self,
+        position: u64,
+        path: &RuntimeValuePath,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        let steps = if matches!(self.subject, ValuePathSubject::Built(_)) {
+            match path.steps.split_last() {
+                Some((ValuePathStep::Index(at), steps)) if *at == position => steps,
+                _ => return Ok(false),
+            }
+        } else {
+            &path.steps[..]
+        };
+        Ok(self.observation == path.observation
+            && self.subject == path.subject
+            && steps_match(&self.steps, steps, bounds, storage)?)
     }
 }
 
@@ -378,7 +510,7 @@ pub(crate) struct Trail {
     comparisons: BTreeMap<Location, ComparisonReport>,
     /// Each recorded collection or record beside its provenance; looked up
     /// by pointer identity, which a `let` binding or a stored copy keeps.
-    located: Vec<(Value, Provenance)>,
+    located: Vec<(Located, Provenance)>,
     /// The latest call the clause's own frame made into a function body.
     open_call: Option<Location>,
     /// The call of `open_call` when the evaluation stopped inside its body.
@@ -421,12 +553,23 @@ impl Trail {
     }
 
     /// Record a field or member selection at `at`, read at `path`.
-    pub(crate) fn read(&mut self, at: &Location, path: Option<RuntimeValuePath>) {
-        self.selection_paths.insert(at.clone(), path.clone());
+    pub(crate) fn read(
+        &mut self,
+        at: &Location,
+        path: Option<RuntimeValuePath>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
+        let latest = path
+            .as_ref()
+            .map(|path| copy_path(path, bounds, storage))
+            .transpose()?;
+        self.selection_paths.insert(at.clone(), latest);
         self.reads.push(ClauseRead {
             location: at.clone(),
             path,
         });
+        Ok(())
     }
 
     /// The path of the latest evaluation of the selection node at `at`.
@@ -461,8 +604,8 @@ impl Trail {
     /// is stored; any other value has no elements, fields or payload to
     /// locate and is not recorded.
     pub(crate) fn record(&mut self, value: &Value, provenance: Provenance) {
-        if locatable(value) {
-            self.located.push((value.clone(), provenance));
+        if let Some(located) = Located::of(value) {
+            self.located.push((located, provenance));
         }
     }
 
@@ -475,14 +618,37 @@ impl Trail {
             .iter()
             .rev()
             .find(|(recorded, _)| match (recorded, value) {
-                (Value::Collection(left), Value::Collection(right)) => {
+                (Located::Collection(left), Value::Collection(right)) => {
                     ValueArc::ptr_eq(left, right)
                 }
-                (Value::Composite(left), Value::Composite(right)) => ValueArc::ptr_eq(left, right),
-                (Value::Option(left), Value::Option(right)) => ValueArc::ptr_eq(left, right),
+                (Located::Composite(left), Value::Composite(right)) => {
+                    ValueArc::ptr_eq(left, right)
+                }
+                (Located::Option(left), Value::Option(right)) => ValueArc::ptr_eq(left, right),
                 _ => false,
             })
             .map(|(_, provenance)| provenance)
+    }
+}
+
+/// The shared handle of a recorded collection, record or optional value,
+/// kept for pointer identity only.
+#[derive(Debug)]
+enum Located {
+    Collection(ValueArc<CollectionValue>),
+    Composite(ValueArc<CompositeValue>),
+    Option(ValueArc<OptionValue>),
+}
+
+impl Located {
+    /// The handle of `value` when it is locatable.
+    fn of(value: &Value) -> Option<Self> {
+        match value {
+            Value::Collection(value) => Some(Self::Collection(ValueArc::clone(value))),
+            Value::Composite(value) => Some(Self::Composite(ValueArc::clone(value))),
+            Value::Option(value) => Some(Self::Option(ValueArc::clone(value))),
+            _ => None,
+        }
     }
 }
 

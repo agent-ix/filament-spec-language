@@ -5,7 +5,7 @@
 //! (`value::expression::s6a`, ADR-011 §6.2 `family` row).
 
 use super::outcome::CheckOutcome;
-use filament_exact::Meter;
+use crate::check::stage_exec::StageExec;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 
@@ -99,7 +99,7 @@ impl ScopeStack {
 /// bytes, and the node ceiling a family classifies its claims under. No
 /// limit bounds nesting depth (ADR-030 D-1, FR-258): every walk `check`
 /// makes runs over an explicit heap stack whose growth these limits, the
-/// contract meter and `Typer`'s node counter charge.
+/// stage context and `Typer`'s node counter charge.
 ///
 /// - **Producer**: `crate::check::family::measure_declaration`'s preimage
 ///   pass builds a length-prefixed byte buffer over the declaration's
@@ -114,11 +114,11 @@ impl ScopeStack {
 ///   `CheckContext::limits`.
 ///
 /// **The work budget is not a field here.** `LimitKind::WorkBudget` is
-/// produced through `CheckContext::meter`, the shared kernel budget every
+/// produced through `CheckContext::exec`, the stage context every
 /// family's `check` receives (FR-062 "checked input"):
-/// `ValueFunctionFamily::check` charges it one `ChargePoint::
-/// DeclarationCheck`, sized by the same preimage pass's field-write count,
-/// and maps a denied charge to `Limit{WorkBudget}` naming the meter's own
+/// `ValueFunctionFamily::check` charges it the declaration's field-write
+/// count as discrete work, sized by the same preimage pass,
+/// and maps a denied charge to `Limit{WorkBudget}` naming the stage's own
 /// configured `work_units` bound. `input_bytes` bounds one declaration's own
 /// shape; the work budget bounds the checking stage's total spend.
 ///
@@ -143,7 +143,7 @@ pub(crate) struct FamilyContractStageLimits {
 
 /// The mutable typing context every family's `check` receives (ADR-012 §2,
 /// FR-062 "checked input"). `declarations` and `limits` are read-only
-/// through it; `meter`, `diagnostics` and `scopes` are the only mutable
+/// through it; `exec`, `diagnostics` and `scopes` are the only mutable
 /// parts. `check` reads no global or thread-local state -- everything it can
 /// observe or mutate is reachable only through this one `&mut` parameter.
 ///
@@ -153,7 +153,7 @@ pub struct CheckContext<'a, D> {
     declarations: &'a D,
     source_owner: Option<fsl_foundation::source::provenance::RawSourceRef>,
     limits: FamilyContractStageLimits,
-    pub(crate) meter: &'a mut Meter,
+    pub(crate) exec: &'a mut StageExec,
     pub(crate) diagnostics: &'a mut DiagnosticSink,
     pub(crate) scopes: &'a mut ScopeStack,
 }
@@ -162,7 +162,7 @@ impl<'a, D> CheckContext<'a, D> {
     pub(crate) fn new(
         declarations: &'a D,
         limits: FamilyContractStageLimits,
-        meter: &'a mut Meter,
+        exec: &'a mut StageExec,
         diagnostics: &'a mut DiagnosticSink,
         scopes: &'a mut ScopeStack,
     ) -> Self {
@@ -170,7 +170,7 @@ impl<'a, D> CheckContext<'a, D> {
             declarations,
             source_owner: None,
             limits,
-            meter,
+            exec,
             diagnostics,
             scopes,
         }
@@ -195,11 +195,16 @@ impl<'a, D> CheckContext<'a, D> {
     }
 
     /// Reborrow the same mutable stage state under nested declarations.
+    /// The exact arithmetic of this context's bounds and storage.
+    pub(crate) fn exact(&self) -> crate::check::exact_ops::Exact<'_> {
+        crate::check::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage())
+    }
+
     pub(crate) fn reborrow<'b, E>(&'b mut self, declarations: &'b E) -> CheckContext<'b, E> {
         CheckContext::new(
             declarations,
             self.limits,
-            self.meter,
+            self.exec,
             self.diagnostics,
             self.scopes,
         )
@@ -343,7 +348,7 @@ pub trait FamilyContract {
     /// refusal or a limit outcome (FR-062 "structured outcome", per
     /// [`fsl_foundation::diagnostic::StageFailure`]'s own doc). `check` reads nothing
     /// outside `cx` and `form`, and is given no way to mutate anything except
-    /// `cx`'s meter, diagnostic sink and scope stack (FR-062-AC-3, PR #303
+    /// `cx`'s stage context, diagnostic sink and scope stack (FR-062-AC-3, PR #303
     /// review finding N3) -- `Self::Declarations` is read-only through
     /// `cx.declarations()`, with no interior-mutability side door for a
     /// family to reach past that.

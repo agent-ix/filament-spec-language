@@ -59,7 +59,7 @@ fn the_refund_template_checks_and_records_every_stage() {
         [
             ("order", CaptureStage::Protocol, CaptureOwner::Protocol),
             (
-                "target",
+                "aim",
                 CaptureStage::Registration,
                 CaptureOwner::Compensation(0)
             ),
@@ -192,11 +192,11 @@ fn two_templates_register_twice_and_a_wrong_target_refuses() {
         "commit Committed by Service as (committed: M::Flag) { true };\n\
          event Noted by Service as (noted: M::Flag) { true };",
     );
-    for (target, actual) in [("Main::Tried", "attempt"), ("Main::Noted", "event")] {
+    for (aim, actual) in [("Main::Tried", "attempt"), ("Main::Noted", "event")] {
         let source = edit(
             &with_nodes,
             "compensate Refund for Main::Applied",
-            &format!("compensate Refund for {target}"),
+            &format!("compensate Refund for {aim}"),
         );
         let (text, found) = refusals(&source);
         let wrong: Vec<(&str, &str)> = found
@@ -218,7 +218,7 @@ fn two_templates_register_twice_and_a_wrong_target_refuses() {
                 _ => None,
             })
             .collect();
-        assert_eq!(wrong, [(actual, target)], "{found:?}");
+        assert_eq!(wrong, [(actual, aim)], "{found:?}");
     }
     let commit_effect = changed("commit Main::Committed;", "commit Main::Applied;");
     let (_, found) = refusals(&commit_effect);
@@ -234,7 +234,7 @@ fn two_templates_register_twice_and_a_wrong_target_refuses() {
     );
 }
 
-/// FR-381-AC-6, a `send` target: a template `for` a `send` refuses as
+/// FR-381-AC-6, a `send` aim: a template `for` a `send` refuses as
 /// FR-113-AC-7 states.
 #[trace("TC-1058", "FR-381-AC-6")]
 #[test]
@@ -552,7 +552,7 @@ fn a_full_and_a_partial_recovery_are_two_compensations() {
         owners,
         [
             ("order", CaptureOwner::Protocol),
-            ("target", CaptureOwner::Compensation(0)),
+            ("aim", CaptureOwner::Compensation(0)),
             ("activated", CaptureOwner::Compensation(0)),
             ("part", CaptureOwner::Compensation(1)),
         ]

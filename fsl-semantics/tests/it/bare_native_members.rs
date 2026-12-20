@@ -404,7 +404,7 @@ fn adding_a_ratio_leaves_every_other_declaration_identity_unchanged() {
             .aliases
             .iter()
             .filter(|(name, _)| !name.ends_with("::Ratio"))
-            .cloned()
+            .map(|(name, value_type)| (name.clone(), crate::kernel::type_copy(value_type)))
             .collect::<Vec<_>>();
         let has_ratio = declarations
             .aliases

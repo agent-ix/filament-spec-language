@@ -29,7 +29,7 @@ impl<'p> Graph<'p> {
     /// Index one authentic owner, paying each retained entry before insertion.
     pub(super) fn with_budget(
         package: &'p CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        budget: &mut crate::native_row::NativeLedger<'_>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, crate::native_row::NativeRowError> {
         let mut positions = BTreeMap::new();

@@ -2,28 +2,23 @@
 //! Repeated discrete predicates retain their original native context.
 
 use super::*;
-use filament_contract_model::{
-    CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass,
 };
-use filament_exact::{Cancel, CancelCause};
 use fsl_package_base::wire_id::{NativeWireGraphError, WireGraph};
-use fsl_package_read::input_preparation::{
-    InputPreparation, InputPreparationFailure, InputPreparationStop,
-};
+use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::{ProbabilityReadFailure, TimedModelReadFailure};
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, OnceLock,
-};
 
 fn read_repeated(
     admitted: &filament_contract_model::CheckedPackageV2,
     emission: &Emission,
     claim: &OccurrenceKey,
-    original: &mut NativeJoinBudget,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<usize, Box<ProbabilityReadFailure>> {
-    let identities = crate::emit::identity_rows::identity_rows(emission, admitted, original)
+    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let identities = crate::emit::identity_rows::identity_rows(emission, admitted, &mut original)
         .expect("the original identity rows join before the later predicate boundary");
     let bare = crate::BarePackage::new(admitted)
         .with_supply(
@@ -31,12 +26,12 @@ fn read_repeated(
                 identities: &identities,
                 equality: None,
             },
-            original,
+            &mut original,
         )
         .expect("the original native caller joins its own supply");
     let mut preparation = InputPreparation::new(
-        Some(original),
-        cancel,
+        bounds,
+        storage,
         NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "timed-model-input",
@@ -69,7 +64,7 @@ fn read_repeated(
     Ok(count)
 }
 
-fn original_stop(error: ProbabilityReadFailure) -> InputPreparationStop {
+fn original_stop(error: ProbabilityReadFailure) -> Stop {
     match error {
         ProbabilityReadFailure::Preparation(InputPreparationFailure::Stop(stop))
         | ProbabilityReadFailure::Preparation(InputPreparationFailure::Graph(
@@ -81,43 +76,25 @@ fn original_stop(error: ProbabilityReadFailure) -> InputPreparationStop {
 
 #[trace("FR-940-AC-39", "FR-940-AC-67")]
 #[test]
-fn repeated_discrete_predicates_keep_one_graph_and_the_exact_original_allowance() {
+fn repeated_discrete_predicates_keep_one_graph_and_refuse_without_storage() {
     let (read, emission, claim) = read_bounded_claim(
         "{ probability >= 0.5 [ eventually[0,2] holds(true) ] }",
         None,
     );
     let (admitted, _) = admitted_of(read);
-    let cancel = Cancel::new();
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let (bounds, storage) = crate::emit::tests::execution();
     assert_eq!(
-        read_repeated(&admitted, &emission, &claim, &mut original, &cancel).unwrap(),
+        read_repeated(&admitted, &emission, &claim, &bounds, &storage).unwrap(),
         4
     );
-    let required = original.consumed().work;
-    assert!(required > 1);
-    for bound in [required, required - 1] {
-        let mut limited = NativeJoinBudget::new(bound, original.storage_limit())
-            .with_read_storage_limit(original.read_storage_limit());
-        let result = read_repeated(&admitted, &emission, &claim, &mut limited, &cancel);
-        if bound == required {
-            assert_eq!(result.unwrap(), 4);
-            assert_eq!(limited.consumed().work, required);
-        } else {
-            let InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-                bound: actual,
-                paid,
-                denied,
-                ..
-            }) = original_stop(*result.expect_err("the first unpaid predicate operation stops"))
-            else {
-                panic!("the exact original work boundary survives");
-            };
-            assert_eq!(actual, bound);
-            assert_eq!(paid, limited.consumed());
-            assert_eq!(limited.first_unpaid(), Some(denied));
-            assert!(u128::from(paid.work) + denied.amount > u128::from(bound));
-        }
-    }
+    let none = StorageBudget::new(StorageClass::Workspace, 0);
+    let failure = read_repeated(&admitted, &emission, &claim, &bounds, &none)
+        .expect_err("no storage admits no predicate input");
+    assert!(matches!(
+        original_stop(*failure),
+        Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })
+    ));
+    assert_eq!(none.live(), 0);
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-67")]
@@ -128,45 +105,16 @@ fn repeated_discrete_predicate_lookups_observe_the_original_cancellation() {
         None,
     );
     let (admitted, _) = admitted_of(read);
-    let polls = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&polls);
-    let counting = Cancel::observing(move || {
-        seen.fetch_add(1, Ordering::SeqCst);
-    });
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let (generous, storage) = crate::emit::tests::execution();
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
+    let bounds = Bounds::new(*generous.limits(), cancel);
+    let failure = read_repeated(&admitted, &emission, &claim, &bounds, &storage)
+        .expect_err("the cancelled handle prevents publication");
     assert_eq!(
-        read_repeated(&admitted, &emission, &claim, &mut original, &counting).unwrap(),
-        4
-    );
-    let checkpoints = polls.load(Ordering::SeqCst);
-    assert!(checkpoints > 32);
-    let cancelled_at = checkpoints - 16;
-    let full_work = original.consumed().work;
-    let retained = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&retained);
-    let polls = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&polls);
-    let cancel = Cancel::observing(move || {
-        if seen.fetch_add(1, Ordering::SeqCst) + 1 == cancelled_at {
-            weak.upgrade()
-                .unwrap()
-                .get()
-                .unwrap()
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    retained.set(cancel.clone()).unwrap();
-    let mut original = V2ReadLimits::fixture().native_join_budget();
-    let failure = read_repeated(&admitted, &emission, &claim, &mut original, &cancel)
-        .expect_err("mid-predicate observing cancellation prevents publication");
-    assert!(matches!(
         original_stop(*failure),
-        InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-            cause: CancelCause::Deadline,
-            ..
-        })
-    ));
-    assert_eq!(polls.load(Ordering::SeqCst), cancelled_at);
-    assert!(original.consumed().work > 0);
-    assert!(original.consumed().work < full_work);
+        Stop::Cancelled {
+            cause: CancelCause::Deadline
+        }
+    );
 }

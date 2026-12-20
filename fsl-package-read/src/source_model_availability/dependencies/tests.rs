@@ -2,10 +2,6 @@
 use super::*;
 use filament_exact::CancelCause;
 use ix_trace_rs::trace;
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, OnceLock,
-};
 
 fn fixture(check: impl FnOnce(&BarePackage<'_>)) {
     let path = "proposals/checked-package-v2/fixtures/positive-timed-clause-nodes.json";
@@ -22,20 +18,29 @@ fn fixture(check: impl FnOnce(&BarePackage<'_>)) {
     check(&BarePackage::new(&admitted));
 }
 
+/// The edge count and the bytes the preparation holds when it ends.
 fn edges(
     bare: &BarePackage<'_>,
-    original: &mut NativeJoinBudget,
-    cancel: &Cancel,
-) -> Result<usize, SourceModelInputReadError> {
-    let mut preparation = InputPreparation::new(Some(original), cancel, locus(0));
+    original: &NativeJoinBudget,
+) -> Result<(usize, u64), SourceModelInputReadError> {
+    let mut preparation = InputPreparation::of(original, locus(0));
     let (positions, mut reverse) = indices(bare, &mut preparation)?;
     graph_edges(&positions, &mut reverse, &mut preparation)?;
-    Ok(reverse.iter().map(Vec::len).sum())
+    let held = preparation.into_held().map_or(0, |lease| lease.bytes());
+    Ok((reverse.iter().map(Vec::len).sum(), held))
+}
+
+/// The bytes the preparation holds once the indices alone are built.
+fn indices_held(bare: &BarePackage<'_>) -> u64 {
+    let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let mut preparation = InputPreparation::of(&original, locus(0));
+    let _indices = indices(bare, &mut preparation).unwrap();
+    preparation.into_held().map_or(0, |lease| lease.bytes())
 }
 
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-77")]
-fn repeated_source_dependency_references_keep_the_original_cumulative_boundary() {
+fn repeated_source_dependency_references_are_retained_and_bounded_by_held_bytes() {
     fixture(|bare| {
         let graph = bare.package().resolved_graph();
         assert!(
@@ -50,9 +55,9 @@ fn repeated_source_dependency_references_keep_the_original_cumulative_boundary()
             }),
             "the genuine source must emit repeated dependency references"
         );
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let count = edges(bare, &mut original, &Cancel::new()).unwrap();
-        let paid = original.consumed();
+        let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let (count, held) = edges(bare, &original).unwrap();
+        assert_eq!(original.storage().live(), 0, "the preparation released its bytes");
         let expected = graph
             .nodes
             .iter()
@@ -70,18 +75,23 @@ fn repeated_source_dependency_references_keep_the_original_cumulative_boundary()
             count, expected,
             "every original repeated reference and semantic-type edge is retained"
         );
-        let mut exact = NativeJoinBudget::new(paid.work, paid.storage);
-        assert_eq!(edges(bare, &mut exact, &Cancel::new()).unwrap(), count);
-        assert_eq!(exact.consumed(), paid);
-        let mut one_below = NativeJoinBudget::new(paid.work - 1, paid.storage);
-        let failure = edges(bare, &mut one_below, &Cancel::new()).unwrap_err();
         assert!(
-            matches!(failure, SourceModelInputReadError::Preparation(_)),
+            held > indices_held(bare),
+            "the retained edges hold storage beyond the indices"
+        );
+        let roomy = NativeJoinBudget::new(u64::MAX, held.saturating_mul(2));
+        assert_eq!(edges(bare, &roomy).unwrap().0, count);
+        assert_eq!(roomy.storage().live(), 0);
+        let short = NativeJoinBudget::new(u64::MAX, held - 1);
+        let failure = edges(bare, &short).unwrap_err();
+        assert!(
+            matches!(
+                failure,
+                SourceModelInputReadError::Preparation(InputPreparationFailure::Stop(_))
+            ),
             "{failure:?}"
         );
-        assert!(one_below.consumed().work < paid.work);
-        assert!(one_below.consumed().storage <= paid.storage);
-        assert!(one_below.first_unpaid().is_some());
+        assert_eq!(short.storage().live(), 0, "a refused walk retains nothing");
     });
 }
 
@@ -89,45 +99,24 @@ fn repeated_source_dependency_references_keep_the_original_cumulative_boundary()
 #[trace("FR-940-AC-67", "FR-940-AC-77")]
 fn source_dependency_walk_observes_cancellation_after_projection() {
     fixture(|bare| {
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let cancel = Cancel::new();
+        let original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let (positions, mut reverse) = {
-            let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus(0));
+            let mut preparation = InputPreparation::of(&original, locus(0));
             indices(bare, &mut preparation).unwrap()
         };
-        let before = original.consumed();
-        let polls = Arc::new(AtomicUsize::new(0));
-        let retained = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&retained);
-        let seen = polls.clone();
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::SeqCst) + 1 == 17 {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        retained.set(cancel.clone()).unwrap();
-        let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus(0));
+        original.bounds().cancel().cancel(CancelCause::Deadline);
+        let mut preparation = InputPreparation::of(&original, locus(0));
         let failure = graph_edges(&positions, &mut reverse, &mut preparation).unwrap_err();
         assert!(
             matches!(
                 failure,
                 SourceModelInputReadError::Preparation(InputPreparationFailure::Stop(
-                    crate::input_preparation::InputPreparationStop::Native(
-                        filament_contract_model::CheckedTraversalBudgetError::Cancelled {
-                            cause: CancelCause::Deadline,
-                            ..
-                        }
-                    )
+                    filament_exact::Stop::Cancelled {
+                        cause: CancelCause::Deadline
+                    }
                 ))
             ),
             "{failure:?}"
         );
-        assert_eq!(polls.load(Ordering::SeqCst), 17);
-        assert!(original.consumed().work > before.work);
-        assert!(original.first_unpaid().is_none());
     });
 }

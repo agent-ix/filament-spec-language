@@ -5,11 +5,11 @@
 
 use crate::execute::ReplayRefusal;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Meter, ScalarLimits, ValueType};
+use filament_exact::ValueType;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::PolicyStateError;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 use fsl_eval::simulation::model::{ClaimInstances, ClauseLetters, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::protocol::{MemoryModel, ProtocolSystem, ProtocolTransition};
 use fsl_eval::simulation::SubjectSystem;
@@ -29,7 +29,7 @@ use letters::{replayed_letters, ReplayedLetters};
 use prefix::{expand, replay_prefix_stopped, Position, MODEL_STEPS, PROTOCOL_STEPS};
 
 /// Reconstruct a supplied model behaviour, validate its binding and fair loop,
-/// and evaluate its clause with the supplied accounting limits.
+/// and evaluate its clause under the route's context.
 ///
 /// # Errors
 /// Returns a replay refusal for an invalid behaviour or an internal evaluation fault.
@@ -49,17 +49,21 @@ pub fn evaluate_model_trace(
     payload: &TemporalCounterexample,
     clause: &CheckedTemporalClause,
     letters: &ClauseLetters<'_, '_>,
-    limits: ScalarLimits,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceEnd, ReplayRefusal> {
-    cancellation_checkpoint(Some(cancel))?;
+    checkpoint(ctx)?;
     // FR-330's admit reads the closed native alphabet: no item selects
     // `stutter_closure` here, so a listed closure step is refused at its
     // `/transition/type` before any step runs (FSpec FR-364).
     refuse_closure_alphabet(payload)?;
-    admitted_over(system, clause, payload.over_binding.as_ref())?;
+    admitted_over(system, clause, payload.over_binding.as_ref(), ctx)?;
     let positions = match replay_prefix_stopped(
-        system, payload, &MODEL_STEPS, prefix::model_initial, None, Some(cancel),
+        system,
+        payload,
+        &MODEL_STEPS,
+        prefix::model_initial,
+        None,
+        ctx,
     )? {
         Ok(positions) => positions,
         Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
@@ -70,47 +74,38 @@ pub fn evaluate_model_trace(
                 // `close_loop` reads a stopped expansion as a non-terminal
                 // state; the stop is the run's own outcome.
                 if let Some(last) = positions.last() {
-                    cancellation_checkpoint(Some(cancel))?;
-                    let expanded = expand(system, &last.state);
-                    cancellation_checkpoint(Some(cancel))?;
+                    checkpoint(ctx)?;
+                    let expanded = expand(system, &last.state, ctx);
+                    checkpoint(ctx)?;
                     if let Err(stop) = expanded? {
                         return Ok(ModelTraceEnd::Stopped(stop));
                     }
                 }
             }
-            let closed = close_loop(system, &positions, lasso.clone());
-            cancellation_checkpoint(Some(cancel))?;
+            let closed = close_loop(system, &positions, lasso, ctx);
+            checkpoint(ctx)?;
             closed?;
-            let states = match loop_states_stopped(
-                system, payload, &positions, lasso.clone(), cancel,
-            )? {
+            let states = match loop_states_stopped(system, payload, &positions, lasso, ctx)? {
                 Ok(states) => states,
                 Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
             };
             if let Some(constraint) =
-                unfair_constraint(system, &states, lasso.clone(), clause.fairness(), cancel)?
+                unfair_constraint(system, &states, lasso, clause.fairness(), ctx)?
             {
                 return Err(ReplayRefusal::UnfairLasso { constraint });
             }
             let letters = replayed_letters(system, payload, &positions, letters)?;
-            letters.trace_of(lasso.clone(), false, positions.len())
+            letters.trace_of(lasso, false, positions.len())
         }
         None => TemporalTrace::Finite {
             len: position_of(positions.len()),
         },
     };
     let mut replayed = replayed_letters(system, payload, &positions, letters)?;
-    cancellation_checkpoint(Some(cancel))?;
-    let mut meter = Meter::new(limits).with_cancel(cancel.clone());
-    let (outcome, decisive) = fsl_eval::temporal::evaluate_with_enabledness_decisive(
-        clause,
-        trace,
-        &mut replayed,
-        &mut meter,
-    );
-    if let Some(cause) = cancel.tripped() {
-        return Err(ReplayRefusal::Cancelled(cause));
-    }
+    checkpoint(ctx)?;
+    let (outcome, decisive) =
+        fsl_eval::temporal::evaluate_with_enabledness_decisive(clause, trace, &mut replayed, ctx);
+    checkpoint(ctx)?;
     let observation = match (&decisive, payload.over_binding.as_ref()) {
         (Some(Ok(Some(atom))), Some(instance)) => {
             let state = usize::try_from(atom.position.index())
@@ -118,8 +113,13 @@ pub fn evaluate_model_trace(
                 .and_then(|index| positions.get(replayed.replayed_index(index)))
                 .ok_or_else(|| fault("the-decisive-position-is-replayed"))?;
             letters
-                .decisive_observation(instance, &system.atom_state(&state.state))
-                .map_err(|_| fault("the-decisive-state-is-observed"))?
+                .decisive_observation(instance, &system.atom_state(&state.state), ctx)
+                .map_err(|stop| match stop {
+                    fsl_eval::model_subject::AtomStop::Stopped(stop) => {
+                        fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+                    }
+                    _ => fault("the-decisive-state-is-observed"),
+                })?
         }
         _ => None,
     };
@@ -128,7 +128,10 @@ pub fn evaluate_model_trace(
         .as_ref()
         .map(|instance| {
             letters
-                .instance_reference(instance)
+                .instance_reference(instance, ctx)
+                .map_err(|stop| {
+                    fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+                })?
                 .ok_or_else(|| fault("the-replayed-clause-binding-is-readable"))
         })
         .transpose()?;
@@ -137,17 +140,10 @@ pub fn evaluate_model_trace(
         .ok_or_else(|| fault("a-replayed-final-state-exists"))?
         .state_key
         .clone();
-    let undefined = replayed.undefined.take().and_then(|(position, locus)| {
-        let at = usize::try_from(position).ok()?;
-        let site = UndefinedSite {
-            position,
-            state_key: positions.get(at)?.state_key.clone(),
-            locus,
-            transition: None,
-            time: None,
-        };
-        Some((payload.prefix.get(..at)?.to_vec(), site))
-    });
+    let undefined = match replayed.undefined.take() {
+        Some((position, locus)) => undefined_site(payload, &positions, position, locus, ctx)?,
+        None => None,
+    };
     Ok(ModelTraceEnd::Evaluated(Box::new(ModelTraceRun {
         bound_over,
         terminal_state,
@@ -158,19 +154,77 @@ pub fn evaluate_model_trace(
         observation,
         positions: positions.len(),
         undefined,
-        meter,
     })))
 }
 
-fn cancellation_checkpoint(cancel: Option<&filament_exact::Cancel>) -> Result<(), ReplayRefusal> {
-    match cancel.and_then(filament_exact::Cancel::cause) {
-        Some(cause) => Err(ReplayRefusal::Cancelled(cause)),
-        None => Ok(()),
+/// The steps to an undefined evaluation, and its site.
+type UndefinedPrefix<T> = (
+    Vec<fsl_replay_base::model_check::counterexample::ModelStep<T>>,
+    UndefinedSite,
+);
+
+/// The steps to an undefined evaluation and its site, copied under the
+/// route's bounds; a stop of the copy is carried.
+fn undefined_site<T: fsl_eval::simulation::SubjectTransition + Clone, S>(
+    payload: &TemporalCounterexample<T>,
+    positions: &[Position<S>],
+    position: u64,
+    locus: fsl_replay_base::model_check::counterexample::UndefinedLocus,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<UndefinedPrefix<T>>, ReplayRefusal> {
+    let Some(at) = usize::try_from(position).ok() else {
+        return Ok(None);
+    };
+    let (Some(at_position), Some(steps)) = (positions.get(at), payload.prefix.get(..at)) else {
+        return Ok(None);
+    };
+    let mut copied = Vec::new();
+    copied
+        .try_reserve_exact(steps.len())
+        .map_err(|_| fault("the-undefined-prefix-is-reserved"))?;
+    for step in steps {
+        checkpoint(ctx)?;
+        copied.push(
+            step.copy_within(ctx.bounds(), ctx.builder())
+                .map_err(|stop| {
+                    fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+                })?,
+        );
+    }
+    Ok(Some((
+        copied,
+        UndefinedSite {
+            position,
+            state_key: at_position.state_key.clone(),
+            locus,
+            transition: None,
+            time: None,
+        },
+    )))
+}
+
+/// Poll the route's deadline and cancellation; a stop is carried.
+fn checkpoint(ctx: &EvalContext<'_>) -> Result<(), ReplayRefusal> {
+    ctx.poll().map_err(ReplayRefusal::Stopped)
+}
+
+/// A state key that did not encode: a kernel stop is carried as the route's
+/// stop, an encoding refusal breaks the named invariant.
+fn key_refusal(
+    ctx: &EvalContext<'_>,
+    error: fsl_eval::simulation::StateKeyError,
+    invariant: &'static str,
+) -> ReplayRefusal {
+    match error {
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+        }
+        fsl_eval::simulation::StateKeyError::Encoding(_) => fault(invariant),
     }
 }
 
 /// Read all bounded behaviours in instance order, retaining completed valuations
-/// when the shared enumeration/evaluation meter or an expansion stops.
+/// when a value limit, cancellation or expansion stops the enumeration.
 ///
 /// # Errors
 /// Returns a replay refusal when a behaviour cannot be simulated or evaluated.
@@ -181,16 +235,15 @@ pub fn behaviour_valuations(
     letters: &dyn ModelLetters,
     instances: &[ModelInstance],
     max_steps: usize,
-    limits: ScalarLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<BehaviourValuations, ReplayRefusal> {
-    let mut meter = Meter::new(limits);
     let mut traces = Vec::new();
     for instance in instances {
         let end = fsl_eval::simulation::model::model_behaviours(
             system,
             max_steps,
-            &mut meter,
-            |states, transitions, meter| {
+            ctx,
+            |states, transitions, ctx| {
                 let positions: Vec<Position> = states
                     .iter()
                     .map(|state| Position {
@@ -225,11 +278,11 @@ pub fn behaviour_valuations(
                 let trace = TemporalTrace::Finite {
                     len: position_of(positions.len()),
                 };
-                match fsl_eval::temporal::letters_valuation(clause, &mut replayed, trace, meter) {
+                match fsl_eval::temporal::letters_valuation(clause, &mut replayed, trace, ctx) {
                     Ok(mut valuation) => {
-                        // A meter stop inside the evaluator is an
-                        // `Incomplete` activation, not a verdict: the
-                        // work budget ended the enumeration there.
+                        // A value limit or cancellation inside the
+                        // evaluator is an `Incomplete` activation, not a
+                        // verdict: the stop ends the enumeration there.
                         let stopped = valuation.activations.iter_mut().find_map(|(_, outcome)| {
                             let current = std::mem::replace(outcome, TemporalOutcome::Holds);
                             match current {
@@ -262,13 +315,12 @@ pub fn behaviour_valuations(
         .map_err(|_| fault("behaviour-enumeration-is-simulated"))?;
         match end {
             fsl_eval::simulation::model::BehavioursEnd::Exhausted => {}
-            fsl_eval::simulation::model::BehavioursEnd::Meter(incomplete)
-            | fsl_eval::simulation::model::BehavioursEnd::Broken(
-                fsl_eval::temporal::ValuationStop::Letter(LetterStop::Incomplete(incomplete)),
+            fsl_eval::simulation::model::BehavioursEnd::Broken(
+                fsl_eval::temporal::ValuationStop::Letter(LetterStop::Incomplete(stop)),
             ) => {
                 return Ok(BehaviourValuations {
                     traces,
-                    end: BehaviourValuationEnd::Meter(incomplete),
+                    end: BehaviourValuationEnd::Halted(stop),
                 })
             }
             fsl_eval::simulation::model::BehavioursEnd::Stopped(stop) => {
@@ -305,7 +357,7 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
     payload: &TemporalCounterexample<ProtocolTransition>,
     clause: &CheckedTemporalClause,
     letters: &ClauseLetters<'_, '_>,
-    ledger: &PlanLedger,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<ProtocolTraceEnd, ReplayRefusal>, PolicyStateError> {
     if let Err(error) = refuse_closure_alphabet(payload) {
         return Ok(Err(error));
@@ -319,46 +371,31 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
             system.model(),
             over,
             binding,
-            ledger,
+            ctx,
         )? {
             return Ok(Err(refused(ModelTraceRefusal::OverBinding)));
         }
     }
+    // The reconstruction lease lives until the clause is evaluated.
+    let mut storage = match prefix::protocol_storage(ctx.builder()) {
+        Ok(storage) => storage,
+        Err(stop) => return protocol_stop(stop),
+    };
     let replay = replay_prefix_stopped(
         system,
         payload,
         &PROTOCOL_STEPS,
         prefix::protocol_initial,
-        Some(prefix::protocol_storage(ledger)),
-        None,
+        Some(&mut storage),
+        ctx,
     );
     if let Some(stop) = system.model().finite_replay_stop() {
-        if let Some(cause) = ledger
-            .meter()
-            .cancel()
-            .and_then(filament_exact::Cancel::cause)
-        {
-            return Err(PolicyStateError::Cancelled(cause));
-        }
-        return Err(PolicyStateError::Accounting(stop.clone()));
+        return protocol_stop(prefix::ProtocolStop::Stopped(stop.clone()));
     }
     let positions = match replay {
         Err(refusal) => return Ok(Err(refusal)),
         Ok(Ok(positions)) => positions,
-        Ok(Err(prefix::ProtocolStop::Reconstruction(stop))) => return Err(stop),
-        Ok(Err(prefix::ProtocolStop::Expansion(stop))) => {
-            return Ok(Ok(ProtocolTraceEnd::Stopped(stop)))
-        }
-        Ok(Err(prefix::ProtocolStop::Accounting(stop))) => {
-            if let Some(cause) = ledger
-                .meter()
-                .cancel()
-                .and_then(filament_exact::Cancel::cause)
-            {
-                return Err(PolicyStateError::Cancelled(cause));
-            }
-            return Err(PolicyStateError::Accounting(stop));
-        }
+        Ok(Err(stop)) => return protocol_stop(stop),
     };
     let trace = TemporalTrace::Finite {
         len: position_of(positions.len()),
@@ -367,11 +404,8 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
         Ok(replayed) => replayed,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    // Reconstruction above can acquire the model ledger. Only the temporal
-    // kernel and concrete ClauseLetters borrow it here. Atom, activation
-    // and capture reads take this same mutable meter, and package occurrence
-    // checks borrow the separate native-join budget.
-    let outcome = evaluate_with_enabledness(clause, trace, &mut replayed, &mut ledger.meter());
+    let outcome = evaluate_with_enabledness(clause, trace, &mut replayed, ctx);
+    drop(storage);
     Ok(Ok(ProtocolTraceEnd::Evaluated(Box::new(
         ProtocolTraceRun {
             outcome,
@@ -385,12 +419,13 @@ fn admitted_over(
     system: &ModelSystem<'_>,
     clause: &CheckedTemporalClause,
     binding: Option<&ModelInstance>,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let over = &clause.over().1;
     let (Some(binding), ValueType::Reference(_)) = (binding, over) else {
         return Ok(());
     };
-    let instances = claim_instances_for_replay(system, over)?;
+    let instances = claim_instances_for_replay(system, over, ctx)?;
     if instances.as_slice().contains(binding) {
         return Ok(());
     }
@@ -404,9 +439,10 @@ fn admitted_over(
 fn claim_instances_for_replay(
     system: &ModelSystem<'_>,
     over: &ValueType,
+    ctx: &EvalContext<'_>,
 ) -> Result<ClaimInstances, ReplayRefusal> {
     system
-        .claim_instances(over)
+        .claim_instances(over, ctx.bounds(), ctx.builder())
         .map_err(|refusal| match refusal {
             NoClaimInstances::NotSimulated(refusal) => {
                 refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
@@ -415,6 +451,20 @@ fn claim_instances_for_replay(
                 refused(ModelTraceRefusal::OverBinding)
             }
         })
+}
+
+/// The end of a protocol replay a reconstruction stop gives: an expansion
+/// stop settles the run, a value, storage or cancellation stop is carried.
+fn protocol_stop(
+    stop: prefix::ProtocolStop,
+) -> Result<Result<ProtocolTraceEnd, ReplayRefusal>, PolicyStateError> {
+    match stop {
+        prefix::ProtocolStop::Expansion(stop) => Ok(Ok(ProtocolTraceEnd::Stopped(stop))),
+        prefix::ProtocolStop::Stopped(filament_exact::Stop::Cancelled { cause }) => {
+            Err(PolicyStateError::Cancelled(cause))
+        }
+        prefix::ProtocolStop::Stopped(stop) => Err(PolicyStateError::Stopped(stop)),
+    }
 }
 
 fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {

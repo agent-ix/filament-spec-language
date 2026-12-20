@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::observation::Observation;
 use filament_checked::node::{Connective, NodeKind};
-use filament_exact::{Meter, ScalarLimits};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::value::{CheckedPackageEvaluation, ClauseEvaluation};
 use fsl_foundation::source::Source;
@@ -32,9 +31,8 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::implements;
 
 use super::{
-    settle_state_clause_report, state_clause_failure, undecided_report, ClauseDisposition,
-    ClauseRunReport, ClauseRunUsage,
-    ConsequentSourceEvents, PackageSelectionNotRead, RunBinding, RunRefusal,
+    settle_state_clause_report, undecided_report, ClauseDisposition, ClauseRunReport,
+    ClauseRunUsage, ConsequentSourceEvents, PackageSelectionNotRead, RunBinding, RunRefusal,
     StateClauseSettlement,
 };
 
@@ -55,8 +53,8 @@ pub struct PackageStateClauseRequest<'a, 'p> {
     pub invocations: &'a BTreeMap<DocumentRef, Vec<u8>>,
     /// FR-106's observation limits.
     pub observation_limits: ObservationLimits,
-    /// The evaluation meter's accounting limits.
-    pub accounting: ScalarLimits,
+    /// The value limits every value of the run fits.
+    pub accounting: filament_exact::ValueLimits,
     /// The selection: the clause's name and the document it reads.
     pub selection: &'a ClauseSelection,
     /// The caller's path for the current snapshot, when retained.
@@ -71,8 +69,25 @@ fn not_read(reason: impl Into<String>) -> PackageSelectionNotRead {
     PackageSelectionNotRead::selection("clause.selection", reason)
 }
 
+/// Why a clause projection that did not stop does not read.
+fn selection_not_read(failure: &fsl_package::BareSelectionFailure) -> PackageSelectionNotRead {
+    match failure {
+        fsl_package::BareSelectionFailure::Unsupported(view) => match view.reason() {
+            fsl_package::UnsupportedReason::MissingOperationProjection { operation } => {
+                PackageSelectionNotRead::UnsupportedOperation {
+                    operation: operation.clone(),
+                    reason: view.reason().name(),
+                }
+            }
+            _ => not_read(format!("the clause does not read: {failure:?}")),
+        },
+        _ => not_read(format!("the clause does not read: {failure:?}")),
+    }
+}
+
 /// FR-109 over a state clause the package carries: admit the selection by
-/// FR-106, evaluate the clause once under a fresh meter and report as the
+/// FR-106, evaluate the clause once under the request's value limits and
+/// cancel (the run is its own route root) and report as the
 /// source route reports.
 ///
 /// # Errors
@@ -84,6 +99,9 @@ pub fn run_package_state_clause(
     request: &PackageStateClauseRequest<'_, '_>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
     let selection = request.selection;
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     if let Some(cause) = request.cancel.cause() {
         let mut report = undecided_report(ClauseDisposition::ArgumentRefusal(Box::new(
             RunRefusal::Cancelled(cause),
@@ -93,10 +111,29 @@ pub fn run_package_state_clause(
         )));
         return Ok(Box::new(report));
     }
-    let declarations = request
+    // A read the route's bounds or cancel stopped is the report's
+    // disposition, never a selection that does not read.
+    let stopped = |ctx: &fsl_eval::context::EvalContext<'_>, stop: filament_exact::Stop| {
+        let mut report = undecided_report(super::stopped_disposition(ctx, stop));
+        report.binding = Some(Box::new(RunBinding::of_admitted_package(
+            request.package.package(),
+        )));
+        Box::new(report)
+    };
+    let declarations = match request
         .package
-        .state_clause_declarations()
-        .map_err(|failure| not_read(format!("the state clauses do not read: {failure:?}")))?;
+        .state_clause_declarations(ctx.bounds(), ctx.builder())
+    {
+        Ok(declarations) => declarations,
+        Err(failure) => match failure.stop() {
+            Some(stop) => return Ok(stopped(&ctx, stop.clone())),
+            None => {
+                return Err(not_read(format!(
+                    "the state clauses do not read: {failure:?}"
+                )))
+            }
+        },
+    };
     let Some(declaration) = declarations
         .iter()
         .find(|declaration| declaration.name == selection.name)
@@ -109,24 +146,21 @@ pub fn run_package_state_clause(
         )));
         return Ok(Box::new(report));
     };
-    let clause = request
-        .package
-        .project_state_clause(&declaration.identity, &declaration.name)
-        .map_err(|failure| match &failure {
-            fsl_package::BareSelectionFailure::Unsupported(view) => match view.reason() {
-                fsl_package::UnsupportedReason::MissingOperationProjection { operation } => {
-                    PackageSelectionNotRead::UnsupportedOperation {
-                        operation: operation.clone(),
-                        reason: view.reason().name(),
-                    }
-                }
-                _ => not_read(format!("the clause does not read: {failure:?}")),
-            },
-            _ => not_read(format!("the clause does not read: {failure:?}")),
-        })?;
+    let clause = match request.package.project_state_clause(
+        &declaration.identity,
+        &declaration.name,
+        ctx.bounds(),
+        ctx.builder(),
+    ) {
+        Ok(clause) => clause,
+        Err(failure) => match failure.stop() {
+            Some(stop) => return Ok(stopped(&ctx, stop.clone())),
+            None => return Err(selection_not_read(&failure)),
+        },
+    };
     let projection = clause.projection();
     let input = request.input.as_inner();
-    let operation = declaration
+    let declared = declaration
         .operation
         .as_ref()
         .map(|operation| {
@@ -135,13 +169,31 @@ pub fn run_package_state_clause(
                 .declared_by(operation.declaring.clone())
                 .iter()
                 .find(|declared| declared.name() == operation.operation)
-                .map(|declared| OperationFacts {
-                    declaring: operation.declaring.clone(),
-                    declaration: declared.clone(),
-                })
+                .map(|declared| (operation, declared))
                 .ok_or_else(|| not_read("the clause's operation is not declared"))
         })
         .transpose()?;
+    // The facts own copies of the operation table and declaration, made under
+    // the route's bounds; a stop there is the report's disposition.
+    let copied = (|| -> Result<_, filament_exact::Stop> {
+        let operation = match declared {
+            Some((operation, declared)) => Some(OperationFacts {
+                declaring: operation.declaring.clone(),
+                declaration: declared.checked_copy(ctx.bounds(), ctx.builder())?,
+            }),
+            None => None,
+        };
+        Ok((
+            operation,
+            input.operations.checked_copy(ctx.bounds(), ctx.builder())?,
+        ))
+    })();
+    let (operation, operations) = match copied {
+        Ok(copied) => copied,
+        Err(stop) => {
+            return Ok(stopped(&ctx, stop));
+        }
+    };
     let facts = ClauseFacts {
         identity: declaration.identity.clone(),
         kind: match declaration.observation {
@@ -152,7 +204,7 @@ pub fn run_package_state_clause(
         },
         context: declaration.context.clone(),
         operation,
-        operations: input.operations.clone(),
+        operations,
         named_populations: named_reads(projection),
     };
     let mut models = ModelSelections::new(input.model_selections, input.source_packages);
@@ -171,52 +223,90 @@ pub fn run_package_state_clause(
         },
         selection,
         request.observation_limits,
+        ctx.bounds(),
+        ctx.builder(),
     );
     let mut report = match (request.cancel.cause(), admission) {
-        (Some(cause), _) => undecided_report(
-            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(
-                cause,
-            ))),
-        ),
+        (Some(cause), _) => undecided_report(ClauseDisposition::ArgumentRefusal(Box::new(
+            RunRefusal::Cancelled(cause),
+        ))),
         (None, Ok(observations)) => {
-            let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
-            let qualified = QualifiedName::unqualified(&selection.name)
-                .map_err(|_| not_read("the clause name is not one identifier"))?;
+            let qualified =
+                match QualifiedName::unqualified(&selection.name, ctx.bounds(), ctx.builder()) {
+                    Ok(qualified) => qualified,
+                    Err(fsl_foundation::qualified_name::QualifiedNameError::Stopped(stop)) => {
+                        return Ok(stopped(&ctx, stop));
+                    }
+                    Err(fsl_foundation::qualified_name::QualifiedNameError::Invalid(_)) => {
+                        return Err(not_read("the clause name is not one identifier"));
+                    }
+                };
             let mut derived = None;
             let mut consequent_source_events = ConsequentSourceEvents::Unavailable;
             let evaluation = request.package.evaluate_clause_with_observation(
                 &qualified,
                 &observations,
-                &mut meter,
+                &mut ctx,
                 None,
             );
             let disposition = match (request.cancel.tripped(), evaluation) {
                 (Some(cause), _) => {
                     ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
                 }
-                (None, Ok(evaluation)) => {
-                    consequent_source_events =
-                        derive_consequent_source_events(request.package, projection, &evaluation);
-                    match fsl_replay_engine::model_check::derivation::derive_package_separating_witness(
+                (None, Ok(mut evaluation)) => {
+                    let derived_events = derive_consequent_source_events(
+                        request.package,
                         projection,
                         &evaluation,
+                        &ctx,
+                    );
+                    match derived_events {
+                        Ok(events) => consequent_source_events = events,
+                        Err(stop) => {
+                            return Ok(stopped(&ctx, stop));
+                        }
+                    }
+                    match fsl_replay_engine::model_check::derivation::derive_package_separating_witness(
+                        projection,
+                        &mut evaluation,
                     ) {
-                        Err(fault) => ClauseDisposition::EvaluateFault(fault),
+                        Err(fsl_replay_engine::model_check::derivation::DerivationError::Fault(
+                            fault,
+                        )) => ClauseDisposition::EvaluateFault(fault),
+                        Err(fsl_replay_engine::model_check::derivation::DerivationError::Stopped(
+                            stop,
+                        )) => super::stopped_disposition(&ctx, stop),
                         Ok(witness) => {
                             derived = witness;
                             let package = request.package;
-                            match fsl_replay_spine::spine::call::convert_outcome_resolving(
+                            let region_stop = std::cell::RefCell::new(None);
+                            let converted = fsl_replay_spine::spine::call::convert_outcome_resolving(
                                 evaluation.evaluation,
                                 |location| {
-                                    projection
-                                        .source_at_location(package, location)
-                                        .ok()
-                                        .flatten()
+                                    match projection.source_at_location(
+                                        package,
+                                        location,
+                                        ctx.bounds(),
+                                        ctx.builder(),
+                                    ) {
+                                        Ok(region) => region,
+                                        Err(failure) => {
+                                            if let fsl_package::OccurrenceSourceRefusal::Stopped(stop) = failure {
+                                                region_stop.borrow_mut().get_or_insert(stop);
+                                            }
+                                            None
+                                        }
+                                    }
                                 },
                                 request.sources,
-                            ) {
-                                Ok(outcome) => ClauseDisposition::Evaluate(outcome),
-                                Err(refusal) => match *refusal {
+                                ctx.route(),
+                            );
+                            // A stop while resolving a locus is the run's
+                            // outcome, never a missing locus.
+                            match (region_stop.into_inner(), converted) {
+                                (Some(stop), _) => super::stopped_disposition(&ctx, stop),
+                                (None, Ok(outcome)) => ClauseDisposition::Evaluate(outcome),
+                                (None, Err(refusal)) => match *refusal {
                                     RunRefusal::Fault(fault) => {
                                         ClauseDisposition::EvaluateFault(fault)
                                     }
@@ -226,7 +316,7 @@ pub fn run_package_state_clause(
                         }
                     }
                 }
-                (None, Err(failure)) => state_clause_failure(failure),
+                (None, Err(failure)) => super::state_clause_failure(failure, &ctx),
             };
             settle_state_clause_report(
                 undecided_report(disposition),
@@ -234,21 +324,25 @@ pub fn run_package_state_clause(
                     derived,
                     consequent_source_events,
                     selection,
-                    meter: &meter,
                     admission: observations.usage,
                 },
+                &ctx,
             )
         }
-        (None, Err(failure)) => undecided_report(match &selection.input {
-            ClauseSelectionInput::Current { snapshot, .. } => {
-                ClauseDisposition::SnapshotAdmission {
-                    failure,
-                    document: snapshot.clone(),
-                    path: request.snapshot_path.map(str::to_owned),
+        (None, Err(failure)) => undecided_report(super::admission_disposition(
+            &ctx,
+            failure,
+            |failure| match &selection.input {
+                ClauseSelectionInput::Current { snapshot, .. } => {
+                    ClauseDisposition::SnapshotAdmission {
+                        failure,
+                        document: snapshot.clone(),
+                        path: request.snapshot_path.map(str::to_owned),
+                    }
                 }
-            }
-            _ => ClauseDisposition::Admit(failure),
-        }),
+                _ => ClauseDisposition::Admit(failure),
+            },
+        )),
     };
     report.binding = Some(Box::new(RunBinding::of_admitted_state_clause(
         request.package.package(),
@@ -299,18 +393,31 @@ fn derive_consequent_source_events(
     package: &fsl_package::BarePackage<'_>,
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &ClauseEvaluation,
-) -> ConsequentSourceEvents {
-    super::consequent_events_over(&ProjectionConsequentNodes {
+    ctx: &fsl_eval::context::EvalContext<'_>,
+) -> Result<ConsequentSourceEvents, filament_exact::Stop> {
+    let nodes = ProjectionConsequentNodes {
         package,
         projection,
         evaluation,
-    })
+        ctx,
+        stop: std::cell::RefCell::new(None),
+    };
+    let events = super::consequent_events_over(&nodes);
+    // A stop met while resolving a region is the walk's outcome, never a
+    // missing region.
+    match nodes.stop.into_inner() {
+        Some(stop) => Err(stop),
+        None => Ok(events),
+    }
 }
 
 struct ProjectionConsequentNodes<'a, 'p> {
     package: &'a fsl_package::BarePackage<'p>,
     projection: &'a fsl_package::ReaderProtocolProjection,
     evaluation: &'a ClauseEvaluation,
+    ctx: &'a fsl_eval::context::EvalContext<'a>,
+    /// The first stop met while resolving a region.
+    stop: std::cell::RefCell<Option<filament_exact::Stop>>,
 }
 
 impl super::ConsequentNodes for ProjectionConsequentNodes<'_, '_> {
@@ -364,14 +471,22 @@ impl super::ConsequentNodes for ProjectionConsequentNodes<'_, '_> {
             return None;
         };
         let region = |node: usize| {
-            self.projection
-                .location(node)
-                .and_then(|location| {
-                    self.projection
-                        .source_at_location(self.package, location)
-                        .ok()
-                })
-                .flatten()
+            self.projection.location(node).and_then(|location| {
+                match self.projection.source_at_location(
+                    self.package,
+                    location,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ) {
+                    Ok(region) => region,
+                    Err(failure) => {
+                        if let fsl_package::OccurrenceSourceRefusal::Stopped(stop) = failure {
+                            self.stop.borrow_mut().get_or_insert(stop);
+                        }
+                        None
+                    }
+                }
+            })
         };
         Some((region(node)?, region(*consequent)?))
     }
@@ -386,6 +501,7 @@ impl super::ConsequentNodes for ProjectionConsequentNodes<'_, '_> {
 pub fn package_function_claim_refusal(
     package: &fsl_package::BarePackage<'_>,
     name: &str,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Option<Box<ClauseRunReport>> {
     use fsl_package::BareSelectionFailure;
     let bound = |disposition| {
@@ -400,25 +516,37 @@ pub fn package_function_claim_refusal(
             result_type_locus: None,
         })
     };
-    match package.project_function(name) {
+    match package.project_function(name, ctx.bounds(), ctx.builder()) {
         Ok(None) => Some(bound(ClauseDisposition::MissingName {
             name: name.to_owned(),
         })),
         Ok(Some(projection)) => {
             let selected = projection.selected_function()?;
-            (!matches!(selected.result_type, filament_exact::ValueType::Boolean))
-                .then(|| not_a_predicate(super::checker_type_spelling(selected.result_type)))
+            if matches!(selected.result_type, filament_exact::ValueType::Boolean) {
+                return None;
+            }
+            // A stop while spelling the declared type is the report's
+            // disposition, never a missing refusal.
+            Some(
+                match super::checker_type_spelling(selected.result_type, ctx) {
+                    Ok(actual) => not_a_predicate(actual),
+                    Err(stop) => bound(super::stopped_disposition(ctx, stop)),
+                },
+            )
         }
         Err(BareSelectionFailure::FunctionResultType { .. }) => {
             Some(not_a_predicate("unknown".to_owned()))
         }
-        Err(_) => None,
+        // A read the route stopped is the report's disposition.
+        Err(failure) => failure
+            .stop()
+            .map(|stop| bound(super::stopped_disposition(ctx, stop.clone()))),
     }
 }
 
 /// FR-109, FR-1039: the report of a function claim a package call ran:
 /// the call's outcome as the clause report's disposition, the snapshot's
-/// admission usage and the call meter's charges as its usage.
+/// admission usage as its usage.
 #[implements("FR-1039-AC-15")]
 pub fn package_function_claim_report(
     called: fsl_replay_spine::spine::package_call::PackageCallResult,
@@ -445,7 +573,7 @@ pub fn package_function_claim_report(
         },
     };
     let mut report = undecided_report(disposition);
-    report.usage = ClauseRunUsage::from_evaluation(called.evaluation.as_ref(), admission);
+    report.usage = ClauseRunUsage::from_admission(admission);
     report.binding = Some(Box::new(RunBinding::of_admitted_package(package)));
     Box::new(report)
 }

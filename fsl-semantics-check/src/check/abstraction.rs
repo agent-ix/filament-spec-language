@@ -18,6 +18,7 @@
 //! (`fsl_forms::AbstractionDeclarationForm`) carries each spelling as
 //! written.
 
+use super::exact_ops::Exact;
 use super::PackageTable;
 use filament_checked::model::operation::OperationKey;
 use filament_semantic_value::declaration::CompositeShape;
@@ -26,7 +27,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-use filament_exact::{EffectiveId, Identifier, NodeKey, ValueType};
+use filament_exact::{Bounds, EffectiveId, Identifier, NodeKey, Stop, StorageBudget, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -375,9 +376,7 @@ impl DebugWith for CheckedBinding {
         match self {
             Self::Object(binding) => f.debug_tuple("Object").field(binding).finish(),
             Self::Population(binding) => f.debug_tuple("Population").field(binding).finish(),
-            Self::Relationship(binding) => {
-                f.debug_tuple("Relationship").field(binding).finish()
-            }
+            Self::Relationship(binding) => f.debug_tuple("Relationship").field(binding).finish(),
             Self::Frame(binding) => f.debug_tuple("Frame").field(&With(binding, table)).finish(),
         }
     }
@@ -609,6 +608,15 @@ pub enum AbstractionRefusal {
     /// The relation checks but has no nodes, which a step relation reading it
     /// needs.
     RelationNodes(Box<AbstractionNodeRefusal>),
+    /// A copy or derivation stopped at the caller's bounds: the observed
+    /// cause, never a finding about the binding.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<Stop> for Box<AbstractionRefusal> {
+    fn from(stop: Stop) -> Self {
+        Box::new(AbstractionRefusal::Stopped(stop))
+    }
 }
 
 impl AbstractionRefusal {
@@ -639,6 +647,7 @@ impl AbstractionRefusal {
             Self::Guarantee(refusal) => refusal.code(),
             Self::Composition(refusal) => refusal.code(),
             Self::Induction(refusal) => refusal.code(),
+            Self::Stopped(stop) => super::refusal::stop_class(stop).0,
         }
     }
 
@@ -658,6 +667,7 @@ impl AbstractionRefusal {
             Self::Guarantee(refusal) => refusal.cause(),
             Self::Composition(refusal) => refusal.cause(),
             Self::Induction(refusal) => refusal.cause(),
+            Self::Stopped(stop) => super::refusal::stop_class(stop).1,
         }
     }
 }
@@ -703,20 +713,27 @@ impl ModelNames {
 }
 
 /// The names of each admitted model, by alias.
-pub(super) fn model_names(models: &[AdmittedModel]) -> PackageTable<ModelNames> {
+pub(super) fn model_names(
+    models: &[AdmittedModel],
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<PackageTable<ModelNames>, filament_exact::Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
     let mut table = PackageTable::default();
     for model in models {
         let Some(alias) = model.alias() else {
             continue;
         };
-        let exports = model
-            .exported_records()
-            .filter_map(|(artifact, key)| Some((Identifier::new(artifact).ok()?, key.clone())))
-            .collect();
+        let mut exports = BTreeMap::new();
+        for (artifact, key) in model.exported_records(exact)? {
+            if filament_exact::is_identifier(artifact, bounds, storage)? {
+                let name = Identifier::construct(artifact.to_owned(), bounds, storage)?;
+                exports.insert(name, key.clone());
+            }
+        }
         let package = model.selection().identity.clone();
         table.insert(alias, &package.clone(), ModelNames { package, exports });
     }
-    table
+    Ok(table)
 }
 
 /// A written receiver as its typed form: FSpec FR-450's `self` is the
@@ -764,27 +781,52 @@ fn canonical_tuple_position(name: &str) -> bool {
             && name.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// The parts of `name`, a `::`-separated model name, when it has `count`.
-pub(super) fn name_parts(name: &NameForm, count: usize) -> Option<Vec<Identifier>> {
-    let parts: Vec<Identifier> = name
-        .name
-        .split("::")
-        .map(Identifier::new)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    (parts.len() == count).then_some(parts)
+/// The parts of `name`, a `::`-separated model name, when it has `count`
+/// and each part is an identifier.
+pub(super) fn name_parts(
+    name: &NameForm,
+    count: usize,
+    exact: Exact<'_>,
+) -> Result<Option<Vec<Identifier>>, Stop> {
+    let mut parts = Vec::new();
+    for part in name.name.split("::") {
+        let Some(part) = exact.identifier(part)? else {
+            return Ok(None);
+        };
+        parts.push(part);
+    }
+    Ok((parts.len() == count).then_some(parts))
+}
+
+/// The value-view entry for `name`: a member when it is an identifier, a
+/// tuple position otherwise.
+fn value_member_entry(
+    name: &str,
+    exact: Exact<'_>,
+    member: fn(Identifier) -> MalformedEntry,
+    position: fn(String) -> MalformedEntry,
+) -> Result<MalformedEntry, Stop> {
+    Ok(match exact.identifier(name)? {
+        Some(identifier) => member(identifier),
+        None => position(name.to_owned()),
+    })
 }
 
 impl SourceCheckedGraph {
     #[implements("FSpec-FR-353-AC-7", "FSpec-FR-450-AC-8")]
-    fn exact_value_type_spelling(&self, alias: &str, value_type: &ValueType) -> String {
+    fn exact_value_type_spelling(
+        &self,
+        alias: &str,
+        value_type: &ValueType,
+        exact: Exact<'_>,
+    ) -> Result<String, Stop> {
         if matches!(value_type, ValueType::Rational(_)) {
             if let Some(model) = self.model_names.read(alias, None) {
-                let scope = self.scope.in_source(None);
+                let scope = self.scope.in_source(None, exact);
                 for name in model.exports.keys() {
                     let spelling = format!("{alias}::{}", name.as_str());
                     if matches!(scope.named_types(&spelling), [ty] if ty == value_type) {
-                        return spelling;
+                        return Ok(spelling);
                     }
                 }
             }
@@ -812,7 +854,7 @@ impl SourceCheckedGraph {
                         })
                     })
             {
-                return format!("Reference<{name}>");
+                return Ok(format!("Reference<{name}>"));
             }
         }
         let view = self
@@ -820,11 +862,19 @@ impl SourceCheckedGraph {
             .get(alias)
             .or_else(|| self.selected_model_views().values().next());
         view.map_or_else(
-            || format!("{value_type:?}"),
+            || {
+                crate::model::spelling::structural_spelling(
+                    value_type,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+            },
             |view| {
                 crate::model::spelling::resolved_fsl_spelling(
                     value_type,
                     view.model_index().source_spellings(),
+                    exact.bounds(),
+                    exact.storage(),
                 )
             },
         )
@@ -962,6 +1012,7 @@ impl SourceCheckedGraph {
         key: &AbstractionKey,
         expected_type: &NodeKey,
         view: &ValueView,
+        exact: Exact<'_>,
     ) -> Result<(), Box<AbstractionRefusal>> {
         if expected_type != &view.type_node {
             return Err(Box::new(AbstractionRefusal::ValueViewTypeMismatch {
@@ -1002,16 +1053,18 @@ impl SourceCheckedGraph {
         };
         for (name, member) in &view.members {
             let Some(member_type) = declared.get(name) else {
-                let entry = Identifier::new(name).map_or_else(
-                    |_| MalformedEntry::UnknownTuplePosition(name.clone()),
+                let entry = value_member_entry(
+                    name,
+                    exact,
                     MalformedEntry::UnknownValueMember,
-                );
+                    MalformedEntry::UnknownTuplePosition,
+                )?;
                 return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
                     key: key.clone(),
                     entry,
                 }));
             };
-            self.validate_value_view(key, member_type, &member.view)?;
+            self.validate_value_view(key, member_type, &member.view, exact)?;
         }
         Ok(())
     }
@@ -1020,6 +1073,7 @@ impl SourceCheckedGraph {
     fn validate_binding_value_views(
         &self,
         binding: &AuthoredBinding,
+        exact: Exact<'_>,
     ) -> Result<(), Box<AbstractionRefusal>> {
         let type_node = |object: &NodeKey, member: &str| {
             self.source_value_member_node(object, member)
@@ -1056,7 +1110,7 @@ impl SourceCheckedGraph {
                             entry: MalformedEntry::UnknownField(field.clone()),
                         })
                     })?;
-                    self.validate_value_view(&binding.key(), &expected, view)?;
+                    self.validate_value_view(&binding.key(), &expected, view, exact)?;
                 }
                 Ok(())
             }
@@ -1076,7 +1130,7 @@ impl SourceCheckedGraph {
                                 entry: MalformedEntry::UnknownParameter(parameter.clone()),
                             })
                         })?;
-                    self.validate_value_view(&binding.key(), &expected, view)?;
+                    self.validate_value_view(&binding.key(), &expected, view, exact)?;
                 }
                 if let Some(view) = &views.result {
                     let expected = self
@@ -1087,7 +1141,7 @@ impl SourceCheckedGraph {
                                 entry: MalformedEntry::ResultViewForUnit,
                             })
                         })?;
-                    self.validate_value_view(&binding.key(), expected, view)?;
+                    self.validate_value_view(&binding.key(), expected, view, exact)?;
                 }
                 Ok(())
             }
@@ -1136,9 +1190,11 @@ impl SourceCheckedGraph {
     ///
     /// # Errors
     ///
-    /// Every refused name and binding.
+    /// Every refused name and binding; a stop under `exact` ends the check
+    /// as [`AbstractionRefusal::Stopped`].
     pub(super) fn check_declared_abstraction(
         &self,
+        exact: Exact<'_>,
     ) -> Result<Option<CheckedAbstractionRelation>, Vec<(usize, AbstractionRefusal)>> {
         if self.abstractions.is_empty() {
             return Ok(None);
@@ -1151,10 +1207,9 @@ impl SourceCheckedGraph {
                 declaration
                     .bindings
                     .iter()
-                    .map(move |binding| (index, self.authored_binding(binding)))
-            })
-            .collect();
-        let relation = self.check_resolved(items)?;
+                    .map(move |binding| (index, self.authored_binding(binding, exact)))
+            });
+        let relation = self.check_resolved(items, exact)?;
         let sites = (0..self.abstractions.len())
             .map(|index| self.abstraction_location(index))
             .collect();
@@ -1169,9 +1224,10 @@ impl SourceCheckedGraph {
         form: Option<&ValueViewForm>,
         key: &AbstractionKey,
         seen: &mut BTreeSet<NodeKey>,
+        exact: Exact<'_>,
     ) -> Result<ValueView, Box<AbstractionRefusal>> {
         if let Some(form) = form {
-            if !self.value_view_type_matches(expected_type, &form.value_type) {
+            if !self.value_view_type_matches(expected_type, &form.value_type, exact)? {
                 return Err(Box::new(AbstractionRefusal::ValueViewTypeMismatch {
                     key: key.clone(),
                     span: form.value_type.span,
@@ -1211,13 +1267,14 @@ impl SourceCheckedGraph {
                 })
                 .unwrap_or_default()
         };
-        let tuple_members = matches!(
-            expected_type,
-            ValueType::Composite(key)
-                if self.scope.types().composite(key.clone()).is_some_and(|declaration| {
-                    matches!(declaration.shape(), CompositeShape::Tuple(_))
-                })
-        );
+        let tuple_members = match expected_type {
+            ValueType::Composite(key) => self
+                .scope
+                .types()
+                .composite(key, exact.bounds(), exact.storage())?
+                .is_some_and(|declaration| matches!(declaration.shape(), CompositeShape::Tuple(_))),
+            _ => false,
+        };
         let mut members = BTreeMap::new();
         let mut consumed = BTreeSet::new();
         let mut authored_names = BTreeSet::new();
@@ -1226,7 +1283,7 @@ impl SourceCheckedGraph {
             for member in &form.members {
                 let name = &member.member.name;
                 if (tuple_members && !canonical_tuple_position(name))
-                    || (!tuple_members && Identifier::new(name).is_err())
+                    || (!tuple_members && exact.identifier(name)?.is_none())
                 {
                     return Err(Box::new(AbstractionRefusal::UnresolvedName {
                         package: None,
@@ -1235,10 +1292,12 @@ impl SourceCheckedGraph {
                     }));
                 }
                 if !authored_names.insert(name.clone()) {
-                    let entry = Identifier::new(name).map_or_else(
-                        |_| MalformedEntry::DuplicateTuplePosition(name.clone()),
+                    let entry = value_member_entry(
+                        name,
+                        exact,
                         MalformedEntry::DuplicateValueMember,
-                    );
+                        MalformedEntry::DuplicateTuplePosition,
+                    )?;
                     return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
                         key: key.clone(),
                         entry,
@@ -1264,7 +1323,7 @@ impl SourceCheckedGraph {
         }
         for (name, child_type) in declared {
             if (tuple_members && !canonical_tuple_position(&name))
-                || (!tuple_members && Identifier::new(&name).is_err())
+                || (!tuple_members && exact.identifier(&name)?.is_none())
             {
                 return Err(Box::new(AbstractionRefusal::Internal(InternalFault::new(
                     "check.abstraction",
@@ -1303,15 +1362,21 @@ impl SourceCheckedGraph {
             }
             let nested_form = explicit.and_then(|member| member.view.as_ref());
             let child_value_type = self
-                .composite_member_type(expected_type, &name)
+                .composite_member_type(expected_type, &name, exact)?
                 .ok_or_else(|| {
                     Box::new(AbstractionRefusal::Internal(InternalFault::new(
                         "check.abstraction",
                         "recursive-value-member-has-checked-type",
                     )))
                 })?;
-            let nested =
-                self.authored_value_view(&child_type, &child_value_type, nested_form, key, seen)?;
+            let nested = self.authored_value_view(
+                &child_type,
+                &child_value_type,
+                nested_form,
+                key,
+                seen,
+                exact,
+            )?;
             members.insert(
                 name,
                 ValueViewMember {
@@ -1324,10 +1389,12 @@ impl SourceCheckedGraph {
             for member in &form.members {
                 let name = &member.member.name;
                 if !consumed.contains(name) {
-                    let entry = Identifier::new(name).map_or_else(
-                        |_| MalformedEntry::UnknownTuplePosition(name.clone()),
+                    let entry = value_member_entry(
+                        name,
+                        exact,
                         MalformedEntry::UnknownValueMember,
-                    );
+                        MalformedEntry::UnknownTuplePosition,
+                    )?;
                     return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
                         key: key.clone(),
                         entry,
@@ -1342,38 +1409,59 @@ impl SourceCheckedGraph {
         })
     }
 
-    fn composite_member_type(&self, value_type: &ValueType, member: &str) -> Option<ValueType> {
-        match value_type {
-            ValueType::Option(inner) => self.composite_member_type(inner, member),
-            ValueType::Enum(_) => Some(value_type.clone()),
+    /// The checked type of `member` of `value_type`, copied under `exact`.
+    fn composite_member_type(
+        &self,
+        value_type: &ValueType,
+        member: &str,
+        exact: Exact<'_>,
+    ) -> Result<Option<ValueType>, Stop> {
+        let copy =
+            |value_type: &ValueType| value_type.checked_copy(exact.bounds(), exact.storage());
+        let member_type = match value_type {
+            ValueType::Option(inner) => return self.composite_member_type(inner, member, exact),
+            ValueType::Enum(_) => Some(value_type),
             ValueType::Rational(_) if matches!(member, "numerator" | "denominator") => {
-                Some(ValueType::Integer)
+                return Ok(Some(ValueType::Integer));
             }
             ValueType::Composite(declaration) => {
-                let composite = self.scope.types().composite(declaration.clone())?;
+                let Some(composite) =
+                    self.scope
+                        .types()
+                        .composite(declaration, exact.bounds(), exact.storage())?
+                else {
+                    return Ok(None);
+                };
                 match composite.shape() {
                     CompositeShape::Record(fields) => fields
                         .iter()
                         .find(|field| field.name() == member)
-                        .map(|field| field.value_type().clone()),
+                        .map(|field| field.value_type()),
                     CompositeShape::Tuple(positions) => member
                         .parse::<usize>()
                         .ok()
-                        .and_then(|position| positions.get(position).cloned()),
+                        .and_then(|position| positions.get(position)),
                     CompositeShape::Union(_) => None,
                 }
             }
             _ => None,
-        }
+        };
+        member_type.map(copy).transpose()
     }
 
+    /// Whether `form` resolves to `expected`; a stop resolving it is the
+    /// stop, never a mismatch.
     #[implements("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1")]
-    fn value_view_type_matches(&self, expected: &ValueType, form: &fsl_forms::TypeForm) -> bool {
-        let location = Location::root(Origin::TypeDeclaration {
-            name: "abstraction value view".to_owned(),
-        });
-        super::type_form::resolve_type_form(&self.scope.in_source(None), form, &location)
-            .is_ok_and(|resolved| &resolved == expected)
+    fn value_view_type_matches(
+        &self,
+        expected: &ValueType,
+        form: &fsl_forms::TypeForm,
+        exact: Exact<'_>,
+    ) -> Result<bool, Stop> {
+        Ok(
+            super::type_form::resolve_type_or_stop(&self.scope.in_source(None, exact), form)?
+                .is_some_and(|resolved| &resolved == expected),
+        )
     }
 
     /// One written binding as an [`AuthoredBinding`], its names resolved.
@@ -1383,6 +1471,7 @@ impl SourceCheckedGraph {
     fn authored_binding(
         &self,
         binding: &AbstractionBindingForm,
+        exact: Exact<'_>,
     ) -> Result<AuthoredBinding, Box<AbstractionRefusal>> {
         let unresolved = |name: &NameForm| {
             Box::new(AbstractionRefusal::UnresolvedName {
@@ -1402,14 +1491,20 @@ impl SourceCheckedGraph {
                 .and_then(|model| model.exports.get(name))
                 .cloned()
         };
-        let identifier = |name: &fsl_forms::DeclaredName| {
-            Identifier::new(&name.name).map_err(|_| {
-                Box::new(AbstractionRefusal::UnresolvedName {
-                    package: None,
-                    name: name.name.clone(),
-                    span: name.span,
+        let identifier =
+            |name: &fsl_forms::DeclaredName| -> Result<Identifier, Box<AbstractionRefusal>> {
+                exact.identifier(&name.name)?.ok_or_else(|| {
+                    Box::new(AbstractionRefusal::UnresolvedName {
+                        package: None,
+                        name: name.name.clone(),
+                        span: name.span,
+                    })
                 })
-            })
+            };
+        let model_key = |name: &NameForm| -> Result<DeclarationKey, Box<AbstractionRefusal>> {
+            name_parts(name, 2, exact)?
+                .and_then(|parts| export(&parts[0], &parts[1]))
+                .ok_or_else(|| unresolved(name))
         };
         let invalid_rust_spelling =
             |key: AbstractionKey, spelling: &fsl_forms::RustSpelling, defect: super::PathDefect| {
@@ -1425,9 +1520,7 @@ impl SourceCheckedGraph {
             };
         match binding {
             AbstractionBindingForm::Object(form) => {
-                let key = name_parts(&form.model_type, 2)
-                    .and_then(|parts| export(&parts[0], &parts[1]))
-                    .ok_or_else(|| unresolved(&form.model_type))?;
+                let key = model_key(&form.model_type)?;
                 let abstraction_key = AbstractionKey::Object(key.clone());
                 if let Some(defect) = super::path_defect(&form.rust_type.text) {
                     return Err(invalid_rust_spelling(
@@ -1508,7 +1601,6 @@ impl SourceCheckedGraph {
                         )))
                     })?
                     .into_iter()
-                    .map(|(field, type_node)| (field, type_node))
                     .collect::<BTreeMap<_, _>>();
                 let object_context = self.checked.object_types().get(&key).ok_or_else(|| {
                     Box::new(AbstractionRefusal::Internal(InternalFault::new(
@@ -1535,7 +1627,8 @@ impl SourceCheckedGraph {
                         let spelling = self.exact_value_type_spelling(
                             view_alias(&form.model_type.name),
                             value_type,
-                        );
+                            exact,
+                        )?;
                         return Err(Box::new(AbstractionRefusal::MissingRequiredValueView {
                             key: abstraction_key.clone(),
                             member: name,
@@ -1574,6 +1667,7 @@ impl SourceCheckedGraph {
                                 field.view.as_ref(),
                                 &abstraction_key,
                                 &mut BTreeSet::new(),
+                                exact,
                             )?,
                         ))
                     })
@@ -1589,9 +1683,7 @@ impl SourceCheckedGraph {
                 })
             }
             AbstractionBindingForm::Population(form) => {
-                let key = name_parts(&form.population, 2)
-                    .and_then(|parts| export(&parts[0], &parts[1]))
-                    .ok_or_else(|| unresolved(&form.population))?;
+                let key = model_key(&form.population)?;
                 if let Some(defect) = super::path_defect(&form.collection.text) {
                     return Err(invalid_rust_spelling(
                         AbstractionKey::Population(key.clone()),
@@ -1607,9 +1699,7 @@ impl SourceCheckedGraph {
                 })
             }
             AbstractionBindingForm::Relationship(form) => {
-                let key = name_parts(&form.relationship, 2)
-                    .and_then(|parts| export(&parts[0], &parts[1]))
-                    .ok_or_else(|| unresolved(&form.relationship))?;
+                let key = model_key(&form.relationship)?;
                 let abstraction_key = AbstractionKey::Relationship(key.clone());
                 let record = self
                     .selected_model_views()
@@ -1723,8 +1813,8 @@ impl SourceCheckedGraph {
                 })
             }
             AbstractionBindingForm::Frame(form) => {
-                let parts =
-                    name_parts(&form.operation, 3).ok_or_else(|| unresolved(&form.operation))?;
+                let parts = name_parts(&form.operation, 3, exact)?
+                    .ok_or_else(|| unresolved(&form.operation))?;
                 let declaring =
                     export(&parts[0], &parts[1]).ok_or_else(|| unresolved(&form.operation))?;
                 let key = OperationKey {
@@ -1799,7 +1889,9 @@ impl SourceCheckedGraph {
                     self.scope.types(),
                     context_id,
                     key.operation.as_str(),
-                )
+                    exact.bounds(),
+                    exact.storage(),
+                )?
                 else {
                     return Err(Box::new(AbstractionRefusal::MissingDeclaration {
                         key: abstraction_key.clone(),
@@ -1830,7 +1922,8 @@ impl SourceCheckedGraph {
                             let spelling = self.exact_value_type_spelling(
                                 view_alias(&form.operation.name),
                                 value_type,
-                            );
+                                exact,
+                            )?;
                             return Err(Box::new(AbstractionRefusal::MissingRequiredValueView {
                                 key: abstraction_key.clone(),
                                 member: name.clone(),
@@ -1858,6 +1951,7 @@ impl SourceCheckedGraph {
                                 parameter.view.as_ref(),
                                 &abstraction_key,
                                 &mut BTreeSet::new(),
+                                exact,
                             )?,
                         ))
                     })
@@ -1868,10 +1962,11 @@ impl SourceCheckedGraph {
                             let spelling = self.exact_value_type_spelling(
                                 view_alias(&form.operation.name),
                                 value_type,
-                            );
+                                exact,
+                            )?;
                             return Err(Box::new(AbstractionRefusal::MissingRequiredValueView {
                                 key: abstraction_key.clone(),
-                                member: Identifier::new("result").map_err(|_| {
+                                member: exact.identifier("result")?.ok_or_else(|| {
                                     Box::new(AbstractionRefusal::Internal(InternalFault::new(
                                         "check.abstraction",
                                         "result-name-is-an-identifier",
@@ -1897,6 +1992,7 @@ impl SourceCheckedGraph {
                             form.result_view.as_ref(),
                             &abstraction_key,
                             &mut BTreeSet::new(),
+                            exact,
                         )?)
                     }
                     None if form.result_view.is_some() => {
@@ -1930,46 +2026,49 @@ impl SourceCheckedGraph {
     ///
     /// # Errors
     ///
-    /// Every [`AbstractionRefusal`] of the bindings.
+    /// Every [`AbstractionRefusal`] of the bindings, or the one
+    /// [`AbstractionRefusal::Stopped`] that ended the check under `bounds`
+    /// and `storage`.
     #[implements("FSpec-FR-451-AC-1")]
     pub fn check_abstraction(
         &self,
         bindings: &[AuthoredBinding],
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<CheckedAbstractionRelation, Vec<AbstractionRefusal>> {
-        let items = bindings
-            .iter()
-            .map(|binding| ((), Ok(binding.clone())))
-            .collect();
-        self.check_resolved(items)
+        let items = bindings.iter().map(|binding| ((), Ok(binding.clone())));
+        self.check_resolved(items, Exact::new(bounds, storage))
             .map_err(|found| found.into_iter().map(|(_, refusal)| refusal).collect())
     }
 
     /// As [`Self::check_abstraction`] over bindings whose names may have
     /// failed to resolve, each tagged with where it was written: refusals
-    /// come in the order of `items`, each with its binding's tag.
+    /// come in the order of `items`, each with its binding's tag. A stop
+    /// ends the check as the one refusal.
     #[implements("FSpec-FR-451-AC-1")]
     fn check_resolved<T: Copy>(
         &self,
-        items: Vec<(T, Result<AuthoredBinding, Box<AbstractionRefusal>>)>,
+        items: impl IntoIterator<Item = (T, Result<AuthoredBinding, Box<AbstractionRefusal>>)>,
+        exact: Exact<'_>,
     ) -> Result<CheckedAbstractionRelation, Vec<(T, AbstractionRefusal)>> {
         let mut accepted: BTreeMap<AbstractionKey, AuthoredBinding> = BTreeMap::new();
         let mut refusals = Vec::new();
         for (tag, item) in items {
-            let binding = match item {
+            let admitted = item.and_then(|binding| {
+                self.admit_binding(&binding, exact)?;
+                self.validate_binding_value_views(&binding, exact)?;
+                Ok(binding)
+            });
+            let binding = match admitted {
                 Ok(binding) => binding,
+                Err(refusal) if matches!(*refusal, AbstractionRefusal::Stopped(_)) => {
+                    return Err(vec![(tag, *refusal)]);
+                }
                 Err(refusal) => {
                     refusals.push((tag, *refusal));
                     continue;
                 }
             };
-            if let Err(refusal) = self.admit_binding(&binding) {
-                refusals.push((tag, *refusal));
-                continue;
-            }
-            if let Err(refusal) = self.validate_binding_value_views(&binding) {
-                refusals.push((tag, *refusal));
-                continue;
-            }
             match accepted.entry(binding.key()) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
                     slot.insert(binding);
@@ -2032,7 +2131,11 @@ impl SourceCheckedGraph {
     /// Whether `binding` is admissible on its own: its Rust spellings are
     /// valid, its key resolves and its maps are well formed.
     #[implements("FR-304-AC-6")]
-    fn admit_binding(&self, binding: &AuthoredBinding) -> Result<(), Box<AbstractionRefusal>> {
+    fn admit_binding(
+        &self,
+        binding: &AuthoredBinding,
+        exact: Exact<'_>,
+    ) -> Result<(), Box<AbstractionRefusal>> {
         validate_binding_rust_syntax(binding)?;
         let missing = |key: AbstractionKey| {
             Box::new(AbstractionRefusal::MissingDeclaration {
@@ -2060,7 +2163,7 @@ impl SourceCheckedGraph {
                     .object_types()
                     .get(key)
                     .ok_or_else(|| unresolved(key, MalformedEntry::NotAnObjectType))?;
-                if !self.is_object_type_node(key) {
+                if !self.is_object_type_node(key, exact)? {
                     return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
                         key: binding.key(),
                         entry: MalformedEntry::NotAnObjectType,
@@ -2112,7 +2215,7 @@ impl SourceCheckedGraph {
                     .object_types()
                     .get(&key.declaring)
                     .ok_or_else(|| unresolved(&key.declaring, MalformedEntry::NotAnObjectType))?;
-                if !self.is_object_type_node(&key.declaring) {
+                if !self.is_object_type_node(&key.declaring, exact)? {
                     return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
                         key: binding.key(),
                         entry: MalformedEntry::NotAnObjectType,
@@ -2125,7 +2228,9 @@ impl SourceCheckedGraph {
                     self.scope.types(),
                     context.clone(),
                     key.operation.as_str(),
-                )
+                    exact.bounds(),
+                    exact.storage(),
+                )?
                 else {
                     return Err(missing(binding.key()));
                 };
@@ -2156,7 +2261,7 @@ impl SourceCheckedGraph {
                     .find(|(name, _)| !value.parameters.keys().any(|bound| bound.as_str() == name))
                 {
                     return Err(malformed(MalformedEntry::OmittedParameter(
-                        Identifier::new(omitted).map_err(|_| {
+                        exact.identifier(omitted)?.ok_or_else(|| {
                             Box::new(AbstractionRefusal::Internal(InternalFault::new(
                                 "check.abstraction",
                                 "operation-parameter-is-an-identifier",
@@ -2192,11 +2297,21 @@ impl SourceCheckedGraph {
     /// Whether the node of `declaration` is a `model`/`object_type` node, the
     /// only target kind FSpec FR-451 admits: a systems interface is an object
     /// type record whose node is another form.
-    fn is_object_type_node(&self, declaration: &DeclarationKey) -> bool {
+    /// A key the kernel refuses for its content names no such node; any
+    /// other stop is the stop.
+    fn is_object_type_node(
+        &self,
+        declaration: &DeclarationKey,
+        exact: Exact<'_>,
+    ) -> Result<bool, Stop> {
         let Some(node) = self.checked.object_nodes().get(declaration) else {
-            return false;
+            return Ok(false);
         };
-        object_type_node_key(declaration).is_ok_and(|plain| plain == *node)
+        match object_type_node_key(declaration, exact.bounds(), exact.storage()) {
+            Ok(plain) => Ok(plain == *node),
+            Err(Stop::Semantic(_)) => Ok(false),
+            Err(stop) => Err(stop),
+        }
     }
 
     /// FR-305: the nodes of the frame of the operation `key` names, when a
@@ -2223,14 +2338,26 @@ impl SourceCheckedGraph {
     ///
     /// # Errors
     ///
-    /// An internal fault when a reference names a declaration the package
-    /// does not hold.
+    /// The [`Stop`] of reading the operation name under `bounds` and
+    /// `storage`; inside it, an internal fault when a reference names a
+    /// declaration the package does not hold.
     #[implements("FR-307-AC-5", "FR-307-AC-7")]
     pub fn item_elements(
         &self,
         item: &OccurrenceKey,
-    ) -> Option<Result<BTreeSet<AbstractionKey>, InternalFault>> {
-        let references = self.requirements.get(item)?.references();
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Result<BTreeSet<AbstractionKey>, InternalFault>>, Stop> {
+        let Some(record) = self.requirements.get(item) else {
+            return Ok(None);
+        };
+        let references = record.references();
+        let operation = match &references.operation {
+            Some((declaring, name)) => {
+                Some((declaring, Exact::new(bounds, storage).identifier(name)?))
+            }
+            None => None,
+        };
         let fault = |invariant| InternalFault::new("check.item-elements", invariant);
         let object = |id| {
             self.checked
@@ -2253,18 +2380,18 @@ impl SourceCheckedGraph {
                     .ok_or_else(|| fault("referenced-population-is-admitted"))?;
                 elements.insert(AbstractionKey::Population(key));
             }
-            if let Some((declaring, name)) = &references.operation {
+            if let Some((declaring, name)) = operation {
                 let declaring = object(declaring.clone())?;
                 elements.insert(AbstractionKey::Object(declaring.clone()));
                 elements.insert(AbstractionKey::Frame(OperationKey {
                     declaring,
-                    operation: Identifier::new(name)
-                        .map_err(|_| fault("referenced-operation-name-is-an-identifier"))?,
+                    operation: name
+                        .ok_or_else(|| fault("referenced-operation-name-is-an-identifier"))?,
                 }));
             }
             Ok(())
         })();
-        Some(resolved.map(|()| elements))
+        Ok(Some(resolved.map(|()| elements)))
     }
 
     /// FR-940: the model object-type nodes recorded by a requirement item, without
@@ -2447,7 +2574,7 @@ impl SourceCheckedGraph {
 /// The nodes the emitter writes for a checked relation (FSpec FR-451,
 /// FR-306): the one `correspondence`/`abstraction_relation` node, and the
 /// `model`/`object_type` and `relation`/`population` nodes it names that the checked graph does not hold.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct AbstractionNodes {
     relation: SemanticNode,
     support: Vec<SemanticNode>,
@@ -2514,6 +2641,36 @@ pub enum AbstractionNodeRefusal {
     /// A binding's kind disagrees with its key's: a broken check invariant.
     #[error("a check invariant is broken: {0:?}")]
     Internal(Box<InternalFault>),
+}
+
+/// Why [`SourceCheckedGraph::abstraction_nodes`] produced no nodes: the
+/// relation's refusal, or the kernel stop that ended keying a node.
+enum NodesFailure {
+    Refused(AbstractionNodeRefusal),
+    Stopped(Stop),
+}
+
+impl NodesFailure {
+    /// A key the kernel refused for its content is `refused`; any other stop
+    /// ends the work as the stop it is.
+    fn keyed(stop: Stop, refused: AbstractionNodeRefusal) -> Self {
+        match stop {
+            Stop::Semantic(_) => Self::Refused(refused),
+            stop => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<AbstractionNodeRefusal> for NodesFailure {
+    fn from(refusal: AbstractionNodeRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<NodeKeyRefusal> for NodesFailure {
+    fn from(refusal: NodeKeyRefusal) -> Self {
+        Self::Refused(refusal.into())
+    }
 }
 
 /// Separates a broken check invariant from an authored, typed refusal.
@@ -2597,7 +2754,6 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod syntax_tests {
     use super::*;
-    use filament_exact::Identifier;
     use std::collections::BTreeMap;
 
     #[ix_trace_rs::trace("FR-304-AC-6")]
@@ -2607,10 +2763,10 @@ mod syntax_tests {
             package: "example/shop".to_owned(),
             node: "Order".to_owned(),
         };
-        let field = Identifier::new("id").expect("field key is an identifier");
+        let field = crate::check::test_exact::identifier("id");
         let operation = OperationKey {
             declaring: model.clone(),
-            operation: Identifier::new("pay").expect("operation key is an identifier"),
+            operation: crate::check::test_exact::identifier("pay"),
         };
         let bindings = [
             AuthoredBinding::Object {
@@ -2690,13 +2846,28 @@ impl SourceCheckedGraph {
     ///
     /// # Errors
     ///
-    /// An [`AbstractionNodeRefusal`] when a binding names no object type node
-    /// or a Rust path has no segments.
+    /// The kernel [`Stop`] of keying a node under `bounds` and `storage`;
+    /// inside it, an [`AbstractionNodeRefusal`] when a binding names no
+    /// object type node or a Rust path has no segments.
     #[implements("FSpec-FR-451-AC-1", "FR-307-AC-5")]
     pub fn abstraction_nodes(
         &self,
         relation: &CheckedAbstractionRelation,
-    ) -> Result<AbstractionNodes, AbstractionNodeRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<AbstractionNodes, AbstractionNodeRefusal>, Stop> {
+        match self.relation_nodes(relation, Exact::new(bounds, storage)) {
+            Ok(nodes) => Ok(Ok(nodes)),
+            Err(NodesFailure::Refused(refusal)) => Ok(Err(refusal)),
+            Err(NodesFailure::Stopped(stop)) => Err(stop),
+        }
+    }
+
+    fn relation_nodes(
+        &self,
+        relation: &CheckedAbstractionRelation,
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<AbstractionNodes, NodesFailure> {
         let mut support = Support::default();
         let mut objects = Vec::new();
         let mut populations = Vec::new();
@@ -2705,7 +2876,7 @@ impl SourceCheckedGraph {
         for (key, binding) in relation.iter() {
             match (key, binding) {
                 (AbstractionKey::Object(declaration), CheckedBinding::Object(value)) => {
-                    let target = self.object_target(declaration, &mut support)?;
+                    let target = self.object_target(declaration, &mut support, exact)?;
                     let value_types = self
                         .source_value_members(&target)
                         .or_else(|| {
@@ -2726,7 +2897,6 @@ impl SourceCheckedGraph {
                             )))
                         })?
                         .into_iter()
-                        .map(|(name, type_node)| (name, type_node))
                         .collect::<BTreeMap<_, _>>();
                     let authored_views = relation
                         .value_views(&AbstractionKey::Object(declaration.clone()))
@@ -2764,7 +2934,7 @@ impl SourceCheckedGraph {
                 }
                 (AbstractionKey::Population(declaration), CheckedBinding::Population(value)) => {
                     populations.push(PopulationEntry::new(
-                        self.population_target(declaration, &mut support)?,
+                        self.population_target(declaration, &mut support, exact)?,
                         rust_path(&value.collection)?,
                     ));
                 }
@@ -2773,7 +2943,7 @@ impl SourceCheckedGraph {
                     CheckedBinding::Relationship(value),
                 ) => {
                     relationships.push(RelationshipEntry::new(
-                        self.relationship_target(declaration, &mut support)?,
+                        self.relationship_target(declaration, &mut support, exact)?,
                         rust_path(&value.collection)?,
                         value.source.as_str().to_owned(),
                         value.target.as_str().to_owned(),
@@ -2789,7 +2959,7 @@ impl SourceCheckedGraph {
                 }
                 (AbstractionKey::Frame(operation), CheckedBinding::Frame(checked)) => {
                     let value = checked.binding();
-                    let context = self.object_target(&operation.declaring, &mut support)?;
+                    let context = self.object_target(&operation.declaring, &mut support, exact)?;
                     let authored_views =
                         relation.value_views(&AbstractionKey::Frame(operation.clone()));
                     let result_type_node =
@@ -2801,11 +2971,11 @@ impl SourceCheckedGraph {
                         }
                         (None, None) => None,
                         (None, Some(_)) => {
-                            return Err(AbstractionNodeRefusal::Internal(Box::new(
-                                InternalFault::new(
+                            return Err(NodesFailure::Refused(AbstractionNodeRefusal::Internal(
+                                Box::new(InternalFault::new(
                                     "check.abstraction",
                                     "unit-operation-has-no-result-view",
-                                ),
+                                )),
                             )));
                         }
                     };
@@ -2860,8 +3030,11 @@ impl SourceCheckedGraph {
                     | CheckedBinding::Relationship(_)
                     | CheckedBinding::Frame(_),
                 ) => {
-                    return Err(AbstractionNodeRefusal::Internal(Box::new(
-                        InternalFault::new("check.abstraction", "binding-kind-matches-key-kind"),
+                    return Err(NodesFailure::Refused(AbstractionNodeRefusal::Internal(
+                        Box::new(InternalFault::new(
+                            "check.abstraction",
+                            "binding-kind-matches-key-kind",
+                        )),
                     )));
                 }
             }
@@ -2882,8 +3055,10 @@ impl SourceCheckedGraph {
             "abstraction_relation",
             operands,
             0,
+            exact.bounds(),
+            exact.storage(),
         )
-        .map_err(|_| AbstractionNodeRefusal::UnkeyedRelation)?;
+        .map_err(|stop| NodesFailure::keyed(stop, AbstractionNodeRefusal::UnkeyedRelation))?;
         let node = SemanticNode::abstraction_relation(key, term);
         Ok(AbstractionNodes {
             relation: node,
@@ -2901,7 +3076,8 @@ impl SourceCheckedGraph {
         &self,
         declaration: &DeclarationKey,
         support: &mut Support,
-    ) -> Result<NodeKey, AbstractionNodeRefusal> {
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<NodeKey, NodesFailure> {
         let refused = || AbstractionNodeRefusal::NotAnObjectTypeNode {
             key: declaration.clone(),
         };
@@ -2916,8 +3092,11 @@ impl SourceCheckedGraph {
         }
         // A domain record whose node is not an `object_type` (a systems
         // interface) keys to another node than this content does.
-        if object_type_node_key(declaration).map_err(|_| refused())? != key {
-            return Err(refused());
+        if object_type_node_key(declaration, exact.bounds(), exact.storage())
+            .map_err(|stop| NodesFailure::keyed(stop, refused()))?
+            != key
+        {
+            return Err(refused().into());
         }
         let owner = ModelOwner::new(declaration.package.clone(), declaration.node.clone())
             .map_err(|_| refused())?;
@@ -2935,11 +3114,13 @@ impl SourceCheckedGraph {
         &self,
         declaration: &DeclarationKey,
         support: &mut Support,
-    ) -> Result<NodeKey, AbstractionNodeRefusal> {
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<NodeKey, NodesFailure> {
         let refused = || AbstractionNodeRefusal::NotAPopulationNode {
             key: declaration.clone(),
         };
-        let key = population_node_key(declaration).map_err(|_| refused())?;
+        let key = population_node_key(declaration, exact.bounds(), exact.storage())
+            .map_err(|stop| NodesFailure::keyed(stop, refused()))?;
         let owner = ModelOwner::new(declaration.package.clone(), declaration.node.clone())
             .map_err(|_| refused())?;
         let node = SemanticNode::declared(key.clone(), population_node_content(owner));
@@ -2953,7 +3134,8 @@ impl SourceCheckedGraph {
         &self,
         declaration: &DeclarationKey,
         support: &mut Support,
-    ) -> Result<NodeKey, AbstractionNodeRefusal> {
+        exact: super::exact_ops::Exact<'_>,
+    ) -> Result<NodeKey, NodesFailure> {
         let record = self
             .selected_model_views()
             .values()
@@ -2963,9 +3145,14 @@ impl SourceCheckedGraph {
             .ok_or_else(|| AbstractionNodeRefusal::NotARelationshipNode {
                 key: declaration.clone(),
             })?;
-        let key = record_node_key(record)
-            .map_err(|_| AbstractionNodeRefusal::NotARelationshipNode {
-                key: declaration.clone(),
+        let key = record_node_key(record, exact.bounds(), exact.storage())
+            .map_err(|stop| {
+                NodesFailure::keyed(
+                    stop,
+                    AbstractionNodeRefusal::NotARelationshipNode {
+                        key: declaration.clone(),
+                    },
+                )
             })?
             .ok_or_else(|| AbstractionNodeRefusal::NotARelationshipNode {
                 key: declaration.clone(),

@@ -187,7 +187,7 @@ pub(super) fn checked_prepared(
 > {
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     check_prepared(
         assemble_with_models(unit.as_bytes(), &packages).expect("unit assembles"),
         CheckMode::Linked,

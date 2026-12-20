@@ -4,8 +4,8 @@
 //! -- run on real complete-V1 source through `fsl_cst::parse` and
 //! `build_unit` (TC-889). S2 resolves no name.
 
-use filament_exact::Integer;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use fsl_forms::IntegerLiteral;
 use fsl_forms::{
     build_unit, AbstractSideForm, ArgumentForm, DeclarationForm, ExactNumberKind, ExprNode,
     FairnessSide, FormsCause, HistoryLiteralForm, ParsedUnit, RefinementForm, RefinementRowForm,
@@ -373,7 +373,7 @@ fn history_literals_and_a_strong_fairness_row_build_as_written() {
     };
     assert_eq!(
         *integer,
-        &HistoryLiteralForm::Integer(Integer::from(-3_i64))
+        &HistoryLiteralForm::Integer(IntegerLiteral::from(-3_i64))
     );
     assert_eq!(*boolean, &HistoryLiteralForm::Boolean(true));
     assert_eq!(*none, &HistoryLiteralForm::None);
@@ -385,8 +385,8 @@ fn history_literals_and_a_strong_fairness_row_build_as_written() {
         panic!("an exact literal: {exact:?}");
     };
     assert_eq!(exact.kind, ExactNumberKind::Rational);
-    assert_eq!(exact.first, Integer::from(1_i64));
-    assert_eq!(exact.second, Integer::from(2_i64));
+    assert_eq!(exact.first, IntegerLiteral::from(1_i64));
+    assert_eq!(exact.second, IntegerLiteral::from(2_i64));
     assert!(
         matches!(member, HistoryLiteralForm::EnumMember(name) if name.name == "Impl::Mode::idle")
     );

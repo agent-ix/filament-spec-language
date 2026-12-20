@@ -68,6 +68,9 @@ pub fn hybrid_term_home(site: ExpressionSite, model: usize, claim: usize) -> Hyb
 /// ranges over: the rate of `variable` when it is given, and otherwise the
 /// mode's invariant, guards, reset values and the initial conditions that
 /// name it. `None` when the locus names no term node of those expressions.
+///
+/// # Errors
+/// The kernel stop reading the locus's node key raised under `w`.
 pub fn hybrid_locus_site(
     graph: &SourceCheckedGraph,
     wire: &WireGraph,
@@ -75,11 +78,25 @@ pub fn hybrid_locus_site(
     mode: usize,
     variable: Option<usize>,
     locus: &Value,
+    w: &fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<Option<ExpressionLocus>, filament_exact::Stop> {
+    let Some((target, ordinal)) =
+        fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate(wire, locus, w)?
+    else {
+        return Ok(None);
+    };
+    Ok(locus_site(graph, (claim, mode, variable), &target, ordinal))
+}
+
+/// [`hybrid_locus_site`] at the read coordinate `(target, ordinal)`.
+fn locus_site(
+    graph: &SourceCheckedGraph,
+    (claim, mode, variable): (usize, usize, Option<usize>),
+    target: &filament_exact::NodeKey,
+    ordinal: u64,
 ) -> Option<ExpressionLocus> {
     let model_index = graph.hybrid_claims().get(claim)?.model.get();
     let model = graph.hybrid_models().get(model_index)?;
-    let (target, ordinal) =
-        fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate(wire, locus)?;
     let checked = model.modes.get(mode)?;
     let mut homes = Vec::new();
     if let Some(variable) = variable {
@@ -138,7 +155,7 @@ pub fn hybrid_locus_site(
     }
     homes.into_iter().find_map(|(home, site)| {
         graph
-            .hybrid_term_path_at_occurrence(home, &target, ordinal)
+            .hybrid_term_path_at_occurrence(home, target, ordinal)
             .map(|term| ExpressionLocus {
                 site,
                 term: TermLocus {

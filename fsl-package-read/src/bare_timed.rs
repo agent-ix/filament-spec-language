@@ -13,10 +13,8 @@ use filament_checked::model::timed::ClockId;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, TimedModelForm, ValueForm,
 };
-use filament_exact::{Integer, NodeKey, Rational, ValueType};
-use fsl_semantics::check::{
-    package_clause_operation, package_predicate_node, StateModelAssembly,
-};
+use filament_exact::{NodeKey, Rational, ValueType};
+use fsl_semantics::check::{package_clause_operation, package_predicate_node, StateModelAssembly};
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::source::{
@@ -24,13 +22,11 @@ use fsl_semantics::source::{
     package_parameter_constraint, package_parameter_reset, package_part, package_predicate,
     package_reset, package_resets, PredicateEntry, TimedModelFacts,
 };
-use std::str::FromStr;
 
 use crate::{
     bare_slot::BareSelectionFailure,
     bare_state_graph::BareStatePredicate,
     bare_term::{fault, walk_failure},
-    protocol_selection::SlotSelectionFailure,
     protocol_view::{group_member, text},
     reader_protocol_projection::BareWalker,
     BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
@@ -44,6 +40,14 @@ mod parameters;
 mod paths;
 pub(crate) mod probability;
 mod tables;
+
+/// The state model and operation table a timed model's clocks and operations
+/// are read against.
+#[derive(Clone, Copy)]
+struct ModelTables<'a> {
+    state: &'a StateModel,
+    operations: &'a OperationTable,
+}
 
 /// Whether a checked parameter's declared name is the receiver, `self`.
 #[ix_trace_rs::string_edge]
@@ -61,7 +65,7 @@ pub enum BareTimedModelFailure {
     #[error("timed guard families at {0:?} are not directly readable")]
     GuardFamilies(CheckedNodeId),
     /// The original native preparation allowance or cancellation stopped the read.
-    #[error(transparent)]
+    #[error("timed model read stopped: {0:?}")]
     Stopped(crate::input_preparation::InputPreparationStop),
     /// The original admitted expression or identity projection refusal.
     #[error("timed model projection refused: {0:?}")]
@@ -131,6 +135,8 @@ impl BarePackage<'_> {
         &self,
         expression: &CheckedNodeId,
         context: &filament_exact::EffectiveId,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PredicateEntry, BareSelectionFailure> {
         let mut pending = vec![expression.clone()];
         let mut visited = BTreeSet::new();
@@ -140,17 +146,20 @@ impl BarePackage<'_> {
                 continue;
             }
             let key = self
-                .node_key(&id)
+                .node_key(&id, bounds, storage)
+                .map_err(BareSelectionFailure::stopped("timed-predicate-node"))?
                 .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?;
             let node = self
-                .node_by_key(&key)?
+                .node_by_key(&key, bounds, storage)?
                 .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?;
             if self.package().node_kind(&id) == Some(CheckedNodeKind::Value(ValueForm::Parameter)) {
                 if group_member(&node.body, "name")
                     .and_then(text)
                     .is_some_and(is_self_name)
                 {
-                    if self.protocol_parameter_type(&id)? != ValueType::Reference(context.clone()) {
+                    if self.protocol_parameter_type(&id, bounds, storage)?
+                        != ValueType::Reference(context.clone())
+                    {
                         return Err(fault("timed-predicate-self-has-model-context"));
                     }
                     binders.push(key);
@@ -167,12 +176,14 @@ impl BarePackage<'_> {
             .map(|_| ValueType::Reference(context.clone()))
             .collect();
         self.checked_timed_predicate(
-            self.node_key(expression)
+            self.node_key(expression, bounds, storage)
+                .map_err(BareSelectionFailure::stopped("timed-predicate-node"))?
                 .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?,
             binders,
             types,
             None,
-            None,
+            bounds,
+            storage,
         )
     }
 
@@ -182,6 +193,8 @@ impl BarePackage<'_> {
     pub fn project_timed_predicate(
         &self,
         predicate: &PackagePredicate,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareStatePredicate, BareSelectionFailure> {
         let package = self.package();
         let (_, identities) = self.witness()?;
@@ -191,8 +204,12 @@ impl BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
         if predicate.slots() < predicate.binders().len() {
             return Err(fault("timed-predicate-has-all-binder-slots"));
         }
@@ -237,7 +254,8 @@ impl BarePackage<'_> {
         binders: Vec<filament_exact::NodeKey>,
         parameter_types: Vec<ValueType>,
         state_clause_owner: Option<(String, usize)>,
-        type_declaration_owner: Option<String>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PredicateEntry, BareSelectionFailure> {
         if binders.len() != parameter_types.len() {
             return Err(fault("timed-predicate-types-match-binders"));
@@ -247,14 +265,14 @@ impl BarePackage<'_> {
             binders.len(),
             binders.clone(),
             state_clause_owner.clone(),
-            type_declaration_owner.clone(),
+            None,
         );
-        let projected = self.project_timed_predicate(&provisional)?;
+        let projected = self.project_timed_predicate(&provisional, bounds, storage)?;
         let mut parameters = Vec::with_capacity(binders.len());
         let mut runtime_binders = Vec::with_capacity(binders.len());
         for (binder, value_type) in binders.iter().zip(parameter_types) {
             let node = self
-                .node_by_key(binder)?
+                .node_by_key(binder, bounds, storage)?
                 .ok_or_else(|| fault("timed-predicate-binder-is-admitted"))?;
             let name = group_member(&node.body, "name")
                 .and_then(text)
@@ -279,7 +297,7 @@ impl BarePackage<'_> {
             runtime_slots,
             runtime_binders,
             state_clause_owner,
-            type_declaration_owner,
+            None,
         );
         Ok(package_predicate(parameters, package, reads_self))
     }
@@ -332,13 +350,19 @@ impl BarePackage<'_> {
             };
             let bad = || BareTimedModelFailure::Unread(place.metadata.node_id.clone());
             for object in types.objects() {
-                pay(preparation, (original.declaring_type.len() as u128).saturating_add(1))?;
+                pay(
+                    preparation,
+                    (original.declaring_type.len() as u128).saturating_add(1),
+                )?;
                 if object.original_identity() != original.declaring_type.as_str() {
                     continue;
                 }
                 let mut declared = false;
                 for field in object.declared_clock_fields() {
-                    pay(preparation, (original.member_identity.len() as u128).saturating_add(1))?;
+                    pay(
+                        preparation,
+                        (original.member_identity.len() as u128).saturating_add(1),
+                    )?;
                     let (owner, member) = field.clock_place();
                     if member != original.member_identity.as_str() {
                         continue;
@@ -367,7 +391,10 @@ impl BarePackage<'_> {
                     let mut nested = false;
                     if place.path.len() > 1 {
                         for field in object.fields() {
-                            pay(preparation, (original.member_identity.len() as u128).saturating_add(1))?;
+                            pay(
+                                preparation,
+                                (original.member_identity.len() as u128).saturating_add(1),
+                            )?;
                             if field.original_identity() == original.member_identity.as_str() {
                                 nested = true;
                                 break;
@@ -449,11 +476,13 @@ impl BarePackage<'_> {
                 }
             }
         }
+        let bounds = preparation.bounds();
+        let storage = preparation.storage_owner();
         let declarations = self
-            .clock_declarations()
+            .clock_declarations(bounds, storage)
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         let state_clauses = self
-            .state_clause_declarations()
+            .state_clause_declarations(bounds, storage)
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         let graph_nodes: std::collections::BTreeMap<_, _> = self
             .package()
@@ -513,23 +542,44 @@ impl BarePackage<'_> {
                     .map(BareTimedModelFailure::Stopped)
                     .unwrap_or_else(bad)
             })?;
-            let model = state.direct_dense_model(&model_node).ok_or_else(bad)?;
+            let model = state
+                .direct_dense_model(&model_node, bounds, storage)
+                .map_err(BareTimedModelFailure::Stopped)?
+                .ok_or_else(bad)?;
             if !selections.insert(model.model().to_owned()) {
                 return Err(bad());
             }
+            let tables = ModelTables {
+                state,
+                operations: operation_table,
+            };
             let source = self.timed_source(
                 root,
-                &model,
-                &model_node,
-                state,
-                operation_table,
+                (&model, &model_node),
+                tables,
                 shared_region,
+                bounds,
+                storage,
             )?;
             self.join_selected_model_clock_places(root, &graph_nodes, preparation)?;
             let (places, place_clocks, joined) =
-                self.timed_places(root, &model, &declarations, &clock_size_places)?;
+                self.timed_places(
+                    root,
+                    &model,
+                    &declarations,
+                    &clock_size_places,
+                    bounds,
+                    storage,
+                )?;
             let parameter_ranges =
-                self.timed_parameter_ranges(root, &model, state, operation_table, &state_clauses)?;
+                self.timed_parameter_ranges(
+                    root,
+                    &model,
+                    tables,
+                    &state_clauses,
+                    bounds,
+                    storage,
+                )?;
             let clauses = clauses::TimedClauses {
                 package: self,
                 root,
@@ -540,11 +590,14 @@ impl BarePackage<'_> {
                 place_clocks: &place_clocks,
                 graph_nodes: &graph_nodes,
                 graph_ids_by_key: &graph_ids_by_key,
+                value_bounds: bounds,
+                storage,
             };
             let guards = clauses.guards()?;
             let resets = clauses.resets()?;
             let context = state
-                .direct_dense_model_context(&model_node)
+                .direct_dense_model_context(&model_node, bounds, storage)
+                .map_err(BareTimedModelFailure::Stopped)?
                 .ok_or_else(bad)?;
             let invariants = clauses.invariants(&context)?;
             let (urgencies, urgency_nodes) = clauses.urgencies(&context)?;
@@ -580,7 +633,8 @@ impl BarePackage<'_> {
             }
             let model = model.with_package_places(places).ok_or_else(bad)?;
             let model = model
-                .with_package_clock_parameters(&parameter_ranges)
+                .with_package_clock_parameters(&parameter_ranges, bounds, storage)
+                .map_err(BareTimedModelFailure::Stopped)?
                 .ok_or_else(bad)?;
             models.push(
                 model
@@ -637,11 +691,17 @@ impl BarePackage<'_> {
     }
 }
 
-fn package_rational(value: &str) -> Option<Rational> {
-    let (numerator, denominator) = value.split_once('/')?;
-    Rational::new(
-        Integer::from_str(numerator).ok()?,
-        Integer::from_str(denominator).ok()?,
-    )
-    .ok()
+/// The reduced rational a package `numerator/denominator` spelling names,
+/// `None` when it is not one.
+fn package_rational(
+    value: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<Rational>, filament_exact::Stop> {
+    match value.split_once('/') {
+        Some((numerator, denominator)) => {
+            crate::bare_probability::spelled_ratio(numerator, denominator, bounds, storage)
+        }
+        None => Ok(None),
+    }
 }

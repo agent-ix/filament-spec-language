@@ -22,23 +22,28 @@ use std::marker::PhantomData;
 use std::ops::ControlFlow;
 
 use super::check::SourceScope;
+use super::exact_ops::Exact;
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use filament_exact::{
     BoundedQuantityType, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType,
     DecimalType, EffectiveId, FloatType, IeeeWidth, IllTypedCause, Integer, IntegerInterval,
-    MapType, Quantity, QuantityCarrier, RationalDomain, RoundingMode, TextProfile, TextType,
-    UnitId, ValueType,
+    MapType, Outcome, Quantity, QuantityCarrier, RationalDomain, RoundingMode, SemanticStop, Stop,
+    TextProfile, TextType, UnitId, ValueType,
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::quantity::{
-    convert_quantity, ConvertedValue, QuantityTarget, UnitTable,
+    convert_quantity, ConvertedValue, IdentifiedUnit, QuantityTarget, QuantityUnit, UnitQuantity,
 };
-use fsl_forms::{BuiltinType, NameForm, TypeForm, TypeFormHead};
+use filament_semantic_value::unit::NominalUnitNode;
+use fsl_forms::{BuiltinType, IntegerLiteral, NameForm, TypeForm, TypeFormHead};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 /// What a qualified type name resolves against.
 pub(crate) trait TypeNames {
+    /// The bounds and storage the types these names resolve are built under.
+    fn exact(&self) -> Exact<'_>;
+
     /// Every type `name` binds, in resolution order. Empty when it binds
     /// none; more than one is ambiguous.
     fn named_types(&self, name: &str) -> &[ValueType];
@@ -89,29 +94,47 @@ pub(crate) trait TypeNames {
         false
     }
 
-    /// Admitted units available to source type expressions.
-    fn unit_value(&self, _id: UnitId) -> Option<filament_semantic_value::quantity::QuantityUnit> {
+    /// `read` of the admitted unit `id` available to source type
+    /// expressions; `None` when no admitted unit has that id.
+    fn with_unit<T>(&self, _id: UnitId, _read: impl FnOnce(&QuantityUnit) -> T) -> Option<T> {
         None
     }
 
-    /// The admitted nominal dimension or unit metadata retained by its owner.
-    fn nominal_unit_node(
+    /// `read` of `quantity` against the admitted units; `None` when no
+    /// admitted unit is its unit.
+    fn with_quantity<T>(
+        &self,
+        _quantity: &Quantity,
+        _read: impl FnOnce(UnitQuantity<'_>) -> T,
+    ) -> Option<T> {
+        None
+    }
+
+    /// `read` of the admitted nominal dimension or unit metadata retained by
+    /// its owner.
+    fn with_nominal_node<T>(
         &self,
         _key: &filament_exact::NodeKey,
-    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
+        _read: impl FnOnce(&NominalUnitNode) -> T,
+    ) -> Option<T> {
         None
     }
 
     /// Record a newly formed unit, or identify one already held by this scope.
-    fn retain_unit(
-        &self,
-        unit: filament_semantic_value::quantity::QuantityUnit,
-    ) -> Result<UnitId, filament_semantic_value::semantic_node::IdentityRefusal> {
-        unit.id()
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of recording it.
+    fn retain_unit(&self, unit: IdentifiedUnit) -> Result<UnitId, Stop> {
+        Ok(unit.id())
     }
 }
 
 impl TypeNames for SourceScope<'_> {
+    fn exact(&self) -> Exact<'_> {
+        self.exact
+    }
+
     fn named_types(&self, name: &str) -> &[ValueType] {
         SourceScope::named_types(self, name)
     }
@@ -124,15 +147,24 @@ impl TypeNames for SourceScope<'_> {
         self.observe_source_reference_type(name, object);
     }
 
-    fn unit_value(&self, id: UnitId) -> Option<filament_semantic_value::quantity::QuantityUnit> {
-        self.scope.types().units().get(id).cloned()
+    fn with_unit<T>(&self, id: UnitId, read: impl FnOnce(&QuantityUnit) -> T) -> Option<T> {
+        self.scope.types().units().get(id).map(read)
     }
 
-    fn nominal_unit_node(
+    fn with_quantity<T>(
+        &self,
+        quantity: &Quantity,
+        read: impl FnOnce(UnitQuantity<'_>) -> T,
+    ) -> Option<T> {
+        self.scope.types().units().resolve(quantity).map(read)
+    }
+
+    fn with_nominal_node<T>(
         &self,
         key: &filament_exact::NodeKey,
-    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
-        self.scope.types().units().nominal_node(key).cloned()
+        read: impl FnOnce(&NominalUnitNode) -> T,
+    ) -> Option<T> {
+        self.scope.types().units().nominal_node(key).map(read)
     }
 
     fn unit_named(&self, name: &str) -> Option<UnitId> {
@@ -164,6 +196,10 @@ impl<'a> CaptureTypeNames<'a> {
 }
 
 impl TypeNames for CaptureTypeNames<'_> {
+    fn exact(&self) -> Exact<'_> {
+        self.names.exact()
+    }
+
     fn named_types(&self, name: &str) -> &[ValueType] {
         self.names.named_types(name)
     }
@@ -188,15 +224,24 @@ impl TypeNames for CaptureTypeNames<'_> {
         self.names.unbounded_rational(name)
     }
 
-    fn unit_value(&self, id: UnitId) -> Option<filament_semantic_value::quantity::QuantityUnit> {
-        self.names.unit_value(id)
+    fn with_unit<T>(&self, id: UnitId, read: impl FnOnce(&QuantityUnit) -> T) -> Option<T> {
+        self.names.with_unit(id, read)
     }
 
-    fn nominal_unit_node(
+    fn with_quantity<T>(
+        &self,
+        quantity: &Quantity,
+        read: impl FnOnce(UnitQuantity<'_>) -> T,
+    ) -> Option<T> {
+        self.names.with_quantity(quantity, read)
+    }
+
+    fn with_nominal_node<T>(
         &self,
         key: &filament_exact::NodeKey,
-    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
-        self.names.nominal_unit_node(key)
+        read: impl FnOnce(&NominalUnitNode) -> T,
+    ) -> Option<T> {
+        self.names.with_nominal_node(key, read)
     }
 
     fn step_identity_package(&self) -> Option<&str> {
@@ -240,25 +285,30 @@ pub struct IntegerOutsideI128 {
 }
 
 impl IntegerOutsideI128 {
-    /// `Some` when `value` lies outside `i128::MIN..=i128::MAX`.
-    pub(crate) fn of(site: IntegerSite, value: &Integer) -> Option<Self> {
-        let limit = if *value < Integer::from(i128::MIN) {
-            I128Limit::Min
-        } else if *value > Integer::from(i128::MAX) {
-            I128Limit::Max
-        } else {
+    /// `Some` when the literal `value` lies outside `i128::MIN..=i128::MAX`.
+    /// The literal's canonical spelling is read as written: one past either
+    /// limit has more digits or a larger magnitude than i128 holds.
+    #[ix_trace_rs::string_edge]
+    pub(crate) fn of(site: IntegerSite, value: &IntegerLiteral) -> Option<Self> {
+        let text = value.as_str();
+        if text.parse::<i128>().is_ok() {
             return None;
+        }
+        let limit = if text.starts_with('-') {
+            I128Limit::Min
+        } else {
+            I128Limit::Max
         };
         Some(Self {
             site,
-            value: value.to_string(),
+            value: text.to_owned(),
             limit,
         })
     }
 }
 
 /// Why a type form did not resolve.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TypeFormFault {
     /// An unqualified name binds no type.
     MissingName(String),
@@ -312,6 +362,9 @@ pub enum TypeFormFault {
     UnitArithmetic(IllTypedCause),
     /// A compound unit identity refused its bounded structural encoding.
     UnitIdentity(filament_semantic_value::semantic_node::IdentityRefusal),
+    /// The kernel stopped building the type: cancellation, a value limit,
+    /// a storage bound or an allocator denial.
+    Stopped(Stop),
 }
 
 /// A [`TypeFormFault`] and the span of the type form it concerns.
@@ -356,6 +409,9 @@ impl TypeFormError {
                 );
             }
             TypeFormFault::UnitIdentity(cause) => CheckCause::Identity(cause),
+            TypeFormFault::Stopped(stop) => {
+                return super::stage_exec::stop_refusal(location, &stop);
+            }
             TypeFormFault::Malformed
             | TypeFormFault::EmptyInterval
             | TypeFormFault::DenominatorBelowOne
@@ -397,27 +453,30 @@ pub(crate) fn is_native_scalar_name(name: &str) -> bool {
 /// Duration is the compilation unit's declared seconds unit, with no new value type.
 #[implements("FR-091-AC-79")]
 fn duration_type(names: &impl TypeNames, form: &TypeForm) -> Result<ValueType, TypeFormError> {
-    use filament_semantic_value::quantity::QuantityUnit;
     let seconds = TypeForm::new(TypeFormHead::Name(NameForm::new("s", form.span)), form.span);
     let id = quantity_unit(names, &seconds)?;
-    let ineligible = || {
-        fault(
+    let eligible = names
+        .with_unit(id.clone(), |unit| {
+            let QuantityUnit::Declared(unit) = unit else {
+                return false;
+            };
+            let scale = unit.canonical().scale();
+            scale.is_integer()
+                && *scale.numerator() == Integer::one()
+                && unit.canonical().offset().is_zero()
+                && names
+                    .with_nominal_node(&unit.dimension_node(), |dimension| {
+                        super::time_units::is_base_time_dimension(dimension)
+                            && dimension.key.package() == unit.key().package()
+                    })
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    if !eligible {
+        return Err(fault(
             form,
             TypeFormFault::UnitArithmetic(IllTypedCause::OperatorIneligible),
-        )
-    };
-    let Some(QuantityUnit::Declared(unit)) = names.unit_value(id.clone()) else {
-        return Err(ineligible());
-    };
-    let dimension = names
-        .nominal_unit_node(&unit.dimension_node())
-        .ok_or_else(ineligible)?;
-    if !super::time_units::is_base_time_dimension(&dimension)
-        || dimension.key.package() != unit.key().package()
-        || *unit.canonical().scale() != filament_exact::Rational::from_integer(Integer::from(1_i64))
-        || !unit.canonical().offset().is_zero()
-    {
-        return Err(ineligible());
+        ));
     }
     Ok(ValueType::Quantity(id))
 }
@@ -439,10 +498,19 @@ fn named_type(
         };
     }
     if let Some(kind) = crate::check::step_read::identity_named(&name.name) {
+        let exact = names.exact();
         return names
             .step_identity_package()
-            .and_then(|package| crate::check::step_read::identity_value_type(kind, package))
-            .ok_or_else(|| fault(form, TypeFormFault::StepIdentityOutsideCapture));
+            .ok_or_else(|| fault(form, TypeFormFault::StepIdentityOutsideCapture))
+            .and_then(|package| {
+                crate::check::step_read::identity_value_type(
+                    kind,
+                    package,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(|stop| stopped(form, stop))
+            });
     }
     let native = native_scalar_named(&name.name);
     match (names.named_types(&name.name), native) {
@@ -458,7 +526,10 @@ fn named_type(
         ([], Some(native)) => Ok(native),
         ([value_type], None) => {
             names.observe_type(name, value_type);
-            Ok(value_type.clone())
+            let exact = names.exact();
+            value_type
+                .checked_copy(exact.bounds(), exact.storage())
+                .map_err(|stop| stopped(form, stop))
         }
         _ => Err(fault(form, TypeFormFault::AmbiguousName(name.name.clone()))),
     }
@@ -490,23 +561,42 @@ fn bound_text(form: &TypeForm, index: usize) -> Result<&str, TypeFormError> {
 /// The `Rational` type a builtin `Rational` form writes. A leaf builder that
 /// never re-enters [`resolve_builtin`], so a `Quantity` carrier reads it
 /// without a call cycle (FR-356 Behavior 5).
-fn rational_leaf(form: &TypeForm) -> Result<RationalDomain, TypeFormError> {
-    RationalDomain::new(interval(form, 0)?, interval(form, 2)?)
-        .map_err(|_| fault(form, TypeFormFault::DenominatorBelowOne))
+fn rational_leaf(form: &TypeForm, exact: Exact<'_>) -> Result<RationalDomain, TypeFormError> {
+    RationalDomain::construct(
+        interval(form, 0, exact)?,
+        interval(form, 2, exact)?,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(|stop| match stop {
+        Stop::Semantic(SemanticStop::NonPositiveDenominatorBound) => {
+            fault(form, TypeFormFault::DenominatorBelowOne)
+        }
+        stop => stopped(form, stop),
+    })
 }
 
 /// The `Decimal` type a builtin `Decimal` form writes; see [`rational_leaf`].
-fn decimal_leaf(form: &TypeForm) -> Result<DecimalType, TypeFormError> {
-    let lower = bound_integer(form, 0)?;
-    let upper = bound_integer(form, 1)?;
+fn decimal_leaf(form: &TypeForm, exact: Exact<'_>) -> Result<DecimalType, TypeFormError> {
+    let lower = bound_integer(form, 0, exact)?;
+    let upper = bound_integer(form, 1, exact)?;
     let min_scale = bound_u64(form, 2)?;
     let max_scale = bound_u64(form, 3)?;
     let rounding = match form.bounds.get(4) {
         Some(text) => parse_rounding_mode(text).ok_or_else(|| malformed(form))?,
         None => RoundingMode::default(),
     };
-    DecimalType::new(lower, upper, min_scale, max_scale, rounding)
-        .map_err(|_| fault(form, TypeFormFault::MalformedDecimal))
+    DecimalType::from_bounds(
+        lower,
+        upper,
+        min_scale,
+        max_scale,
+        rounding,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(|stop| stopped(form, stop))?
+    .map_err(|_| fault(form, TypeFormFault::MalformedDecimal))
 }
 
 /// A collection or population form writes either no bound (the unbounded
@@ -519,10 +609,14 @@ fn optional_bounds(form: &TypeForm, count: usize) -> Result<(), TypeFormError> {
     }
 }
 
-fn bound_integer(form: &TypeForm, index: usize) -> Result<Integer, TypeFormError> {
-    bound_text(form, index)?
-        .parse()
-        .map_err(|_| malformed(form))
+fn bound_literal(form: &TypeForm, index: usize) -> Result<IntegerLiteral, TypeFormError> {
+    IntegerLiteral::parse(bound_text(form, index)?).ok_or_else(|| malformed(form))
+}
+
+fn bound_integer(form: &TypeForm, index: usize, exact: Exact<'_>) -> Result<Integer, TypeFormError> {
+    bound_literal(form, index)?
+        .to_integer(exact.bounds(), exact.storage())
+        .map_err(|stop| stopped(form, stop))
 }
 
 fn bound_u64(form: &TypeForm, index: usize) -> Result<u64, TypeFormError> {
@@ -566,20 +660,30 @@ fn only_argument(form: &TypeForm) -> Result<&TypeForm, TypeFormError> {
     }
 }
 
-fn interval(form: &TypeForm, lower: usize) -> Result<IntegerInterval, TypeFormError> {
-    IntegerInterval::new(bound_integer(form, lower)?, bound_integer(form, lower + 1)?)
-        .map_err(|_| fault(form, TypeFormFault::EmptyInterval))
+fn interval(form: &TypeForm, lower: usize, exact: Exact<'_>) -> Result<IntegerInterval, TypeFormError> {
+    IntegerInterval::construct(
+        bound_integer(form, lower, exact)?,
+        bound_integer(form, lower + 1, exact)?,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(|stop| match stop {
+        Stop::Semantic(SemanticStop::EmptyIntegerInterval) => {
+            fault(form, TypeFormFault::EmptyInterval)
+        }
+        stop => stopped(form, stop),
+    })
 }
 
 /// An `Int[lo, hi]` form's interval, each bound inside i128 (FR-091). The
 /// lower bound is judged before the upper.
-fn int_interval(form: &TypeForm) -> Result<IntegerInterval, TypeFormError> {
+fn int_interval(form: &TypeForm, exact: Exact<'_>) -> Result<IntegerInterval, TypeFormError> {
     for (index, site) in [(0, IntegerSite::Lower), (1, IntegerSite::Upper)] {
-        if let Some(outside) = IntegerOutsideI128::of(site, &bound_integer(form, index)?) {
+        if let Some(outside) = IntegerOutsideI128::of(site, &bound_literal(form, index)?) {
             return Err(fault(form, TypeFormFault::IntegerOutsideI128(outside)));
         }
     }
-    interval(form, 0)
+    interval(form, 0, exact)
 }
 
 /// `Float32[mode]`/`Float64[mode]`; the bare spelling is strict `exact`
@@ -594,6 +698,7 @@ fn float_type(form: &TypeForm, width: IeeeWidth) -> Result<ValueType, TypeFormEr
 
 /// What one type form needs before its own type can be built: nothing (a
 /// leaf, resolved already), or the type of its one argument.
+#[allow(clippy::large_enum_variant)] // a boxed ValueType would bypass the storage budget
 enum Step<'f> {
     /// A form with no type argument, already resolved.
     Leaf(ValueType),
@@ -623,15 +728,16 @@ fn resolve_builtin<'f>(
     builtin: BuiltinType,
     form: &'f TypeForm,
 ) -> Result<Step<'f>, TypeFormError> {
+    let exact = names.exact();
     let leaf = match builtin {
         BuiltinType::Boolean => Ok(ValueType::Boolean),
         BuiltinType::Integer => Ok(ValueType::Integer),
         BuiltinType::Int => {
             optional_bounds(form, 2)?;
-            int_interval(form).map(ValueType::Int)
+            int_interval(form, exact).map(ValueType::Int)
         }
-        BuiltinType::Rational => rational_leaf(form).map(ValueType::Rational),
-        BuiltinType::Decimal => decimal_leaf(form).map(ValueType::Decimal),
+        BuiltinType::Rational => rational_leaf(form, exact).map(ValueType::Rational),
+        BuiltinType::Decimal => decimal_leaf(form, exact).map(ValueType::Decimal),
         BuiltinType::Float32 => float_type(form, IeeeWidth::Binary32),
         BuiltinType::Float64 => float_type(form, IeeeWidth::Binary64),
         BuiltinType::Text => {
@@ -677,16 +783,14 @@ fn resolve_builtin<'f>(
             };
             let object = names.object_type_named(&name.name);
             names.observe_object_type(name, object.as_ref());
-            object
-                .map(ValueType::Reference)
-                .ok_or_else(|| {
-                    let cause = if name.is_qualified() {
-                        TypeFormFault::MissingQualifiedName(name.clone())
-                    } else {
-                        TypeFormFault::MissingName(name.name.clone())
-                    };
-                    fault(target, cause)
-                })
+            object.map(ValueType::Reference).ok_or_else(|| {
+                let cause = if name.is_qualified() {
+                    TypeFormFault::MissingQualifiedName(name.clone())
+                } else {
+                    TypeFormFault::MissingName(name.name.clone())
+                };
+                fault(target, cause)
+            })
         }
         BuiltinType::Quantity => {
             let (target, carrier) = match form.arguments.as_slice() {
@@ -698,25 +802,38 @@ fn resolve_builtin<'f>(
             match carrier {
                 None => match &form.quantity_bounds {
                     None => Ok(ValueType::Quantity(unit)),
-                    Some(bounds) => {
-                        let target_unit = names
-                            .unit_value(unit.clone())
-                            .ok_or_else(|| malformed(form))?;
-                        let (minimum, maximum) = bounds.as_ref();
-                        let minimum = quantity_bound(names, minimum, &unit, &target_unit)?;
-                        let maximum = quantity_bound(names, maximum, &unit, &target_unit)?;
-                        if minimum.magnitude() > maximum.magnitude() {
+                    Some(quantity_bounds) => {
+                        let (minimum, maximum) = quantity_bounds.as_ref();
+                        let minimum = quantity_bound(names, minimum, &unit)?;
+                        let maximum = quantity_bound(names, maximum, &unit)?;
+                        if exact
+                            .rational_less(maximum.magnitude(), minimum.magnitude())
+                            .map_err(|stop| stopped(form, stop))?
+                        {
                             return Err(fault(form, TypeFormFault::Malformed));
                         }
-                        let bounded = BoundedQuantityType::new(unit, Some(minimum), Some(maximum))
-                            .map_err(|_| fault(form, TypeFormFault::Malformed))?;
-                        Ok(ValueType::BoundedQuantity(std::sync::Arc::new(bounded)))
+                        let bounded = BoundedQuantityType::construct(
+                            unit,
+                            Some(minimum),
+                            Some(maximum),
+                            exact.bounds(),
+                            exact.storage(),
+                        )
+                        .map_err(|stop| match stop {
+                            Stop::Semantic(SemanticStop::MalformedBoundedQuantityType) => {
+                                fault(form, TypeFormFault::Malformed)
+                            }
+                            stop => stopped(form, stop),
+                        })?;
+                        ValueType::bounded_quantity(bounded, exact.bounds(), exact.storage())
+                            .map_err(|stop| stopped(form, stop))
                     }
                 },
                 Some(_) if form.quantity_bounds.is_some() => Err(malformed(form)),
-                Some(carrier) => {
-                    carried_quantity_type(unit, carrier).map(ValueType::carried_quantity)
-                }
+                Some(carrier) => carried_quantity_type(unit, carrier, exact).and_then(|carried| {
+                    ValueType::carried_quantity(carried, exact.bounds(), exact.storage())
+                        .map_err(|stop| stopped(form, stop))
+                }),
             }
         }
     };
@@ -729,8 +846,8 @@ fn quantity_bound(
     names: &impl TypeNames,
     bound: &fsl_forms::QuantityForm,
     target_id: &UnitId,
-    target_unit: &filament_semantic_value::quantity::QuantityUnit,
 ) -> Result<Quantity, TypeFormError> {
+    let exact = names.exact();
     let source_id = names.unit_named(&bound.unit.name).ok_or_else(|| {
         let fault = if bound.unit.is_qualified() {
             TypeFormFault::MissingQualifiedName(bound.unit.clone())
@@ -745,51 +862,47 @@ fn quantity_bound(
             span: bound.unit.span,
         }
     })?;
-    let source_unit = names
-        .unit_value(source_id.clone())
-        .ok_or_else(|| malformed(&TypeForm::name(bound.unit.name.clone(), bound.unit.span)))?;
-    let magnitude =
-        super::probabilistic::exact_value(&bound.magnitude, 65_536).map_err(|_| TypeFormError {
-            fault: TypeFormFault::Malformed,
+    let magnitude = super::probabilistic::exact_value(&bound.magnitude, 65_536, exact).map_err(
+        |fault| TypeFormError {
+            fault: match fault {
+                super::probabilistic::ExactFault::Stopped(stop) => TypeFormFault::Stopped(stop),
+                super::probabilistic::ExactFault::ZeroDenominator
+                | super::probabilistic::ExactFault::AboveCeiling { .. } => TypeFormFault::Malformed,
+            },
             span: bound.magnitude.span,
-        })?;
+        },
+    )?;
     let source_quantity = Quantity::new(magnitude, source_id);
-    let mut units = UnitTable::default();
-    units.insert(source_unit).map_err(|cause| TypeFormError {
-        fault: TypeFormFault::UnitIdentity(cause),
-        span: bound.unit.span,
-    })?;
-    units
-        .insert(target_unit.clone())
-        .map_err(|cause| TypeFormError {
-            fault: TypeFormFault::UnitIdentity(cause),
-            span: bound.unit.span,
-        })?;
-    let source = units
-        .resolve(&source_quantity)
-        .ok_or_else(|| malformed(&TypeForm::name(bound.unit.name.clone(), bound.unit.span)))?;
-    let converted = convert_quantity(
-        source,
-        target_unit,
-        &QuantityTarget::Exact,
-        &mut filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED),
-    )
-    .map_err(|_| TypeFormError {
-        fault: TypeFormFault::Malformed,
+    let error = |fault| TypeFormError {
+        fault,
         span: bound.span,
-    })?
-    .completed()
-    .ok_or(TypeFormError {
-        fault: TypeFormFault::Malformed,
-        span: bound.span,
-    })?;
-    let ConvertedValue::Exact(magnitude) = converted.value() else {
-        return Err(TypeFormError {
-            fault: TypeFormFault::Malformed,
-            span: bound.span,
-        });
     };
-    Ok(Quantity::new(magnitude.clone(), target_id.clone()))
+    let converted = names
+        .with_quantity(&source_quantity, |source| {
+            names.with_unit(target_id.clone(), |target| {
+                convert_quantity(
+                    source,
+                    target,
+                    &QuantityTarget::Exact,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+            })
+        })
+        .flatten()
+        .ok_or_else(|| malformed(&TypeForm::name(bound.unit.name.clone(), bound.unit.span)))?
+        .map_err(|_| error(TypeFormFault::Malformed))?;
+    let converted = match converted {
+        Outcome::Completed(converted) => converted,
+        Outcome::Stopped(stop) => return Err(error(TypeFormFault::Stopped(stop))),
+    };
+    let ConvertedValue::Exact(magnitude) = converted.value() else {
+        return Err(error(TypeFormFault::Malformed));
+    };
+    let magnitude = exact
+        .copy_rational(magnitude)
+        .map_err(|stop| error(TypeFormFault::Stopped(stop)))?;
+    Ok(Quantity::new(magnitude, target_id.clone()))
 }
 
 /// Whether `form` spells the native `Clock` type. A `Clock` nested in
@@ -812,6 +925,8 @@ pub(super) fn quantity_unit(
     use filament_semantic_value::quantity::{
         evaluate_quantity_unit, result_unit, QuantityOperation, QuantityRefusal, UnitOperation,
     };
+    let exact = names.exact();
+    let (bounds, storage) = (exact.bounds(), exact.storage());
     let resolve = |name: &NameForm| {
         if !name.is_qualified() {
             if let Some(candidates) = names.ambiguous_unit_name(&name.name) {
@@ -844,58 +959,70 @@ pub(super) fn quantity_unit(
         TypeFormHead::UnitExpression(terms) if !terms.is_empty() => terms,
         _ => return Err(malformed(target)),
     };
-    let mut result = None;
+    let stop = |stop| stopped(target, stop);
+    let mut result: Option<IdentifiedUnit> = None;
     for term in terms {
         let id = resolve(&term.name)?;
-        let exponent = term
-            .exponent
-            .as_ref()
-            .map(|(value, _)| value.clone())
-            .unwrap_or_else(|| Integer::from(1_i64));
-        if let Some(outside) = IntegerOutsideI128::of(IntegerSite::UnitExponent, &exponent) {
-            return Err(TypeFormError {
-                fault: TypeFormFault::IntegerOutsideI128(outside),
-                span: term
-                    .exponent
-                    .as_ref()
-                    .map_or(target.span, |(_, span)| *span),
-            });
-        }
-        let unit = names
-            .unit_value(id.clone())
-            .ok_or_else(|| malformed(target))?;
-        let mut table = filament_semantic_value::quantity::UnitTable::default();
-        table
-            .insert(unit)
-            .map_err(|cause| fault(target, TypeFormFault::UnitIdentity(cause)))?;
-        let probe = filament_exact::Quantity::new(
-            filament_exact::Rational::from_integer(Integer::from(1_i64)),
-            id,
-        );
-        let base = table.resolve(&probe).ok_or_else(|| malformed(target))?;
-        let (_, powered) = evaluate_quantity_unit(
-            QuantityOperation::Power(base, &exponent),
-            &mut filament_exact::Meter::new(super::check::NO_CHARGE),
-        )
-        .map_err(|refusal| {
-            fault(
-                target,
-                match refusal {
-                    QuantityRefusal::IllTyped(cause) => TypeFormFault::UnitArithmetic(cause.cause),
-                    QuantityRefusal::Identity(cause) => TypeFormFault::UnitIdentity(cause),
-                },
-            )
-        })?;
+        let exponent = match &term.exponent {
+            Some((literal, span)) => {
+                if let Some(outside) = IntegerOutsideI128::of(IntegerSite::UnitExponent, literal) {
+                    return Err(TypeFormError {
+                        fault: TypeFormFault::IntegerOutsideI128(outside),
+                        span: *span,
+                    });
+                }
+                literal.to_integer(bounds, storage).map_err(stop)?
+            }
+            None => Integer::one(),
+        };
+        let probe = Quantity::new(exact.rational_one().map_err(stop)?, id);
+        let powered = names
+            .with_quantity(&probe, |base| {
+                evaluate_quantity_unit(
+                    QuantityOperation::Power(base, &exponent),
+                    exact.canonical_limits(),
+                    bounds,
+                    storage,
+                )
+            })
+            .ok_or_else(|| malformed(target))?
+            .map_err(|refusal| {
+                fault(
+                    target,
+                    match refusal {
+                        QuantityRefusal::IllTyped(cause) => {
+                            TypeFormFault::UnitArithmetic(cause.cause)
+                        }
+                        QuantityRefusal::Identity(cause) => TypeFormFault::UnitIdentity(cause),
+                    },
+                )
+            })?;
+        let (_, powered) = match powered {
+            Outcome::Completed(powered) => powered,
+            Outcome::Stopped(halt) => return Err(stop(halt)),
+        };
         result = Some(match result {
-            None => powered.unit().clone(),
-            Some(previous) => result_unit(UnitOperation::Multiply, &previous, powered.unit())
-                .map_err(|cause| fault(target, TypeFormFault::UnitArithmetic(cause.cause)))?,
+            None => powered,
+            Some(previous) => {
+                let unit = result_unit(
+                    UnitOperation::Multiply,
+                    previous.unit(),
+                    powered.unit(),
+                    bounds,
+                    storage,
+                )
+                .map_err(stop)?
+                .map_err(|cause| fault(target, TypeFormFault::UnitArithmetic(cause.cause)))?;
+                IdentifiedUnit::new(unit, exact.canonical_limits(), bounds, storage)
+                    .map_err(stop)?
+                    .map_err(|cause| fault(target, TypeFormFault::UnitIdentity(cause)))?
+            }
         });
     }
     let id = names
         .retain_unit(result.ok_or_else(|| malformed(target))?)
-        .map_err(|cause| fault(target, TypeFormFault::UnitIdentity(cause)))?;
-    if names.unit_value(id.clone()).is_none() {
+        .map_err(stop)?;
+    if names.with_unit(id.clone(), |_| ()).is_none() {
         return Err(malformed(target));
     }
     Ok(id)
@@ -909,13 +1036,14 @@ pub(super) fn quantity_unit(
 fn carried_quantity_type(
     unit: UnitId,
     form: &TypeForm,
+    exact: Exact<'_>,
 ) -> Result<CarriedQuantityType, TypeFormError> {
     let carrier = match &form.head {
         TypeFormHead::Builtin(BuiltinType::Int) if form.arguments.is_empty() => {
             if !matches!(form.bounds.len(), 2 | 3) {
                 return Err(malformed(form));
             }
-            let domain = int_interval(form)?;
+            let domain = int_interval(form, exact)?;
             let rounding = match form.bounds.get(2) {
                 Some(text) => parse_rounding_mode(text).ok_or_else(|| malformed(form))?,
                 None => RoundingMode::Exact,
@@ -924,11 +1052,11 @@ fn carried_quantity_type(
         }
         TypeFormHead::Builtin(BuiltinType::Decimal) if form.arguments.is_empty() => {
             optional_bounds(form, 5)?;
-            QuantityCarrier::Decimal(decimal_leaf(form)?)
+            QuantityCarrier::Decimal(decimal_leaf(form, exact)?)
         }
         TypeFormHead::Builtin(BuiltinType::Rational) if form.arguments.is_empty() => {
             optional_bounds(form, 4)?;
-            QuantityCarrier::Rational(rational_leaf(form)?)
+            QuantityCarrier::Rational(rational_leaf(form, exact)?)
         }
         _ => return Err(malformed(form)),
     };
@@ -1073,11 +1201,13 @@ impl<N: TypeNames> Resolver<'_, '_, N> {
     /// The type `step` names, its argument's type taken from `resolved`.
     #[implements("FR-1040-AC-11")]
     fn build(&mut self, step: Step<'_>) -> Result<ValueType, TypeFormError> {
+        let exact = self.names.exact();
         match step {
             Step::Leaf(resolved) => Ok(resolved),
             Step::Option { form, .. } => {
                 let inner = self.resolved.pop().ok_or_else(|| malformed(form))?;
-                Ok(ValueType::option(inner))
+                ValueType::option(inner, exact.bounds(), exact.storage())
+                    .map_err(|stop| stopped(form, stop))
             }
             Step::Collection { kind, form, .. } => {
                 let element = self.resolved.pop().ok_or_else(|| malformed(form))?;
@@ -1092,9 +1222,12 @@ impl<N: TypeNames> Resolver<'_, '_, N> {
                             .map_err(|_| fault(form, TypeFormFault::EmptyCardinality))?,
                     )
                 };
-                Ok(ValueType::collection(CollectionType::new(
-                    kind, element, bound,
-                )))
+                ValueType::collection(
+                    CollectionType::new(kind, element, bound),
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(|stop| stopped(form, stop))
             }
             Step::Map { form, .. } => {
                 let values = self.resolved.pop().ok_or_else(|| malformed(form))?;
@@ -1131,9 +1264,10 @@ impl<N: TypeNames> Resolver<'_, '_, N> {
                         TypeFormFault::IneligibleMapKey,
                     ));
                 }
-                MapType::new(key, values, bound)
-                    .map(ValueType::map)
-                    .map_err(|_| fault(form, TypeFormFault::Malformed))
+                let map = MapType::new(key, values, bound)
+                    .map_err(|_| fault(form, TypeFormFault::Malformed))?;
+                ValueType::map(map, exact.bounds(), exact.storage())
+                    .map_err(|stop| stopped(form, stop))
             }
         }
     }
@@ -1149,6 +1283,22 @@ pub(crate) fn resolve_type_form(
     resolve_form(names, form).map_err(|error| error.into_refusal(location))
 }
 
+/// `form`'s type, `None` when it names none; a stop resolving it is the
+/// stop, never a type that does not resolve.
+pub(crate) fn resolve_type_or_stop(
+    names: &impl TypeNames,
+    form: &TypeForm,
+) -> Result<Option<ValueType>, Stop> {
+    match resolve_form(names, form) {
+        Ok(resolved) => Ok(Some(resolved)),
+        Err(TypeFormError {
+            fault: TypeFormFault::Stopped(stop),
+            ..
+        }) => Err(stop),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Attaches a typed fault to its source type form.
 fn fault(form: &TypeForm, fault: TypeFormFault) -> TypeFormError {
     TypeFormError {
@@ -1162,6 +1312,11 @@ fn malformed(form: &TypeForm) -> TypeFormError {
     fault(form, TypeFormFault::Malformed)
 }
 
+/// The kernel stop that ended building `form`'s type.
+fn stopped(form: &TypeForm, stop: Stop) -> TypeFormError {
+    fault(form, TypeFormFault::Stopped(stop))
+}
+
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
@@ -1173,9 +1328,26 @@ mod tests {
 
     const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
-    struct OneUnit(UnitId);
+    /// Names one unit, `m`, built under roomy fixture bounds.
+    struct OneUnit {
+        unit: UnitId,
+        exec: crate::check::stage_exec::StageExec,
+    }
+
+    impl OneUnit {
+        fn new(unit: UnitId) -> Self {
+            Self {
+                unit,
+                exec: crate::check::stage_exec::StageExec::roomy(),
+            }
+        }
+    }
 
     impl TypeNames for OneUnit {
+        fn exact(&self) -> Exact<'_> {
+            Exact::new(self.exec.bounds(), self.exec.storage())
+        }
+
         fn named_types(&self, _name: &str) -> &[ValueType] {
             &[]
         }
@@ -1185,7 +1357,7 @@ mod tests {
         }
 
         fn unit_named(&self, name: &str) -> Option<UnitId> {
-            (name == "m").then(|| self.0.clone())
+            (name == "m").then(|| self.unit.clone())
         }
     }
 
@@ -1274,7 +1446,7 @@ mod tests {
         assert_eq!(
             resolved.key(),
             &ValueType::Int(
-                IntegerInterval::new(Integer::from(0_i64), Integer::from(3_i64))
+                crate::check::test_exact::exact().interval(Integer::from(0_i64), Integer::from(3_i64))
                     .expect("ordered bounds"),
             )
         );
@@ -1322,7 +1494,7 @@ mod tests {
     }
 
     fn resolve_in(scope: &Scope, form: &TypeForm) -> Result<ValueType, SemanticCheckRefusal> {
-        resolve_type_form(&scope.in_source(None), form, &root_location())
+        resolve_type_form(&scope.in_source(None, crate::check::test_exact::exact()), form, &root_location())
     }
 
     fn resolve(form: &TypeForm) -> Result<ValueType, SemanticCheckRefusal> {
@@ -1342,18 +1514,15 @@ mod tests {
     }
 
     fn object_type(name: &str) -> TypeEnvironment {
-        TypeEnvironment::new(
+        crate::check::test_exact::type_environment(
             [],
             [ObjectTypeDeclaration::new(
-                filament_exact::EffectiveId::new(
-                    None,
-                    filament_exact::OriginalDeclarationKey::new("fixture", "o7"),
-                ),
+                crate::check::test_exact::effective_id(None, "fixture", "o7"),
                 name,
                 Vec::new(),
             )],
         )
-        .expect("one object type admits")
+        
     }
 
     /// FR-091-OQ-4 (TC-405): `Float32[mode]`/`Float64[mode]` resolve to a
@@ -1413,15 +1582,15 @@ mod tests {
     #[ix_trace_rs::trace("FR-497-AC-1", "TC-1287")]
     #[test]
     fn carried_quantity_resolution_retains_carrier_identity() {
-        let unit = UnitId::declared(
-            filament_exact::NodeKey::new(
+        let unit = UnitId::Declared(
+            crate::check::test_exact::node_key_of(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
                 1,
             )
             .expect("a fixture node key is well formed"),
         );
-        let names = OneUnit(unit.clone());
+        let names = OneUnit::new(unit.clone());
         let int_form = |bounds: &[&str]| {
             TypeForm::builtin(BuiltinType::Int, SPAN)
                 .with_bounds(bounds.iter().map(|bound| (*bound).to_owned()).collect())
@@ -1465,7 +1634,7 @@ mod tests {
         assert_eq!(
             exact.carrier(),
             &QuantityCarrier::Integer {
-                domain: IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
+                domain: crate::check::test_exact::exact().interval(Integer::from(-2_i64), Integer::from(2_i64))
                     .expect("ordered bounds"),
                 rounding: RoundingMode::Exact,
             }
@@ -1505,8 +1674,8 @@ mod tests {
     )]
     #[test]
     fn carried_quantity_rejects_unbounded_or_invalid_carriers() {
-        let names = OneUnit(UnitId::declared(
-            filament_exact::NodeKey::new(
+        let names = OneUnit::new(UnitId::Declared(
+            crate::check::test_exact::node_key_of(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
                 1,
@@ -1566,24 +1735,27 @@ mod tests {
             panic!("a rational type");
         };
         let value = |numerator: i64, denominator: i64| {
-            filament_exact::Rational::new(Integer::from(numerator), Integer::from(denominator))
-                .expect("a nonzero denominator")
+            crate::check::test_exact::rational_of(numerator, denominator)
         };
         for (numerator, denominator) in [(1, 4), (-3, 1), (0, 1), (7, 12)] {
             assert!(
-                domain.contains(&value(numerator, denominator)),
+                crate::check::test_exact::exact()
+                    .contains_rational(domain, &value(numerator, denominator))
+                    .expect("within the fixture limits"),
                 "{numerator}/{denominator} is a member"
             );
         }
         for (numerator, denominator) in [(8, 1), (-4, 1), (1, 13), (127, 5000)] {
             assert!(
-                !domain.contains(&value(numerator, denominator)),
+                !crate::check::test_exact::exact()
+                    .contains_rational(domain, &value(numerator, denominator))
+                    .expect("within the fixture limits"),
                 "{numerator}/{denominator} is not a member"
             );
         }
 
-        let names = OneUnit(UnitId::declared(
-            filament_exact::NodeKey::new(
+        let names = OneUnit::new(UnitId::Declared(
+            crate::check::test_exact::node_key_of(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
                 1,
@@ -1665,7 +1837,7 @@ mod tests {
         );
         assert_ne!(unbounded, bounded);
         let inverted = resolve_form(
-            &empty_scope().in_source(None),
+            &empty_scope().in_source(None, crate::check::test_exact::exact()),
             &collection(CollectionKind::Set, &["3", "2"]),
         )
         .expect_err("an inverted bound refuses");
@@ -1734,10 +1906,7 @@ mod tests {
         let scope = scope_with(object_type("M::A"), Vec::new());
         assert_eq!(
             resolve_in(&scope, &reference("M::A")).expect("M::A is declared"),
-            ValueType::Reference(filament_exact::EffectiveId::new(
-                None,
-                filament_exact::OriginalDeclarationKey::new("fixture", "o7")
-            ))
+            ValueType::Reference(crate::check::test_exact::effective_id(None, "fixture", "o7"))
         );
         let refusal = resolve_in(&scope, &reference("M::B")).unwrap_err();
         assert!(
@@ -1789,9 +1958,26 @@ mod stack_safe_type_form_carried_tests {
 
     const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
-    struct OneUnit(UnitId);
+    /// Names one unit, `m`, built under roomy fixture bounds.
+    struct OneUnit {
+        unit: UnitId,
+        exec: crate::check::stage_exec::StageExec,
+    }
+
+    impl OneUnit {
+        fn new(unit: UnitId) -> Self {
+            Self {
+                unit,
+                exec: crate::check::stage_exec::StageExec::roomy(),
+            }
+        }
+    }
 
     impl TypeNames for OneUnit {
+        fn exact(&self) -> Exact<'_> {
+            Exact::new(self.exec.bounds(), self.exec.storage())
+        }
+
         fn named_types(&self, _name: &str) -> &[ValueType] {
             &[]
         }
@@ -1801,13 +1987,13 @@ mod stack_safe_type_form_carried_tests {
         }
 
         fn unit_named(&self, name: &str) -> Option<UnitId> {
-            (name == "m").then(|| self.0.clone())
+            (name == "m").then(|| self.unit.clone())
         }
     }
 
     fn metre() -> UnitId {
-        UnitId::declared(
-            filament_exact::NodeKey::new(
+        UnitId::Declared(
+            crate::check::test_exact::node_key_of(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
                 1,
@@ -1828,7 +2014,7 @@ mod stack_safe_type_form_carried_tests {
                 if !matches!(form.bounds.len(), 2 | 3) {
                     return Err(malformed(form));
                 }
-                let domain = int_interval(form)?;
+                let domain = int_interval(form, names.exact())?;
                 let rounding = match form.bounds.get(2) {
                     Some(text) => parse_rounding_mode(text).ok_or_else(|| malformed(form))?,
                     None => RoundingMode::Exact,
@@ -1839,7 +2025,9 @@ mod stack_safe_type_form_carried_tests {
                 optional_bounds(form, 5)?;
                 let decimal = match resolve_builtin(names, BuiltinType::Decimal, form)? {
                     Step::Leaf(value) => match &value {
-                        ValueType::Decimal(decimal) => decimal.clone(),
+                        ValueType::Decimal(decimal) => decimal
+                            .checked_copy(names.exact().bounds(), names.exact().storage())
+                            .map_err(|halt| stopped(form, halt))?,
                         _ => return Err(malformed(form)),
                     },
                     Step::Option { .. } | Step::Collection { .. } | Step::Map { .. } => {
@@ -1852,7 +2040,9 @@ mod stack_safe_type_form_carried_tests {
                 optional_bounds(form, 4)?;
                 let domain = match resolve_builtin(names, BuiltinType::Rational, form)? {
                     Step::Leaf(value) => match &value {
-                        ValueType::Rational(domain) => domain.clone(),
+                        ValueType::Rational(domain) => domain
+                            .checked_copy(names.exact().bounds(), names.exact().storage())
+                            .map_err(|halt| stopped(form, halt))?,
                         _ => return Err(malformed(form)),
                     },
                     Step::Option { .. } | Step::Collection { .. } | Step::Map { .. } => {
@@ -1912,10 +2102,13 @@ mod stack_safe_type_form_carried_tests {
     #[trace("TC-902", "FR-356-AC-11")]
     #[test]
     fn stack_safe_type_form_carried_matches_recursive() {
-        let names = OneUnit(metre());
+        let names = OneUnit::new(metre());
         let (mut accepted, mut refused) = (0, 0);
         for form in carriers() {
-            let new = format!("{:?}", carried_quantity_type(metre(), &form));
+            let new = format!(
+                "{:?}",
+                carried_quantity_type(metre(), &form, names.exact())
+            );
             let old = format!(
                 "{:?}",
                 carried_quantity_type_recursive(&names, metre(), &form)
@@ -1940,7 +2133,7 @@ mod stack_safe_type_form_carried_tests {
     #[test]
     fn stack_safe_type_form_carried_deep() {
         on_small_stack(|| {
-            let names = OneUnit(metre());
+            let names = OneUnit::new(metre());
             let quantity = TypeForm::builtin(BuiltinType::Quantity, SPAN).with_arguments(vec![
                 TypeForm::name("m", SPAN),
                 carrier(BuiltinType::Decimal, &["0", "1", "0", "4", "nearest-even"]),
@@ -1949,8 +2142,14 @@ mod stack_safe_type_form_carried_tests {
                 TypeForm::builtin(BuiltinType::Option, SPAN).with_arguments(vec![inner])
             });
             let resolved = resolve_form(&names, &form).expect("the form resolves");
-            let nodes = resolved.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
+            let mut nodes = 1;
+            let mut held = &resolved;
+            while let ValueType::Option(option) = held {
+                held = option.payload();
+                nodes += 1;
+            }
             assert_eq!(nodes, 100_001);
+            assert!(matches!(held, ValueType::CarriedQuantity(_)));
         });
     }
 }

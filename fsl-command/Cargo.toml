@@ -63,11 +63,11 @@ libproc = "0.14.11"
 rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
-filament-exact = { workspace = true, features = ["test-support"] }
+filament-exact = { workspace = true }
 fsl-jit = { path = "../fsl-jit", features = ["test-support"] }
 fsl-export = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "97d162990f785a30a514ccb52286947b365a574a" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", branch = "track/bounded-exec" }
 # These crates are used by the temporal-owner integration fixture only; the
 # production lowering adapter lives in fsl-analyze.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }

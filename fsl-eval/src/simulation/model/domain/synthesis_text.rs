@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Lexicographic bounded Text ranks for synthesis's bounded candidate indices.
 
-use super::admitted_text_value;
-use filament_exact::{
-    Charge, ChargePoint, Incomplete, LimitKind, Meter, TextProfile, TextType, Value,
-};
+use super::values::{admit_text_value, Values};
+use crate::context::EvalContext;
+use crate::simulation::model::ModelKeyExpansionError;
+use filament_exact::{TextProfile, TextType, Value};
 
 struct Band {
     units: u64,
@@ -113,44 +113,38 @@ fn child(
     None
 }
 
+/// The text of `rank` in `text`'s lexicographic order; `Ok(None)` when `rank` is
+/// past the end.
+///
+/// # Errors
+///
+/// The stop of a construction that exceeded the route's bounds.
 pub(super) fn candidate(
     text: &TextType,
     mut rank: u128,
-    meter: &mut Meter,
-) -> Result<Option<Value>, Incomplete> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Value>, ModelKeyExpansionError> {
     let Some(bands) = bands(text.profile()) else {
         return Ok(None);
     };
+    let mut values = Values::new(ctx);
     let mut prefix = String::new();
     let mut length = 0;
-    let mut scalars = 0_u64;
     loop {
-        meter.charge(Charge::new(ChargePoint::CollectionVisit))?;
+        let polled = values.poll();
+        values.required(polled)?;
         if length >= text.min() {
             if rank == 0 {
-                return Ok(admitted_text_value(text, &prefix));
+                return admit_text_value(text, &prefix, ctx.bounds(), ctx.builder())
+                    .map_err(ModelKeyExpansionError::from);
             }
             rank -= 1;
         }
         let Some((scalar, next_length, next_rank)) = child(bands, text, length, rank) else {
             return Ok(None);
         };
-        let Some(bytes) = prefix.len().checked_add(scalar.len_utf8()) else {
-            return Ok(None);
-        };
-        scalars = scalars.saturating_add(1);
-        meter.charge(
-            Charge::new(ChargePoint::TextInputBytes)
-                .size(
-                    LimitKind::TextInputBytes,
-                    filament_exact::length_amount(bytes),
-                )
-                .size(LimitKind::TextScalars, scalars),
-        )?;
-        if prefix.try_reserve(scalar.len_utf8()).is_err() {
-            return Ok(None);
-        }
-        prefix.push(scalar);
+        let grown = values.push_char(&mut prefix, scalar);
+        values.required(grown)?;
         length = next_length;
         rank = next_rank;
     }

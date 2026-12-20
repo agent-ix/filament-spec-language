@@ -2,6 +2,9 @@
 //! Hybrid equality against the prior derived term/formula shapes.
 use super::*;
 use ix_trace_rs::trace;
+use crate::check::test_exact::{
+    copy_hybrid_formula, copy_hybrid_interval, copy_hybrid_term, exact, rational_of,
+};
 
 /// What the derived `Debug` of [`HybridTerm`] and [`HybridFormula`] was: a
 /// derived mirror the hand-written text is compared with.
@@ -64,7 +67,7 @@ fn mirror_term(term: &HybridTerm) -> MirrorTerm {
         HybridTerm::Variable(index) => MirrorTerm::Variable(*index),
         HybridTerm::ActivationVariable(index) => MirrorTerm::ActivationVariable(*index),
         HybridTerm::Capture(index) => MirrorTerm::Capture(*index),
-        HybridTerm::Constant(value) => MirrorTerm::Constant(value.clone()),
+        HybridTerm::Constant(value) => MirrorTerm::Constant(exact().copy_rational(value).expect("within the fixture limits")),
         HybridTerm::Boolean(value) => MirrorTerm::Boolean(*value),
         HybridTerm::Negate(a) => MirrorTerm::Negate(boxed(a)),
         HybridTerm::Arithmetic(op, a, b) => MirrorTerm::Arithmetic(*op, boxed(a), boxed(b)),
@@ -84,15 +87,15 @@ fn mirror_formula(formula: &HybridFormula) -> MirrorFormula {
         HybridFormula::Holds(term) => MirrorFormula::Holds(mirror_term(term)),
         HybridFormula::Not(a) => MirrorFormula::Not(boxed(a)),
         HybridFormula::Logic(op, a, b) => MirrorFormula::Logic(*op, boxed(a), boxed(b)),
-        HybridFormula::Always(i, a) => MirrorFormula::Always(i.clone(), boxed(a)),
-        HybridFormula::Eventually(i, a) => MirrorFormula::Eventually(i.clone(), boxed(a)),
-        HybridFormula::Until(i, a, b) => MirrorFormula::Until(i.clone(), boxed(a), boxed(b)),
-        HybridFormula::Release(i, a, b) => MirrorFormula::Release(i.clone(), boxed(a), boxed(b)),
-        HybridFormula::Historically(i, a) => MirrorFormula::Historically(i.clone(), boxed(a)),
-        HybridFormula::Once(i, a) => MirrorFormula::Once(i.clone(), boxed(a)),
-        HybridFormula::Since(i, a, b) => MirrorFormula::Since(i.clone(), boxed(a), boxed(b)),
+        HybridFormula::Always(i, a) => MirrorFormula::Always(copy_hybrid_interval(i), boxed(a)),
+        HybridFormula::Eventually(i, a) => MirrorFormula::Eventually(copy_hybrid_interval(i), boxed(a)),
+        HybridFormula::Until(i, a, b) => MirrorFormula::Until(copy_hybrid_interval(i), boxed(a), boxed(b)),
+        HybridFormula::Release(i, a, b) => MirrorFormula::Release(copy_hybrid_interval(i), boxed(a), boxed(b)),
+        HybridFormula::Historically(i, a) => MirrorFormula::Historically(copy_hybrid_interval(i), boxed(a)),
+        HybridFormula::Once(i, a) => MirrorFormula::Once(copy_hybrid_interval(i), boxed(a)),
+        HybridFormula::Since(i, a, b) => MirrorFormula::Since(copy_hybrid_interval(i), boxed(a), boxed(b)),
         HybridFormula::Triggered(i, a, b) => {
-            MirrorFormula::Triggered(i.clone(), boxed(a), boxed(b))
+            MirrorFormula::Triggered(copy_hybrid_interval(i), boxed(a), boxed(b))
         }
     }
 }
@@ -123,7 +126,7 @@ fn every_term() -> Vec<HybridTerm> {
         HybridTerm::Call(CheckedFunctionRef::new(4), vec![variable(0), constant(1)]),
         HybridTerm::Call(CheckedFunctionRef::new(5), Vec::new()),
     ];
-    let mut all = base.clone();
+    let mut all: Vec<HybridTerm> = base.iter().map(copy_hybrid_term).collect();
     all.extend(
         base.into_iter()
             .map(|inner| HybridTerm::Negate(Box::new(inner))),
@@ -149,14 +152,14 @@ fn every_formula() -> Vec<HybridFormula> {
     ]);
     let nested: Vec<_> = all
         .iter()
-        .map(|inner| HybridFormula::Always(interval(), Box::new(inner.clone())))
+        .map(|inner| HybridFormula::Always(interval(), Box::new(copy_hybrid_formula(inner))))
         .collect();
     all.extend(nested);
     all
 }
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(numerator.into(), denominator.into()).unwrap()
+    rational_of(numerator, denominator)
 }
 fn constant(value: i64) -> HybridTerm {
     HybridTerm::Constant(rational(value, 1))
@@ -365,7 +368,7 @@ fn hybrid_equality_crosses_deep_formula_and_term_owners_on_a_small_stack() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let mut original = deep_formula(deep_term());
-            let mut copy = original.clone();
+            let mut copy = copy_hybrid_formula(&original);
             assert!(original == copy);
             *deepest_formula_term(&mut copy) = HybridTerm::Boolean(false);
             assert!(original != copy);
@@ -374,7 +377,7 @@ fn hybrid_equality_crosses_deep_formula_and_term_owners_on_a_small_stack() {
                 HybridTerm::Boolean(true)
             ));
             let mut term = deep_term();
-            let mut term_copy = term.clone();
+            let mut term_copy = copy_hybrid_term(&term);
             assert!(term == term_copy);
             *deepest_term(&mut term_copy) = HybridTerm::Variable(VariableIndex::new(9));
             assert!(term != term_copy);

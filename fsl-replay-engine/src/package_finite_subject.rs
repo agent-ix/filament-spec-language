@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Admitted package selection and native finite record-sample execution.
 
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{Bounds, NodeKey, Origin, Role, Stop, StorageBudget, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::ProgressLedger;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_package::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
@@ -11,7 +12,7 @@ use fsl_replay_spine::replay_model_input::PackageEvaluatorExt as _;
 use fsl_replay_spine::spine::call::RunRefusal;
 use fsl_replay_spine::spine::trace_input::TraceInput;
 mod context;
-pub use context::PackageSubjectContext;
+pub use context::{PackageSubjectContext, PackageSubjectSelection};
 use fsl_replay_spine::spine::PackageAtomAttributionFailure;
 use ix_trace_rs::implements;
 
@@ -46,10 +47,6 @@ pub struct PackageSampledRequest<'a> {
     pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
     /// The invocation's retained native join ledger, if the run charges one.
     pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
-    /// The caller's cancellation handle, observed by the evaluation meter.
-    pub cancel: &'a filament_exact::Cancel,
-    /// The evaluation meter's accounting limits.
-    pub accounting: filament_exact::ScalarLimits,
 }
 
 /// A run the package route reads no verdict for, and why.
@@ -70,6 +67,9 @@ pub enum PackageSelectionNotRead {
     Run(Box<RunRefusal>),
     /// Attribution is unavailable beside the original evaluated result.
     Attribution(Box<fsl_replay_spine::spine::PackageAtomAttributionFailure>),
+    /// The route stopped on a bound or an interruption while the selection
+    /// or its attribution was read: no finding about the package.
+    Stopped(Stop),
 }
 
 impl PackageSelectionNotRead {
@@ -79,14 +79,16 @@ impl PackageSelectionNotRead {
     }
 }
 
-/// Retain the original admitted clause occurrence and declaration region.
+/// Retain the original admitted clause occurrence and declaration region,
+/// read under the caller's bounds; a stop is carried.
 #[implements("FR-531-AC-65", "FR-531-AC-70")]
 pub fn package_subject_binding(
     package: &fsl_package::BarePackage<'_>,
     key: &NodeKey,
     name: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(OccurrenceKey, SourceRegion), PackageSelectionNotRead> {
-    let claim = |ordinal| OccurrenceKey::new(key.clone(), Origin::new(Role::new("claim"), ordinal));
     let row = package
         .package()
         .temporal_clause_names()
@@ -99,15 +101,25 @@ pub fn package_subject_binding(
                 "the selected clause has no admitted name row",
             )
         })?;
-    let selected = claim(row.occurrence);
-    let declaration_node = package.temporal_clause_node(key).map_err(|_| {
-        package_attribution_failure(
-            &selected,
-            None,
-            OccurrenceSourceRefusal::UnknownNode,
-            "/request/package/temporal_clause_names".to_owned(),
-        )
-    })?;
+    let role = Role::construct("claim".to_owned(), bounds, storage)
+        .map_err(PackageSelectionNotRead::Stopped)?;
+    let origin = Origin::construct(role, row.occurrence, bounds, storage)
+        .map_err(PackageSelectionNotRead::Stopped)?;
+    let selected = OccurrenceKey::new(key.clone(), origin);
+    let declaration_node =
+        package
+            .temporal_clause_node(key, bounds, storage)
+            .map_err(|refusal| match refusal {
+                fsl_package::BareClauseRefusal::Stopped(stop) => {
+                    PackageSelectionNotRead::Stopped(stop)
+                }
+                _ => package_attribution_failure(
+                    &selected,
+                    None,
+                    OccurrenceSourceRefusal::UnknownNode,
+                    "/request/package/temporal_clause_names".to_owned(),
+                ),
+            })?;
     if row.declaration != *declaration_node {
         return Err(package_attribution_failure(
             &selected,
@@ -141,17 +153,23 @@ pub fn package_subject_binding(
 }
 
 /// Preserve the original package attribution failure and selected occurrence.
+/// A stop of the read the reason carries is the route's, carried as
+/// [`PackageSelectionNotRead::Stopped`].
 pub fn package_attribution_failure(
     claim: &OccurrenceKey,
     atom: Option<usize>,
     reason: impl Into<UseSourceRefusal>,
     pointer: String,
 ) -> PackageSelectionNotRead {
+    let reason = reason.into();
+    if let UseSourceRefusal::Source(OccurrenceSourceRefusal::Stopped(stop)) = reason {
+        return PackageSelectionNotRead::Stopped(stop);
+    }
     PackageSelectionNotRead::Attribution(Box::new(PackageAtomAttributionFailure {
         selector: claim.clone(),
         atom,
         slot: None,
-        reason: reason.into(),
+        reason,
         pointer,
         budget_context: None,
         original_window: None,
@@ -160,15 +178,29 @@ pub fn package_attribution_failure(
     }))
 }
 
+/// The route's stop a package selection `failure` carries, if any.
+fn selection_stop(failure: &fsl_package::BareSelectionFailure) -> Option<Stop> {
+    match failure {
+        fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Stopped(
+            stop,
+        )) => Some(stop.clone()),
+        fsl_package::BareSelectionFailure::NativeJoin(join) => join.stop().cloned(),
+        _ => None,
+    }
+}
+
 /// Retain the original admitted report binding after evaluation and diagnostics.
 #[implements("FR-267-AC-42")]
 pub fn admitted_binding(
     package: &filament_contract_model::CheckedPackageV2,
     name: &str,
     driven: Option<&NodeKey>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Box<crate::run_binding::RunBinding>, PackageSelectionNotRead> {
-    let mut binding =
-        crate::run_binding::RunBinding::of_admitted(package, name).ok_or_else(|| {
+    let mut binding = crate::run_binding::RunBinding::of_admitted(package, name, bounds, storage)
+        .map_err(PackageSelectionNotRead::Stopped)?
+        .ok_or_else(|| {
             PackageSelectionNotRead::selection(
                 "clause.selection",
                 "an admitted clause node has a key",
@@ -184,13 +216,16 @@ pub enum PackageFiniteSubjectRefusal {
     /// No selected clause was supplied by the original package selection.
     MissingName,
     /// The existing profile or finite-trace shape refused the input.
-    Trace(crate::trace_refusal::TraceRefusal),
+    Trace(Box<crate::trace_refusal::TraceRefusal>),
     /// The original typed sample admission refused.
     Admission(fsl_semantics::model::observation::AdmissionRecord),
     /// The original sampled-run invariant failed.
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The original package selection or attribution refused.
     Selection(PackageSelectionNotRead),
+    /// The route stopped on a bound or an interruption while a sample was
+    /// admitted: no evaluation ran.
+    Stopped(Stop),
 }
 
 /// One native finite evaluation, retaining its original samples through reporting.
@@ -199,44 +234,60 @@ pub struct PackageFiniteSubjectRun<'request, 'package> {
     pub context: PackageSubjectContext<'request, 'package>,
     /// The original evaluator observations and typed stop.
     pub observed: fsl_eval::temporal::ObservedRun,
-    /// The same meter, before diagnostic and counterexample work.
-    pub meter: filament_exact::Meter,
     /// The original admitted values, retained until the report is finished.
-    pub samples: Vec<filament_exact::Value>,
+    pub samples: Vec<Value>,
 }
 
-/// Admit the original record documents in their supplied order.
+/// Admit the original record documents in their supplied order, under the
+/// caller's bounds; a refused document's record names its position.
+///
+/// # Errors
+///
+/// The first document's refusal, or the stop of an admission, carried.
 pub fn admit_package_samples(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     record: &NodeKey,
     trace: &TraceInput,
-) -> Result<Vec<filament_exact::Value>, fsl_semantics::model::observation::AdmissionRecord> {
-    use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Value>, fsl_semantics::model::observation::RecordFailure> {
+    use fsl_semantics::model::observation::RecordFailure;
     let mut samples = Vec::new();
     for (index, document) in trace.documents().enumerate() {
         match fsl_semantics::model::observation::admit_record_sample(
             types,
             record,
             document.identity.as_bytes(),
+            bounds,
+            storage,
         ) {
             Ok(sample) => samples.push(sample),
-            Err(mut record) => {
+            Err(RecordFailure::Record(mut record)) => {
                 record.fields.insert("position", index.to_string());
-                return Err(record);
+                return Err(RecordFailure::Record(record));
             }
+            Err(RecordFailure::Stopped(stop)) => return Err(RecordFailure::Stopped(stop)),
         }
     }
     Ok(samples)
 }
 
-/// Run the package's original finite samples through its own native evaluator.
+/// Run the package's original finite samples through its own native evaluator,
+/// under the caller's route context.
 /// Progress, timed and lasso orchestration remains with its existing adapters.
+///
+/// # Errors
+///
+/// A refusal of the selection, the trace or a sample, or the route's stop
+/// while a sample is admitted.
 #[implements("FR-895-AC-67", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn run_package_finite_subject<'request, 'package>(
     request: &'request PackageSampledRequest<'package>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<PackageFiniteSubjectRun<'request, 'package>, PackageFiniteSubjectRefusal> {
     use crate::trace_refusal::{PackageClauseSite, TraceSite};
     use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
+    use fsl_semantics::model::observation::RecordFailure;
     use PackageFiniteSubjectRefusal as Refusal;
 
     let native_join_budget = request.native_join_budget.clone();
@@ -247,7 +298,9 @@ pub fn run_package_finite_subject<'request, 'package>(
     if !crate::source_finite_subject::profile_reads(clause.profile())
         .contains(&request.trace.kind())
     {
-        return Err(Refusal::Trace(site.kind_mismatch(request.trace.kind())));
+        return Err(Refusal::Trace(Box::new(
+            site.kind_mismatch(request.trace.kind()),
+        )));
     }
     let TraceInput::Finite(documents) = request.trace else {
         return Err(Refusal::Selection(PackageSelectionNotRead::selection(
@@ -256,13 +309,11 @@ pub fn run_package_finite_subject<'request, 'package>(
         )));
     };
     if request.ledger.is_some() {
-        return Err(Refusal::Trace(site.ledger_without_progress()));
+        return Err(Refusal::Trace(Box::new(site.ledger_without_progress())));
     }
     if documents.is_empty() {
-        return Err(Refusal::Trace(site.empty_trace("finite")));
+        return Err(Refusal::Trace(Box::new(site.empty_trace("finite"))));
     }
-    let mut meter =
-        filament_exact::Meter::new(request.accounting).with_cancel(request.cancel.clone());
     let (filament_exact::ValueType::Composite(record), Some(shape)) =
         (&clause.over().1, request.trace.shape())
     else {
@@ -273,29 +324,40 @@ pub fn run_package_finite_subject<'request, 'package>(
             ),
         ));
     };
-    let samples =
-        admit_package_samples(request.types, record, request.trace).map_err(Refusal::Admission)?;
+    let samples = admit_package_samples(
+        request.types,
+        record,
+        request.trace,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(|failure| match failure {
+        RecordFailure::Record(record) => Refusal::Admission(record),
+        RecordFailure::Stopped(stop) => Refusal::Stopped(stop),
+    })?;
     let context = PackageSubjectContext::new(
-        request.package,
-        request.evaluator.as_inner(),
-        clause,
-        key,
-        request.name,
-        request.sources,
-        native_join_budget,
+        PackageSubjectSelection {
+            package: request.package,
+            evaluator: request.evaluator.as_inner(),
+            clause,
+            key,
+            name: request.name,
+            sources: request.sources,
+            native_join_budget,
+        },
+        ctx,
     )
     .map_err(Refusal::Selection)?;
-    let input = fsl_eval::temporal::PackagePositionsInput {
-        evaluator: request.evaluator.as_inner(),
-        clause,
-        key,
-        positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
-        trace: shape,
-        meter: &mut meter,
-    };
     let observed = if !clause.aggregates().is_empty() {
         fsl_eval::temporal::evaluate_package_positions_with_aggregates(
-            input,
+            fsl_eval::temporal::PackagePositionsInput {
+                evaluator: request.evaluator.as_inner(),
+                clause,
+                key,
+                positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
+                trace: shape,
+                ctx,
+            },
             &fsl_eval::temporal::PackagePositionAggregates {
                 facts: clause.aggregates(),
                 max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
@@ -309,7 +371,14 @@ pub fn run_package_finite_subject<'request, 'package>(
         )
     } else if let Some(shared) = context.native_join_budget.as_ref() {
         fsl_eval::temporal::evaluate_package_positions_for_use(
-            input,
+            fsl_eval::temporal::PackagePositionsInput {
+                evaluator: request.evaluator.as_inner(),
+                clause,
+                key,
+                positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
+                trace: shape,
+                ctx,
+            },
             fsl_eval::temporal::PackageUseContext {
                 claim: &context.claim,
                 budget: shared.as_ref(),
@@ -322,13 +391,12 @@ pub fn run_package_finite_subject<'request, 'package>(
             key,
             &samples,
             shape,
-            &mut meter,
+            ctx,
         )
     };
     Ok(PackageFiniteSubjectRun {
         context,
         observed,
-        meter,
         samples,
     })
 }

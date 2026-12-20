@@ -69,15 +69,12 @@ use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::fault::temporal_clause as fault;
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::NodeKey;
-use filament_exact::{Integer, Rational, ValueType};
-#[cfg(test)]
-use filament_semantic_value::bound::TimedInterval;
-use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper};
+use filament_exact::{Integer, Needed, Rational, Stop, StorageLease, ValueType};
+use filament_semantic_value::bound::{
+    DomainKey, TemporalInterval, TemporalUpper, TimedInterval, TimedIntervalError,
+};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation, PropertyForm,
@@ -100,6 +97,7 @@ use fsl_foundation::{Setting, Span};
 use ix_trace_rs::implements;
 
 use super::check::SourceScope;
+use super::exact_ops::Exact;
 use super::lowering::AdmittedModel;
 use super::refusal::{CheckCause, SemanticCheckRefusal, TemporalCause, TimeUnitCause};
 use super::state_clause::populations_overlapping;
@@ -257,7 +255,7 @@ pub struct TemporalTraceFamily;
 pub type ClauseCheck = (CheckedTemporalClause, TemporalClauseFacts);
 
 /// One temporal operator of a checked formula.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedOperator {
     /// The operator's node in the clause's formula.
     pub node: TemporalNodeId,
@@ -318,7 +316,8 @@ impl FamilyContract for TemporalTraceFamily {
         form: &TemporalDeclaration,
         cx: &mut CheckContext<'a, TemporalDeclarations<'a>>,
     ) -> CheckOutcome<ClauseCheck, SemanticCheckRefusal> {
-        check_clause(form, cx.declarations()).map(Staged::new)
+        let exact = Exact::new(cx.exec.bounds(), cx.exec.storage());
+        check_clause(form, cx.declarations(), exact).map(Staged::new)
     }
 
     fn requirements(checked: &ClauseCheck) -> Vec<TemporalClaim> {
@@ -328,6 +327,11 @@ impl FamilyContract for TemporalTraceFamily {
 
 fn refuse(cause: TemporalCause) -> StageFailure<SemanticCheckRefusal> {
     StageFailure::Refused(refusal(cause))
+}
+
+/// The failure of a stop met while checking a clause.
+fn stopped(stop: Stop) -> StageFailure<SemanticCheckRefusal> {
+    refuse(TemporalCause::Stopped(stop))
 }
 
 fn refusal(cause: TemporalCause) -> SemanticCheckRefusal {
@@ -372,11 +376,14 @@ fn clock_binding(
     clock: &str,
     form: &str,
     unit: Option<&str>,
-) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
+    exact: Exact<'_>,
+) -> Result<NodeKey, Stop> {
     crate::value::node_path::node_key(
         package,
-        crate::value::node_path::clock_binding_path(form, clock, unit)?,
+        crate::value::node_path::clock_binding_path(form, clock, unit, exact.bounds())?,
         0,
+        exact.bounds(),
+        exact.storage(),
     )
 }
 
@@ -471,17 +478,18 @@ pub(crate) fn checked_operators(
             {
                 // FR-933 "Bounds": under a role clock a unit-free bound is a
                 // magnitude in the binding unit.
-                match timed::TimedReader::unit_free_interval(written) {
+                match reader.unit_free_interval(written) {
                     Ok(interval) => {
                         if interval.is_punctual() {
                             punctual.push(written.span);
                         }
                         (!interval.is_whole()).then_some(CheckedInterval::Timed(interval))
                     }
-                    Err(cause) => {
+                    Err(timed::IntervalFailure::Cause(cause)) => {
                         refusals.push(cause);
                         None
                     }
+                    Err(timed::IntervalFailure::Stop(failure)) => return Err(failure),
                 }
             }
             (Some(OperatorInterval::Steps(written)), true, IntervalReading::Timed(_)) => {
@@ -541,6 +549,7 @@ fn aggregate_kind(
     kind: &fsl_forms::AggregateKindForm,
     declarations: &TemporalDeclarations<'_>,
     refusals: &mut Vec<TemporalCause>,
+    exact: Exact<'_>,
 ) -> Result<Option<AggregateKind>, StageFailure<SemanticCheckRefusal>> {
     Ok(match kind {
         fsl_forms::AggregateKindForm::Count => Some(AggregateKind::Count),
@@ -549,14 +558,22 @@ fn aggregate_kind(
         fsl_forms::AggregateKindForm::Max => Some(AggregateKind::Max),
         fsl_forms::AggregateKindForm::Fraction(_) => Some(AggregateKind::Fraction),
         fsl_forms::AggregateKindForm::Quantile(level) => {
-            match super::probabilistic::exact_value(level, declarations.timed.rational_bits) {
-                Ok(value)
-                    if value > Rational::from_integer(Integer::zero())
-                        && value < Rational::from_integer(Integer::one()) =>
-                {
-                    Some(AggregateKind::Quantile(value))
+            match super::probabilistic::exact_value(level, declarations.timed.rational_bits, exact)
+            {
+                Ok(value) => {
+                    let zero = exact.of_integer(&Integer::zero()).map_err(stopped)?;
+                    let one = exact.rational_one().map_err(stopped)?;
+                    if exact.rational_less(&zero, &value).map_err(stopped)?
+                        && exact.rational_less(&value, &one).map_err(stopped)?
+                    {
+                        Some(AggregateKind::Quantile(value))
+                    } else {
+                        refusals.push(TemporalCause::InvalidAggregateValue { span: level.span });
+                        None
+                    }
                 }
-                Ok(_) | Err(super::probabilistic::ExactFault::ZeroDenominator) => {
+                Err(super::probabilistic::ExactFault::Stopped(stop)) => return Err(stopped(stop)),
+                Err(super::probabilistic::ExactFault::ZeroDenominator) => {
                     refusals.push(TemporalCause::InvalidAggregateValue { span: level.span });
                     None
                 }
@@ -584,10 +601,11 @@ fn aggregate_duration_bound(
     quantity: &fsl_forms::QuantityForm,
     target: &super::time_units::TimeScale,
     declarations: &TemporalDeclarations<'_>,
+    exact: Exact<'_>,
 ) -> Result<Rational, StageFailure<SemanticCheckRefusal>> {
     let ceiling = declarations.timed.rational_bits;
-    let magnitude = super::probabilistic::exact_value(&quantity.magnitude, ceiling).map_err(
-        |fault| match fault {
+    let magnitude = super::probabilistic::exact_value(&quantity.magnitude, ceiling, exact)
+        .map_err(|fault| match fault {
             super::probabilistic::ExactFault::ZeroDenominator => {
                 refuse(TemporalCause::ZeroDenominator {
                     span: quantity.magnitude.span,
@@ -598,13 +616,25 @@ fn aggregate_duration_bound(
                 declarations,
                 quantity.magnitude.span,
             ),
-        },
-    )?;
+            super::probabilistic::ExactFault::Stopped(stop) => stopped(stop),
+        })?;
     let converted = declarations
         .timed
         .units
-        .convert(&magnitude, &quantity.unit.name, target)
-        .map_err(|cause| window_bound_refusal(cause, quantity.unit.span))?;
+        .convert(&magnitude, &quantity.unit.name, target, exact)
+        .map_err(|cause| match cause {
+            // The kernel's integer-size limit is `s3.rational_bits`.
+            TimeUnitCause::Stopped(Stop::ValueLimit {
+                limit: filament_exact::LimitKind::IntegerBits,
+                bound,
+                needed: Needed::Exact(size) | Needed::AtLeast(size),
+            }) => located(
+                LimitExceeded::new(Setting::S3RationalBits, bound, u128::from(size)),
+                declarations,
+                quantity.span,
+            ),
+            cause => window_bound_refusal(cause, quantity.unit.span),
+        })?;
     // The converted value is the emitted literal: the ceiling bounds it too.
     let bits = converted
         .numerator()
@@ -635,6 +665,7 @@ fn window_bound_refusal(cause: TimeUnitCause, span: Span) -> StageFailure<Semant
             cause: Box::new(cause),
             span,
         }),
+        TimeUnitCause::Stopped(stop) => stopped(stop),
     }
 }
 
@@ -684,6 +715,7 @@ pub(crate) fn clause_profile(
 fn check_clause(
     declaration: &TemporalDeclaration,
     declarations: &TemporalDeclarations<'_>,
+    exact: Exact<'_>,
 ) -> Result<ClauseCheck, StageFailure<SemanticCheckRefusal>> {
     let form = &declaration.form;
     let profile =
@@ -704,7 +736,7 @@ fn check_clause(
     // before an earlier capture's ill-typed initializer; both are single
     // refusals with their own code, and AC-8's vectors hold.
     for (position, parameter) in parameters(form).into_iter().enumerate() {
-        let names = declarations.scope.for_declaration(&form.name.name);
+        let names = declarations.scope.for_declaration(&form.name.name, exact);
         // FSpec FR-828: the step identity types are admitted as a capture's
         // declared type only.
         let resolved = if position >= binders {
@@ -741,7 +773,12 @@ fn check_clause(
                     span: parameter.name.span,
                 }));
             }
-            trigger = Some((parameter.name.name.clone(), resolved.clone()));
+            trigger = Some((
+                parameter.name.name.clone(),
+                resolved
+                    .checked_copy(exact.bounds(), exact.storage())
+                    .map_err(stopped)?,
+            ));
         } else if position >= binders {
             // FR-337 "Captures at S3": a capture's name is new among the
             // `over` parameter, the trigger binder and the earlier captures.
@@ -756,14 +793,20 @@ fn check_clause(
                     span: parameter.name.span,
                 }));
             }
-            captures.push((parameter.name.name.clone(), resolved.clone()));
+            captures.push((
+                parameter.name.name.clone(),
+                resolved
+                    .checked_copy(exact.bounds(), exact.storage())
+                    .map_err(stopped)?,
+            ));
         }
         types.push(resolved);
     }
     let bounded = profile.is_bounded();
-    let timed = types
-        .first()
-        .is_some_and(|over| timed::over_timed(over, declarations));
+    let timed = match types.first() {
+        Some(over) => timed::over_timed(over, declarations, exact).map_err(stopped)?,
+        None => false,
+    };
     let clock = types
         .first()
         .ok_or_else(|| fault("over-type-resolved"))
@@ -775,6 +818,7 @@ fn check_clause(
                 declarations,
                 form.profile.span,
                 declaration.span,
+                exact,
             )
             .map_err(refuse)
         })?;
@@ -791,6 +835,7 @@ fn check_clause(
                     declarations,
                     &form.name.name,
                     declaration.span,
+                    exact,
                 )
                 .map_err(refuse)?,
             )
@@ -808,10 +853,14 @@ fn check_clause(
             target: declarations
                 .timed
                 .units
-                .target(binding.unit())
-                .map_err(|_| fault("time-source-unit-is-a-time-unit"))?
+                .target(binding.unit(), exact)
+                .map_err(|cause| match cause {
+                    TimeUnitCause::Stopped(stop) => stopped(stop),
+                    _ => fault("time-source-unit-is-a-time-unit"),
+                })?
                 .ok_or_else(|| fault("time-unit-scale-nonzero"))?,
             unit_free: matches!(binding, timed::TimedBinding::Role { .. }),
+            exact,
         }),
         None => None,
     };
@@ -903,8 +952,9 @@ fn check_clause(
                                 _ => None,
                             });
                         let target = match selected {
-                            Some(timestamp_unit) => units.clock_unit(&timestamp_unit).map_err(
-                                |refusal| match refusal {
+                            Some(timestamp_unit) => units
+                                .clock_unit(&timestamp_unit, exact)
+                                .map_err(|refusal| match refusal {
                                     super::time_units::ClockUnitRefusal::Fault(fault) => {
                                         refuse(TemporalCause::ClockSelection {
                                             fault,
@@ -917,16 +967,23 @@ fn check_clause(
                                     super::time_units::ClockUnitRefusal::Unit(cause) => {
                                         window_bound_refusal(*cause, clock.span)
                                     }
-                                },
-                            )?,
+                                    super::time_units::ClockUnitRefusal::Stopped(stop) => {
+                                        stopped(stop)
+                                    }
+                                })?,
                             None => units
-                                .target(&lower.unit.name)
+                                .target(&lower.unit.name, exact)
                                 .map_err(|cause| window_bound_refusal(cause, lower.unit.span))?
                                 .ok_or_else(|| fault("aggregate-time-unit-scale-nonzero"))?,
                         };
-                        let lower_value = aggregate_duration_bound(lower, &target, declarations)?;
-                        let upper_value = aggregate_duration_bound(upper, &target, declarations)?;
-                        if lower_value > upper_value {
+                        let lower_value =
+                            aggregate_duration_bound(lower, &target, declarations, exact)?;
+                        let upper_value =
+                            aggregate_duration_bound(upper, &target, declarations, exact)?;
+                        if exact
+                            .rational_less(&upper_value, &lower_value)
+                            .map_err(stopped)?
+                        {
                             refusals.push(TemporalCause::InvalidAggregateWindow {
                                 span: atom.term.window.span,
                             });
@@ -968,7 +1025,7 @@ fn check_clause(
                 span: atom.term.span,
             });
         }
-        let kind = aggregate_kind(&atom.term.kind, declarations, &mut refusals)?;
+        let kind = aggregate_kind(&atom.term.kind, declarations, &mut refusals, exact)?;
         // FR-194: an omitted `min_count` is the term written `min_count 1`.
         if let (Some(kind), Some(window)) = (kind, window) {
             if let Some(nodes) = nominal_nodes {
@@ -990,7 +1047,15 @@ fn check_clause(
         operation_sources: fairness_sources,
         protocols: protocol_fairness,
         order: fairness_order,
-    } = checked_fairness(form, bounded, declarations, types.first(), &mut refusals);
+    } = checked_fairness(
+        form,
+        bounded,
+        declarations,
+        types.first(),
+        &mut refusals,
+        exact,
+    )
+    .map_err(stopped)?;
     if refusals.len() > 1
         && form
             .formula
@@ -1016,23 +1081,24 @@ fn check_clause(
         &roots,
         declarations.scope.types(),
         declarations.position_limit,
+        exact.bounds(),
+        exact.storage(),
     )
     .map_err(|failure| match failure {
         ClassifyFailure::Limit(limit) => located(limit, declarations, declaration.span),
         ClassifyFailure::Fault(fault) => StageFailure::Fault(fault),
+        ClassifyFailure::Stopped(stop) => stopped(stop),
     })?;
 
-    let intervals: BTreeMap<TemporalNodeId, Option<CheckedInterval>> = operators
-        .iter()
-        .map(|operator| (operator.node, operator.interval.clone()))
-        .collect();
-    let formula = build_formula(&form.formula, &intervals)?;
+    let formula = build_formula(&form.formula, &operators, exact)?;
     let populations: Vec<PopulationDomain> = match types.first() {
         Some(ValueType::Reference(object)) => populations_overlapping(
             declarations.models,
             object.clone(),
             declarations.scope.types(),
+            exact,
         )
+        .map_err(stopped)?
         .into_iter()
         .filter(|domain| domain.maximum().is_none())
         .collect(),
@@ -1045,8 +1111,14 @@ fn check_clause(
             guarded: when.is_some(),
         },
     };
-    let timed_form = (time_binding.is_some() || role_unit.is_some())
-        .then(|| TimedPropertyForm::of(&formula, activation));
+    let timed_form = if time_binding.is_some() || role_unit.is_some() {
+        Some(
+            TimedPropertyForm::of(&formula, activation, exact.bounds(), exact.storage())
+                .map_err(stopped)?,
+        )
+    } else {
+        None
+    };
     let unsupported_punctual = timed_form
         .as_ref()
         .and_then(|form| timed::unsupported_punctual(form, &punctual));
@@ -1065,8 +1137,9 @@ fn check_clause(
         &clock.text,
         time_binding_form,
         binding_unit,
+        exact,
     )
-    .map_err(|_| fault("clock-binding-keyed"))?;
+    .map_err(stopped)?;
     let claim = filament_checked::construct::temporal_claim(
         view::domain_kinds_to_provider(parameter_domains),
         !bounded,
@@ -1117,7 +1190,10 @@ fn check_clause(
         aggregates,
         property_form,
         facts.time_binding.is_some() || facts.role_unit.is_some(),
-    );
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(stopped)?;
     Ok((clause, facts))
 }
 
@@ -1177,6 +1253,7 @@ fn clause_clock(
     declarations: &TemporalDeclarations<'_>,
     alias: Span,
     clause: Span,
+    exact: Exact<'_>,
 ) -> Result<fsl_forms::ClockForm, TemporalCause> {
     let default = |text: &str| fsl_forms::ClockForm {
         text: text.to_owned(),
@@ -1189,10 +1266,11 @@ fn clause_clock(
         };
         let role = written.text.as_str();
         let spells_unit = UNIT_SPELLINGS.contains(&role)
-            || matches!(
-                declarations.timed.units.scale(role),
-                Ok(_) | Err(TimeUnitCause::AffineUnit { .. })
-            );
+            || match declarations.timed.units.scale(role, exact) {
+                Ok(_) | Err(TimeUnitCause::AffineUnit { .. }) => true,
+                Err(TimeUnitCause::Stopped(stop)) => return Err(TemporalCause::Stopped(stop)),
+                Err(_) => false,
+            };
         // FR-610 "Unit-spelled role" refuses under every profile; under the
         // timed profile the model binding names are `role_binding`'s to refuse.
         let model_name = role == MODEL_STEPS || role == timed::MODEL_TIME;
@@ -1242,7 +1320,8 @@ fn checked_fairness(
     declarations: &TemporalDeclarations<'_>,
     over: Option<&ValueType>,
     refusals: &mut Vec<TemporalCause>,
-) -> CheckedFairness {
+    exact: Exact<'_>,
+) -> Result<CheckedFairness, Stop> {
     let mut set: Vec<FairnessConstraint> = Vec::new();
     let mut sources = Vec::new();
     let mut protocol_set: Vec<(CheckedProtocolFairness, Span)> = Vec::new();
@@ -1254,9 +1333,10 @@ fn checked_fairness(
         }
         let operation = match resolve_fairness_operation(
             written,
-            declarations.scope.for_declaration(&form.name.name),
+            declarations.scope.for_declaration(&form.name.name, exact),
             over,
-        ) {
+            exact,
+        )? {
             Ok(operation) => operation,
             Err(mut refusal @ TemporalCause::UnresolvedFairnessOperation { .. }) => {
                 let TemporalCause::UnresolvedFairnessOperation { name, span } = &mut refusal else {
@@ -1301,12 +1381,12 @@ fn checked_fairness(
             sources.push(index);
         }
     }
-    CheckedFairness {
+    Ok(CheckedFairness {
         operations: set,
         operation_sources: sources,
         protocols: protocol_set,
         order,
-    }
+    })
 }
 
 /// What a fairness constraint's name resolves to among the unit's
@@ -1423,7 +1503,8 @@ fn resolve_fairness_operation(
     written: &FairnessConstraintForm,
     scope: SourceScope<'_>,
     over: Option<&ValueType>,
-) -> Result<FairnessOperation, TemporalCause> {
+    exact: Exact<'_>,
+) -> Result<Result<FairnessOperation, TemporalCause>, Stop> {
     let name = &written.operation;
     let (object, operation) = match name.name.rsplit_once("::") {
         Some((object, operation)) => (scope.object_type_named(object), operation),
@@ -1439,25 +1520,31 @@ fn resolve_fairness_operation(
         name: name.name.clone(),
         span: name.span,
     };
-    let object = object.ok_or_else(unresolved)?;
-    match scope
-        .scope
-        .operations()
-        .resolve(scope.scope.types(), object, operation)
-    {
-        OperationLookup::Declared {
-            declaring,
+    let Some(object) = object else {
+        return Ok(Err(unresolved()));
+    };
+    Ok(
+        match scope.scope.operations().resolve(
+            scope.scope.types(),
+            object,
             operation,
-        } => Ok(FairnessOperation::new(
-            declaring,
-            operation.name().to_owned(),
-        )),
-        OperationLookup::Missing => Err(unresolved()),
-        OperationLookup::Ambiguous(_) => Err(TemporalCause::AmbiguousFairnessOperation {
-            name: name.name.clone(),
-            span: name.span,
-        }),
-    }
+            exact.bounds(),
+            exact.storage(),
+        )? {
+            OperationLookup::Declared {
+                declaring,
+                operation,
+            } => Ok(FairnessOperation::new(
+                declaring,
+                operation.name().to_owned(),
+            )),
+            OperationLookup::Missing => Err(unresolved()),
+            OperationLookup::Ambiguous(_) => Err(TemporalCause::AmbiguousFairnessOperation {
+                name: name.name.clone(),
+                span: name.span,
+            }),
+        },
+    )
 }
 
 /// The clause's property form (FR-123 "Property form", ADR-018 TP-1 to
@@ -1602,12 +1689,65 @@ fn in_safety_fragment_with_provision<P: PropertyProvision>(
     Ok(true)
 }
 
-/// The checked formula of `form`: the arena order is kept, so an operator
-/// still precedes its operands.
+/// A copy of the admitted `interval`, its timed bounds copied under `exact`.
+///
+/// # Errors
+///
+/// The kernel's stop copying or re-admitting a timed bound.
+pub(crate) fn copy_interval(
+    interval: &CheckedInterval,
+    exact: Exact<'_>,
+) -> Result<CheckedInterval, TimedIntervalError> {
+    Ok(match interval {
+        CheckedInterval::Steps(steps) => CheckedInterval::Steps(*steps),
+        CheckedInterval::Timed(timed) => CheckedInterval::Timed(copy_timed_interval(timed, exact)?),
+    })
+}
+
+/// A copy of the admitted timed `interval`, its bounds copied under `exact`.
+///
+/// # Errors
+///
+/// The kernel's stop copying or re-admitting a bound.
+pub(crate) fn copy_timed_interval(
+    interval: &TimedInterval,
+    exact: Exact<'_>,
+) -> Result<TimedInterval, TimedIntervalError> {
+    let lower = exact.copy_rational(interval.lower())?;
+    match interval.upper() {
+        None => TimedInterval::unbounded(lower, interval.lower_closed(), exact.bounds()),
+        Some(upper) => TimedInterval::new(
+            lower,
+            interval.lower_closed(),
+            exact.copy_rational(upper)?,
+            interval.upper_closed(),
+            exact.bounds(),
+            exact.storage(),
+        ),
+    }
+}
+
+/// The failure of copying an admitted interval: its stop, or the fault of
+/// an admitted interval no longer admitted.
+fn interval_copy_failure(error: TimedIntervalError) -> StageFailure<SemanticCheckRefusal> {
+    match error {
+        TimedIntervalError::Stopped(stop) => stopped(stop),
+        TimedIntervalError::Invalid(_) => fault("admitted-interval-readmits"),
+    }
+}
+
+/// The checked formula of `form` over its checked `operators`: the arena
+/// order is kept, so an operator still precedes its operands. Each
+/// operator's interval is copied under `exact`.
 pub(crate) fn build_formula(
     form: &TemporalFormulaForm,
-    intervals: &BTreeMap<TemporalNodeId, Option<CheckedInterval>>,
+    operators: &[CheckedOperator],
+    exact: Exact<'_>,
 ) -> Result<CheckedFormula, StageFailure<SemanticCheckRefusal>> {
+    let intervals: BTreeMap<TemporalNodeId, Option<&CheckedInterval>> = operators
+        .iter()
+        .map(|operator| (operator.node, operator.interval.as_ref()))
+        .collect();
     let node = |id: &TemporalNodeId| FormulaNodeId::from_arena_index(id.index());
     let mut nodes = Vec::with_capacity(form.nodes().len());
     for (id, written) in form.iter() {
@@ -1616,10 +1756,15 @@ pub(crate) fn build_formula(
             TemporalNodeForm::Holds { .. } => FormulaNode::Holds,
             TemporalNodeForm::AggregateAtom(_) => FormulaNode::Aggregate,
             TemporalNodeForm::Operator(operator) => {
-                let interval = intervals
+                let interval = match intervals
                     .get(&id)
-                    .cloned()
-                    .ok_or_else(|| fault("operator-has-checked-interval"))?;
+                    .ok_or_else(|| fault("operator-has-checked-interval"))?
+                {
+                    Some(interval) => {
+                        Some(copy_interval(interval, exact).map_err(interval_copy_failure)?)
+                    }
+                    None => None,
+                };
                 match (operator.operator, operator.operands.as_slice()) {
                     (TemporalOperator::Not, [only]) => FormulaNode::Not(node(only)),
                     (TemporalOperator::And, [left, right]) => {
@@ -1881,15 +2026,44 @@ pub(crate) fn refuses_after_activation(
 pub fn check_clauses(
     package: &crate::check::PackageDeclarations,
 ) -> Vec<Result<ClauseCheck, StageFailure<SemanticCheckRefusal>>> {
+    let scope_exec = crate::check::stage_exec::StageExec::roomy();
+    let (bounds, storage) = (scope_exec.bounds(), scope_exec.storage());
+    let types = package
+        .types
+        .extended(
+            [],
+            [],
+            filament_semantic_value::quantity::UnitTable::default(),
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            bounds,
+            storage,
+        )
+        .expect("the package's own environment is admitted again");
+    let aliases = package
+        .aliases
+        .iter()
+        .map(|(name, value_type)| {
+            let value_type = value_type
+                .checked_copy(bounds, storage)
+                .expect("a roomy context copies an alias type");
+            (name.clone(), value_type)
+        })
+        .collect();
     let scope = Scope::new(
-        package.types.clone(),
-        package.operations.clone(),
+        types,
+        package
+            .operations
+            .checked_copy(bounds, storage)
+            .expect("a roomy context copies the operation table"),
         package.enums.clone(),
-        package.aliases.clone(),
+        aliases,
         Vec::new(),
         None,
         Vec::new(),
-    );
+        bounds,
+        storage,
+    )
+    .expect("a roomy context indexes the scope");
     let units = super::time_units::TimeUnits::new(
         &package.units,
         &package.nominal_spans,
@@ -1897,7 +2071,9 @@ pub fn check_clauses(
         &package.dimension_equivalences,
         &package.source,
         &package.package_name,
-    );
+        Exact::new(bounds, storage),
+    )
+    .expect("a roomy context reads the package's time units");
     let declarations = TemporalDeclarations {
         scope: &scope,
         selections: &package.temporal_selections,
@@ -1919,8 +2095,7 @@ pub fn check_clauses(
         .temporal_clauses
         .iter()
         .map(|clause| {
-            let mut meter =
-                filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+            let mut exec = crate::check::stage_exec::StageExec::roomy();
             let mut diagnostics = crate::family::DiagnosticSink::default();
             let mut scopes = crate::family::ScopeStack::default();
             let mut cx = CheckContext::new(
@@ -1929,7 +2104,7 @@ pub fn check_clauses(
                     input_bytes: u64::MAX,
                     node_count: u64::MAX,
                 },
-                &mut meter,
+                &mut exec,
                 &mut diagnostics,
                 &mut scopes,
             );
@@ -1945,7 +2120,7 @@ mod tests;
 /// (FR-940 "Package forms of the source-checked evaluators"): the node's
 /// operation and the arena positions of its operands, in the arena order the
 /// source form gives its nodes (an operator before its operands).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum PackageFormulaNode {
     /// `true` or `false`.
     Constant(bool),
@@ -1996,7 +2171,7 @@ pub enum PackageFormulaNode {
 /// facts [`package_clause`] rebuilds the clause's
 /// model-check form from, each read from the package's admitted nodes,
 /// source map and identity rows.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PackageClauseForm {
     /// The clause's declared name, from its `temporal_clause_names` row.
     pub name: String,
@@ -2071,6 +2246,10 @@ pub enum PackageClauseRefusal {
     /// The clause's clock binding key is not a node key.
     #[error("the clause's clock binding is not keyed")]
     ClockBinding,
+    /// The kernel stopped rebuilding the clause under the caller's bounds
+    /// or storage.
+    #[error("rebuilding the package clause stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 /// Why the facts-only package property classification stopped.
@@ -2079,21 +2258,34 @@ pub enum PackagePropertyRefusal {
     /// The original package formula refusal, without changing its condition.
     #[error(transparent)]
     Form(#[from] PackageClauseRefusal),
-    /// The caller's original native ledger denied a charge before its operation.
-    #[error(
-        "native property charge denied: {denied:?} (bound {configured_bound}, locus {locus:?})"
-    )]
-    Native {
-        /// Original first unpaid resource and attempted amount.
-        denied: NativeJoinDeniedCharge,
-        /// Original non-owning denial locus, including an earlier caller phase.
-        locus: Option<NativeJoinLocus>,
-        /// Original configured ceiling for the denied resource.
-        configured_bound: u64,
+    /// The caller's discrete visit limit was exhausted.
+    #[error("native property visit limit {limit} exhausted at {locus:?}")]
+    Visits {
+        /// The caller's configured visit limit.
+        limit: u64,
+        /// The step that needed the refused visit.
+        locus: NativeJoinLocus,
+    },
+    /// The caller's live storage owner refused a reservation.
+    #[error("native property storage refused: {stop:?} at {locus:?}")]
+    Storage {
+        /// The owner's refusal.
+        stop: Stop,
+        /// The step that needed the refused storage.
+        locus: NativeJoinLocus,
     },
     /// A prepaid working vector could not reserve storage.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
+    /// The kernel stopped copying an interval bound under the ledger's
+    /// bounds and storage.
+    #[error("native property copy stopped: {stop:?} at {locus:?}")]
+    Stopped {
+        /// The kernel's stop.
+        stop: Stop,
+        /// The step whose copy stopped.
+        locus: NativeJoinLocus,
+    },
 }
 
 impl PackageClauseForm {
@@ -2115,7 +2307,7 @@ impl PackageClauseForm {
         &self,
         budget: &mut NativeJoinBudget,
     ) -> Result<Option<PropertyForm>, PackagePropertyRefusal> {
-        let mut provision = MeteredProperty { budget };
+        let mut provision = MeteredProperty::new(budget);
         provision.work(None)?;
         check_package_fairness(self.profile, &self.fairness)?;
         let (formula, _) = package::package_formula_with_provision(&self.formula, &mut provision)?;
@@ -2148,9 +2340,13 @@ trait PropertyProvision {
         additional: usize,
         row: Option<usize>,
     ) -> Result<(), Self::Error>;
+}
+
+/// A provision that also copies a package formula's intervals.
+trait FormulaProvision: PropertyProvision {
     fn interval(
         &mut self,
-        interval: &Option<CheckedInterval>,
+        interval: Option<&CheckedInterval>,
         row: usize,
     ) -> Result<Option<CheckedInterval>, Self::Error>;
 }
@@ -2172,64 +2368,113 @@ impl PropertyProvision for UnmeteredProperty {
         list.reserve(additional);
         Ok(())
     }
+}
+
+/// The unmetered provision of a package formula, its intervals copied under
+/// `exact`.
+struct UnmeteredFormula<'a> {
+    exact: Exact<'a>,
+}
+
+impl PropertyProvision for UnmeteredFormula<'_> {
+    type Error = PackageClauseRefusal;
+
+    fn work(&mut self, row: Option<usize>) -> Result<(), Self::Error> {
+        UnmeteredProperty.work(row)
+    }
+    fn room<T>(
+        &mut self,
+        list: &mut Vec<T>,
+        additional: usize,
+        row: Option<usize>,
+    ) -> Result<(), Self::Error> {
+        UnmeteredProperty.room(list, additional, row)
+    }
+}
+
+impl FormulaProvision for UnmeteredFormula<'_> {
     fn interval(
         &mut self,
-        interval: &Option<CheckedInterval>,
+        interval: Option<&CheckedInterval>,
         _: usize,
     ) -> Result<Option<CheckedInterval>, Self::Error> {
-        Ok(interval.clone())
+        interval
+            .map(|interval| copy_interval(interval, self.exact))
+            .transpose()
+            .map_err(PackageClauseRefusal::from)
+    }
+}
+
+impl From<TimedIntervalError> for PackageClauseRefusal {
+    /// A stop copying an admitted interval is the clause's stop; an
+    /// admitted interval that no longer admits is a malformed fact.
+    fn from(error: TimedIntervalError) -> Self {
+        match error {
+            TimedIntervalError::Stopped(stop) => Self::Stopped(stop),
+            TimedIntervalError::Invalid(_) => Self::Shape,
+        }
     }
 }
 
 struct MeteredProperty<'a> {
     budget: &'a mut NativeJoinBudget,
+    visits: u64,
+    storage: Option<StorageLease>,
 }
 
-impl MeteredProperty<'_> {
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-        row: Option<usize>,
-    ) -> Result<(), PackagePropertyRefusal> {
-        let locus = NativeJoinLocus {
+impl<'a> MeteredProperty<'a> {
+    fn new(budget: &'a mut NativeJoinBudget) -> Self {
+        Self {
+            budget,
+            visits: 0,
+            storage: None,
+        }
+    }
+
+    fn locus(row: Option<usize>) -> NativeJoinLocus {
+        NativeJoinLocus {
             source: row.map_or(
                 NativeJoinLocusSource::Package,
                 NativeJoinLocusSource::AdapterRow,
             ),
             form: "package_clause_property",
-        };
-        self.budget
-            .accounted_charge(kind, amount, locus)
-            .map_err(|denied| PackagePropertyRefusal::Native {
-                denied,
-                locus: self.budget.first_unpaid_locus(),
-                configured_bound: match denied.kind {
-                    NativeJoinChargeKind::Work => self.budget.work_limit(),
-                    NativeJoinChargeKind::Storage => self.budget.storage_limit(),
-                },
-            })
+        }
     }
 
-    fn integer(&mut self, integer: &Integer, row: usize) -> Result<(), PackagePropertyRefusal> {
-        self.work(Some(row))?;
-        let footprint = integer.copy_footprint();
-        if footprint.bytes != 0 {
-            self.charge(
-                NativeJoinChargeKind::Storage,
-                1 + footprint.bytes as u128,
-                Some(row),
-            )?;
+    fn reserve(&mut self, bytes: u128, row: Option<usize>) -> Result<(), PackagePropertyRefusal> {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        let lease = self.budget.storage().reserve(bytes).map_err(|stop| {
+            PackagePropertyRefusal::Storage {
+                stop,
+                locus: Self::locus(row),
+            }
+        })?;
+        match &mut self.storage {
+            Some(held) => held
+                .merge(lease)
+                .expect("one storage owner backs the property walk"),
+            None => self.storage = Some(lease),
         }
         Ok(())
     }
+
 }
 
 impl PropertyProvision for MeteredProperty<'_> {
     type Error = PackagePropertyRefusal;
 
     fn work(&mut self, row: Option<usize>) -> Result<(), Self::Error> {
-        self.charge(NativeJoinChargeKind::Work, 1, row)
+        let limit = self.budget.visit_limit();
+        match self.visits.checked_add(1).filter(|visits| *visits <= limit) {
+            Some(visits) => {
+                self.visits = visits;
+                Ok(())
+            }
+            None => Err(PackagePropertyRefusal::Visits {
+                limit,
+                locus: Self::locus(row),
+            }),
+        }
     }
     fn room<T>(
         &mut self,
@@ -2240,23 +2485,39 @@ impl PropertyProvision for MeteredProperty<'_> {
         let needed = list.len() as u128 + additional as u128;
         if needed > list.capacity() as u128 {
             let target = needed.max(list.capacity().saturating_mul(2) as u128);
-            self.charge(NativeJoinChargeKind::Storage, 1 + target, row)?;
+            self.reserve(target.saturating_mul(std::mem::size_of::<T>() as u128), row)?;
             list.try_reserve_exact(usize::try_from(target).unwrap_or(usize::MAX) - list.len())?;
         }
         Ok(())
     }
+}
+
+impl FormulaProvision for MeteredProperty<'_> {
+    /// A copy of `interval`, charged to the caller's ledger: a visit per
+    /// timed bound, and the bounds' storage to the ledger's own owner.
     fn interval(
         &mut self,
-        interval: &Option<CheckedInterval>,
+        interval: Option<&CheckedInterval>,
         row: usize,
     ) -> Result<Option<CheckedInterval>, Self::Error> {
-        if let Some(CheckedInterval::Timed(timed)) = interval {
-            for rational in std::iter::once(timed.lower()).chain(timed.upper()) {
-                self.integer(rational.numerator(), row)?;
-                self.integer(rational.denominator(), row)?;
+        let Some(interval) = interval else {
+            return Ok(None);
+        };
+        if let CheckedInterval::Timed(timed) = interval {
+            for _ in std::iter::once(timed.lower()).chain(timed.upper()) {
+                self.work(Some(row))?;
             }
         }
-        Ok(interval.clone())
+        let exact = Exact::new(self.budget.bounds(), self.budget.storage());
+        copy_interval(interval, exact)
+            .map(Some)
+            .map_err(|error| match error {
+                TimedIntervalError::Stopped(stop) => PackagePropertyRefusal::Stopped {
+                    stop,
+                    locus: Self::locus(Some(row)),
+                },
+                TimedIntervalError::Invalid(_) => PackageClauseRefusal::Shape.into(),
+            })
     }
 }
 
@@ -2267,9 +2528,7 @@ impl PropertyProvision for MeteredProperty<'_> {
 pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClauseRefusal> {
     let rows = nodes.iter().enumerate().filter_map(|(index, node)| {
         let (operands, interval) = match node {
-            FormulaNode::Constant(_)
-            | FormulaNode::Holds
-            | FormulaNode::Aggregate => return None,
+            FormulaNode::Constant(_) | FormulaNode::Holds | FormulaNode::Aggregate => return None,
             FormulaNode::Not(operand) => (vec![operand.index()], None),
             FormulaNode::And(left, right)
             | FormulaNode::Or(left, right)
@@ -2313,10 +2572,18 @@ pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClaus
 mod package_property_budget_tests {
     use super::*;
 
-    fn ledger(work: u64, storage: u64) -> NativeJoinBudget {
-        let mut ledger = NativeJoinBudget::new(work, storage);
-        ledger.resume();
-        ledger
+    fn ledger(visits: u64, storage: u64) -> NativeJoinBudget {
+        NativeJoinBudget::new(visits, storage)
+    }
+
+    /// The least limit under which `form` still classifies.
+    fn least_limit(form: &PackageClauseForm, ledger_for: impl Fn(u64) -> NativeJoinBudget) -> u64 {
+        (0..100_000u64)
+            .find(|limit| {
+                form.property_form_with_budget(&mut ledger_for(*limit))
+                    .is_ok()
+            })
+            .expect("a finite limit admits the property read")
     }
 
     fn form(formula: Vec<PackageFormulaNode>) -> PackageClauseForm {
@@ -2327,10 +2594,7 @@ mod package_property_budget_tests {
             package_name: "property-test".into(),
             over: (
                 "subject".into(),
-                ValueType::Reference(filament_exact::EffectiveId::new(
-                    None,
-                    filament_exact::OriginalDeclarationKey::new("property-test", "Subject"),
-                )),
+                ValueType::Reference(crate::check::test_exact::effective_id(None, "property-test", "Subject")),
             ),
             clock: "model-steps".into(),
             activation: Activation::Origin,
@@ -2406,7 +2670,7 @@ mod package_property_budget_tests {
             Some(PropertyForm::Safety)
         );
         assert_eq!(
-            package::package_formula(&nested().formula).unwrap().0,
+            package::package_formula(&nested().formula, crate::check::test_exact::exact()).unwrap().0,
             source
         );
 
@@ -2482,7 +2746,7 @@ mod package_property_budget_tests {
                 form.property_form_with_budget(&mut budget).unwrap(),
                 Some(expected)
             );
-            let (checked, _) = package::package_formula(&form.formula).unwrap();
+            let (checked, _) = package::package_formula(&form.formula, crate::check::test_exact::exact()).unwrap();
             assert_eq!(property_form(form.profile, true, &checked), Some(expected));
         }
     }
@@ -2502,13 +2766,19 @@ mod package_property_budget_tests {
                     .unwrap(),
                 None
             );
-            let (checked, _) = package::package_formula(&form.formula).unwrap();
+            let (checked, _) = package::package_formula(&form.formula, crate::check::test_exact::exact()).unwrap();
             assert_eq!(property_form(profile, true, &checked), None);
             if profile == TemporalProfile::Timed {
                 let types =
-                    filament_semantic_value::declaration::TypeEnvironment::new([], []).unwrap();
+                    crate::check::test_exact::type_environment([], []);
                 assert_eq!(
-                    package_clause(form, &types, 10_000),
+                    package_clause(
+                        form,
+                        &types,
+                        10_000,
+                        crate::check::test_exact::bounds(),
+                        crate::check::test_exact::storage(),
+                    ),
                     Err(PackageClauseRefusal::Profile(TemporalProfile::Timed))
                 );
             }
@@ -2539,7 +2809,7 @@ mod package_property_budget_tests {
             let mut form = form(formula);
             form.profile = TemporalProfile::Timed;
             assert_eq!(
-                package::package_formula(&form.formula),
+                package::package_formula(&form.formula, crate::check::test_exact::exact()),
                 Err(PackageClauseRefusal::Arena)
             );
             assert!(matches!(
@@ -2552,19 +2822,21 @@ mod package_property_budget_tests {
     /// Trace: FR-123-AC-4, FR-940-AC-1
     #[test]
     fn property_fairness_guard_keeps_its_original_precedence_over_bad_arenas() {
-        let mut form = form(vec![PackageFormulaNode::Not(0)]);
-        form.fairness.push(FairnessConstraint::new(
-            FairnessKind::Weak,
-            FairnessOperation::new(
-                filament_exact::EffectiveId::new(
-                    None,
-                    filament_exact::OriginalDeclarationKey::new("property-test", "Subject"),
+        let fresh = |profile: TemporalProfile| {
+            let mut form = form(vec![PackageFormulaNode::Not(0)]);
+            form.fairness.push(FairnessConstraint::new(
+                FairnessKind::Weak,
+                FairnessOperation::new(
+                    crate::check::test_exact::effective_id(None, "property-test", "Subject"),
+                    "advance".into(),
                 ),
-                "advance".into(),
-            ),
-            FairnessGranularity::Whole,
-        ));
-        let types = filament_semantic_value::declaration::TypeEnvironment::new([], []).unwrap();
+                FairnessGranularity::Whole,
+            ));
+            form.profile = profile;
+            form
+        };
+        let mut form = fresh(TemporalProfile::InfiniteTrace);
+        let types = crate::check::test_exact::type_environment([], []);
         for profile in [
             TemporalProfile::EventPositionFalseExtension,
             TemporalProfile::FixedSampleFalseExtension,
@@ -2576,7 +2848,13 @@ mod package_property_budget_tests {
                 Err(PackagePropertyRefusal::Form(PackageClauseRefusal::Profile(actual))) if actual == profile)
             );
             assert_eq!(
-                package_run_clause(form.clone(), &types, 10_000),
+                package_run_clause(
+                    fresh(form.profile),
+                    &types,
+                    10_000,
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage(),
+                ),
                 Err(PackageClauseRefusal::Profile(profile))
             );
         }
@@ -2586,7 +2864,13 @@ mod package_property_budget_tests {
             Err(PackagePropertyRefusal::Form(PackageClauseRefusal::Arena))
         ));
         assert_eq!(
-            package_run_clause(form.clone(), &types, 10_000),
+            package_run_clause(
+                    fresh(form.profile),
+                    &types,
+                    10_000,
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage(),
+                ),
             Err(PackageClauseRefusal::Arena)
         );
         form.formula = nested().formula;
@@ -2599,141 +2883,137 @@ mod package_property_budget_tests {
 
     /// Trace: FR-1044-AC-1, FR-940-AC-1
     #[test]
-    fn property_budget_exact_short_and_zero_limits_retain_native_denial_data() {
+    fn property_budget_exact_and_short_limits_retain_typed_denials() {
         let form = nested();
-        let mut measured = ledger(10_000, 10_000);
+        let visits = least_limit(&form, |limit| ledger(limit, 10_000));
+        let bytes = least_limit(&form, |limit| ledger(10_000, limit));
+        assert!(visits > 0 && bytes > 0);
         assert_eq!(
-            form.property_form_with_budget(&mut measured).unwrap(),
+            form.property_form_with_budget(&mut ledger(visits, bytes))
+                .unwrap(),
             Some(PropertyForm::Safety)
         );
-        let paid = measured.consumed();
-        let mut exact = ledger(paid.work, paid.storage);
-        assert_eq!(
-            form.property_form_with_budget(&mut exact).unwrap(),
-            Some(PropertyForm::Safety)
-        );
-        assert_eq!(exact.consumed(), paid);
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            for bound in [
-                0,
-                match kind {
-                    NativeJoinChargeKind::Work => paid.work - 1,
-                    NativeJoinChargeKind::Storage => paid.storage - 1,
-                },
-            ] {
-                let mut short = ledger(
-                    if kind == NativeJoinChargeKind::Work {
-                        bound
-                    } else {
-                        paid.work
-                    },
-                    if kind == NativeJoinChargeKind::Storage {
-                        bound
-                    } else {
-                        paid.storage
-                    },
-                );
-                let refusal = form.property_form_with_budget(&mut short).unwrap_err();
-                let PackagePropertyRefusal::Native {
-                    denied,
-                    locus,
-                    configured_bound,
-                } = refusal
-                else {
-                    panic!("the native owner must retain its typed refusal");
-                };
-                assert_eq!(denied.kind, kind);
-                assert_eq!(Some(denied), short.first_unpaid());
-                assert_eq!(configured_bound, bound);
-                assert_eq!(locus, short.first_unpaid_locus());
-                assert_eq!(locus.unwrap().form, "package_clause_property");
-                assert!(denied.amount > 0);
-                if kind == NativeJoinChargeKind::Work && bound == 0 {
-                    assert_eq!(short.consumed().storage, 0);
-                    assert_eq!(denied.amount, 1);
-                }
-            }
+        for limit in [0, visits - 1] {
+            let refusal = form
+                .property_form_with_budget(&mut ledger(limit, 10_000))
+                .unwrap_err();
+            assert!(matches!(
+                refusal,
+                PackagePropertyRefusal::Visits { limit: bound, locus }
+                    if bound == limit && locus.form == "package_clause_property"
+            ));
         }
-        let mut reused = ledger(paid.work * 2, paid.storage * 2 - 1);
-        form.property_form_with_budget(&mut reused).unwrap();
-        assert!(matches!(
-            form.property_form_with_budget(&mut reused),
-            Err(PackagePropertyRefusal::Native {
-                denied: NativeJoinDeniedCharge {
-                    kind: NativeJoinChargeKind::Storage,
-                    ..
-                },
-                ..
-            })
-        ));
+        for limit in [0, bytes - 1] {
+            let refusal = form
+                .property_form_with_budget(&mut ledger(10_000, limit))
+                .unwrap_err();
+            assert!(matches!(
+                refusal,
+                PackagePropertyRefusal::Storage { stop: Stop::Physical(_), locus }
+                    if locus.form == "package_clause_property"
+            ));
+        }
     }
 
     /// Trace: FR-940-AC-1
     #[test]
-    fn property_budget_pays_each_actual_rational_interval_copy() {
-        let large: Integer = "680564733841876926926749214863536422912".parse().unwrap();
+    fn property_budget_reserves_each_actual_rational_interval_copy() {
+        let large = Integer::parse_canonical(
+            "680564733841876926926749214863536422912",
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .unwrap();
         let bytes = large.copy_footprint().bytes as u64;
         assert!(bytes > 0);
-        let timed = |integer: Integer| {
+        let timed = |integer: &Integer| {
             CheckedInterval::Timed(
                 TimedInterval::new(
-                    Rational::from_integer(integer.clone()),
+                    crate::check::test_exact::exact()
+                        .of_integer(integer)
+                        .unwrap(),
                     true,
-                    Rational::from_integer(integer),
+                    crate::check::test_exact::exact()
+                        .of_integer(integer)
+                        .unwrap(),
                     true,
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage(),
                 )
                 .unwrap(),
             )
         };
-        let small_form = form(vec![eventually(Some(timed(Integer::one())), 1), holds()]);
-        let large_form = form(vec![eventually(Some(timed(large)), 1), holds()]);
-        let mut small = ledger(10_000, 10_000);
-        let mut big = ledger(10_000, 10_000);
-        assert_eq!(
-            small_form.property_form_with_budget(&mut small).unwrap(),
-            Some(PropertyForm::Safety)
-        );
-        assert_eq!(
-            large_form.property_form_with_budget(&mut big).unwrap(),
-            Some(PropertyForm::Safety)
-        );
+        let small_form = form(vec![eventually(Some(timed(&Integer::one())), 1), holds()]);
+        let large_form = form(vec![eventually(Some(timed(&large)), 1), holds()]);
+        let small = least_limit(&small_form, |limit| ledger(10_000, limit));
+        let big = least_limit(&large_form, |limit| ledger(10_000, limit));
         // Two owned integer numerators per interval; the arena and operator
-        // list each retain their own interval copy. Inline denominators allocate nothing.
-        assert_eq!(
-            big.consumed().storage - small.consumed().storage,
-            4 * (1 + bytes)
+        // list each retain their own interval copy, so each large interval
+        // reserves at least four large-integer footprints beyond a small
+        // one. The kernel's lease sizes around those copies are its own.
+        let copies = 4 * bytes;
+        assert!(
+            big - small >= copies,
+            "one large interval: {big} - {small} >= {copies}"
         );
-        assert_eq!(big.consumed().work, small.consumed().work);
-        let (checked, operators) = package::package_formula(&large_form.formula).unwrap();
+        // A second large interval reserves its own copies again: the
+        // difference grows with each copy.
+        let small_two = least_limit(
+            &form(vec![
+                eventually(Some(timed(&Integer::one())), 1),
+                eventually(Some(timed(&Integer::one())), 2),
+                holds(),
+            ]),
+            |limit| ledger(10_000, limit),
+        );
+        let big_two = least_limit(
+            &form(vec![
+                eventually(Some(timed(&large)), 1),
+                eventually(Some(timed(&large)), 2),
+                holds(),
+            ]),
+            |limit| ledger(10_000, limit),
+        );
+        assert!(
+            big_two - small_two >= 2 * copies && big_two - small_two > big - small,
+            "two large intervals: {big_two} - {small_two} >= 2 * {copies} and > {big} - {small}"
+        );
+        let (checked, operators) = package::package_formula(&large_form.formula, crate::check::test_exact::exact()).unwrap();
         assert_eq!(
             operators[0].interval,
             match &checked.nodes()[0] {
-                FormulaNode::Unary { interval, .. } => interval.clone(),
+                FormulaNode::Unary { interval, .. } => interval.as_ref().map(|interval| {
+                    copy_interval(interval, crate::check::test_exact::exact())
+                        .expect("within the fixture limits")
+                }),
                 _ => panic!("unary interval"),
             }
         );
-        let total = big.consumed();
         assert_eq!(
             large_form
-                .property_form_with_budget(&mut ledger(total.work, total.storage))
+                .property_form_with_budget(&mut ledger(10_000, big))
                 .unwrap(),
             Some(PropertyForm::Safety)
         );
-        assert!(matches!(
-            large_form.property_form_with_budget(&mut ledger(total.work, total.storage - 1)),
-            Err(PackagePropertyRefusal::Native {
-                denied: NativeJoinDeniedCharge {
-                    kind: NativeJoinChargeKind::Storage,
-                    ..
-                },
-                ..
-            })
-        ));
+        // One byte less is refused for storage: by the ledger, or by the
+        // kernel's own lease of an interval copy under it.
+        let short = large_form.property_form_with_budget(&mut ledger(10_000, big - 1));
+        assert!(
+            matches!(
+                short,
+                Err(PackagePropertyRefusal::Storage { .. }
+                    | PackagePropertyRefusal::Stopped {
+                        stop: Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
+                        ..
+                    })
+            ),
+            "{short:?}"
+        );
     }
 
     /// Trace: FR-940-AC-1
     #[test]
-    fn property_denial_precedes_allocation_and_keeps_an_earlier_locus() {
+    fn property_denial_precedes_allocation() {
         let form = nested();
         let mut zero = ledger(10_000, 0);
         fsv_failing_allocator::arm(0);
@@ -2742,13 +3022,7 @@ mod package_property_budget_tests {
         assert_eq!(denied_allocation, None);
         assert!(matches!(
             refusal,
-            Err(PackagePropertyRefusal::Native {
-                denied: NativeJoinDeniedCharge {
-                    kind: NativeJoinChargeKind::Storage,
-                    ..
-                },
-                ..
-            })
+            Err(PackagePropertyRefusal::Storage { .. })
         ));
 
         let mut paid = ledger(10_000, 10_000);
@@ -2760,22 +3034,5 @@ mod package_property_budget_tests {
             refusal,
             Err(PackagePropertyRefusal::Allocation(_))
         ));
-        assert!(paid.consumed().storage > 0);
-        assert_eq!(paid.first_unpaid(), None);
-
-        let mut prior = ledger(0, 0);
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::ReachedRow(37),
-            form: "composition_owner",
-        };
-        let original = prior
-            .accounted_charge(NativeJoinChargeKind::Storage, 19, locus)
-            .unwrap_err();
-        let before = prior.consumed();
-        let refusal = form.property_form_with_budget(&mut prior).unwrap_err();
-        assert!(matches!(refusal, PackagePropertyRefusal::Native {
-            denied, locus: Some(actual), configured_bound: 0,
-        } if denied == original && actual == locus));
-        assert_eq!(prior.consumed(), before);
     }
 }

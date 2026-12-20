@@ -16,11 +16,13 @@ use ix_trace_rs::implements;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Not;
+use std::rc::Rc;
 
-use filament_exact::Integer;
+use filament_exact::{Integer, Stop};
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 
+use crate::certificate::exact_ops::Route;
 use fsl_eval::smt::{Refusal, SmtEncodingRefusal};
 
 /// An SMT sort the encoding declares.
@@ -79,8 +81,8 @@ pub(super) enum Term {
     /// The constructors fold it away; an empty conjunction or disjunction
     /// prints as it does.
     Cond(bool),
-    /// An integer literal.
-    Int(Integer),
+    /// An integer literal, shared between the copies of a term.
+    Int(Rc<Integer>),
     /// A declared constant, by its printed symbol.
     Const(String),
     /// `(not t)`.
@@ -102,9 +104,9 @@ pub(super) enum Term {
     /// `(- t)`.
     Negate(Box<Term>),
     /// `(* n t)` for a literal `n`.
-    Scale(Integer, Box<Term>),
+    Scale(Rc<Integer>, Box<Term>),
     /// `(mod t n)` for a literal `n` other than zero.
-    Modulo(Box<Term>, Integer),
+    Modulo(Box<Term>, Rc<Integer>),
     /// `(ite c t e)`.
     If(Box<Term>, Box<Term>, Box<Term>),
 }
@@ -122,7 +124,7 @@ impl Term {
 
     /// The integer literal `value`.
     pub(super) fn int(value: i64) -> Self {
-        Self::Int(Integer::from(value))
+        Self::Int(Rc::new(Integer::from(value)))
     }
 
     /// The declared constant `symbol`.
@@ -136,7 +138,7 @@ impl Term {
     }
 
     /// The integer literal this term is, if it is one.
-    pub(super) fn as_literal(&self) -> Option<&Integer> {
+    pub(super) fn as_literal(&self) -> Option<&Rc<Integer>> {
         match self {
             Self::Int(value) => Some(value),
             _ => None,
@@ -222,13 +224,13 @@ impl Term {
 
     /// `self * other` when one operand is a literal; `None` otherwise, since
     /// the product of two non-literals is not linear.
-    pub(super) fn times(mut self, mut other: Self) -> Option<Self> {
-        if let Self::Int(factor) = &mut self {
-            let factor = std::mem::replace(factor, Integer::zero());
+    pub(super) fn times(self, other: Self) -> Option<Self> {
+        if let Self::Int(factor) = &self {
+            let factor = Rc::clone(factor);
             return Some(Self::Scale(factor, Box::new(other)));
         }
-        if let Self::Int(factor) = &mut other {
-            let factor = std::mem::replace(factor, Integer::zero());
+        if let Self::Int(factor) = &other {
+            let factor = Rc::clone(factor);
             return Some(Self::Scale(factor, Box::new(self)));
         }
         None
@@ -236,7 +238,7 @@ impl Term {
 
     /// `self mod divisor` for a literal `divisor` other than zero.
     #[must_use]
-    pub(super) fn modulo(self, divisor: Integer) -> Self {
+    pub(super) fn modulo(self, divisor: Rc<Integer>) -> Self {
         Self::Modulo(Box::new(self), divisor)
     }
 
@@ -252,23 +254,23 @@ impl Term {
 
     /// `lower <= self <= upper`.
     #[must_use]
-    pub(super) fn within(self, lower: &Integer, upper: &Integer) -> Self {
+    pub(super) fn within(self, lower: &Rc<Integer>, upper: &Rc<Integer>) -> Self {
         Self::all([
-            Self::Int(lower.clone()).compare(Comparison::LessOrEqual, self.clone()),
-            self.compare(Comparison::LessOrEqual, Self::Int(upper.clone())),
+            Self::Int(Rc::clone(lower)).compare(Comparison::LessOrEqual, self.clone()),
+            self.compare(Comparison::LessOrEqual, Self::Int(Rc::clone(upper))),
         ])
     }
 
-    /// The term's canonical printing.
-    pub(super) fn text(&self) -> String {
+    /// The term's canonical printing, its literals spelled under `route`.
+    pub(super) fn text(&self, route: &dyn Route) -> Result<String, Stop> {
         let mut out = String::new();
-        self.print(&mut out);
-        out
+        self.print(&mut out, route)?;
+        Ok(out)
     }
 
     /// Print the term from an explicit stack of pending pieces, in the order
     /// the canonical printing writes them.
-    fn print(&self, out: &mut String) {
+    fn print(&self, out: &mut String, route: &dyn Route) -> Result<(), Stop> {
         let mut pending = vec![Piece::Term(self)];
         while let Some(piece) = pending.pop() {
             let term = match piece {
@@ -277,7 +279,7 @@ impl Term {
                     continue;
                 }
                 Piece::Integer(value) => {
-                    print_integer(value, out);
+                    print_integer(value, out, route)?;
                     continue;
                 }
                 Piece::Term(term) => term,
@@ -286,11 +288,11 @@ impl Term {
                 Self::Bool(value) | Self::Cond(value) => {
                     out.push_str(if *value { "true" } else { "false" });
                 }
-                Self::Int(value) => print_integer(value, out),
+                Self::Int(value) => print_integer(value, out, route)?,
                 Self::Const(symbol) => out.push_str(symbol),
                 Self::Scale(factor, inner) => {
                     out.push_str("(* ");
-                    print_integer(factor, out);
+                    print_integer(factor, out, route)?;
                     out.push(' ');
                     pending.extend([Piece::Text(")"), Piece::Term(inner)]);
                 }
@@ -316,6 +318,7 @@ impl Term {
                 }
             }
         }
+        Ok(())
     }
 
     /// The printed operator of an application term.
@@ -444,12 +447,12 @@ impl Term {
         match shape {
             Self::Bool(value) => Self::Bool(*value),
             Self::Cond(value) => Self::Cond(*value),
-            Self::Int(value) => Self::Int(value.clone()),
+            Self::Int(value) => Self::Int(Rc::clone(value)),
             Self::Const(symbol) => Self::Const(symbol.clone()),
             Self::Not(_) => Self::Not(Self::boxed(next)),
             Self::Negate(_) => Self::Negate(Self::boxed(next)),
-            Self::Scale(factor, _) => Self::Scale(factor.clone(), Self::boxed(next)),
-            Self::Modulo(_, divisor) => Self::Modulo(Self::boxed(next), divisor.clone()),
+            Self::Scale(factor, _) => Self::Scale(Rc::clone(factor), Self::boxed(next)),
+            Self::Modulo(_, divisor) => Self::Modulo(Self::boxed(next), Rc::clone(divisor)),
             Self::Implies(..) => Self::Implies(Self::boxed(next), Self::boxed(next)),
             Self::Equal(..) => Self::Equal(Self::boxed(next), Self::boxed(next)),
             Self::Compare(op, ..) => Self::Compare(*op, Self::boxed(next), Self::boxed(next)),
@@ -603,16 +606,18 @@ impl std::ops::Not for Term {
     }
 }
 
-fn print_integer(value: &Integer, out: &mut String) {
-    let text = value.to_string();
-    match text.strip_prefix('-') {
+/// Print `value` in decimal, a negative as `(- n)`, spelled under `route`.
+fn print_integer(value: &Integer, out: &mut String, route: &dyn Route) -> Result<(), Stop> {
+    let text = value.to_decimal_text(route.bounds(), route.storage())?;
+    match text.as_str().strip_prefix('-') {
         Some(magnitude) => {
             out.push_str("(- ");
             out.push_str(magnitude);
             out.push(')');
         }
-        None => out.push_str(&text),
+        None => out.push_str(text.as_str()),
     }
+    Ok(())
 }
 
 /// A printable SMT-LIB symbol for `name`: itself when it is a simple symbol,
@@ -697,9 +702,11 @@ impl Script {
         self.push(&format!("(declare-const {symbol} {})\n", sort.spelling()));
     }
 
-    /// Assert `term` after the assertions so far.
-    pub(super) fn assert(&mut self, term: &Term) {
-        self.assert_text(&term.text());
+    /// Assert `term` after the assertions so far, its literals spelled under
+    /// `route`.
+    pub(super) fn assert(&mut self, term: &Term, route: &dyn Route) -> Result<(), Stop> {
+        self.assert_text(&term.text(route)?);
+        Ok(())
     }
 
     /// Assert the already printed term `printed`.

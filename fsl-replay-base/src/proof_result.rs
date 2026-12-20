@@ -21,7 +21,7 @@ use crate::proof_result::certificate_locus::CertificateLocus;
 use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use crate::proof_result::native_prefix_refusal::{
-    admit_recording_read_charge, NativeProtocolPrefixRefusal,
+    admit_recording_read_work, reserve_recording_read, NativeProtocolPrefixRefusal,
 };
 use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
 use crate::proof_result::scalar_agreement::ScalarAgreement;
@@ -142,7 +142,7 @@ impl ValueCheckUnsupported {
 }
 
 /// FR-127: how a proof established its claim, independently of certification.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ProofBasis {
     /// Kani's completed SUCCESS checks; zero denotes a vacuous proof.
     Checks {
@@ -257,7 +257,7 @@ fn written_binding<S: serde::Serializer>(
 }
 
 /// One value for an initial state and optional `over` binding.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize)]
 pub struct ExactEntry {
     /// The initial state's index in subject order.
     pub initial: u32,
@@ -276,7 +276,7 @@ pub struct ExactEntry {
 }
 
 /// An exact value or the outward interval accepted by the checker.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ExactOrBounds {
     /// An exact rational value.
@@ -294,7 +294,7 @@ pub enum ExactOrBounds {
 }
 
 /// A finite exact endpoint or positive infinity (FR-331 ExtRational).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ExactBound {
     /// A finite rational endpoint.
     Finite(ExactRational),
@@ -322,14 +322,28 @@ pub enum BoundsExploration {
 }
 
 impl ExactRational {
-    /// Wrap a rational value for a terminal record.
-    pub fn new(value: Rational) -> Self {
-        Self(value)
+    /// Wrap a rational value for a terminal record, spelling its parts under
+    /// the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop when a part or its spelling exceeds a bound.
+    pub fn new(
+        value: Rational,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let numerator = value.numerator().to_decimal_text(bounds, storage)?;
+        let denominator = value.denominator().to_decimal_text(bounds, storage)?;
+        Ok(Self(Box::new(crate::result::terminal_data::ExactRationalParts {
+            numerator: numerator.as_str().to_owned(),
+            denominator: denominator.as_str().to_owned(),
+            value,
+        })))
     }
 
     /// The reduced rational value.
     pub fn value(&self) -> &Rational {
-        &self.0
+        &self.0.value
     }
 }
 
@@ -337,8 +351,8 @@ impl Serialize for ExactRational {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let mut object = serializer.serialize_struct("ExactRational", 2)?;
-        object.serialize_field("numerator", &self.0.numerator().to_string())?;
-        object.serialize_field("denominator", &self.0.denominator().to_string())?;
+        object.serialize_field("numerator", &self.0.numerator)?;
+        object.serialize_field("denominator", &self.0.denominator)?;
         object.end()
     }
 }
@@ -612,6 +626,7 @@ impl IncompleteCause {
             | Self::SharedFamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
+            Self::Stopped { .. } => "stopped",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
             Self::IdleTailUndecided(_) => crate::result::terminal_data::IdleTailUndecided::CAUSE,
@@ -652,6 +667,7 @@ impl IncompleteCauseExt for IncompleteCause {
             }
             Self::TimedOut
             | Self::Cancelled { .. }
+            | Self::Stopped { .. }
             | Self::ResourceExhausted
             | Self::LimitReached { .. }
             | Self::UnresolvedDynamics
@@ -690,7 +706,7 @@ impl ProofRefusalCause {
 /// FR-331's `unsupported` cause: the solver or backend is absent after
 /// negotiation (ADR-013 O-16), or the premise a clause needs is not there
 /// (FR-132).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum UnavailabilityCause {
     /// No solver satisfying the request's capability negotiation is present.
     SolverAbsent,
@@ -2274,6 +2290,8 @@ pub struct RecordingObservationStorage {
     backend: Option<BackendId>,
     // The recording method's fixed exhaustive basis, never a proof terminal.
     uncertified_basis: Box<ProofBasis>,
+    // The original owner's storage for the two retained members.
+    _storage: filament_exact::StorageLease,
 }
 impl RecordingObservationStorage {
     /// Reserve storage for the public observation copy of a native recording terminal.
@@ -2284,27 +2302,17 @@ impl RecordingObservationStorage {
         backend: Option<&str>,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, NativeProtocolPrefixRefusal> {
-        use filament_contract_model::NativeJoinChargeKind as K;
         use NativeProtocolPrefixRefusal as P;
-        // Fixed record copying and Arc-handle increments are funded before the
-        // computation can deny; no late policy check is needed for a partial.
-        admit_recording_read_charge(
-            original,
-            cancel,
-            K::Work,
-            std::mem::size_of::<TerminalRecord>() as u128,
-            locus,
-        )?;
+        // The fixed record copy and both retained members are reserved before
+        // the computation can stop; no late policy check is needed.
+        admit_recording_read_work(original, cancel, locus)?;
+        let retained = std::mem::size_of::<ProofBasis>()
+            .checked_add(backend.map_or(0, str::len))
+            .ok_or(P::Fault("recording observation size"))?;
+        let storage = reserve_recording_read(original, cancel, retained, locus)?;
         let backend = backend
             .map(|text| {
-                admit_recording_read_charge(original, cancel, K::Work, text.len() as u128, locus)?;
-                admit_recording_read_charge(
-                    original,
-                    cancel,
-                    K::Storage,
-                    text.len() as u128,
-                    locus,
-                )?;
+                admit_recording_read_work(original, cancel, locus)?;
                 let mut owned = String::new();
                 owned.try_reserve_exact(text.len()).map_err(|_| {
                     P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
@@ -2317,21 +2325,16 @@ impl RecordingObservationStorage {
                 Ok::<_, P>(BackendId::new(owned))
             })
             .transpose()?;
-        admit_recording_read_charge(
-            original,
-            cancel,
-            K::Storage,
-            std::mem::size_of::<ProofBasis>() as u128,
-            locus,
-        )?;
         let uncertified_basis = Box::new(ProofBasis::Exhaustive);
         Ok(Self {
             backend,
             uncertified_basis,
+            _storage: storage,
         })
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl TerminalStorage<std::convert::Infallible> {
     test_support_public!(pub(crate),
     /// Build fixture observations without granting settlement authority.
@@ -2340,7 +2343,9 @@ impl TerminalStorage<std::convert::Infallible> {
         Self::without_backend(request_index, value)
     }
     );
+}
 
+impl TerminalStorage<std::convert::Infallible> {
     /// Store a decoded result as an observation. This storage cannot carry the
     /// settlement owner's authority, even when the bytes describe a refutation.
     #[implements("FR-289-AC-3")]
@@ -3459,6 +3464,7 @@ impl<A> TerminalStorage<A> {
                     IncompleteCause::TimedOut
                     | IncompleteCause::ResourceExhausted
                     | IncompleteCause::Cancelled { .. }
+                    | IncompleteCause::Stopped { .. }
                     | IncompleteCause::LimitReached { required: None, .. },
                 )
                 | TerminalValue::Failed => false,
@@ -3492,6 +3498,9 @@ impl<A> TerminalStorage<A> {
         let RecordingObservationStorage {
             backend,
             uncertified_basis,
+            // The record has no lease slot yet: the reservation is held until the
+            // copy is built and released with this frame.
+            _storage: _held,
         } = prepared;
         if self.backend.as_ref().map(BackendId::as_str) != backend.as_ref().map(BackendId::as_str) {
             return Err(P::Fault(
@@ -3965,7 +3974,7 @@ fn validate_provider_diagnostic_context<'a>(
     context: &DiagnosticReadContext<'_>,
     mut record: impl FnMut(RequestIndex) -> Option<(Option<&'a RecordedDiagnosticStream>, bool)>,
 ) -> Result<(), DiagnosticReadError> {
-    let mut previous: Option<(u64, u64)> = None;
+    let mut previous: Option<u64> = None;
     for (position, item) in context.items.iter().enumerate() {
         if context.items[..position]
             .iter()
@@ -3994,12 +4003,10 @@ fn validate_provider_diagnostic_context<'a>(
                     return Err(DiagnosticReadError::UsageExceeded(item.request_index));
                 }
                 let usage = stream.usage();
-                if previous.is_some_and(|previous| {
-                    usage.work_units < previous.0 || usage.retained_bytes < previous.1
-                }) {
+                if previous.is_some_and(|previous| usage.retained_bytes < previous) {
                     return Err(DiagnosticReadError::UsageDecreased(item.request_index));
                 }
-                previous = Some((usage.work_units, usage.retained_bytes));
+                previous = Some(usage.retained_bytes);
             }
             (None, false, _) => {}
         }

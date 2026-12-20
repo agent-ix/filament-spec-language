@@ -3,7 +3,7 @@
 //! forms of it.
 
 use filament_semantic_value::location::ExpressionLocation;
-use fsl_foundation::diagnostic::{Code, Locus, RequestKind};
+use fsl_foundation::diagnostic::{Code, RequestKind};
 use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -114,7 +114,6 @@ impl RecordingDiagnostic {
     pub fn catalog(&self) -> filament_semantic_value::catalog::CatalogCode {
         filament_semantic_value::catalog::CatalogCode::new(self.item().code, self.item().cause)
     }
-
 }
 
 /// Internal operations on [`RecordingDiagnostic`] used by higher replay layers.
@@ -422,9 +421,7 @@ impl OutcomeDiagnostic {
         let mut diagnostic = Self::new(
             refusal.cause(),
             refusal.code().as_str(),
-            refusal
-                .region()
-                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+            refusal.region().map(OutcomeLocus::of_region),
             refusal.to_string(),
         );
         if refusal
@@ -471,7 +468,6 @@ impl OutcomeDiagnostic {
         }
         diagnostic.with_selection(refusal.selection())
     }
-
 
     fn for_operation(operation: Operation, refusal: &CompileRefusal, mut diagnostic: Self) -> Self {
         if operation == Operation::Replay && refusal.limit().is_some() {
@@ -563,16 +559,11 @@ pub trait OutcomeDiagnosticExt: Sized {
     ///
     /// Retains the typed cause, optional region and human message. A blank
     /// label retains the source owner's exact label; other causes omit it.
-    fn project_source_diagnostic(
-        diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic,
-    ) -> Self;
+    fn project_source_diagnostic(diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic) -> Self;
     /// Project a compile refusal with the limit advice of the request the
     /// named operation takes: replay also names its `stage_limits` entry,
     /// every other operation only the CLI `--limit` option.
-    fn from_compile_refusal_for_operation(
-        operation: Operation,
-        refusal: &CompileRefusal,
-    ) -> Self;
+    fn from_compile_refusal_for_operation(operation: Operation, refusal: &CompileRefusal) -> Self;
     /// Project every retained compile diagnostic with the limit advice of
     /// the request the named operation takes.
     fn from_compile_refusal_diagnostics_for_operation(
@@ -582,16 +573,11 @@ pub trait OutcomeDiagnosticExt: Sized {
 }
 
 impl OutcomeDiagnosticExt for OutcomeDiagnostic {
-    fn project_source_diagnostic(
-        diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic,
-    ) -> Self {
+    fn project_source_diagnostic(diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic) -> Self {
         let mut projected = Self::new(
             Some(diagnostic.cause.as_str()),
             diagnostic.code.as_str(),
-            diagnostic
-                .region
-                .as_ref()
-                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+            diagnostic.region.as_ref().map(OutcomeLocus::of_region),
             diagnostic.message.clone(),
         );
         projected.label = match diagnostic.cause.identity_cause() {
@@ -600,10 +586,7 @@ impl OutcomeDiagnosticExt for OutcomeDiagnostic {
         };
         projected
     }
-    fn from_compile_refusal_for_operation(
-        operation: Operation,
-        refusal: &CompileRefusal,
-    ) -> Self {
+    fn from_compile_refusal_for_operation(operation: Operation, refusal: &CompileRefusal) -> Self {
         let diagnostic = Self::from_compile_refusal(refusal);
         Self::for_operation(operation, refusal, diagnostic)
     }
@@ -656,11 +639,21 @@ pub fn prepared_item(
 }
 
 #[doc(hidden)]
-pub fn item_diagnostic(code: &'static str, cause: &'static str, detail: ItemDiagnosticDetail) -> ItemDiagnostic {
-    ItemDiagnostic { code, cause, detail }
+pub fn item_diagnostic(
+    code: &'static str,
+    cause: &'static str,
+    detail: ItemDiagnosticDetail,
+) -> ItemDiagnostic {
+    ItemDiagnostic {
+        code,
+        cause,
+        detail,
+    }
 }
 #[doc(hidden)]
-pub fn item_parts(diagnostic: &ItemDiagnostic) -> (&'static str, &'static str, &ItemDiagnosticDetail) {
+pub fn item_parts(
+    diagnostic: &ItemDiagnostic,
+) -> (&'static str, &'static str, &ItemDiagnosticDetail) {
     (diagnostic.code, diagnostic.cause, &diagnostic.detail)
 }
 #[doc(hidden)]

@@ -78,9 +78,21 @@ temporal Recent using p over (h: Braking2) clock "model-steps" on origin {
 
 /// The checked hybrid models and claims of a compiled unit.
 struct Checked {
-    models: Vec<CheckedHybridModel>,
-    claims: Vec<CheckedHybridClaim>,
-    sites: Vec<fsl_semantics::check::ClauseSite>,
+    package: crate::CheckedPackage,
+}
+
+impl Checked {
+    fn models(&self) -> &[CheckedHybridModel] {
+        self.package.checker_record().hybrid_models()
+    }
+
+    fn claims(&self) -> &[CheckedHybridClaim] {
+        self.package.checker_record().hybrid_claims()
+    }
+
+    fn sites(&self) -> &[fsl_semantics::check::ClauseSite] {
+        self.package.checker_record().hybrid_claim_sites()
+    }
 }
 
 /// `declarations` through S1, S2, the assembler, check, link and the v2
@@ -112,6 +124,8 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
             form,
             fsl_semantics::model::intake::SelectedModels::default(),
             Vec::new(),
+            &execution().0,
+            &execution().1,
         )
         .expect("the unit assembles"),
         CheckMode::Linked,
@@ -137,12 +151,10 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
         })
         .collect::<Vec<_>>();
     let checked = Checked {
-        models: graph.hybrid_models().to_vec(),
-        claims: graph.hybrid_claims().to_vec(),
-        sites: graph.hybrid_claim_sites().to_vec(),
+        package: crate::link_prepared(graph, owner).expect("the original source owner links"),
     };
     let emission = super::temporal_clause::emit_selected(
-        &crate::link_prepared(graph, owner).expect("the original source owner links"),
+        &checked.package,
         &selections,
         crate::EmitLimits::fixture(),
     )
@@ -601,15 +613,29 @@ fn braking2_restored_nodes_match_fspec_vectors() {
     let mut vector_document = json!({
         "semantic_graph": { "nodes": vector_nodes, "operand_rows": vector_rows }
     });
-    crate::wire_id::resolve_operand_slots(&mut vector_document)
-        .expect("vector references resolve in their published holders");
+    crate::wire_id::resolve_operand_slots(
+        &mut vector_document,
+        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("vector references resolve in their published holders");
     let vector_nodes = vector_document["semantic_graph"]["nodes"]
         .as_array()
         .unwrap();
     let (base, expected) = vector_nodes.split_at(base.len());
-    let vectors = WireGraph::of_package_value(&vector_document).expect("resolved vector graph");
-    let emitted = WireGraph::of_package_value(&wire).expect("the emitted graph");
-    let key_text = |graph: &WireGraph, id: &Value| graph.key_of_value(id).unwrap().to_string();
+    let vectors = WireGraph::of_package_value(&vector_document, &execution().0, &execution().1)
+        .expect("resolved vector graph");
+    let emitted = WireGraph::of_package_value(&wire, &execution().0, &execution().1)
+        .expect("the emitted graph");
+    let key_text = |graph: &WireGraph, id: &Value| {
+        format!(
+            "{:?}",
+            graph
+                .key_of_value(id, &execution().0, &execution().1)
+                .unwrap()
+        )
+    };
     let expected_ids: BTreeSet<String> = expected
         .iter()
         .map(|node| key_text(&vectors, &node["node_id"]))
@@ -864,15 +890,21 @@ fn read_back_hybrids(emission: &Emission, wire: &Value) -> HybridRead {
         &evidence,
     )
     .unwrap_or_else(|failure| panic!("the I2 read admits the package: {failure:?}"));
-    read_hybrids(&read.into_value().admitted, 100_000).expect("the package reads back")
+    read_hybrids(
+        &read.into_value().admitted,
+        100_000,
+        &execution().0,
+        &execution().1,
+    )
+    .expect("the package reads back")
 }
 
 /// Each read model equals the checked model of its name, and each read claim
 /// equals a checked claim once its `model` index is the read model's.
 fn assert_read_back_equals(read: &HybridRead, checked: &Checked) {
-    assert_eq!(read.models.len(), checked.models.len());
+    assert_eq!(read.models.len(), checked.models().len());
     let mut remap = Vec::new();
-    for model in &checked.models {
+    for model in checked.models() {
         let position = read
             .models
             .iter()
@@ -881,18 +913,44 @@ fn assert_read_back_equals(read: &HybridRead, checked: &Checked) {
         assert_eq!(&read.models[position].model, model);
         remap.push(position);
     }
-    assert_eq!(read.claims.len(), checked.claims.len());
-    for claim in &checked.claims {
-        let expected = CheckedHybridClaim {
-            model: fsl_semantics::check::HybridModelIndex::new(remap[claim.model.get()]),
-            ..claim.clone()
-        };
+    assert_eq!(read.claims.len(), checked.claims().len());
+    for claim in checked.claims() {
+        // The read claim equals the checked one in every field but the model
+        // index, which names the read model.
+        let CheckedHybridClaim {
+            model,
+            profile,
+            over,
+            clock,
+            activation,
+            captures,
+            fairness,
+            formula,
+            horizon,
+        } = claim;
+        let model = fsl_semantics::check::HybridModelIndex::new(remap[model.get()]);
         assert!(
-            read.claims.iter().any(|read| read.claim == expected),
-            "no read claim equals {expected:?} in {:?}",
+            read.claims.iter().any(|read| {
+                read.claim.model == model
+                    && read.claim.profile == *profile
+                    && read.claim.over == *over
+                    && read.claim.clock == *clock
+                    && read.claim.activation == *activation
+                    && read.claim.captures == *captures
+                    && read.claim.fairness == *fairness
+                    && read.claim.formula == *formula
+                    && read.claim.horizon == *horizon
+            }),
+            "no read claim equals {claim:?} under {model:?} in {:?}",
             read.claims
         );
     }
+}
+
+fn rational(numerator: i64, denominator: i64) -> filament_exact::Rational {
+    let (bounds, storage) = execution();
+    filament_exact::Rational::from_parts(&numerator.into(), &denominator.into(), &bounds, &storage)
+        .expect("an admissible rational")
 }
 
 /// FR-447-AC-13: FSL's I2 read-back of AC-5's package returns `Braking`'s
@@ -910,9 +968,7 @@ fn braking_and_slow_enough_read_back_equal_to_the_checked_ones() {
     };
     assert_eq!(
         claim.claim.horizon,
-        Some(HybridHorizon::Seconds(
-            filament_exact::Rational::from_integer(10_i64.into())
-        ))
+        Some(HybridHorizon::Seconds(rational(10, 1)))
     );
 }
 
@@ -929,13 +985,12 @@ fn braking2_slows_and_recent_read_back_equal_to_the_checked_ones() {
     assert_read_back_equals(&read, &checked);
     // The read-back is the declaration's content, not a shape the test
     // restates: spot-check the parts AC-16 names.
-    let braking2 = read
+    let braking2 = &read
         .models
         .iter()
         .find(|read| read.model.name.as_str() == "Braking2")
         .expect("Braking2")
-        .model
-        .clone();
+        .model;
     assert_eq!(braking2.initial.len(), 2);
     assert_eq!(
         braking2.modes[0].transitions[0]
@@ -948,13 +1003,12 @@ fn braking2_slows_and_recent_read_back_equal_to_the_checked_ones() {
             fsl_semantics::check::CompareOp::Ge
         ]
     );
-    let slows = read
+    let slows = &read
         .claims
         .iter()
         .find(|read| !read.claim.captures.is_empty())
         .expect("Slows")
-        .claim
-        .clone();
+        .claim;
     assert_eq!(slows.captures[0].name.as_str(), "v0");
     assert_eq!(slows.fairness.len(), 1);
     assert_eq!(slows.horizon, None);
@@ -1096,12 +1150,13 @@ fn the_i2_read_refuses_each_fr_481_defect_at_its_locus() {
         .expect("the integer scalar node")["node_id"]
         .clone();
     let placeholder = fsl_foundation::node_wire::node_key_to_json(
-        &filament_exact::NodeKey::new(
-            boolean["package"].as_str().unwrap().to_owned(),
+        &node_key(
+            boolean["package"].as_str().unwrap(),
             vec![filament_exact::PathSegment::Text("placeholder".to_owned())],
             0,
-        )
-        .unwrap(),
+        ),
+        &execution().0,
+        &execution().1,
     )
     .unwrap();
     let mut with_literal = wire.clone();
@@ -1164,7 +1219,7 @@ fn the_i2_read_refuses_each_fr_481_defect_at_its_locus() {
 fn a_hybrid_claim_has_one_name_row_and_no_binding() {
     let (emission, wire, checked) =
         compile_checked(&format!("{}{}", braking(FLOW), slow_enough("t", BODY)));
-    let [site] = checked.sites.as_slice() else {
+    let [site] = checked.sites() else {
         panic!("one hybrid claim site");
     };
     assert_eq!(site.name, "SlowEnough");
@@ -1205,7 +1260,7 @@ fn equal_hybrid_claim_bodies_keep_both_occurrence_names() {
     let [clause] = clauses.as_slice() else {
         panic!("one shared temporal_clause node");
     };
-    let [first, second] = checked.sites.as_slice() else {
+    let [first, second] = checked.sites() else {
         panic!("two claim occurrences");
     };
     assert_ne!(first.claim.ordinal(), second.claim.ordinal());
@@ -1255,7 +1310,7 @@ fn hybrid_consuming_uses_keep_repeated_formula_guard_and_capture_records() {
     );
     let (emission, wire, checked) = compile_checked(&declarations);
     let site = checked
-        .sites
+        .sites()
         .iter()
         .find(|site| site.name == "Slows")
         .expect("the real hybrid claim");
@@ -1404,10 +1459,16 @@ fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
     let package = admitted_package(&emission);
     let rational = node_of_form(&package, "rational_range");
     let bound = |low: i64, high: i64| {
-        IntegerInterval::new(Integer::from(low), Integer::from(high)).unwrap()
+        let (bounds, storage) = execution();
+        IntegerInterval::construct(Integer::from(low), Integer::from(high), &bounds, &storage)
+            .unwrap()
     };
-    let expected = ValueType::Rational(RationalDomain::new(bound(0, 20), bound(1, 1)).unwrap());
-    let hybrid = hybrid_value_type_of(&package, &rational).expect("the hybrid route reads it");
+    let (bounds, storage) = execution();
+    let expected = ValueType::Rational(
+        RationalDomain::construct(bound(0, 20), bound(1, 1), &bounds, &storage).unwrap(),
+    );
+    let hybrid = hybrid_value_type_of(&package, &rational, &execution().0, &execution().1)
+        .expect("the hybrid route reads it");
     assert_eq!(hybrid, expected);
     // The reader route types a node declared by the range: the capture
     // parameter `v0` is `Rational[0, 20; 1, 1]`.
@@ -1421,7 +1482,7 @@ fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
         .clone();
     let read = route_types_of(&package, &emission, Default::default(), &capture)
         .expect("the admitted package has a projection index");
-    assert_eq!(read.node, Some(expected.clone()));
+    assert_eq!(read.node.as_ref(), Some(&expected));
     let read = route_types_of(&package, &emission, Default::default(), &rational)
         .expect("the admitted package has a projection index");
     assert_eq!(read.literal, Some(expected));
@@ -1433,7 +1494,8 @@ fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
     let integer = node_of_form(&package, "integer_range");
     let expected = ValueType::Int(bound(0, 9));
     assert_eq!(
-        hybrid_value_type_of(&package, &integer).expect("the hybrid route reads it"),
+        hybrid_value_type_of(&package, &integer, &execution().0, &execution().1)
+            .expect("the hybrid route reads it"),
         expected
     );
     let read = route_types_of(&package, &integer_emission, Default::default(), &integer)
@@ -1454,7 +1516,7 @@ fn a_forged_range_node_is_the_hybrid_shape_fault() {
     let (emission, _wire, _checked) = compile_checked(&source);
     let honest = admitted_package(&emission);
     let rational = node_of_form(&honest, "rational_range");
-    assert!(hybrid_value_type_of(&honest, &rational).is_ok());
+    assert!(hybrid_value_type_of(&honest, &rational, &execution().0, &execution().1).is_ok());
 
     let bytes = String::from_utf8(emission.package().bytes().to_vec())
         .unwrap()
@@ -1462,7 +1524,7 @@ fn a_forged_range_node_is_the_hybrid_shape_fault() {
     let package = admitted_bytes(&emission, bytes.as_bytes());
     let rational = node_of_form(&package, "rational_range");
     assert!(matches!(
-        hybrid_value_type_of(&package, &rational),
+        hybrid_value_type_of(&package, &rational, &execution().0, &execution().1),
         Err(crate::read::HybridReadError::Fault(fault))
             if fault == filament_semantic_value::catalog::InternalFault::new(
                 "I2",

@@ -28,6 +28,7 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::capability::Capability;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::memory::MemoryModelName;
@@ -47,16 +48,20 @@ use crate::{NegotiationOutcome, Registry};
 
 /// The caller's items of one request over model subjects `S`, in index
 /// order, each with its obligation identity and its subject's reading.
-#[derive(Clone, Debug)]
-pub struct ModelRequest<S> {
+///
+/// The request borrows each subject for `'s`: one subject is the subject of
+/// its caller items, of their derived items and of their obligations, and
+/// none of them owns a copy of it.
+#[derive(Debug)]
+pub struct ModelRequest<'s, S> {
     writer: RequestWriter,
     /// `obligations[i]` is the obligation of the item at index `i`.
-    obligations: Vec<ItemObligation<S>>,
+    obligations: Vec<ItemObligation<&'s S>>,
     /// Each caller item's subject and reading, in caller order.
-    readings: Vec<(S, SubjectReading)>,
+    readings: Vec<(&'s S, SubjectReading)>,
 }
 
-impl<S> Default for ModelRequest<S> {
+impl<S> Default for ModelRequest<'_, S> {
     fn default() -> Self {
         Self {
             writer: RequestWriter::new(),
@@ -66,7 +71,7 @@ impl<S> Default for ModelRequest<S> {
     }
 }
 
-impl<S: Clone + Eq> ModelRequest<S> {
+impl<'s, S: Eq> ModelRequest<'s, S> {
     /// An empty request.
     pub fn new() -> Self {
         Self::default()
@@ -93,7 +98,7 @@ impl<S: Clone + Eq> ModelRequest<S> {
     /// never the constraint (FR-159 "Identity", FR-158).
     pub fn authored(
         &mut self,
-        item: &ModelTemporalItem<'_, S>,
+        item: &ModelTemporalItem<'s, S>,
         requirements: &Requirements,
         selections: &BTreeSet<&str>,
     ) -> RequestIndex {
@@ -109,7 +114,7 @@ impl<S: Clone + Eq> ModelRequest<S> {
         );
         self.obligations.push(obligation);
         let reading = SubjectReading::read(item.package, |identity| selections.contains(identity));
-        self.readings.push((item.subject.clone(), reading));
+        self.readings.push((item.subject, reading));
         index
     }
 
@@ -121,7 +126,7 @@ impl<S: Clone + Eq> ModelRequest<S> {
     /// snapshots. `None` for a refinement with no record.
     pub fn refinement(
         &mut self,
-        item: &ModelRefinementItem<'_, S>,
+        item: &ModelRefinementItem<'s, S>,
         requirements: &Requirements,
         abstract_subject: AbstractSubject,
     ) -> Option<RequestIndex> {
@@ -137,7 +142,7 @@ impl<S: Clone + Eq> ModelRequest<S> {
             Some(abstract_subject),
         );
         self.obligations.push(obligation);
-        self.readings.push((item.subject.clone(), item.reading()));
+        self.readings.push((item.subject, item.reading()));
         Some(index)
     }
 
@@ -149,7 +154,7 @@ impl<S: Clone + Eq> ModelRequest<S> {
     /// one model are two subjects.
     pub fn protocol(
         &mut self,
-        item: &ProtocolTemporalItem<'_, S>,
+        item: &ProtocolTemporalItem<'s, S>,
         requirements: &Requirements,
     ) -> RequestIndex {
         let obligation = item.obligation().reduced(self.writer.reductions());
@@ -163,7 +168,7 @@ impl<S: Clone + Eq> ModelRequest<S> {
             None,
         );
         self.obligations.push(obligation);
-        self.readings.push((item.subject.clone(), item.reading()));
+        self.readings.push((item.subject, item.reading()));
         index
     }
 
@@ -172,20 +177,20 @@ impl<S: Clone + Eq> ModelRequest<S> {
     /// derivation: state-graph claims share their model subject's derived
     /// items with temporal claims. The state-graph item's own request item
     /// is written from its record, so nothing is written here.
-    pub fn state_graph(&mut self, item: &ModelStateGraphItem<'_, S>, selections: &BTreeSet<&str>) {
+    pub fn state_graph(&mut self, item: &ModelStateGraphItem<'s, S>, selections: &BTreeSet<&str>) {
         let reading = SubjectReading::read(item.package, |identity| selections.contains(identity));
-        self.readings.push((item.subject.clone(), reading));
+        self.readings.push((item.subject, reading));
     }
 
     /// The obligation of the item at `index`: the join of a result that
     /// carries `index` to the obligation it answers. `None` for an index
     /// this request did not write.
-    pub fn obligation(&self, index: RequestIndex) -> Option<&ItemObligation<S>> {
+    pub fn obligation(&self, index: RequestIndex) -> Option<&ItemObligation<&'s S>> {
         self.obligations.get(index.get())
     }
 
     /// The index of the item with `obligation`, when this request wrote it.
-    pub fn index_of(&self, obligation: &ItemObligation<S>) -> Option<RequestIndex> {
+    pub fn index_of(&self, obligation: &ItemObligation<&'s S>) -> Option<RequestIndex> {
         index_of(&self.obligations, obligation)
     }
 
@@ -211,13 +216,19 @@ impl<S: Clone + Eq> ModelRequest<S> {
     /// reductions (FR-159); it carries `limits`, the caller's settings, and
     /// no `max_depth`. A subject with no stated anchor gets no request item
     /// and an [`UnanchoredItem`] per derived item instead.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop, unchanged, while an anchor or a declared item is
+    /// built under `bounds` and `storage`.
     pub fn derived(
         self,
         registry: &Registry,
         named: Option<&BackendId>,
         limits: &DerivedLimits,
-    ) -> WrittenRequest<S> {
-        self.derived_with(registry, named, limits, None)
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<WrittenRequest<'s, S>, Stop> {
+        self.derived_with(registry, named, limits, None, (bounds, storage))
     }
 
     /// [`Self::derived`], then the premise items the guarantee and
@@ -231,8 +242,9 @@ impl<S: Clone + Eq> ModelRequest<S> {
         named: Option<&BackendId>,
         limits: &DerivedLimits,
         graph: &SourceCheckedGraph,
-    ) -> WrittenRequest<S> {
-        self.derived_with(registry, named, limits, Some(graph))
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<WrittenRequest<'s, S>, Stop> {
+        self.derived_with(registry, named, limits, Some(graph), (bounds, storage))
     }
 
     fn derived_with(
@@ -241,7 +253,8 @@ impl<S: Clone + Eq> ModelRequest<S> {
         named: Option<&BackendId>,
         limits: &DerivedLimits,
         graph: Option<&SourceCheckedGraph>,
-    ) -> WrittenRequest<S> {
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<WrittenRequest<'s, S>, Stop> {
         let Self {
             mut writer,
             mut obligations,
@@ -255,15 +268,15 @@ impl<S: Clone + Eq> ModelRequest<S> {
                 let property_form = derived.property_form();
                 let anchored = match derived.repeat_node() {
                     Some(repeat) => reading
-                        .protocol_loop_anchor(repeat)
+                        .protocol_loop_anchor(repeat, bounds, storage)?
                         .ok_or(crate::deadlock::NoAnchor::NoProtocolProfile),
-                    None => reading.anchor(),
+                    None => reading.anchor(bounds, storage)?,
                 };
                 let claim = match anchored {
                     Ok(claim) => claim,
                     Err(cause) => {
                         unanchored.push(UnanchoredItem {
-                            subject: subject.clone(),
+                            subject,
                             kind,
                             cause,
                         });
@@ -295,7 +308,7 @@ impl<S: Clone + Eq> ModelRequest<S> {
                 );
                 obligations.push(
                     ItemObligation {
-                        subject: subject.clone(),
+                        subject,
                         kind: derived.obligation_kind(),
                         reductions: ObligationReductions::default(),
                     }
@@ -303,13 +316,16 @@ impl<S: Clone + Eq> ModelRequest<S> {
                 );
             }
         }
-        let declared = graph.map_or_else(Vec::new, |graph| writer.declaration_items(graph));
-        WrittenRequest {
+        let declared = match graph {
+            Some(graph) => writer.declaration_items(graph, bounds, storage)?,
+            None => Vec::new(),
+        };
+        Ok(WrittenRequest {
             items: writer.finish(),
             obligations,
             unanchored,
             declared,
-        }
+        })
     }
 }
 
@@ -497,16 +513,17 @@ fn index_of<S: Eq>(
 }
 
 /// A finished request over model subjects `S`: the caller's items, then
-/// the derived items, in index order, each with its obligation identity.
-#[derive(Clone, Debug)]
-pub struct WrittenRequest<S> {
+/// the derived items, in index order, each with its obligation identity
+/// over a subject borrowed for `'s`.
+#[derive(Debug)]
+pub struct WrittenRequest<'s, S> {
     items: Vec<RequestItem>,
-    obligations: Vec<ItemObligation<S>>,
-    unanchored: Vec<UnanchoredItem<S>>,
+    obligations: Vec<ItemObligation<&'s S>>,
+    unanchored: Vec<UnanchoredItem<&'s S>>,
     declared: Vec<DeclaredItem>,
 }
 
-impl<S: Eq> WrittenRequest<S> {
+impl<'s, S: Eq> WrittenRequest<'s, S> {
     /// The declaration premise items written after the derived items, each
     /// with the declaration and slot it answers; their obligation is the
     /// declaration slot's, not a model subject's, so
@@ -522,18 +539,18 @@ impl<S: Eq> WrittenRequest<S> {
 
     /// The obligation of the item at `index`; `None` for an index this
     /// request did not write.
-    pub fn obligation(&self, index: RequestIndex) -> Option<&ItemObligation<S>> {
+    pub fn obligation(&self, index: RequestIndex) -> Option<&ItemObligation<&'s S>> {
         self.obligations.get(index.get())
     }
 
     /// The index of the item with `obligation`, when this request wrote it.
-    pub fn index_of(&self, obligation: &ItemObligation<S>) -> Option<RequestIndex> {
+    pub fn index_of(&self, obligation: &ItemObligation<&'s S>) -> Option<RequestIndex> {
         index_of(&self.obligations, obligation)
     }
 
     /// The derived items the writer settled `unsupported` with no request
     /// item, in derivation order.
-    pub fn unanchored(&self) -> &[UnanchoredItem<S>] {
+    pub fn unanchored(&self) -> &[UnanchoredItem<&'s S>] {
         &self.unanchored
     }
 }

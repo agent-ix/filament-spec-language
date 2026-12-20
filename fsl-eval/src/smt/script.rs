@@ -16,7 +16,9 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Not;
 
-use filament_exact::Integer;
+use filament_exact::{
+    length_amount, Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease,
+};
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
@@ -250,25 +252,46 @@ impl Term {
         }
     }
 
-    /// `lower <= self <= upper`.
-    #[must_use]
-    pub fn within(self, lower: &Integer, upper: &Integer) -> Self {
-        Self::all([
-            Self::Int(lower.clone()).compare(Comparison::LessOrEqual, self.clone()),
-            self.compare(Comparison::LessOrEqual, Self::Int(upper.clone())),
-        ])
+    /// `lower <= self <= upper`, the bounds and both uses of the term copied
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub fn within(
+        &self,
+        lower: &Integer,
+        upper: &Integer,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let lower = Self::Int(lower.checked_copy(bounds, storage)?);
+        let upper = Self::Int(upper.checked_copy(bounds, storage)?);
+        Ok(Self::all([
+            lower.compare(Comparison::LessOrEqual, self.checked_copy(bounds, storage)?),
+            self.checked_copy(bounds, storage)?
+                .compare(Comparison::LessOrEqual, upper),
+        ]))
     }
 
-    /// The term's canonical printing.
-    pub fn text(&self) -> String {
+    /// The term's canonical printing, its integers spelled under `bounds`
+    /// and `storage`.
+    ///
+    /// # Errors
+    /// The stop of an integer spelling.
+    pub fn text(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
         let mut out = String::new();
-        self.print(&mut out);
-        out
+        self.print(&mut out, bounds, storage)?;
+        Ok(out)
     }
 
     /// Print the term from an explicit stack of pending pieces, in the order
     /// the canonical printing writes them.
-    fn print(&self, out: &mut String) {
+    fn print(
+        &self,
+        out: &mut String,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
         let mut pending = vec![Piece::Term(self)];
         while let Some(piece) = pending.pop() {
             let term = match piece {
@@ -277,7 +300,7 @@ impl Term {
                     continue;
                 }
                 Piece::Integer(value) => {
-                    print_integer(value, out);
+                    print_integer(value, out, bounds, storage)?;
                     continue;
                 }
                 Piece::Term(term) => term,
@@ -286,11 +309,11 @@ impl Term {
                 Self::Bool(value) | Self::Cond(value) => {
                     out.push_str(if *value { "true" } else { "false" });
                 }
-                Self::Int(value) => print_integer(value, out),
+                Self::Int(value) => print_integer(value, out, bounds, storage)?,
                 Self::Const(symbol) => out.push_str(symbol),
                 Self::Scale(factor, inner) => {
                     out.push_str("(* ");
-                    print_integer(factor, out);
+                    print_integer(factor, out, bounds, storage)?;
                     out.push(' ');
                     pending.extend([Piece::Text(")"), Piece::Term(inner)]);
                 }
@@ -316,6 +339,7 @@ impl Term {
                 }
             }
         }
+        Ok(())
     }
 
     /// The printed operator of an application term.
@@ -439,17 +463,26 @@ impl Term {
 
     /// A term with the variant and literal data of `shape` over the
     /// sub-terms `operands`, moved out in order.
-    fn rebuilt(shape: &Self, operands: &mut [Self]) -> Self {
+    fn rebuilt(
+        shape: &Self,
+        operands: &mut [Self],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let next = &mut operands.iter_mut().map(Self::take);
-        match shape {
+        Ok(match shape {
             Self::Bool(value) => Self::Bool(*value),
             Self::Cond(value) => Self::Cond(*value),
-            Self::Int(value) => Self::Int(value.clone()),
+            Self::Int(value) => Self::Int(value.checked_copy(bounds, storage)?),
             Self::Const(symbol) => Self::Const(symbol.clone()),
             Self::Not(_) => Self::Not(Self::boxed(next)),
             Self::Negate(_) => Self::Negate(Self::boxed(next)),
-            Self::Scale(factor, _) => Self::Scale(factor.clone(), Self::boxed(next)),
-            Self::Modulo(_, divisor) => Self::Modulo(Self::boxed(next), divisor.clone()),
+            Self::Scale(factor, _) => {
+                Self::Scale(factor.checked_copy(bounds, storage)?, Self::boxed(next))
+            }
+            Self::Modulo(_, divisor) => {
+                Self::Modulo(Self::boxed(next), divisor.checked_copy(bounds, storage)?)
+            }
             Self::Implies(..) => Self::Implies(Self::boxed(next), Self::boxed(next)),
             Self::Equal(..) => Self::Equal(Self::boxed(next), Self::boxed(next)),
             Self::Compare(op, ..) => Self::Compare(*op, Self::boxed(next), Self::boxed(next)),
@@ -458,7 +491,7 @@ impl Term {
             Self::And(_) => Self::And(next.collect()),
             Self::Or(_) => Self::Or(next.collect()),
             Self::Add(_) => Self::Add(next.collect()),
-        }
+        })
     }
 
     /// The next of `next`, boxed; a missing sub-term (a shape with more
@@ -490,14 +523,19 @@ impl Drop for Term {
     }
 }
 
-/// The copy of a term, built bottom up on the fold's heap stack.
-struct Copying<'t>(PhantomData<&'t Term>);
+/// The copy of a term, built bottom up on the fold's heap stack, its
+/// integers copied under the bounds and storage it holds.
+struct Copying<'t, 'b> {
+    bounds: &'b Bounds,
+    storage: &'b StorageBudget,
+    term: PhantomData<&'t Term>,
+}
 
-impl<'t> Fold for Copying<'t> {
+impl<'t> Fold for Copying<'t, '_> {
     type Node = &'t Term;
     type Frame = &'t Term;
     type Out = Term;
-    type Err = std::convert::Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
@@ -505,21 +543,52 @@ impl<'t> Fold for Copying<'t> {
         kids: &mut Kids<'_, '_, &'t Term>,
     ) -> Result<Entered<&'t Term, Term>, Self::Err> {
         if term.is_leaf() {
-            return Ok(Entered::Done(Term::rebuilt(term, &mut [])));
+            return Ok(Entered::Done(Term::rebuilt(
+                term,
+                &mut [],
+                self.bounds,
+                self.storage,
+            )?));
         }
         kids.extend(term.operands());
         Ok(Entered::Open(term))
     }
 
     fn exit(&mut self, term: &'t Term, kids: &mut [Term]) -> Result<Term, Self::Err> {
-        Ok(Term::rebuilt(term, kids))
+        Term::rebuilt(term, kids, self.bounds, self.storage)
     }
 }
 
-impl Clone for Term {
-    fn clone(&self) -> Self {
-        let Ok(copy) = fold(&mut Copying(PhantomData), self);
-        copy
+impl Term {
+    /// A copy of this term, walked on a heap stack, its integers copied under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of an integer copy.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        fold(
+            &mut Copying {
+                bounds,
+                storage,
+                term: PhantomData,
+            },
+            self,
+        )
+    }
+
+    /// Copies of `terms` in order, each under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub(crate) fn copies<'t>(
+        terms: impl IntoIterator<Item = &'t Self>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Self>, Stop> {
+        terms
+            .into_iter()
+            .map(|term| term.checked_copy(bounds, storage))
+            .collect()
     }
 }
 
@@ -603,16 +672,22 @@ impl std::ops::Not for Term {
     }
 }
 
-fn print_integer(value: &Integer, out: &mut String) {
-    let text = value.to_string();
-    match text.strip_prefix('-') {
+fn print_integer(
+    value: &Integer,
+    out: &mut String,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
+    let text = value.to_decimal_text(bounds, storage)?;
+    match text.as_str().strip_prefix('-') {
         Some(magnitude) => {
             out.push_str("(- ");
             out.push_str(magnitude);
             out.push(')');
         }
-        None => out.push_str(&text),
+        None => out.push_str(text.as_str()),
     }
+    Ok(())
 }
 
 /// A printable SMT-LIB symbol for `name`: itself when it is a simple symbol,
@@ -648,66 +723,170 @@ pub fn symbol(name: &str) -> Result<String, SmtEncodingRefusal> {
 /// The most bytes of a canonical script (FR-315 "Size limits").
 pub const MAX_SCRIPT_BYTES: usize = 1 << 28;
 
+/// Grow `text` to hold `additional` more bytes, the new capacity reserved on
+/// `held` before the buffer grows.
+///
+/// # Errors
+/// The stop of the reservation, or the allocator's denial.
+pub(crate) fn grow_text(
+    text: &mut String,
+    held: &mut StorageLease,
+    additional: usize,
+) -> Result<(), Stop> {
+    let needed =
+        text.len()
+            .checked_add(additional)
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
+    if needed <= text.capacity() {
+        return Ok(());
+    }
+    let target = needed.max(text.capacity().saturating_mul(2));
+    let others = held.bytes().saturating_sub(length_amount(text.capacity()));
+    held.resize(others.saturating_add(length_amount(target)))?;
+    text.try_reserve_exact(target - text.len()).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: target,
+        })
+    })
+}
+
 /// A `QF_LIA` script: the declarations and the assertions of one query, kept
-/// in their printed form so that its size is known as it grows.
-#[derive(Clone, Debug)]
+/// in their printed form so that its size is known as it grows, every byte
+/// of it reserved from the caller's storage before the text grows.
+#[derive(Debug)]
 pub struct Script {
     text: String,
+    held: StorageLease,
     declared: usize,
     max_bytes: u64,
     exceeded: bool,
 }
 
-impl Default for Script {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Script {
-    /// A script with its `(set-logic QF_LIA)` command.
-    pub fn new() -> Self {
-        Self::with_max_bytes(MAX_SCRIPT_BYTES as u64)
+    /// A script with its `(set-logic QF_LIA)` command, held in `storage`.
+    ///
+    /// # Errors
+    /// The stop of the reservation.
+    pub fn new(storage: &StorageBudget) -> Result<Self, Stop> {
+        Self::with_max_bytes(MAX_SCRIPT_BYTES as u64, storage)
     }
 
-    /// A script with the caller's byte limit and its `(set-logic QF_LIA)` command.
-    pub fn with_max_bytes(max_bytes: u64) -> Self {
-        let text = String::from("(set-logic QF_LIA)\n");
-        Self {
-            exceeded: u64::try_from(text.len()).unwrap_or(u64::MAX) > max_bytes,
-            text,
+    /// A script with the caller's byte limit and its `(set-logic QF_LIA)`
+    /// command, held in `storage`.
+    ///
+    /// # Errors
+    /// The stop of the reservation.
+    pub fn with_max_bytes(max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut script = Self {
+            text: String::new(),
+            held: storage.reserve(0)?,
             declared: 0,
             max_bytes,
-        }
+            exceeded: false,
+        };
+        script.push(&["(set-logic QF_LIA)\n"])?;
+        Ok(script)
     }
 
-    fn push(&mut self, command: &str) {
-        let next = self.text.len().saturating_add(command.len());
+    /// Append `pieces` as one command, or mark the script exceeded when the
+    /// command would pass the byte limit.
+    fn push(&mut self, pieces: &[&str]) -> Result<(), Stop> {
+        let length = pieces
+            .iter()
+            .fold(0_usize, |total, piece| total.saturating_add(piece.len()));
+        if self.room(length)? {
+            for piece in pieces {
+                self.text.push_str(piece);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a command of `length` bytes fits the byte limit, with room
+    /// for it reserved and allocated when it does; the script is marked
+    /// exceeded when it does not.
+    fn room(&mut self, length: usize) -> Result<bool, Stop> {
+        if self.exceeded {
+            return Ok(false);
+        }
+        let next = self.text.len().saturating_add(length);
         if u64::try_from(next).unwrap_or(u64::MAX) > self.max_bytes {
             self.exceeded = true;
-        } else {
-            self.text.push_str(command);
+            return Ok(false);
         }
+        grow_text(&mut self.text, &mut self.held, length)?;
+        Ok(true)
     }
 
     /// Declare the constant `symbol` of `sort`, after the ones declared so
     /// far. Declarations precede every assertion.
-    pub fn declare(&mut self, symbol: &str, sort: Sort) {
+    ///
+    /// # Errors
+    /// The stop of the reservation.
+    pub fn declare(&mut self, symbol: &str, sort: Sort) -> Result<(), Stop> {
         self.declared += 1;
-        self.push(&format!("(declare-const {symbol} {})\n", sort.spelling()));
+        self.push(&["(declare-const ", symbol, " ", sort.spelling(), ")\n"])
     }
 
-    /// Assert `term` after the assertions so far.
-    pub fn assert(&mut self, term: &Term) {
-        self.assert_text(&term.text());
+    /// Assert `term` after the assertions so far, its integers spelled under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of an integer spelling or of the reservation.
+    pub fn assert(
+        &mut self,
+        term: &Term,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
+        if self.exceeded {
+            return Ok(());
+        }
+        self.assert_text(&term.text(bounds, storage)?)
     }
 
     /// Assert the already printed term `printed`.
-    pub fn assert_text(&mut self, printed: &str) {
-        if self.exceeded {
-            return;
+    ///
+    /// # Errors
+    /// The stop of the reservation.
+    pub fn assert_text(&mut self, printed: &str) -> Result<(), Stop> {
+        self.push(&["(assert ", printed, ")\n"])
+    }
+
+    /// Assert the printed disjunction or conjunction `head` of `parts`
+    /// (FR-315 "Canonical printing"): one part prints as itself and none as
+    /// `empty`.
+    ///
+    /// # Errors
+    /// The stop of the reservation.
+    pub(crate) fn assert_joined(
+        &mut self,
+        head: &str,
+        parts: &[String],
+        empty: &str,
+    ) -> Result<(), Stop> {
+        match parts {
+            [] => self.assert_text(empty),
+            [only] => self.assert_text(only),
+            _ => {
+                let length = parts.iter().fold(
+                    "(assert ())\n".len().saturating_add(head.len()),
+                    |total, part| total.saturating_add(part.len()).saturating_add(1),
+                );
+                if self.room(length)? {
+                    self.text.push_str("(assert (");
+                    self.text.push_str(head);
+                    for part in parts {
+                        self.text.push(' ');
+                        self.text.push_str(part);
+                    }
+                    self.text.push_str("))\n");
+                }
+                Ok(())
+            }
         }
-        self.push(&format!("(assert {printed})\n"));
     }
 
     /// The number of constants declared so far.
@@ -723,18 +902,24 @@ impl Script {
     /// Whether the canonical closing command would exceed the byte limit.
     pub fn closing_command_exceeded(&self) -> bool {
         self.exceeded
-            || u64::try_from(self.text.len().saturating_add("(check-sat)\n".len()))
-                .unwrap_or(u64::MAX)
+            || u64::try_from(self.text.len().saturating_add(CLOSING.len())).unwrap_or(u64::MAX)
                 > self.max_bytes
     }
 
     /// The canonical printing: `(set-logic QF_LIA)`, the declarations in the
     /// order given, one `assert` per assertion, then `(check-sat)`.
-    pub fn render(mut self) -> Vec<u8> {
-        self.text.push_str("(check-sat)\n");
-        self.text.into_bytes()
+    ///
+    /// # Errors
+    /// The stop of the reservation for the closing command.
+    pub fn render(mut self) -> Result<Vec<u8>, Stop> {
+        grow_text(&mut self.text, &mut self.held, CLOSING.len())?;
+        self.text.push_str(CLOSING);
+        Ok(self.text.into_bytes())
     }
 }
+
+/// The command that closes every script.
+const CLOSING: &str = "(check-sat)\n";
 
 #[cfg(test)]
 mod tests {
@@ -744,9 +929,15 @@ mod tests {
     mod stack_tests;
 
     fn text(term: &Term) -> String {
-        let mut out = String::new();
-        term.print(&mut out);
-        out
+        let (bounds, storage) = crate::test_support::context();
+        term.text(&bounds, &storage).expect("the fixture spells")
+    }
+
+    /// A copy of `term` under the fixture's roomy context.
+    pub(super) fn copy(term: &Term) -> Term {
+        let (bounds, storage) = crate::test_support::context();
+        term.checked_copy(&bounds, &storage)
+            .expect("the fixture copies")
     }
 
     /// FR-315 "canonical printing": negative integers print as `(- n)`.
@@ -764,9 +955,9 @@ mod tests {
     fn conjunctions_fold_constants_and_stay_nested() {
         let a = Term::constant("a");
         let b = Term::constant("b");
-        assert_eq!(Term::all([Term::truth(true), a.clone()]), a);
-        assert!(Term::all([a.clone(), Term::truth(false)]).is_truth(false));
-        let nested = Term::all([Term::all([a.clone(), b.clone()]), a.clone()]);
+        assert_eq!(Term::all([Term::truth(true), copy(&a)]), a);
+        assert!(Term::all([copy(&a), Term::truth(false)]).is_truth(false));
+        let nested = Term::all([Term::all([copy(&a), copy(&b)]), copy(&a)]);
         assert_eq!(text(&nested), "(and (and a b) a)");
         assert_eq!(text(&Term::any([a, b])), "(or a b)");
     }
@@ -807,39 +998,62 @@ mod tests {
         assert_eq!(format!("{term:x?}"), format!("{mirror:x?}"));
     }
 
+    /// An integer as the oracle holds it: written with the integer's own
+    /// `Debug` under the caller's flags, equal when its `Debug` form is.
+    #[derive(Clone, Copy)]
+    pub(super) struct Shown<'t>(&'t Integer);
+
+    impl std::fmt::Debug for Shown<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            std::fmt::Debug::fmt(self.0, f)
+        }
+    }
+
+    impl PartialEq for Shown<'_> {
+        fn eq(&self, other: &Self) -> bool {
+            format!("{:?}", self.0) == format!("{:?}", other.0)
+        }
+    }
+
+    impl Eq for Shown<'_> {}
+
+    fn shown(value: &Integer) -> Shown<'_> {
+        Shown(value)
+    }
+
     /// The derived `Debug` of a term, kept as the hand form's oracle.
     #[allow(
         dead_code,
         reason = "the fields are read through the derived trait oracles"
     )]
     #[derive(Clone, Debug, Eq, PartialEq)]
-    enum Derived {
+    enum Derived<'t> {
         Bool(bool),
         Cond(bool),
-        Int(Integer),
-        Const(String),
-        Not(Box<Derived>),
-        And(Vec<Derived>),
-        Or(Vec<Derived>),
-        Implies(Box<Derived>, Box<Derived>),
-        Equal(Box<Derived>, Box<Derived>),
-        Compare(Comparison, Box<Derived>, Box<Derived>),
-        Add(Vec<Derived>),
-        Subtract(Box<Derived>, Box<Derived>),
-        Negate(Box<Derived>),
-        Scale(Integer, Box<Derived>),
-        Modulo(Box<Derived>, Integer),
-        If(Box<Derived>, Box<Derived>, Box<Derived>),
+        Int(Shown<'t>),
+        Const(&'t str),
+        Not(Box<Derived<'t>>),
+        And(Vec<Derived<'t>>),
+        Or(Vec<Derived<'t>>),
+        Implies(Box<Derived<'t>>, Box<Derived<'t>>),
+        Equal(Box<Derived<'t>>, Box<Derived<'t>>),
+        Compare(Comparison, Box<Derived<'t>>, Box<Derived<'t>>),
+        Add(Vec<Derived<'t>>),
+        Subtract(Box<Derived<'t>>, Box<Derived<'t>>),
+        Negate(Box<Derived<'t>>),
+        Scale(Shown<'t>, Box<Derived<'t>>),
+        Modulo(Box<Derived<'t>>, Shown<'t>),
+        If(Box<Derived<'t>>, Box<Derived<'t>>, Box<Derived<'t>>),
     }
 
-    fn derived(term: &Term) -> Derived {
-        let boxed = |term: &Term| Box::new(derived(term));
-        let all = |terms: &[Term]| terms.iter().map(derived).collect();
+    fn derived<'t>(term: &'t Term) -> Derived<'t> {
+        let boxed = |term: &'t Term| Box::new(derived(term));
+        let all = |terms: &'t [Term]| terms.iter().map(derived).collect();
         match term {
             Term::Bool(value) => Derived::Bool(*value),
             Term::Cond(value) => Derived::Cond(*value),
-            Term::Int(value) => Derived::Int(value.clone()),
-            Term::Const(symbol) => Derived::Const(symbol.clone()),
+            Term::Int(value) => Derived::Int(shown(value)),
+            Term::Const(symbol) => Derived::Const(symbol),
             Term::Not(inner) => Derived::Not(boxed(inner)),
             Term::And(terms) => Derived::And(all(terms)),
             Term::Or(terms) => Derived::Or(all(terms)),
@@ -849,8 +1063,8 @@ mod tests {
             Term::Add(terms) => Derived::Add(all(terms)),
             Term::Subtract(left, right) => Derived::Subtract(boxed(left), boxed(right)),
             Term::Negate(inner) => Derived::Negate(boxed(inner)),
-            Term::Scale(factor, inner) => Derived::Scale(factor.clone(), boxed(inner)),
-            Term::Modulo(inner, divisor) => Derived::Modulo(boxed(inner), divisor.clone()),
+            Term::Scale(factor, inner) => Derived::Scale(shown(factor), boxed(inner)),
+            Term::Modulo(inner, divisor) => Derived::Modulo(boxed(inner), shown(divisor)),
             Term::If(condition, then, otherwise) => {
                 Derived::If(boxed(condition), boxed(then), boxed(otherwise))
             }
@@ -872,11 +1086,16 @@ mod tests {
     #[trace("TC-900", "FR-315-AC-1")]
     #[test]
     fn a_script_prints_in_canonical_order() {
-        let mut script = Script::new();
-        script.declare("x", Sort::Int);
-        script.assert(&Term::constant("x").equal(Term::int(0)));
+        let (bounds, storage) = crate::test_support::context();
+        let mut script = Script::new(&storage).expect("room for the logic");
+        script
+            .declare("x", Sort::Int)
+            .expect("room for a declaration");
+        script
+            .assert(&Term::constant("x").equal(Term::int(0)), &bounds, &storage)
+            .expect("room for an assertion");
         assert_eq!(
-            String::from_utf8(script.render()).expect("UTF-8"),
+            String::from_utf8(script.render().expect("room to close")).expect("UTF-8"),
             "(set-logic QF_LIA)\n(declare-const x Int)\n(assert (= x 0))\n(check-sat)\n"
         );
     }

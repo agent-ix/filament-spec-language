@@ -120,7 +120,7 @@ fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 # The ordered charge log (`Meter::admitted_charges`) FR-107-AC-3's
 # `reaches` charge-sequence test asserts. A production meter keeps a count
 # only; only this dev-dependency enables `test-support`.
-filament-exact = { workspace = true, features = ["test-support"] }
+filament-exact = { workspace = true }
 # FR-105-AC-6: the fault-injection seam
 # (`emit_checked_with_fault`/`checked_node_id_of`) is public only under
 # `test-support` (fsl-package's own Cargo.toml); this dev-dependency edge is

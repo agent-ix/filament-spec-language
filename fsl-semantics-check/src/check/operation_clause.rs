@@ -33,7 +33,7 @@ use filament_checked::model::operation_clause::CheckedOperationClause;
 use fsl_semantics_model::model::domain_package::ParsedOperationClause;
 
 /// A [`ParsedOperationClause`] with its operation resolved by the assembler.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct OperationClauseDeclaration {
     /// The clause as the driver parsed it.
     pub clause: ParsedOperationClause,
@@ -110,6 +110,7 @@ pub(crate) fn checked_operation_clause(
         super::source_facts::OperationClauseKey,
         super::source_facts::OperationClauseFacts,
     >,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<CheckedOperationClause, super::SemanticCheckRefusal> {
     use fsl_foundation::source::provenance::{InvalidProvenance, RawSourceRef};
 
@@ -162,7 +163,10 @@ pub(crate) fn checked_operation_clause(
             source: Some(source),
             spans: ParsedOperationClause::source_spans(&declaration.clause).cloned(),
             text: ParsedOperationClause::source_text(&declaration.clause).into(),
-            operation: declaration.operation.clone(),
+            operation: declaration
+                .operation
+                .checked_copy(exact.bounds(), exact.storage())
+                .map_err(|stop| super::stage_exec::stop_refusal(&declaration.location(), &stop))?,
             slot_names,
             population_types,
             formed_units,

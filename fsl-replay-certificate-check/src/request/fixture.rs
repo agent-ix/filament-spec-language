@@ -6,7 +6,7 @@ use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::target::RequestTargetWire;
 use fsl_replay_base::result::ReplaySource;
-use filament_exact::{Identifier, ScalarLimits};
+use filament_exact::{Identifier, ValueLimits};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::QualifiedName;
 use std::collections::BTreeMap;
@@ -21,8 +21,8 @@ pub(crate) fn raw_package_descriptor(name: &str, sources: &[SourceRefWire]) -> R
     ReplayPackage::read(&bytes, u64::MAX).unwrap()
 }
 
-fn scalar_limits(seed: u64) -> ScalarLimits {
-    ScalarLimits {
+fn scalar_limits(seed: u64) -> ValueLimits {
+    ValueLimits {
         integer_bits: seed,
         decimal_digits: seed,
         scale_expansion: seed,
@@ -31,9 +31,6 @@ fn scalar_limits(seed: u64) -> ScalarLimits {
         normalized_scalars: seed,
         unit_edges: seed,
         value_occurrences: seed,
-        work_units: seed,
-        result_units: seed,
-        projection_bytes: seed,
     }
 }
 
@@ -88,7 +85,7 @@ pub(crate) fn wire(stage_seed: u64) -> ReplayRequestWire {
         obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(1), None, 0),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![("x".to_owned(), "1".to_owned())]),
-        accounting_limits: scalar_limits(128),
+        value_limits: scalar_limits(128),
         stage_limits: stage_limits(stage_seed),
         supplied_limits: None,
         object_environment: None,

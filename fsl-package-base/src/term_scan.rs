@@ -57,10 +57,13 @@ pub(crate) mod deep {
 
     /// A node id distinguished by `ordinal`.
     pub(crate) fn id(ordinal: u64) -> CheckedNodeId {
+        let (bounds, storage) = crate::wire_id::test_limits::limits();
         let key = fsl_semantics::check::structural_node_key(
             "pkg",
             vec![filament_exact::PathSegment::Text("k".to_owned())],
             ordinal,
+            &bounds,
+            &storage,
         )
         .expect("a valid node key");
         crate::wire_id::structural_id(&key)

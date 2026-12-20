@@ -11,7 +11,7 @@ use filament_exact::OrderingOperator as Order;
 use fsl_eval::probabilistic::{
     Accumulator, MeasureComparison, MeasurePayoff, MeasurePlan, MonitorState,
 };
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, PredicateReading};
+use fsl_eval::simulation::model::{ModelKeyError, PredicateReading};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -105,7 +105,7 @@ impl Drop for MeasureProbabilityDocument {
 /// "Objective"). It is shared data: the checker derives its own from the
 /// checked claim and compares, and the producer fills one with the members
 /// it derived.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct MeasureObjective {
     /// `"accumulate"`, `"steps"`, `"fraction"` or `"weighted-fraction"`.
     pub kind: &'static str,
@@ -125,6 +125,47 @@ pub struct MeasureObjective {
     pub fairness: Vec<fairness::Record>,
     /// Timed product context when this finite measure is over a timed subject.
     pub timed: Option<TimedProbabilityObjective>,
+}
+
+impl MeasureObjective {
+    /// A bounded copy of these objective members, under the check.
+    pub(super) fn copy(
+        &self,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Self, ProbabilityDocumentError> {
+        let rational =
+            |value: &Option<Rational>| value.as_ref().map(|value| meter.copy(value)).transpose();
+        Ok(Self {
+            kind: self.kind,
+            window: self.window,
+            reward: self.reward.clone(),
+            comparison: self.comparison,
+            threshold: rational(&self.threshold)?,
+            level: rational(&self.level)?,
+            optimization: self.optimization,
+            fairness: self.fairness.clone(),
+            timed: self
+                .timed
+                .as_ref()
+                .map(|timed| {
+                    crate::probability_certificate::document::copy_timed_objective(timed, meter)
+                })
+                .transpose()?,
+        })
+    }
+}
+
+/// The document's values by key, each copied under the check. A repeated key
+/// keeps its last row, as the map of the rows always has.
+pub(super) fn value_map(
+    rows: &[ExactProbabilityValue],
+    meter: &ProbabilityCheck<'_>,
+) -> Result<BTreeMap<ProbabilityProductKey, Rational>, ProbabilityDocumentError> {
+    let mut values = BTreeMap::new();
+    for row in rows {
+        values.insert(row.state.clone(), meter.copy(&row.value)?);
+    }
+    Ok(values)
 }
 
 /// FR-1051 C-2: assemble a finite-horizon measure document from members its
@@ -162,12 +203,16 @@ impl Plan<'_> {
     /// "Pairing"): the claim's own, or, for the `shifted` payoff, at least 0
     /// for a `<= c` quantile and at most 0 for a `>= c` one. Its direction is
     /// the kind such a document has.
-    fn certified_bound(&self, payoff: MeasurePayoffKind) -> Bound {
-        match (payoff, self.strict) {
-            (MeasurePayoffKind::Shifted, true) => Bound::AtMost(super::rational(0)),
-            (MeasurePayoffKind::Shifted, false) => Bound::AtLeast(super::rational(0)),
-            _ => self.bound.clone(),
-        }
+    fn certified_bound(
+        &self,
+        payoff: MeasurePayoffKind,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Bound, ProbabilityDocumentError> {
+        Ok(match (payoff, self.strict) {
+            (MeasurePayoffKind::Shifted, true) => Bound::AtMost(meter.integer(0)?),
+            (MeasurePayoffKind::Shifted, false) => Bound::AtLeast(meter.integer(0)?),
+            _ => crate::probability_certificate::copy_bound(&self.bound, meter)?,
+        })
     }
 }
 
@@ -200,13 +245,13 @@ impl<'a> Scope<'a> {
     }
 }
 
-pub(super) struct CheckOptions<'a> {
+pub(super) struct CheckOptions<'a, 'c> {
     pub(super) partial_lower: bool,
     pub(super) bound_side: Option<super::SubsystemBoundKind>,
     pub(super) role: super::CertificateRole,
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
-    pub(super) work: Option<&'a filament_exact::WorkScope>,
+    pub(super) work: Option<&'a ProbabilityCheck<'c>>,
 }
 
 #[implements("FR-203-AC-30", "FR-1043-AC-1")]
@@ -229,24 +274,14 @@ pub(in crate::probability_certificate) fn ordered(
     operator: filament_exact::OrderingOperator,
     left: &Rational,
     right: &Rational,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
     poll(cancel)?;
-    match filament_exact::order_numbers(
+    meter.finish(meter.order(
         operator,
         filament_exact::OrderedOperands::Rationals(left, right),
-        meter,
-    ) {
-        filament_exact::Outcome::Completed(value) => Ok(value),
-        filament_exact::Outcome::Incomplete(error) => match cancel.tripped() {
-            Some(cause) => Err(ProbabilityDocumentError::Cancelled(cause)),
-            None => Err(ProbabilityDocumentError::Accounting(Box::new(error))),
-        },
-        filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-            Err(ProbabilityDocumentError::Malformed)
-        }
-    }
+    ))
 }
 
 pub(super) fn plan<'a>(
@@ -255,19 +290,17 @@ pub(super) fn plan<'a>(
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Plan<'a>, ProbabilityDocumentError> {
-    use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity());
     let timed_profile = profile == Some(filament_checked::model::temporal::TemporalProfile::Timed)
-        && TimedSystem::for_subject(system, claim.subject()).is_ok();
+        && crate::probability_certificate::subject_clock(system, claim, meter)?
+            == crate::probability_certificate::SubjectClock::Timed;
     let untimed_profile = profile
         == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
-        && matches!(
-            TimedSystem::for_subject(system, claim.subject()),
-            Err(TimedSubjectRefusal::NoTimedModel { .. })
-        );
+        && crate::probability_certificate::subject_clock(system, claim, meter)?
+            == crate::probability_certificate::SubjectClock::Untimed;
     if !timed_profile && !untimed_profile {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -282,7 +315,13 @@ pub(super) fn plan<'a>(
                 bound,
             },
             MeasurePayoffKind::Event,
-        ) => (Some(measure), None, bound.clone(), None, Some(comparison)),
+        ) => (
+            Some(measure),
+            None,
+            crate::probability_certificate::copy_bound(bound, meter)?,
+            None,
+            Some(comparison),
+        ),
         (
             ProbForm::Quantile {
                 measure,
@@ -295,13 +334,17 @@ pub(super) fn plan<'a>(
         ) => (
             Some(measure),
             None,
-            Bound::AtLeast(q.clone()),
+            Bound::AtLeast(meter.copy(q)?),
             Some(q),
             Some(threshold),
         ),
-        (ProbForm::MeanOfFraction { fraction, bound }, MeasurePayoffKind::Fraction) => {
-            (None, Some(fraction), bound.clone(), None, None)
-        }
+        (ProbForm::MeanOfFraction { fraction, bound }, MeasurePayoffKind::Fraction) => (
+            None,
+            Some(fraction),
+            crate::probability_certificate::copy_bound(bound, meter)?,
+            None,
+            None,
+        ),
         _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
     };
     let strict = matches!(
@@ -317,8 +360,19 @@ pub(super) fn plan<'a>(
         Bound::AtMost(_) => MeasureComparison::Le,
     });
     let threshold = comparison.map(|bound| match bound {
-        Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
+        Bound::AtLeast(value) | Bound::AtMost(value) => value,
     });
+    let copy_threshold = || -> Result<Rational, ProbabilityDocumentError> {
+        meter.copy(threshold.ok_or(ProbabilityDocumentError::Malformed)?)
+    };
+    // The measure plan holds its exact values in boxes admitted under the check.
+    let share = |value: Rational| {
+        meter.kernel(filament_exact::StorageBox::admitted(
+            value,
+            meter.bounds(),
+            meter.storage(),
+        ))
+    };
     let weight = |weight: Option<&'a Weighting>| match weight {
         None => Ok(None),
         Some(Weighting::Reward(name)) => Ok(Some(name)),
@@ -336,9 +390,7 @@ pub(super) fn plan<'a>(
         ) => (
             MeasurePlan::Measure {
                 reward: None,
-                threshold: threshold
-                    .clone()
-                    .ok_or(ProbabilityDocumentError::Malformed)?,
+                threshold: share(copy_threshold()?)?,
                 within: *within,
             },
             vec![from.as_ref(), until.as_ref()],
@@ -358,9 +410,7 @@ pub(super) fn plan<'a>(
         ) => (
             MeasurePlan::Measure {
                 reward: Some(reward),
-                threshold: threshold
-                    .clone()
-                    .ok_or(ProbabilityDocumentError::Malformed)?,
+                threshold: share(copy_threshold()?)?,
                 within: *within,
             },
             vec![from.as_ref(), until.as_ref()],
@@ -388,7 +438,9 @@ pub(super) fn plan<'a>(
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
     let reward = reward_name
-        .map(|name| super::super::reward::objective(system, claim, name, limits, cancel, storage))
+        .map(|name| {
+            super::super::reward::objective(system, claim, name, limits, cancel, storage, meter)
+        })
         .transpose()?;
     let optimization = match claim.scheduler() {
         ProbScheduler::Workload(_) => ProbabilityObjective::Workload,
@@ -416,9 +468,12 @@ pub(super) fn plan<'a>(
         window,
         reward,
         comparison,
-        threshold: comparison.and(threshold.clone()),
+        threshold: match comparison {
+            Some(_) => threshold.map(|value| meter.copy(value)).transpose()?,
+            None => None,
+        },
         level: if payoff == MeasurePayoffKind::Shifted {
-            q.cloned()
+            q.map(|q| meter.copy(q)).transpose()?
         } else {
             None
         },
@@ -429,9 +484,7 @@ pub(super) fn plan<'a>(
     let compared = || -> Result<_, ProbabilityDocumentError> {
         Ok((
             comparison_kind.ok_or(ProbabilityDocumentError::Malformed)?,
-            threshold
-                .clone()
-                .ok_or(ProbabilityDocumentError::Malformed)?,
+            share(copy_threshold()?)?,
         ))
     };
     let terminal = match payoff {
@@ -449,7 +502,7 @@ pub(super) fn plan<'a>(
             MeasurePayoff::Shifted(
                 op,
                 value,
-                q.cloned().ok_or(ProbabilityDocumentError::Malformed)?,
+                share(meter.copy(q.ok_or(ProbabilityDocumentError::Malformed)?)?)?,
             )
         }
         MeasurePayoffKind::Fraction => MeasurePayoff::Fraction,
@@ -475,56 +528,24 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
     pending: Option<&[u8]>,
     reward: Option<&ProbabilityRewardObjective>,
     _limits: ProbabilityDocumentLimits,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(admission.cancel())?;
     let result = {
-        let scope = RefCell::new(&mut *admission as &mut dyn ModelKeyBudget);
-        struct Reserve<'a, 'b>(&'a RefCell<&'b mut dyn ModelKeyBudget>);
-        impl filament_canonical::Reservation for Reserve<'_, '_> {
-            fn reserve(
-                &mut self,
-                bytes: usize,
-            ) -> Result<(), filament_canonical::ReservationDenied> {
-                self.0
-                    .borrow_mut()
-                    .reserve(bytes)
-                    .map_err(|_| filament_canonical::ReservationDenied)
-            }
-        }
+        let ctx = admission.meter().ctx();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let scope = super::ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
         (|| {
-            scope
-                .borrow_mut()
-                .work(u64::try_from(raw.len()).unwrap_or(u64::MAX))
-                .map_err(|_| ModelKeyError::Denied)?;
-            let model = filament_canonical::read_with_reservation(
-                raw,
-                identity.input_bytes,
-                &mut Reserve(&scope),
-            )
-            .map_err(|error| key_parse_error(error, identity))?;
+            let model = scope.read(raw).map_err(|error| match error {
+                ModelKeyError::Unsupported(_) => ModelKeyError::Unsupported("canonical model body"),
+                other => other,
+            })?;
             if !key::model_form(model.root()) {
                 return Err(ModelKeyError::Unsupported("canonical model body"));
             }
-            let original =
-                writer::encode_admitted(&model, identity.input_bytes, &mut Reserve(&scope))
-                    .map_err(|_| ModelKeyError::Denied)?;
-            if original != raw {
-                return Err(ModelKeyError::Unsupported("canonical model body"));
-            }
-            let pending = pending
-                .map(|bytes| {
-                    filament_canonical::read_with_reservation(
-                        bytes,
-                        identity.input_bytes,
-                        &mut Reserve(&scope),
-                    )
-                    .map_err(|error| key_parse_error(error, identity))
-                })
-                .transpose()?;
+            let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
             let mut key_budget_adapter =
-                fsl_eval::simulation::model::ProbabilisticKeyBudgetAdapter::new(&scope);
+                fsl_eval::simulation::model::ProbabilisticKeyBudgetAdapter::new(&ctx);
             let key_budget = RefCell::new(&mut key_budget_adapter);
             let key = fsl_eval::probabilistic::key::MeasureProductKey {
                 binding,
@@ -541,17 +562,15 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                 max_bytes: identity.input_bytes,
             };
             independent::key::validate(&key)?;
-            writer::encode_admitted(
-                &independent::key::Encoding { source: &key },
-                identity.input_bytes,
-                &mut Reserve(&scope),
-            )
-            .map(ProbabilityProductKey::from_canonical_bytes)
-            .map_err(|error| {
-                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(
-                    &error, identity,
-                ))
-            })
+            let encoded = scope.encode(&independent::key::Encoding { source: &key });
+            let stopped = {
+                use fsl_eval::probabilistic::ProbabilisticKeyBudget as _;
+                key_budget.borrow_mut().take_stop()
+            };
+            match (encoded, stopped) {
+                (Err(_), Some(stop)) => Err(ModelKeyError::Stopped(stop)),
+                (encoded, _) => encoded.map(ProbabilityProductKey::from_canonical_bytes),
+            }
         })()
     };
     result.map_err(|error| admission.refusal(error))
@@ -563,7 +582,7 @@ fn measure_state_key_bytes(
     state: &ModelSimState,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
@@ -571,8 +590,7 @@ fn measure_state_key_bytes(
         .state_key_bytes_with_budget(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut admission,
-            cancel,
+            &admission.meter().ctx(),
         )
         .map_err(|error| admission.refusal(error))
 }
@@ -619,11 +637,11 @@ struct Graph {
 
 fn restore_error(
     error: fsl_eval::simulation::model::ModelRestoreError,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> ProbabilityDocumentError {
     use fsl_eval::simulation::model::ModelRestoreError;
-    if let Some(cause) = admission.cancel().tripped() {
-        return ProbabilityDocumentError::Cancelled(cause);
+    if let Some(error) = admission.take_stop() {
+        return error;
     }
     match error {
         ModelRestoreError::Malformed(_)
@@ -632,7 +650,6 @@ fn restore_error(
             fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_),
         )) => ProbabilityDocumentError::MalformedMember("values"),
         ModelRestoreError::Key(error) => admission.refusal(error),
-        ModelRestoreError::Accounting(error) => ProbabilityDocumentError::Accounting(error),
     }
 }
 
@@ -642,16 +659,14 @@ fn restore_named(
     binding: Option<&ObjectReference>,
     key: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<(ModelSimState, MonitorState, Accumulator, Option<Resolution>), ProbabilityDocumentError>
 {
     let malformed = || ProbabilityDocumentError::MalformedMember("values");
     poll(admission.cancel())?;
     let parsed = filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, admission)
         .map_err(|error| match error {
-            filament_canonical::ReadError::ReservationDenied { .. } => {
-                admission.refusal(ModelKeyError::Denied)
-            }
+            filament_canonical::ReadError::ReservationDenied { .. } => admission.denied(),
             filament_canonical::ReadError::Limit(limit) => {
                 exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
             }
@@ -678,13 +693,12 @@ fn restore_named(
     let raw =
         writer::encode_admitted(&model, identity.input_bytes, admission).map_err(|error| {
             match error {
-                Error::ReservationDenied { .. } => admission.refusal(ModelKeyError::Denied),
+                Error::ReservationDenied { .. } => admission.denied(),
                 _ => malformed(),
             }
         })?;
-    let cancel = admission.cancel();
     let model = system
-        .restore_state_key_with_budget(&raw, identity, admission, cancel)
+        .restore_state_key(&raw, identity, &admission.meter().ctx())
         .map_err(|error| restore_error(error, admission))?;
     let (control, accumulator) = independent::restore::fraction_control(
         &plan.control,
@@ -700,7 +714,7 @@ fn restore_named(
         Some(
             writer::encode_admitted(&parts[7], identity.input_bytes, admission).map_err(
                 |error| match error {
-                    Error::ReservationDenied { .. } => admission.refusal(ModelKeyError::Denied),
+                    Error::ReservationDenied { .. } => admission.denied(),
                     _ => malformed(),
                 },
             )?,
@@ -727,7 +741,7 @@ fn restore_named(
         }
         let cancel = admission.cancel();
         let actions = system
-            .actions_with_budget(&model, identity, admission, cancel)
+            .actions_with_budget(&model, identity, &mut admission.meter().ctx_mut())
             .map_err(|error| admission.expansion_refusal(error))?
             .map_err(|_| {
                 ProbabilityDocumentError::Build(Box::new(
@@ -746,8 +760,7 @@ fn restore_named(
                         &action.identity,
                         &draw.random,
                         identity,
-                        admission,
-                        cancel,
+                        &admission.meter().ctx(),
                     )
                     .map_err(|error| admission.refusal(error))?;
                 if actual == pending {
@@ -778,9 +791,14 @@ fn admit_value_keys(
     graph: &Graph,
     document: &MeasureProbabilityDocument,
     limits: ProbabilityDocumentLimits,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let binding = claim_binding(system, claim)?;
+    let binding = claim_binding(
+        system,
+        claim,
+        admission.meter().bounds(),
+        admission.meter().storage(),
+    )?;
     let binding = binding.as_ref().map(|binding| &binding.reference);
     for row in &document.values {
         poll(admission.cancel())?;
@@ -808,7 +826,7 @@ fn whole_or_lower_part(
     lower: Option<(MeasurePayoffKind, &[ExactProbabilityValue])>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Graph, ProbabilityDocumentError> {
     let exhausted = match enumerate(
@@ -875,17 +893,17 @@ fn enumerate(
     plan: &Plan<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     scope: Scope<'_>,
 ) -> Result<Graph, ProbabilityDocumentError> {
-    let binding = claim_binding(system, claim)?;
+    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?;
     let binding = binding.as_ref().map(|binding| &binding.reference);
     let workload = claim_workload(system, claim)?;
     if limits.states == 0 {
         return Err(exceeded(ProbabilityDocumentLimit::States, 0, 1));
     }
-    let initial = system.try_initial()?;
+    let initial = system.try_initial(&mut meter.ctx_mut())?;
     if initial.is_empty() {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -896,10 +914,11 @@ fn enumerate(
             .map(|predicate| (*predicate, binding))
             .collect::<Vec<_>>();
         system
-            .state_predicates_with_cancel(state, &predicates, cancel)
-            .map_err(|error| match cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Build(Box::new(
+            .state_predicates(state, &predicates, &mut meter.ctx_mut())
+            .map_err(|mut error| match (error.kernel.take(), cancel.tripped()) {
+                (Some(stop), _) => meter.stop_error(*stop),
+                (None, Some(cause)) => ProbabilityDocumentError::Cancelled(cause),
+                (None, None) => ProbabilityDocumentError::Build(Box::new(
                     crate::ExactProbBuildIssue::Expansion(error),
                 )),
             })?
@@ -919,7 +938,7 @@ fn enumerate(
     let product_key = |raw: &[u8],
                        control: MonitorState,
                        accumulator: &Accumulator,
-                       meter: &mut filament_exact::Meter,
+                       meter: &ProbabilityCheck<'_>,
                        storage: &mut u64| {
         let mut admission =
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
@@ -945,6 +964,7 @@ fn enumerate(
     for (index, initial) in initial.iter().enumerate() {
         poll(cancel)?;
         let truths = read(initial)?;
+        meter.visit()?;
         let (control, accumulator) = independent::control::start(&plan.control, &truths, meter)
             .map_err(ProbabilityDocumentError::from)?;
         let control = control.ok_or(ProbabilityDocumentError::Malformed)?;
@@ -1050,6 +1070,7 @@ fn enumerate(
             );
             continue;
         }
+        meter.visit()?;
         let terminal = independent::payoff::terminal(&plan.payoff, control, &accumulator, meter)
             .map_err(ProbabilityDocumentError::from)?;
         let activation_terminal = if terminal.is_some()
@@ -1057,6 +1078,7 @@ fn enumerate(
                 plan.payoff,
                 MeasurePayoff::Satisfied(_, _) | MeasurePayoff::Activated
             ) {
+            meter.visit()?;
             let value = independent::payoff::terminal(
                 &MeasurePayoff::Activated,
                 control,
@@ -1123,25 +1145,33 @@ fn enumerate(
                 let mut admission =
                     ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
                 let distributions = if let Some((posts, rewards)) = resolution {
-                    posts
-                        .into_iter()
-                        .map(|post| {
-                            action_labels.push(None);
-                            vec![Successor::Position(rational(1), post, rewards.clone())]
-                        })
-                        .collect()
+                    let mut positions = Vec::new();
+                    meter.kernel(crate::certificate::exact_ops::growth(
+                        &mut positions,
+                        posts.len(),
+                        meter,
+                    ))?;
+                    for post in posts {
+                        action_labels.push(None);
+                        positions.push(vec![Successor::Position(
+                            meter.integer(1)?,
+                            post,
+                            crate::probability_certificate::copy_rewards(&rewards, meter)?,
+                        )]);
+                    }
+                    positions
                 } else if let Some(workload) = workload {
-                    let steps = system
-                        .weighted_steps_with_budget(
-                            &model,
-                            workload,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            &mut admission,
-                            cancel,
-                        )
-                        .map_err(|error| distribution_error(error, &mut admission))?
-                        .map_err(|stop| {
-                            ProbabilityDocumentError::Build(Box::new(match stop {
+                    let steps =
+                        system
+                            .weighted_steps_with_budget(
+                                &model,
+                                workload,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &mut admission.meter().ctx_mut(),
+                            )
+                            .map_err(|error| distribution_error(error, &mut admission))?
+                            .map_err(|stop| {
+                                ProbabilityDocumentError::Build(Box::new(match stop {
                                 fsl_eval::simulation::model::Unsteppable::NotMarkov(cause) => {
                                     crate::ExactProbBuildIssue::NotMarkov(cause)
                                 }
@@ -1149,8 +1179,8 @@ fn enumerate(
                                     crate::ExactProbBuildIssue::UndecidedSuccessor
                                 }
                             }))
-                            .retain_reference_output(system, cancel)
-                        })?;
+                            .retain_reference_output(system, meter.bounds(), meter.storage())
+                            })?;
                     action_labels.push(None);
                     vec![steps
                         .into_iter()
@@ -1161,8 +1191,7 @@ fn enumerate(
                         .actions_with_budget(
                             &model,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            &mut admission,
-                            cancel,
+                            &mut admission.meter().ctx_mut(),
                         )
                         .map_err(|error| distribution_error(error, &mut admission))?
                         .map_err(|_| {
@@ -1171,10 +1200,10 @@ fn enumerate(
                             ))
                         })?;
                     if actions.is_empty() {
-                        let rewards = system.zero_rewards();
+                        let rewards = meter.kernel(system.zero_rewards(&meter.ctx()))?;
                         action_labels.push(Some(crate::ProductAction::TerminalStutter));
                         vec![vec![Successor::Position(
-                            rational(1),
+                            meter.integer(1)?,
                             model.clone(),
                             rewards,
                         )]]
@@ -1191,10 +1220,7 @@ fn enumerate(
                                     let state = system
                                         .state_key_bytes_with_budget(
                                             &model,
-                                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                            &mut admission,
-                                            cancel,
-                                        )
+                                            filament_semantic_value::identity_limits::IdentityLimits::default(), &admission.meter().ctx())
                                         .map_err(|error| admission.refusal(error))?;
                                     return Err(ProbabilityDocumentError::Build(Box::new(
                                         crate::ExactProbBuildIssue::NotMarkov(Box::new(
@@ -1210,7 +1236,7 @@ fn enumerate(
                                                 post_state_examples: Vec::new(),
                                             },
                                         )),
-                                    )).retain_reference_output(system, cancel));
+                                    )).retain_reference_output(system, meter.bounds(), meter.storage()));
                                 }
                                 if draw.successors.len() == 1 {
                                     let (_, post) = draw
@@ -1226,7 +1252,7 @@ fn enumerate(
                                 } else {
                                     distribution.push(Successor::Draw(
                                         draw.probability,
-                                        action.identity.clone(),
+                                        super::refutation::copy_scheduled(&action.identity, meter)?,
                                         draw.random,
                                         draw.successors.into_iter().map(|(_, post)| post).collect(),
                                         draw.rewards,
@@ -1301,8 +1327,7 @@ fn enumerate(
                                 .state_key_bytes_with_budget(
                                     &model,
                                     identity,
-                                    &mut admission,
-                                    cancel,
+                                    &admission.meter().ctx(),
                                 )
                                 .map_err(|error| admission.refusal(error))?;
                             let pending = system
@@ -1310,8 +1335,7 @@ fn enumerate(
                                     scheduled,
                                     random,
                                     identity,
-                                    &mut admission,
-                                    cancel,
+                                    &admission.meter().ctx(),
                                 )
                                 .map_err(|error| admission.refusal(error))?;
                             (raw, pending)
@@ -1358,12 +1382,15 @@ fn enumerate(
                                 control,
                                 accumulator.clone(),
                                 truths.clone(),
-                                Some((posts.clone(), rewards.clone())),
+                                Some((
+                                    posts.clone(),
+                                    crate::probability_certificate::copy_rewards(rewards, meter)?,
+                                )),
                             ));
                         }
                         choice.push(ProbabilityEdge {
                             target,
-                            probability: probability.clone(),
+                            probability: meter.copy(probability)?,
                         });
                         continue;
                     }
@@ -1390,6 +1417,7 @@ fn enumerate(
                         } else {
                             Vec::new()
                         };
+                    meter.visit()?;
                     let (next, sums) = independent::control::step(
                         &plan.control,
                         Some(control),
@@ -1453,7 +1481,7 @@ fn enumerate(
                     }
                     choice.push(ProbabilityEdge {
                         target,
-                        probability: probability.clone(),
+                        probability: meter.copy(probability)?,
                     });
                 }
                 if resolving {
@@ -1491,7 +1519,7 @@ fn enumerate(
 
 fn distribution_error(
     error: fsl_eval::simulation::model::ModelKeyExpansionError,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> ProbabilityDocumentError {
     match error {
         fsl_eval::simulation::model::ModelKeyExpansionError::Key(error) => admission.refusal(error),
@@ -1508,7 +1536,7 @@ fn decode_state(
     objective: &MeasureObjective,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
@@ -1587,7 +1615,7 @@ pub(super) fn preflight_document(
     plan: &Plan<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<(), ProbabilityDocumentError> {
     for key in document
@@ -1607,9 +1635,7 @@ pub(super) fn preflight_document(
                             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                         ))
                     }
-                    filament_canonical::ReadError::ReservationDenied { .. } => {
-                        admission.refusal(ModelKeyError::Denied)
-                    }
+                    filament_canonical::ReadError::ReservationDenied { .. } => admission.denied(),
                     filament_canonical::ReadError::Limit(limit) => {
                         exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
                     }
@@ -1646,7 +1672,7 @@ fn read_wire(
     wire: ReadBody,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
     depth: u8,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
@@ -1656,8 +1682,15 @@ fn read_wire(
     }
     let payoff = MeasurePayoffKind::read(&wire.objective.payoff)?;
     let identity = ObligationIdentity::new(
-        fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("identity"))?,
+        super::wire_member(
+            fsl_foundation::node_wire::node_key_from_text(
+                wire.identity.node_id.get(),
+                meter.bounds(),
+                meter.storage(),
+            ),
+            "identity",
+            meter,
+        )?,
         wire.identity.model.map(crate::ModelIdentity::new),
         wire.identity.ordinal,
     );
@@ -1667,18 +1700,28 @@ fn read_wire(
         .reward
         .map(|(model, name)| {
             Ok::<_, ProbabilityDocumentError>(ProbabilityRewardObjective {
-                model: fsl_foundation::node_wire::node_key_from_text(model.get())
-                    .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?,
-                name: filament_exact::Identifier::new(&name)
-                    .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?,
-                unit: unit::read(measure.unit.get().as_bytes(), limits, cancel)?,
+                model: super::wire_member(
+                    fsl_foundation::node_wire::node_key_from_text(
+                        model.get(),
+                        meter.bounds(),
+                        meter.storage(),
+                    ),
+                    "objective",
+                    meter,
+                )?,
+                name: super::wire_member(
+                    filament_exact::Identifier::construct(name, meter.bounds(), meter.storage()),
+                    "objective",
+                    meter,
+                )?,
+                unit: unit::read(measure.unit.get().as_bytes(), limits, cancel, meter)?,
             })
         })
         .transpose()?;
     if reward.is_none() && measure.unit.get() != "null" {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let parse_rational = |wire, meter: &mut filament_exact::Meter| {
+    let parse_rational = |wire, meter: &ProbabilityCheck<'_>| {
         ratio_checked(wire, limits.scalar_bits, meter, cancel, false)
     };
     let comparison = measure
@@ -1727,8 +1770,15 @@ fn read_wire(
                         "region" => TimedProbabilityRoute::Region,
                         _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
                     },
-                    unit: fsl_foundation::node_wire::node_key_from_text(timed.unit.get())
-                        .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?,
+                    unit: super::wire_member(
+                        fsl_foundation::node_wire::node_key_from_text(
+                            timed.unit.get(),
+                            meter.bounds(),
+                            meter.storage(),
+                        ),
+                        "objective",
+                        meter,
+                    )?,
                     scale: timed.scale,
                     form: match timed.form.as_str() {
                         "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
@@ -1838,7 +1888,7 @@ pub(super) fn decode_measure_probability_certificate(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     poll(cancel)?;
@@ -1859,7 +1909,7 @@ pub(super) fn decode_measure_probability_certificate(
     let wire: ReadDocument =
         serde_json::from_slice(bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
     let document = read_wire(wire.0, limits, cancel, meter, storage, 0)?;
-    let canonical = encode_with_storage(&document, limits, cancel, storage)?;
+    let canonical = encode_with_storage(&document, limits, cancel, meter, storage)?;
     if canonical != bytes {
         return Err(ProbabilityDocumentError::Noncanonical);
     }
@@ -1873,10 +1923,11 @@ pub fn read_measure_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    let document =
-        decode_measure_probability_certificate(bytes, limits, cancel, &mut meter, &mut 0)?;
-    validate_ranges(&document, cancel, &mut meter)?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    let document = decode_measure_probability_certificate(bytes, limits, cancel, meter, &mut 0)?;
+    validate_ranges(&document, cancel, meter)?;
     Ok(document)
 }
 pub(super) fn identity(
@@ -1884,19 +1935,16 @@ pub(super) fn identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    let document = decode_measure_probability_certificate(
-        bytes,
-        limits,
-        cancel,
-        &mut limits.accounting_meter(cancel),
-        &mut 0,
-    )?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let document =
+        decode_measure_probability_certificate(bytes, limits, cancel, &own_check, &mut 0)?;
     Ok(document.identity.clone())
 }
 fn validate_ranges(
     document: &MeasureProbabilityDocument,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     // Each conditional ratio's two parts are checked from an explicit stack,
     // numerator first, so a document of any nesting runs on a small native
@@ -1916,13 +1964,13 @@ fn validate_ranges(
                     cancel,
                 )?,
                 arithmetic(
-                    filament_exact::RationalArithmetic::Subtract(&super::rational(1), level),
+                    filament_exact::RationalArithmetic::Subtract(&meter.integer(1)?, level),
                     meter,
                     cancel,
                 )?,
             )
         } else {
-            (super::rational(0), super::rational(1))
+            (meter.integer(0)?, meter.integer(1)?)
         };
         for row in &document.values {
             poll(cancel)?;
@@ -1951,12 +1999,16 @@ pub(super) fn encode(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    encode_with_storage(document, limits, cancel, &mut 0)
+    // A writer with no caller check renders under the document's own limits.
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    encode_with_storage(document, limits, cancel, &own_check, &mut 0)
 }
 fn encode_with_storage(
     document: &MeasureProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let admission = RefCell::new(writer::Admission::with_used(
@@ -1966,7 +2018,7 @@ fn encode_with_storage(
     ));
     let events = Events {
         document,
-        text: writer::Text::new(limits, cancel),
+        text: writer::Text::new(limits, cancel, meter.bounds(), meter.storage().clone()),
     };
     let result = writer::encode_reserved(&events, limits.bytes, &admission);
     *storage = admission.borrow().used();
@@ -1992,9 +2044,12 @@ pub fn write_measure_probability_certificate(
 
 /// Combine exact numerator and denominator documents into a workload ratio.
 /// Both parts remain independently checked before any ratio is accepted.
+/// The outer objective is a copy of the numerator's, made under `limits`.
 pub fn conditional_measure_probability_certificate(
     numerator: MeasureProbabilityDocument,
     denominator: MeasureProbabilityDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
 ) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
     if numerator.identity != denominator.identity
         || numerator.payoff != MeasurePayoffKind::Satisfied
@@ -2011,7 +2066,11 @@ pub fn conditional_measure_probability_certificate(
         payoff: numerator.payoff,
         values: Vec::new(),
         ranking: Vec::new(),
-        objective: numerator.objective.clone(),
+        objective: {
+            let own_bounds = ProbabilityBounds::new(&limits, cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            numerator.objective.copy(&own_check)?
+        },
         conditional: Some(Box::new(Conditional::Ratio(
             Box::new(numerator),
             Box::new(denominator),
@@ -2031,7 +2090,7 @@ fn checked_values(
     graph: &Graph,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     partial_floor: Option<&Rational>,
 ) -> Result<
     Result<BTreeMap<ProbabilityProductKey, Rational>, ExactProbabilityCertificateCheck>,
@@ -2068,11 +2127,7 @@ fn checked_values(
     {
         return Ok(Err(shape("ranking")));
     }
-    let values = document
-        .values
-        .iter()
-        .map(|row| (row.state.clone(), row.value.clone()))
-        .collect::<BTreeMap<_, _>>();
+    let values = value_map(&document.values, meter)?;
     for row in &document.values {
         let key = &row.state;
         let Some(state) = graph.states.get(key) else {
@@ -2092,7 +2147,7 @@ fn checked_values(
             )));
         }
         let expected = match &state.terminal {
-            Some(value) => value.clone(),
+            Some(value) => meter.copy(value)?,
             None => {
                 let mut optimum: Option<Rational> = None;
                 for choice in &state.choices {
@@ -2171,14 +2226,14 @@ pub(super) fn check_value_bits(
 fn action_sum(
     choice: &[ProbabilityEdge],
     values: &BTreeMap<ProbabilityProductKey, Rational>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    let mut sum = super::rational(0);
-    let mut mass = super::rational(0);
+    let mut sum = meter.integer(0)?;
+    let mut mass = meter.integer(0)?;
     for edge in choice {
         poll(cancel)?;
-        if edge.probability < super::rational(0) {
+        if crate::probability_certificate::negative(&edge.probability) {
             return Err(ProbabilityDocumentError::Malformed);
         }
         let value = values
@@ -2200,7 +2255,7 @@ fn action_sum(
             cancel,
         )?;
     }
-    if mass != super::rational(1) {
+    if mass != meter.integer(1)? {
         return Err(ProbabilityDocumentError::Malformed);
     }
     Ok(sum)
@@ -2210,14 +2265,14 @@ fn partial_lower_action_sum(
     choice: &[ProbabilityEdge],
     values: &BTreeMap<ProbabilityProductKey, Rational>,
     floor: &Rational,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    let mut sum = super::rational(0);
-    let mut mass = super::rational(0);
+    let mut sum = meter.integer(0)?;
+    let mut mass = meter.integer(0)?;
     for edge in choice {
         poll(cancel)?;
-        if edge.probability < super::rational(0) {
+        if crate::probability_certificate::negative(&edge.probability) {
             return Err(ProbabilityDocumentError::Malformed);
         }
         let value = values.get(&edge.target).unwrap_or(floor);
@@ -2237,7 +2292,7 @@ fn partial_lower_action_sum(
             cancel,
         )?;
     }
-    if mass != super::rational(1) {
+    if mass != meter.integer(1)? {
         return Err(ProbabilityDocumentError::Malformed);
     }
     Ok(sum)
@@ -2248,7 +2303,7 @@ fn partial_lower_action_sum(
 fn tight_activation(
     graph: &Graph,
     values: &BTreeMap<ProbabilityProductKey, Rational>,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Option<ProbabilityProductKey>, ProbabilityDocumentError> {
     let mut seen = BTreeSet::from([graph.initial.clone()]);
@@ -2288,7 +2343,7 @@ fn tight_zero_activation(
     graph: &Graph,
     values: &BTreeMap<ProbabilityProductKey, Rational>,
     initial: &Rational,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     cancel: &Cancel,
 ) -> Result<Option<ProbabilityProductKey>, ProbabilityDocumentError> {
     if !(plan.strict && initial.is_zero()) {
@@ -2296,23 +2351,37 @@ fn tight_zero_activation(
     }
     tight_activation(graph, values, meter, cancel)
 }
+/// The acceptance of `document`, its value rows copied under the check.
 pub(super) fn acceptance(
     document: &MeasureProbabilityDocument,
     value: Rational,
     side: ProbabilityBoundSide,
     bytes: &[u8],
-) -> ExactProbabilityCertificateCheck {
-    ExactProbabilityCertificateCheck::Accepted(Box::new(ExactProbabilityAcceptance {
-        initial_values: None,
-        bound: None,
-        policy: Vec::new(),
-        value,
-        side,
-        certificate: ExactProbabilityCertificate {
-            values: document.values.clone(),
+    meter: &ProbabilityCheck<'_>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let mut values = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut values,
+        document.values.len(),
+        meter,
+    ))?;
+    for row in &document.values {
+        values.push(ExactProbabilityValue {
+            state: row.state.clone(),
+            value: meter.copy(&row.value)?,
+        });
+    }
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
+            initial_values: None,
+            bound: None,
+            policy: Vec::new(),
+            value,
+            side,
+            certificate: ExactProbabilityCertificate { values },
+            document: Some(bytes.to_vec().into_boxed_slice()),
         },
-        document: Some(bytes.to_vec().into_boxed_slice()),
-    }))
+    )))
 }
 
 #[implements("FR-203-AC-30", "FR-1043-AC-1")]
@@ -2323,7 +2392,7 @@ pub(super) fn check(
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     bytes: &[u8],
-    options: CheckOptions<'_>,
+    options: CheckOptions<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let CheckOptions {
         partial_lower,
@@ -2333,457 +2402,462 @@ pub(super) fn check(
         cancel,
         work,
     } = options;
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let mut storage = 0;
-    let document = match decode_measure_probability_certificate(
-        bytes,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    ) {
-        Ok(document) => document,
-        Err(error) => return document_admission_error(error),
-    };
-    let claim = checked_measure_claim(system, claims, item, &document.identity, cancel)?;
-    if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
-        == Some(filament_checked::model::temporal::TemporalProfile::Timed)
-    {
-        return super::timed::check_measure(
-            system,
-            claim,
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut storage = 0;
+        let document = match decode_measure_probability_certificate(
             bytes,
-            document,
             limits,
             cancel,
-            &mut meter,
+            meter,
             &mut storage,
-        );
-    }
-    let plan = plan(
-        system,
-        claim,
-        document.payoff,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
-    if plan.objective != document.objective {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
-    preflight_document(&document, &plan, limits, cancel, &mut meter, &mut storage)?;
-    if document.conditional.is_none() && bound_side.is_none() {
-        if let Err(error) = validate_ranges(&document, cancel, &mut meter) {
-            return document_admission_error(error);
-        }
-    }
-    if let Some(conditional) = &document.conditional {
-        if matches!(conditional.as_ref(), Conditional::Vacuous) {
-            if !matches!(claim.form(), ProbForm::Quantile { .. })
-                || document.payoff != MeasurePayoffKind::Satisfied
-            {
-                return Err(ProbabilityDocumentError::MalformedMember("mode"));
-            }
-            let graph = enumerate(
-                system,
-                claim,
-                &plan,
-                limits,
-                cancel,
-                &mut meter,
-                &mut storage,
-                Scope::Whole,
-            )?;
-            if graph.states.values().any(|state| state.activated) {
-                return Ok(rejected(
-                    ProbabilityCertificateRule::InequalityFails,
-                    graph.initial,
-                ));
-            }
-            poll(cancel)?;
-            return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
-                ProbabilityValueFreeAcceptance {
-                    document: bytes.to_vec().into_boxed_slice(),
-                    side: if plan.strict {
-                        ProbabilityBoundSide::AtLeast
-                    } else {
-                        ProbabilityBoundSide::AtMost
-                    },
-                },
-            ));
-        }
-        let Conditional::Ratio(numerator, denominator) = conditional.as_ref() else {
-            return Err(ProbabilityDocumentError::MalformedMember("mode"));
+        ) {
+            Ok(document) => document,
+            Err(error) => return document_admission_error(error),
         };
-        if !matches!(claim.scheduler(), ProbScheduler::Workload(_))
-            || !matches!(claim.form(), ProbForm::Quantile { .. })
-            || numerator.payoff != MeasurePayoffKind::Satisfied
-            || denominator.payoff != MeasurePayoffKind::Activated
-            || numerator.identity != document.identity
-            || denominator.identity != document.identity
+        let claim = checked_measure_claim(system, claims, item, &document.identity, cancel)?;
+        if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+            == Some(filament_checked::model::temporal::TemporalProfile::Timed)
         {
-            return Err(ProbabilityDocumentError::MalformedMember("conditional"));
+            return super::timed::check_measure(
+                system,
+                claim,
+                bytes,
+                document,
+                limits,
+                cancel,
+                meter,
+                &mut storage,
+            );
         }
-        let mut graph = None;
-        let mut checked_parts = Vec::new();
-        let plans = [
-            plan_for_part(
-                system,
-                claim,
-                numerator,
-                limits,
-                cancel,
-                &mut meter,
-                &mut storage,
-            )?,
-            plan_for_part(
-                system,
-                claim,
-                denominator,
-                limits,
-                cancel,
-                &mut meter,
-                &mut storage,
-            )?,
-        ];
-        for ((part, part_name), part_plan) in [
-            (numerator, ProbabilityCertificatePart::Numerator),
-            (denominator, ProbabilityCertificatePart::Denominator),
-        ]
-        .into_iter()
-        .zip(&plans)
-        {
-            if let Err(error) = validate_ranges(part, cancel, &mut meter) {
+        let plan = plan(
+            system,
+            claim,
+            document.payoff,
+            limits,
+            cancel,
+            meter,
+            &mut storage,
+        )?;
+        if plan.objective != document.objective {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        }
+        preflight_document(&document, &plan, limits, cancel, meter, &mut storage)?;
+        if document.conditional.is_none() && bound_side.is_none() {
+            if let Err(error) = validate_ranges(&document, cancel, meter) {
                 return document_admission_error(error);
             }
-            if graph.is_none() {
-                graph = Some(enumerate(
+        }
+        if let Some(conditional) = &document.conditional {
+            if matches!(conditional.as_ref(), Conditional::Vacuous) {
+                if !matches!(claim.form(), ProbForm::Quantile { .. })
+                    || document.payoff != MeasurePayoffKind::Satisfied
+                {
+                    return Err(ProbabilityDocumentError::MalformedMember("mode"));
+                }
+                let graph = enumerate(
+                    system,
+                    claim,
+                    &plan,
+                    limits,
+                    cancel,
+                    meter,
+                    &mut storage,
+                    Scope::Whole,
+                )?;
+                if graph.states.values().any(|state| state.activated) {
+                    return Ok(rejected(
+                        ProbabilityCertificateRule::InequalityFails,
+                        graph.initial,
+                    ));
+                }
+                poll(cancel)?;
+                return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+                    ProbabilityValueFreeAcceptance {
+                        document: bytes.to_vec().into_boxed_slice(),
+                        side: if plan.strict {
+                            ProbabilityBoundSide::AtLeast
+                        } else {
+                            ProbabilityBoundSide::AtMost
+                        },
+                    },
+                ));
+            }
+            let Conditional::Ratio(numerator, denominator) = conditional.as_ref() else {
+                return Err(ProbabilityDocumentError::MalformedMember("mode"));
+            };
+            if !matches!(claim.scheduler(), ProbScheduler::Workload(_))
+                || !matches!(claim.form(), ProbForm::Quantile { .. })
+                || numerator.payoff != MeasurePayoffKind::Satisfied
+                || denominator.payoff != MeasurePayoffKind::Activated
+                || numerator.identity != document.identity
+                || denominator.identity != document.identity
+            {
+                return Err(ProbabilityDocumentError::MalformedMember("conditional"));
+            }
+            let mut graph = None;
+            let mut checked_parts = Vec::new();
+            let plans = [
+                plan_for_part(
+                    system,
+                    claim,
+                    numerator,
+                    limits,
+                    cancel,
+                    meter,
+                    &mut storage,
+                )?,
+                plan_for_part(
+                    system,
+                    claim,
+                    denominator,
+                    limits,
+                    cancel,
+                    meter,
+                    &mut storage,
+                )?,
+            ];
+            for ((part, part_name), part_plan) in [
+                (numerator, ProbabilityCertificatePart::Numerator),
+                (denominator, ProbabilityCertificatePart::Denominator),
+            ]
+            .into_iter()
+            .zip(&plans)
+            {
+                if let Err(error) = validate_ranges(part, cancel, meter) {
+                    return document_admission_error(error);
+                }
+                if graph.is_none() {
+                    graph = Some(enumerate(
+                        system,
+                        claim,
+                        part_plan,
+                        limits,
+                        cancel,
+                        meter,
+                        &mut storage,
+                        Scope::Whole,
+                    )?);
+                    if !super::timed::pending_keys_admitted(
+                        graph
+                            .as_ref()
+                            .ok_or(ProbabilityDocumentError::Malformed)?
+                            .states
+                            .keys(),
+                        numerator
+                            .values
+                            .iter()
+                            .chain(&denominator.values)
+                            .map(|row| &row.state),
+                        limits,
+                        cancel,
+                        meter,
+                        &mut storage,
+                    )? {
+                        return Ok(ExactProbabilityCertificateCheck::Rejected(
+                            malformed_values(),
+                        ));
+                    }
+                } else {
+                    // Both independently checked objectives name the same measure and
+                    // therefore the same stopped control, transitions and complete keys.
+                    // The denominator uses the shared evaluator's retained activation payoff.
+                    let existing = graph.as_mut().ok_or(ProbabilityDocumentError::Malformed)?;
+                    for state in existing.states.values_mut() {
+                        poll(cancel)?;
+                        meter.visit()?;
+                        state.terminal = state.activation_terminal.take();
+                    }
+                }
+                let graph = graph.as_ref().ok_or(ProbabilityDocumentError::Malformed)?;
+                admit_value_keys(
                     system,
                     claim,
                     part_plan,
+                    graph,
+                    part,
                     limits,
-                    cancel,
-                    &mut meter,
-                    &mut storage,
-                    Scope::Whole,
-                )?);
-                if !super::timed::pending_keys_admitted(
-                    graph
-                        .as_ref()
-                        .ok_or(ProbabilityDocumentError::Malformed)?
-                        .states
-                        .keys(),
-                    numerator
-                        .values
-                        .iter()
-                        .chain(&denominator.values)
-                        .map(|row| &row.state),
-                    limits,
-                    cancel,
-                    &mut meter,
-                    &mut storage,
-                )? {
-                    return Ok(ExactProbabilityCertificateCheck::Rejected(
-                        malformed_values(),
-                    ));
-                }
-            } else {
-                // Both independently checked objectives name the same measure and
-                // therefore the same stopped control, transitions and complete keys.
-                // The denominator uses the shared evaluator's retained activation payoff.
-                let existing = graph.as_mut().ok_or(ProbabilityDocumentError::Malformed)?;
-                for state in existing.states.values_mut() {
-                    poll(cancel)?;
-                    meter
-                        .charge(
-                            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                                .work(Integer::one()),
-                        )
-                        .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
-                    state.terminal = state.activation_terminal.take();
-                }
+                    &mut ProbabilityKeyAdmission::new(
+                        meter,
+                        &mut storage,
+                        limits.storage_bytes,
+                        cancel,
+                    ),
+                )?;
+                let values = match checked_values(part, graph, limits, cancel, meter, None)? {
+                    Ok(values) => values,
+                    Err(mut rejection) => {
+                        if let ExactProbabilityCertificateCheck::Rejected(failure) = &mut rejection
+                        {
+                            if let ProbabilityCertificateLocus::ProductState(key) = &failure.at {
+                                failure.at = ProbabilityCertificateLocus::ProductPart {
+                                    key: key.clone(),
+                                    part: part_name,
+                                };
+                            }
+                        }
+                        return Ok(rejection);
+                    }
+                };
+                checked_parts.push(values);
             }
-            let graph = graph.as_ref().ok_or(ProbabilityDocumentError::Malformed)?;
-            admit_value_keys(
-                system,
-                claim,
-                part_plan,
-                graph,
-                part,
-                limits,
-                &mut ProbabilityKeyAdmission::new(
-                    &mut meter,
+            let [numerator_values, denominator_values] = checked_parts.as_slice() else {
+                return Err(ProbabilityDocumentError::Malformed);
+            };
+            let denominator_graph = graph.as_ref().ok_or(ProbabilityDocumentError::Malformed)?;
+            let threshold = match &plan.bound {
+                Bound::AtLeast(value) | Bound::AtMost(value) => value,
+            };
+            let mut coverage = Vec::new();
+            let mut least: Option<Rational> = None;
+            for (index, key) in &denominator_graph.initials {
+                charge(
                     &mut storage,
                     limits.storage_bytes,
-                    cancel,
-                ),
-            )?;
-            let values = match checked_values(part, graph, limits, cancel, &mut meter, None)? {
-                Ok(values) => values,
-                Err(mut rejection) => {
-                    if let ExactProbabilityCertificateCheck::Rejected(failure) = &mut rejection {
-                        if let ProbabilityCertificateLocus::ProductState(key) = &failure.at {
-                            failure.at = ProbabilityCertificateLocus::ProductPart {
-                                key: key.clone(),
-                                part: part_name,
-                            };
-                        }
+                    u64::try_from(std::mem::size_of::<(u32, Option<Rational>)>())
+                        .unwrap_or(u64::MAX),
+                )?;
+                let numerator = numerator_values
+                    .get(key)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                let denominator = denominator_values
+                    .get(key)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                if denominator.is_zero() {
+                    // checked_values proves the full nonnegative activation Bellman
+                    // system, hence zero at this initial proves no positive activation.
+                    if !numerator.is_zero() {
+                        return Err(ProbabilityDocumentError::Malformed);
                     }
-                    return Ok(rejection);
+                    coverage.push((*index, None));
+                    continue;
                 }
-            };
-            checked_parts.push(values);
-        }
-        let [numerator_values, denominator_values] = checked_parts.as_slice() else {
-            return Err(ProbabilityDocumentError::Malformed);
-        };
-        let denominator_graph = graph.as_ref().ok_or(ProbabilityDocumentError::Malformed)?;
-        let threshold = match &plan.bound {
-            Bound::AtLeast(value) | Bound::AtMost(value) => value,
-        };
-        let mut coverage = Vec::new();
-        let mut least: Option<Rational> = None;
-        for (index, key) in &denominator_graph.initials {
-            charge(
-                &mut storage,
-                limits.storage_bytes,
-                u64::try_from(std::mem::size_of::<(u32, Option<Rational>)>()).unwrap_or(u64::MAX),
-            )?;
-            let numerator = numerator_values
-                .get(key)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            let denominator = denominator_values
-                .get(key)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            if denominator.is_zero() {
-                // checked_values proves the full nonnegative activation Bellman
-                // system, hence zero at this initial proves no positive activation.
-                if !numerator.is_zero() {
-                    return Err(ProbabilityDocumentError::Malformed);
-                }
-                coverage.push((*index, None));
-                continue;
-            }
-            let value = arithmetic(
-                filament_exact::RationalArithmetic::Divide(numerator, denominator),
-                &mut meter,
-                cancel,
-            )?;
-            check_value_bits(&value, limits.scalar_bits)?;
-            charge(
-                &mut storage,
-                limits.storage_bytes,
-                value
-                    .numerator()
-                    .magnitude_bits()
-                    .saturating_add(value.denominator().magnitude_bits())
-                    .div_ceil(8),
-            )?;
-            if !ordered(
-                if plan.strict {
-                    Order::Less
-                } else {
-                    Order::GreaterOrEqual
-                },
-                &value,
-                threshold,
-                &mut meter,
-                cancel,
-            )? {
-                return Ok(rejected(
-                    ProbabilityCertificateRule::ThresholdMissed,
-                    key.clone(),
-                ));
-            }
-            let replace = match &least {
-                None => true,
-                Some(old) => ordered(
+                let value = arithmetic(
+                    filament_exact::RationalArithmetic::Divide(numerator, denominator),
+                    meter,
+                    cancel,
+                )?;
+                check_value_bits(&value, limits.scalar_bits)?;
+                charge(
+                    &mut storage,
+                    limits.storage_bytes,
+                    value
+                        .numerator()
+                        .magnitude_bits()
+                        .saturating_add(value.denominator().magnitude_bits())
+                        .div_ceil(8),
+                )?;
+                if !ordered(
                     if plan.strict {
-                        Order::Greater
-                    } else {
                         Order::Less
+                    } else {
+                        Order::GreaterOrEqual
                     },
                     &value,
-                    old,
-                    &mut meter,
+                    threshold,
+                    meter,
                     cancel,
-                )?,
-            };
-            if replace {
-                least = Some(value.clone());
+                )? {
+                    return Ok(rejected(
+                        ProbabilityCertificateRule::ThresholdMissed,
+                        key.clone(),
+                    ));
+                }
+                let replace = match &least {
+                    None => true,
+                    Some(old) => ordered(
+                        if plan.strict {
+                            Order::Greater
+                        } else {
+                            Order::Less
+                        },
+                        &value,
+                        old,
+                        meter,
+                        cancel,
+                    )?,
+                };
+                if replace {
+                    least = Some(meter.copy(&value)?);
+                }
+                coverage.push((*index, Some(value)));
             }
-            coverage.push((*index, Some(value)));
+            let Some(value) = least else {
+                return Ok(rejected(
+                    ProbabilityCertificateRule::InequalityFails,
+                    denominator_graph.initial.clone(),
+                ));
+            };
+            let mut accepted = acceptance(
+                &document,
+                value,
+                if plan.strict {
+                    ProbabilityBoundSide::AtLeast
+                } else {
+                    ProbabilityBoundSide::AtMost
+                },
+                bytes,
+                meter,
+            )?;
+            if let ExactProbabilityCertificateCheck::Accepted(token) = &mut accepted {
+                let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?
+                    .map(|binding| binding.reference);
+                token.initial_values = Some(CheckedInitialValues {
+                    bindings: vec![binding; coverage.len()],
+                    instances: Some(vec![None; coverage.len()]),
+                    values: coverage,
+                });
+            }
+            return Ok(accepted);
         }
-        let Some(value) = least else {
+        if matches!(claim.form(), ProbForm::Quantile { .. })
+            && document.payoff != MeasurePayoffKind::Shifted
+        {
+            return Err(ProbabilityDocumentError::MalformedMember("conditional"));
+        }
+        if super::ValueRelation::of(bound_side, role)
+            .misplaced(&plan.certified_bound(document.payoff, meter)?)
+        {
+            return Ok(super::misplaced_kind());
+        }
+        // Only a claim-side `lower` is read over the part of the graph it names.
+        let claim_lower = bound_side == Some(super::SubsystemBoundKind::Lower)
+            && role == super::CertificateRole::Claim;
+        let graph = whole_or_lower_part(
+            system,
+            claim,
+            &plan,
+            claim_lower.then_some((document.payoff, document.values.as_slice())),
+            limits,
+            cancel,
+            meter,
+            &mut storage,
+        )?;
+        admit_value_keys(
+            system,
+            claim,
+            &plan,
+            &graph,
+            &document,
+            limits,
+            &mut ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, cancel),
+        )?;
+        let partial_lower =
+            partial_lower || (claim_lower && document.values.len() < graph.states.len());
+        if !super::timed::pending_keys_admitted(
+            graph.states.keys(),
+            document.values.iter().map(|row| &row.state),
+            limits,
+            cancel,
+            meter,
+            &mut storage,
+        )? {
+            return Ok(ExactProbabilityCertificateCheck::Rejected(
+                malformed_values(),
+            ));
+        }
+        // These rules are the claim's, so they hold for an exact document and for
+        // either bound alike: a threshold is read at one initial key, and no
+        // numeric document stands where activation is unreachable.
+        if graph.initials.len() != 1 {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        if matches!(claim.form(), ProbForm::Quantile { .. })
+            && !graph.states.values().any(|state| state.activated)
+        {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
-                denominator_graph.initial.clone(),
+                graph.initial,
             ));
-        };
-        let mut accepted = acceptance(
-            &document,
-            value,
-            if plan.strict {
-                ProbabilityBoundSide::AtLeast
-            } else {
-                ProbabilityBoundSide::AtMost
-            },
-            bytes,
-        );
-        if let ExactProbabilityCertificateCheck::Accepted(token) = &mut accepted {
-            let binding = claim_binding(system, claim)?.map(|binding| binding.reference);
-            token.initial_values = Some(CheckedInitialValues {
-                bindings: vec![binding; coverage.len()],
-                instances: Some(vec![None; coverage.len()]),
-                values: coverage,
-            });
         }
-        return Ok(accepted);
-    }
-    if matches!(claim.form(), ProbForm::Quantile { .. })
-        && document.payoff != MeasurePayoffKind::Shifted
-    {
-        return Err(ProbabilityDocumentError::MalformedMember("conditional"));
-    }
-    if super::ValueRelation::of(bound_side, role).misplaced(&plan.certified_bound(document.payoff))
-    {
-        return Ok(super::misplaced_kind());
-    }
-    // Only a claim-side `lower` is read over the part of the graph it names.
-    let claim_lower = bound_side == Some(super::SubsystemBoundKind::Lower)
-        && role == super::CertificateRole::Claim;
-    let graph = whole_or_lower_part(
-        system,
-        claim,
-        &plan,
-        claim_lower.then_some((document.payoff, document.values.as_slice())),
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
-    admit_value_keys(
-        system,
-        claim,
-        &plan,
-        &graph,
-        &document,
-        limits,
-        &mut ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, cancel),
-    )?;
-    let partial_lower =
-        partial_lower || (claim_lower && document.values.len() < graph.states.len());
-    if !super::timed::pending_keys_admitted(
-        graph.states.keys(),
-        document.values.iter().map(|row| &row.state),
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )? {
-        return Ok(ExactProbabilityCertificateCheck::Rejected(
-            malformed_values(),
-        ));
-    }
-    // These rules are the claim's, so they hold for an exact document and for
-    // either bound alike: a threshold is read at one initial key, and no
-    // numeric document stands where activation is unreachable.
-    if graph.initials.len() != 1 {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    if matches!(claim.form(), ProbForm::Quantile { .. })
-        && !graph.states.values().any(|state| state.activated)
-    {
-        return Ok(rejected(
-            ProbabilityCertificateRule::InequalityFails,
-            graph.initial,
-        ));
-    }
-    if let Some(side) = bound_side.filter(|_| !partial_lower) {
-        return check_value_bounds(
-            &document, &graph, &plan, side, role, bytes, limits, cancel, &mut meter,
-        );
-    }
-    let partial_floor = if partial_lower {
-        if document.payoff == MeasurePayoffKind::Shifted {
-            Some(
-                plan.objective
-                    .level
-                    .as_ref()
-                    .ok_or(ProbabilityDocumentError::Malformed)?
-                    .neg(),
+        if let Some(side) = bound_side.filter(|_| !partial_lower) {
+            return check_value_bounds(
+                &document, &graph, &plan, side, role, bytes, limits, cancel, meter,
+            );
+        }
+        let partial_floor = if partial_lower {
+            if document.payoff == MeasurePayoffKind::Shifted {
+                Some(arithmetic(
+                    filament_exact::RationalArithmetic::Negate(
+                        plan.objective
+                            .level
+                            .as_ref()
+                            .ok_or(ProbabilityDocumentError::Malformed)?,
+                    ),
+                    meter,
+                    cancel,
+                )?)
+            } else {
+                Some(meter.integer(0)?)
+            }
+        } else {
+            None
+        };
+        let values = match checked_values(
+            &document,
+            &graph,
+            limits,
+            cancel,
+            meter,
+            partial_floor.as_ref(),
+        )? {
+            Ok(values) => values,
+            Err(rejection) => return Ok(rejection),
+        };
+        let value = meter.copy(
+            values
+                .get(&graph.initial)
+                .ok_or(ProbabilityDocumentError::Malformed)?,
+        )?;
+        let (holds, side) = if document.payoff == MeasurePayoffKind::Shifted {
+            if let Some(key) = tight_zero_activation(&plan, &graph, &values, &value, meter, cancel)?
+            {
+                return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
+            }
+            (
+                if plan.strict {
+                    ordered(
+                        Order::LessOrEqual,
+                        &value,
+                        &meter.integer(0)?,
+                        meter,
+                        cancel,
+                    )?
+                } else {
+                    ordered(
+                        Order::GreaterOrEqual,
+                        &value,
+                        &meter.integer(0)?,
+                        meter,
+                        cancel,
+                    )?
+                },
+                if plan.strict {
+                    ProbabilityBoundSide::AtLeast
+                } else {
+                    ProbabilityBoundSide::AtMost
+                },
             )
         } else {
-            Some(super::rational(0))
+            match &plan.bound {
+                Bound::AtLeast(threshold) => (
+                    ordered(Order::GreaterOrEqual, &value, threshold, meter, cancel)?,
+                    ProbabilityBoundSide::AtLeast,
+                ),
+                Bound::AtMost(threshold) => (
+                    ordered(Order::LessOrEqual, &value, threshold, meter, cancel)?,
+                    ProbabilityBoundSide::AtMost,
+                ),
+            }
+        };
+        if !holds {
+            return Ok(rejected(
+                ProbabilityCertificateRule::ThresholdMissed,
+                graph.initial,
+            ));
         }
-    } else {
-        None
-    };
-    let values = match checked_values(
-        &document,
-        &graph,
-        limits,
-        cancel,
-        &mut meter,
-        partial_floor.as_ref(),
-    )? {
-        Ok(values) => values,
-        Err(rejection) => return Ok(rejection),
-    };
-    let value = values
-        .get(&graph.initial)
-        .ok_or(ProbabilityDocumentError::Malformed)?
-        .clone();
-    let (holds, side) = if document.payoff == MeasurePayoffKind::Shifted {
-        if let Some(key) =
-            tight_zero_activation(&plan, &graph, &values, &value, &mut meter, cancel)?
-        {
-            return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
-        }
-        (
-            if plan.strict {
-                ordered(
-                    Order::LessOrEqual,
-                    &value,
-                    &super::rational(0),
-                    &mut meter,
-                    cancel,
-                )?
-            } else {
-                ordered(
-                    Order::GreaterOrEqual,
-                    &value,
-                    &super::rational(0),
-                    &mut meter,
-                    cancel,
-                )?
-            },
-            if plan.strict {
-                ProbabilityBoundSide::AtLeast
-            } else {
-                ProbabilityBoundSide::AtMost
-            },
-        )
-    } else {
-        match &plan.bound {
-            Bound::AtLeast(threshold) => (
-                ordered(Order::GreaterOrEqual, &value, threshold, &mut meter, cancel)?,
-                ProbabilityBoundSide::AtLeast,
-            ),
-            Bound::AtMost(threshold) => (
-                ordered(Order::LessOrEqual, &value, threshold, &mut meter, cancel)?,
-                ProbabilityBoundSide::AtMost,
-            ),
-        }
-    };
-    if !holds {
-        return Ok(rejected(
-            ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial,
-        ));
-    }
-    Ok(acceptance(&document, value, side, bytes))
+        acceptance(&document, value, side, bytes, meter)
+    })
 }
 #[allow(clippy::too_many_arguments)]
 fn check_value_bounds(
@@ -2795,7 +2869,7 @@ fn check_value_bounds(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let malformed = |member| {
         ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
@@ -2841,11 +2915,7 @@ fn check_value_bounds(
         }
         super::SubsystemBoundKind::Upper => {}
     }
-    let values = document
-        .values
-        .iter()
-        .map(|row| (row.state.clone(), row.value.clone()))
-        .collect::<BTreeMap<_, _>>();
+    let values = value_map(&document.values, meter)?;
     for row in &document.values {
         check_value_bits(&row.value, limits.scalar_bits)?;
         let state = graph
@@ -2927,7 +2997,7 @@ fn check_value_bounds(
     let initial = values
         .get(&graph.initial)
         .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
-    let certified = plan.certified_bound(document.payoff);
+    let certified = plan.certified_bound(document.payoff, meter)?;
     if role == super::CertificateRole::Claim {
         let meets = match &certified {
             Bound::AtLeast(threshold) => {
@@ -2953,7 +3023,7 @@ fn check_value_bounds(
         Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
         Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
     };
-    Ok(acceptance(document, initial.clone(), accepted_side, bytes))
+    acceptance(document, meter.copy(initial)?, accepted_side, bytes, meter)
 }
 
 #[implements("FR-196-AC-9")]
@@ -2963,7 +3033,7 @@ fn plan_for_part<'a>(
     document: &MeasureProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<Plan<'a>, ProbabilityDocumentError> {
     let plan = plan(
@@ -3010,7 +3080,7 @@ pub(in crate::probability_certificate) fn replay_control<'a>(
     kind: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    meter: &ProbabilityCheck<'_>,
     storage: &mut u64,
 ) -> Result<ReplayControl<'a>, ProbabilityDocumentError> {
     let plan = plan(system, claim, kind, limits, cancel, meter, storage)?;
@@ -3037,17 +3107,18 @@ impl MeasurePayoffKind {
         unread: bool,
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        meter: &mut filament_exact::Meter,
+        meter: &ProbabilityCheck<'_>,
         storage: &mut u64,
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), ProbabilityDocumentError> {
         let selected = replay_control(system, claim, self, limits, cancel, meter, storage)?;
         if unread {
+            meter.visit()?;
             return independent::control::initial_control(&selected.control, meter)
                 .map_err(ProbabilityDocumentError::from);
         }
-        let binding = claim_binding(system, claim)?;
+        let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?;
         let reference = binding.as_ref().map(|binding| &binding.reference);
-        let initial = system.try_initial()?;
+        let initial = system.try_initial(&mut meter.ctx_mut())?;
         let [initial] = initial.as_slice() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
@@ -3057,11 +3128,12 @@ impl MeasurePayoffKind {
             .map(|predicate| (*predicate, reference))
             .collect::<Vec<_>>();
         let truths = system
-            .state_predicates_with_cancel(initial, &inputs, cancel)
-            .map_err(|error| {
-                ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
-                    error,
-                )))
+            .state_predicates(initial, &inputs, &mut meter.ctx_mut())
+            .map_err(|mut error| match error.kernel.take() {
+                Some(stop) => meter.stop_error(*stop),
+                None => ProbabilityDocumentError::Build(Box::new(
+                    crate::ExactProbBuildIssue::Expansion(error),
+                )),
             })?
             .into_iter()
             .map(|reading| match reading {
@@ -3075,34 +3147,9 @@ impl MeasurePayoffKind {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
+        meter.visit()?;
         independent::control::start(&selected.control, &truths, meter)
             .map_err(ProbabilityDocumentError::from)
-    }
-}
-
-fn key_parse_error(
-    error: filament_canonical::ReadError,
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
-) -> ModelKeyError {
-    match error {
-        filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-        filament_canonical::ReadError::Allocation { requested } => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested,
-            })
-        }
-        filament_canonical::ReadError::Limit(limit) => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
-                fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::Setting::IdentityInputBytes,
-                    identity.input_bytes,
-                    u128::from(limit.required),
-                ),
-            ))
-        }
-        other => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
-            other.to_string(),
-        )),
     }
 }
 
@@ -3124,7 +3171,7 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
     scheduler: &[(ProbabilityProductKey, crate::ProductAction)],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<MeanRefutationCheck, ProbabilityDocumentError> {
     poll(cancel)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
@@ -3137,155 +3184,150 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
     if bounds::is_bound(bytes)? {
         return bounds::check(system, claim, item, bytes, scheduler, limits, cancel, work);
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let mut storage = 0;
-    let document =
-        decode_measure_probability_certificate(bytes, limits, cancel, &mut meter, &mut storage)?;
-    if document.identity != *item {
-        return Err(ProbabilityDocumentError::IdentityMismatch);
-    }
-    if document.conditional.is_some() || document.payoff != MeasurePayoffKind::Fraction {
-        return Err(ProbabilityDocumentError::MalformedMember("kind"));
-    }
-    let selected = plan(
-        system,
-        claim,
-        MeasurePayoffKind::Fraction,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
-    if selected.objective != document.objective {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
-    preflight_document(
-        &document,
-        &selected,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
-    validate_ranges(&document, cancel, &mut meter)?;
-    let graph = enumerate(
-        system,
-        claim,
-        &selected,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-        Scope::Whole,
-    )?;
-    if !super::timed::pending_keys_admitted(
-        graph.states.keys(),
-        document.values.iter().map(|row| &row.state),
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )? {
-        return Ok(MeanRefutationCheck::Rejected(malformed_values()));
-    }
-    let values = match checked_values(&document, &graph, limits, cancel, &mut meter, None)? {
-        Ok(values) => values,
-        Err(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
-            return Ok(MeanRefutationCheck::Rejected(rejection));
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    ProbabilityCheck::within(work, &own_bounds, |meter| {
+        let mut storage = 0;
+        let document =
+            decode_measure_probability_certificate(bytes, limits, cancel, meter, &mut storage)?;
+        if document.identity != *item {
+            return Err(ProbabilityDocumentError::IdentityMismatch);
         }
-        Err(_) => return Err(ProbabilityDocumentError::Malformed),
-    };
-    if selected.objective.optimization == ProbabilityObjective::Workload {
-        if !scheduler.is_empty() {
-            return Ok(MeanRefutationCheck::PolicyParity);
+        if document.conditional.is_some() || document.payoff != MeasurePayoffKind::Fraction {
+            return Err(ProbabilityDocumentError::MalformedMember("kind"));
         }
-    } else {
-        let policy = scheduler
-            .iter()
-            .map(|(key, action)| (key, action))
-            .collect::<BTreeMap<_, _>>();
-        for (key, action) in scheduler {
-            poll(cancel)?;
-            let Some(state) = graph.states.get(key) else {
+        let selected = plan(
+            system,
+            claim,
+            MeasurePayoffKind::Fraction,
+            limits,
+            cancel,
+            meter,
+            &mut storage,
+        )?;
+        if selected.objective != document.objective {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        }
+        preflight_document(&document, &selected, limits, cancel, meter, &mut storage)?;
+        validate_ranges(&document, cancel, meter)?;
+        let graph = enumerate(
+            system,
+            claim,
+            &selected,
+            limits,
+            cancel,
+            meter,
+            &mut storage,
+            Scope::Whole,
+        )?;
+        if !super::timed::pending_keys_admitted(
+            graph.states.keys(),
+            document.values.iter().map(|row| &row.state),
+            limits,
+            cancel,
+            meter,
+            &mut storage,
+        )? {
+            return Ok(MeanRefutationCheck::Rejected(malformed_values()));
+        }
+        let values = match checked_values(&document, &graph, limits, cancel, meter, None)? {
+            Ok(values) => values,
+            Err(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
+                return Ok(MeanRefutationCheck::Rejected(rejection));
+            }
+            Err(_) => return Err(ProbabilityDocumentError::Malformed),
+        };
+        if selected.objective.optimization == ProbabilityObjective::Workload {
+            if !scheduler.is_empty() {
                 return Ok(MeanRefutationCheck::PolicyParity);
-            };
-            let Some(index) = state
-                .actions
+            }
+        } else {
+            let policy = scheduler
                 .iter()
-                .position(|candidate| candidate.as_ref() == Some(action))
-            else {
-                return Ok(MeanRefutationCheck::PolicyParity);
-            };
-            if state.terminal.is_some()
-                || action_sum(
-                    state
-                        .choices
-                        .get(index)
-                        .ok_or(ProbabilityDocumentError::Malformed)?,
-                    &values,
-                    &mut meter,
-                    cancel,
-                )? != *values.get(key).ok_or(ProbabilityDocumentError::Malformed)?
-            {
-                return Ok(MeanRefutationCheck::PolicyParity);
-            }
-        }
-        let mut queue = VecDeque::from([graph.initial.clone()]);
-        let mut seen = BTreeSet::from([graph.initial.clone()]);
-        while let Some(key) = queue.pop_front() {
-            poll(cancel)?;
-            let state = graph
-                .states
-                .get(&key)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            if state.terminal.is_some() {
-                continue;
-            }
-            let index = if let Some(action) = policy.get(&key) {
-                state
+                .map(|(key, action)| (key, action))
+                .collect::<BTreeMap<_, _>>();
+            for (key, action) in scheduler {
+                poll(cancel)?;
+                let Some(state) = graph.states.get(key) else {
+                    return Ok(MeanRefutationCheck::PolicyParity);
+                };
+                let Some(index) = state
                     .actions
                     .iter()
-                    .position(|candidate| candidate.as_ref() == Some(*action))
+                    .position(|candidate| candidate.as_ref() == Some(action))
+                else {
+                    return Ok(MeanRefutationCheck::PolicyParity);
+                };
+                if state.terminal.is_some()
+                    || action_sum(
+                        state
+                            .choices
+                            .get(index)
+                            .ok_or(ProbabilityDocumentError::Malformed)?,
+                        &values,
+                        meter,
+                        cancel,
+                    )? != *values.get(key).ok_or(ProbabilityDocumentError::Malformed)?
+                {
+                    return Ok(MeanRefutationCheck::PolicyParity);
+                }
+            }
+            let mut queue = VecDeque::from([graph.initial.clone()]);
+            let mut seen = BTreeSet::from([graph.initial.clone()]);
+            while let Some(key) = queue.pop_front() {
+                poll(cancel)?;
+                let state = graph
+                    .states
+                    .get(&key)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                if state.terminal.is_some() {
+                    continue;
+                }
+                let index = if let Some(action) = policy.get(&key) {
+                    state
+                        .actions
+                        .iter()
+                        .position(|candidate| candidate.as_ref() == Some(*action))
+                        .ok_or(ProbabilityDocumentError::Malformed)?
+                } else if state.choices.len() == 1 {
+                    0
+                } else {
+                    return Ok(MeanRefutationCheck::PolicyParity);
+                };
+                for edge in state
+                    .choices
+                    .get(index)
                     .ok_or(ProbabilityDocumentError::Malformed)?
-            } else if state.choices.len() == 1 {
-                0
-            } else {
-                return Ok(MeanRefutationCheck::PolicyParity);
-            };
-            for edge in state
-                .choices
-                .get(index)
-                .ok_or(ProbabilityDocumentError::Malformed)?
-            {
-                if !edge.probability.is_zero() && seen.insert(edge.target.clone()) {
-                    charge(
-                        &mut storage,
-                        limits.storage_bytes,
-                        u64::try_from(edge.target.as_bytes().len().saturating_mul(2))
-                            .unwrap_or(u64::MAX),
-                    )?;
-                    queue.push_back(edge.target.clone());
+                {
+                    if !edge.probability.is_zero() && seen.insert(edge.target.clone()) {
+                        charge(
+                            &mut storage,
+                            limits.storage_bytes,
+                            u64::try_from(edge.target.as_bytes().len().saturating_mul(2))
+                                .unwrap_or(u64::MAX),
+                        )?;
+                        queue.push_back(edge.target.clone());
+                    }
                 }
             }
         }
-    }
-    let value = values
-        .get(&graph.initial)
-        .ok_or(ProbabilityDocumentError::Malformed)?;
-    let refutes = match &selected.bound {
-        Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, &mut meter, cancel)?,
-        Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, &mut meter, cancel)?,
-    };
-    if !refutes {
-        return Ok(MeanRefutationCheck::Rejected(
-            ProbabilityCertificateRejection {
-                rule: ProbabilityCertificateRule::ThresholdMissed,
-                at: ProbabilityCertificateLocus::ProductState(graph.initial),
-            },
-        ));
-    }
-    poll(cancel)?;
-    Ok(MeanRefutationCheck::Accepted)
+        let value = values
+            .get(&graph.initial)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let refutes = match &selected.bound {
+            Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, meter, cancel)?,
+            Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, meter, cancel)?,
+        };
+        if !refutes {
+            return Ok(MeanRefutationCheck::Rejected(
+                ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::ThresholdMissed,
+                    at: ProbabilityCertificateLocus::ProductState(graph.initial),
+                },
+            ));
+        }
+        poll(cancel)?;
+        Ok(MeanRefutationCheck::Accepted)
+    })
 }
 
 #[cfg(test)]

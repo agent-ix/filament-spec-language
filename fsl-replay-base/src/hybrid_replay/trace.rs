@@ -10,6 +10,7 @@ use filament_exact::Rational;
 use fsl_foundation::diagnostic::JsonPointer;
 use fsl_semantics::check::CheckedHybridModel;
 use fsl_semantics::check::ModeIndex;
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
 
 /// Why a reader refuses a trace before replaying it: FSpec FR-193 "Hybrid
@@ -97,13 +98,65 @@ pub fn loop_pointer() -> JsonPointer {
 
 #[doc(hidden)]
 pub fn zero() -> Rational {
-    Rational::from_integer(0_i64.into())
+    constant(0)
+}
+
+/// The rational `value / 1`, built under no limit: a small constant of the
+/// algebra, which holds no storage the caller's bounds could govern.
+pub(super) fn constant(value: i64) -> Rational {
+    crate::shared_wire::whole_rational(&filament_exact::Integer::from(value))
+        .unwrap_or_else(|| unreachable!("an integer over one is a rational"))
 }
 
 /// The refusals of FSpec FR-193 "Hybrid trace" a reader applies before
 /// replay: `delta`, then `loop`, then each state and jump in trace order.
-pub fn admit(model: &CheckedHybridModel, trace: &HybridTrace) -> Result<(), TraceRefusal> {
-    let refuse = |pointer: JsonPointer, fault: TraceFault| Err(TraceRefusal { pointer, fault });
+///
+/// # Errors
+/// The outer error is the kernel stop ordering an interval's ends raised
+/// under the caller's bounds; the inner one is the first refusal.
+pub fn admit(
+    model: &CheckedHybridModel,
+    trace: &HybridTrace,
+    w: &WireLimits<'_>,
+) -> Result<Result<(), TraceRefusal>, filament_exact::Stop> {
+    match admit_under(model, trace, w) {
+        Ok(()) => Ok(Ok(())),
+        Err(AdmitStop::Refused(refusal)) => Ok(Err(refusal)),
+        Err(AdmitStop::Stopped(stop)) => Err(stop),
+    }
+}
+
+/// Why [`admit`] ended early.
+enum AdmitStop {
+    Refused(TraceRefusal),
+    Stopped(filament_exact::Stop),
+}
+
+/// Whether `a > b`, ordered under the caller's bounds.
+fn greater(
+    a: &Rational,
+    b: &Rational,
+    w: &WireLimits<'_>,
+) -> Result<bool, filament_exact::Stop> {
+    match filament_exact::order_numbers(
+        filament_exact::OrderingOperator::Greater,
+        filament_exact::OrderedOperands::Rationals(a, b),
+        w.bounds,
+        w.storage,
+    ) {
+        filament_exact::Outcome::Completed(greater) => Ok(greater),
+        filament_exact::Outcome::Stopped(stop) => Err(stop),
+    }
+}
+
+fn admit_under(
+    model: &CheckedHybridModel,
+    trace: &HybridTrace,
+    w: &WireLimits<'_>,
+) -> Result<(), AdmitStop> {
+    let refuse = |pointer: JsonPointer, fault: TraceFault| {
+        Err(AdmitStop::Refused(TraceRefusal { pointer, fault }))
+    };
     if trace
         .delta
         .as_ref()
@@ -124,15 +177,15 @@ pub fn admit(model: &CheckedHybridModel, trace: &HybridTrace) -> Result<(), Trac
     let intervals = |pointer: JsonPointer,
                      time: &ExactInterval,
                      enclosure: &[ExactInterval]|
-     -> Result<(), TraceRefusal> {
-        if time.lower > time.upper {
+     -> Result<(), AdmitStop> {
+        if greater(&time.lower, &time.upper, w).map_err(AdmitStop::Stopped)? {
             return refuse(pointer.key("time"), TraceFault::InvertedInterval);
         }
         if enclosure.len() != width {
             return refuse(pointer.key("enclosure"), TraceFault::EnclosureArity);
         }
         for (variable, interval) in enclosure.iter().enumerate() {
-            if interval.lower > interval.upper {
+            if greater(&interval.lower, &interval.upper, w).map_err(AdmitStop::Stopped)? {
                 return refuse(
                     pointer
                         .key("enclosure")
@@ -185,76 +238,98 @@ pub fn admit(model: &CheckedHybridModel, trace: &HybridTrace) -> Result<(), Trac
     Ok(())
 }
 
-pub(super) fn rational_wire(value: &Rational) -> serde_json::Value {
-    crate::shared_wire::RationalObject::value(value)
+pub(super) fn rational_wire(
+    value: &Rational,
+    w: &WireLimits<'_>,
+) -> Result<serde_json::Value, filament_exact::Stop> {
+    crate::shared_wire::RationalObject::value(value, w.bounds, w.storage)
 }
 
-fn interval_wire(value: &ExactInterval) -> serde_json::Value {
-    serde_json::json!({
-        "lower": rational_wire(&value.lower),
-        "upper": rational_wire(&value.upper),
-    })
+fn interval_wire(
+    value: &ExactInterval,
+    w: &WireLimits<'_>,
+) -> Result<serde_json::Value, filament_exact::Stop> {
+    Ok(serde_json::json!({
+        "lower": rational_wire(&value.lower, w)?,
+        "upper": rational_wire(&value.upper, w)?,
+    }))
 }
 
-fn enclosure_wire(model: &CheckedHybridModel, enclosure: &[ExactInterval]) -> serde_json::Value {
-    serde_json::Value::Object(
+fn enclosure_wire(
+    model: &CheckedHybridModel,
+    enclosure: &[ExactInterval],
+    w: &WireLimits<'_>,
+) -> Result<serde_json::Value, filament_exact::Stop> {
+    Ok(serde_json::Value::Object(
         model
             .variables
             .iter()
             .zip(enclosure)
             .map(|(variable, interval)| {
-                (variable.name.as_str().to_owned(), interval_wire(interval))
+                Ok((variable.name.as_str().to_owned(), interval_wire(interval, w)?))
             })
-            .collect(),
-    )
+            .collect::<Result<_, filament_exact::Stop>>()?,
+    ))
 }
 
-fn state_wire(model: &CheckedHybridModel, state: &TraceState) -> serde_json::Value {
-    serde_json::json!({
+fn state_wire(
+    model: &CheckedHybridModel,
+    state: &TraceState,
+    w: &WireLimits<'_>,
+) -> Result<serde_json::Value, filament_exact::Stop> {
+    Ok(serde_json::json!({
         "mode": model.modes.get(state.mode.get()).map(|mode| mode.name.as_str()),
-        "time": interval_wire(&state.time),
-        "enclosure": enclosure_wire(model, &state.enclosure),
-    })
+        "time": interval_wire(&state.time, w)?,
+        "enclosure": enclosure_wire(model, &state.enclosure, w)?,
+    }))
 }
 
 impl HybridTrace {
     /// The trace in FSpec FR-193's "Hybrid trace" wire form over `model`,
-    /// the form [`admit`]'s reader takes back.
-    pub fn to_wire(&self, model: &CheckedHybridModel) -> serde_json::Value {
+    /// the form [`admit`]'s reader takes back, its numbers spelled under the
+    /// caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop spelling a number raised.
+    pub fn to_wire(
+        &self,
+        model: &CheckedHybridModel,
+        w: &WireLimits<'_>,
+    ) -> Result<serde_json::Value, filament_exact::Stop> {
         let jumps: Vec<serde_json::Value> = self
             .jumps
             .iter()
             .map(|jump| {
                 let mut wire = serde_json::json!({
                     "transition": jump.transition,
-                    "state": state_wire(model, &jump.state),
+                    "state": state_wire(model, &jump.state, w)?,
                 });
                 if let Some(before) = &jump.before {
                     wire["before"] = serde_json::json!({
-                        "time": interval_wire(&before.time),
-                        "enclosure": enclosure_wire(model, &before.enclosure),
+                        "time": interval_wire(&before.time, w)?,
+                        "enclosure": enclosure_wire(model, &before.enclosure, w)?,
                     });
                 }
-                wire
+                Ok(wire)
             })
-            .collect();
+            .collect::<Result<_, filament_exact::Stop>>()?;
         let mut wire = serde_json::json!({
-            "start": state_wire(model, &self.start),
+            "start": state_wire(model, &self.start, w)?,
             "jumps": jumps,
         });
         if let Some(delta) = &self.delta {
-            wire["delta"] = rational_wire(delta);
+            wire["delta"] = rational_wire(delta, w)?;
         }
         if let Some(loop_to) = self.loop_to {
             wire["loop"] = loop_to.into();
         }
         if let Some(end) = &self.end {
             wire["end"] = serde_json::json!({
-                "time": interval_wire(&end.time),
-                "enclosure": enclosure_wire(model, &end.enclosure),
+                "time": interval_wire(&end.time, w)?,
+                "enclosure": enclosure_wire(model, &end.enclosure, w)?,
             });
         }
-        wire
+        Ok(wire)
     }
 }
 
@@ -274,6 +349,9 @@ pub enum HybridWireRefusal {
     /// The decoded trace breaks FSpec FR-193 "Hybrid trace" ([`admit`]).
     #[error(transparent)]
     Trace(#[from] TraceRefusal),
+    /// The caller's bounds stopped the read before a judgement.
+    #[error("the read stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 pub(super) type Read<T> = Result<T, HybridWireRefusal>;
@@ -307,46 +385,47 @@ pub(super) fn object<'v>(
     Ok(map)
 }
 
-/// Whether `text` spells an integer in canonical decimal form.
-#[ix_trace_rs::string_edge]
-fn canonical_integer(text: &str) -> Option<filament_exact::Integer> {
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    let canonical = !digits.is_empty()
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-        && (digits == "0" || !digits.starts_with('0'))
-        && text != "-0";
-    canonical.then(|| text.parse().ok()).flatten()
-}
-
-fn read_rational(value: &serde_json::Value, at: &JsonPointer) -> Read<Rational> {
+fn read_rational(
+    value: &serde_json::Value,
+    at: &JsonPointer,
+    w: &WireLimits<'_>,
+) -> Read<Rational> {
     use crate::shared_wire::WireDefectKind as Kind;
     let map = object(value, at, &["denominator", "numerator"], &[])?;
     let part = |name: &str| -> Read<filament_exact::Integer> {
         let pointer = at.clone().key(name);
         match map[name].as_str() {
             None => shape(&pointer, Kind::WrongKind),
-            Some(text) => {
-                canonical_integer(text).map_or_else(|| shape(&pointer, Kind::Invalid), Ok)
-            }
+            Some(text) => match w.parse_integer(text) {
+                Ok(Some(integer)) => Ok(integer),
+                Ok(None) => shape(&pointer, Kind::Invalid),
+                Err(stop) => Err(HybridWireRefusal::Stopped(stop)),
+            },
         }
     };
     let numerator = part("numerator")?;
     let denominator = part("denominator")?;
-    match Rational::new(numerator.clone(), denominator.clone()) {
+    if denominator.is_zero() {
+        return shape(at, Kind::Invalid);
+    }
+    let reduced = filament_exact::Rational::from_parts(&numerator, &denominator, w.bounds, w.storage)
+        .map_err(HybridWireRefusal::Stopped)?;
+    if reduced.numerator() == &numerator && reduced.denominator() == &denominator {
         Ok(reduced)
-            if reduced.numerator() == &numerator && reduced.denominator() == &denominator =>
-        {
-            Ok(reduced)
-        }
-        _ => shape(at, Kind::Invalid),
+    } else {
+        shape(at, Kind::Invalid)
     }
 }
 
-pub(super) fn read_interval(value: &serde_json::Value, at: &JsonPointer) -> Read<ExactInterval> {
+pub(super) fn read_interval(
+    value: &serde_json::Value,
+    at: &JsonPointer,
+    w: &WireLimits<'_>,
+) -> Read<ExactInterval> {
     let map = object(value, at, &["lower", "upper"], &[])?;
     Ok(ExactInterval::new(
-        read_rational(&map["lower"], &at.clone().key("lower"))?,
-        read_rational(&map["upper"], &at.clone().key("upper"))?,
+        read_rational(&map["lower"], &at.clone().key("lower"), w)?,
+        read_rational(&map["upper"], &at.clone().key("upper"), w)?,
     ))
 }
 
@@ -355,6 +434,7 @@ fn read_enclosure(
     value: &serde_json::Value,
     at: &JsonPointer,
     model: &CheckedHybridModel,
+    w: &WireLimits<'_>,
 ) -> Read<Vec<ExactInterval>> {
     use crate::shared_wire::WireDefectKind as Kind;
     let Some(map) = value.as_object() else {
@@ -372,7 +452,7 @@ fn read_enclosure(
             let pointer = at.clone().key(name);
             match map.get(name) {
                 None => shape(&pointer, Kind::Missing),
-                Some(interval) => read_interval(interval, &pointer),
+                Some(interval) => read_interval(interval, &pointer, w),
             }
         })
         .collect()
@@ -382,11 +462,12 @@ fn read_before(
     value: &serde_json::Value,
     at: &JsonPointer,
     model: &CheckedHybridModel,
+    w: &WireLimits<'_>,
 ) -> Read<TraceBefore> {
     let map = object(value, at, &["enclosure", "time"], &[])?;
     Ok(TraceBefore {
-        time: read_interval(&map["time"], &at.clone().key("time"))?,
-        enclosure: read_enclosure(&map["enclosure"], &at.clone().key("enclosure"), model)?,
+        time: read_interval(&map["time"], &at.clone().key("time"), w)?,
+        enclosure: read_enclosure(&map["enclosure"], &at.clone().key("enclosure"), model, w)?,
     })
 }
 
@@ -394,6 +475,7 @@ fn read_state(
     value: &serde_json::Value,
     at: &JsonPointer,
     model: &CheckedHybridModel,
+    w: &WireLimits<'_>,
 ) -> Read<TraceState> {
     use crate::shared_wire::WireDefectKind as Kind;
     let map = object(value, at, &["enclosure", "mode", "time"], &[])?;
@@ -414,8 +496,8 @@ fn read_state(
     };
     Ok(TraceState {
         mode: ModeIndex::new(mode),
-        time: read_interval(&map["time"], &at.clone().key("time"))?,
-        enclosure: read_enclosure(&map["enclosure"], &at.clone().key("enclosure"), model)?,
+        time: read_interval(&map["time"], &at.clone().key("time"), w)?,
+        enclosure: read_enclosure(&map["enclosure"], &at.clone().key("enclosure"), model, w)?,
     })
 }
 
@@ -448,8 +530,9 @@ impl HybridTrace {
     pub fn from_wire(
         wire: &serde_json::Value,
         model: &CheckedHybridModel,
+        w: &WireLimits<'_>,
     ) -> Result<Self, HybridWireRefusal> {
-        Self::from_wire_at(wire, &JsonPointer::root(), model)
+        Self::from_wire_at(wire, &JsonPointer::root(), model, w)
     }
 
 }
@@ -457,13 +540,27 @@ impl HybridTrace {
 /// Internal operations on [`HybridTrace`] used by higher replay layers.
 #[doc(hidden)]
 pub trait HybridTraceExt: Sized {
-    /// The tolerance, 0 when absent.
-    fn tolerance(&self) -> Rational;
+    /// The tolerance, 0 when absent, copied under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop copying the tolerance raised.
+    fn tolerance(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Rational, filament_exact::Stop>;
 }
 
 impl HybridTraceExt for HybridTrace {
-    fn tolerance(&self) -> Rational {
-        self.delta.clone().unwrap_or_else(zero)
+    fn tolerance(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Rational, filament_exact::Stop> {
+        match &self.delta {
+            Some(delta) => delta.checked_copy(bounds, storage),
+            None => Ok(zero()),
+        }
     }
 }
 
@@ -473,9 +570,10 @@ impl HybridTrace {
         wire: &serde_json::Value,
         base: &JsonPointer,
         model: &CheckedHybridModel,
+        w: &WireLimits<'_>,
     ) -> Read<Self> {
         let map = object(wire, base, &["jumps", "start"], &["delta", "end", "loop"])?;
-        let start = read_state(&map["start"], &base.clone().key("start"), model)?;
+        let start = read_state(&map["start"], &base.clone().key("start"), model, w)?;
         let jumps_at = base.clone().key("jumps");
         let Some(jumps) = map["jumps"].as_array() else {
             return shape(&jumps_at, crate::shared_wire::WireDefectKind::WrongKind);
@@ -490,9 +588,9 @@ impl HybridTrace {
                     transition: read_count(&map["transition"], &at.clone().key("transition"))?,
                     before: map
                         .get("before")
-                        .map(|before| read_before(before, &at.clone().key("before"), model))
+                        .map(|before| read_before(before, &at.clone().key("before"), model, w))
                         .transpose()?,
-                    state: read_state(&map["state"], &at.clone().key("state"), model)?,
+                    state: read_state(&map["state"], &at.clone().key("state"), model, w)?,
                 })
             })
             .collect::<Read<Vec<_>>>()?;
@@ -501,7 +599,7 @@ impl HybridTrace {
             jumps,
             delta: map
                 .get("delta")
-                .map(|delta| read_rational(delta, &base.clone().key("delta")))
+                .map(|delta| read_rational(delta, &base.clone().key("delta"), w))
                 .transpose()?,
             loop_to: map
                 .get("loop")
@@ -509,22 +607,24 @@ impl HybridTrace {
                 .transpose()?,
             end: map
                 .get("end")
-                .map(|end| read_before(end, &base.clone().key("end"), model))
+                .map(|end| read_before(end, &base.clone().key("end"), model, w))
                 .transpose()?,
         };
-        admit(model, &trace).map_err(|refusal| {
-            HybridWireRefusal::Trace(TraceRefusal {
-                pointer: below(base, &refusal.pointer),
-                fault: refusal.fault,
-            })
-        })?;
+        admit(model, &trace, w)
+            .map_err(HybridWireRefusal::Stopped)?
+            .map_err(|refusal| {
+                HybridWireRefusal::Trace(TraceRefusal {
+                    pointer: below(base, &refusal.pointer),
+                    fault: refusal.fault,
+                })
+            })?;
         Ok(trace)
     }
 }
 
 /// An FR-331 `Interval` of exact rationals, `lower <= upper` once the trace
 /// is admitted.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ExactInterval {
     /// The lower end, inclusive.
     pub lower: Rational,
@@ -538,12 +638,20 @@ impl ExactInterval {
         Self { lower, upper }
     }
 
-    /// The one-point interval `[value, value]`.
-    pub fn point(value: Rational) -> Self {
-        Self {
-            lower: value.clone(),
+    /// The one-point interval `[value, value]`, its second end copied under
+    /// the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop copying the point raised.
+    pub fn point(
+        value: Rational,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            lower: value.checked_copy(bounds, storage)?,
             upper: value,
-        }
+        })
     }
 
     /// The point, when `lower` equals `upper`.
@@ -554,7 +662,7 @@ impl ExactInterval {
 
 /// One state of a trace: its mode, the time at which it is reached and its
 /// enclosure.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TraceState {
     /// The mode.
     pub mode: ModeIndex,
@@ -565,7 +673,7 @@ pub struct TraceState {
 }
 
 /// The state just before a jump; its mode is the previous state's.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TraceBefore {
     /// Encloses the time of the jump.
     pub time: ExactInterval,
@@ -574,7 +682,7 @@ pub struct TraceBefore {
 }
 
 /// One jump of a trace.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TraceJump {
     /// The position of the transition taken among the previous state's
     /// mode's transitions.
@@ -587,7 +695,7 @@ pub struct TraceJump {
 
 /// A path to a possible violation (FR-250 `HybridTrace`, FSpec FR-193
 /// "Hybrid trace").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridTrace {
     /// The first state.
     pub start: TraceState,
@@ -615,5 +723,119 @@ impl HybridTrace {
     /// The number of states: `start` and one per jump.
     pub fn state_count(&self) -> usize {
         self.jumps.len() + 1
+    }
+}
+
+impl ExactInterval {
+    /// A copy under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying an end raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            lower: self.lower.checked_copy(bounds, storage)?,
+            upper: self.upper.checked_copy(bounds, storage)?,
+        })
+    }
+}
+
+fn copy_enclosure(
+    enclosure: &[ExactInterval],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<ExactInterval>, filament_exact::Stop> {
+    let mut copied = Vec::new();
+    copied
+        .try_reserve_exact(enclosure.len())
+        .map_err(|_| filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: enclosure.len().saturating_mul(size_of::<ExactInterval>()),
+        }))?;
+    for interval in enclosure {
+        copied.push(interval.checked_copy(bounds, storage)?);
+    }
+    Ok(copied)
+}
+
+impl TraceBefore {
+    /// A copy under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying a bound raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            time: self.time.checked_copy(bounds, storage)?,
+            enclosure: copy_enclosure(&self.enclosure, bounds, storage)?,
+        })
+    }
+}
+
+impl TraceState {
+    /// A copy under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying a bound raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            mode: self.mode,
+            time: self.time.checked_copy(bounds, storage)?,
+            enclosure: copy_enclosure(&self.enclosure, bounds, storage)?,
+        })
+    }
+}
+
+impl HybridTrace {
+    /// A copy under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying a bound raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut jumps = Vec::new();
+        jumps.try_reserve_exact(self.jumps.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self.jumps.len().saturating_mul(size_of::<TraceJump>()),
+            })
+        })?;
+        for jump in &self.jumps {
+            jumps.push(TraceJump {
+                transition: jump.transition,
+                before: jump
+                    .before
+                    .as_ref()
+                    .map(|before| before.checked_copy(bounds, storage))
+                    .transpose()?,
+                state: jump.state.checked_copy(bounds, storage)?,
+            });
+        }
+        Ok(Self {
+            start: self.start.checked_copy(bounds, storage)?,
+            jumps,
+            delta: self
+                .delta
+                .as_ref()
+                .map(|delta| delta.checked_copy(bounds, storage))
+                .transpose()?,
+            loop_to: self.loop_to,
+            end: self
+                .end
+                .as_ref()
+                .map(|end| end.checked_copy(bounds, storage))
+                .transpose()?,
+        })
     }
 }

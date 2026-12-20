@@ -3,6 +3,7 @@
 //! complete-V1 source: S1 (`fsl_cst::parse`), S2 (`fsl_forms::build_unit`),
 //! the assembler, then [`TemporalTraceFamily::check`] directly.
 
+use crate::check::test_exact::{bounds, exact, node_key_of, storage};
 use filament_exact::NodeKey;
 use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper};
 use filament_semantic_value::checking::CheckMode;
@@ -55,6 +56,14 @@ fn timestamped_source(formula: &str) -> String {
         )
 }
 
+/// An exact copy of the optional interval `interval`.
+fn copy_interval_option(interval: &Option<CheckedInterval>) -> Option<CheckedInterval> {
+    interval.as_ref().map(|interval| {
+        crate::check::temporal_clause::copy_interval(interval, exact())
+            .expect("within the fixture limits")
+    })
+}
+
 fn assemble(text: &str) -> PackageDeclarations {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -72,6 +81,8 @@ fn assemble(text: &str) -> PackageDeclarations {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        bounds(),
+        storage(),
     )
     .expect("the unit assembles")
 }
@@ -126,6 +137,42 @@ impl Checked {
 
 /// The unit's one clause, checked by the family.
 fn check(package: &PackageDeclarations) -> Outcome {
+    let types = package
+        .types
+        .extended(
+            [],
+            [],
+            filament_semantic_value::quantity::UnitTable::default(),
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            bounds(),
+            storage(),
+        )
+        .expect("the package's own environment is admitted again");
+    let aliases = package
+        .aliases
+        .iter()
+        .map(|(name, value_type)| {
+            let value_type = value_type
+                .checked_copy(bounds(), storage())
+                .expect("a roomy context copies an alias type");
+            (name.clone(), value_type)
+        })
+        .collect();
+    let scope = Scope::new(
+        types,
+        package
+            .operations
+            .checked_copy(bounds(), storage())
+            .expect("a roomy context copies the operation table"),
+        package.enums.clone(),
+        aliases,
+        Vec::new(),
+        None,
+        Vec::new(),
+        bounds(),
+        storage(),
+    )
+    .expect("a roomy context indexes the scope");
     let units = crate::check::time_units::TimeUnits::new(
         &package.units,
         &package.nominal_spans,
@@ -133,16 +180,9 @@ fn check(package: &PackageDeclarations) -> Outcome {
         &package.dimension_equivalences,
         &package.source,
         &package.package_name,
-    );
-    let scope = Scope::new(
-        package.types.clone(),
-        package.operations.clone(),
-        package.enums.clone(),
-        package.aliases.clone(),
-        Vec::new(),
-        None,
-        Vec::new(),
-    );
+        exact(),
+    )
+    .expect("a roomy context reads the package's time units");
     let declarations = TemporalDeclarations {
         scope: &scope,
         selections: &package.temporal_selections,
@@ -159,7 +199,7 @@ fn check(package: &PackageDeclarations) -> Outcome {
             clock_units: &package.clock_units,
         },
     };
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut cx = CheckContext::new(
@@ -168,7 +208,7 @@ fn check(package: &PackageDeclarations) -> Outcome {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         },
-        &mut meter,
+        &mut exec,
         &mut diagnostics,
         &mut scopes,
     );
@@ -250,8 +290,8 @@ fn first(text: &str, needle: &str) -> Span {
 }
 
 fn node(byte: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture".to_owned(),
+    node_key_of(
+        "fixture",
         vec![filament_exact::PathSegment::Text(format!("node-{byte}"))],
         0,
     )
@@ -317,7 +357,7 @@ fn intervals_are_admitted_by_profile_and_the_horizon_is_the_greatest_reach() {
     let intervals: Vec<_> = nested
         .operators()
         .iter()
-        .map(|operator| operator.interval.clone())
+        .map(|operator| copy_interval_option(&operator.interval))
         .collect();
     assert_eq!(
         intervals,
@@ -715,6 +755,8 @@ record Counter",
             Span { start: 0, end: 1 },
             model.clone(),
             crate::model::accounting::ModelNormalizationLimits::UNLIMITED,
+            bounds(),
+            storage(),
         )
         .expect("the package model admits");
         PackageDeclarations::assemble(
@@ -723,6 +765,8 @@ record Counter",
             unit,
             selected,
             Vec::new(),
+            bounds(),
+            storage(),
         )
         .expect("the unit assembles")
         .check(
@@ -1064,7 +1108,7 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
     let ms = |value: i64| {
         (
             Some(LiteralValue::Quantity(
-                filament_exact::Rational::from_integer(filament_exact::Integer::from(value)),
+                crate::check::test_exact::rational(filament_exact::Integer::from(value)),
             )),
             Some(unit.clone()),
         )
@@ -1297,7 +1341,7 @@ fn the_finite_window_profile_admits_only_integral_closed_tick_intervals() {
     let intervals: Vec<_> = clause
         .operators()
         .iter()
-        .filter_map(|operator| operator.interval.clone())
+        .filter_map(|operator| copy_interval_option(&operator.interval))
         .collect();
     assert_eq!(
         intervals,
@@ -1481,8 +1525,8 @@ fn an_unwritten_clock_is_the_default_role() {
 fn a_clock_binding_is_tag_form_clock_and_unit() {
     let text = |value: &str| filament_exact::PathSegment::Text(value.to_owned());
     assert_eq!(
-        clock_binding("p", "c", "model-time", Some("ms")).unwrap(),
-        NodeKey::new(
+        clock_binding("p", "c", "model-time", Some("ms"), exact()).unwrap(),
+        node_key_of(
             "p",
             vec![
                 text("clock-binding"),
@@ -1495,8 +1539,8 @@ fn a_clock_binding_is_tag_form_clock_and_unit() {
         .unwrap()
     );
     assert_eq!(
-        clock_binding("p", "c", "model-steps", None).unwrap(),
-        NodeKey::new(
+        clock_binding("p", "c", "model-steps", None, exact()).unwrap(),
+        node_key_of(
             "p",
             vec![text("clock-binding"), text("model-steps"), text("c")],
             0

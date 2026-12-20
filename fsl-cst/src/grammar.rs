@@ -3672,7 +3672,13 @@ fn abstraction(g: &mut Grammar) {
     );
     g.insert(
         P::FieldBinding,
-        s(vec![member(), x("to"), text(), opt(r(P::ValueView)), x(";")]),
+        s(vec![
+            member(),
+            x("to"),
+            text(),
+            opt(r(P::ValueView)),
+            x(";"),
+        ]),
     );
     g.insert(
         P::PopulationBinding,
@@ -3911,7 +3917,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{complete_compound_spellings, complete_reserved_words, complete_v1};
-    use crate::{parse, ExtensionForms, ExtensionProduction, SyntaxLimits, ParserContext};
+    use crate::{parse, ExtensionForms, ExtensionProduction, ParserContext, SyntaxLimits};
     use fsl_foundation::SourceIdentity;
 
     #[trace("NFR-141-AC-10")]

@@ -7,13 +7,8 @@ use super::caller::{AdmissionStopped, ReaderProvision};
 use crate::bare_slot::BareProtocolPreparationError;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::wire_id::{WireGraph, WireGraphPreparationError};
-use filament_contract_model::{
-    CheckedNodeId, CheckedTraversalBudget, CheckedTraversalCharge, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
-use filament_exact::{
-    EffectiveId, IntegerDecimalBudget, Meter, NodeKey, Reservation, UnitId, ValueType,
-};
+use filament_contract_model::{CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, EffectiveId, NodeKey, Stop, StorageBudget, UnitId, ValueType};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 
@@ -21,7 +16,6 @@ use std::cell::RefCell;
 /// existing reader's unwinding marker. This owns no allowance or backing ledger.
 pub(crate) struct NativeExpressionCaller<'ctx, 'input, 'budget> {
     input: &'ctx RefCell<&'input mut InputPreparation<'budget>>,
-    meter: RefCell<&'ctx mut Meter>,
     lookup: &'ctx dyn NativeLookup,
     failure: RefCell<Option<BareProtocolPreparationError>>,
     native_failure: RefCell<Option<InputPreparationFailure>>,
@@ -31,12 +25,10 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
     #[implements("FR-940-AC-67")]
     pub(crate) fn new(
         input: &'ctx RefCell<&'input mut InputPreparation<'budget>>,
-        meter: &'ctx mut Meter,
         lookup: &'ctx dyn NativeLookup,
     ) -> Self {
         Self {
             input,
-            meter: RefCell::new(meter),
             lookup,
             failure: RefCell::new(None),
             native_failure: RefCell::new(None),
@@ -49,20 +41,7 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
         run: impl FnOnce(&mut InputPreparation<'_>) -> Result<T, InputPreparationFailure>,
     ) -> Result<T, AdmissionStopped> {
         self.check()?;
-        let result = {
-            let mut input = self.input.borrow_mut();
-            match run(&mut input) {
-                Err(InputPreparationFailure::Codec(WireGraphPreparationError::Denied)) => {
-                    Err(input
-                        .first_stop()
-                        .map(InputPreparationFailure::Stop)
-                        .unwrap_or(InputPreparationFailure::Codec(
-                            WireGraphPreparationError::Denied,
-                        )))
-                }
-                other => other,
-            }
-        };
+        let result = run(&mut self.input.borrow_mut());
         result.map_err(|original| self.fail_native(original))
     }
     #[implements("FR-940-AC-67")]
@@ -83,18 +62,11 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
     }
 
     #[implements("FR-940-AC-67")]
-    fn logical<T>(
-        &self,
-        run: impl FnOnce(&mut dyn IntegerDecimalBudget) -> Result<T, WireGraphPreparationError>,
-    ) -> Result<T, AdmissionStopped> {
-        self.native(|input| run(&mut LogicalInput(input)).map_err(InputPreparationFailure::Codec))
-    }
-
-    #[implements("FR-940-AC-67")]
     fn typed<T>(&self, result: Result<T, TypeError>) -> Result<T, AdmissionStopped> {
         self.check()?;
         result.map_err(|failure| match failure {
             TypeError::Preparation => AdmissionStopped,
+            TypeError::Stopped(stop) => self.stop(stop),
             TypeError::Fault(original) => {
                 self.fail(crate::SlotSelectionFailure::Fault(original).into())
             }
@@ -119,17 +91,36 @@ fn locus() -> NativeJoinLocus {
 }
 
 impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
+    fn bounds(&self) -> &Bounds {
+        self.lookup.bounds()
+    }
+    fn storage_budget(&self) -> &StorageBudget {
+        self.lookup.storage_budget()
+    }
     #[implements("FR-940-AC-67")]
     fn take_failure(&self) -> Option<BareProtocolPreparationError> {
         if let Some(original) = self.lookup.take_failure() {
             self.fail_native(original);
         }
-        if self.native_failure.borrow().is_some() {
-            // The existing projection transports this marker while the actual
-            // native owner retains the first cause until its outer boundary.
-            return Some(BareProtocolPreparationError::Identity(
-                WireGraphPreparationError::Denied,
-            ));
+        if let Some(original) = self.native_failure.borrow().as_ref() {
+            // The native owner retains its first cause until its outer
+            // boundary; the projection carries a stop as that stop.
+            return Some(match original {
+                InputPreparationFailure::Stop(stop) => {
+                    BareProtocolPreparationError::Identity(WireGraphPreparationError::Stopped(
+                        stop.clone(),
+                    ))
+                }
+                _ => BareProtocolPreparationError::Selection(
+                    crate::SlotSelectionFailure::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "plan-package-preparation",
+                            "the-native-owner-retains-its-first-cause",
+                        ),
+                    )
+                    .into(),
+                ),
+            });
         }
         self.failure.borrow_mut().take()
     }
@@ -158,13 +149,8 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     }
     #[implements("FR-940-AC-67")]
     fn permit_allocation(&self, requested: usize) -> Result<(), AdmissionStopped> {
-        self.native(|input| {
-            input.charge(CheckedTraversalCharge::AllocationReservation {
-                bytes: requested,
-                locus: locus(),
-            })?;
-            Ok(())
-        })
+        let _ = requested;
+        self.native(|input| Ok(input.work(0)?))
     }
     #[implements("FR-940-AC-67")]
     fn work(&self, units: usize) -> Result<(), AdmissionStopped> {
@@ -270,21 +256,12 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         })
     }
     #[implements("FR-940-AC-67")]
-    fn retain_enum_members_input(
-        &self,
-        _members: &filament_semantic_value::enumeration::EnumMemberIndex,
-    ) -> Result<(), AdmissionStopped> {
-        // Original native input stays borrowed; the reader separately admits
-        // the actual outgoing reference before the existing shallow clone.
-        self.work(1)
-    }
-    #[implements("FR-940-AC-67")]
     fn construct_type_input(
         &self,
-        build: &mut dyn FnMut() -> Result<ValueType, filament_exact::ReservationDenied>,
+        build: &mut dyn FnMut() -> Result<ValueType, Stop>,
     ) -> Result<ValueType, AdmissionStopped> {
         self.work(1)?;
-        let value = build().map_err(|_| AdmissionStopped)?;
+        let value = build().map_err(|stop| self.stop(stop))?;
         self.check()?;
         Ok(value)
     }
@@ -341,25 +318,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         &self,
         text: &str,
     ) -> Result<Option<filament_exact::Integer>, AdmissionStopped> {
-        use filament_exact::{Integer, IntegerParseError};
-        self.work(1)?;
-        // The original reserved parser consumes at most ceil(10d/3) bits.
-        // Each decimal digit cannot visit more than ceil(bits/32) limbs;
-        // grouping digits by nineteen only decreases these visits. Pay the
-        // separate canonical-byte scan too, before invoking that native parser.
-        let work = super::integer_parse_work(text.len()).ok_or_else(|| self.overflow())?;
-        self.work(text.len())?;
-        self.work(work)?;
-        match Integer::parse_reserved(text, &mut super::rational::LimbReservation(self)) {
-            Ok(value) => Ok(Some(value)),
-            Err(IntegerParseError::NonCanonical(_)) => Ok(None),
-            Err(IntegerParseError::Reserve(filament_exact::IntegerReserveError::Denied)) => {
-                Err(AdmissionStopped)
-            }
-            Err(IntegerParseError::Reserve(original)) => {
-                Err(self.fail(WireGraphPreparationError::Integer(original).into()))
-            }
-        }
+        super::caller::parse_integer(self, text)
     }
 
     #[implements("FR-940-AC-67")]
@@ -367,31 +326,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         &self,
         term: &'a filament_contract_model::CheckedTerm,
     ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, AdmissionStopped> {
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "reader_literal",
-        };
-        match term.literal_read_with_budget(&mut super::body::Traversal(self), locus) {
-            Ok(read) => Ok(read),
-            Err(filament_contract_model::CheckedLiteralReadError::Budget(_)) => {
-                Err(AdmissionStopped)
-            }
-            Err(filament_contract_model::CheckedLiteralReadError::Integer(original)) => Err(self
-                .fail(
-                    WireGraphPreparationError::Literal(
-                        filament_contract_model::CheckedLiteralReadError::Integer(original),
-                    )
-                    .into(),
-                )),
-            Err(filament_contract_model::CheckedLiteralReadError::Buffer { requested }) => {
-                Err(self.fail(
-                    WireGraphPreparationError::Literal(
-                        filament_contract_model::CheckedLiteralReadError::Buffer { requested },
-                    )
-                    .into(),
-                ))
-            }
-        }
+        super::caller::literal_read(self, term)
     }
 
     #[implements("FR-940-AC-67")]
@@ -406,13 +341,12 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             value,
             type_id,
             index,
-            Some(&mut *self.meter.borrow_mut()),
             Some(self),
         );
         self.check()?;
         match result {
             Some(Ok(value)) => Ok(Some(value)),
-            Some(Err(original)) => Err(self.fail(original.into())),
+            Some(Err(stop)) => Err(self.stop(stop)),
             None => Ok(None),
         }
     }
@@ -461,6 +395,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
                 form: "reader_field_member_type",
             },
         )
+        .map_err(|stop| self.stop(stop))
     }
 
     #[implements("FR-940-AC-67")]
@@ -513,7 +448,11 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         index: &super::super::WireIndex<'_>,
         root: &CheckedNodeId,
     ) -> Result<Option<crate::equality_file::EqualityWitnessRefusal>, AdmissionStopped> {
-        self.logical(|budget| index.equality_refusal_with(root, budget))
+        self.native(|input| {
+            index
+                .equality_refusal_with(root, input)
+                .map_err(InputPreparationFailure::Codec)
+        })
     }
 
     #[implements("FR-940-AC-67")]
@@ -523,7 +462,10 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         node: &CheckedNodeId,
         form: &str,
     ) -> Result<Option<usize>, AdmissionStopped> {
-        self.logical(|budget| crate::bare_term::declaration_index_with(package, node, form, budget))
+        self.native(|input| {
+            crate::bare_term::declaration_index_with(package, node, form, input)
+                .map_err(InputPreparationFailure::Codec)
+        })
     }
 
     #[implements("FR-940-AC-67")]
@@ -556,17 +498,8 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         &self,
         term: &'a filament_contract_model::CheckedTerm,
     ) -> Result<Vec<&'a CheckedNodeId>, AdmissionStopped> {
-        self.logical(|budget| {
-            let mut references = Vec::new();
-            crate::wire_id::visit_node_references_with(term, budget, &mut |id, budget| {
-                budget
-                    .reserve(std::mem::size_of::<&CheckedNodeId>())
-                    .map_err(|_| WireGraphPreparationError::Denied)?;
-                references.try_reserve_exact(1)?;
-                references.push(id);
-                Ok(())
-            })?;
-            Ok(references)
+        self.native(|input| {
+            super::caller::references_with(term, input).map_err(InputPreparationFailure::Codec)
         })
     }
 
@@ -577,98 +510,9 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         scope: &filament_contract_model::CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped> {
-        self.logical(|budget| {
-            let mut found: Vec<&filament_contract_model::CheckedSemanticNodeV2> = Vec::new();
-            crate::introduced_binders::reach_term_with(
-                &mut |id, budget| {
-                    for node in &admitted.resolved_graph().nodes {
-                        budget
-                            .work(1)
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                        if super::compare_node_ids(&node.node_id, id, budget)?.is_eq() {
-                            return Ok(Some(node));
-                        }
-                    }
-                    Ok(None)
-                },
-                scope,
-                name,
-                &mut |node, budget| {
-                    if let Some(wanted) = name {
-                        // The existing name filter reads a Text-bearing name
-                        // member; its payload is borrowed by the native reader.
-                        budget
-                            .work(1)
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                        let Some(parameter) = super::super::parameter_name(&node.body) else {
-                            return Ok(());
-                        };
-                        let units = parameter
-                            .len()
-                            .checked_add(wanted.len())
-                            .ok_or(WireGraphPreparationError::SizeOverflow)?;
-                        budget
-                            .work(
-                                u64::try_from(units)
-                                    .map_err(|_| WireGraphPreparationError::SizeOverflow)?,
-                            )
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                        if parameter != wanted {
-                            return Ok(());
-                        }
-                    }
-                    let mut at = 0;
-                    while let Some(current) = found.get(at) {
-                        budget
-                            .work(1)
-                            .map_err(|_| WireGraphPreparationError::Denied)?;
-                        match super::compare_node_ids(&current.node_id, &node.node_id, budget)? {
-                            std::cmp::Ordering::Equal => return Ok(()),
-                            std::cmp::Ordering::Greater => break,
-                            std::cmp::Ordering::Less => {
-                                at = at.checked_add(1).ok_or(WireGraphPreparationError::SizeOverflow)?;
-                            }
-                        }
-                    }
-                    budget
-                        .work(
-                            u64::try_from(found.len().saturating_sub(at))
-                                .map_err(|_| WireGraphPreparationError::SizeOverflow)?,
-                        )
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                    budget
-                        .reserve(std::mem::size_of::<
-                            &filament_contract_model::CheckedSemanticNodeV2,
-                        >())
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                    found.try_reserve_exact(1)?;
-                    found.insert(at, node);
-                    Ok::<_, WireGraphPreparationError>(())
-                },
-                budget,
-            )?;
-            Ok(found)
+        self.native(|input| {
+            super::caller::binders_with(admitted, scope, name, input)
+                .map_err(InputPreparationFailure::Codec)
         })
-    }
-}
-
-/// A primitive storage loan for helpers whose reserve request describes
-/// initialized inspection storage, before their actual buffer allocation.
-struct LogicalInput<'a, 'b>(&'a mut InputPreparation<'b>);
-impl Reservation for LogicalInput<'_, '_> {
-    #[implements("FR-940-AC-67")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        self.0
-            .storage(bytes as u128, bytes as u128)
-            .map_err(|_| filament_exact::ReservationDenied)?;
-        self.0.reserve(bytes)
-    }
-}
-impl IntegerDecimalBudget for LogicalInput<'_, '_> {
-    #[implements("FR-940-AC-67")]
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        self.0
-            .work(u128::from(units))
-            .map_err(|_| filament_exact::ReservationDenied)
     }
 }

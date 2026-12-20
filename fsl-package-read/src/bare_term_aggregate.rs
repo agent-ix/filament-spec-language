@@ -66,7 +66,9 @@ fn literal<'a, W: FormWork>(
         }
         _ => return Err(malformed().into()),
     }
-    term.literal_read()
+    let (bounds, storage) = work.exact();
+    term.literal_read(bounds, storage)
+        .map_err(BareClauseRefusal::Stopped)?
         .map(|read| read.value)
         .ok_or_else(|| malformed().into())
 }
@@ -101,7 +103,12 @@ fn duration_window<W: FormWork>(
     let bound = |name: &str, work: &mut W| -> Result<_, W::Error> {
         let term = member(term, name, work)?;
         literal(term, work)?;
-        let read = term.literal_read().ok_or_else(malformed)?;
+        let (bounds, storage) = work.exact();
+        let stopped = |stop| BareClauseRefusal::Stopped(stop);
+        let read = term
+            .literal_read(bounds, storage)
+            .map_err(stopped)?
+            .ok_or_else(malformed)?;
         let CheckedLiteralValue::Rational {
             numerator,
             denominator,
@@ -109,14 +116,26 @@ fn duration_window<W: FormWork>(
         else {
             return Err(malformed().into());
         };
-        let value =
-            filament_exact::Rational::new(numerator, denominator).map_err(|_| malformed())?;
-        let unit = package.node_key(read.type_id).ok_or_else(malformed)?;
+        let value = crate::exact::ratio(&numerator, &denominator, bounds, storage)
+            .map_err(stopped)?
+            .ok_or_else(malformed)?;
+        let unit = package
+            .node_key(read.type_id, bounds, storage)
+            .map_err(stopped)?
+            .ok_or_else(malformed)?;
         Ok((value, unit))
     };
     let (lower, unit) = bound("lower", work)?;
     let (upper, upper_unit) = bound("upper", work)?;
-    if unit != upper_unit || lower > upper {
+    let (bounds, storage) = work.exact();
+    let reversed = crate::exact::completed(filament_exact::order_numbers(
+        filament_exact::OrderingOperator::Greater,
+        filament_exact::OrderedOperands::Rationals(&lower, &upper),
+        bounds,
+        storage,
+    ))
+    .map_err(BareClauseRefusal::Stopped)?;
+    if unit != upper_unit || reversed {
         return Err(malformed().into());
     }
     Ok(AggregateWindow::Duration(Box::new(
@@ -146,8 +165,10 @@ pub(super) fn read<W: FormWork>(
             else {
                 return Err(malformed().into());
             };
-            let level =
-                filament_exact::Rational::new(numerator, denominator).map_err(|_| malformed())?;
+            let (bounds, storage) = work.exact();
+            let level = crate::exact::ratio(&numerator, &denominator, bounds, storage)
+                .map_err(BareClauseRefusal::Stopped)?
+                .ok_or_else(malformed)?;
             AggregateKind::Quantile(level)
         }
         _ => return Err(malformed().into()),
@@ -186,11 +207,13 @@ impl BarePackage<'_> {
         &self,
         clause: &NodeKey,
         slot: &Slot,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<BareClauseTerm>, BareSelectionFailure> {
         if component(slot).is_none() {
             return Err(fault("aggregate-consuming-slot-is-selected"));
         }
-        self.project_clause_term(clause, ClauseTerm::Aggregate(*slot), false)
+        self.project_clause_term(clause, ClauseTerm::Aggregate(*slot), false, bounds, storage)
     }
 
     /// Project an aggregate component at its exact consuming use and original ledger.

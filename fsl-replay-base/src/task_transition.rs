@@ -83,7 +83,6 @@ pub struct TaskProductShapeRefusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::Rational;
     use fsl_foundation::task_transition::TaskTransitionIdentity;
     use ix_trace_rs::trace;
 
@@ -98,7 +97,7 @@ mod tests {
             filament_canonical::Limits::new(4096),
         )
         .expect("source transition");
-        let rational = |value| Rational::from_integer(filament_exact::Integer::from(value));
+        let rational = |value: u64| crate::test_support::fixture_boxed_rational(value, 1);
         for (expected_name, action) in ACTIONS {
             let identity = TaskTransitionIdentity {
                 action,

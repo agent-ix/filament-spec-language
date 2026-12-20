@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-018 SM-3, SM-4 and EN-1: a product over the existing transition seam.
 
-use super::graph::{RetainedTransitionSystem, StateRebuildError};
+use super::graph::{ReconstructionError, RetainedTransitionSystem, StateRebuildError};
 use filament_canonical as canonical_api;
 use filament_canonical::{Encode, Sink, Writer};
-use fsl_eval::hyper::{HyperProduct, HyperReconstruction, ProjectedProduct, WitnessProduct};
+use fsl_eval::context::EvalContext;
+use fsl_eval::hyper::{
+    HyperProduct, HyperReconstruction, HyperReconstructionError, ProjectedProduct, WitnessProduct,
+};
+use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError};
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, Footprint, OfferedReductions, PackedPayload, TransitionSystem,
+    Expansion, ExpansionStop, Footprint, InitialStream, OfferedReductions, PackedPayload,
+    TransitionSystem,
 };
 use ix_trace_rs::implements;
 
@@ -269,6 +274,51 @@ pub trait PropertyComponent<M: TransitionSystem> {
     ) -> Result<Vec<Self::Finding>, ExpansionStop>;
 }
 
+/// The initial states of a product: each model initial state with each
+/// property state read at it, one model state pulled at a time.
+struct ProductInitial<'s, M: TransitionSystem, P: PropertyComponent<M>, S> {
+    models: S,
+    property: &'s P,
+    current: Pending<'s, M::State, P::State>,
+}
+
+/// A model initial state with the property states still to be read at it.
+type Pending<'s, Model, Property> = Option<(Model, Box<dyn Iterator<Item = Property> + 's>)>;
+
+impl<'s, M, P, S> InitialStream<ProductState<M::State, P::State>, M::InitialError>
+    for ProductInitial<'s, M, P, S>
+where
+    M: TransitionSystem + 's,
+    M::State: Clone,
+    P: PropertyComponent<M> + 's,
+    S: InitialStream<M::State, M::InitialError>,
+{
+    fn next_with(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<ProductState<M::State, P::State>, M::InitialError>> {
+        loop {
+            if let Some((model, properties)) = &mut self.current {
+                if let Some(property) = properties.next() {
+                    return Some(Ok(ProductState {
+                        model: model.clone(),
+                        property,
+                    }));
+                }
+                self.current = None;
+            }
+            match self.models.next_with(ctx)? {
+                Ok(model) => {
+                    let properties: Box<dyn Iterator<Item = P::State> + 's> =
+                        Box::new(self.property.initial(&model));
+                    self.current = Some((model, properties));
+                }
+                Err(refusal) => return Some(Err(refusal)),
+            }
+        }
+    }
+}
+
 /// A model/property product using FR-101's actual `TransitionSystem` seam.
 pub struct Product<'a, M, P> {
     model: &'a M,
@@ -308,26 +358,12 @@ where
 
     type InitialError = M::InitialError;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.model.initial_iter().flat_map(move |model| {
-            let (states, refusal) = match model {
-                Ok(model) => {
-                    let properties = self.property.initial(&model);
-                    let states = properties.map(move |property| {
-                        Ok(ProductState {
-                            model: model.clone(),
-                            property,
-                        })
-                    });
-                    (Some(states), None)
-                }
-                Err(refusal) => (None, Some(refusal)),
-            };
-            refusal
-                .into_iter()
-                .map(Err)
-                .chain(states.into_iter().flatten())
-        })
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        ProductInitial::<'_, M, P, _> {
+            models: self.model.initial_iter(),
+            property: self.property,
+            current: None,
+        }
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -340,8 +376,9 @@ where
     fn successors(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
-        let expansion = self.model.successors(&state.model)?;
+        let expansion = self.model.successors(&state.model, ctx)?;
         let mut findings: Vec<_> = expansion
             .findings
             .into_iter()
@@ -407,9 +444,10 @@ where
     fn footprint(
         &self,
         transition: &Self::TransitionId,
+        ctx: &EvalContext<'_>,
     ) -> Option<Result<Footprint, ExpansionStop>> {
         match transition {
-            ProductTransition::Model(transition) => self.model.footprint(transition),
+            ProductTransition::Model(transition) => self.model.footprint(transition, ctx),
             ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
                 Some(Ok(Footprint::default()))
             }
@@ -430,10 +468,12 @@ where
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self::Reconstruction, ReconstructionError> {
         let model = self
             .model
-            .packed_state(&state.model)
+            .packed_state(&state.model, ctx)
+            .map_err(ReconstructionError::Stopped)?
             .map(StoredModelState::Packed)
             .unwrap_or_else(|| StoredModelState::Original(state.model.clone()));
         Ok(ProductReconstruction {
@@ -446,15 +486,16 @@ where
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
         let model = match &reconstruction.model {
             StoredModelState::Packed(payload) => self
                 .model
-                .restore_packed_state(payload)
+                .restore_packed_state(payload, ctx)
                 .ok_or_else(|| {
                     StateRebuildError::Restore("packed state restore is unavailable".into())
                 })?
-                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause)))?,
+                .map_err(StateRebuildError::Expansion)?,
             StoredModelState::Original(state) => state.clone(),
         };
         Ok(ProductState {
@@ -464,6 +505,33 @@ where
     }
 }
 
+/// A hyper product's capture failure; a stop stays the stop.
+fn hyper_capture_error(error: HyperReconstructionError) -> ReconstructionError {
+    match error {
+        HyperReconstructionError::Encoding(error) => ReconstructionError::Encoding(error),
+        HyperReconstructionError::Stopped(stop) => ReconstructionError::Stopped(stop),
+        HyperReconstructionError::Restore(ModelRestoreError::Key(ModelKeyError::Stopped(stop))) => {
+            ReconstructionError::Stopped(ExpansionStop::from_stop(stop))
+        }
+        HyperReconstructionError::Restore(_) => {
+            ReconstructionError::Encoding(filament_canonical::Error::Internal {
+                invariant: "capturing-a-hyper-state-restores-nothing",
+            })
+        }
+    }
+}
+
+/// A hyper product's restore failure; a stop stays the stop.
+fn hyper_restore_error(error: HyperReconstructionError) -> StateRebuildError {
+    match error {
+        HyperReconstructionError::Encoding(error) => StateRebuildError::Encoding(error),
+        HyperReconstructionError::Restore(error) => super::graph::model_restore_error(error),
+        HyperReconstructionError::Stopped(stop) => StateRebuildError::Expansion(stop),
+    }
+}
+
+// A hyper product holds no context: its components are packed and restored
+// under the route's context.
 macro_rules! retained_hyper_product {
     ($product:ty) => {
         impl RetainedTransitionSystem for $product {
@@ -472,16 +540,19 @@ macro_rules! retained_hyper_product {
             fn reconstruction(
                 &self,
                 state: &Self::State,
-            ) -> Result<Self::Reconstruction, filament_canonical::Error> {
-                self.reconstruction_data(state)
+                ctx: &EvalContext<'_>,
+            ) -> Result<Self::Reconstruction, ReconstructionError> {
+                self.reconstruction_data(state, ctx)
+                    .map_err(hyper_capture_error)
             }
 
             fn restore(
                 &self,
                 reconstruction: &Self::Reconstruction,
+                ctx: &EvalContext<'_>,
             ) -> Result<Self::State, StateRebuildError> {
-                self.restore_reconstruction(reconstruction)
-                    .map_err(|error| StateRebuildError::Restore(error.to_string()))
+                self.restore_reconstruction(reconstruction, ctx)
+                    .map_err(hyper_restore_error)
             }
         }
     };

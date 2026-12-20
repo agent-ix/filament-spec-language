@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared FR-207 path shape for result and diagnostic transport.
+use crate::identity_text::WireLimits;
 use crate::value_wire::{
     decode_element, encode_element, encoded_element_len, reference_of, spelled,
     validate_element_shape, ValueWireContext, ValueWireError,
@@ -28,23 +29,24 @@ pub struct OccurrenceWire {
 
 impl OccurrenceWire {
     /// Preserve the original occurrence identity.
-    pub fn of(occurrence: &OccurrenceKey) -> Self {
-        Self {
-            node_id: crate::identity_text::node_text(occurrence.node()).unwrap_or_default(),
+    pub fn of(occurrence: &OccurrenceKey, w: &WireLimits<'_>) -> Result<Self, ValueWireError> {
+        Ok(Self {
+            node_id: crate::identity_text::node_text(occurrence.node(), w)?,
             role: occurrence.origin().role().as_str().to_owned(),
             ordinal: occurrence.origin().ordinal(),
-        }
+        })
     }
 
     /// Read the retained structural occurrence identity.
-    pub fn read(self) -> Result<OccurrenceKey, ValueWireError> {
+    pub fn read(self, w: &WireLimits<'_>) -> Result<OccurrenceKey, ValueWireError> {
+        let role = Role::construct(self.role, w.bounds, w.storage)?;
+        let origin = Origin::construct(role, self.ordinal, w.bounds, w.storage)?;
         Ok(OccurrenceKey::new(
             spelled(
-                crate::identity_text::node_from_text,
-                &self.node_id,
+                crate::identity_text::node_from_text(&self.node_id, w),
                 "node_id",
             )?,
-            Origin::new(Role::new(self.role), self.ordinal),
+            origin,
         ))
     }
 }
@@ -222,7 +224,7 @@ impl RuntimeValuePathWire {
     /// Validate a semantic-incomplete path and its terminal source occurrence.
     #[implements("FSpec-FR-331-AC-87")]
     pub fn validate_semantic_incomplete(&self) -> Result<(), ValueWireError> {
-        self.validate_shape()?;
+        crate::identity_text::with_shape_limits(|w| self.validate_shape(w))?;
         if self.root.observation.authority.is_empty()
             || self.root.observation.identity.is_empty()
             || !matches!(self.steps.last(), Some(StepWire::Index { .. }))
@@ -257,13 +259,16 @@ impl RuntimeValuePathWire {
 
     /// Count the canonical MapKey payloads before `of` allocates their RawValue storage.
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn map_key_wire_bytes(path: &RuntimeValuePath) -> Result<usize, ValueWireError> {
+    pub fn map_key_wire_bytes(
+        path: &RuntimeValuePath,
+        w: &WireLimits<'_>,
+    ) -> Result<usize, ValueWireError> {
         path.steps.iter().try_fold(0_usize, |total, step| {
             let ValuePathStep::MapKey(key) = step else {
                 return Ok(total);
             };
             total
-                .checked_add(encoded_element_len(key)?)
+                .checked_add(encoded_element_len(key, w)?)
                 .ok_or(ValueWireError::PathAdmissionSizeOverflow)
         })
     }
@@ -293,7 +298,7 @@ impl RuntimeValuePathWire {
     }
 
     /// Validate the path's package-independent identifiers at strict read.
-    pub fn validate_shape(&self) -> Result<(), ValueWireError> {
+    pub fn validate_shape(&self, w: &WireLimits<'_>) -> Result<(), ValueWireError> {
         match &self.root.subject {
             SubjectWire::Object {
                 universe,
@@ -301,17 +306,18 @@ impl RuntimeValuePathWire {
                 object_identity,
             } => {
                 spelled(
-                    crate::identity_text::universe_from_text,
-                    universe,
+                    crate::identity_text::universe_from_text(universe, w),
                     "universe",
                 )?;
                 spelled(
-                    crate::identity_text::effective_from_text,
-                    object_type,
+                    crate::identity_text::effective_from_text(object_type, w),
                     "type",
                 )?;
-                filament_exact::ObjectId::new(object_identity.clone())
-                    .map_err(|_| ValueWireError::Empty("object_identity"))?;
+                filament_exact::ObjectId::construct(object_identity.clone(), w.bounds, w.storage)
+                    .map_err(|stop| match stop {
+                    filament_exact::Stop::Semantic(_) => ValueWireError::Empty("object_identity"),
+                    other => ValueWireError::Stopped(other),
+                })?;
             }
             SubjectWire::Invocation {
                 invocation,
@@ -354,34 +360,40 @@ impl RuntimeValuePathWire {
             }
             SubjectWire::Population { universe } => {
                 spelled(
-                    crate::identity_text::universe_from_text,
-                    universe,
+                    crate::identity_text::universe_from_text(universe, w),
                     "universe",
                 )?;
             }
             SubjectWire::Built { occurrence } => {
-                occurrence.clone().read()?;
+                occurrence.clone().read(w)?;
             }
         }
         for step in &self.steps {
             match step {
                 StepWire::Reference { object } => {
                     spelled(
-                        crate::identity_text::universe_from_text,
-                        &object.universe,
+                        crate::identity_text::universe_from_text(&object.universe, w),
                         "universe",
                     )?;
                     spelled(
-                        crate::identity_text::effective_from_text,
-                        &object.object_type,
+                        crate::identity_text::effective_from_text(&object.object_type, w),
                         "type",
                     )?;
-                    filament_exact::ObjectId::new(object.object_identity.clone())
-                        .map_err(|_| ValueWireError::Empty("object_identity"))?;
+                    filament_exact::ObjectId::construct(
+                        object.object_identity.clone(),
+                        w.bounds,
+                        w.storage,
+                    )
+                    .map_err(|stop| match stop {
+                        filament_exact::Stop::Semantic(_) => {
+                            ValueWireError::Empty("object_identity")
+                        }
+                        other => ValueWireError::Stopped(other),
+                    })?;
                 }
                 StepWire::MapKey { key } => {
                     let document = filament_canonical::read(key.get().as_bytes(), u64::MAX)?;
-                    validate_element_shape(document.root())?;
+                    validate_element_shape(document.root(), w)?;
                 }
                 StepWire::Field { .. }
                 | StepWire::OptionValue
@@ -394,7 +406,7 @@ impl RuntimeValuePathWire {
 
     #[implements("FSpec-FR-207-AC-13")]
     /// Preserve every native root and ordered traversal step.
-    pub fn of(path: &RuntimeValuePath) -> Result<Self, ValueWireError> {
+    pub fn of(path: &RuntimeValuePath, w: &WireLimits<'_>) -> Result<Self, ValueWireError> {
         let observation = &path.observation;
         Ok(Self {
             kind: PathKind::RuntimeValue,
@@ -405,8 +417,7 @@ impl RuntimeValuePathWire {
                 },
                 subject: match &path.subject {
                     ValuePathSubject::Object(object) => SubjectWire::Object {
-                        universe: crate::identity_text::universe_text(object.universe())
-                            .ok_or(ValueWireError::Shape("universe"))?,
+                        universe: crate::identity_text::universe_text(object.universe(), w)?,
                         object_type: crate::identity_text::effective_text(object.object_type())
                             .ok_or(ValueWireError::Shape("type"))?,
                         object_identity: object.object().as_str().to_owned(),
@@ -445,11 +456,10 @@ impl RuntimeValuePathWire {
                         }
                     }
                     ValuePathSubject::Population(universe) => SubjectWire::Population {
-                        universe: crate::identity_text::universe_text(universe)
-                            .ok_or(ValueWireError::Shape("universe"))?,
+                        universe: crate::identity_text::universe_text(universe, w)?,
                     },
                     ValuePathSubject::Built(occurrence) => SubjectWire::Built {
-                        occurrence: OccurrenceWire::of(occurrence),
+                        occurrence: OccurrenceWire::of(occurrence, w)?,
                     },
                 },
             },
@@ -463,12 +473,14 @@ impl RuntimeValuePathWire {
                         ValuePathStep::Member(name) => StepWire::Member { name: name.clone() },
                         ValuePathStep::Index(index) => StepWire::Index { index: *index },
                         ValuePathStep::MapKey(key) => StepWire::MapKey {
-                            key: encode_element(key)?,
+                            key: encode_element(key, w)?,
                         },
                         ValuePathStep::Reference(object) => StepWire::Reference {
                             object: ObjectWire {
-                                universe: crate::identity_text::universe_text(object.universe())
-                                    .ok_or(ValueWireError::Shape("universe"))?,
+                                universe: crate::identity_text::universe_text(
+                                    object.universe(),
+                                    w,
+                                )?,
                                 object_type: crate::identity_text::effective_text(
                                     object.object_type(),
                                 )
@@ -485,6 +497,8 @@ impl RuntimeValuePathWire {
     #[implements("FSpec-FR-207-AC-13")]
     /// Reconstruct the path using the admitted value environment.
     pub fn read(self, keys: ValueWireContext<'_>) -> Result<RuntimeValuePath, ValueWireError> {
+        let limits = keys.limits();
+        let w = &limits;
         let PathKind::RuntimeValue = self.kind;
         let observation = self.root.observation;
         Ok(RuntimeValuePath {
@@ -536,11 +550,10 @@ impl RuntimeValuePathWire {
                     }
                 }
                 SubjectWire::Population { universe } => ValuePathSubject::Population(spelled(
-                    crate::identity_text::universe_from_text,
-                    &universe,
+                    crate::identity_text::universe_from_text(&universe, w),
                     "universe",
                 )?),
-                SubjectWire::Built { occurrence } => ValuePathSubject::Built(occurrence.read()?),
+                SubjectWire::Built { occurrence } => ValuePathSubject::Built(occurrence.read(w)?),
             },
             steps: self
                 .steps
@@ -570,7 +583,10 @@ impl RuntimeValuePathWire {
 }
 
 /// Count the original path output work recipe.
-pub fn path_output_work(path: &RuntimeValuePath) -> Result<u64, ValueWireError> {
+pub fn path_output_work(
+    path: &RuntimeValuePath,
+    w: &WireLimits<'_>,
+) -> Result<u64, ValueWireError> {
     let mut units = 1_usize
         .checked_add(path.observation.authority.len())
         .and_then(|units| units.checked_add(path.observation.identity.len()))
@@ -631,7 +647,7 @@ pub fn path_output_work(path: &RuntimeValuePath) -> Result<u64, ValueWireError> 
             ValuePathStep::OptionValue | ValuePathStep::Index(_) => {}
             ValuePathStep::MapKey(value) => {
                 units = units
-                    .checked_add(value.retained_bytes())
+                    .checked_add(value.checked_retained_bytes(w.bounds, w.storage)?)
                     .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
             }
             ValuePathStep::Reference(object) => {
@@ -716,11 +732,11 @@ pub fn path_identity_count(path: &RuntimeValuePath) -> Result<usize, ValueWireEr
     Ok(count)
 }
 
-/// Projection keeps native funding failures separate from structural codec refusals.
+/// Projection keeps the owner's admission failure separate from structural codec refusals.
 #[derive(Debug)]
 pub enum PathProjectionError<E> {
-    /// The original caller or physical funding failure.
-    Funding(filament_exact::ValueFundingError<E>),
+    /// The caller's byte admission refused, unchanged.
+    Admission(E),
     /// A structural wire projection refusal.
     Wire(ValueWireError),
 }
@@ -729,21 +745,14 @@ impl<E> From<ValueWireError> for PathProjectionError<E> {
         Self::Wire(error)
     }
 }
-impl<E> From<filament_exact::ValueFundingError<E>> for PathProjectionError<E> {
-    fn from(error: filament_exact::ValueFundingError<E>) -> Self {
-        Self::Funding(error)
-    }
-}
 
 impl RuntimeValuePathWire {
     fn project_materialized<E>(
         path: &RuntimeValuePath,
-        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+        w: &WireLimits<'_>,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<Self, PathProjectionError<E>> {
-        use filament_exact::{ValueFundingError, ValueFundingRequest as Request};
-        before(Request::Work { units: 1 }).map_err(ValueFundingError::Policy)?;
-        let work = path_output_work(path)?;
-        before(Request::Work { units: work }).map_err(ValueFundingError::Policy)?;
+        let work = path_output_work(path, w)?;
         let text = usize::try_from(work)
             .ok()
             .and_then(|n| n.checked_mul(6))
@@ -761,51 +770,39 @@ impl RuntimeValuePathWire {
             .and_then(|n| n.checked_add(structures))
             .and_then(|n| n.checked_add(path.steps.len().checked_add(1)?.checked_mul(256)?))
             .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
-        before(Request::Reserve { bytes: bound }).map_err(ValueFundingError::Policy)?;
-        before(Request::InitializePayload {
-            retention: filament_exact::ValueRetention::Kept,
-            initialized_bytes: bound,
-        })
-        .map_err(ValueFundingError::Policy)?;
-        let keys = Self::map_key_wire_bytes(path)?;
-        before(Request::Work {
-            units: u64::try_from(keys).map_err(|_| ValueWireError::PathAdmissionSizeOverflow)?,
-        })
-        .map_err(ValueFundingError::Policy)?;
-        before(Request::Reserve { bytes: keys }).map_err(ValueFundingError::Policy)?;
-        before(Request::InitializePayload {
-            retention: filament_exact::ValueRetention::Kept,
-            initialized_bytes: keys,
-        })
-        .map_err(ValueFundingError::Policy)?;
-        Ok(Self::of(path)?)
+        before(bound).map_err(PathProjectionError::Admission)?;
+        let keys = Self::map_key_wire_bytes(path, w)?;
+        before(keys).map_err(PathProjectionError::Admission)?;
+        Ok(Self::of(path, w)?)
     }
 
-    /// Materialize a semantic-incomplete path after its owner admits work and copies.
+    /// Materialize a semantic-incomplete path after its owner admits the retained bytes.
     #[implements("FSpec-FR-331-AC-87", "FR-226-AC-13")]
     pub fn project<E>(
         path: &RuntimeValuePath,
-        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+        w: &WireLimits<'_>,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<Self, PathProjectionError<E>> {
-        let wire = Self::project_materialized(path, before)?;
+        let wire = Self::project_materialized(path, w, before)?;
         wire.validate_semantic_incomplete()?;
         Ok(wire)
     }
 
-    /// Materialize a root-only object path after its owner admits work and copies.
+    /// Materialize a root-only object path after its owner admits the retained bytes.
     ///
     /// Protocol witness records use an object root without steps, which is a
     /// distinct valid path shape from semantic-incomplete paths.
     #[implements("FSpec-FR-207-AC-13", "FR-226-AC-13")]
     pub fn project_object_root<E>(
         path: &RuntimeValuePath,
-        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+        w: &WireLimits<'_>,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<Self, PathProjectionError<E>> {
         if !matches!(&path.subject, ValuePathSubject::Object(_)) || !path.steps.is_empty() {
             return Err(ValueWireError::Shape("object-root path subject or steps").into());
         }
-        let wire = Self::project_materialized(path, before)?;
-        wire.validate_shape()?;
+        let wire = Self::project_materialized(path, w, before)?;
+        crate::identity_text::with_shape_limits(|w| wire.validate_shape(w))?;
         if !wire.is_object_root_without_steps() {
             return Err(ValueWireError::Shape("object-root wire subject or steps").into());
         }

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Shared work and storage budget of the certificate reference scalar carriers.
+//! The certificate reference scalar carriers under the route's execution context.
 
-use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use crate::certificate::zone_certificate::ZoneCertificateWire;
+use crate::exec_fixture::Root;
 use crate::spine::reference_codec_tests::with_carrier_codec;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_eval::simulation::model::ModelKeyError;
+use fsl_foundation::stop_record::StopCause;
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::trace;
 use serde_json::json;
 use serde_json::Value;
 
-use crate::reference_codec::resource_tests::Budget;
-use crate::reference_codec::{ReferenceCodecError, ReferenceHelper, ReferenceScope};
+use crate::reference_codec::{ReferenceCodecError, ReferenceHelper};
 
 fn product(rows: usize) -> crate::TaskProductCertificate {
     let row = crate::TaskQueueBound {
@@ -66,162 +67,63 @@ fn reference(error: crate::ZoneCertificateReferenceError) -> ReferenceCodecError
     }
 }
 
-fn denied(error: ReferenceCodecError) {
-    assert!(
-        matches!(
-            error,
-            ReferenceCodecError::Key {
-                source: ModelKeyError::Denied,
-                ..
-            }
-        ),
-        "{error:?}"
-    );
+fn stopped(error: &ReferenceCodecError, cause: StopCause) -> bool {
+    matches!(
+        error,
+        ReferenceCodecError::Key { source: ModelKeyError::Stopped(record), .. }
+            if record.cause == cause
+    )
 }
 
 #[trace("FR-277-AC-13")]
 #[test]
-fn reference_scalar_carriers_share_exact_work_storage_and_native_roundtrips() {
+fn reference_scalar_carriers_roundtrip_natively_and_stop_on_a_byte_bound() {
     with_carrier_codec(|codec| {
         for product in [None, Some(product(2))] {
             let certificate = certificate(product);
             let identity = json!({"name": "scalar\n雪\""});
             let expected = certificate.to_wire(identity.clone()).unwrap();
-            let cancel = Cancel::new();
             let limits = filament_canonical::Limits::new(1_000_000);
-            let mut measured = Budget::new(10_000_000, 10_000_000);
+            let root = Root::new();
+            let exec = root.exec();
             let actual = certificate
-                .to_wire_with_references(
-                    identity.clone(),
-                    None,
-                    &mut codec.scope(&mut measured, &cancel, 64, limits),
-                )
+                .to_wire_with_references(identity.clone(), None, &mut codec.scope(&exec, 64, limits))
                 .unwrap();
             assert_eq!(
                 actual, expected,
                 "scalar wire retains the legacy canonical carrier"
             );
-            assert!(measured.spent_work > 0 && measured.spent_storage > 0);
-            let mut exact = Budget::new(measured.spent_work, measured.spent_storage);
-            assert_eq!(
+            let starved = Root::new().with_retained_bytes(0);
+            let starved = starved.exec();
+            let error = reference(
                 certificate
                     .to_wire_with_references(
                         identity.clone(),
                         None,
-                        &mut codec.scope(&mut exact, &cancel, 64, limits)
+                        &mut codec.scope(&starved, 64, limits),
                     )
-                    .unwrap(),
-                expected
+                    .unwrap_err(),
             );
-            assert_eq!((exact.work, exact.storage), (0, 0));
-            for (work, storage) in [
-                (measured.spent_work - 1, measured.spent_storage),
-                (measured.spent_work, measured.spent_storage - 1),
-            ] {
-                let mut short = Budget::new(work, storage);
-                denied(reference(
-                    certificate
-                        .to_wire_with_references(
-                            identity.clone(),
-                            None,
-                            &mut codec.scope(&mut short, &cancel, 64, limits),
-                        )
-                        .unwrap_err(),
-                ));
-            }
-            let mut restored_budget = Budget::new(10_000_000, 10_000_000);
+            assert!(stopped(&error, StopCause::StorageLimit), "{error:?}");
             let (restored, restored_identity) = crate::ZoneCertificate::from_wire_with_references(
                 &expected,
                 (),
                 None,
-                &mut codec.scope(&mut restored_budget, &cancel, 64, limits),
+                &mut codec.scope(&exec, 64, limits),
             )
             .unwrap();
             assert_eq!(restored_identity, identity);
             assert_eq!(restored.to_wire(restored_identity).unwrap(), expected);
-            let mut exact = Budget::new(restored_budget.spent_work, restored_budget.spent_storage);
-            crate::ZoneCertificate::from_wire_with_references(
-                &expected,
-                (),
-                None,
-                &mut codec.scope(&mut exact, &cancel, 64, limits),
-            )
-            .unwrap();
-            assert_eq!((exact.work, exact.storage), (0, 0));
-            for (work, storage) in [
-                (
-                    restored_budget.spent_work - 1,
-                    restored_budget.spent_storage,
-                ),
-                (
-                    restored_budget.spent_work,
-                    restored_budget.spent_storage - 1,
-                ),
-            ] {
-                let mut short = Budget::new(work, storage);
-                denied(reference(
-                    crate::ZoneCertificate::from_wire_with_references(
-                        &expected,
-                        (),
-                        None,
-                        &mut codec.scope(&mut short, &cancel, 64, limits),
-                    )
-                    .unwrap_err(),
-                ));
-            }
-        }
-    });
-}
-
-#[trace("FR-277-AC-13")]
-#[test]
-fn reference_scalar_groups_cannot_reset_the_original_budget() {
-    with_carrier_codec(|codec| {
-        let cancel = Cancel::new();
-        let limits = filament_canonical::Limits::new(1_000_000);
-        let single = product(1);
-        let combined = product(2);
-        for restore in [false, true] {
-            let convert = |product: &crate::TaskProductCertificate,
-                           scope: &mut ReferenceScope<'_, '_, '_, '_>| {
-                if restore {
-                    crate::certificate::task_product::task_product_from_wire_with_references(
-                        &crate::certificate::task_product::task_product_to_wire(product).unwrap(),
-                        scope,
-                    )
-                    .map(|_| ())
-                } else {
-                    crate::certificate::task_product::task_product_to_wire_with_references(
-                        product, scope,
-                    )
-                    .map(|_| ())
-                }
-            };
-            let mut measured = Budget::new(10_000_000, 10_000_000);
-            convert(
-                &single,
-                &mut codec.scope(&mut measured, &cancel, 64, limits),
-            )
-            .unwrap();
-            for _ in 0..2 {
-                let mut fresh = Budget::new(measured.spent_work, measured.spent_storage);
-                convert(&single, &mut codec.scope(&mut fresh, &cancel, 64, limits)).unwrap();
-            }
-            for (work, storage) in [
-                (measured.spent_work, 10_000_000),
-                (10_000_000, measured.spent_storage),
-            ] {
-                let mut budget = Budget::new(work, storage);
-                let error = convert(
-                    &combined,
-                    &mut codec.scope(&mut budget, &cancel, 64, limits),
+            let error = reference(
+                crate::ZoneCertificate::from_wire_with_references(
+                    &expected,
+                    (),
+                    None,
+                    &mut codec.scope(&starved, 64, limits),
                 )
-                .unwrap_err();
-                let crate::TaskProductReferenceError::Reference(error) = error else {
-                    panic!("resource denial")
-                };
-                denied(error);
-            }
+                .unwrap_err(),
+            );
+            assert!(stopped(&error, StopCause::StorageLimit), "{error:?}");
         }
     });
 }
@@ -230,18 +132,18 @@ fn reference_scalar_groups_cannot_reset_the_original_budget() {
 #[test]
 fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
     with_carrier_codec(|codec| {
-        let cancel = Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let limits = filament_canonical::Limits::new(1_000_000);
         let original = crate::certificate::task_product::task_product_to_wire(&product(1)).unwrap();
         for numerator in ["3", "340282366920938463463374607431768211457"] {
             let mut wire = original.clone();
             wire["queue_bounds"][0]["interarrival"] =
                 json!({"numerator":numerator,"denominator":"1"});
-            let mut budget = Budget::new(10_000_000, 10_000_000);
             let restored =
                 crate::certificate::task_product::task_product_from_wire_with_references(
                     &wire,
-                    &mut codec.scope(&mut budget, &cancel, 64, limits),
+                    &mut codec.scope(&exec, 64, limits),
                 )
                 .unwrap();
             assert_eq!(
@@ -255,34 +157,31 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
         ] {
             let mut wire = original.clone();
             wire["queue_bounds"][0]["interarrival"] = rational;
-            let mut budget = Budget::new(10_000_000, 10_000_000);
             let error = crate::certificate::task_product::task_product_from_wire_with_references(
                 &wire,
-                &mut codec.scope(&mut budget, &cancel, 64, limits),
+                &mut codec.scope(&exec, 64, limits),
             )
             .unwrap_err();
             assert!(matches!(error, crate::TaskProductReferenceError::Reference(
                 ReferenceCodecError::HelperUnavailable { helper: ReferenceHelper::RationalConstruction,
                     tracking: "QSL-3916", pointer }) if pointer == "/queue_bounds/0/interarrival"));
             let native = crate::certificate::task_product::task_product_from_wire(&wire).unwrap();
-            let mut budget = Budget::new(10_000_000, 10_000_000);
             assert_eq!(
                 crate::certificate::task_product::task_product_to_wire_with_references(
                     &native,
-                    &mut codec.scope(&mut budget, &cancel, 64, limits)
+                    &mut codec.scope(&exec, 64, limits)
                 )
                 .unwrap(),
                 wire,
                 "a missing constructor never disables rational encoding"
             );
             let nested = certificate(Some(native)).to_wire(json!(null)).unwrap();
-            let mut budget = Budget::new(10_000_000, 10_000_000);
             let error = reference(
                 crate::ZoneCertificate::from_wire_with_references(
                     &nested,
                     (),
                     None,
-                    &mut codec.scope(&mut budget, &cancel, 64, limits),
+                    &mut codec.scope(&exec, 64, limits),
                 )
                 .unwrap_err(),
             );
@@ -302,10 +201,9 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
             wire["queue_bounds"][0]["interarrival"] = rational;
             let expected =
                 crate::certificate::task_product::task_product_from_wire(&wire).unwrap_err();
-            let mut budget = Budget::new(10_000_000, 10_000_000);
             let error = crate::certificate::task_product::task_product_from_wire_with_references(
                 &wire,
-                &mut codec.scope(&mut budget, &cancel, 64, limits),
+                &mut codec.scope(&exec, 64, limits),
             )
             .unwrap_err();
             assert!(
@@ -323,48 +221,35 @@ fn reference_scalar_cancellation_and_checked_capacity_keep_the_original_cause() 
         let mut wire = certificate(Some(product(2))).to_wire(json!(null)).unwrap();
         wire["task_product"]["queue_bounds"][1]["work_upper"]["numerator"] =
             Value::String("9".repeat(200));
-        let cancel = Cancel::new();
-        let mut budget = Budget::new(10_000_000, 10_000_000);
-        budget.trip = Some(cancel.clone());
-        let error = reference(
-            crate::ZoneCertificate::from_wire_with_references(
-                &wire,
-                (),
-                None,
-                &mut codec.scope(&mut budget, &cancel, 64, limits),
-            )
-            .unwrap_err(),
-        );
-        assert!(
-            matches!(error, ReferenceCodecError::Key { source: ModelKeyError::Cancelled(CancelCause::Deadline), pointer }
-            if pointer == "/task_product/queue_bounds/1/work_upper/numerator")
-        );
-        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        for (cause, expected) in [
+            (CancelCause::Requested, StopCause::Cancelled),
+            (CancelCause::Deadline, StopCause::Deadline),
+        ] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            let mut budget = Budget::new(10_000_000, 10_000_000);
+            let root = Root::with_cancel(&cancel);
+            let exec = root.exec();
             let error = reference(
                 crate::ZoneCertificate::from_wire_with_references(
                     &wire,
                     (),
                     None,
-                    &mut codec.scope(&mut budget, &cancel, 64, limits),
+                    &mut codec.scope(&exec, 64, limits),
                 )
                 .unwrap_err(),
             );
-            assert!(
-                matches!(error, ReferenceCodecError::Key { source: ModelKeyError::Cancelled(actual), .. } if actual == cause)
-            );
-            assert_eq!((budget.spent_work, budget.spent_storage), (0, 0));
+            assert!(stopped(&error, expected), "{error:?}");
         }
-        let cancel = Cancel::new();
-        let mut budget = Budget::new(10_000_000, 0);
-        let mut scope = codec.scope(&mut budget, &cancel, 64, limits);
-        denied(scope.resource_vec::<u8>(32).unwrap_err());
+        let starved = Root::new().with_retained_bytes(0);
+        let starved = starved.exec();
+        let mut scope = codec.scope(&starved, 64, limits);
+        let error = scope.resource_vec::<u8>(32).unwrap_err();
+        assert!(stopped(&error, StopCause::StorageLimit), "{error:?}");
         drop(scope);
-        assert_eq!(budget.spent_storage, 0);
-        let mut budget = Budget::new(10_000_000, 10_000_000);
-        let mut scope = codec.scope(&mut budget, &cancel, 64, limits);
+        assert_eq!(starved.storage().budget().live(), 0);
+        let root = Root::new();
+        let exec = root.exec();
+        let mut scope = codec.scope(&exec, 64, limits);
         assert!(matches!(
             scope.resource_vec::<Value>(usize::MAX),
             Err(ReferenceCodecError::Key {
@@ -372,6 +257,6 @@ fn reference_scalar_cancellation_and_checked_capacity_keep_the_original_cause() 
                 ..
             })
         ));
-        assert_eq!(budget.spent_storage, 0);
+        assert_eq!(exec.storage().budget().live(), 0);
     });
 }
