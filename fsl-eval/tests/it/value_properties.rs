@@ -1601,7 +1601,7 @@ enum Shape {
     Some,
     /// `if c then Some(e) else none`.
     MaybeSome,
-    /// `R { field: e }`.
+    /// `R { payload: e }`.
     Record,
     /// `T(e, c)`.
     Tuple,
@@ -1674,9 +1674,9 @@ fn compound_cases() -> BoxedStrategy<Case> {
                     )),
                 ),
                 Shape::Record => (
-                    "record R { field: Integer; }\n",
+                    "record R { payload: Integer; }\n",
                     "R".to_owned(),
-                    format!("R {{ field: {widened} }}"),
+                    format!("R {{ payload: {widened} }}"),
                     show(&Rv::Comp(vec![Rv::Int(value(&first))])),
                 ),
                 Shape::Tuple => (
