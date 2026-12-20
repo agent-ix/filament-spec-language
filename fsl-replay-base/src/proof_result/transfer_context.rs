@@ -195,7 +195,7 @@ mod tests {
     use super::{TransferContextInput, TransferOwner};
     use crate::proof_result::settling::SettlementWrite;
     use crate::proof_result::{Certification, ProofBasis, TerminalStorage, TerminalValue};
-    use filament_exact::{NodeKey, Origin, PathSegment, Role};
+    use filament_exact::PathSegment;
     use fsl_foundation::{BackendId, RequestIndex};
     use ix_trace_rs::trace;
     use std::sync::Arc;

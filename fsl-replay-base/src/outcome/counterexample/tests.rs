@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Integer, Origin, Role, Undefined};
+use filament_exact::{Integer, Undefined};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::StateKey;
 use ix_trace_rs::trace;
@@ -453,7 +453,7 @@ fn a_timed_graph_step_carries_its_exact_delay() {
     found.delay = Some(rational(3, 2));
 
     assert_eq!(
-        serde_json::to_value(graph_step(&found)).expect("spelled"),
+        serde_json::to_value(graph_step(&found).expect("read")).expect("spelled"),
         json!({
             "type": "step",
             "transition": {"type": "transition", "operation": r#"{"name":"s1"}"#, "receiver": null, "arguments": []},
@@ -1629,10 +1629,7 @@ fn fairness_member(
     FairnessConstraint::new(
         kind,
         FairnessOperation::new(
-            filament_exact::EffectiveId::new(
-                None,
-                filament_exact::OriginalDeclarationKey::new("fixture", "T"),
-            ),
+            crate::test_support::fixture_effective(1),
             name.to_owned(),
         ),
         FairnessGranularity::Each,

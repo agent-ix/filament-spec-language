@@ -1393,7 +1393,6 @@ mod envelope_tests {
     use super::*;
     use crate::test_support::{fixture_bounds, fixture_storage};
     use crate::bounds::DEFAULT_INPUT_BYTES;
-    use filament_exact::Identifier;
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::bound::ProofBound;
     use fsl_foundation::QualifiedName;

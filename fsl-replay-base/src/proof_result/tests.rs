@@ -484,7 +484,7 @@ fn a_spelled_test_binding_counts_toward_the_reader_bound() {
 #[trace("TC-522", "FR-127-AC-2", "FR-127-AC-9")]
 #[test]
 fn proof_reader_preserves_every_basis_and_required_certification() {
-    let bases = [
+    let bases = || [
         (
             ProofBasis::Checks { success_checks: 0 },
             Category::Inconclusive,
@@ -502,10 +502,12 @@ fn proof_reader_preserves_every_basis_and_required_certification() {
         (Certification::Uncertified, "uncertified"),
         (Certification::Trusted, "trusted"),
     ];
-    for (basis, category) in bases {
-        for (certification, spelling) in certifications {
+    for (certification, spelling) in certifications {
+        for index in 0..bases().len() {
+            let pick = || bases().into_iter().nth(index).expect("in range");
+            let (basis, category) = pick();
             let value = TerminalValue::Proved {
-                basis: basis.clone(),
+                basis: pick().0,
                 certification,
             };
             let source = BackendProviderSource {
@@ -771,13 +773,13 @@ fn retained_replay_bytes_obey_exact_envelope_bound() {
 #[trace("TC-178", "FR-069-AC-4")]
 #[test]
 fn retained_witness_path_cannot_bypass_envelope_bound() {
-    use filament_exact::{Origin, Role, Value};
+    use filament_exact::Value;
     use filament_semantic_value::provenance::OccurrenceKey;
     use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
     let occurrence = OccurrenceKey::new(
         crate::test_support::fixture_node(7),
-        Origin::new(Role::new("expression"), 0),
+        crate::test_support::fixture_origin("expression", 0),
     );
     let record = crate::SeparatingWitnessRecord {
         quantifier: Some(occurrence.clone()),
@@ -873,7 +875,7 @@ fn retained_replay_stop_frames_cannot_bypass_envelope_bound() {
 #[trace("TC-191", "FR-072-AC-5")]
 #[test]
 fn retained_field_growth_increases_measured_size() {
-    use filament_exact::{Integer, Origin, Role, Value};
+    use filament_exact::{Integer, Value};
     use filament_semantic_value::provenance::OccurrenceKey;
     use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
@@ -901,7 +903,7 @@ fn retained_field_growth_increases_measured_size() {
     fn base_witness() -> crate::SeparatingWitnessRecord {
         let quantifier = OccurrenceKey::new(
             crate::test_support::fixture_node(7),
-            Origin::new(Role::new("q"), 0),
+            crate::test_support::fixture_origin("q", 0),
         );
         crate::SeparatingWitnessRecord {
             quantifier: Some(quantifier.clone()),
@@ -1019,7 +1021,7 @@ fn retained_field_growth_increases_measured_size() {
         ("quantifier role String", |record| {
             record.quantifier = Some(OccurrenceKey::new(
                 crate::test_support::fixture_node(7),
-                Origin::new(Role::new("qq"), 0),
+                crate::test_support::fixture_origin("qq", 0),
             ));
         }),
         ("deciding Integer", |record| {
@@ -1035,7 +1037,7 @@ fn retained_field_growth_increases_measured_size() {
         ("subject role String", |record| {
             record.value_path.subject = ValuePathSubject::Built(OccurrenceKey::new(
                 crate::test_support::fixture_node(7),
-                Origin::new(Role::new("qq"), 0),
+                crate::test_support::fixture_origin("qq", 0),
             ));
         }),
         ("value path Vec", |record| {

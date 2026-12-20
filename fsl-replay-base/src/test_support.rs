@@ -228,8 +228,8 @@ pub fn fixture_object_reference(
 }
 
 /// A whole-number terminal rational under the fixture limits.
-pub fn fixture_exact(value: i64) -> crate::ExactRational {
-    crate::ExactRational::new(
+pub fn fixture_exact(value: i64) -> crate::result::terminal_data::ExactRational {
+    crate::result::terminal_data::ExactRational::new(
         fixture_rational(value.unsigned_abs(), 1),
         fixture_bounds(),
         fixture_storage(),
