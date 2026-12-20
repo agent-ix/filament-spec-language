@@ -616,7 +616,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
                 report.result()
             );
         };
-        assert_eq!(incomplete.limit_kind, LimitKind::ValueOccurrences);
+        assert_eq!(incomplete.setting, Some("value.value_occurrences"));
         assert_resource_exhausted(&report.into_terminal_value());
     }
 
@@ -1049,7 +1049,7 @@ fn tc_907_refinement_and_a_vacuous_run_settle_before_coverage() {
             verified(checks, Refinement::Disagreed),
         );
         assert!(matches!(report.result(), VerifiedShadowResult::Disagreed));
-        assert!(matches!(report.result(), VerifiedShadowResult::Failed(_)));
+        assert!(matches!(report.result(), VerifiedShadowResult::Disagreed));
     }
     for checks in [4, 0] {
         let report = settle(
@@ -1065,7 +1065,12 @@ fn tc_907_refinement_and_a_vacuous_run_settle_before_coverage() {
                 stage: IncompleteStage::RefinementCeiling
             }
         ));
-        assert!(matches!(report.result(), VerifiedShadowResult::Incomplete(_)));
+        assert!(matches!(
+            report.result(),
+            VerifiedShadowResult::Incomplete {
+                stage: IncompleteStage::RefinementCeiling
+            }
+        ));
     }
     let report = settle(
         &unit,
