@@ -601,7 +601,7 @@ fn capture(
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     );
-    let ObservationAdmission::Admitted(admitted) = &observation else {
+    let Ok(ObservationAdmission::Admitted(admitted)) = &observation else {
         panic!("actual protocol observation admits: {observation:?}")
     };
     let environment = admitted.environment();
@@ -630,7 +630,7 @@ fn capture(
                 }],
             },
         )],
-        observation: Some(&observation),
+        observation: Some(observation.as_ref().expect("the admission completes")),
     };
     let slot = ProtocolSlot {
         node: keys.clause().cloned().expect("protocol root"),
@@ -649,7 +649,7 @@ fn capture(
 fn assert_value(actual: &Value, expected: &Value) {
     assert_eq!(
         filament_exact::compare_keys(actual, expected, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
-        Some(std::cmp::Ordering::Equal),
+        Ok(Some(std::cmp::Ordering::Equal)),
         "actual {actual:?}; expected {expected:?}"
     );
 }
@@ -886,7 +886,7 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
         );
         assert_supplied_clock_data(
             &package,
-            &source_observation,
+            source_observation.as_ref().expect("the admission completes"),
             &slot,
             binder,
             &reference,
@@ -1602,7 +1602,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
         ("Source", &package as &dyn CheckedPackageEvaluation, &source),
         ("Bare", &bare as &dyn CheckedPackageEvaluation, &bytes),
     ] {
-        let ObservationAdmission::Admitted(admitted) = observation else {
+        let Ok(ObservationAdmission::Admitted(admitted)) = observation else {
             panic!("{route} complete owner observation admits: {observation:?}")
         };
         let population = admitted
@@ -1839,7 +1839,7 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
             );
         let refusal = if target == expected_place("c1", "x") {
             assert!(
-                matches!(source, ObservationAdmission::Admitted(_)),
+                matches!(source, Ok(ObservationAdmission::Admitted(_))),
                 "the declared place admits: {source:?}"
             );
             None
@@ -1872,8 +1872,8 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
             kernel: None,
         });
         match (&source, &expected) {
-            (ObservationAdmission::Admitted(_), None) => {}
-            (ObservationAdmission::Refused(actual), Some(expected)) => {
+            (Ok(ObservationAdmission::Admitted(_)), None) => {}
+            (Ok(ObservationAdmission::Refused(actual)), Some(expected)) => {
                 assert_eq!(actual, expected, "typed Source refusal")
             }
             _ => panic!("Source outcome matches declared/invalid target: {source:?}"),

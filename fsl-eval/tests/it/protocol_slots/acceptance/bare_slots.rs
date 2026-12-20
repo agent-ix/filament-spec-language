@@ -1518,7 +1518,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
             &route::builder(route::STORAGE_BYTES),
         );
         match (&on_source, &on_bare) {
-            (ObservationAdmission::Admitted(source), ObservationAdmission::Admitted(bytes)) => {
+            (ObservationAdmission::Admitted(source), Ok(ObservationAdmission::Admitted(bytes))) => {
                 assert_eq!(source.usage(), bytes.usage());
                 assert_eq!(source.populations(), bytes.populations());
                 assert_eq!(
@@ -1526,10 +1526,10 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
                     bytes.environment().references()
                 );
             }
-            (ObservationAdmission::Refused(source), ObservationAdmission::Refused(bytes)) => {
+            (ObservationAdmission::Refused(source), Ok(ObservationAdmission::Refused(bytes))) => {
                 assert_eq!(source, bytes);
             }
-            (ObservationAdmission::Incomplete(source), ObservationAdmission::Incomplete(bytes)) => {
+            (ObservationAdmission::Incomplete(source), Ok(ObservationAdmission::Incomplete(bytes))) => {
                 assert_eq!(source, bytes);
             }
             other => panic!("the routes admit differently: {other:?}"),
@@ -1539,10 +1539,10 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         let source_meter_bounds = route::bounds();
         let mut source_meter = route::root(&source_meter_bounds);
         let source =
-            package.evaluate_protocol_slot(&wanted, &given(Some(&on_source)), &mut source_meter);
+            package.evaluate_protocol_slot(&wanted, &given(Some(on_source.as_ref().expect("the admission completes"))), &mut source_meter);
         let bare_meter_bounds = route::bounds();
         let mut bare_meter = route::root(&bare_meter_bounds);
-        let bytes = bare.evaluate_protocol_slot(&on_bytes, &given(Some(&on_bare)), &mut bare_meter);
+        let bytes = bare.evaluate_protocol_slot(&on_bytes, &given(Some(on_bare.as_ref().expect("the admission completes"))), &mut bare_meter);
         assert_eq!(without_location(&source), without_location(&bytes));
         if evaluates {
             assert_value_eq!(completed(bytes.unwrap()), int(5));
@@ -1592,10 +1592,10 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         let source_meter_bounds = route::bounds();
         let mut source_meter = route::root(&source_meter_bounds);
         let source =
-            package.evaluate_protocol_slot(&wanted, &given(Some(&on_source)), &mut source_meter);
+            package.evaluate_protocol_slot(&wanted, &given(Some(on_source.as_ref().expect("the admission completes"))), &mut source_meter);
         let bare_meter_bounds = route::bounds();
         let mut bare_meter = route::root(&bare_meter_bounds);
-        let bytes = bare.evaluate_protocol_slot(&on_bytes, &given(Some(&on_bare)), &mut bare_meter);
+        let bytes = bare.evaluate_protocol_slot(&on_bytes, &given(Some(on_bare.as_ref().expect("the admission completes"))), &mut bare_meter);
         assert_eq!(without_location(&source), without_location(&bytes));
         let (_, found, _, _) = refusal_of(bytes);
         assert_eq!(found, cause);
@@ -1677,7 +1677,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     );
-    let ObservationAdmission::Refused(record) = on_source else {
+    let Ok(ObservationAdmission::Refused(record)) = on_source else {
         panic!("the source route refuses an unselected model")
     };
     assert_eq!(
@@ -1694,7 +1694,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         );
-        let ObservationAdmission::Refused(found) = on_bare else {
+        let Ok(ObservationAdmission::Refused(found)) = on_bare else {
             panic!("the bare route refuses an unselected model")
         };
         assert_eq!(found, record);
@@ -1734,7 +1734,7 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
     let mut meter = route::root(&meter_bounds);
     assert_value_eq!(
         completed(
-            own.evaluate_protocol_slot(&on_bytes, &given(Some(&observation)), &mut meter)
+            own.evaluate_protocol_slot(&on_bytes, &given(Some(observation.as_ref().expect("the admission completes"))), &mut meter)
                 .unwrap()
         ),
         int(5)
@@ -1742,7 +1742,7 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
     let forward = binder(&package, "Refunds", "forward");
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let refused = other.evaluate_protocol_slot(&on_bytes, &given(Some(&observation)), &mut meter);
+    let refused = other.evaluate_protocol_slot(&on_bytes, &given(Some(observation.as_ref().expect("the admission completes"))), &mut meter);
     let (code, cause, _, locus) = refusal_of(refused);
     assert_eq!(
         (code.as_str(), cause.as_str(), locus),
@@ -1815,14 +1815,14 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
     let mut source_meter = route::root(&source_meter_bounds);
     let on_source = copy.evaluate_protocol_slot(
         &copy_wanted,
-        &supplied(&copy, Some(&source_observation)),
+        &supplied(&copy, Some(source_observation.as_ref().expect("the admission completes"))),
         &mut source_meter,
     );
     let bare_meter_bounds = route::bounds();
     let mut bare_meter = route::root(&bare_meter_bounds);
     let on_bare = copy_bare.evaluate_protocol_slot(
         &copy_on_bytes,
-        &supplied(&copy, Some(&observation)),
+        &supplied(&copy, Some(observation.as_ref().expect("the admission completes"))),
         &mut bare_meter,
     );
     // The source route's record for the same pair of packages and supply.
@@ -1860,7 +1860,7 @@ fn a_relationship_end_of_the_wrong_object_type_refuses_as_on_the_source_route() 
     }]);
     snapshots.insert(selected.clone(), serde_json::to_vec(&snapshot).unwrap());
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
-    let ObservationAdmission::Refused(source) =
+    let Ok(ObservationAdmission::Refused(source)) =
         fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
             &model,
             &packages,
@@ -1874,7 +1874,7 @@ fn a_relationship_end_of_the_wrong_object_type_refuses_as_on_the_source_route() 
     else {
         panic!("the source route refuses the end")
     };
-    let ObservationAdmission::Refused(bytes) = bare.admit_protocol_observation(
+    let Ok(ObservationAdmission::Refused(bytes)) = bare.admit_protocol_observation(
         &model,
         &packages,
         limits,
@@ -1973,9 +1973,9 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     );
-    assert!(matches!(from_source, ObservationAdmission::Admitted(_)));
+    assert!(matches!(from_source, Ok(ObservationAdmission::Admitted(_))));
     assert!(
-        matches!(from_bytes, ObservationAdmission::Admitted(_)),
+        matches!(from_bytes, Ok(ObservationAdmission::Admitted(_))),
         "{from_bytes:?}"
     );
     // FR-533 "Observation admission": each route admits against its own type
@@ -2143,7 +2143,7 @@ fn a_snapshot_object_of_an_unselected_type_is_a_missing_type_representation() {
     snapshots.insert(selected.clone(), serde_json::to_vec(&snapshot).unwrap());
     let bytes = serde_json::to_vec(&document).unwrap();
     let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
-    let ObservationAdmission::Refused(record) = bare.admit_protocol_observation(
+    let Ok(ObservationAdmission::Refused(record)) = bare.admit_protocol_observation(
         &model_ref,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),

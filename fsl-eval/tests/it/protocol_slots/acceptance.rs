@@ -15,7 +15,7 @@ macro_rules! assert_value_eq {
     ($actual:expr, $expected:expr $(, $message:literal)?) => {{
         let actual = &$actual;
         let expected = &$expected;
-        assert_eq!(filament_exact::compare_keys(actual, expected, &route::bounds(), &route::builder(route::STORAGE_BYTES)), Some(std::cmp::Ordering::Equal), "{}; actual {actual:?}; expected {expected:?}", concat!($($message)?));
+        assert_eq!(filament_exact::compare_keys(actual, expected, &route::bounds(), &route::builder(route::STORAGE_BYTES)), Ok(Some(std::cmp::Ordering::Equal)), "{}; actual {actual:?}; expected {expected:?}", concat!($($message)?));
     }};
 }
 
@@ -4186,7 +4186,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
         (&["otherNodes"][..], "otherNodes"),
     ] {
         let observation = observe(incomplete, false);
-        let Err(CallFailure::Admission(failure)) = call(&observation) else {
+        let Err(CallFailure::Admission(failure)) = call(observation.as_ref().expect("the admission completes")) else {
             panic!("{expected} must stop protocol admission before evaluation")
         };
         let CallAdmissionFailure::Incomplete(record) = failure.as_ref() else {
@@ -4204,7 +4204,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
     }
 
     let observation = observe(&[], true);
-    let Err(CallFailure::Admission(failure)) = call(&observation) else {
+    let Err(CallFailure::Admission(failure)) = call(observation.as_ref().expect("the admission completes")) else {
         panic!("completing the recursive extent must expose its dangling reference")
     };
     let CallAdmissionFailure::Refused(record) = failure.as_ref() else {
@@ -4219,7 +4219,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
 
     let observation = observe(&[], false);
     assert_value_eq!(
-        completed(call(&observation).expect("complete recursive extents admit")),
+        completed(call(observation.as_ref().expect("the admission completes")).expect("complete recursive extents admit")),
         int(5)
     );
 }
@@ -4426,7 +4426,7 @@ fn another_model_snapshot_returns_the_original_fsv_refusal() {
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     );
-    let ObservationAdmission::Refused(record) = &admission else {
+    let Ok(ObservationAdmission::Refused(record)) = &admission else {
         panic!("expected the original wrong-model refusal: {admission:?}");
     };
     assert_eq!(
@@ -4447,7 +4447,7 @@ fn another_model_snapshot_returns_the_original_fsv_refusal() {
             &package,
             "Refunds",
             vec![("view", Value::Reference(reference))],
-            Some(&admission),
+            Some(admission.as_ref().expect("the admission completes")),
         ),
         &mut meter,
     );

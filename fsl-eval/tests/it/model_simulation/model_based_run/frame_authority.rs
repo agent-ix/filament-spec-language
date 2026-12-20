@@ -92,7 +92,7 @@ fn generated_frame_selections_authenticate_owned_source_flags_before_caseless_us
     let frame_request = request(&world, &initial, frame_node.clone());
     let admission = CountAdmission::default();
     let intact = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(genuine.clone()),
+        ModelBasedTestInput::Source(Box::new(genuine.clone())),
         &frame_request,
         &admission,
         &mut route::root(&route::bounds()),
@@ -115,7 +115,7 @@ fn generated_frame_selections_authenticate_owned_source_flags_before_caseless_us
         .clone();
     let invariant_request = request(&world, &initial, invariant_node);
     let intact_invariant = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(genuine.clone()),
+        ModelBasedTestInput::Source(Box::new(genuine.clone())),
         &invariant_request,
         &NativeAdmission,
         &mut route::root(&route::bounds()),
@@ -141,7 +141,7 @@ fn generated_frame_selections_authenticate_owned_source_flags_before_caseless_us
         assert!(changed.reference_source_owner().is_some());
         let admission = CountAdmission::default();
         let refusal = fsl_eval::simulation::model::run_model_based_test(
-            ModelBasedTestInput::Source(changed),
+            ModelBasedTestInput::Source(Box::new(changed)),
             selected,
             &admission,
             &mut route::root(&route::bounds()),

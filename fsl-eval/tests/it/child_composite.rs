@@ -380,7 +380,7 @@ fn integer(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> i
 /// Whether two values are one value: the same declarations and every field
 /// equal, by the kernel's canonical key order, not by their printed form.
 fn same_value(left: &Value, right: &Value) -> bool {
-    filament_exact::compare_keys(left, right, &route::bounds(), &route::builder(route::STORAGE_BYTES)) == Some(std::cmp::Ordering::Equal)
+    filament_exact::compare_keys(left, right, &route::bounds(), &route::builder(route::STORAGE_BYTES)) == Ok(Some(std::cmp::Ordering::Equal))
 }
 
 fn declaration_of(value: &Value) -> NodeKey {

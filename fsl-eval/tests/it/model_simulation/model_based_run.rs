@@ -78,7 +78,7 @@ fn source_model_input_refuses_foreign_authority_before_root_admission() {
             _ => unreachable!(),
         }
         let refusal = fsl_eval::simulation::model::run_model_based_test(
-            ModelBasedTestInput::Source(input), &request, &admission, &mut route::root(&route::bounds()),
+            ModelBasedTestInput::Source(Box::new(input)), &request, &admission, &mut route::root(&route::bounds()),
         ).map_err(expect_model_request_refusal).expect_err("foreign authority refuses before generation");
         assert_eq!((refusal.code, refusal.cause, refusal.member),
             ("invalid_model_binding", "malformed-declaration", "package"));
@@ -87,7 +87,7 @@ fn source_model_input_refuses_foreign_authority_before_root_admission() {
     let input = ModelCheckInput::source(&world.package);
     assert!(input.reference_budget().is_none());
     let result = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(input), &request, &admission, &mut route::root(&route::bounds()),
+        ModelBasedTestInput::Source(Box::new(input)), &request, &admission, &mut route::root(&route::bounds()),
     ).expect("the genuine source remains eligible");
     assert_eq!(result.result, ModelBasedTestEvidence::Tested);
     assert_eq!(result.counts.generated, 8);
@@ -1615,7 +1615,7 @@ fn root_admission_disagreement_is_a_failed_result_record() {
         position_limit: 10_000,
     };
     let result = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
         &request,
         &AdmitSeven,
         &mut route::root(&route::bounds()),
@@ -1634,14 +1634,14 @@ fn root_admission_disagreement_is_a_failed_result_record() {
 
     let native_request = request.clone();
     let first = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
         &native_request,
         &NativeAdmission,
         &mut route::root(&route::bounds()),
     )
     .expect("first AC-7 run");
     let second = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
         &native_request,
         &NativeAdmission,
         &mut route::root(&route::bounds()),
@@ -1720,7 +1720,7 @@ fn text_domain_bounds_settle_a_record_before_any_case() {
         };
         let result = fsl_eval::simulation::model::run_model_based_test(
             fsl_eval::simulation::model::ModelBasedTestInput::Source(
-                fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
+                Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
             ),
             &request,
             &NativeAdmission,
@@ -1791,7 +1791,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     request.max_cases = 0;
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
             &request,
             &NativeAdmission,
             &cancel,
@@ -1804,7 +1804,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     request.max_trace_length = Some(0);
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
             &request,
             &NativeAdmission,
             &cancel,
@@ -1816,7 +1816,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     request.max_trace_length = None;
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
             &request,
             &NativeAdmission,
             &cancel,
@@ -1829,7 +1829,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     request.subject = None;
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
             &request,
             &NativeAdmission,
             &cancel,
@@ -1854,7 +1854,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     );
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
             &request,
             &NativeAdmission,
             &cancel,
@@ -1893,7 +1893,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         position_limit: 10_000,
     };
     let with_length = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package))),
         &value_request,
         &NativeAdmission,
         &cancel,
@@ -1902,7 +1902,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     let mut without_length = value_request.clone();
     without_length.max_trace_length = None;
     let without_length = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package))),
         &without_length,
         &NativeAdmission,
         &cancel,
@@ -1914,7 +1914,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     value_request.max_value_bits = Some(8);
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package)),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&value_world.package))),
             &value_request,
             &NativeAdmission,
             &cancel,
@@ -1946,7 +1946,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         .with_max_states(100)
         .with_max_transitions(1_000);
     let native_result = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
         &request,
         &NativeAdmission,
         &cancel,
@@ -1972,7 +1972,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         .with_max_states(1)
         .with_max_transitions(1_000);
     let limited_result = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
         &request,
         &NativeAdmission,
         &cancel,
@@ -2051,7 +2051,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         position_limit: 10_000,
     };
     let refusal = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&empty_world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&empty_world.package))),
         &empty_request,
         &NativeAdmission,
         &cancel,
@@ -2629,7 +2629,7 @@ fn stepped_temporal_run(max_steps: u64) -> fsl_eval::simulation::model::ModelBas
         position_limit: 10_000,
     };
     fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
         &request,
         &NativeAdmission,
         &mut route::root(&route::bounds()),
@@ -2848,7 +2848,7 @@ fn source_model_input_rejects_a_changed_claim_and_keeps_intact_contract_evidence
         exploration: ExplorationLimits::default(), position_limit: 10_000,
     };
     let refusal = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(input), &request, &NativeAdmission, &mut route::root(&route::bounds()),
+        ModelBasedTestInput::Source(Box::new(input)), &request, &NativeAdmission, &mut route::root(&route::bounds()),
     ).map_err(expect_model_request_refusal).expect_err("the mixed claim refuses before the missing clause and subject");
     assert_eq!((refusal.code, refusal.cause, refusal.member),
         ("invalid_model_binding", "malformed-declaration", "package"));
@@ -2858,7 +2858,7 @@ fn source_model_input_rejects_a_changed_claim_and_keeps_intact_contract_evidence
         initial: vec![initial], universes: universe(&["c1"]),
     });
     let result = fsl_eval::simulation::model::run_model_based_test(
-        ModelBasedTestInput::Source(ModelCheckInput::source(&world.package)),
+        ModelBasedTestInput::Source(Box::new(ModelCheckInput::source(&world.package))),
         &request, &NativeAdmission, &mut route::root(&route::bounds()),
     ).expect("the intact original contract settles normally");
     assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
@@ -3516,7 +3516,7 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
         position_limit: 10_000,
     };
     let refusal = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(fsl_eval::simulation::model::ModelCheckInput::source(&world.package))),
         &request,
         &NativeAdmission,
         &mut route::root(&route::bounds()),

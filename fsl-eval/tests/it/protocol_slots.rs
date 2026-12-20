@@ -1177,7 +1177,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
     };
     assert_eq!(
         filament_exact::compare_keys(&saved, &money(&package, 5), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
-        Some(std::cmp::Ordering::Equal)
+        Ok(Some(std::cmp::Ordering::Equal))
     );
 
     let trigger = package
@@ -1631,7 +1631,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
                         }],
                     },
                 )],
-                observation: Some(&observation),
+                observation: Some(observation.as_ref().expect("the admission completes")),
             },
             &mut meter,
         )
