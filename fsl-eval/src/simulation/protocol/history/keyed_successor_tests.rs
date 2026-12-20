@@ -18,7 +18,9 @@ fn compare<M: MemoryModel>(system: ProtocolSystem<'_, M>) {
     let mut branched = false;
     for _ in 0..8 {
         let (ordinary, cut) = system.successors_bounded(&state, &mut ctx).unwrap();
-        let (keyed, retained_cut) = system.successors_with_transition_keys(&state, &mut ctx).unwrap();
+        let (keyed, retained_cut) = system
+            .successors_with_transition_keys(&state, &mut ctx)
+            .unwrap();
         assert_eq!(cut, retained_cut);
         assert_eq!(ordinary.successors.len(), keyed.successors.len());
         branched |= ordinary.successors.len() > 1;
@@ -83,7 +85,9 @@ protocol Flow using p over (input: Boolean) on origin {
                 crate::model_subject::ProtocolSubject {
                     model: crate::model_subject::ModelSubject {
                         simulation: subject.model.simulation.clone(),
-                        proof_bounds: crate::simulation::protocol::history::test_kit::proof_bounds(&subject.model.proof_bounds),
+                        proof_bounds: crate::simulation::protocol::history::test_kit::proof_bounds(
+                            &subject.model.proof_bounds,
+                        ),
                     },
                     protocol: subject.protocol.clone(),
                     over: subject.over.clone(),
@@ -98,22 +102,21 @@ protocol Flow using p over (input: Boolean) on origin {
             };
             let bounds = crate::simulation::test_route::bounds();
             let mut ctx = crate::simulation::test_route::root(&bounds);
-            compare(
-                {
-                    let model =
-                        ModelSystem::new(subject.model.simulation.clone(), &mut ctx).unwrap();
-                    ProtocolSystem::new(model, &selected(MemoryModelName::Tso), Tso::new(4), &mut ctx)
-                        .unwrap()
-                },
-            );
-            compare(
-                {
-                    let model =
-                        ModelSystem::new(subject.model.simulation.clone(), &mut ctx).unwrap();
-                    ProtocolSystem::new(model, &selected(MemoryModelName::Ra), Ra::new(4), &mut ctx)
-                        .unwrap()
-                },
-            );
+            compare({
+                let model = ModelSystem::new(subject.model.simulation.clone(), &mut ctx).unwrap();
+                ProtocolSystem::new(
+                    model,
+                    &selected(MemoryModelName::Tso),
+                    Tso::new(4),
+                    &mut ctx,
+                )
+                .unwrap()
+            });
+            compare({
+                let model = ModelSystem::new(subject.model.simulation.clone(), &mut ctx).unwrap();
+                ProtocolSystem::new(model, &selected(MemoryModelName::Ra), Ra::new(4), &mut ctx)
+                    .unwrap()
+            });
             compare(source);
             compare(package);
         },

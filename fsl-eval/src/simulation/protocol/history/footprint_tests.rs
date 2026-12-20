@@ -57,7 +57,11 @@ fn exercise(
     };
     let (bounds, storage) = super::test_kit::kit();
     let instances = system
-        .instances(&ValueType::Reference(pre.context().clone()), &bounds, &storage)
+        .instances(
+            &ValueType::Reference(pre.context().clone()),
+            &bounds,
+            &storage,
+        )
         .unwrap();
     let instance = instances.first().expect("actual admitted initial instance");
     let receiver = system
@@ -581,7 +585,9 @@ fn assert_dispatches_before_posts(
         let dispatch = system
             .dispatch_footprint(|pre| system.footprint_selecting(&call, Some(pre), ctx))
             .expect("dispatch dependencies");
-        let full = system.footprint(&call, ctx).expect("application dependencies");
+        let full = system
+            .footprint(&call, ctx)
+            .expect("application dependencies");
         let reads = |footprint: &Footprint, name: &str| {
             let node = model.ident(name);
             footprint.reads.iter().any(

@@ -159,11 +159,7 @@ fn source_and_strict_bare_observer_reuse_native_policy_with_exact_first_denials(
                     BudgetStop::Cancelled(CancelCause::Requested)
                 )))
             ));
-            assert_eq!(
-                usage,
-                DiagnosticUsage { retained_bytes: 0 }
-            );
+            assert_eq!(usage, DiagnosticUsage { retained_bytes: 0 });
         }
     });
 }
-

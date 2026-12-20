@@ -43,7 +43,7 @@ fn original_and_paid_first_observations_keep_their_actual_facts_roots_through_gc
                 let mut native = NativeValues::new(&owner);
                 let mut origins = LogicalOriginRetention::new(&owner);
                 system.model.try_for_each_prepared_field_product(
-                    &mut |units| super::super::driver::work(&owner),
+                    &mut |_| super::super::driver::work(&owner),
                     &mut |fields| native.retain_state_fields(fields),
                     &mut |original| ProjectionStop::ObservationPreparation(fsl_semantics::model::observation::ObservationPreparationError::Native(original)),
                 ).expect("actual declared and upper field backings");

@@ -22,12 +22,13 @@ fn consuming_real_source_bare_context_exhaustion_preserves_incomplete_after_owne
         for mut system in [source, bare] {
             system.model = system
                 .model
-                .with_initial_states(std::iter::empty::<(
-                    fsl_semantics::model::state::ModelState,
-                    fsl_semantics::model::observation::SelectedAnchor,
-                )>(),
+                .with_initial_states(
+                    std::iter::empty::<(
+                        fsl_semantics::model::state::ModelState,
+                        fsl_semantics::model::observation::SelectedAnchor,
+                    )>(),
                     &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
-                    )
+                )
                 .expect("original explicit exhausted initial image");
             let session = system.model.native_protocol_session_policy();
             let request = Cancel::new();
@@ -241,16 +242,14 @@ fn consuming_adverse_budget_records_restore_exact_driver_wrapper_and_point() {
     use super::super::super::control::ControlStop;
     // Adverse public-carrier values; neither is claimed reachable from the
     // genuine DiagnosticBudget. The existing closed wire rules must still run.
-    let records = [
-        (
-            BudgetStop::Limit(LimitExceeded::new(
-                fsl_foundation::Setting::S3WorkUnits,
-                17,
-                19,
-            )),
-            DiagnosticWireError::LimitSetting,
-        ),
-    ];
+    let records = [(
+        BudgetStop::Limit(LimitExceeded::new(
+            fsl_foundation::Setting::S3WorkUnits,
+            17,
+            19,
+        )),
+        DiagnosticWireError::LimitSetting,
+    )];
     for (stop, expected) in records {
         let request = Cancel::new();
         let mut grant = grant();

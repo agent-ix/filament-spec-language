@@ -259,7 +259,9 @@ fn actual_early_source_constructor_without_execution_is_incomplete_before_any_ou
             let unknown = crate::model_subject::ProtocolSubject {
                 model: crate::model_subject::ModelSubject {
                     simulation: source_subject.model.simulation.clone(),
-                    proof_bounds: crate::simulation::protocol::history::test_kit::proof_bounds(&source_subject.model.proof_bounds),
+                    proof_bounds: crate::simulation::protocol::history::test_kit::proof_bounds(
+                        &source_subject.model.proof_bounds,
+                    ),
                 },
                 protocol: "Undeclared".to_owned(),
                 over: source_subject.over.clone(),

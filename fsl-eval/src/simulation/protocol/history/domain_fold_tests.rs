@@ -32,11 +32,7 @@ fn unwind() -> ExpansionStop {
         kernel: None,
     }
 }
-fn attempt(
-    system: ProtocolSystem<'_, Sc>,
-    retained: u64,
-    cancel_after: Option<usize>,
-) -> Attempt {
+fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, cancel_after: Option<usize>) -> Attempt {
     let bounds = crate::simulation::test_route::bounds();
     let ctx = crate::simulation::test_route::root(&bounds);
     let expected: Vec<_> = (0..system.over_values.len())

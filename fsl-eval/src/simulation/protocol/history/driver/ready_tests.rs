@@ -24,7 +24,10 @@ fn source_and_strict_bare_copy_admits_thread_only_after_its_actual_children() {
             let mut producers = Producers::new(&setup);
             let value = system
                 .over_values
-                .nth(0, &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+                .nth(
+                    0,
+                    &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                )
                 .expect("the stored OVER value builds under the fixture bounds")
                 .expect("original stored OVER");
             assert!(matches!(value, Value::Boolean(_)));

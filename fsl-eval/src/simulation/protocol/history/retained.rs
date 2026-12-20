@@ -242,8 +242,8 @@ impl<'owner> LogicalValueRetention<'owner> {
         node: &NodeKey,
     ) -> Result<(), ProjectionStop> {
         let checkpoint = self.seen.len();
-        let result = work(self.owner)
-            .and_then(|()| self.node_with_storage(node, NodeStorage::Constructed));
+        let result =
+            work(self.owner).and_then(|()| self.node_with_storage(node, NodeStorage::Constructed));
         if result.is_err() {
             self.seen.truncate(checkpoint);
         }
@@ -1836,8 +1836,8 @@ fn overflow() -> ProjectionStop {
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        admit_text, text_from_str, Bounds, Cancel, Decimal, Outcome, StorageBudget, StorageClass,
-        TextPayload, TextProfile, TextType, ValueLimits,
+        admit_text, text_from_str, Bounds, Cancel, Outcome, StorageBudget, StorageClass,
+        TextProfile, TextType, ValueLimits,
     };
     use fsl_foundation::budget::BudgetStop;
     use fsl_foundation::Setting;
@@ -1859,7 +1859,8 @@ mod tests {
     }
 
     fn literal() -> Value {
-        let payload = crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
+        let payload =
+            crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("text bounds");
         let bounds = Bounds::new(limits(), Cancel::new());
         let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
@@ -1936,7 +1937,9 @@ mod tests {
             };
             Value::Text(text)
         };
-        let decimal = Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(1200, 2));
+        let decimal = Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(
+            1200, 2,
+        ));
         for value in [
             crate::simulation::protocol::history::test_kit::string("é"),
             crate::simulation::protocol::history::test_kit::bytes(&[0, 1, 2]),
@@ -1944,7 +1947,12 @@ mod tests {
             native_runtime(TextProfile::UnicodeScalars),
             native_runtime(TextProfile::Nfc),
             decimal,
-            crate::test_support::option(ValueType::String, Some(crate::simulation::protocol::history::test_kit::string(&"child".repeat(16)))),
+            crate::test_support::option(
+                ValueType::String,
+                Some(crate::simulation::protocol::history::test_kit::string(
+                    &"child".repeat(16),
+                )),
+            ),
         ] {
             let request = Cancel::new();
             let retained = DiagnosticBudget::new(1_000_000, limits(), &request);
@@ -2090,8 +2098,16 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn nested_node_storage_remains_pinned_across_root_promotions() {
-        let child = crate::simulation::protocol::history::test_kit::node_key("p", vec![PathSegment::Text("leaf".into())], 0);
-        let parent = crate::simulation::protocol::history::test_kit::node_key("p", vec![PathSegment::Node(child.clone())], 0);
+        let child = crate::simulation::protocol::history::test_kit::node_key(
+            "p",
+            vec![PathSegment::Text("leaf".into())],
+            0,
+        );
+        let parent = crate::simulation::protocol::history::test_kit::node_key(
+            "p",
+            vec![PathSegment::Node(child.clone())],
+            0,
+        );
         let parent_value = crate::simulation::protocol::history::test_kit::population(parent);
         let child_value = crate::simulation::protocol::history::test_kit::population(child);
         let owner = DiagnosticBudget::new(16384, limits(), &Cancel::new());
@@ -2107,7 +2123,13 @@ mod tests {
             2,
             "the child already owns a pinned ledger entry"
         );
-        let equal_distinct = crate::simulation::protocol::history::test_kit::population(crate::simulation::protocol::history::test_kit::node_key("p", vec![PathSegment::Text("leaf".into())], 0),);
+        let equal_distinct = crate::simulation::protocol::history::test_kit::population(
+            crate::simulation::protocol::history::test_kit::node_key(
+                "p",
+                vec![PathSegment::Text("leaf".into())],
+                0,
+            ),
+        );
         assert!(retention.retain(&equal_distinct).is_ok());
         assert_eq!(
             retention.seen.len(),
@@ -2153,14 +2175,19 @@ mod tests {
     #[test]
     fn native_storage_and_decimal_provenance_do_not_change_logical_cost() {
         let mut usage = Vec::new();
-        for value in [crate::simulation::protocol::history::test_kit::string("same"), crate::simulation::protocol::history::test_kit::string("same")] {
+        for value in [
+            crate::simulation::protocol::history::test_kit::string("same"),
+            crate::simulation::protocol::history::test_kit::string("same"),
+        ] {
             let owner = DiagnosticBudget::new(4096, limits(), &Cancel::new());
             assert!(LogicalValueRetention::new(&owner).retain(&value).is_ok());
             usage.push(owner.usage());
         }
         assert_eq!(usage[0], usage[1]);
 
-        let decimal = Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(1200, 2));
+        let decimal = Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(
+            1200, 2,
+        ));
         let Value::Decimal(original) = &decimal else {
             panic!("native Decimal");
         };
@@ -2183,14 +2210,24 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn storage_collection_pins_actual_child_and_keeps_unseen_baseline_unpaid() {
-        let child = crate::simulation::protocol::history::test_kit::node_key("child", vec![PathSegment::Text("leaf".into())], 0);
-        let parent = crate::simulation::protocol::history::test_kit::node_key("parent", vec![PathSegment::Node(child.clone())], 0);
+        let child = crate::simulation::protocol::history::test_kit::node_key(
+            "child",
+            vec![PathSegment::Text("leaf".into())],
+            0,
+        );
+        let parent = crate::simulation::protocol::history::test_kit::node_key(
+            "parent",
+            vec![PathSegment::Node(child.clone())],
+            0,
+        );
         let child_address = child.package().as_ptr() as usize;
         let parent_address = parent.package().as_ptr() as usize;
         let owner = DiagnosticBudget::new(1_000_000, limits(), &Cancel::new());
         let mut retained = LogicalValueRetention::new(&owner);
         retained
-            .retain(&crate::simulation::protocol::history::test_kit::population(parent,))
+            .retain(&crate::simulation::protocol::history::test_kit::population(
+                parent,
+            ))
             .expect("parent retains actual child graph");
         retained.begin_mark();
         retained.mark_node(&child).expect("actual child root");
@@ -2206,7 +2243,11 @@ mod tests {
             "dead parent payload entry is released"
         );
         assert!(retained.seen.iter().any(|entry| matches!(entry, Seen::NodeAnchor(key) if key.package().as_ptr() as usize == child_address)), "surviving descendant has its own paid original strong pin");
-        let unseen = crate::simulation::protocol::history::test_kit::node_key("baseline", vec![PathSegment::Node(child.clone())], 0);
+        let unseen = crate::simulation::protocol::history::test_kit::node_key(
+            "baseline",
+            vec![PathSegment::Node(child.clone())],
+            0,
+        );
         let unseen_address = unseen.package().as_ptr() as usize;
         retained.begin_mark();
         retained

@@ -130,7 +130,6 @@ fn fresh_native_family_retains_original_box_point_and_unavailable_projection_aft
     });
 }
 
-
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn public_fixed_and_real_source_bare_complete_paths_do_not_invoke_family_projection() {

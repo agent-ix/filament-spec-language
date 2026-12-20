@@ -3,9 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{
-    BoundViolation, Cancel, CardinalityBound, CollectionKind, Refusal, Value,
-};
+use filament_exact::{BoundViolation, Cancel, CardinalityBound, CollectionKind, Refusal, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
@@ -188,25 +186,26 @@ invariant SkipWalk using v on M::ConfigVersion at current {
             let declarations = bare
                 .clock_declaration_table(&kit.0, &kit.1)
                 .expect("package declarations");
-            let package_result = evaluate_prepared_package_state_clause_frame_with_points_diagnostic(
-                world,
-                &declarations,
-                &projected,
-                &facts,
-                frame(
+            let package_result =
+                evaluate_prepared_package_state_clause_frame_with_points_diagnostic(
+                    world,
+                    &declarations,
+                    &projected,
                     &facts,
-                    projection
-                        .frame_slots()
-                        .max(projected.clause.parameters().len()),
-                ),
-                (
-                    &mut super::super::admission::diagnostic_context(&owner),
-                    SESSION,
-                    IdentityLimits::default(),
-                ),
-                (&owner, &package_points),
-            )
-            .expect("package diagnostic invocation");
+                    frame(
+                        &facts,
+                        projection
+                            .frame_slots()
+                            .max(projected.clause.parameters().len()),
+                    ),
+                    (
+                        &mut super::super::admission::diagnostic_context(&owner),
+                        SESSION,
+                        IdentityLimits::default(),
+                    ),
+                    (&owner, &package_points),
+                )
+                .expect("package diagnostic invocation");
 
             for (route, result) in [("source", source_result), ("package", package_result)] {
                 let DiagnosticEvaluation::Stopped {

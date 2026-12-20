@@ -16,7 +16,6 @@ use fsl_semantics::model::object_environment::{
 };
 use ix_trace_rs::trace;
 
-use super::admission::ProjectionStop;
 use super::bindings::Binding;
 use super::producer::{ProducerIndex, Producers, Site};
 use super::source::{Source, SourceStop};
@@ -54,7 +53,10 @@ pub(super) fn assert_values_equal(actual: &[Value], expected: &[Value]) {
 pub(super) fn with_fixture(run: impl FnOnce(&CheckedPackage, Value, ReferenceOrigins)) {
     let (bounds, storage) = super::test_kit::kit();
     let models = fsl_model_intake::package_input(
-        [include_bytes!("../../../../../examples/config-version/model.semantic-ir.json").as_slice()],
+        [
+            include_bytes!("../../../../../examples/config-version/model.semantic-ir.json")
+                .as_slice(),
+        ],
         &bounds,
         &storage,
     )
@@ -339,7 +341,7 @@ fn native_source_frame_metadata_bounds_preserve_the_detecting_node() {
         let expected = body.root().location().clone();
         let run = |retained| {
             let request = Cancel::new();
-                let owner = DiagnosticBudget::new(retained, LIMITS, &request);
+            let owner = DiagnosticBudget::new(retained, LIMITS, &request);
             let result = crate::value::evaluate_protocol_slot_diagnostic(
                 source,
                 body,

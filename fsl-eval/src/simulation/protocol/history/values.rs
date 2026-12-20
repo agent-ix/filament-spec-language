@@ -522,7 +522,10 @@ impl<'owner> NativeValues<'owner> {
             return Ok(None);
         };
         self.retained.retain_copy(value.as_ref())?;
-        Ok(Some(value.as_ref().checked_copy(self.owner.bounds(), self.owner.workspace())?))
+        Ok(Some(value.as_ref().checked_copy(
+            self.owner.bounds(),
+            self.owner.workspace(),
+        )?))
     }
 }
 
@@ -691,8 +694,8 @@ fn size_overflow() -> ProjectionStop {
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        admit_text, Cancel, ClockPlaceReference, Decimal, Integer, NodeKey, Outcome, PathSegment,
-        ValueLimits, TextPayload, TextProfile, TextProvenance, TextType, UniverseId, ValueArc,
+        admit_text, Cancel, ClockPlaceReference, Integer, NodeKey, Outcome, PathSegment,
+        TextProfile, TextProvenance, TextType, ValueArc, ValueLimits,
     };
     use fsl_foundation::budget::BudgetStop;
     use fsl_foundation::diagnostic::LimitExceeded;
@@ -723,7 +726,10 @@ mod tests {
         for bound in [0, 65536] {
             let request = Cancel::new();
             let owner = DiagnosticBudget::new(bound, limits(), &request);
-            let payload = crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
+            let payload = crate::simulation::protocol::history::test_kit::text_payload(
+                "a",
+                Some(r#""\u0061""#),
+            );
             let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("text bounds");
             let Outcome::Completed(produced) =
                 admit_text(&payload, &kind, owner.bounds(), owner.workspace())
@@ -820,7 +826,9 @@ mod tests {
             );
 
             let decimal = arena
-                .promote(Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(1200, 2)))
+                .promote(Value::Decimal(
+                    crate::simulation::protocol::history::test_kit::decimal(1200, 2),
+                ))
                 .expect("original Decimal promotion");
             let Value::Decimal(frame) = arena
                 .frame_value(decimal)
@@ -837,7 +845,11 @@ mod tests {
             assert_eq!(frame.normalized().coefficient(), &Integer::from(12_i64));
             assert_eq!(frame.normalized().scale(), 0);
 
-            let universe_key = crate::simulation::protocol::history::test_kit::node_key("native-component", vec![PathSegment::Text("Clock".into())], 7);
+            let universe_key = crate::simulation::protocol::history::test_kit::node_key(
+                "native-component",
+                vec![PathSegment::Text("Clock".into())],
+                7,
+            );
             let place = "place/v2/5b5d/226b22/5b5d/5b5b226669656c64225d5d/5b5d";
             let clock = {
                 ClockPlaceReference::new(
@@ -903,17 +915,20 @@ mod tests {
         owner.cancel(filament_exact::CancelCause::Deadline);
         let mut values = NativeValues::new(&owner);
         let mut calls = 0;
-        let mut stopped = |_: &mut crate::context::EvalContext<'_>,
-                           _: filament_eval::SessionLimits,
-                           admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-            calls += 1;
-            source
-                .checked_copy(admission.bounds(), admission.storage())
-                .map(Some)
-                .map_err(|stop| {
-                    crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))
-                })
-        };
+        let mut stopped =
+            |_: &mut crate::context::EvalContext<'_>,
+             _: filament_eval::SessionLimits,
+             admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
+                calls += 1;
+                source
+                    .checked_copy(admission.bounds(), admission.storage())
+                    .map(Some)
+                    .map_err(|stop| {
+                        crate::simulation::model::ModelKeyExpansionError::Key(
+                            ModelKeyError::Stopped(stop),
+                        )
+                    })
+            };
         let result = values.construct_value(&mut stopped, CONSTRUCTION_SESSION);
         assert!(matches!(
             result,
@@ -929,27 +944,31 @@ mod tests {
 
         let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
         let mut values = NativeValues::new(&owner);
-        let mut no_datum = |_: &mut crate::context::EvalContext<'_>,
-                            _: filament_eval::SessionLimits,
-                            _: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-            Ok(None)
-        };
+        let mut no_datum =
+            |_: &mut crate::context::EvalContext<'_>,
+             _: filament_eval::SessionLimits,
+             _: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
+                Ok(None)
+            };
         assert!(matches!(
             values.construct_value(&mut no_datum, CONSTRUCTION_SESSION),
             Ok(None)
         ));
         assert_eq!(owner.usage().retained_bytes, 0);
 
-        let mut build = |_: &mut crate::context::EvalContext<'_>,
-                         _: filament_eval::SessionLimits,
-                         admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-            source
-                .checked_copy(admission.bounds(), admission.storage())
-                .map(Some)
-                .map_err(|stop| {
-                    crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))
-                })
-        };
+        let mut build =
+            |_: &mut crate::context::EvalContext<'_>,
+             _: filament_eval::SessionLimits,
+             admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
+                source
+                    .checked_copy(admission.bounds(), admission.storage())
+                    .map(Some)
+                    .map_err(|stop| {
+                        crate::simulation::model::ModelKeyExpansionError::Key(
+                            ModelKeyError::Stopped(stop),
+                        )
+                    })
+            };
         let Some(Value::Text(text)) = values
             .construct_value(&mut build, CONSTRUCTION_SESSION)
             .expect("native scalar construction")
@@ -970,11 +989,12 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn storage_collection_releases_dead_parent_and_preserves_original_native_datum() {
-        use filament_exact::{OptionValue, ValueType};
+        use filament_exact::ValueType;
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native type");
-        let payload = crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
+        let payload =
+            crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
         let Outcome::Completed(text) =
             admit_text(&payload, &kind, owner.bounds(), owner.workspace())
         else {
@@ -1059,7 +1079,7 @@ mod tests {
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
     #[test]
     fn storage_collection_zero_remaining_and_exact_bounds_are_transactional() {
-        use filament_exact::{OptionValue, ValueType};
+        use filament_exact::ValueType;
         let run = |bound| {
             let owner = DiagnosticBudget::new(bound, construction_limits(), &Cancel::new());
             let mut values = NativeValues::new(&owner);
@@ -1158,14 +1178,16 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn storage_collection_does_not_recharge_held_payload_lengths() {
-        use filament_exact::{OptionValue, ValueType};
+        use filament_exact::ValueType;
         let run = |length| {
             let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &Cancel::new());
             let mut values = NativeValues::new(&owner);
             let index = values
                 .promote(crate::test_support::option(
                     ValueType::String,
-                    Some(crate::simulation::protocol::history::test_kit::string(&"x".repeat(length))),
+                    Some(crate::simulation::protocol::history::test_kit::string(
+                        &"x".repeat(length),
+                    )),
                 ))
                 .expect("original supplied native payload");
             let mut origins = super::super::origins::LogicalOriginRetention::new(&owner);
@@ -1228,12 +1250,13 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn storage_collection_uses_explicit_baseline_value_and_type_roots() {
-        use filament_exact::{OptionValue, ValueType};
+        use filament_exact::ValueType;
         let baseline_value = crate::test_support::option_none(ValueType::Boolean);
         let Value::Option(value_arc) = &baseline_value else {
             panic!("native baseline value");
         };
-        let baseline_type = crate::simulation::protocol::history::test_kit::option_type(ValueType::Boolean);
+        let baseline_type =
+            crate::simulation::protocol::history::test_kit::option_type(ValueType::Boolean);
         let holder =
             crate::test_support::option_none(crate::test_support::copy_type(&baseline_type));
         let Value::Option(holder_arc) = &holder else {
@@ -1291,7 +1314,8 @@ mod tests {
     }
 
     fn original_text_choice_source() -> Value {
-        let payload = crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
+        let payload =
+            crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native type");
         let (bounds, storage) = (
             filament_exact::Bounds::new(construction_limits(), Cancel::new()),
@@ -1318,12 +1342,18 @@ mod tests {
         let receiver_type = clause.context();
         let (bounds, storage) = crate::simulation::protocol::history::test_kit::kit();
         let instances = system
-            .instances(&ValueType::Reference(receiver_type.clone()), &bounds, &storage)
+            .instances(
+                &ValueType::Reference(receiver_type.clone()),
+                &bounds,
+                &storage,
+            )
             .expect("actual source receiver population");
         assert_eq!(instances.len(), 1);
         let instance = instances.first().expect("actual sole source member");
-        let population = crate::simulation::protocol::history::test_kit::population_node_key(&instance.population)
-            .expect("the original selected population declaration key");
+        let population = crate::simulation::protocol::history::test_kit::population_node_key(
+            &instance.population,
+        )
+        .expect("the original selected population declaration key");
         let reference = system
             .bound_reference(receiver_type.clone(), instance, &bounds, &storage)
             .expect("the reference fits the fixture bounds")
@@ -1610,7 +1640,6 @@ mod tests {
     #[trace("FR-226-AC-9", "FR-226-AC-13")]
     #[test]
     fn whole_runtime_copy_admission_keeps_original_native_data_and_shared_once_costs() {
-        use filament_exact::OptionValue;
         let (reference, _) = original_source_reference();
         for source in [
             original_text_choice_source(),
@@ -1707,13 +1736,13 @@ mod tests {
             owner.cancel(filament_exact::CancelCause::Requested);
             let mut actual = NativeValues::new(&owner);
             let stopped = actual.admit_value_copy(&source);
-                assert!(matches!(
-                    stopped,
-                    Err(ProjectionStop::Owned(BudgetStop::Cancelled(
-                        filament_exact::CancelCause::Requested
-                    )))
-                ));
-                assert_eq!(owner.usage().retained_bytes, 0);
+            assert!(matches!(
+                stopped,
+                Err(ProjectionStop::Owned(BudgetStop::Cancelled(
+                    filament_exact::CancelCause::Requested
+                )))
+            ));
+            assert_eq!(owner.usage().retained_bytes, 0);
             assert!(actual.values.is_empty());
         }
     }

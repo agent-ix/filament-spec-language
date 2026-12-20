@@ -3,8 +3,8 @@
 //! comparison. These do not substitute for the connected H route controls.
 
 use filament_exact::{
-    admit_text, Cancel, CancelCause, CollectionKind, Decimal, Integer, LimitKind, OptionValue,
-    Outcome, ValueLimits, TextPayload, TextProfile, TextType, Value, ValueType,
+    admit_text, Cancel, CancelCause, CollectionKind, Outcome, TextProfile, TextType, Value,
+    ValueLimits, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
@@ -74,10 +74,14 @@ fn proof_keeps_original_literal_decimal_and_option_type_metadata() {
         "comparison changes no payload"
     );
     let raw = values
-        .promote(Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(1200, 2)))
+        .promote(Value::Decimal(
+            crate::simulation::protocol::history::test_kit::decimal(1200, 2),
+        ))
         .expect("decimal");
     let canonical = values
-        .promote(Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(12, 0)))
+        .promote(Value::Decimal(
+            crate::simulation::protocol::history::test_kit::decimal(12, 0),
+        ))
         .expect("decimal");
     assert!(!values
         .proof_equal(raw, canonical)
@@ -172,9 +176,7 @@ fn proof_comparison_obeys_its_actual_retained_boundaries() {
     );
     assert!(usage.retained_bytes < n);
     for bound in [n, n + 1] {
-        assert!(probe(bound)
-            .0
-            .expect("exact native retained boundary"));
+        assert!(probe(bound).0.expect("exact native retained boundary"));
     }
 }
 

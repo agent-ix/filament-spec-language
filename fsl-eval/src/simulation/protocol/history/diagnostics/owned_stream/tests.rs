@@ -76,10 +76,11 @@ fn public_owned_entry_preserves_real_source_and_bare_complete_and_context_exhaus
         for mut system in [source, bare] {
             system.model = system
                 .model
-                .with_initial_states(std::iter::empty::<(
-                    fsl_semantics::model::state::ModelState,
-                    fsl_semantics::model::observation::SelectedAnchor,
-                )>(),
+                .with_initial_states(
+                    std::iter::empty::<(
+                        fsl_semantics::model::state::ModelState,
+                        fsl_semantics::model::observation::SelectedAnchor,
+                    )>(),
                     &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
                 )
                 .expect("actual original explicitly exhausted initial image");
@@ -152,10 +153,11 @@ fn real_native_availability_survives_a_later_point_projection_denial() {
         for mut system in [source, bare] {
             system.model = system
                 .model
-                .with_initial_states(std::iter::empty::<(
-                    fsl_semantics::model::state::ModelState,
-                    fsl_semantics::model::observation::SelectedAnchor,
-                )>(),
+                .with_initial_states(
+                    std::iter::empty::<(
+                        fsl_semantics::model::state::ModelState,
+                        fsl_semantics::model::observation::SelectedAnchor,
+                    )>(),
                     &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
                 )
                 .expect("original explicitly exhausted initial image");

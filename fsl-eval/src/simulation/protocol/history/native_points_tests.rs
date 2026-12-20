@@ -38,9 +38,8 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
                 .protocol("Frames")
                 .expect("original checked protocol");
             let body = &protocol.obligations().captures()[2].initializer();
-            let points =
-                prepare_source_points(source.checked(), &[body], &owner, &mut producers)
-                    .unwrap_or_else(|_| panic!("actual original prefrontier point preparation"));
+            let points = prepare_source_points(source.checked(), &[body], &owner, &mut producers)
+                .unwrap_or_else(|_| panic!("actual original prefrontier point preparation"));
             let observation = ObjectEnvironment::default();
             let native = Source {
                 evaluator: source,
@@ -82,17 +81,20 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
             let result = super::operation::with_clause_storage(&failed, original, &mut || {
                 let result = producers.construct_value(
                     &mut |_, _, admission| {
-                        let _slot = admission
-                            .storage()
-                            .reserve(
-                                u64::try_from(std::mem::size_of::<crate::value::ClauseSetOutcome>())
+                        let _slot =
+                            admission
+                                .storage()
+                                .reserve(
+                                    u64::try_from(std::mem::size_of::<
+                                        crate::value::ClauseSetOutcome,
+                                    >())
                                     .expect("one native slot"),
-                            )
-                            .map_err(|stop| {
-                                crate::simulation::model::ModelKeyExpansionError::Key(
-                                    crate::simulation::model::ModelKeyError::Stopped(stop),
                                 )
-                            })?;
+                                .map_err(|stop| {
+                                    crate::simulation::model::ModelKeyExpansionError::Key(
+                                        crate::simulation::model::ModelKeyError::Stopped(stop),
+                                    )
+                                })?;
                         seen.push(crate::value::ClauseSetOutcome::Undecided);
                         Ok(None)
                     },
@@ -204,9 +206,8 @@ fn native_source_point_port_accepts_original_and_rejects_equal_foreign_authoriti
             let body = &original_protocol.obligations().captures()[1].initializer();
             let foreign_body = &foreign_protocol.obligations().captures()[1].initializer();
             assert_eq!(body.root().location(), foreign_body.root().location());
-            let points =
-                prepare_source_points(source.checked(), &[body], &owner, &mut producers)
-                    .unwrap_or_else(|_| panic!("same real source-point preparer and retainer"));
+            let points = prepare_source_points(source.checked(), &[body], &owner, &mut producers)
+                .unwrap_or_else(|_| panic!("same real source-point preparer and retainer"));
             let observation = ObjectEnvironment::default();
             let result = evaluate_actual_points(
                 source,
@@ -299,9 +300,8 @@ fn native_source_point_refill_keeps_original_lazy_read_location_and_cause() {
             .iter()
             .map(|capture| capture.initializer())
             .collect();
-        let points =
-            prepare_source_points(source.checked(), &bodies, &owner, &mut producers)
-                .unwrap_or_else(|_| panic!("actual original point table"));
+        let points = prepare_source_points(source.checked(), &bodies, &owner, &mut producers)
+            .unwrap_or_else(|_| panic!("actual original point table"));
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
             .expect("actual over root");
@@ -395,22 +395,18 @@ fn native_source_point_preparation_and_vm_share_exact_retained_bounds() {
             let owner = DiagnosticBudget::new(retained, LIMITS, &request);
             let mut producers = Producers::new(&owner);
             let observation = ObjectEnvironment::default();
-            let result = match prepare_source_points(
-                source.checked(),
-                &[body],
-                &owner,
-                &mut producers,
-            ) {
-                Ok(points) => evaluate_actual_points(
-                    source,
-                    body,
-                    empty_frame(),
-                    &observation,
-                    (SESSION, IdentityLimits::default()),
-                    (&owner, &points, &mut producers),
-                ),
-                Err(original) => Err(original),
-            };
+            let result =
+                match prepare_source_points(source.checked(), &[body], &owner, &mut producers) {
+                    Ok(points) => evaluate_actual_points(
+                        source,
+                        body,
+                        empty_frame(),
+                        &observation,
+                        (SESSION, IdentityLimits::default()),
+                        (&owner, &points, &mut producers),
+                    ),
+                    Err(original) => Err(original),
+                };
             (result, owner.usage())
         };
         let (measured, usage) = run(100_000_000);
@@ -467,12 +463,8 @@ fn native_local_reference_and_origin_copies_use_the_request_retainer_before_clon
             let owner = DiagnosticBudget::new(retained, LIMITS, &request);
             let mut producers = Producers::new(&owner);
             let result = (|| {
-                let points = prepare_source_points(
-                    source.checked(),
-                    &[body],
-                    &owner,
-                    &mut producers,
-                )?;
+                let points =
+                    prepare_source_points(source.checked(), &[body], &owner, &mut producers)?;
                 let input = producers
                     .promote(Site::Over, Some(input), input_origins, &[])
                     .map_err(super::native::Stop::Projection)?;
@@ -560,9 +552,8 @@ fn native_clause_point_moves_across_later_true_and_is_discarded_after_native_fal
             .iter()
             .map(|entry| entry.initializer())
             .collect();
-        let points =
-            prepare_source_points(source.checked(), &bodies, &owner, &mut producers)
-                .unwrap_or_else(|_| panic!("the actual native point preparer"));
+        let points = prepare_source_points(source.checked(), &bodies, &owner, &mut producers)
+            .unwrap_or_else(|_| panic!("the actual native point preparer"));
         let over = producers
             .promote(Site::Over, Some(value), origins, &[])
             .unwrap();
@@ -728,13 +719,8 @@ fn native_join_point_port_keeps_original_function_authority_and_native_boolean()
     producers
         .retain_prepared_node(&function)
         .unwrap_or_else(|_| panic!("same actual prepared function root"));
-    let points = prepare_source_points(
-        world.package.checked(),
-        &[],
-        &owner,
-        &mut producers,
-    )
-    .unwrap_or_else(|_| panic!("same original function point preparer"));
+    let points = prepare_source_points(world.package.checked(), &[], &owner, &mut producers)
+        .unwrap_or_else(|_| panic!("same original function point preparer"));
     for (argument, expected) in [(false, true), (true, false)] {
         let result = world
             .package
@@ -821,13 +807,8 @@ protocol Named using p over (c: M::Cell) on origin {
     producers
         .retain_prepared_node(&function)
         .unwrap_or_else(|_| panic!("actual source metadata retained"));
-    let points = prepare_source_points(
-        world.package.checked(),
-        &[],
-        &owner,
-        &mut producers,
-    )
-    .unwrap_or_else(|_| panic!("actual original family source points"));
+    let points = prepare_source_points(world.package.checked(), &[], &owner, &mut producers)
+        .unwrap_or_else(|_| panic!("actual original family source points"));
     let result = world
         .package
         .evaluate_join_predicate_with_points_diagnostic(
@@ -939,12 +920,7 @@ fn unavailable_sequence_request(missing_indices: &[usize]) {
         producers
             .retain_prepared_node(&function)
             .unwrap_or_else(|_| panic!("native function retention"));
-        let prepared = prepare_source_points(
-            world.package.checked(),
-            &[],
-            &owner,
-            &mut producers,
-        );
+        let prepared = prepare_source_points(world.package.checked(), &[], &owner, &mut producers);
         let points = prepared.unwrap_or_else(|stop| match stop {
             super::native::Stop::Frame(original) => {
                 panic!("original point frame refusal: {original:?}")

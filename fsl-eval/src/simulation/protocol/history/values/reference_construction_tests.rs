@@ -34,12 +34,7 @@ fn unwind() -> ExpansionStop {
     }
 }
 
-fn attempt(
-    package_route: bool,
-    retained: u64,
-    cancelled: bool,
-    late_cancel: bool,
-) -> Attempt {
+fn attempt(package_route: bool, retained: u64, cancelled: bool, late_cancel: bool) -> Attempt {
     let mut actual = None;
     fixture("Reference<M::ConfigVersion>", |source, bare| {
         let system = if package_route { bare } else { source };

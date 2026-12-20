@@ -156,12 +156,7 @@ fn native_input_preparation_preserves_zero_exact_preconsumed_work_storage_and_ow
                 fsl_foundation::diagnostic::DiagnosticFrameError::Fault(_)
             ))
         ));
-        assert_eq!(
-            other.usage(),
-            DiagnosticUsage {
-                retained_bytes: 0,
-            }
-        );
+        assert_eq!(other.usage(), DiagnosticUsage { retained_bytes: 0 });
     });
 }
 
@@ -210,12 +205,7 @@ fn actual_source_and_bare_factories_prove_empty_endpoints_without_missing_o_or_o
             assert!(completion.warnings.is_empty());
             assert!(completion.stop.is_none());
             assert!(at.is_none());
-            assert_eq!(
-                owner.usage(),
-                DiagnosticUsage {
-                    retained_bytes: 0,
-                }
-            );
+            assert_eq!(owner.usage(), DiagnosticUsage { retained_bytes: 0 });
             assert_eq!(
                 request.tripped(),
                 None,
@@ -289,13 +279,9 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
                 &Cancel::new(),
             );
             let mut producers = Producers::new(&owner);
-            let points = super::prepare_source_points(
-                source.checked(),
-                &[],
-                &owner,
-                &mut producers,
-            )
-            .unwrap_or_else(|_| panic!("actual native point preparation"));
+            let points =
+                super::prepare_source_points(source.checked(), &[], &owner, &mut producers)
+                    .unwrap_or_else(|_| panic!("actual native point preparation"));
             let prepared_bytes = owner.usage().retained_bytes;
             let mut first = None;
             points
@@ -330,13 +316,9 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
                 &Cancel::new(),
             );
             let mut producers = Producers::new(&owner);
-            let points = super::prepare_source_points(
-                source.checked(),
-                &[],
-                &owner,
-                &mut producers,
-            )
-            .unwrap_or_else(|_| panic!("same actual point setup fits measured prefix"));
+            let points =
+                super::prepare_source_points(source.checked(), &[], &owner, &mut producers)
+                    .unwrap_or_else(|_| panic!("same actual point setup fits measured prefix"));
             assert_eq!(owner.usage().retained_bytes, prepared_bytes);
             let mut called = 0;
             let result = super::prepare_wire_points(&points, &owner, &mut |_, origin, owner| {
@@ -385,17 +367,9 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
 #[trace("FR-226-AC-13")]
 #[test]
 fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
-    fn inspect(
-        model: crate::simulation::model::ModelSystem<'_>,
-        bytes: u64,
-        allocations: u64,
-    ) {
+    fn inspect(model: crate::simulation::model::ModelSystem<'_>, bytes: u64, allocations: u64) {
         let verdict = Cancel::new();
-        let owner = DiagnosticBudget::new(
-            bytes,
-            super::super::source_tests::LIMITS,
-            &verdict,
-        );
+        let owner = DiagnosticBudget::new(bytes, super::super::source_tests::LIMITS, &verdict);
         let mut outcome = None;
         let observed = crate::test_support::count_allocations(|| {
             outcome = Some(model.for_diagnostics_with_budget(

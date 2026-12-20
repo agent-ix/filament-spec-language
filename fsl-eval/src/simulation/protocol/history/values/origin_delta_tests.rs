@@ -7,9 +7,7 @@ use super::super::origins::LogicalOriginRetention;
 use super::super::source_tests::LIMITS;
 use super::{BaselineRoots, ConstructionAdmission, NativeValues};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{
-    Cancel, CancelCause, CollectionKind, EffectiveId, NodeKey, OriginalDeclarationKey,
-};
+use filament_exact::{Cancel, CancelCause, CollectionKind, EffectiveId, NodeKey};
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
@@ -36,12 +34,7 @@ fn request_delta(grant: u64, late_cancel: bool) -> (Result<(), ProjectionStop>, 
     let result = (|| {
         ledger.register_indices_with_retainer(&original, None, &mut native.retained)?;
         ledger.retain(&origins, &mut native)?;
-        let mut rows = Some(rows(&mut native,
-            &population,
-            field_owner,
-            &origins,
-            "a",
-        )?);
+        let mut rows = Some(rows(&mut native, &population, field_owner, &origins, "a")?);
         let mut output = None;
         let result = native.construct_value_with_origins(
             &mut ledger,
@@ -189,12 +182,16 @@ fn request_origin_loan_preserves_real_bound_prefixes() {
 }
 
 fn input(blocked: bool) -> (NodeKey, EffectiveId, ReferenceOrigins) {
-    let population = crate::simulation::protocol::history::test_kit::population_node_key(&DeclarationKey {
-        package: "fixture/origin-delta".into(),
-        node: "ix://fixture/origin-delta/cells".into(),
-    })
-    .expect("actual original native P recipe");
-    let owner = crate::simulation::protocol::history::test_kit::effective_id("fixture/origin-delta", "Cell");
+    let population =
+        crate::simulation::protocol::history::test_kit::population_node_key(&DeclarationKey {
+            package: "fixture/origin-delta".into(),
+            node: "ix://fixture/origin-delta/cells".into(),
+        })
+        .expect("actual original native P recipe");
+    let owner = crate::simulation::protocol::history::test_kit::effective_id(
+        "fixture/origin-delta",
+        "Cell",
+    );
     let origins = if blocked {
         ReferenceOrigins::from_parts(
             Vec::new(),
@@ -347,7 +344,10 @@ fn native_constructed_delta_adopts_only_new_pins_not_paid_payload() {
         let key = "actual-holder".repeat(width);
         let name = "next".repeat(width);
         let (population, _, origins) = input(false);
-        let field_owner = crate::simulation::protocol::history::test_kit::effective_id("fixture/origin-delta", &"Cell".repeat(width));
+        let field_owner = crate::simulation::protocol::history::test_kit::effective_id(
+            "fixture/origin-delta",
+            &"Cell".repeat(width),
+        );
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
         let mut native = NativeValues::new(&owner);
@@ -359,15 +359,8 @@ fn native_constructed_delta_adopts_only_new_pins_not_paid_payload() {
         ledger
             .retain(&origins, &mut native)
             .expect("actual original view/backing/locus");
-        let rows = rows_named(
-            &mut native,
-            &population,
-            field_owner,
-            &origins,
-            &key,
-            &name,
-        )
-        .expect("actual funded input row");
+        let rows = rows_named(&mut native, &population, field_owner, &origins, &key, &name)
+            .expect("actual funded input row");
         ledger
             .validate_delta_inputs(&original, &rows, &mut native.retained)
             .expect("all real inputs known BEFORE factory");
@@ -474,11 +467,12 @@ fn unknown_backing_empty_locus_node_and_foreign_owner_stop_before_native_factory
             ),
             "node equality cannot confer another budget owner's authority"
         );
-        let unknown = crate::simulation::protocol::history::test_kit::population_node_key(&DeclarationKey {
-            package: "fixture/origin-delta".into(),
-            node: "ix://fixture/origin-delta/unknown".into(),
-        })
-        .expect("actual native different node");
+        let unknown =
+            crate::simulation::protocol::history::test_kit::population_node_key(&DeclarationKey {
+                package: "fixture/origin-delta".into(),
+                node: "ix://fixture/origin-delta/unknown".into(),
+            })
+            .expect("actual native different node");
         let row = vec![(
             unknown,
             "a".to_owned(),
@@ -576,8 +570,8 @@ fn constructed_delta_and_locus_survive_actual_baseline_then_release_on_gc() {
         .retain_indices(&original, None, &mut native)
         .expect("original roots");
     ledger.retain(&origins, &mut native).expect("input view");
-    let rows = rows(&mut native, &population, field_owner, &origins, "a")
-        .expect("known actual inputs");
+    let rows =
+        rows(&mut native, &population, field_owner, &origins, "a").expect("known actual inputs");
     let output = construct(&owner, &mut native, &mut ledger, &original, rows)
         .expect("real native constructor+same-owner adoption");
     let mut probe = Probe::default();
@@ -713,8 +707,7 @@ fn denied_constructed_delta_registration_rolls_back_all_new_parent_and_locus_pin
     ledger
         .retain(&origins, &mut native)
         .expect("actual input view");
-    let rows =
-        rows(&mut native, &population, field_owner, &origins, "a").expect("input row fits");
+    let rows = rows(&mut native, &population, field_owner, &origins, "a").expect("input row fits");
     ledger
         .validate_delta_inputs(&original, &rows, &mut native.retained)
         .expect("inputs already registered");

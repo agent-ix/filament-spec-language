@@ -82,7 +82,7 @@ mod tests {
     use crate::simulation::protocol::program::Program;
     use crate::simulation::protocol::Capacities;
     use crate::simulation::sampled::world::{Model, World};
-    use filament_exact::{Cancel, EffectiveId, OriginalDeclarationKey, Value, ValueType};
+    use filament_exact::{Cancel, Value, ValueType};
     use fsl_foundation::budget::{DiagnosticBudget, DiagnosticUsage};
     use fsl_semantics::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
     use ix_trace_rs::trace;
@@ -119,7 +119,13 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
             .protocol("Concurrent")
             .expect("checked on-each protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original native capacities");
-        let program = Program::new(&model, protocol, &capacities, &crate::simulation::test_route::root(&crate::simulation::test_route::bounds())).expect("original Program");
+        let program = Program::new(
+            &model,
+            protocol,
+            &capacities,
+            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+        )
+        .expect("original Program");
         assert!(program.activation.is_some());
         run(&model, &program, &world.package)
     }
@@ -140,11 +146,7 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
         );
         let (bounds, storage) = super::super::test_kit::kit();
         let instances = model
-            .instances(
-                &ValueType::Reference(declared.clone()),
-                &bounds,
-                &storage,
-            )
+            .instances(&ValueType::Reference(declared.clone()), &bounds, &storage)
             .expect("original admitted input instances");
         let instance = instances.first().expect("actual input c");
         let over_value = Value::Reference(
@@ -163,7 +165,10 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
         let evaluation = package
             .evaluate_protocol_slot(
                 body,
-                vec![Some(crate::test_support::copy(&over_value)), Some(Value::Boolean(trigger))],
+                vec![
+                    Some(crate::test_support::copy(&over_value)),
+                    Some(Value::Boolean(trigger)),
+                ],
                 &ObjectEnvironment::default(),
                 &mut ctx,
             )

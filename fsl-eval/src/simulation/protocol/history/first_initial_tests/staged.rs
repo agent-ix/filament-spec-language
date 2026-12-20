@@ -6,11 +6,11 @@ use super::*;
 use crate::simulation::protocol::history::admission::ProjectionStop;
 use crate::simulation::protocol::history::native::{self, Stop};
 use crate::simulation::protocol::history::values::BaselineRoots;
+use crate::simulation::protocol::LoadBufferingDiagnostics;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
 use filament_semantic_value::admission::PathStep;
 use fsl_semantics::model::observation::{AdmissionFailure, Observation};
-use crate::simulation::protocol::LoadBufferingDiagnostics;
 
 mod fixture;
 
@@ -65,12 +65,7 @@ fn parent_origins<'o>(
     origins
 }
 
-fn attempt(
-    model: ModelSystem<'_>,
-    retained: u64,
-    cancelled: bool,
-    gc: bool,
-) -> ClockAttempt {
+fn attempt(model: ModelSystem<'_>, retained: u64, cancelled: bool, gc: bool) -> ClockAttempt {
     assert_eq!(
         model.clock_bits.len(),
         1,
@@ -79,11 +74,15 @@ fn attempt(
     let clock = model.clock_bits[0].1.key.clone();
     let mut ordinary = model.generated_initial();
     let expected = ordinary
-        .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+        .pull(&crate::simulation::test_route::root(
+            &crate::simulation::test_route::bounds(),
+        ))
         .expect("original staged FIRST")
         .expect("staged state generation succeeds");
     let second = ordinary
-        .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+        .pull(&crate::simulation::test_route::root(
+            &crate::simulation::test_route::bounds(),
+        ))
         .expect("actual multi-member Clock-bit range")
         .expect("second state generation succeeds");
     drop(ordinary);
@@ -152,7 +151,11 @@ fn attempt(
         let kit = crate::simulation::protocol::history::test_kit::kit();
         let fields = model
             .reference_model()
-            .fields_shared(&state.state().populations[&population]["c1"].type_identity, &kit.0, &kit.1)
+            .fields_shared(
+                &state.state().populations[&population]["c1"].type_identity,
+                &kit.0,
+                &kit.1,
+            )
             .expect("declared native data")
             .expect("native fields");
         if let Some(field) = fields.iter().find(|field| field.key == clock) {
@@ -331,7 +334,9 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
         super::with_models(Input::Snapshot, |route, model| {
             let original = model
                 .generated_initial()
-                .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+                .pull(&crate::simulation::test_route::root(
+                    &crate::simulation::test_route::bounds(),
+                ))
                 .expect("original reader state")
                 .expect("fixture native state generation succeeds");
             let anchor = original.anchor().expect("original admitted anchor").clone();
@@ -353,9 +358,10 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                 .iter()
                 .find(|field| field.name == "versionNumber")
                 .expect("actual required Integer field");
-            object
-                .fields
-                .insert(field.key.clone(), crate::simulation::protocol::history::test_kit::boxed(Value::Boolean(true)));
+            object.fields.insert(
+                field.key.clone(),
+                crate::simulation::protocol::history::test_kit::boxed(Value::Boolean(true)),
+            );
             // Original public refinement-image route; explicitly unauthenticated.
             // The ORIGINAL observer must detect the genuine wrong-typed field.
             let model = model
@@ -399,10 +405,10 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
             let stream: crate::simulation::protocol::OwnedDiagnosticStream<()> = diagnostics
                 .produce_unprepared_model_context(
-                diagnostic,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                SESSION,
-            );
+                    diagnostic,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    SESSION,
+                );
             let projected = stream.try_into_projected().unwrap_or_else(|_| {
                 panic!("{route}: the production codec preserves the cached native O failure")
             });

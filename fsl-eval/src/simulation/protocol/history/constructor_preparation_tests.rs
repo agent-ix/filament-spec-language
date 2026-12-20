@@ -71,13 +71,17 @@ fn late_refusal<'a>(system: ProtocolSystem<'a, Sc>, subject: &'a ProtocolSubject
         {
             let bounds = crate::simulation::test_route::bounds();
             let mut ctx = crate::simulation::test_route::root(&bounds);
-            ProtocolSystem::new_with_preparation_recovery(model, subject, Sc, target, &mut ctx, finish);
+            ProtocolSystem::new_with_preparation_recovery(
+                model, subject, Sc, target, &mut ctx, finish,
+            );
         }
     } else {
         {
             let bounds = crate::simulation::test_route::bounds();
             let mut ctx = crate::simulation::test_route::root(&bounds);
-            ProtocolSystem::new_package_with_preparation_recovery(model, subject, Sc, target, &mut ctx, finish);
+            ProtocolSystem::new_package_with_preparation_recovery(
+                model, subject, Sc, target, &mut ctx, finish,
+            );
         }
     }
 }

@@ -4,7 +4,6 @@
 use super::*;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, V2ReadLimits};
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 
@@ -37,7 +36,8 @@ pub(super) fn with_models(mut run: impl FnMut(&str, ModelSystem<'_>)) {
         }));
     let bytes = serde_json::to_vec(&document).expect("native fixture declaration");
     let packages =
-        crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()]).expect("original model intake");
+        crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()])
+            .expect("original model intake");
     let parser = fsl_cst::ParserContext::new();
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";

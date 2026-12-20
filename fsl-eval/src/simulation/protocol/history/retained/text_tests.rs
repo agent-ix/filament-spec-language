@@ -3,7 +3,7 @@
 
 use filament_exact::{
     admit_text, text_from_str, Bounds, Cancel, Outcome, StorageBudget, StorageClass, Text,
-    TextPayload, TextProfile, TextProvenance, TextType, Value, ValueLimits,
+    TextProfile, TextProvenance, TextType, Value, ValueLimits,
 };
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_foundation::diagnostic::LimitExceeded;
@@ -31,7 +31,10 @@ fn native_text(profile: TextProfile, runtime: bool) -> Text {
     let completed = if runtime {
         text_from_str("e\u{301}", &kind, &bounds, &storage)
     } else {
-        let payload = crate::simulation::protocol::history::test_kit::text_payload("e\u{301}", Some(r#""e\u0301""#));
+        let payload = crate::simulation::protocol::history::test_kit::text_payload(
+            "e\u{301}",
+            Some(r#""e\u0301""#),
+        );
         admit_text(&payload, &kind, &bounds, &storage)
     };
     let Outcome::Completed(text) = completed else {

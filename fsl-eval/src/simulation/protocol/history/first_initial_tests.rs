@@ -134,16 +134,20 @@ fn with_models(input: Input, mut run: impl FnMut(&str, ModelSystem<'_>)) {
                         .model
                         .with_initial_states(
                             std::iter::empty::<(ModelState, SelectedAnchor)>(),
-                            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                            &crate::simulation::test_route::root(
+                                &crate::simulation::test_route::bounds(),
+                            ),
                         )
                         .expect("native refinement's explicit empty initial-state image");
                     run(route, model);
                 }
                 Input::Product => {
-                    let packages = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
-                        "../../../../../examples/config-version/model.semantic-ir.json"
-                    )
-                    .as_slice()])
+                    let packages = crate::simulation::protocol::history::test_kit::package_input([
+                        include_bytes!(
+                            "../../../../../examples/config-version/model.semantic-ir.json"
+                        )
+                        .as_slice(),
+                    ])
                     .expect("same actual model package input");
                     let documents = BTreeMap::new();
                     let population = system
@@ -153,24 +157,29 @@ fn with_models(input: Input, mut run: impl FnMut(&str, ModelSystem<'_>)) {
                         .expect("original selected declaration")
                         .key
                         .clone();
-                    let model = ModelSystem::new_for_initial_domain(ModelSimulationRequest {
-                        input: system.model.input().clone(),
-                        packages: &packages,
-                        snapshots: &documents,
-                        initial: Vec::new(),
-                        universes: vec![PopulationUniverse {
-                            population,
-                            keys: vec!["c1".to_owned(), "c2".to_owned()],
-                        }],
-                        limits: crate::simulation::model::SubjectRunLimits {
-                            normalization: ModelNormalizationLimits::default(),
-                            observation: ObservationLimits::default(),
-                            expansion: ExpansionLimits {
-                                max_candidates: 10_000,
+                    let model = ModelSystem::new_for_initial_domain(
+                        ModelSimulationRequest {
+                            input: system.model.input().clone(),
+                            packages: &packages,
+                            snapshots: &documents,
+                            initial: Vec::new(),
+                            universes: vec![PopulationUniverse {
+                                population,
+                                keys: vec!["c1".to_owned(), "c2".to_owned()],
+                            }],
+                            limits: crate::simulation::model::SubjectRunLimits {
+                                normalization: ModelNormalizationLimits::default(),
+                                observation: ObservationLimits::default(),
+                                expansion: ExpansionLimits {
+                                    max_candidates: 10_000,
+                                },
+                                emit: fsl_package::EmitLimits::fixture(),
                             },
-                            emit: fsl_package::EmitLimits::fixture(),
                         },
-                    }, &mut crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+                        &mut crate::simulation::test_route::root(
+                            &crate::simulation::test_route::bounds(),
+                        ),
+                    )
                     .expect("original complete finite product constructor");
                     run(route, model);
                 }
@@ -201,11 +210,15 @@ fn source_and_strict_bare_first_state_uses_original_native_order_and_custody() {
         with_models(input, |route, model| {
             let mut original = model.generated_initial();
             let expected = original
-                .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+                .pull(&crate::simulation::test_route::root(
+                    &crate::simulation::test_route::bounds(),
+                ))
                 .expect("ordinary native first member")
                 .expect("native first state generation succeeds");
             let second = original
-                .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+                .pull(&crate::simulation::test_route::root(
+                    &crate::simulation::test_route::bounds(),
+                ))
                 .transpose()
                 .expect("native second state generation succeeds");
             drop(original);
@@ -300,7 +313,12 @@ fn first_native_state_exact_grants_keep_denial_and_cancellation_distinct_from_ex
 fn native_empty_initial_image_is_exhaustion_without_a_fabricated_first_state() {
     with_models(Input::EmptyImage, |route, model| {
         assert!(
-            model.generated_initial().pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds())).is_none(),
+            model
+                .generated_initial()
+                .pull(&crate::simulation::test_route::root(
+                    &crate::simulation::test_route::bounds()
+                ))
+                .is_none(),
             "original ordinary exhaustion"
         );
         let actual = measured(model, 10_000, false);

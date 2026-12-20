@@ -62,12 +62,7 @@ fn run(
         .function_identity("seeded")
         .expect("checked function");
     let result = (|| {
-        let points = prepare_source_points(
-            world.package.checked(),
-            &[],
-            &owner,
-            &mut producers,
-        )?;
+        let points = prepare_source_points(world.package.checked(), &[], &owner, &mut producers)?;
         world
             .package
             .evaluate_join_predicate_with_points_diagnostic(
@@ -152,7 +147,10 @@ fn original_join_seeds_nonempty_checked_units_under_actual_request_bounds() {
     }
     assert!(low > 0);
     let (actual, prefix) = run(&world, low - 1, false);
-    assert!(!completed(&actual), "one byte below the least grant refuses");
+    assert!(
+        !completed(&actual),
+        "one byte below the least grant refuses"
+    );
     assert!(prefix.retained_bytes < low);
     let (actual, prefix) = run(&world, low, false);
     assert!(completed(&actual), "the least grant admits");

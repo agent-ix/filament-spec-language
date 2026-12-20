@@ -9,7 +9,6 @@ use filament_exact::{Cancel, CancelCause, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop, DiagnosticUsage};
 use fsl_package::{AnalysisView, BarePackage, BareSupply, CheckedPackage, V2ReadLimits};
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -285,15 +284,15 @@ fn fixture_source_using_snapshot(
         ModelNormalizationLimits::default(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
-        .expect("actual package model context");
+    .expect("actual package model context");
     let mut package_request = request;
     package_request.input = input.input();
     let package_protocol = bare
         .protocol_execution_named("Flow")
         .expect("actual admitted protocol selection")
         .expect("Flow");
-    let package_model =
-        ModelSystem::new(package_request.clone(), &mut ctx).expect("actual package model admission");
+    let package_model = ModelSystem::new(package_request.clone(), &mut ctx)
+        .expect("actual package model admission");
     let package_memory = ResolvedMemory::resolve_package(&package_protocol, &[])
         .expect("actual package SC selection");
     let program =
@@ -331,8 +330,9 @@ fn fixture_source_using_snapshot(
         capacities: Vec::new(),
         memory: package_memory,
     };
-    let ordinary_package = ProtocolSystem::new_package(package_model, &package_subject, Sc, &mut ctx)
-        .expect("original admitted protocol constructor");
+    let ordinary_package =
+        ProtocolSystem::new_package(package_model, &package_subject, Sc, &mut ctx)
+            .expect("original admitted protocol constructor");
     assert!(package_subject.model.simulation.source_package().is_none());
     run(
         ordinary_source,

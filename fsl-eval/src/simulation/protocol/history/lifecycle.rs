@@ -412,7 +412,7 @@ mod tests {
     use super::super::producer::{Producers, Site};
     use super::*;
     use crate::simulation::protocol::{RoleStatus, Status};
-    use filament_exact::{Cancel, ValueLimits, Value};
+    use filament_exact::{Cancel, Value, ValueLimits};
     use fsl_semantics::model::object_environment::ReferenceOrigins;
     use ix_trace_rs::trace;
 

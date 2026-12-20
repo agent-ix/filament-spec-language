@@ -41,11 +41,12 @@ fn with_package(
     run: impl FnOnce(&BarePackage<'_>, &BareWorld, &BareWorld, &ProtocolSlotDescriptor),
 ) {
     super::source_tests::with_fixture(|source, _, _| {
-        let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
-            "../../../../../examples/config-version/model.semantic-ir.json"
-        )
-        .as_slice()])
-        .expect("the original selected fixture model");
+        let models =
+            crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
+                "../../../../../examples/config-version/model.semantic-ir.json"
+            )
+            .as_slice()])
+            .expect("the original selected fixture model");
         with_bare(source, &models, |bare, world, foreign| {
             let descriptor = ProtocolSlotDescriptor::new(
                 source
@@ -112,9 +113,13 @@ fn with_bare_owners(
     };
     let kit = super::test_kit::kit();
     let bare = make_owner();
-    let world = bare.world(&kit.0, &kit.1).expect("that owner's original native world");
+    let world = bare
+        .world(&kit.0, &kit.1)
+        .expect("that owner's original native world");
     let other = make_owner();
-    let foreign = other.world(&kit.0, &kit.1).expect("a genuinely distinct owner's world");
+    let foreign = other
+        .world(&kit.0, &kit.1)
+        .expect("a genuinely distinct owner's world");
     assert!(world.belongs_to(&bare));
     assert!(!foreign.belongs_to(&bare));
     run(&bare, &world, &other, &foreign);
@@ -145,21 +150,20 @@ fn attempt(
     let mut values = NativeValues::new(&owner);
     let mut product = None;
     let mut refusal = None;
-    let mut build =
-        |_: &mut crate::context::EvalContext<'_>,
-         _: SessionLimits,
-         admission: &mut dyn DiagnosticValueAdmission| {
-            match bare.prepare_protocol_slot_with(
-                descriptor,
-                world,
-                admission.bounds(),
-                admission.storage(),
-            ) {
-                Ok(prepared) => product = Some(prepared),
-                Err(original) => refusal = Some(original),
-            }
-            Ok::<_, ModelKeyExpansionError>(None)
-        };
+    let mut build = |_: &mut crate::context::EvalContext<'_>,
+                     _: SessionLimits,
+                     admission: &mut dyn DiagnosticValueAdmission| {
+        match bare.prepare_protocol_slot_with(
+            descriptor,
+            world,
+            admission.bounds(),
+            admission.storage(),
+        ) {
+            Ok(prepared) => product = Some(prepared),
+            Err(original) => refusal = Some(original),
+        }
+        Ok::<_, ModelKeyExpansionError>(None)
+    };
     let original = values.construct_value(&mut build, SESSION);
     if original.is_err() {
         // The callback's prepared product is temporary until the original
@@ -229,13 +233,7 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_bounds() {
                 .project_protocol_slot(&original_slot, &kit.0, &kit.1)
                 .expect("original native reader");
             assert!(original.prepared_pre_read_locations().is_none());
-            let full = attempt(
-                bare,
-                world,
-                descriptor,
-                100_000_000,
-                None,
-            );
+            let full = attempt(bare, world, descriptor, 100_000_000, None);
             assert_same_product(&full, &original_slot, &original);
             assert!(full.usage.retained_bytes > 0);
             for retained in [
@@ -310,13 +308,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
         with_bare(source, &models, |bare, world, _| {
             let kit = super::test_kit::kit();
             let prepare = |descriptor: &ProtocolSlotDescriptor| {
-                let full = attempt(
-                    bare,
-                    world,
-                    descriptor,
-                    100_000_000,
-                    None,
-                );
+                let full = attempt(bare, world, descriptor, 100_000_000, None);
                 let (slot, projected) = full.product.as_ref().expect("funded projection");
                 assert_eq!(projected.node_key(projected.root()), Some(slot.root()));
                 let ordinary = bare
@@ -427,13 +419,7 @@ fn paid_preparation_refuses_a_foreign_original_world_before_request_work() {
 fn paid_preparation_retains_the_original_diagnostic_cancellation_source() {
     with_package(1, |bare, world, _, descriptor| {
         for source in [CancelCause::Requested, CancelCause::Deadline] {
-            let paid = attempt(
-                bare,
-                world,
-                descriptor,
-                100_000_000,
-                Some(source),
-            );
+            let paid = attempt(bare, world, descriptor, 100_000_000, Some(source));
             assert!(
                 matches!(paid.original, Err(ValueConstructionStop::Projection(ProjectionStop::Owned(BudgetStop::Cancelled(actual)))) if actual == source)
             );
@@ -608,8 +594,8 @@ fn paid_clock_place_preparation_keeps_original_place_and_nonempty_selector_slots
     fields.push(field);
     fields.push(scalar);
     let bytes = serde_json::to_vec(&document).expect("the authored native model input");
-    let models =
-        crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()]).expect("actual Clock model intake");
+    let models = crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()])
+        .expect("actual Clock model intake");
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile t = "filament.temporal.complete/v1";
@@ -666,13 +652,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
             let scalar_place = selected_place(&original, false)
                 .expect("the actual scalar Clock fallback remains projected");
             assert!(scalar_place.1.is_empty());
-            let paid = attempt(
-                bare,
-                world,
-                &descriptor,
-                100_000_000,
-                None,
-            );
+            let paid = attempt(bare, world, &descriptor, 100_000_000, None);
             assert_same_product(&paid, &slot, &original);
             let (_, projected) = paid.product.as_ref().expect("complete Clock product");
             assert_eq!(
@@ -759,13 +739,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     !expected.is_empty(),
                     "the actual native equality is projected"
                 );
-                let full = attempt(
-                    bare,
-                    world,
-                    &descriptor,
-                    100_000_000,
-                    None,
-                );
+                let full = attempt(bare, world, &descriptor, 100_000_000, None);
                 assert_same_product(&full, &slot, &original);
                 assert_eq!(
                     equality_nodes(&full.product.as_ref().expect("full native product").1),
@@ -873,13 +847,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     .project_protocol_slot(&slot, &kit.0, &kit.1)
                     .expect("original Text projection");
                 let expected = projected_text(&original);
-                let full = attempt(
-                    bare,
-                    world,
-                    &descriptor,
-                    100_000_000,
-                    None,
-                );
+                let full = attempt(bare, world, &descriptor, 100_000_000, None);
                 assert!(matches!(full.original, Ok(None)));
                 assert!(full.refusal.is_none(), "{:?}", full.refusal);
                 let (paid_slot, projection) =

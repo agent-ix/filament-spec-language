@@ -73,7 +73,9 @@ fn paid_text_equality_retains_the_byte_denial_and_cancellation() {
                     "captures".to_owned(),
                     Some(capture),
                 );
-                let slot = bare.select_protocol_slot(&descriptor, &kit.0, &kit.1).expect("capture");
+                let slot = bare
+                    .select_protocol_slot(&descriptor, &kit.0, &kit.1)
+                    .expect("capture");
                 let ordinary = bare
                     .project_protocol_slot(&slot, &kit.0, &kit.1)
                     .expect("ordinary projection");

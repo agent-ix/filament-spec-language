@@ -35,9 +35,8 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
                 .iter()
                 .find(|binder| binder.level() == 2)
                 .expect("native flag local slot");
-            let points =
-                prepare_source_points(source.checked(), &[body], &owner, &mut producers)
-                    .unwrap_or_else(|_| panic!("real source point preparation"));
+            let points = prepare_source_points(source.checked(), &[body], &owner, &mut producers)
+                .unwrap_or_else(|_| panic!("real source point preparation"));
             producers
                 .retain_node(flag.node())
                 .expect("actual binder input");
@@ -105,12 +104,13 @@ fn source_and_strict_bare_function_local_does_not_read_a_shadowed_unavailable_ro
     };
     use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
 
-    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../examples/config-version/model.semantic-ir.json"
-    ))
-    .as_slice()])
-    .expect("actual model fixture");
+    let models =
+        crate::simulation::protocol::history::test_kit::package_input([include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../examples/config-version/model.semantic-ir.json"
+        ))
+        .as_slice()])
+        .expect("actual model fixture");
     with_source(
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -182,7 +182,9 @@ protocol Lazy using p over (input: Boolean) on origin {
                 };
                 for evaluated in [
                     crate::simulation::test_route::with_ctx(|ctx| {
-                        CheckedPackageEvaluation::evaluate_protocol_slot(source, &slot, &supply, ctx)
+                        CheckedPackageEvaluation::evaluate_protocol_slot(
+                            source, &slot, &supply, ctx,
+                        )
                     }),
                     crate::simulation::test_route::with_ctx(|ctx| {
                         CheckedPackageEvaluation::evaluate_protocol_slot(&bare, &slot, &supply, ctx)
@@ -190,14 +192,12 @@ protocol Lazy using p over (input: Boolean) on origin {
                 ] {
                     let evaluated = evaluated.expect("real native ordinary frame");
                     if expected_read {
-                        let ProtocolSlotEvaluation::Unavailable { binder, .. } = evaluated
-                        else {
+                        let ProtocolSlotEvaluation::Unavailable { binder, .. } = evaluated else {
                             panic!("the second branch genuinely reads original input");
                         };
                         assert_eq!(&binder, *input);
                     } else {
-                        let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluated
-                        else {
+                        let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluated else {
                             panic!("helper local0 must not read unavailable caller root0");
                         };
                         assert!(matches!(
@@ -214,13 +214,9 @@ protocol Lazy using p over (input: Boolean) on origin {
                 let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
                 let mut producers = Producers::new(&owner);
                 let body = &protocol.obligations().captures()[index].initializer();
-                let points = prepare_source_points(
-                    source.checked(),
-                    &[body],
-                    &owner,
-                    &mut producers,
-                )
-                .unwrap_or_else(|_| panic!("same original point preparation"));
+                let points =
+                    prepare_source_points(source.checked(), &[body], &owner, &mut producers)
+                        .unwrap_or_else(|_| panic!("same original point preparation"));
                 let observation = ObjectEnvironment::default();
                 let native = Source {
                     evaluator: source,

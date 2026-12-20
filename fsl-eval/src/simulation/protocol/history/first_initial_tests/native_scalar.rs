@@ -73,7 +73,8 @@ fn with_text_product(mut run: impl FnMut(&str, ModelSystem<'_>)) {
     }
     let bytes = serde_json::to_vec(&document).expect("authored native model document");
     let packages =
-        crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()]).expect("native model intake");
+        crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()])
+            .expect("native model intake");
     super::super::source_tests::with_source(
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -113,9 +114,11 @@ protocol Flow using p over (input: Boolean) on origin {
                 "source",
                 ModelSystem::new_for_initial_domain(
                     request.clone(),
-                    &mut crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                    &mut crate::simulation::test_route::root(
+                        &crate::simulation::test_route::bounds(),
+                    ),
                 )
-                    .expect("original finite product"),
+                .expect("original finite product"),
             );
             let read = fsl_package::read_evaluation_package(
                 source,
@@ -147,21 +150,22 @@ protocol Flow using p over (input: Boolean) on origin {
                     &mut V2ReadLimits::fixture().native_join_budget(),
                 )
                 .expect("strict Bare supply");
-            let input =
-                PackageModelInput::of(
+            let input = PackageModelInput::of(
                 &bare,
                 &packages,
                 ModelNormalizationLimits::default(),
                 &mut V2ReadLimits::fixture().native_join_budget(),
             )
-                    .expect("original Bare model context");
+            .expect("original Bare model context");
             let mut request = request;
             request.input = input.input();
             run(
                 "bare",
                 ModelSystem::new_for_initial_domain(
                     request,
-                    &mut crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+                    &mut crate::simulation::test_route::root(
+                        &crate::simulation::test_route::bounds(),
+                    ),
                 )
                 .expect("original Bare finite product"),
             );
@@ -177,7 +181,9 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
         // nonempty Text. No private stage/domain/value or error is installed.
         let ordinary = model
             .generated_initial()
-            .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+            .pull(&crate::simulation::test_route::root(
+                &crate::simulation::test_route::bounds(),
+            ))
             .expect("original nonempty finite product")
             .expect("fixture native state generation succeeds");
         assert!(ordinary.state().populations.values().flat_map(|rows| rows.values())

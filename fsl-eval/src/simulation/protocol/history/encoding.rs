@@ -187,9 +187,8 @@ fn decimal(
 mod tests {
     use filament_canonical::Limits;
     use filament_exact::{
-        admit_text, Cancel, CancelCause, Decimal, Integer, JsonObject, LimitKind, OptionValue,
-        Outcome, ValueLimits, TextPayload, TextProfile, TextProvenance, TextType, Value,
-        ValueType,
+        admit_text, Cancel, CancelCause, Integer, JsonObject, Outcome, TextProfile, TextProvenance,
+        TextType, Value, ValueLimits, ValueType,
     };
     use filament_semantic_value::declaration::TypeEnvironment;
     use filament_semantic_value::identity_limits::IdentityLimits;
@@ -268,7 +267,8 @@ mod tests {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(1_000_000, limits(), &request);
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native text type");
-        let source = crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
+        let source =
+            crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
         let Outcome::Completed(text) =
             admit_text(&source, &kind, owner.bounds(), owner.workspace())
         else {
@@ -276,14 +276,21 @@ mod tests {
         };
         let values = [
             Value::Text(text),
-            Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(1200, 2)),
-            crate::test_support::option(ValueType::String, Some(crate::simulation::protocol::history::test_kit::string("\n\"\\😀"))),
+            Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(
+                1200, 2,
+            )),
+            crate::test_support::option(
+                ValueType::String,
+                Some(crate::simulation::protocol::history::test_kit::string(
+                    "\n\"\\😀",
+                )),
+            ),
             Value::JsonObject(
                 {
                     let (bounds, storage) = crate::simulation::protocol::history::test_kit::kit();
                     JsonObject::from_json_text(r#"{"z":1,"a":[2,true]}"#, &bounds, &storage)
                 }
-                    .expect("native admitted JSON object"),
+                .expect("native admitted JSON object"),
             ),
         ];
         let message = message();
@@ -379,7 +386,9 @@ mod tests {
         let message = message();
         let value = crate::test_support::option(
             ValueType::String,
-            Some(crate::simulation::protocol::history::test_kit::string(&"payload".repeat(16))),
+            Some(crate::simulation::protocol::history::test_kit::string(
+                &"payload".repeat(16),
+            )),
         );
         let run = |storage, identity| {
             let owner = DiagnosticBudget::new(storage, limits(), &Cancel::new());
@@ -418,9 +427,7 @@ mod tests {
         }
         for bound in [exact, exact + 1] {
             assert_eq!(
-                run(1_000_000, bound)
-                    .0
-                    .expect("exact encoded-byte ceiling"),
+                run(1_000_000, bound).0.expect("exact encoded-byte ceiling"),
                 encoded
             );
         }

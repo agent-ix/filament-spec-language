@@ -25,12 +25,7 @@ struct Query {
     usage: DiagnosticUsage,
 }
 
-fn attempt(
-    system: ProtocolSystem<'_, Sc>,
-    retained: u64,
-    unknown: bool,
-    cancelled: bool,
-) -> Query {
+fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, unknown: bool, cancelled: bool) -> Query {
     let Some(Value::Reference(reference)) = system.over_values.stored_single() else {
         panic!("the original object OVER singleton")
     };

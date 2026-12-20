@@ -256,17 +256,20 @@ fn actual_factory_empty_initial_image_is_unavailable_context_not_empty_completio
         for mut system in [source, bare] {
             system.model = system
                 .model
-                .with_initial_states(std::iter::empty::<(
-                    fsl_semantics::model::state::ModelState,
-                    fsl_semantics::model::observation::SelectedAnchor,
-                )>(),
+                .with_initial_states(
+                    std::iter::empty::<(
+                        fsl_semantics::model::state::ModelState,
+                        fsl_semantics::model::observation::SelectedAnchor,
+                    )>(),
                     &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
-                    )
+                )
                 .expect("original explicit empty initial image");
             assert!(system
                 .model
                 .generated_initial()
-                .pull(&crate::simulation::test_route::root(&crate::simulation::test_route::bounds()))
+                .pull(&crate::simulation::test_route::root(
+                    &crate::simulation::test_route::bounds()
+                ))
                 .is_none());
             assert!(system.model.prepared_precheck_state().is_none());
             let (result, _) = produce(system, 100_000_000, false);
@@ -321,12 +324,8 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
         with_boolean_order_systems("true", |source, bare| {
             for (system, exact) in [source, bare].into_iter().zip(measured) {
                 let bytes = exact.retained_bytes.checked_add_signed(offset).unwrap();
-                let (result, usage) = produce_with_candidate_limit(
-                    system,
-                    bytes,
-                    false,
-                    CALIBRATION_CANDIDATE_LIMIT,
-                );
+                let (result, usage) =
+                    produce_with_candidate_limit(system, bytes, false, CALIBRATION_CANDIDATE_LIMIT);
                 if offset < 0 {
                     assert!(matches!(
                         original_budget(&result),
@@ -439,12 +438,7 @@ fn actual_source_and_bare_factory_empty_stored_over_needs_no_context_or_allowanc
                 })
             };
             complete(result);
-            assert_eq!(
-                owner.usage(),
-                DiagnosticUsage {
-                    retained_bytes: 0,
-                }
-            );
+            assert_eq!(owner.usage(), DiagnosticUsage { retained_bytes: 0 });
             assert_eq!(request.tripped(), None);
         }
     });
@@ -723,12 +717,8 @@ fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() 
         with_boolean_order_systems(BOOLEAN_ORDER_PREDICATE, |source, bare| {
             for (system, exact) in [source, bare].into_iter().zip(measured) {
                 let bytes = exact.retained_bytes.checked_add_signed(delta).unwrap();
-                let (result, usage) = produce_with_candidate_limit(
-                    system,
-                    bytes,
-                    false,
-                    CALIBRATION_CANDIDATE_LIMIT,
-                );
+                let (result, usage) =
+                    produce_with_candidate_limit(system, bytes, false, CALIBRATION_CANDIDATE_LIMIT);
                 if delta < 0 {
                     assert!(matches!(
                         original_budget(&result),
@@ -745,12 +735,7 @@ fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() 
         with_boolean_order_systems(BOOLEAN_ORDER_PREDICATE, |source, bare| {
             for system in [source, bare] {
                 let (result, usage) = produce(system, 0, canceled);
-                assert_eq!(
-                    usage,
-                    DiagnosticUsage {
-                        retained_bytes: 0,
-                    }
-                );
+                assert_eq!(usage, DiagnosticUsage { retained_bytes: 0 });
                 if canceled {
                     assert!(matches!(
                         original_budget(&result),
@@ -776,7 +761,8 @@ fn package_native_predicate_join_completes_and_preserves_original_undefined_caus
     .expect("original fixture model");
     data["types"][0]["constraints"][1]["operands"]["value"] = serde_json::json!("1");
     let bytes = serde_json::to_vec(&data).unwrap();
-    let models = crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()]).unwrap();
+    let models =
+        crate::simulation::protocol::history::test_kit::package_input([bytes.as_slice()]).unwrap();
     for undefined in [false, true] {
         let predicate = if undefined {
             "x and q(1 - 1) >= 0"

@@ -1340,10 +1340,7 @@ fn overflow() -> ProjectionStop {
 }
 #[cfg(test)]
 mod tests {
-    use filament_exact::{
-        Cancel, CancelCause, CollectionKind, LimitKind, OriginalDeclarationKey, PathSegment,
-        ValueLimits, Value,
-    };
+    use filament_exact::{Cancel, CancelCause, CollectionKind, PathSegment, ValueLimits};
     use filament_semantic_value::admission::PathStep;
     use filament_semantic_value::declaration::FieldRef;
     use fsl_foundation::budget::BudgetStop;
@@ -1385,8 +1382,7 @@ mod tests {
         let mut construction_costs = Vec::new();
         let mut later_value_costs = Vec::new();
         for name in &names {
-            let owner =
-                DiagnosticBudget::new(100_000, limits(), &filament_exact::Cancel::new());
+            let owner = DiagnosticBudget::new(100_000, limits(), &filament_exact::Cancel::new());
             let key = produced_population(&owner, name);
             let mut native = NativeValues::new(&owner);
             let mut ledger = LogicalOriginRetention::new(&owner);
@@ -1426,7 +1422,9 @@ mod tests {
             );
             let before = owner.usage().retained_bytes;
             assert!(native
-                .promote(crate::simulation::protocol::history::test_kit::population(key))
+                .promote(crate::simulation::protocol::history::test_kit::population(
+                    key
+                ))
                 .is_ok());
             later_value_costs.push(owner.usage().retained_bytes - before);
         }
@@ -1441,7 +1439,11 @@ mod tests {
     }
 
     fn population(package: &str, path: &str) -> NodeKey {
-        crate::simulation::protocol::history::test_kit::node_key(package, vec![PathSegment::Text(path.into())], 3)
+        crate::simulation::protocol::history::test_kit::node_key(
+            package,
+            vec![PathSegment::Text(path.into())],
+            3,
+        )
     }
 
     // This supplies explicit native metadata to test its owner/storage API.
@@ -1475,7 +1477,9 @@ mod tests {
                     population: population.clone(),
                     owner: name.clone(),
                     field: FieldRef {
-                        owner: crate::simulation::protocol::history::test_kit::effective_id("pkg", "Holder"),
+                        owner: crate::simulation::protocol::history::test_kit::effective_id(
+                            "pkg", "Holder",
+                        ),
                         name: name.clone(),
                     },
                 });
@@ -1511,7 +1515,9 @@ mod tests {
             let owner = DiagnosticBudget::new(100_000, limits(), &Cancel::new());
             let mut native = NativeValues::new(&owner);
             assert!(native
-                .promote(crate::simulation::protocol::history::test_kit::population(population.clone()))
+                .promote(crate::simulation::protocol::history::test_kit::population(
+                    population.clone()
+                ))
                 .is_ok());
             let key = if shared {
                 population.clone()

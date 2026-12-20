@@ -550,7 +550,13 @@ protocol Scoped using p over (c: M::Cell) on origin {
             .protocol("Scoped")
             .expect("actual checked protocol");
         let capacities = Capacities::admit(protocol, &[]).expect("original capacities");
-        let program = Program::new(&model, protocol, &capacities, &crate::simulation::test_route::root(&crate::simulation::test_route::bounds())).expect("original lowering");
+        let program = Program::new(
+            &model,
+            protocol,
+            &capacities,
+            &crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
+        )
+        .expect("original lowering");
         for rest in [Rest::Node(program.root), Rest::Finish, Rest::End] {
             let mut calls = 0usize;
             let actual = program

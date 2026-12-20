@@ -394,8 +394,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         field_setup_slot(self.owner, &mut states)
             .map_err(|original| before(native::Stop::Projection(original)))?;
         states.push(observed.state());
-        driver::work(self.owner)
-            .map_err(|original| before(native::Stop::Projection(original)))?;
+        driver::work(self.owner).map_err(|original| before(native::Stop::Projection(original)))?;
         let declaration = system
             .selected_diagnostic_over()
             .map_err(|original| before(native::Stop::Invariant(original)))?
