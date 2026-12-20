@@ -22,6 +22,7 @@ use filament_eval::CallFailure;
 use filament_exact::{ObjectReference, Value};
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::key::PopulationKey;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
@@ -74,13 +75,15 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
     /// [`LettersRefusal::ComponentsMismatch`] when `systems` holds other than
     /// one system per trace variable, and
     /// [`LettersRefusal::OverTypeUndeclared`] when the model of a slot's
-    /// component declares no type for the slot's object parameter.
+    /// component declares no type for the slot's object parameter, and
+    /// [`LettersRefusal::Stopped`] when the preparation stops.
     pub fn new(
         package: &'s CheckedPackage,
         clause: &'s CheckedHyperClause,
         systems: Vec<&'s ModelSystem<'a>>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, LettersRefusal> {
-        Self::for_evaluator(package, clause, systems)
+        Self::for_evaluator(package, clause, systems, ctx)
     }
 
     /// Read letters through either authenticated evaluator route.
@@ -91,19 +94,22 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         package: &'s dyn ModelEvaluator,
         clause: &'s CheckedHyperClause,
         systems: Vec<&'s ModelSystem<'a>>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, LettersRefusal> {
         if systems.len() != clause.quantifiers().len() {
             return Err(LettersRefusal::ComponentsMismatch);
         }
         let mut reference_bindings = Vec::with_capacity(systems.len());
         for system in &systems {
-            let extended = package.hyper_reference_bindings(clause, system)?;
+            let extended =
+                package.hyper_reference_bindings(clause, system, ctx.bounds(), ctx.builder())?;
             reference_bindings.push(extended);
         }
         let mut package_components = BTreeMap::new();
         let components = (clause.profile() == TemporalProfile::EventPositionFalseExtension)
             .then_some(&mut package_components);
-        let literals = package.hyper_reference_literals(clause, components)?;
+        let literals =
+            package.hyper_reference_literals(clause, components, ctx.bounds(), ctx.builder())?;
         for (object_type, identity) in &literals {
             let mut first_declaring: Option<(usize, String)> = None;
             for (component, (system, bindings)) in
@@ -141,14 +147,13 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
                 .model
                 .type_key(object.clone())
                 .ok_or(LettersRefusal::OverTypeUndeclared)?;
-            overlapping.push(
-                system
-                    .populations
-                    .iter()
-                    .filter(|population| system.overlaps(population, object.clone()))
-                    .map(|population| population.key.clone())
-                    .collect(),
-            );
+            let mut populations = BTreeSet::new();
+            for population in system.populations.iter() {
+                if system.overlaps(population, &object, ctx.bounds(), ctx.builder())? {
+                    populations.insert(population.key.clone());
+                }
+            }
+            overlapping.push(populations);
         }
         Ok(Self {
             package,
@@ -193,8 +198,11 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         }
         let observation = system
             .model
-            .observation(state.state(), state_document())
-            .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
+            .observation(state.state(), state_document(), ctx.bounds(), ctx.builder())
+            .map_err(|failure| match failure {
+                AdmissionFailure::Stopped(stopped) => AtomStop::Stopped(stopped),
+                _ => AtomStop::Unobservable(stop(BROKEN)),
+            })?;
         let rows = rows_of(system, state.state(), ctx).map_err(AtomStop::Unobservable)?;
         let observed = Rc::new(Observed { observation, rows });
         *cache.borrow_mut() = Some((key, Rc::clone(&observed)));
@@ -208,6 +216,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         index: usize,
         observed: &Observed,
         instance: &ModelInstance,
+        ctx: &EvalContext<'_>,
     ) -> Result<HyperSlot, AtomStop> {
         let slot = self.clause.atom_slots().get(index).ok_or_else(|| {
             crate::model_subject::atom_stop("hyper-letters", "a-slot-is-a-slot-of-the-clause")
@@ -224,17 +233,24 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         let overlapping = self.overlapping.get(index).ok_or_else(|| {
             crate::model_subject::atom_stop("hyper-letters", "a-slot-has-overlapping-populations")
         })?;
-        let bound = observed
-            .rows
-            .iter()
-            .find(|row| {
-                row.key == instance.key
-                    && overlapping.contains(&row.population)
-                    && system
-                        .types
-                        .conforms(row.reference.object_type().clone(), object.clone())
-            })
-            .map(|row| row.reference.clone());
+        let mut bound = None;
+        for row in &observed.rows {
+            if row.key == instance.key
+                && overlapping.contains(&row.population)
+                && system
+                    .types
+                    .conforms(
+                        row.reference.object_type(),
+                        &object,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(AtomStop::Stopped)?
+            {
+                bound = Some(row.reference.clone());
+                break;
+            }
+        }
         match bound {
             Some(reference) => Ok(HyperSlot::Bound(Value::Reference(reference))),
             None => {
@@ -243,13 +259,14 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
                 })?;
                 let key: ObjectReference = system
                     .model
-                    .object_reference(type_key, &instance.key)
-                    .map_err(|_| {
-                    crate::model_subject::atom_stop(
-                        "hyper-letters",
-                        "instance-key-names-a-reference",
-                    )
-                })?;
+                    .object_reference(type_key, &instance.key, ctx.bounds(), ctx.builder())
+                    .map_err(|failure| match failure {
+                        AdmissionFailure::Stopped(stopped) => AtomStop::Stopped(stopped),
+                        _ => crate::model_subject::atom_stop(
+                            "hyper-letters",
+                            "instance-key-names-a-reference",
+                        ),
+                    })?;
                 Ok(HyperSlot::Absent {
                     key,
                     population: PopulationKey::from_declaration(&instance.population),
@@ -358,7 +375,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
             let component = observed.get(slot.trace()).ok_or_else(|| {
                 crate::model_subject::atom_stop("hyper-letters", "a-component-has-a-state")
             })?;
-            slots.push(self.slot(index, component, &binding.instance)?);
+            slots.push(self.slot(index, component, &binding.instance, ctx)?);
         }
         let environments: Vec<_> = observed
             .iter()

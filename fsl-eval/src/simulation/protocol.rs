@@ -83,8 +83,8 @@ use crate::simulation::model::encode::{
     self, map_enc, value_enc, Canonicalizer, Enc, EncOwnership,
 };
 use crate::simulation::model::{
-    verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, ModelEvaluator, ModelFinding,
-    ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
+    verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, FootprintError, ModelEvaluator,
+    ModelFinding, ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
 };
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
@@ -1835,7 +1835,7 @@ pub(crate) fn over_value(
         return Err(refused());
     }
     model
-        .written_reference(object_type.clone(), over)
+        .written_reference(object_type.clone(), over, ctx.bounds(), ctx.builder())?
         .map(Value::Reference)
         .map_err(|_| refused())
 }
@@ -1892,7 +1892,7 @@ fn package_over_values(
             return Err(refused());
         }
         let reference = model
-            .written_reference(object_type.clone(), over)
+            .written_reference(object_type.clone(), over, ctx.bounds(), ctx.builder())?
             .map_err(|_| ProtocolRefusal::fault("a-package-over-reference-resolves"))?;
         return Ok(BoundedDomain::single(Value::Reference(reference)));
     }
@@ -2699,7 +2699,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     ));
                 }
             }
-            let universes = Self::role_universes(model, program)?;
+            let universes = Self::role_universes(model, program, ctx)?;
             let prepared = owned_execution
                 .take()
                 .expect("construction moves its actual execution products once");
@@ -2993,7 +2993,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     ));
                 }
             }
-            let universes = Self::role_universes(model, program)?;
+            let universes = Self::role_universes(model, program, ctx)?;
             let prepared = owned_execution
                 .take()
                 .expect("construction moves its actual execution products once");
@@ -3111,8 +3111,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     fn role_universes(
         model: &ModelSystem<'_>,
         program: &Program<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<Vec<ObjectReference>>, ProtocolRefusal> {
-        preparation::role_universes_using(model, program, &preparation::LegacyRoleUniverses)
+        let provision = preparation::LegacyRoleUniverses {
+            bounds: ctx.bounds(),
+            storage: ctx.builder(),
+        };
+        preparation::role_universes_using(model, program, &provision)
     }
 
     /// Pull roots only through the requested ordinal. Every earlier root
@@ -4520,6 +4525,26 @@ pub(super) fn node_read_refusal(
     }
 }
 
+/// The refusal of a model footprint derived for the node `node`: a stop stays
+/// a stop, a form with no footprint rule is that node's refusal, and a
+/// transition or constraint the model does not know breaks `invariant`.
+pub(super) fn footprint_refusal(
+    error: FootprintError,
+    node: &str,
+    invariant: &'static str,
+) -> ProtocolRefusal {
+    match error {
+        FootprintError::Stopped(stop) => stop.into(),
+        FootprintError::Refused(refusal) => ProtocolRefusal::NodeFootprint {
+            node: node.to_owned(),
+            refusal,
+        },
+        FootprintError::UnknownTransition | FootprintError::UnknownConstraint => {
+            ProtocolRefusal::fault(invariant)
+        }
+    }
+}
+
 /// A package program refusal met while stepping an admitted program: the
 /// caller's stop stays the stop; any other refusal is a broken invariant.
 pub(super) fn program_stop(refusal: PackageProgramRefusal) -> ExpansionStop {
@@ -4612,9 +4637,10 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
     fn footprint(
         &self,
         transition: &Self::TransitionId,
+        ctx: &EvalContext<'_>,
     ) -> Option<Result<crate::simulation::footprint::Footprint, ExpansionStop>> {
         Some(
-            self.por_footprint(transition)
+            self.por_footprint(transition, ctx)
                 .map_err(|original| match original {
                     ProtocolFootprintError::Expansion(stop) => stop,
                     ProtocolFootprintError::Model(_)
