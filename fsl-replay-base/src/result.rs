@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use filament_exact::{compare_keys, Incomplete, ScalarLimits, Value};
+use filament_exact::{compare_keys, Value};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -25,6 +25,7 @@ use filament_semantic_value::value_path::{
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
 use fsl_eval::value::StopReport;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::value_wire::{
     decode_element, encode_element, validate_element_shape, ValueWireContext,
 };
@@ -1173,8 +1174,7 @@ pub struct WitnessArmResult {
     value: Option<EvaluatedValue>,
     record: Option<Box<SeparatingWitnessRecord>>,
     resolved_regions: Vec<SourceRegion>,
-    charges: ScalarLimits,
-    limit: Option<Incomplete>,
+    stop: Option<StopRecord>,
     pre_call: Option<Box<SuppliedStop>>,
     function_parameter_paths: Vec<RuntimeValuePath>,
 }
@@ -1195,7 +1195,6 @@ impl WitnessArmResult {
         value: Option<EvaluatedValue>,
         witness: WitnessCheck,
         resolved_regions: Vec<SourceRegion>,
-        charges: ScalarLimits,
     ) -> Self {
         let (disagreement, record) =
             DisagreementCause::of(proved, replayed, value.is_some(), witness);
@@ -1210,8 +1209,7 @@ impl WitnessArmResult {
             value,
             record,
             resolved_regions,
-            charges,
-            limit: None,
+            stop: None,
             pre_call: None,
             function_parameter_paths: Vec::new(),
         }
@@ -1227,7 +1225,6 @@ impl WitnessArmResult {
     pub fn settle_range_violation(
         value: Option<EvaluatedValue>,
         resolved_regions: Vec<SourceRegion>,
-        charges: ScalarLimits,
     ) -> Self {
         Self {
             settlement: WitnessSettlement::ReproducedWithEvaluatedWitness,
@@ -1236,25 +1233,22 @@ impl WitnessArmResult {
             value,
             record: None,
             resolved_regions,
-            charges,
-            limit: None,
+            stop: None,
             pre_call: None,
             function_parameter_paths: Vec::new(),
         }
     }
 
-    /// The accounting limit that stopped the replay, when one did: the
-    /// `Incomplete` outcome naming the counter, its configured value and the
-    /// count reached (FR-098).
-    pub fn limit(&self) -> Option<&Incomplete> {
-        self.limit.as_ref()
+    /// The stop record of the bound that stopped the replay, when one did
+    /// (FR-098).
+    pub fn stop(&self) -> Option<&StopRecord> {
+        self.stop.as_ref()
     }
 
-    /// This result carrying `limit` as the accounting limit that stopped
-    /// the replay.
+    /// This result carrying `stop` as the bound that stopped the replay.
     #[must_use]
-    pub fn with_limit(mut self, limit: Incomplete) -> Self {
-        self.limit = Some(limit);
+    pub fn with_stop(mut self, stop: StopRecord) -> Self {
+        self.stop = Some(stop);
         self
     }
 
@@ -1319,10 +1313,6 @@ impl WitnessArmResult {
     pub fn resolved_regions(&self) -> &[SourceRegion] {
         &self.resolved_regions
     }
-    /// The accounting charges this arm's replay run incurred.
-    pub fn charges(&self) -> ScalarLimits {
-        self.charges
-    }
 }
 
 /// FR-072/ADR-013 O-27: the `Input`-arm per-item result. Structurally
@@ -1337,8 +1327,7 @@ pub struct InputArmResult {
     category: Category,
     value: Option<EvaluatedValue>,
     resolved_regions: Vec<SourceRegion>,
-    charges: ScalarLimits,
-    limit: Option<Incomplete>,
+    stop: Option<StopRecord>,
     pre_call: Option<Box<SuppliedStop>>,
     function_parameter_paths: Vec<RuntimeValuePath>,
 }
@@ -1356,7 +1345,6 @@ impl InputArmResult {
         value: Option<EvaluatedValue>,
         witness: WitnessCheck,
         resolved_regions: Vec<SourceRegion>,
-        charges: ScalarLimits,
     ) -> Self {
         let (disagreement, _) = DisagreementCause::of(proved, replayed, value.is_some(), witness);
         Self {
@@ -1369,8 +1357,7 @@ impl InputArmResult {
             category,
             value,
             resolved_regions,
-            charges,
-            limit: None,
+            stop: None,
             pre_call: None,
             function_parameter_paths: Vec::new(),
         }
@@ -1382,7 +1369,6 @@ impl InputArmResult {
     pub fn settle_range_violation(
         value: Option<EvaluatedValue>,
         resolved_regions: Vec<SourceRegion>,
-        charges: ScalarLimits,
     ) -> Self {
         Self {
             settlement: InputSettlement::ReproducedWithoutWitness,
@@ -1390,25 +1376,22 @@ impl InputArmResult {
             category: Category::Violation,
             value,
             resolved_regions,
-            charges,
-            limit: None,
+            stop: None,
             pre_call: None,
             function_parameter_paths: Vec::new(),
         }
     }
 
-    /// The accounting limit that stopped the replay, when one did: the
-    /// `Incomplete` outcome naming the counter, its configured value and the
-    /// count reached (FR-098).
-    pub fn limit(&self) -> Option<&Incomplete> {
-        self.limit.as_ref()
+    /// The stop record of the bound that stopped the replay, when one did
+    /// (FR-098).
+    pub fn stop(&self) -> Option<&StopRecord> {
+        self.stop.as_ref()
     }
 
-    /// This result carrying `limit` as the accounting limit that stopped
-    /// the replay.
+    /// This result carrying `stop` as the bound that stopped the replay.
     #[must_use]
-    pub fn with_limit(mut self, limit: Incomplete) -> Self {
-        self.limit = Some(limit);
+    pub fn with_stop(mut self, stop: StopRecord) -> Self {
+        self.stop = Some(stop);
         self
     }
 
@@ -1467,10 +1450,6 @@ impl InputArmResult {
     pub fn resolved_regions(&self) -> &[SourceRegion] {
         &self.resolved_regions
     }
-    /// The accounting charges this arm's replay run incurred.
-    pub fn charges(&self) -> ScalarLimits {
-        self.charges
-    }
 }
 
 /// The settlement of an observed temporal counterexample replay (FR-331).
@@ -1519,8 +1498,7 @@ pub struct ObservedTemporalResult {
     outcome: TemporalOutcome,
     undefined_locus: Option<filament_checked::model::temporal::FormulaNodeId>,
     parity: Option<ObservedTemporalParity>,
-    charges: ScalarLimits,
-    limit: Option<Incomplete>,
+    stop: Option<StopRecord>,
 }
 
 impl ObservedTemporalResult {
@@ -1530,7 +1508,6 @@ impl ObservedTemporalResult {
         expected_position: TemporalPosition,
         outcome: TemporalOutcome,
         actual_locus: Option<filament_checked::model::temporal::FormulaNodeId>,
-        charges: ScalarLimits,
     ) -> Self {
         let reproduced = match (&expected, &outcome, actual_locus) {
             (ObservedTemporalKind::Formula, TemporalOutcome::Violated { at }, _) => {
@@ -1552,9 +1529,8 @@ impl ObservedTemporalResult {
             }
             _ => false,
         };
-        let limit = match &outcome {
-            TemporalOutcome::Incomplete(incomplete) => Some(incomplete.clone()),
-            TemporalOutcome::FamilyIncomplete(_) => None,
+        let stop = match &outcome {
+            TemporalOutcome::Stopped(stop) => Some(stop.as_ref().clone()),
             _ => None,
         };
         Self {
@@ -1571,8 +1547,7 @@ impl ObservedTemporalResult {
                 expected_position,
                 actual_locus,
             }),
-            charges,
-            limit,
+            stop,
         }
     }
 
@@ -1606,20 +1581,15 @@ impl ObservedTemporalResult {
         self.outcome.category()
     }
 
-    /// The accounting charges incurred.
-    pub fn charges(&self) -> ScalarLimits {
-        self.charges
+    /// The stop record of the bound that stopped the temporal replay, when one did.
+    pub fn stop(&self) -> Option<&StopRecord> {
+        self.stop.as_ref()
     }
 
-    /// The accounting limit that stopped the temporal replay, when one did.
-    pub fn limit(&self) -> Option<&Incomplete> {
-        self.limit.as_ref()
-    }
-
-    /// This result carrying the accounting limit that stopped the replay.
+    /// This result carrying the stop record of the bound that stopped the replay.
     #[must_use]
-    pub fn with_limit(mut self, limit: Incomplete) -> Self {
-        self.limit = Some(limit);
+    pub fn with_stop(mut self, stop: StopRecord) -> Self {
+        self.stop = Some(stop);
         self
     }
 
@@ -1639,7 +1609,9 @@ impl ObservedTemporalResult {
         };
         let outcome_bytes = match &self.outcome {
             TemporalOutcome::Undefined(undefined) => format!("{:?}", undefined.cause).len(),
-            TemporalOutcome::Incomplete(incomplete) => incomplete.next_charge.to_string().len(),
+            TemporalOutcome::Stopped(stop) => {
+                stop.call_stack.iter().map(|frame| frame.callee.len()).sum()
+            }
             TemporalOutcome::FamilyIncomplete(cause) => family_bytes(cause),
             TemporalOutcome::FamilyIncompleteShared(cause) => family_bytes(cause),
             TemporalOutcome::MissingFairnessPremise { constraint } => {
@@ -1730,7 +1702,9 @@ impl HybridReplayResult {
                 static_replay_bytes(&replay.static_outcome)
                     + replay.exact.as_ref().map_or(0, exact_replay_bytes)
             }
-            HybridReplaySettlement::Incomplete { work_units } => work_units.to_string().len(),
+            HybridReplaySettlement::Incomplete { stop } => {
+                stop.call_stack.iter().map(|frame| frame.callee.len()).sum()
+            }
         };
         wire_bytes + replay_bytes
     }
@@ -1774,10 +1748,11 @@ pub enum HybridReplaySettlement {
         /// The request's counterexample and exact-replay disagreement.
         disagreement: HybridTraceDisagreement,
     },
-    /// Replay exhausted the request's `work_units` budget.
+    /// A bound, deadline or cancellation stopped the replay or its certificate
+    /// check: no verdict, and the record names the setting that raises the bound.
     Incomplete {
-        /// The configured `accounting.work_units` bound.
-        work_units: u64,
+        /// The common stop record.
+        stop: StopRecord,
     },
 }
 
@@ -1804,24 +1779,24 @@ impl ReplayResult {
         }
     }
 
-    /// The accounting limit that stopped the replay, when one did (FR-098).
-    pub fn limit(&self) -> Option<&Incomplete> {
+    /// The stop record of the bound that stopped the replay, when one did (FR-098).
+    pub fn stop(&self) -> Option<&StopRecord> {
         match self {
-            Self::Witness(result) => result.limit(),
-            Self::Input(result) => result.limit(),
-            Self::ObservedTemporal(result) => result.limit(),
+            Self::Witness(result) => result.stop(),
+            Self::Input(result) => result.stop(),
+            Self::ObservedTemporal(result) => result.stop(),
             Self::ModelGraph(_) | Self::ProtocolAnalysis(_) | Self::Hybrid(_) => None,
         }
     }
 
-    /// This result carrying `limit` as the accounting limit that stopped the
+    /// This result carrying `stop` as the stop record of the bound that stopped the
     /// replay.
     #[must_use]
-    pub fn with_limit(self, limit: Incomplete) -> Self {
+    pub fn with_stop(self, stop: StopRecord) -> Self {
         match self {
-            Self::Witness(result) => Self::Witness(result.with_limit(limit)),
-            Self::Input(result) => Self::Input(result.with_limit(limit)),
-            Self::ObservedTemporal(result) => Self::ObservedTemporal(result.with_limit(limit)),
+            Self::Witness(result) => Self::Witness(result.with_stop(stop)),
+            Self::Input(result) => Self::Input(result.with_stop(stop)),
+            Self::ObservedTemporal(result) => Self::ObservedTemporal(result.with_stop(stop)),
             Self::ModelGraph(result) => Self::ModelGraph(result),
             Self::ProtocolAnalysis(result) => Self::ProtocolAnalysis(result),
             Self::Hybrid(result) => Self::Hybrid(result),
@@ -1898,41 +1873,6 @@ impl ReplayResult {
             Self::Hybrid(_) => None,
         }
     }
-
-    /// The accounting charges the replay's call incurred.
-    pub fn charges(&self) -> ScalarLimits {
-        match self {
-            Self::Witness(result) => result.charges(),
-            Self::Input(result) => result.charges(),
-            Self::ObservedTemporal(result) => result.charges(),
-            Self::ModelGraph(_) | Self::ProtocolAnalysis(_) => ScalarLimits {
-                integer_bits: 0,
-                decimal_digits: 0,
-                scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 0,
-                result_units: 0,
-                projection_bytes: 0,
-            },
-            Self::Hybrid(_) => ScalarLimits {
-                integer_bits: 0,
-                decimal_digits: 0,
-                scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 0,
-                result_units: 0,
-                projection_bytes: 0,
-            },
-        }
-    }
 }
 
 /// Internal operations on [`ReplayResult`] used by higher replay layers.
@@ -1993,9 +1933,12 @@ pub(crate) fn measured_encoded_bytes(result: &ReplayResult) -> usize {
         ReplayResult::Hybrid(arm) => arm.measured_bytes(),
     };
     arm_bytes
-        + result
-            .limit()
-            .map_or(0, |limit| limit.next_charge.to_string().len())
+        + result.stop().map_or(0, |stop| {
+            stop.call_stack
+                .iter()
+                .map(|frame| frame.callee.len())
+                .sum::<usize>()
+        })
 }
 
 /// [`ReplayResult`]'s bound-checked reader (FR-072-AC-5): refuses an
@@ -2127,7 +2070,6 @@ mod tests {
                     TemporalPosition::new(0),
                     outcome,
                     None,
-                    charges(),
                 ))
             };
 
@@ -2146,7 +2088,6 @@ mod tests {
                     source: None,
                 })),
                 None,
-                charges(),
             ));
             assert_eq!(
                 measured - measured_encoded_bytes(&without_fields),
@@ -2285,43 +2226,48 @@ mod tests {
                 },
             },
             Vec::new(),
-            charges(),
         ));
         assert!(read_bounded(replay, ReplayLimits::default()).is_err());
     }
 
-    fn limit_with_next_charge(digits: &str) -> Incomplete {
-        Incomplete {
-            limit_kind: filament_exact::LimitKind::WorkUnits,
-            limit: 1,
-            consumed: 1,
-            next_charge: digits.parse().unwrap(),
-            charge_point: filament_exact::ChargePoint::TextInputBytes,
+    fn stop_with_frame_bytes(bytes: usize) -> fsl_foundation::stop_record::StopRecord {
+        fsl_foundation::stop_record::StopRecord {
+            cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+            setting: Some("exact_prob.max_state_edge_visits"),
+            bound: Some(1),
+            needed: None,
+            location: None,
+            call_stack: vec![fsl_foundation::stop_record::CallFrame {
+                callee: "f".repeat(bytes),
+                location: None,
+            }],
+            position: None,
+            steps: None,
         }
     }
 
-    /// Both replay arms measure the mathematical integer retained in their
-    /// optional incomplete record, including the exact one-byte boundary.
+    /// Both replay arms measure the call-stack text retained in their
+    /// optional stop record, including the exact one-byte boundary.
     #[trace("TC-191", "FR-072-AC-5")]
     #[test]
-    fn bounded_replay_counts_next_charge_on_both_arms() {
+    fn bounded_replay_counts_stop_frames_on_both_arms() {
         for arm in ["witness", "input"] {
-            let make = |digits| match arm {
+            let make = |bytes| match arm {
                 "witness" => ReplayResult::Witness(
-                    WitnessArmResult::settle_range_violation(None, Vec::new(), charges())
-                        .with_limit(limit_with_next_charge(digits)),
+                    WitnessArmResult::settle_range_violation(None, Vec::new())
+                        .with_stop(stop_with_frame_bytes(bytes)),
                 ),
                 "input" => ReplayResult::Input(
-                    InputArmResult::settle_range_violation(None, Vec::new(), charges())
-                        .with_limit(limit_with_next_charge(digits)),
+                    InputArmResult::settle_range_violation(None, Vec::new())
+                        .with_stop(stop_with_frame_bytes(bytes)),
                 ),
                 _ => unreachable!(),
             };
             let limits = ReplayLimits::default().with_input_bytes(1);
-            assert!(read_bounded(make("9"), limits).is_ok(), "{arm}");
+            assert!(read_bounded(make(1), limits).is_ok(), "{arm}");
             assert!(
                 matches!(
-                    read_bounded(make("99"), limits),
+                    read_bounded(make(2), limits),
                     Err(BoundExceeded {
                         bound: 1,
                         actual: 2
@@ -2342,7 +2288,6 @@ mod tests {
             Some(EvaluatedValue::Boolean(true)),
             agrees(record(vec!["field"])),
             regions(),
-            charges(),
         );
         let input_result = InputArmResult::settle(
             ReplayResultVerdict::from_category(Category::Success),
@@ -2351,7 +2296,6 @@ mod tests {
             Some(EvaluatedValue::Boolean(true)),
             WitnessCheck::Agrees(None),
             regions(),
-            charges(),
         );
 
         assert_eq!(
@@ -2386,7 +2330,6 @@ mod tests {
             Some(EvaluatedValue::Boolean(false)),
             agrees(record(vec!["field"])),
             regions(),
-            charges(),
         );
         assert_eq!(disagreeing.settlement(), WitnessSettlement::Inconclusive);
         assert!(
@@ -2404,7 +2347,6 @@ mod tests {
             Some(EvaluatedValue::Boolean(false)),
             WitnessCheck::Agrees(None),
             regions(),
-            charges(),
         );
         assert_eq!(
             disagreeing_input.settlement(),
@@ -2426,7 +2368,6 @@ mod tests {
             None,
             WitnessCheck::Agrees(None),
             regions(),
-            charges(),
         );
         assert_eq!(witness.settlement(), WitnessSettlement::Inconclusive);
         assert!(
@@ -2443,7 +2384,6 @@ mod tests {
             None,
             WitnessCheck::Agrees(None),
             regions(),
-            charges(),
         );
         assert_eq!(input.settlement(), InputSettlement::Inconclusive);
         assert_eq!(
@@ -2509,7 +2449,7 @@ mod tests {
                         .unwrap(),
                     ),
                     profile_selections: Some(vec![]),
-                    run_limits: Some(charges()),
+                    run_limits: Some(value_limits()),
                     declared_domains: Some(vec![]),
                     backend: Some("kani-backend-1".to_owned()),
                     trace_position: Some(None),
@@ -2536,7 +2476,6 @@ mod tests {
             Some(EvaluatedValue::Boolean(true)),
             agrees(record(vec!["x"])),
             regions(),
-            charges(),
         ));
         assert!(matches!(result, ReplayResult::Witness(_)));
     }

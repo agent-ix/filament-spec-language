@@ -701,11 +701,8 @@ mod tests {
         .measured_bytes();
         assert!(one > none, "{one} > {none}");
         assert_eq!(two - one, one - none);
-        let zero = Rational::new(
-            filament_exact::Integer::from(0_i64),
-            filament_exact::Integer::from(1_i64),
-        )
-        .expect("a nonzero denominator");
+        let zero = crate::shared_wire::whole_rational(&filament_exact::Integer::from(0_i64))
+            .expect("an integer is a rational");
         let delayed = payload(vec![step(StepSite::Loop(0), Some(zero))]).measured_bytes();
         assert!(delayed > one, "{delayed} > {one}");
     }

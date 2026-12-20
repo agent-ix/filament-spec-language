@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
-use filament_exact::{CancelCause, Meter};
+use filament_exact::{Bounds, CancelCause};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
@@ -38,8 +38,9 @@ pub struct HyperQueryRequest<'a> {
     /// One `(parameter, key)` pair per object parameter, in parameter order
     /// (FR-183's binding).
     pub instance: &'a [(String, String)],
-    /// The budget for evaluating `μ_U` while the query is encoded.
-    pub meter: &'a mut Meter,
+    /// The value bounds and cancellation for evaluating `μ_U` while the query
+    /// is encoded.
+    pub bounds: &'a Bounds,
     /// The request's encoding limits.
     pub encoding: SmtEncodingLimits,
 }

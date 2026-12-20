@@ -3,6 +3,11 @@
 //! exact real root isolation (FR-450 "Exact replay": an atom along a dwell
 //! is a univariate rational function of time whose sign on an interval FSL
 //! decides with no floating-point step).
+//!
+//! Every operation that computes with rationals takes the caller's
+//! [`ExactOps`] last and returns its error: the caller's bounds, storage
+//! owner, cancellation and deadline govern each rational operation, so no
+//! operation here runs unbounded.
 
 use std::cmp::Ordering;
 
@@ -12,21 +17,125 @@ use ix_trace_rs::implements;
 use super::real::{ExactReal, Root};
 use super::trace::zero;
 
+/// The bounded rational arithmetic a replay layer runs polynomial and real
+/// algebra under. Every operation polls the caller's cancellation and
+/// deadline and admits its operands and result against the caller's limits.
 #[doc(hidden)]
-pub fn one() -> Rational {
-    Rational::from_integer(1_i64.into())
+pub trait ExactOps {
+    /// What a refused operation returns.
+    type Error;
+
+    /// Poll the caller's cancellation and deadline.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop for a cancel or a deadline.
+    fn poll(&self) -> Result<(), Self::Error>;
+
+    /// `a + b`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop for a limit, a cancel or a deadline.
+    fn add(&self, a: &Rational, b: &Rational) -> Result<Rational, Self::Error>;
+
+    /// `a - b`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop for a limit, a cancel or a deadline.
+    fn sub(&self, a: &Rational, b: &Rational) -> Result<Rational, Self::Error>;
+
+    /// `a * b`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop for a limit, a cancel or a deadline.
+    fn mul(&self, a: &Rational, b: &Rational) -> Result<Rational, Self::Error>;
+
+    /// `a / b`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop, and its refusal for a zero divisor.
+    fn div(&self, a: &Rational, b: &Rational) -> Result<Rational, Self::Error>;
+
+    /// `-a`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop for a limit, a cancel or a deadline.
+    fn neg(&self, a: &Rational) -> Result<Rational, Self::Error>;
+
+    /// The rational `n / 1`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop for a limit, a cancel or a deadline.
+    fn integer(&self, n: i64) -> Result<Rational, Self::Error>;
+
+    /// How `a` orders against `b`: the sign of `a - b`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop for a limit, a cancel or a deadline.
+    fn compare(&self, a: &Rational, b: &Rational) -> Result<Ordering, Self::Error> {
+        Ok(sign(&self.sub(a, b)?))
+    }
+
+    /// The greatest integer not above `q`, as a rational. The default finds
+    /// it by doubling and then halving a step, so it takes a number of
+    /// operations linear in the bits of `q`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop for a limit, a cancel or a deadline.
+    fn floor(&self, q: &Rational) -> Result<Rational, Self::Error> {
+        if q.is_integer() {
+            self.poll()?;
+            return Ok(q.clone());
+        }
+        if q.numerator().is_negative() {
+            // floor(-x) = -ceil(x) = -(floor(x) + 1) for a non-integer x.
+            let above = self.floor(&self.neg(q)?)?;
+            return self.neg(&self.add(&above, &one())?);
+        }
+        let two = self.integer(2)?;
+        let mut steps = vec![one()];
+        loop {
+            let next = self.mul(steps.last().unwrap_or_else(|| unreachable!("one step")), &two)?;
+            if self.compare(&next, q)? == Ordering::Greater {
+                break;
+            }
+            steps.push(next);
+        }
+        let mut whole = zero();
+        for step in steps.iter().rev() {
+            let reached = self.add(&whole, step)?;
+            if self.compare(&reached, q)? != Ordering::Greater {
+                whole = reached;
+            }
+        }
+        Ok(whole)
+    }
 }
 
-fn two() -> Rational {
-    Rational::from_integer(2_i64.into())
+/// The result of an operation under `O`.
+type Res<T, O> = Result<T, <O as ExactOps>::Error>;
+
+#[doc(hidden)]
+pub fn one() -> Rational {
+    super::trace::constant(1)
 }
 
 /// The midpoint of `a` and `b`.
+///
+/// # Errors
+///
+/// The caller's stop from [`ExactOps`].
 #[doc(hidden)]
-pub fn midpoint(a: &Rational, b: &Rational) -> Rational {
-    a.add(b)
-        .div(&two())
-        .unwrap_or_else(|| unreachable!("2 is not zero"))
+pub fn midpoint<O: ExactOps + ?Sized>(a: &Rational, b: &Rational, ops: &O) -> Res<Rational, O> {
+    ops.div(&ops.add(a, b)?, &ops.integer(2)?)
 }
 
 /// The sign of `value`.
@@ -41,11 +150,11 @@ pub fn sign(value: &Rational) -> Ordering {
     }
 }
 
-/// The words-squared work of one rational operation on numbers of `words`
-/// words, with the fixed cost of the call: about 40 words squared.
-#[doc(hidden)]
-pub fn square_of_words(words: u64) -> u64 {
-    words.saturating_mul(words).saturating_add(40)
+/// The rational `n`, for a count or an index.
+fn count_rational<O: ExactOps + ?Sized>(n: usize, ops: &O) -> Res<Rational, O> {
+    ops.integer(
+        i64::try_from(n).unwrap_or_else(|_| unreachable!("a vector length fits in an i64")),
+    )
 }
 
 /// A polynomial in one variable with exact rational coefficients, lowest
@@ -101,213 +210,236 @@ impl Poly {
         }
     }
 
-    /// The work of one arithmetic step on this polynomial: per coefficient,
-    /// the square of its words (a rational product or reduction costs the
-    /// product of its operands. words) plus the call itself.
-    #[doc(hidden)]
-    pub fn size(&self) -> u64 {
-        self.0
-            .iter()
-            .map(|c| square_of_words(1 + c.max_part_bits() / 64))
-            .fold(0, u64::saturating_add)
-    }
-
-    /// The work of the Euclidean algorithm on `self` and `other`: a step
-    /// per pair of coefficients, on rationals that grow to the words of both
-    /// in every coefficient.
-    #[doc(hidden)]
-    pub fn gcd_work(&self, other: &Self) -> u64 {
-        let steps = u64::try_from(self.0.len().saturating_mul(other.0.len())).unwrap_or(u64::MAX);
-        // The parts of the coefficients grow with each remainder step, to
-        // about the square of the length over eight times the words of both
-        // (measured on random polynomials of degree 8 to 48).
-        let length = u64::try_from(self.0.len().max(other.0.len())).unwrap_or(u64::MAX);
-        let grown = self
-            .words()
-            .saturating_add(other.words())
-            .saturating_mul(length.saturating_mul(length) / 8 + 1);
-        steps.saturating_mul(square_of_words(grown))
-    }
-
-    /// The work of evaluating this polynomial by Horner's rule at a rational
-    /// of `ends` words.
-    #[doc(hidden)]
-    pub fn horner_work(&self, ends: u64) -> u64 {
-        let length = u64::try_from(self.0.len()).unwrap_or(u64::MAX);
-        let reach = self.words().saturating_add(length.saturating_mul(ends));
-        length.saturating_mul(square_of_words(reach))
-    }
-
-    /// The words of the largest coefficient part: one per 64 bits.
-    #[doc(hidden)]
-    pub fn words(&self) -> u64 {
-        self.0
-            .iter()
-            .map(|c| 1 + c.max_part_bits() / 64)
-            .max()
-            .unwrap_or(1)
-    }
-
-    /// A rational above the absolute value of every root (Cauchy's bound).
-    pub(crate) fn root_bound(&self) -> Rational {
-        let Some(lead) = self.lead() else {
-            return one();
-        };
-        let mut bound = zero();
-        for c in &self.0[..self.0.len() - 1] {
-            let ratio = c
-                .div(lead)
-                .unwrap_or_else(|| unreachable!("a leading coefficient is nonzero"));
-            let ratio = if ratio.numerator().is_negative() {
-                ratio.neg()
-            } else {
-                ratio
-            };
-            if ratio > bound {
-                bound = ratio;
-            }
-        }
-        bound.add(&one())
-    }
-
-    /// Every real root, ascending, charging each step before it is taken.
-    #[doc(hidden)]
-    pub fn real_roots_by<E>(
-        &self,
-        charge: &mut dyn FnMut(u64) -> Result<(), E>,
-    ) -> Result<Vec<ExactReal>, E> {
-        let bound = self.root_bound();
-        self.roots_in_by(&bound.neg(), &bound, charge)
-    }
-
-    /// The remainder by a nonzero divisor.
-    #[doc(hidden)]
-    pub fn rem(&self, divisor: &Self) -> Self {
-        self.div_rem(divisor).1
-    }
-
     #[doc(hidden)]
     pub fn lead(&self) -> Option<&Rational> {
         self.0.last()
     }
 
-    fn coefficient(&self, degree: usize) -> Rational {
-        self.0.get(degree).cloned().unwrap_or_else(zero)
-    }
-
-    #[doc(hidden)]
-    pub fn add(&self, other: &Self) -> Self {
-        let len = self.0.len().max(other.0.len());
-        Self::new(
-            (0..len)
-                .map(|i| self.coefficient(i).add(&other.coefficient(i)))
-                .collect(),
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn neg(&self) -> Self {
-        Self(self.0.iter().map(Rational::neg).collect())
-    }
-
-    #[doc(hidden)]
-    pub fn sub(&self, other: &Self) -> Self {
-        self.add(&other.neg())
-    }
-
-    #[doc(hidden)]
-    pub fn scale(&self, factor: &Rational) -> Self {
-        Self::new(self.0.iter().map(|c| c.mul(factor)).collect())
-    }
-
-    #[doc(hidden)]
-    pub fn mul(&self, other: &Self) -> Self {
-        if self.is_zero() || other.is_zero() {
-            return Self::zero();
-        }
-        let mut product = vec![zero(); self.0.len() + other.0.len() - 1];
-        for (i, a) in self.0.iter().enumerate() {
-            for (j, b) in other.0.iter().enumerate() {
-                product[i + j] = product[i + j].add(&a.mul(b));
+    /// A rational above the absolute value of every root (Cauchy's bound).
+    pub(crate) fn root_bound<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Rational, O> {
+        let Some((_, rest)) = self.0.split_last() else {
+            return Ok(one());
+        };
+        let lead = self.0.last().unwrap_or_else(|| unreachable!("a nonempty split"));
+        let mut bound = zero();
+        for c in rest {
+            let ratio = ops.div(c, lead)?;
+            let ratio = if ratio.numerator().is_negative() {
+                ops.neg(&ratio)?
+            } else {
+                ratio
+            };
+            if ops.compare(&ratio, &bound)? == Ordering::Greater {
+                bound = ratio;
             }
         }
-        Self::new(product)
+        ops.add(&bound, &one())
+    }
+
+    /// Every real root, ascending.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn real_roots<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Vec<ExactReal>, O> {
+        let bound = self.root_bound(ops)?;
+        self.roots_in(&ops.neg(&bound)?, &bound, ops)
+    }
+
+    /// The remainder by a nonzero divisor.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn rem<O: ExactOps + ?Sized>(&self, divisor: &Self, ops: &O) -> Res<Self, O> {
+        Ok(self.div_rem(divisor, ops)?.1)
+    }
+
+    /// `self + other`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn add<O: ExactOps + ?Sized>(&self, other: &Self, ops: &O) -> Res<Self, O> {
+        self.combine(other, ops, |a, b| ops.add(a, b))
+    }
+
+    /// `-self`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn neg<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Self, O> {
+        self.0
+            .iter()
+            .map(|c| ops.neg(c))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Self)
+    }
+
+    /// `self - other`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn sub<O: ExactOps + ?Sized>(&self, other: &Self, ops: &O) -> Res<Self, O> {
+        self.combine(other, ops, |a, b| ops.sub(a, b))
+    }
+
+    /// The coefficientwise combination of `self` and `other`, a missing
+    /// coefficient being zero.
+    fn combine<O: ExactOps + ?Sized>(
+        &self,
+        other: &Self,
+        ops: &O,
+        mut with: impl FnMut(&Rational, &Rational) -> Res<Rational, O>,
+    ) -> Res<Self, O> {
+        let missing = zero();
+        let len = self.0.len().max(other.0.len());
+        let mut coefficients = Vec::with_capacity(len);
+        for i in 0..len {
+            ops.poll()?;
+            coefficients.push(with(
+                self.0.get(i).unwrap_or(&missing),
+                other.0.get(i).unwrap_or(&missing),
+            )?);
+        }
+        Ok(Self::new(coefficients))
+    }
+
+    /// `factor * self`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn scale<O: ExactOps + ?Sized>(&self, factor: &Rational, ops: &O) -> Res<Self, O> {
+        self.0
+            .iter()
+            .map(|c| ops.mul(c, factor))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Self::new)
+    }
+
+    /// `self * other`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn mul<O: ExactOps + ?Sized>(&self, other: &Self, ops: &O) -> Res<Self, O> {
+        if self.is_zero() || other.is_zero() {
+            return Ok(Self::zero());
+        }
+        let mut product: Vec<Rational> = (0..self.0.len() + other.0.len() - 1)
+            .map(|_| zero())
+            .collect();
+        for (i, a) in self.0.iter().enumerate() {
+            for (j, b) in other.0.iter().enumerate() {
+                product[i + j] = ops.add(&product[i + j], &ops.mul(a, b)?)?;
+            }
+        }
+        Ok(Self::new(product))
     }
 
     /// The value at `x`, by Horner's rule.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn eval(&self, x: &Rational) -> Rational {
-        self.0
-            .iter()
-            .rev()
-            .fold(zero(), |value, coefficient| value.mul(x).add(coefficient))
+    pub fn eval<O: ExactOps + ?Sized>(&self, x: &Rational, ops: &O) -> Res<Rational, O> {
+        let mut value = zero();
+        for coefficient in self.0.iter().rev() {
+            value = ops.add(&ops.mul(&value, x)?, coefficient)?;
+        }
+        Ok(value)
     }
 
     /// The sign at `x`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn sign_at(&self, x: &Rational) -> Ordering {
-        sign(&self.eval(x))
+    pub fn sign_at<O: ExactOps + ?Sized>(&self, x: &Rational, ops: &O) -> Res<Ordering, O> {
+        Ok(sign(&self.eval(x, ops)?))
     }
 
     /// `self(inner(t))`.
-    pub(crate) fn compose(&self, inner: &Self) -> Self {
-        self.0
-            .iter()
-            .rev()
-            .fold(Self::zero(), |value, coefficient| {
-                value.mul(inner).add(&Self::constant(coefficient.clone()))
-            })
+    pub(crate) fn compose<O: ExactOps + ?Sized>(&self, inner: &Self, ops: &O) -> Res<Self, O> {
+        let mut value = Self::zero();
+        for coefficient in self.0.iter().rev() {
+            value = value.mul(inner, ops)?;
+            match value.0.first_mut() {
+                Some(constant) => {
+                    *constant = ops.add(constant, coefficient)?;
+                    value = Self::new(value.0);
+                }
+                None => value = Self::constant(ops.add(coefficient, &zero())?),
+            }
+        }
+        Ok(value)
     }
 
     /// `self(t - shift)`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn shifted(&self, shift: &Rational) -> Self {
-        self.compose(&Self::new(vec![shift.neg(), one()]))
+    pub fn shifted<O: ExactOps + ?Sized>(&self, shift: &Rational, ops: &O) -> Res<Self, O> {
+        self.compose(&Self::new(vec![ops.neg(shift)?, one()]), ops)
     }
 
+    /// The derivative.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn derivative(&self) -> Self {
-        Self::new(
-            self.0
-                .iter()
-                .enumerate()
-                .skip(1)
-                .map(|(degree, c)| c.mul(&Rational::from_integer(degree.into())))
-                .collect(),
-        )
+    pub fn derivative<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Self, O> {
+        let mut coefficients = Vec::with_capacity(self.0.len().saturating_sub(1));
+        for (degree, c) in self.0.iter().enumerate().skip(1) {
+            coefficients.push(ops.mul(c, &count_rational(degree, ops)?)?);
+        }
+        Ok(Self::new(coefficients))
     }
 
     /// The antiderivative with constant term 0.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn integral(&self) -> Self {
+    pub fn integral<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Self, O> {
         let mut coefficients = vec![zero()];
         for (degree, c) in self.0.iter().enumerate() {
-            let divisor = Rational::from_integer((degree + 1).into());
-            coefficients.push(
-                c.div(&divisor)
-                    .unwrap_or_else(|| unreachable!("degree + 1 is positive")),
-            );
+            coefficients.push(ops.div(c, &count_rational(degree + 1, ops)?)?);
         }
-        Self::new(coefficients)
+        Ok(Self::new(coefficients))
     }
 
     /// Quotient and remainder by a nonzero divisor.
-    fn div_rem(&self, divisor: &Self) -> (Self, Self) {
+    fn div_rem<O: ExactOps + ?Sized>(&self, divisor: &Self, ops: &O) -> Res<(Self, Self), O> {
         let (Some(lead), Some(degree)) = (divisor.lead(), divisor.degree()) else {
-            return (Self::zero(), self.clone());
+            return Ok((Self::zero(), self.clone()));
         };
         if self.0.len() <= degree {
-            return (Self::zero(), self.clone());
+            return Ok((Self::zero(), self.clone()));
         }
         let mut remainder = self.0.clone();
-        let mut quotient = vec![zero(); self.0.len() - degree];
+        let mut quotient: Vec<Rational> = (0..self.0.len() - degree).map(|_| zero()).collect();
         while remainder.len() > degree {
             let shift = remainder.len() - 1 - degree;
-            let factor = remainder[remainder.len() - 1]
-                .div(lead)
-                .unwrap_or_else(|| unreachable!("a leading coefficient is nonzero"));
+            let factor = ops.div(&remainder[remainder.len() - 1], lead)?;
             for (i, c) in divisor.0.iter().enumerate() {
-                remainder[shift + i] = remainder[shift + i].sub(&factor.mul(c));
+                remainder[shift + i] = ops.sub(&remainder[shift + i], &ops.mul(&factor, c)?)?;
             }
             quotient[shift] = factor;
             remainder.pop();
@@ -315,162 +447,189 @@ impl Poly {
                 remainder.pop();
             }
         }
-        (Self::new(quotient), Self::new(remainder))
+        Ok((Self::new(quotient), Self::new(remainder)))
     }
 
-    fn monic(&self) -> Self {
+    fn monic<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Self, O> {
         match self.lead() {
-            Some(lead) => Self(
-                self.0
-                    .iter()
-                    .map(|c| {
-                        c.div(lead)
-                            .unwrap_or_else(|| unreachable!("a leading coefficient is nonzero"))
-                    })
-                    .collect(),
-            ),
-            None => Self::zero(),
+            Some(lead) => self
+                .0
+                .iter()
+                .map(|c| ops.div(c, lead))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Self),
+            None => Ok(Self::zero()),
         }
     }
 
     /// The monic greatest common divisor.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn gcd(&self, other: &Self) -> Self {
+    pub fn gcd<O: ExactOps + ?Sized>(&self, other: &Self, ops: &O) -> Res<Self, O> {
         let (mut a, mut b) = (self.clone(), other.clone());
         while !b.is_zero() {
-            let (_, remainder) = a.div_rem(&b);
+            let (_, remainder) = a.div_rem(&b, ops)?;
             a = b;
             b = remainder;
         }
-        a.monic()
+        a.monic(ops)
     }
 
     /// The exact quotient by a divisor of `self`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn exact_div(&self, divisor: &Self) -> Self {
-        self.div_rem(divisor).0
+    pub fn exact_div<O: ExactOps + ?Sized>(&self, divisor: &Self, ops: &O) -> Res<Self, O> {
+        Ok(self.div_rem(divisor, ops)?.0)
     }
 
     /// The square-free part: the product of the distinct irreducible
     /// factors, monic.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn square_free(&self) -> Self {
+    pub fn square_free<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Self, O> {
         if self.degree().unwrap_or(0) == 0 {
-            return self.monic();
+            return self.monic(ops);
         }
-        let common = self.gcd(&self.derivative());
-        self.exact_div(&common).monic()
+        let common = self.gcd(&self.derivative(ops)?, ops)?;
+        self.exact_div(&common, ops)?.monic(ops)
     }
 
     /// `self` with the factor `t - root` removed, `root` being a root.
-    fn without_root(&self, root: &Rational) -> Self {
-        self.exact_div(&Self::new(vec![root.neg(), one()]))
+    fn without_root<O: ExactOps + ?Sized>(&self, root: &Rational, ops: &O) -> Res<Self, O> {
+        self.exact_div(&Self::new(vec![ops.neg(root)?, one()]), ops)
     }
 
     /// The Sturm sequence of a square-free `self`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn sturm(&self) -> Vec<Self> {
-        self.sturm_sequence()
+    pub fn sturm<O: ExactOps + ?Sized>(&self, ops: &O) -> Res<Vec<Self>, O> {
+        let mut sequence = vec![self.clone(), self.derivative(ops)?];
+        loop {
+            let len = sequence.len();
+            let (_, remainder) = sequence[len - 2].div_rem(&sequence[len - 1], ops)?;
+            if remainder.is_zero() {
+                break;
+            }
+            sequence.push(remainder.neg(ops)?);
+        }
+        Ok(sequence)
     }
 
     /// The number of distinct real roots of a square-free `self` in the
     /// open interval `(a, b)`, `a < b`, from its Sturm sequence `sequence`.
     /// A root at `a` is not counted by the variations (its sign is that
     /// just above it); one at `b` is, so it is taken off.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn roots_between_by(&self, sequence: &[Self], a: &Rational, b: &Rational) -> usize {
-        let counted =
-            Self::sign_changes(sequence, a).saturating_sub(Self::sign_changes(sequence, b));
-        if self.eval(b).is_zero() {
-            counted.saturating_sub(1)
+    pub fn roots_between_by<O: ExactOps + ?Sized>(
+        &self,
+        sequence: &[Self],
+        a: &Rational,
+        b: &Rational,
+        ops: &O,
+    ) -> Res<usize, O> {
+        let counted = Self::sign_changes(sequence, a, ops)?
+            .saturating_sub(Self::sign_changes(sequence, b, ops)?);
+        if self.eval(b, ops)?.is_zero() {
+            Ok(counted.saturating_sub(1))
         } else {
-            counted
+            Ok(counted)
         }
     }
 
-    fn sturm_sequence(&self) -> Vec<Self> {
-        let mut sequence = vec![self.clone(), self.derivative()];
-        loop {
-            let len = sequence.len();
-            let (_, remainder) = sequence[len - 2].div_rem(&sequence[len - 1]);
-            if remainder.is_zero() {
-                break;
+    fn sign_changes<O: ExactOps + ?Sized>(
+        sequence: &[Self],
+        x: &Rational,
+        ops: &O,
+    ) -> Res<usize, O> {
+        let mut signs = Vec::with_capacity(sequence.len());
+        for p in sequence {
+            let sign = p.sign_at(x, ops)?;
+            if sign != Ordering::Equal {
+                signs.push(sign);
             }
-            sequence.push(remainder.neg());
         }
-        sequence
-    }
-
-    fn sign_changes(sequence: &[Self], x: &Rational) -> usize {
-        let signs: Vec<Ordering> = sequence
-            .iter()
-            .map(|p| p.sign_at(x))
-            .filter(|s| *s != Ordering::Equal)
-            .collect();
-        signs.windows(2).filter(|w| w[0] != w[1]).count()
+        Ok(signs.windows(2).filter(|w| w[0] != w[1]).count())
     }
 
     /// The number of distinct real roots in the open interval `(a, b)`, for
     /// a square-free `self` and `a < b`.
-    pub(super) fn roots_between(&self, a: &Rational, b: &Rational) -> usize {
+    pub(super) fn roots_between<O: ExactOps + ?Sized>(
+        &self,
+        a: &Rational,
+        b: &Rational,
+        ops: &O,
+    ) -> Res<usize, O> {
         if self.degree().unwrap_or(0) == 0 {
-            return 0;
+            return Ok(0);
         }
         let mut p = self.clone();
-        if p.eval(a).is_zero() {
-            p = p.without_root(a);
+        if p.eval(a, ops)?.is_zero() {
+            p = p.without_root(a, ops)?;
         }
-        if p.eval(b).is_zero() {
-            p = p.without_root(b);
+        if p.eval(b, ops)?.is_zero() {
+            p = p.without_root(b, ops)?;
         }
         if p.degree().unwrap_or(0) == 0 {
-            return 0;
+            return Ok(0);
         }
-        let sequence = p.sturm_sequence();
-        Self::sign_changes(&sequence, a).saturating_sub(Self::sign_changes(&sequence, b))
+        let sequence = p.sturm(ops)?;
+        Ok(Self::sign_changes(&sequence, a, ops)?
+            .saturating_sub(Self::sign_changes(&sequence, b, ops)?))
     }
 
     /// Every distinct real root in the closed interval `[low, high]`,
     /// ascending; none for the zero polynomial, which the caller handles.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn roots_in(&self, low: &Rational, high: &Rational) -> Vec<ExactReal> {
-        match self.roots_in_by(low, high, &mut |_| Ok::<(), std::convert::Infallible>(())) {
-            Ok(roots) => roots,
-            Err(never) => match never {},
-        }
-    }
-
-    /// [`Self::roots_in`], charging each step by the size of its operands
-    /// before it is taken: the square-free part, the Sturm sequence, and the
-    /// evaluation of the sequence at both ends of every interval the search
-    /// splits.
+    /// The square-free part, the Sturm sequence and every bisection run
+    /// under `ops`, so a stop ends the search.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
     #[doc(hidden)]
-    pub fn roots_in_by<E>(
+    pub fn roots_in<O: ExactOps + ?Sized>(
         &self,
         low: &Rational,
         high: &Rational,
-        charge: &mut dyn FnMut(u64) -> Result<(), E>,
-    ) -> Result<Vec<ExactReal>, E> {
-        if self.is_zero() || low > high {
+        ops: &O,
+    ) -> Res<Vec<ExactReal>, O> {
+        if self.is_zero() {
             return Ok(Vec::new());
         }
-        charge(self.gcd_work(self))?;
-        let square_free = self.square_free();
+        let order = ops.compare(low, high)?;
+        if order == Ordering::Greater {
+            return Ok(Vec::new());
+        }
+        let square_free = self.square_free(ops)?;
         let mut roots = Vec::new();
-        if square_free.eval(low).is_zero() {
+        if square_free.eval(low, ops)?.is_zero() {
             roots.push(ExactReal::Rational(low.clone()));
         }
-        if low < high && square_free.degree().unwrap_or(0) > 0 {
+        if order == Ordering::Less && square_free.degree().unwrap_or(0) > 0 {
             // The Sturm sequence is built once for every interval the
             // search splits.
-            charge(square_free.gcd_work(&square_free))?;
-            let sequence = square_free.sturm();
+            let sequence = square_free.sturm(ops)?;
             let mut found = Vec::new();
-            square_free.isolate(&sequence, low, high, &mut found, charge)?;
+            square_free.isolate(&sequence, low, high, &mut found, ops)?;
             for root in found {
-                roots.push(root.rationalized(charge)?);
+                roots.push(root.rationalized(ops)?);
             }
-            if square_free.eval(high).is_zero() {
+            if square_free.eval(high, ops)?.is_zero() {
                 roots.push(ExactReal::Rational(high.clone()));
             }
         }
@@ -479,14 +638,14 @@ impl Poly {
 
     /// Push the roots in `(a, b)`, ascending.
     #[implements("FR-356-AC-5")]
-    fn isolate<E>(
+    fn isolate<O: ExactOps + ?Sized>(
         &self,
         sequence: &[Self],
         a: &Rational,
         b: &Rational,
         roots: &mut Vec<ExactReal>,
-        charge: &mut dyn FnMut(u64) -> Result<(), E>,
-    ) -> Result<(), E> {
+        ops: &O,
+    ) -> Res<(), O> {
         /// Bisection from an explicit stack, left half, midpoint, right half.
         enum Task {
             Between(Rational, Rational),
@@ -496,25 +655,18 @@ impl Poly {
         while let Some(task) = work.pop() {
             let (a, b) = match task {
                 Task::Midpoint(m) => {
-                    if self.eval(&m).is_zero() {
+                    if self.eval(&m, ops)?.is_zero() {
                         roots.push(ExactReal::Rational(m));
                     }
                     continue;
                 }
                 Task::Between(a, b) => (a, b),
             };
-            let ends = 1 + a.max_part_bits().max(b.max_part_bits()) / 64;
-            let mut cost = 0_u64;
-            for p in sequence {
-                cost = cost.saturating_add(p.horner_work(ends));
-            }
-            // Every product of the evaluation is reduced by a gcd of its parts.
-            charge(cost.saturating_mul(4))?;
-            match self.roots_between_by(sequence, &a, &b) {
+            match self.roots_between_by(sequence, &a, &b, ops)? {
                 0 => {}
-                1 => roots.push(self.single_root(&a, &b)),
+                1 => roots.push(self.single_root(&a, &b, ops)?),
                 _ => {
-                    let m = midpoint(&a, &b);
+                    let m = midpoint(&a, &b, ops)?;
                     work.push(Task::Between(m.clone(), b));
                     work.push(Task::Midpoint(m.clone()));
                     work.push(Task::Between(a, m));
@@ -525,22 +677,105 @@ impl Poly {
     }
 
     /// The one root in `(a, b)`.
-    fn single_root(&self, a: &Rational, b: &Rational) -> ExactReal {
+    fn single_root<O: ExactOps + ?Sized>(
+        &self,
+        a: &Rational,
+        b: &Rational,
+        ops: &O,
+    ) -> Res<ExactReal, O> {
         if self.degree() == Some(1) {
-            let root = self.0[0]
-                .neg()
-                .div(&self.0[1])
-                .unwrap_or_else(|| unreachable!("a degree-1 lead is nonzero"));
-            return ExactReal::Rational(root);
+            return Ok(ExactReal::Rational(ops.div(&ops.neg(&self.0[0])?, &self.0[1])?));
         }
         let mut p = self.clone();
-        if p.eval(a).is_zero() {
-            p = p.without_root(a);
+        if p.eval(a, ops)?.is_zero() {
+            p = p.without_root(a, ops)?;
         }
-        if p.eval(b).is_zero() {
-            p = p.without_root(b);
+        if p.eval(b, ops)?.is_zero() {
+            p = p.without_root(b, ops)?;
         }
-        Root::real(p, a.clone(), b.clone())
+        Ok(Root::real(p, a.clone(), b.clone()))
+    }
+}
+
+#[cfg(test)]
+pub(super) mod test_ops {
+    use filament_exact::{
+        Bounds, Cancel, Integer, Rational, RationalArithmetic, Stop, StorageBudget, StorageClass,
+        ValueLimits,
+    };
+
+    use super::ExactOps;
+
+    /// Bounded rational arithmetic over a generous coefficient cap, with a
+    /// cancel handle a test can trip.
+    pub(crate) struct TestOps {
+        pub(crate) cancel: Cancel,
+        bounds: Bounds,
+        storage: StorageBudget,
+    }
+
+    impl TestOps {
+        pub(crate) fn new(integer_bits: u64) -> Self {
+            let cancel = Cancel::new();
+            let limits = ValueLimits {
+                integer_bits,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+            };
+            Self {
+                bounds: Bounds::new(limits, cancel.clone()),
+                cancel,
+                storage: StorageBudget::new(StorageClass::Workspace, 1 << 30),
+            }
+        }
+
+        fn run(&self, operation: RationalArithmetic<'_>) -> Result<Rational, Stop> {
+            match filament_exact::evaluate_rational_arithmetic(
+                operation,
+                None,
+                &self.bounds,
+                &self.storage,
+            ) {
+                filament_exact::Outcome::Completed(value) => Ok(value),
+                filament_exact::Outcome::Stopped(stop) => Err(stop),
+            }
+        }
+    }
+
+    impl ExactOps for TestOps {
+        type Error = Stop;
+
+        fn poll(&self) -> Result<(), Stop> {
+            self.bounds.poll()
+        }
+        fn add(&self, a: &Rational, b: &Rational) -> Result<Rational, Stop> {
+            self.run(RationalArithmetic::Add(a, b))
+        }
+        fn sub(&self, a: &Rational, b: &Rational) -> Result<Rational, Stop> {
+            self.run(RationalArithmetic::Subtract(a, b))
+        }
+        fn mul(&self, a: &Rational, b: &Rational) -> Result<Rational, Stop> {
+            self.run(RationalArithmetic::Multiply(a, b))
+        }
+        fn div(&self, a: &Rational, b: &Rational) -> Result<Rational, Stop> {
+            self.run(RationalArithmetic::Divide(a, b))
+        }
+        fn neg(&self, a: &Rational) -> Result<Rational, Stop> {
+            self.run(RationalArithmetic::Negate(a))
+        }
+        fn integer(&self, n: i64) -> Result<Rational, Stop> {
+            Rational::from_parts(&Integer::from(n), &Integer::one(), &self.bounds, &self.storage)
+        }
+    }
+
+    /// The rational `n`.
+    pub(crate) fn n(value: i64) -> Rational {
+        super::super::trace::constant(value)
     }
 }
 
@@ -549,6 +784,7 @@ mod deep_tests {
     use ix_trace_rs::trace;
 
     use super::super::stack::{on_stack, TIGHT_STACK};
+    use super::test_ops::{n, TestOps};
     use super::*;
 
     /// TC-902: the roots `2^-1000` and `2^-999` of `(x - 2^-1000)(x - 2^-999)`, a thousand
@@ -561,22 +797,69 @@ mod deep_tests {
     #[test]
     fn two_roots_a_thousand_halvings_apart_are_isolated_on_a_small_stack() {
         on_stack(TIGHT_STACK, || {
-            let mut tiny = Rational::from_integer(1_i64.into());
-            let half = Rational::from_integer(1_i64.into())
-                .div(&Rational::from_integer(2_i64.into()))
-                .expect("a nonzero divisor");
+            let ops = TestOps::new(u64::MAX);
+            let half = ops.div(&n(1), &n(2)).expect("a nonzero divisor");
+            let mut tiny = n(1);
             for _ in 0..1_000 {
-                tiny = tiny.mul(&half);
+                tiny = ops.mul(&tiny, &half).expect("a product");
             }
-            let double = tiny.add(&tiny);
-            let p = Poly::new(vec![double.mul(&tiny), tiny.add(&double).neg(), one()]);
-            let roots = p.roots_in(
-                &Rational::from_integer((-1_i64).into()),
-                &Rational::from_integer(1_i64.into()),
-            );
+            let double = ops.add(&tiny, &tiny).expect("a sum");
+            let p = Poly::new(vec![
+                ops.mul(&double, &tiny).expect("a product"),
+                ops.neg(&ops.add(&tiny, &double).expect("a sum")).expect("a negation"),
+                one(),
+            ]);
+            let roots = p.roots_in(&n(-1), &n(1), &ops).expect("the roots are isolated");
             assert_eq!(roots.len(), 2);
             assert!(matches!(&roots[0], ExactReal::Rational(q) if *q == tiny));
             assert!(matches!(&roots[1], ExactReal::Rational(q) if *q == double));
         });
+    }
+
+    /// FR-751: a cancel stops root isolation with the caller's stop and no
+    /// roots.
+    #[trace("FR-751-AC-3")]
+    #[test]
+    fn a_cancelled_root_search_ends_with_the_stop() {
+        let ops = TestOps::new(u64::MAX);
+        ops.cancel.cancel(filament_exact::CancelCause::Requested);
+        let p = Poly::new(vec![n(-2), n(0), n(1)]);
+        assert!(matches!(
+            p.roots_in(&n(-2), &n(2), &ops),
+            Err(filament_exact::Stop::Cancelled { .. })
+        ));
+    }
+
+    /// FR-751: a coefficient over the cap stops the arithmetic; it is never a
+    /// root count.
+    #[trace("FR-751-AC-3")]
+    #[test]
+    fn a_coefficient_over_the_cap_stops_the_product() {
+        let ops = TestOps::new(8);
+        let big = Poly::new(vec![n(100), n(100)]);
+        assert!(matches!(
+            big.mul(&big, &ops),
+            Err(filament_exact::Stop::ValueLimit { .. })
+        ));
+    }
+
+    /// The default floor is the greatest integer not above its argument,
+    /// for either sign.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn the_floor_is_the_greatest_integer_not_above() {
+        let ops = TestOps::new(u64::MAX);
+        let ratio = |p: i64, q: i64| ops.div(&n(p), &n(q)).expect("a quotient");
+        for (value, expected) in [
+            (ratio(7, 2), 3),
+            (ratio(-7, 2), -4),
+            (ratio(5, 1), 5),
+            (ratio(-5, 1), -5),
+            (ratio(1, 3), 0),
+            (ratio(-1, 3), -1),
+            (ratio(1000, 7), 142),
+        ] {
+            assert_eq!(ops.floor(&value).expect("a floor"), n(expected));
+        }
     }
 }

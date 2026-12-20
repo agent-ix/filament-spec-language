@@ -2,8 +2,8 @@
 //! Closed recording result subtrees; byte admission establishes no lifecycle authority.
 
 use super::{
-    ConformanceAttemptOutcomeOutput, ConformanceInstanceRecoveryOutput,
-    OutcomeReadError, RecordingResultCause,
+    ConformanceAttemptOutcomeOutput, ConformanceInstanceRecoveryOutput, OutcomeReadError,
+    RecordingResultCause,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{WorkflowInstanceKey, WorkflowKeyCode};
@@ -825,10 +825,7 @@ fn acquisition_detail(detail: &Map<String, Value>, outer: &Value) -> Result<(), 
 /// Shape applicability only; the original session must verify its retained Err.
 #[implements("FR-621-AC-37", "FR-621-AC-38", "FR-621-AC-42", "FR-990-AC-20")]
 #[doc(hidden)]
-pub fn accounting_may_be_absent(
-    item: &Value,
-    document: &Value,
-) -> Result<bool, OutcomeReadError> {
+pub fn accounting_may_be_absent(item: &Value, document: &Value) -> Result<bool, OutcomeReadError> {
     let Some(entry) = item
         .as_object()
         .filter(|entry| is_recording_result_entry(entry))
@@ -865,7 +862,14 @@ fn read_row(value: &Value, pointer: &str, is_closed: bool) -> Result<(), Outcome
         return Err(invalid(&child(&obligation_pointer, "kind")));
     }
     // Missing evidence precedes malformed evidence and all other row members.
-    if ["channel-premise", "window", "compensation", "duplicate-effect"].contains(&kind) {
+    if [
+        "channel-premise",
+        "window",
+        "compensation",
+        "duplicate-effect",
+    ]
+    .contains(&kind)
+    {
         required(row, "witness", pointer)?;
     }
     closed(
@@ -1110,9 +1114,9 @@ fn read_summaries(value: &Value, pointer: &str) -> Result<(), OutcomeReadError> 
 
 #[cfg(test)]
 mod tests {
+    use super::refusal_fixture::recording_result_refusal as refusal;
     use super::{read_recording_result_entry, RecordingResultCause};
     use crate::test_support::recording_result_entry as entry;
-    use super::refusal_fixture::recording_result_refusal as refusal;
     use ix_trace_rs::trace;
     use serde_json::json;
 

@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
+use filament_exact::{NodeKey, ObjectReference, ValueLimits};
 use fsl_eval::simulation::SampleProvenance;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::BackendId;
@@ -251,7 +251,7 @@ pub struct GraphEvidenceEnvelope {
     occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
     claim_node: NodeKey,
     profile_selections: Vec<ProfileSelection>,
-    run_limits: ScalarLimits,
+    run_limits: ValueLimits,
     declared_domains: Vec<DeclaredDomain>,
     backend: BackendId,
     family_payload: Vec<u8>,
@@ -268,7 +268,7 @@ impl GraphEvidenceEnvelope {
         occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
         claim_node: NodeKey,
         profile_selections: Vec<ProfileSelection>,
-        run_limits: ScalarLimits,
+        run_limits: ValueLimits,
         declared_domains: Vec<DeclaredDomain>,
         backend: BackendId,
         family_payload: Vec<u8>,
@@ -332,7 +332,7 @@ impl GraphEvidenceEnvelope {
     }
 
     /// The accounting limits of the proving run.
-    pub fn run_limits(&self) -> ScalarLimits {
+    pub fn run_limits(&self) -> ValueLimits {
         self.run_limits
     }
 

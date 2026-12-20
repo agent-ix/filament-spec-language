@@ -328,8 +328,8 @@ fn read_rational(
             .parse()
             .map_err(|_| malformed("invalid-value", format!("{pointer}/{member}")))
     };
-    Rational::new(integer("numerator")?, integer("denominator")?)
-        .map_err(|_| malformed("invalid-value", pointer))
+    crate::shared_wire::rational_of(&integer("numerator")?, &integer("denominator")?)
+        .ok_or_else(|| malformed("invalid-value", pointer))
 }
 fn shared_defect(pointer: &str, defect: WireDefect) -> TemporalCounterexampleReadRefusal {
     let at = format!("{pointer}{}", defect.pointer);
@@ -1443,9 +1443,11 @@ pub fn finish_summary<'a>(
     match (transition.get("step").and_then(Json::as_str), summary) {
         (Some("finish"), None) => Err(WireDefectKind::Missing),
         (Some("finish"), Some(value)) => match value.as_str() {
-            Some(text) => super::recording_vocabulary::ConformanceRecoveryOutcome::from_summary(text)
-                .map(|_| Some(text))
-                .ok_or(WireDefectKind::Invalid),
+            Some(text) => {
+                super::recording_vocabulary::ConformanceRecoveryOutcome::from_summary(text)
+                    .map(|_| Some(text))
+                    .ok_or(WireDefectKind::Invalid)
+            }
             None => Err(WireDefectKind::WrongKind),
         },
         (_, Some(_)) => Err(WireDefectKind::UnknownMember),
@@ -2642,11 +2644,12 @@ fn valid_queue_growth_identity_map(value: &Json) -> bool {
 fn rational_from_wire(value: &Json) -> Option<Rational> {
     let numerator = value.get("numerator")?.as_str()?.parse().ok()?;
     let denominator = value.get("denominator")?.as_str()?.parse().ok()?;
-    Rational::new(numerator, denominator).ok()
+    crate::shared_wire::rational_of(&numerator, &denominator)
 }
 
 fn zero_rational() -> Rational {
-    Rational::from_integer(filament_exact::Integer::zero())
+    crate::shared_wire::whole_rational(&filament_exact::Integer::zero())
+        .unwrap_or_else(|| unreachable!("an integer over one is a rational"))
 }
 
 /// Preserve the outcome error vocabulary around the shared source-transition writer.
@@ -2993,8 +2996,7 @@ fn probabilistic_wire_using<C: AsRef<[u8]>>(
                         "post_state": key(&step.post)?,
                         "random": random,
                     });
-                    if step.elapsed != Rational::from_integer(filament_exact::Integer::from(0_i64))
-                    {
+                    if step.elapsed != zero_rational() {
                         written["delay"] = rational(&step.elapsed);
                     }
                     Ok(written)
@@ -3276,22 +3278,23 @@ pub fn package_graph_undefined_occurrence(
         return claim.cloned();
     };
     let expression = filament_exact::Role::new("expression");
-    let at = |projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection| {
-        projection
-            .located_applications()
-            .find(|(found, occurrence)| {
-                *found == location && *occurrence.origin().role() == expression
-            })
-            .map(|(_, occurrence)| occurrence.clone())
-            .or_else(|| {
-                // A clause body's root is the location the evaluator reports
-                // for the clause as a whole.
-                let root = projection.root();
-                (projection.location(root) == Some(location))
-                    .then(|| projection.occurrence(root).cloned())
-                    .flatten()
-            })
-    };
+    let at =
+        |projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection| {
+            projection
+                .located_applications()
+                .find(|(found, occurrence)| {
+                    *found == location && *occurrence.origin().role() == expression
+                })
+                .map(|(_, occurrence)| occurrence.clone())
+                .or_else(|| {
+                    // A clause body's root is the location the evaluator reports
+                    // for the clause as a whole.
+                    let root = projection.root();
+                    (projection.location(root) == Some(location))
+                        .then(|| projection.occurrence(root).cloned())
+                        .flatten()
+                })
+        };
     if let Some(claim) = claim {
         for role in [
             filament_checked::model::state_graph::PredicateRole::From,

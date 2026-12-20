@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-358 data shared by the scalar agreement and composite parity owners.
 
-use filament_exact::{NodeKey, Origin, ScalarLimits};
+use filament_exact::{NodeKey, Origin, ValueLimits};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::Code;
@@ -89,7 +89,7 @@ pub struct CompositeParityClaim {
     pub harness_bounds: Vec<ProofBound>,
     /// The accounting limits the exact evaluation runs under, retained from
     /// the proving run.
-    pub limits: ScalarLimits,
+    pub limits: ValueLimits,
 }
 
 /// The falsified item's evidence: the operands CG decoded from the
@@ -160,7 +160,7 @@ pub struct CompositeIdentity {
     /// and refinement of a verified one.
     pub evidence: CompositeEvidence,
     /// The limits the exact evaluation runs under.
-    pub limits: ScalarLimits,
+    pub limits: ValueLimits,
 }
 
 impl CompositeIdentity {
@@ -211,4 +211,3 @@ impl CompositeIdentity {
             }
     }
 }
-

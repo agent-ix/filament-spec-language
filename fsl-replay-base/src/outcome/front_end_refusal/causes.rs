@@ -71,7 +71,11 @@ impl RefusalCauseExt for RefusalCause {
         self.limit = limit;
         self
     }
-    const INVARIANT: Self = Self { code: Code::RuntimeInvariant, cause: None, limit: None };
+    const INVARIANT: Self = Self {
+        code: Code::RuntimeInvariant,
+        cause: None,
+        limit: None,
+    };
 }
 
 /// `causes`, or the one `runtime_invariant` cause when a stage that must hold

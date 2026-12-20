@@ -430,7 +430,6 @@ impl ReplayTargetMembers {
             _ => Err(TargetSelectionRefusal::Conflicting { members }),
         }
     }
-
 }
 
 /// Internal operations on [`ReplayTargetMembers`] used by higher replay layers.

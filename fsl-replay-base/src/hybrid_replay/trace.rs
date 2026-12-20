@@ -97,7 +97,14 @@ pub fn loop_pointer() -> JsonPointer {
 
 #[doc(hidden)]
 pub fn zero() -> Rational {
-    Rational::from_integer(0_i64.into())
+    constant(0)
+}
+
+/// The rational `value / 1`, built under no limit: a small constant of the
+/// algebra, which holds no storage the caller's bounds could govern.
+pub(super) fn constant(value: i64) -> Rational {
+    crate::shared_wire::whole_rational(&filament_exact::Integer::from(value))
+        .unwrap_or_else(|| unreachable!("an integer over one is a rational"))
 }
 
 /// The refusals of FSpec FR-193 "Hybrid trace" a reader applies before
@@ -332,8 +339,8 @@ fn read_rational(value: &serde_json::Value, at: &JsonPointer) -> Read<Rational> 
     };
     let numerator = part("numerator")?;
     let denominator = part("denominator")?;
-    match Rational::new(numerator.clone(), denominator.clone()) {
-        Ok(reduced)
+    match crate::shared_wire::rational_of(&numerator, &denominator) {
+        Some(reduced)
             if reduced.numerator() == &numerator && reduced.denominator() == &denominator =>
         {
             Ok(reduced)

@@ -9,12 +9,12 @@ use serde::de::{Deserialize, Deserializer, Error as _};
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 use serde_json::Value;
 
+use crate::model_check::bound::verdict::BoundComparison;
 use crate::shared_wire::{
     closed_object, member, unique_object, RationalObject, WireDefect, WireDefectKind,
 };
 use crate::statistical::claim::{ClaimForm, VerdictBound};
 use ix_trace_rs::implements;
-use crate::model_check::bound::verdict::BoundComparison;
 
 pub mod verdict;
 
@@ -199,14 +199,14 @@ mod tests {
     use super::ProbabilisticBound;
     use crate::shared_wire::{WireDefect, WireDefectKind};
     use filament_checked::model::probabilistic::Bound;
-    use filament_exact::{Integer, Rational};
+    use filament_exact::Integer;
 
     #[trace("FR-1042-AC-11", "FSpec-FR-413-AC-20")]
     #[test]
     fn expected_elapsed_claim_bound_uses_its_wire_form() {
-        let bound = ProbabilisticBound::expected_elapsed(&Bound::AtMost(Rational::from_integer(
-            Integer::from(3_i64),
-        )));
+        let bound = ProbabilisticBound::expected_elapsed(&Bound::AtMost(
+            crate::shared_wire::whole_rational(&Integer::from(3_i64)).expect("a rational"),
+        ));
         let wire = serde_json::to_value(&bound).expect("writes");
         assert_eq!(
             wire,

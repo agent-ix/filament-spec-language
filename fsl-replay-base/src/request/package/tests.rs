@@ -2,8 +2,8 @@
 //! FR-640-AC-8: the replay recompile's clocks come from the proving
 //! package's `temporal_bindings` rows.
 
-use crate::request::package::ReplayPackageExt as _;
 use super::ReplayPackage;
+use crate::request::package::ReplayPackageExt as _;
 use filament_contract_model::ClockConfiguration;
 use ix_trace_rs::trace;
 

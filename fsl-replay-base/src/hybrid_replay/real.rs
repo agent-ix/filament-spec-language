@@ -3,19 +3,26 @@
 //! square-free rational polynomial in an isolating open interval with
 //! rational ends. Comparison and sign evaluation refine the interval by
 //! bisection and decide equality by a common factor, so no floating-point
-//! step is taken (FR-450 "Exact replay").
+//! step is taken (FR-450 "Exact replay"). Every one of them computes under
+//! the caller's [`ExactOps`], so a limit, a cancel or a deadline ends it.
 
 use std::cmp::Ordering;
-use std::convert::Infallible;
 use std::fmt;
 
-use filament_exact::{NonZeroInteger, Rational};
+use filament_exact::Rational;
 use ix_trace_rs::implements;
 
-use super::poly::{midpoint, Poly};
+use super::poly::{midpoint, ExactOps, Poly};
+use super::trace::zero;
 
-/// An exact real number.
-#[derive(Clone, Debug)]
+/// The result of an operation under `O`.
+type Res<T, O> = Result<T, <O as ExactOps>::Error>;
+
+/// An exact real number. Equality is structural: the same rational, or the
+/// same polynomial and isolating interval. It is a diagnostic of the
+/// representation; whether two numbers are the same real is
+/// [`ExactReal::compare`].
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExactReal {
     /// A rational number.
     Rational(Rational),
@@ -25,7 +32,7 @@ pub enum ExactReal {
 
 /// The one root of a square-free polynomial in the open interval
 /// `(lower, upper)`, where the polynomial changes sign.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Root {
     poly: Poly,
     lower: Rational,
@@ -57,77 +64,107 @@ impl Root {
 
     /// Halve the isolating interval; the root itself when the midpoint is
     /// it.
-    fn refine(&mut self) -> Option<Rational> {
-        let middle = midpoint(&self.lower, &self.upper);
-        let at = self.poly.sign_at(&middle);
+    fn refine<O: ExactOps + ?Sized>(&mut self, ops: &O) -> Res<Option<Rational>, O> {
+        let middle = midpoint(&self.lower, &self.upper, ops)?;
+        let at = self.poly.sign_at(&middle, ops)?;
         if at == Ordering::Equal {
-            return Some(middle);
+            return Ok(Some(middle));
         }
-        if self.poly.sign_at(&self.lower) == at {
+        if self.poly.sign_at(&self.lower, ops)? == at {
             self.lower = middle;
         } else {
             self.upper = middle;
         }
-        None
+        Ok(None)
     }
 
-    /// Whether `poly` has a root in this interval's open span.
-    fn shares_root(&self, other: &Poly, lower: &Rational, upper: &Rational) -> bool {
-        let common = self.poly.gcd(other);
-        common.degree().unwrap_or(0) > 0 && lower < upper && common.roots_between(lower, upper) > 0
+    /// Whether `other` shares a root with this one in `(lower, upper)`.
+    fn shares_root<O: ExactOps + ?Sized>(
+        &self,
+        other: &Poly,
+        lower: &Rational,
+        upper: &Rational,
+        ops: &O,
+    ) -> Res<bool, O> {
+        let common = self.poly.gcd(other, ops)?;
+        Ok(common.degree().unwrap_or(0) > 0
+            && ops.compare(lower, upper)? == Ordering::Less
+            && common.roots_between(lower, upper, ops)? > 0)
     }
-}
-
-/// The floor of `q`, as a rational.
-fn floor(q: &Rational) -> Rational {
-    let Ok(divisor) = NonZeroInteger::try_from(q.denominator()) else {
-        unreachable!("a denominator is nonzero")
-    };
-    Rational::from_integer(q.numerator().div_mod_floor(divisor).0)
 }
 
 /// The rational of least denominator strictly between `a` and `b`,
 /// `a < b` (the first of a continued fraction that lands between them).
 #[implements("FR-356-AC-5")]
-fn simplest_between(a: &Rational, b: &Rational) -> Rational {
+fn simplest_between<O: ExactOps + ?Sized>(
+    a: &Rational,
+    b: &Rational,
+    ops: &O,
+) -> Res<Rational, O> {
     /// What the result of the narrowed problem is turned into.
     enum Wrap {
         Negate,
         Whole(Rational),
     }
-    let zero = Rational::from_integer(0_i64.into());
-    let unit = Rational::from_integer(1_i64.into());
-    let inverse = |x: &Rational| unit.div(x).unwrap_or_else(|| unreachable!("above whole"));
+    let zero = zero();
+    let unit = ops.integer(1)?;
     let mut wraps = Vec::new();
     let (mut a, mut b) = (a.clone(), b.clone());
     let mut result = loop {
-        if a < zero && b > zero {
+        if ops.compare(&a, &zero)? == Ordering::Less && ops.compare(&b, &zero)? == Ordering::Greater
+        {
             break zero;
         }
-        if b <= zero {
+        if ops.compare(&b, &zero)? != Ordering::Greater {
             wraps.push(Wrap::Negate);
-            (a, b) = (b.neg(), a.neg());
+            (a, b) = (ops.neg(&b)?, ops.neg(&a)?);
             continue;
         }
-        let whole = floor(&a);
-        let next = whole.add(&unit);
-        if next < b {
+        let whole = ops.floor(&a)?;
+        let next = ops.add(&whole, &unit)?;
+        if ops.compare(&next, &b)? == Ordering::Less {
             break next;
         }
         if a == whole {
-            let fraction = floor(&inverse(&b.sub(&whole))).add(&unit);
-            break whole.add(&inverse(&fraction));
+            let fraction = ops.add(&ops.floor(&ops.div(&unit, &ops.sub(&b, &whole)?)?)?, &unit)?;
+            break ops.add(&whole, &ops.div(&unit, &fraction)?)?;
         }
-        (a, b) = (inverse(&b.sub(&whole)), inverse(&a.sub(&whole)));
+        (a, b) = (
+            ops.div(&unit, &ops.sub(&b, &whole)?)?,
+            ops.div(&unit, &ops.sub(&a, &whole)?)?,
+        );
         wraps.push(Wrap::Whole(whole));
     };
     while let Some(wrap) = wraps.pop() {
         result = match wrap {
-            Wrap::Negate => result.neg(),
-            Wrap::Whole(whole) => whole.add(&inverse(&result)),
+            Wrap::Negate => ops.neg(&result)?,
+            Wrap::Whole(whole) => ops.add(&whole, &ops.div(&unit, &result)?)?,
         };
     }
-    result
+    Ok(result)
+}
+
+/// How the root orders against the rational `q`.
+fn compare_root_rational<O: ExactOps + ?Sized>(
+    root: &Root,
+    q: &Rational,
+    ops: &O,
+) -> Res<Ordering, O> {
+    if ops.compare(q, &root.lower)? != Ordering::Greater {
+        return Ok(Ordering::Greater);
+    }
+    if ops.compare(q, &root.upper)? != Ordering::Less {
+        return Ok(Ordering::Less);
+    }
+    let at = root.poly.sign_at(q, ops)?;
+    Ok(if at == Ordering::Equal {
+        Ordering::Equal
+    } else if at == root.poly.sign_at(&root.lower, ops)? {
+        // The sign has not changed by `q`, so the root lies above it.
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    })
 }
 
 impl ExactReal {
@@ -135,13 +172,15 @@ impl ExactReal {
     /// that is a rational has a denominator dividing the polynomial's leading
     /// coefficient (cleared of denominators, which is the product of the
     /// coefficients' denominators at most), so the isolating interval is
-    /// halved, charging each step before it is taken, until it is narrower
-    /// than the square of the reciprocal of that, with the simplest rational
-    /// in it tried at each power of two of halvings.
-    pub(crate) fn rationalized<E>(
-        self,
-        charge: &mut dyn FnMut(u64) -> Result<(), E>,
-    ) -> Result<Self, E> {
+    /// halved until it is narrower than the square of the reciprocal of
+    /// that, with the simplest rational in it tried at each power of two of
+    /// halvings.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    #[doc(hidden)]
+    pub fn rationalized<O: ExactOps + ?Sized>(self, ops: &O) -> Res<Self, O> {
         let Self::Root(mut root) = self else {
             return Ok(self);
         };
@@ -154,23 +193,19 @@ impl ExactReal {
         let limit = reach.saturating_mul(2).saturating_add(2);
         let mut halvings = 0_u64;
         while halvings <= limit {
-            let ends = 1 + root.lower.max_part_bits().max(root.upper.max_part_bits()) / 64;
-            charge(root.poly.horner_work(ends).saturating_mul(4))?;
-            if let Some(exact) = root.refine() {
+            if let Some(exact) = root.refine(ops)? {
                 return Ok(Self::Rational(exact));
             }
             halvings += 1;
             if halvings.is_power_of_two() {
-                let candidate = simplest_between(&root.lower, &root.upper);
-                charge(root.poly.horner_work(ends).saturating_mul(4))?;
-                if root.poly.eval(&candidate).is_zero() {
+                let candidate = simplest_between(&root.lower, &root.upper, ops)?;
+                if root.poly.eval(&candidate, ops)?.is_zero() {
                     return Ok(Self::Rational(candidate));
                 }
             }
         }
         Ok(Self::Root(root))
     }
-
 
     /// The rational value, when `self` is rational.
     pub fn as_rational(&self) -> Option<&Rational> {
@@ -180,104 +215,140 @@ impl ExactReal {
         }
     }
 
-
+    /// How `self` orders against `other`, by interval refinement and a
+    /// common factor of the two polynomials. Each rational operation runs
+    /// under `ops`.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    pub fn compare<O: ExactOps + ?Sized>(&self, other: &Self, ops: &O) -> Res<Ordering, O> {
+        match (self, other) {
+            (Self::Rational(a), Self::Rational(b)) => ops.compare(a, b),
+            (Self::Root(a), Self::Rational(b)) => compare_root_rational(a, b, ops),
+            (Self::Rational(a), Self::Root(b)) => {
+                Ok(compare_root_rational(b, a, ops)?.reverse())
+            }
+            (Self::Root(a), Self::Root(b)) => {
+                let (mut a, mut b) = (a.clone(), b.clone());
+                // The roots' common factor does not change as the intervals
+                // shrink, so it is found once.
+                let common = a.poly.gcd(&b.poly, ops)?;
+                let shared = common.degree().unwrap_or(0) > 0;
+                loop {
+                    if ops.compare(&a.upper, &b.lower)? != Ordering::Greater {
+                        return Ok(Ordering::Less);
+                    }
+                    if ops.compare(&b.upper, &a.lower)? != Ordering::Greater {
+                        return Ok(Ordering::Greater);
+                    }
+                    let lower = if ops.compare(&a.lower, &b.lower)? == Ordering::Less {
+                        &b.lower
+                    } else {
+                        &a.lower
+                    };
+                    let upper = if ops.compare(&a.upper, &b.upper)? == Ordering::Greater {
+                        &b.upper
+                    } else {
+                        &a.upper
+                    };
+                    if shared
+                        && ops.compare(lower, upper)? == Ordering::Less
+                        && common.roots_between(lower, upper, ops)? > 0
+                    {
+                        return Ok(Ordering::Equal);
+                    }
+                    match (a.refine(ops)?, b.refine(ops)?) {
+                        (Some(x), Some(y)) => return ops.compare(&x, &y),
+                        (Some(x), None) => {
+                            return Ok(compare_root_rational(&b, &x, ops)?.reverse());
+                        }
+                        (None, Some(y)) => return compare_root_rational(&a, &y, ops),
+                        (None, None) => {}
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Internal operations on [`ExactReal`] used by higher replay layers.
 #[doc(hidden)]
 pub trait ExactRealExt: Sized {
     /// `self + by`.
-    fn shifted(&self, by: &Rational) -> Self;
-    /// The work of one arithmetic step on `self`: its polynomial's size.
-    fn size(&self) -> u64;
-    /// The sign of `poly` at `self`, with no work charged.
-    fn sign_of(&self, poly: &Poly) -> Ordering;
-    /// The sign of `poly` at `self`. `charge` is called with the weight of
-    /// each step (the gcd, the square-free part and every bisection of the
-    /// isolating interval, each weighted by the size of the polynomials it
-    /// works on) before the step is taken, and its refusal ends the
-    /// evaluation.
-    fn sign_with<E>(
-        &self,
-        poly: &Poly,
-        charge: &mut dyn FnMut(u64) -> Result<(), E>,
-    ) -> Result<Ordering, E>;
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    fn shifted<O: ExactOps + ?Sized>(&self, by: &Rational, ops: &O) -> Result<Self, O::Error>;
+
+    /// The sign of `poly` at `self`. The gcd, the square-free part and every
+    /// bisection of the isolating interval run under `ops`, and a stop of
+    /// its ends the evaluation.
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    fn sign_of<O: ExactOps + ?Sized>(&self, poly: &Poly, ops: &O) -> Result<Ordering, O::Error>;
+
     /// A rational strictly between `self` and `above`, `self < above`.
-    fn between(&self, above: &Self) -> Rational;
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop from [`ExactOps`].
+    fn between<O: ExactOps + ?Sized>(&self, above: &Self, ops: &O)
+        -> Result<Rational, O::Error>;
 }
 
 impl ExactRealExt for ExactReal {
-    fn shifted(&self, by: &Rational) -> Self {
-        match self {
-            Self::Rational(q) => Self::Rational(q.add(by)),
+    fn shifted<O: ExactOps + ?Sized>(&self, by: &Rational, ops: &O) -> Result<Self, O::Error> {
+        Ok(match self {
+            Self::Rational(q) => Self::Rational(ops.add(q, by)?),
             Self::Root(root) => Self::Root(Root {
-                poly: root.poly.shifted(by),
-                lower: root.lower.add(by),
-                upper: root.upper.add(by),
+                poly: root.poly.shifted(by, ops)?,
+                lower: ops.add(&root.lower, by)?,
+                upper: ops.add(&root.upper, by)?,
             }),
-        }
+        })
     }
-    fn size(&self) -> u64 {
+
+    fn sign_of<O: ExactOps + ?Sized>(&self, poly: &Poly, ops: &O) -> Result<Ordering, O::Error> {
         match self {
-            Self::Rational(q) => 1 + q.max_part_bits() / 64,
-            Self::Root(root) => root.poly.size(),
-        }
-    }
-    fn sign_of(&self, poly: &Poly) -> Ordering {
-        match self.sign_with::<Infallible>(poly, &mut |_| Ok(())) {
-            Ok(sign) => sign,
-            Err(never) => match never {},
-        }
-    }
-    fn sign_with<E>(
-        &self,
-        poly: &Poly,
-        charge: &mut dyn FnMut(u64) -> Result<(), E>,
-    ) -> Result<Ordering, E> {
-        match self {
-            // One Horner evaluation: the step that built `poly` paid for it.
-            Self::Rational(q) => Ok(poly.sign_at(q)),
+            Self::Rational(q) => poly.sign_at(q, ops),
             Self::Root(root) => {
                 if poly.is_zero() {
                     return Ok(Ordering::Equal);
                 }
-                charge(poly.gcd_work(&root.poly))?;
-                if root.shares_root(poly, &root.lower, &root.upper) {
+                if root.shares_root(poly, &root.lower, &root.upper, ops)? {
                     return Ok(Ordering::Equal);
                 }
                 let mut root = root.clone();
-                charge(poly.gcd_work(poly))?;
-                let square_free = poly.square_free();
+                let square_free = poly.square_free(ops)?;
                 if square_free.degree().unwrap_or(0) == 0 {
-                    return Ok(poly.sign_at(&midpoint(&root.lower, &root.upper)));
+                    return poly.sign_at(&midpoint(&root.lower, &root.upper, ops)?, ops);
                 }
                 // The Sturm sequence is built once; each bisection then
-                // evaluates it at the two ends of the interval.
-                charge(square_free.gcd_work(&square_free))?;
-                let sequence = square_free.sturm();
+                // counts the roots left in the interval.
+                let sequence = square_free.sturm(ops)?;
                 loop {
-                    // Each bisection evaluates the Sturm sequence and the
-                    // root's polynomial at the interval's ends, whose parts
-                    // gain a bit per bisection: a Horner step on a
-                    // coefficient of `w` words at a point of `e` words, `k`
-                    // steps in, costs the square of `w + k * e` words.
-                    let ends = 1 + root.lower.max_part_bits().max(root.upper.max_part_bits()) / 64;
-                    let mut work = root.poly.horner_work(ends);
-                    for p in &sequence {
-                        work = work.saturating_add(p.horner_work(ends));
+                    if square_free.roots_between_by(&sequence, &root.lower, &root.upper, ops)?
+                        == 0
+                    {
+                        return poly.sign_at(&midpoint(&root.lower, &root.upper, ops)?, ops);
                     }
-                    charge(work)?;
-                    if square_free.roots_between_by(&sequence, &root.lower, &root.upper) == 0 {
-                        return Ok(poly.sign_at(&midpoint(&root.lower, &root.upper)));
-                    }
-                    if let Some(exact) = root.refine() {
-                        return Ok(poly.sign_at(&exact));
+                    if let Some(exact) = root.refine(ops)? {
+                        return poly.sign_at(&exact, ops);
                     }
                 }
             }
         }
     }
-    fn between(&self, above: &Self) -> Rational {
+
+    fn between<O: ExactOps + ?Sized>(
+        &self,
+        above: &Self,
+        ops: &O,
+    ) -> Result<Rational, O::Error> {
         let mut low = self.clone();
         let mut high = above.clone();
         loop {
@@ -289,16 +360,18 @@ impl ExactRealExt for ExactReal {
                 Self::Rational(q) => q.clone(),
                 Self::Root(root) => root.lower.clone(),
             };
-            if low_bound < high_bound {
+            if ops.compare(&low_bound, &high_bound)? == Ordering::Less {
                 return match (&low, &high) {
-                    (Self::Root(_), _) => low_bound,
-                    (_, Self::Root(_)) => high_bound,
-                    (Self::Rational(_), Self::Rational(_)) => midpoint(&low_bound, &high_bound),
+                    (Self::Root(_), _) => Ok(low_bound),
+                    (_, Self::Root(_)) => Ok(high_bound),
+                    (Self::Rational(_), Self::Rational(_)) => {
+                        midpoint(&low_bound, &high_bound, ops)
+                    }
                 };
             }
             for value in [&mut low, &mut high] {
                 if let Self::Root(root) = value {
-                    if let Some(exact) = root.refine() {
+                    if let Some(exact) = root.refine(ops)? {
                         *value = Self::Rational(exact);
                     }
                 }
@@ -306,74 +379,6 @@ impl ExactRealExt for ExactReal {
         }
     }
 }
-
-fn compare_root_rational(root: &Root, q: &Rational) -> Ordering {
-    if q <= &root.lower {
-        return Ordering::Greater;
-    }
-    if q >= &root.upper {
-        return Ordering::Less;
-    }
-    let at = root.poly.sign_at(q);
-    if at == Ordering::Equal {
-        Ordering::Equal
-    } else if at == root.poly.sign_at(&root.lower) {
-        // The sign has not changed by `q`, so the root lies above it.
-        Ordering::Greater
-    } else {
-        Ordering::Less
-    }
-}
-
-impl Ord for ExactReal {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match (self, other) {
-            (Self::Rational(a), Self::Rational(b)) => a.cmp(b),
-            (Self::Root(a), Self::Rational(b)) => compare_root_rational(a, b),
-            (Self::Rational(a), Self::Root(b)) => compare_root_rational(b, a).reverse(),
-            (Self::Root(a), Self::Root(b)) => {
-                let (mut a, mut b) = (a.clone(), b.clone());
-                // The roots' common factor does not change as the intervals
-                // shrink, so it is found once.
-                let common = a.poly.gcd(&b.poly);
-                let shared = common.degree().unwrap_or(0) > 0;
-                loop {
-                    if a.upper <= b.lower {
-                        return Ordering::Less;
-                    }
-                    if b.upper <= a.lower {
-                        return Ordering::Greater;
-                    }
-                    let lower = a.lower.clone().max(b.lower.clone());
-                    let upper = a.upper.clone().min(b.upper.clone());
-                    if shared && lower < upper && common.roots_between(&lower, &upper) > 0 {
-                        return Ordering::Equal;
-                    }
-                    match (a.refine(), b.refine()) {
-                        (Some(x), Some(y)) => return x.cmp(&y),
-                        (Some(x), None) => return compare_root_rational(&b, &x).reverse(),
-                        (None, Some(y)) => return compare_root_rational(&a, &y),
-                        (None, None) => {}
-                    }
-                }
-            }
-        }
-    }
-}
-
-impl PartialOrd for ExactReal {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl PartialEq for ExactReal {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-
-impl Eq for ExactReal {}
 
 impl From<Rational> for ExactReal {
     fn from(value: Rational) -> Self {
@@ -384,10 +389,10 @@ impl From<Rational> for ExactReal {
 impl fmt::Display for ExactReal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Rational(q) => write!(f, "{q}"),
+            Self::Rational(q) => write!(f, "{q:?}"),
             Self::Root(root) => write!(
                 f,
-                "the root of {:?} in ({}, {})",
+                "the root of {:?} in ({:?}, {:?})",
                 root.poly.coefficients(),
                 root.lower,
                 root.upper
@@ -400,6 +405,7 @@ impl fmt::Display for ExactReal {
 mod deep_tests {
     use ix_trace_rs::trace;
 
+    use super::super::poly::test_ops::{n, TestOps};
     use super::super::stack::{on_stack, TIGHT_STACK};
     use super::*;
 
@@ -412,22 +418,51 @@ mod deep_tests {
     #[test]
     fn the_simplest_rational_between_close_ratios_is_found_on_a_small_stack() {
         on_stack(TIGHT_STACK, || {
-            let mut fib = vec![
-                Rational::from_integer(1_i64.into()),
-                Rational::from_integer(1_i64.into()),
-            ];
+            let ops = TestOps::new(u64::MAX);
+            let mut fib = vec![n(1), n(1)];
             for i in 2..5_004 {
-                let next = fib[i - 1].add(&fib[i - 2]);
+                let next = ops.add(&fib[i - 1], &fib[i - 2]).expect("a sum");
                 fib.push(next);
             }
-            let a = fib[5_000].div(&fib[5_001]).expect("a nonzero divisor");
-            let b = fib[5_002].div(&fib[5_003]).expect("a nonzero divisor");
-            let (low, high) = if a < b { (a, b) } else { (b, a) };
-            let simplest = simplest_between(&low, &high);
-            assert!(low < simplest && simplest < high);
+            let a = ops.div(&fib[5_000], &fib[5_001]).expect("a nonzero divisor");
+            let b = ops.div(&fib[5_002], &fib[5_003]).expect("a nonzero divisor");
+            let (low, high) = if ops.compare(&a, &b).expect("an order") == Ordering::Less {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            let simplest = simplest_between(&low, &high, &ops).expect("a rational between");
+            assert_eq!(ops.compare(&low, &simplest).expect("an order"), Ordering::Less);
+            assert_eq!(ops.compare(&simplest, &high).expect("an order"), Ordering::Less);
             // The negated interval has the negated answer.
-            let mirrored = simplest_between(&high.neg(), &low.neg());
-            assert_eq!(mirrored, simplest.neg());
+            let mirrored = simplest_between(
+                &ops.neg(&high).expect("a negation"),
+                &ops.neg(&low).expect("a negation"),
+                &ops,
+            )
+            .expect("a rational between");
+            assert_eq!(mirrored, ops.neg(&simplest).expect("a negation"));
         });
+    }
+
+    /// Two roots of one polynomial compare by interval refinement, and a
+    /// root equals itself shifted back.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn roots_compare_by_refinement() {
+        let ops = TestOps::new(u64::MAX);
+        let roots = Poly::new(vec![n(-2), n(0), n(1)])
+            .roots_in(&n(-2), &n(2), &ops)
+            .expect("the roots");
+        assert_eq!(roots.len(), 2);
+        assert_eq!(roots[0].compare(&roots[1], &ops).expect("an order"), Ordering::Less);
+        assert_eq!(roots[1].compare(&roots[0], &ops).expect("an order"), Ordering::Greater);
+        assert_eq!(roots[1].compare(&roots[1], &ops).expect("an order"), Ordering::Equal);
+        let back = roots[1]
+            .shifted(&n(3), &ops)
+            .and_then(|up| up.shifted(&n(-3), &ops))
+            .expect("shifted");
+        assert_eq!(back.compare(&roots[1], &ops).expect("an order"), Ordering::Equal);
+        assert_eq!(roots[1].compare(&ExactReal::Rational(n(2)), &ops).expect("an order"), Ordering::Less);
     }
 }
