@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::refinement::CheckedRefinement;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::RequestIndex;
 use fsl_replay_base::model_check::identity::node_occurrence;
@@ -41,6 +42,10 @@ pub enum RequestRefusal {
         /// The refinement's declared name.
         name: String,
     },
+    /// Reading the subject's identity stopped under the route's bounds; the
+    /// kernel stop is carried as it is.
+    #[error("reading the subject's identity stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// A model subject with its identity computed once, from which the items of
@@ -55,15 +60,20 @@ pub struct SubjectContext<'s, 'a> {
 }
 
 impl<'s, 'a> SubjectContext<'s, 'a> {
-    /// The context of `subject`.
+    /// The context of `subject`, its identity read under the route context.
     ///
     /// # Errors
     ///
-    /// Never today: a subject's identity is read from the subject itself.
-    pub fn new(subject: &'s ModelSubject<'a>) -> Result<Self, RequestRefusal> {
+    /// [`RequestRefusal::Stopped`] when copying a proof bound into the
+    /// identity stops under the route's bounds.
+    pub fn new(
+        subject: &'s ModelSubject<'a>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, RequestRefusal> {
         Ok(Self {
             subject,
-            identity: SubjectIdentity::of(subject),
+            identity: SubjectIdentity::of(subject, ctx.bounds(), ctx.builder())
+                .map_err(RequestRefusal::Stopped)?,
             selections: subject
                 .simulation
                 .universes
