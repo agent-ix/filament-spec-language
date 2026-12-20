@@ -447,12 +447,9 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
     };
     let reference = model
         .bound_reference(
-            crate::support::kernel::effective_id(
-                None,
-                crate::support::kernel::original_key(
-                    tc1070::model::PACKAGE,
-                    tc1070::model::id("Node"),
-                ),
+            crate::support::ids::declared_effective_id(
+                tc1070::model::PACKAGE,
+                tc1070::model::id("Node"),
             ),
             &over,
             &route::bounds(),

@@ -2,7 +2,7 @@
 //! FR-880-AC-8 and FR-882-AC-6: evaluate a compiled post-test repeat whose
 //! guard reads the binder produced by its body.
 
-use crate::support::{kernel, route};
+use crate::support::route;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
@@ -316,9 +316,9 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
 
     assert_eq!(
         reference.object_type(),
-        &kernel::effective_id(
-            None,
-            kernel::original_key(tc1070::model::PACKAGE, tc1070::model::id("Node")),
+        &crate::support::ids::declared_effective_id(
+            tc1070::model::PACKAGE,
+            tc1070::model::id("Node")
         )
     );
 }
@@ -385,9 +385,9 @@ fn a_replicated_role_object_is_the_over_binding() {
             &|| route::root(&bounds),
         )
         .expect("finite exploration completes");
-    let admitted = kernel::effective_id(
-        None,
-        kernel::original_key(tc1070::model::PACKAGE, tc1070::model::id("Node")),
+    let admitted = crate::support::ids::declared_effective_id(
+        tc1070::model::PACKAGE,
+        tc1070::model::id("Node"),
     );
     let (state, retire) = reachable
         .states
