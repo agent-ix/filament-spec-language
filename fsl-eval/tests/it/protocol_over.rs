@@ -2,6 +2,7 @@
 //! FR-880-AC-8 and FR-882-AC-6: evaluate a compiled post-test repeat whose
 //! guard reads the binder produced by its body.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
@@ -64,7 +65,7 @@ fn fixture() -> Fixture {
 fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Value) -> Fixture {
     let domain = serde_json::to_vec(document).expect("domain fixture serializes");
     let packages =
-        fsl_model_intake::package_input([domain.as_slice()]).expect("domain package admitted");
+        fsl_model_intake::package_input([domain.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("domain package admitted");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("qsl-2220", "unit.native"),
@@ -79,6 +80,8 @@ fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Va
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("domain model selected");
     let mut declarations = PackageDeclarations::assemble(
@@ -87,6 +90,8 @@ fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Va
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("unit assembled");
     declarations
@@ -165,7 +170,7 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
 
 fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
     let (request, over) = simulation(fixture);
-    let model = ModelSystem::new(request.clone()).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("model subject built");
     let protocol = fixture
         .package
         .checked()
@@ -185,7 +190,7 @@ fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(protocol, &[]).expect("SC memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built")
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds())).expect("protocol subject built")
 }
 
 fn terminal_event_paths(reachable: &Reachable<Sc>) -> Vec<Vec<String>> {
@@ -263,7 +268,7 @@ fn the_newly_compiled_forms_are_explored() {
 fn a_protocol_over_binding_names_the_admitted_member_type() {
     let fixture = base_fixture(SOURCE);
     let (request, over) = simulation(&fixture);
-    let model = ModelSystem::new(request.clone()).expect("the genuine protocol subject admits");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("the genuine protocol subject admits");
     let protocol = request
         .input
         .evaluator
@@ -276,7 +281,7 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
         .first()
         .expect("the over binder exists");
     let instances = model
-        .instances(binder.value_type())
+        .instances(binder.value_type(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the original over domain reads");
     assert!(
         instances.contains(&over),
@@ -286,9 +291,9 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
         panic!("a reference over binder");
     };
     model
-        .written_reference(declared.clone(), &over)
+        .written_reference(declared.clone(), &over, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the original admitted subtype reference writes");
-    let reference = over_reference(request, "Flow", &over).expect("the instance binds");
+    let reference = over_reference(request, "Flow", &over, &mut route::root(&route::bounds())).expect("the instance binds");
 
     assert_eq!(
         reference.object_type(),
@@ -376,10 +381,10 @@ fn a_replicated_role_object_is_the_over_binding() {
         })
         .expect("`w = view` holds, so the spawned object retires");
     let state = reachable
-        .state_at(&system, state)
+        .state_at(&system, state, &route::root(&route::bounds()))
         .expect("the retire state replays from its parent path");
     let footprint = system
-        .footprint(&state, retire)
+        .footprint(&state, retire, &mut route::root(&route::bounds()))
         .expect("the retire step has a footprint");
     // The footprint of a read through `w` lists the field of the admitted
     // reference, so it covers the reference the role holds.

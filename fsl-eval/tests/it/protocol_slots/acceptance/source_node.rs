@@ -25,7 +25,7 @@ fn source_node_fixture() -> CheckedPackage {
     let unit = fsl_forms::build_unit(&parsed).unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([bytes.as_slice()]).unwrap(),
+        &fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .unwrap();
@@ -35,10 +35,12 @@ fn source_node_fixture() -> CheckedPackage {
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap();
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     CheckedPackage::link(
         declarations

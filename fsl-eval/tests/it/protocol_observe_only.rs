@@ -4,6 +4,7 @@
 //! a `recommend` keep the model state, and the `recommend` step carries its
 //! recommendation record.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
@@ -81,12 +82,14 @@ fn fixture_with_document(
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("unit forms built");
     let domain_bytes = serde_json::to_vec(&document).expect("domain serializes");
-    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("domain model selected");
     let package = CheckedPackage::link(
@@ -96,6 +99,8 @@ fn fixture_with_document(
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("unit assembled")
         .check(
@@ -177,7 +182,7 @@ fn reachable_with_document(
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone()).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("model subject built");
     let checked = package
         .checked()
         .protocol("Watch")
@@ -203,7 +208,7 @@ fn reachable_with_document(
         memory: fsl_eval::simulation::protocol::ResolvedMemory::resolve(checked, &[])
             .expect("sc memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc)
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
         .expect("protocol subject built")
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
@@ -399,12 +404,14 @@ fn an_observed_attempt_refuses_before_the_first_step() {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("unit forms built");
     let domain_bytes = serde_json::to_vec(&tc1070::document()).expect("domain serializes");
-    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("domain model selected");
     let declarations = PackageDeclarations::assemble(
@@ -413,6 +420,8 @@ fn an_observed_attempt_refuses_before_the_first_step() {
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("unit assembled");
     let refusals = declarations

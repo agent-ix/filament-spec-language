@@ -105,7 +105,7 @@ fn declarations(source: &str) -> PackageDeclarations {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([MODEL]).unwrap(),
+        &fsl_model_intake::package_input([MODEL], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("I1 admits the model");
@@ -115,6 +115,8 @@ fn declarations(source: &str) -> PackageDeclarations {
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the unit assembles")
 }
@@ -171,7 +173,7 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([FR400_AC8_MODEL]).unwrap(),
+        &fsl_model_intake::package_input([FR400_AC8_MODEL], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("I1 admits the model");
@@ -192,6 +194,8 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the unit assembles");
     declarations
@@ -227,7 +231,7 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
     );
     let bridge = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view)
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the fixture model type environment"),
         &DispatchRoot {
             key: operation,
@@ -511,7 +515,7 @@ fn fr400_ac8_correspondence(package: &CheckedPackage) -> String {
         .semantic_graph()
         .nodes()
         .map(|node| node.key())
-        .chain(graph.occurrences().map(|(key, _, _)| key))
+        .chain(graph.occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES)).map(|(key, _, _)| key))
         .collect::<BTreeSet<_>>();
     let mut facts = String::new();
     use std::fmt::Write as _;
@@ -538,7 +542,7 @@ fn fr400_ac8_locations(package: &CheckedPackage) -> String {
     let mut facts = String::new();
     use std::fmt::Write as _;
 
-    for (node, origin, location) in graph.occurrences() {
+    for (node, origin, location) in graph.occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES)) {
         let region = graph.region(location);
         writeln!(
             facts,
@@ -637,7 +641,7 @@ fn evaluator_checked_ownership_preserves_package_facts_and_refusal() {
 
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("narrow").expect("function name"),
+            &QualifiedName::unqualified("narrow", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
             vec![Value::Integer(10_i64.into())],
             &ObjectEnvironment::default(),
             &mut route::root(&route::bounds()),
@@ -691,7 +695,7 @@ fn compensation_package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let model = serde_json::to_vec(&compensation_model::document())
         .expect("the compensation model fixture serializes");
-    let package_input = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let package_input = fsl_model_intake::package_input([model.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -735,6 +739,8 @@ fn compensation_package() -> CheckedPackage {
         &unit.selections().models,
         &package_input,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the compensation model");
     CheckedPackage::link(
@@ -744,6 +750,8 @@ fn compensation_package() -> CheckedPackage {
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the compensation unit assembles")
         .check(
@@ -775,6 +783,8 @@ fn money(package: &CheckedPackage, amount: i64) -> Value {
                     filament_exact::FieldValue::Present(Value::Integer(978_i64.into())),
                 ),
             ],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the money value has every required field")
 }
@@ -1179,7 +1189,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         other => panic!("the capture returns its frozen value: {other:?}"),
     };
     assert_eq!(
-        filament_exact::compare_keys(&saved, &money(&package, 5)),
+        filament_exact::compare_keys(&saved, &money(&package, 5), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
         Some(std::cmp::Ordering::Equal)
     );
 
@@ -1635,7 +1645,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         }],
     });
     let model_bytes = crate::state_model_family::model_document();
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([model_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the source model remains an FR-106 package input");
     let snapshots = [(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]
         .into_iter()
@@ -1647,6 +1657,8 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         &snapshots,
         &selected,
         fsl_semantics::model::observation::ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let slot = ProtocolSlot {
         node: keys.clause().cloned().expect("protocol clause key"),

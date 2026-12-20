@@ -53,6 +53,8 @@ fn booleans(package: &CheckedPackage, values: [bool; 3]) -> ProtocolSupply<'stat
                     )
                 })
                 .collect(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("each bit has its declared Boolean type");
     let opened = keys

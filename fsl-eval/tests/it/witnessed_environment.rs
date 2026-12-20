@@ -36,20 +36,6 @@ use serde_json::{json, Value as Json};
 )]
 mod k2;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 /// The attributes of `Gauge` other than its identity, each modified by
 /// `tick`.
 const ATTRIBUTES: [&str; 5] = ["level", "reading", "levels", "readings", "last"];
@@ -163,7 +149,7 @@ const CLAUSE: &str = "post Ticked using v on M::Gauge::tick { true }";
 fn package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -185,6 +171,8 @@ fn package() -> CheckedPackage {
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the fixture package");
     let declarations = fsl_semantics::check::PackageDeclarations::assemble(
@@ -193,6 +181,8 @@ fn package() -> CheckedPackage {
         unit,
         selected,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("assembly succeeds");
     CheckedPackage::link(
@@ -249,7 +239,7 @@ fn gauge(digits: [i64; 7]) -> Json {
 /// in-range pre state to the post state `post`.
 fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
     let bytes = serde_json::to_vec(&document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let model = json!({"identity": k2::PACKAGE});
     let snapshot = |label: &str, observation: &str, digits: [i64; 7]| {
         let identity = document_ref(label);
@@ -319,6 +309,8 @@ fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
             post_state: PostStateRange::Witness,
             ..ObservationLimits::default()
         },
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|failure| panic!("FR-106 admits the witnessed post state: {failure:?}"))
 }

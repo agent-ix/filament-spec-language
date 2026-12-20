@@ -34,11 +34,9 @@ fn bytes_slot(
             })
             .expect("the owner is declared");
         if &*declared.semantic_form == "compensation" {
-            fsl_package::wire_id::WireGraph::new(
-                v2.resolved_graph().nodes.iter().map(|node| &node.node_id),
-            )
+            fsl_package::wire_id::WireGraph::new(v2.resolved_graph().nodes.iter().map(|node| &node.node_id), &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("wire ids")
-            .key(&declared.node_id)
+            .key(&declared.node_id, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("key")
         } else {
             wanted.node.clone()
@@ -63,12 +61,12 @@ fn in_bytes_environment(
     };
     let key = composite.declaration().clone();
     let Some(filament_semantic_value::declaration::CompositeShape::Record(fields)) =
-        source.composite(key.clone()).map(|record| record.shape())
+        source.composite(&key.clone()).map(|record| record.shape())
     else {
         panic!("the fixture value is a record");
     };
     let Some(filament_semantic_value::declaration::CompositeShape::Record(byte_fields)) =
-        bytes.composite(key).map(|record| record.shape())
+        bytes.composite(&key).map(|record| record.shape())
     else {
         panic!("the bytes environment holds the same record");
     };
@@ -117,7 +115,7 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let world = bare.world().expect("world");
+    let world = bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
     let reader_view = read
         .evaluation_view()
         .expect("the reader-backed view projects");
@@ -150,7 +148,7 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
             wanted.index,
         );
         let reader_selected = reader_view
-            .select_protocol_slot(&descriptor)
+            .select_protocol_slot(&descriptor, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("the reader selects the same slot");
         let reader_meter_bounds = route::bounds();
         let mut reader_meter = route::root(&reader_meter_bounds);
@@ -412,7 +410,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         on_bytes.node.clone(),
         on_bytes.member.clone(),
         on_bytes.index,
-    ));
+    ), &route::bounds(), &route::builder(route::STORAGE_BYTES));
     let selected = selected.expect("the bag slot selects over the package's own nodes");
     let source_view = fsl_package::evaluation_view::evaluation_view(&package);
     let source_selected = source_view
@@ -420,7 +418,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
             wanted.node.clone(),
             wanted.member.clone(),
             wanted.index,
-        ))
+        ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("source selects");
     let types = |sources: &[fsl_package::BareSource]| {
         sources
@@ -436,7 +434,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
             .map(|source| source.value_type().clone())
             .collect::<Vec<_>>()
     );
-    let world = bare.world().expect("world");
+    let world = bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
     let bag = world
         .types()
         .composites()
@@ -458,7 +456,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
             ("options".to_owned(), filament_exact::Presence::Required),
         ]
     );
-    bare.project_protocol_slot(&selected)
+    bare.project_protocol_slot(&selected, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .map(|_| ())
         .expect("the slot's expression projects");
     // The same slot evaluates on both routes to the bag, with equal
@@ -511,6 +509,8 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
                     ("maybe", FieldValue::Present(maybe)),
                     ("options", FieldValue::Present(options)),
                 ],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .expect("bag");
         let receipt = types
@@ -520,6 +520,8 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
                     ("total", FieldValue::Present(int(5))),
                     ("bag", FieldValue::Present(bag.clone())),
                 ],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .expect("receipt");
         (receipt, bag)
@@ -609,7 +611,7 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let world = bare.world().expect("world");
+    let world = bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
     let value = record(
         &package,
         "Receipt",
@@ -625,7 +627,7 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
     let key = composite.declaration();
     for types in [package.checked().scope().types(), world.types()] {
         let filament_semantic_value::declaration::CompositeShape::Record(fields) = types
-            .composite(key.clone())
+            .composite(&key.clone())
             .expect("Receipt in both environments")
             .shape()
         else {
@@ -637,7 +639,7 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
             "original-key order opposes the authored field order"
         );
         assert!(types
-            .admits(&ValueType::Composite(key.clone()), &value)
+            .admits(&ValueType::Composite(key.clone()), &value, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("membership"));
     }
     let wanted = slot(
@@ -671,7 +673,7 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
 /// The strict read of `package` under the library name it was compiled as.
 fn read_named<'p>(package: &'p CheckedPackage, name: &str) -> fsl_package::AdmittedPackageRead<'p> {
     let bytes = serde_json::to_vec(&document()).unwrap();
-    let domain_packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let domain_packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     fsl_package::read_evaluation_package(
         package,
         fsl_semantics::library::LibraryName::new(name).unwrap(),
@@ -744,7 +746,7 @@ fn every_witness_refusal_of_the_call_is_at_the_package_locus() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let world = good.world().expect("world");
+    let world = good.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
     let wanted = slot(&package, "Refunds", "Refund", "retry.relation", None);
     let on_bytes = bytes_slot(v2, "Refunds", "Refund", &wanted);
     let values = [
@@ -859,8 +861,16 @@ fn every_witness_refusal_of_the_call_is_at_the_package_locus() {
         package_refusal("foreign-equality-witness")
     );
     let empty = fsl_package::ReadEqualityRows::read(
-        b"{\n  \"format\": \"filament.checked-handoff.equality/1\",\n  \"applications\": [],\n  \"facts\": [],\n  \"source_units\": []\n}\n",
+        b"{\
+  \"format\": \"filament.checked-handoff.equality/1\",\
+  \"applications\": [],\
+  \"facts\": [],\
+  \"source_units\": []\
+}\
+",
         v2,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("empty rows read");
     assert_eq!(
@@ -1034,7 +1044,7 @@ fn a_repeat_guard_takes_the_decision_origin_of_the_source_route() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let world = bare.world().expect("world");
+    let world = bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
     let view = fsl_package::evaluation_view::evaluation_view(&package);
     let mut exercised = 0;
     for (member, index) in [("guard", None), ("visible", Some(0))] {
@@ -1045,14 +1055,14 @@ fn a_repeat_guard_takes_the_decision_origin_of_the_source_route() {
                 on_bytes.node.clone(),
                 on_bytes.member.clone(),
                 on_bytes.index,
-            ))
+            ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap_or_else(|failure| panic!("{member}: {failure:?}"));
         let source_selected = view
             .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
                 wanted.node.clone(),
                 wanted.member.clone(),
                 wanted.index,
-            ))
+            ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("source selects");
         let source_origin = format!(
             "{:?}",
@@ -1134,7 +1144,7 @@ fn retry_call<'p>(
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let world = bare.world().expect("world");
+    let world = bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
     let wanted = slot(package, "Refunds", "Refund", "retry.relation", None);
     let on_bytes = bytes_slot(v2, "Refunds", "Refund", &wanted);
     let values = [
@@ -1381,7 +1391,7 @@ fn a_bare_supply_is_examined_in_binder_level_order() {
             call.on_bytes.node.clone(),
             call.on_bytes.member.clone(),
             call.on_bytes.index,
-        ))
+        ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("selects");
     let sources = selected.sources();
     let mut pair = None;
@@ -1466,7 +1476,7 @@ fn three_bare_calls_over_one_meter_sum_and_maximise_as_the_source_route_does() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the fixture budget admits the supply");
-    let world = bare.world().expect("world");
+    let world = bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
     let specs = parity_slots(&package);
     // Each unobserved slot's call and its usage on a fresh bytes-route meter.
     let mut calls = Vec::new();
@@ -1575,11 +1585,11 @@ fn nothing_before_the_run_charges_and_a_refusal_leaves_the_meter_unchanged() {
     );
     let selected = call
         .bare
-        .select_protocol_slot(&descriptor)
+        .select_protocol_slot(&descriptor, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("selects");
-    call.bare.world().expect("world");
+    call.bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
     call.bare
-        .project_protocol_slot(&selected)
+        .project_protocol_slot(&selected, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("projects");
     // Refused at view creation: no equality rows.
     let without_rows = BarePackage::new(v2)
@@ -1752,14 +1762,15 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
             &snapshots,
             &selected,
             ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         );
         let on_bare = bare.admit_protocol_observation(
             &model,
             &packages,
             limits,
-            &snapshots,
-            &selected,
-            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         );
         match (&on_source, &on_bare) {
             (ObservationAdmission::Admitted(source), ObservationAdmission::Admitted(bytes)) => {
@@ -1805,14 +1816,15 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         &snapshots,
         &selected,
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let on_bare = bare.admit_protocol_observation(
         &model,
         &packages,
         limits,
-        &snapshots,
-        &selected,
-        ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let other_model = NodeKey::new(
         "other/model",
@@ -1845,7 +1857,7 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         assert_pristine(&bare_meter);
     }
     // (c) Population types and the type environment.
-    let world = bare.world().expect("world");
+    let world = bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("world");
     for name in ["nodes", "otherNodes", "otherSpare", "elsewhereNodes"] {
         let node = population_node(name);
         let (source_declaration, source_members) = package
@@ -1901,8 +1913,8 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
                     .checked()
                     .scope()
                     .types()
-                    .conforms(identity(name), identity(sup)),
-                world.types().conforms(identity(name), identity(sup)),
+                    .conforms(&identity(name), &identity(sup)),
+                world.types().conforms(&identity(name), &identity(sup)),
                 "{name} conforms to {sup}"
             );
         }
@@ -1918,6 +1930,8 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         &snapshots,
         &selected,
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let ObservationAdmission::Refused(record) = on_source else {
         panic!("the source route refuses an unselected model")
@@ -1933,9 +1947,8 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
             &unselected,
             &packages,
             limits,
-            &snapshots,
-            &selected,
-            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         );
         let ObservationAdmission::Refused(found) = on_bare else {
             panic!("the bare route refuses an unselected model")
@@ -1965,9 +1978,8 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
             &model,
             &packages,
             limits,
-            &snapshots,
-            &selected,
-            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
     };
     let own = routes.bare();
@@ -2016,7 +2028,7 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
             copy_view
                 .object_universe_of(&declaration)
                 .unwrap()
-                .identity()
+                .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .unwrap(),
             copy_view.type_identities()[&declaration].clone(),
             ObjectId::new(key).unwrap(),
@@ -2038,6 +2050,8 @@ fn an_observation_belongs_to_the_bare_package_value_that_admitted_it() {
         &snapshots,
         &selected,
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let copy_wanted = registration_capture(&copy);
     let copy_on_bytes = bytes_slot(
@@ -2112,6 +2126,8 @@ fn a_relationship_end_of_the_wrong_object_type_refuses_as_on_the_source_route() 
             &snapshots,
             &selected,
             ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
     else {
         panic!("the source route refuses the end")
@@ -2120,9 +2136,8 @@ fn a_relationship_end_of_the_wrong_object_type_refuses_as_on_the_source_route() 
         &model,
         &packages,
         limits,
-        &snapshots,
-        &selected,
-        ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) else {
         panic!("the bare route refuses the end")
     };
@@ -2194,7 +2209,7 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
     assert!(matches!(source, Ok(ProtocolSlotEvaluation::Evaluated(..))));
     assert_eq!(without_location(&source), without_location(&bytes_result));
 
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let (_, selected, snapshots) =
         ep_snapshot(Some((true, &["ghost", "option-1"])), true, None, None, &[]);
     let model_ref = package.checked().model_selections()[0].clone();
@@ -2206,14 +2221,15 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
         &snapshots,
         &selected,
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let from_bytes = bare.admit_protocol_observation(
         &model_ref,
         &packages,
         limits,
-        &snapshots,
-        &selected,
-        ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     assert!(matches!(from_source, ObservationAdmission::Admitted(_)));
     assert!(
@@ -2226,7 +2242,7 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
     // is asserted exactly; the rest of the result is the source route's,
     // except the object type names (step 4, "Names of object types").
     let source_types = package.checked().scope().types();
-    let bare_world = bare.world().expect("the bare world projects");
+    let bare_world = bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("the bare world projects");
     let bare_types = bare_world.types();
     assert_route_type_environments(source_types, bare_types);
     let (source_rest, source_held) = without_type_environment(&format!("{from_source:?}"));
@@ -2384,14 +2400,13 @@ fn a_snapshot_object_of_an_unselected_type_is_a_missing_type_representation() {
     }));
     snapshots.insert(selected.clone(), serde_json::to_vec(&snapshot).unwrap());
     let bytes = serde_json::to_vec(&document).unwrap();
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let ObservationAdmission::Refused(record) = bare.admit_protocol_observation(
         &model_ref,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &snapshots,
-        &selected,
-        ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) else {
         panic!("the bare route refuses, not faults")
     };

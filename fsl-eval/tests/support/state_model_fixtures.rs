@@ -4,6 +4,7 @@
 //! `crate::state_model_family`; the binary that holds the state-model family
 //! tests (`it/state_model_family.rs`) re-exports it.
 
+use crate::support::route;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{EffectiveId, FieldValue, ObjectId, ObjectReference, Value, ValueType};
@@ -88,12 +89,14 @@ pub(crate) fn view_over(wobble: bool) -> EffectiveView {
         fsl_foundation::IntakeLimits::default()
             .with_input_bytes(u64::MAX)
             .with_sequence_maximum(u32::MAX),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the existing Semantic IR fixture parses");
     let selection = DomainPackageRef {
         identity: "test/orders".to_owned(),
     };
-    let mut records = fsl_semantics::model::intake::read_records(&selection.identity, &document)
+    let mut records = fsl_semantics::model::intake::read_records(&selection.identity, &document, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the actual model document is admitted");
     // Main's published bridge consumes a supplied source body. Intake
     // intentionally does not parse operation bodies; this fixture attaches
@@ -106,6 +109,8 @@ pub(crate) fn view_over(wobble: bool) -> EffectiveView {
     match normalize(
         &DomainPackage::new(selection, records),
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("normalization must succeed: {other:?}"),
@@ -148,6 +153,8 @@ pub(crate) fn declarations_over(
             type_invariants: Vec::new(),
         }],
         vec![],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("assembly succeeds before any S3 assertion");
     let a = object_type(&view);
@@ -180,7 +187,7 @@ pub(crate) fn declarations_over(
     );
     let bridge = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         &DispatchRoot {
             key: key(READY),
             closure: GeneralizationClosure::Closed,
@@ -255,7 +262,7 @@ pub(crate) fn simulation_package_over(
     let document = model_document_over(wobble);
     (
         fsl_package::CheckedPackage::link(graph),
-        fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+        fsl_model_intake::package_input([document.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
     )
 }
 
@@ -267,7 +274,7 @@ pub(crate) fn objects(
     let universe = view
         .object_universe_of(&key(A))
         .unwrap()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
     let present = ObjectReference::new(
         universe.clone(),
@@ -287,6 +294,6 @@ pub(crate) fn objects(
             )
         });
     let objects =
-        ObjectEnvironment::new(ObjectClosure::new(graph.scope().types(), world, &[]).unwrap());
+        ObjectEnvironment::new(ObjectClosure::new(graph.scope().types(), world, &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap());
     (objects, present, absent)
 }

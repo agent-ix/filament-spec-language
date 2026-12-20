@@ -37,20 +37,6 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 const UNIT: &str = "function seq using v(xs: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
      function pair using v(a: Sequence<Boolean>[0, 64], b: Sequence<Boolean>[0, 64]): Boolean pure { false }\n\
      function digit using v(x: Int[0, 9]): Boolean pure { false }\n\
@@ -82,6 +68,8 @@ fn package() -> CheckedPackage {
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler builds the package declarations");
     CheckedPackage::link(
@@ -96,7 +84,7 @@ fn package() -> CheckedPackage {
 }
 
 fn name(function: &str) -> QualifiedName {
-    QualifiedName::unqualified(function).expect("an identifier")
+    QualifiedName::unqualified(function, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier")
 }
 
 /// A `Sequence<Boolean>` of `count` elements, typed as `function`'s
@@ -112,7 +100,7 @@ fn booleans(package: &CheckedPackage, function: &str, index: usize, count: usize
     };
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    match form(declared, vec![Value::Boolean(true); count], &mut meter) {
+    match form(declared, vec![Value::Boolean(true); count], &route::bounds(), &route::builder(route::STORAGE_BYTES)) {
         Outcome::Completed(value) => value,
         other => panic!("the sequence forms: {other:?}"),
     }
@@ -595,7 +583,8 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     let Outcome::Completed(argument) = form(
         declared,
         vec![Value::Integer(Integer::from(3_i64)); 8],
-        &mut meter,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     ) else {
         panic!("the sequence forms");
     };
@@ -667,7 +656,7 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
         };
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        match form(declared, Vec::new(), &mut meter) {
+        match form(declared, Vec::new(), &route::bounds(), &route::builder(route::STORAGE_BYTES)) {
             Outcome::Completed(value) => value,
             other => panic!("the sequence forms: {other:?}"),
         }

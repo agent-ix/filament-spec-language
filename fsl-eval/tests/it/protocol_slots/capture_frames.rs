@@ -57,7 +57,7 @@ fn package_of(source: &str) -> Result<CheckedPackage, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let model = serde_json::to_vec(&compensation_model::document())
         .expect("the compensation model fixture serializes");
-    let package_input = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let package_input = fsl_model_intake::package_input([model.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("protocol-slots", "unit.native"),
@@ -72,6 +72,8 @@ fn package_of(source: &str) -> Result<CheckedPackage, String> {
         &unit.selections().models,
         &package_input,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the compensation model");
     PackageDeclarations::assemble(
@@ -80,6 +82,8 @@ fn package_of(source: &str) -> Result<CheckedPackage, String> {
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the capture unit assembles")
     .check(
@@ -107,7 +111,7 @@ fn frame_len(
             node.clone(),
             member,
             Some(index),
-        ))
+        ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .unwrap_or_else(|_| panic!("{member}[{index}] selects"))
         .frame_len()
 }

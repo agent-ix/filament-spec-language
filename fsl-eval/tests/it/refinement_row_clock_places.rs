@@ -18,20 +18,6 @@ use ix_trace_rs::trace;
 
 use crate::ring_queue::{check_clock_refinement, clock_refinement, key, CLOCKS};
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
 /// The `Queue` field rows, in field order: `used` then `busy`.
 const USED: usize = 0;
 const BUSY: usize = 1;

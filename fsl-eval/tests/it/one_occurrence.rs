@@ -16,20 +16,6 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 /// `declarations` as one unit, checked.
 fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
     let text = format!(
@@ -53,6 +39,8 @@ fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusa
         unit,
         Vec::new(),
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler builds the package declarations");
     declarations.ieee_profile =
@@ -96,7 +84,7 @@ fn collection(
         element,
         Some(CardinalityBound::new(bound.0, bound.1).unwrap()),
     );
-    filament_exact::form_collection(&collection_type, items, &mut route::root(&route::bounds()))
+    filament_exact::form_collection(&collection_type, items, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .unwrap()
         .completed()
         .unwrap()
@@ -122,7 +110,7 @@ fn call(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Call
     let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(function).expect("an identifier"),
+            &QualifiedName::unqualified(function, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier"),
             arguments,
             &ObjectEnvironment::default(),
             &mut meter,
@@ -285,7 +273,8 @@ fn remove_one_compares_text_members_under_their_profile() {
             admit_text(
                 &TextPayload::from_utf8(payload.as_bytes()).unwrap(),
                 &text_type,
-                &mut route::root(&route::bounds()),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .completed()
             .unwrap(),

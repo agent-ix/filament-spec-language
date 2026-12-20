@@ -24,20 +24,6 @@ use serde_json::{json, Value as Json};
 
 use crate::support::{UnitSource, World};
 
-const LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile P = \"filament.model.complete/v1\";\n\
     profile T = \"filament.temporal.complete/v1\";\n\

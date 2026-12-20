@@ -18,7 +18,7 @@ use fsl_eval::simulation::model::{
     ModelSampleError, ModelSimulationRequest, ModelSystem, PopulationUniverse, StepEffect,
     UndecidedSuccessor, Unsteppable,
 };
-use fsl_eval::simulation::model::{plan_ledger::PlanLedger, FiniteReplayAdmissionError};
+use fsl_eval::simulation::model::FiniteReplayAdmissionError;
 use fsl_eval::simulation::{
     replay_with, sample_probabilistic, Exploration, ExplorationLimits, NotSimulated, Outcome,
     ReplayError, ReplayWithError, SampleStop, StopReason, TransitionSystem,
@@ -436,34 +436,6 @@ impl World {
     }
 }
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
-const ZERO: ScalarLimits = ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
-};
-
 fn sampler() -> DefinitionRef {
     DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").expect("a valid DefinitionRef")
 }
@@ -479,7 +451,6 @@ fn request<'a>(
     world: &'a World,
     initial: Vec<DocumentRef>,
     universes: Vec<PopulationUniverse>,
-    meter: ScalarLimits,
     max_candidates: u64,
 ) -> ModelSimulationRequest<'a> {
     ModelSimulationRequest {
@@ -492,7 +463,6 @@ fn request<'a>(
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates },
-            meter,
             emit: fsl_package::EmitLimits::fixture(),
         },
     }
@@ -502,9 +472,11 @@ fn system<'w>(
     world: &'w World,
     initial: Vec<DocumentRef>,
     keys: &[&str],
-    meter: ScalarLimits,
 ) -> ModelSystem<'w> {
-    ModelSystem::new(request(world, initial, universe(keys), meter, 1_000_000))
+    ModelSystem::new(
+        request(world, initial, universe(keys), 1_000_000),
+        &mut route::root(&route::bounds()),
+    )
         .expect("the system admits")
 }
 
@@ -561,8 +533,33 @@ impl ModelStateView {
 }
 
 fn explore(system: &ModelSystem<'_>) -> Exploration<ModelFinding> {
-    explore_model(system, 10_000, ExplorationLimits::default(), || false)
-        .expect("the request is bounded")
+    explore_under(system, &route::bounds())
+}
+
+/// An exploration of `system` under `bounds`.
+fn explore_under(system: &ModelSystem<'_>, bounds: &filament_exact::Bounds) -> Exploration<ModelFinding> {
+    explore_model(
+        system,
+        10_000,
+        ExplorationLimits::default(),
+        || false,
+        &mut route::root(bounds),
+    )
+    .expect("the request is bounded")
+}
+
+/// Bounds that admit no scalar value at all.
+fn starved() -> filament_exact::Bounds {
+    route::bounds_of(filament_exact::ValueLimits {
+        integer_bits: 0,
+        decimal_digits: 0,
+        scale_expansion: 0,
+        text_input_bytes: 0,
+        text_scalars: 0,
+        normalized_scalars: 0,
+        unit_edges: 0,
+        value_occurrences: 0,
+    })
 }
 
 fn stats(exploration: &Exploration<ModelFinding>) -> (usize, usize, usize) {
@@ -605,7 +602,7 @@ fn int_arg(value: i64) -> String {
 fn an_unconstrained_increment_has_one_successor_per_value() {
     let mut world = world(vec![increment()], "");
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let system = system(&world, vec![s0], &["c1", "c2"]);
 
     let successors = successors_of(&system, 0);
     let identity = expected_transition("increment", &world.reference("c1"), &[]);
@@ -632,7 +629,7 @@ fn increment_contracts_select_successors() {
     let post = "post Inc using v on M::Counter::increment { self.value - pre(self.value) = 1 }";
     let mut world = world(vec![increment()], post);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let successors = successors_of(&system, 0);
     assert_eq!(successors.len(), 1);
     assert_eq!(successors[0].1.value("c1"), "1");
@@ -644,7 +641,7 @@ fn increment_contracts_select_successors() {
         world.start("v1", &[Obj("c1", 1, 0, None)]),
         world.start("v2", &[Obj("c1", 2, 0, None)]),
     ];
-    let system = self::system(&world, docs.to_vec(), &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, docs.to_vec(), &["c1", "c2"]);
     let by_value: BTreeMap<String, usize> = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
@@ -671,7 +668,7 @@ fn arguments_come_from_the_parameter_domain_and_preconditions_conjoin() {
     let clauses = "post SetsIt using v on M::Counter::setTo { self.value - n = 0 }";
     let mut world = world(vec![set_to.clone()], clauses);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let successors = successors_of(&system, 0);
     let c1 = world.reference("c1");
     let mut transitions: Vec<String> = successors.iter().map(|(t, _)| t.clone()).collect();
@@ -683,7 +680,7 @@ fn arguments_come_from_the_parameter_domain_and_preconditions_conjoin() {
 
     let mut world = self::world(vec![set_to.clone()], clauses);
     let both = world.start("both", &[Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)]);
-    let system = self::system(&world, vec![both], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![both], &["c1", "c2"]);
     let successors = successors_of(&system, 0);
     let receivers: std::collections::BTreeSet<String> = successors
         .iter()
@@ -699,7 +696,7 @@ fn arguments_come_from_the_parameter_domain_and_preconditions_conjoin() {
         world.start("v1", &[Obj("c1", 1, 0, None)]),
         world.start("v2", &[Obj("c1", 2, 0, None)]),
     ];
-    let system = self::system(&world, docs.to_vec(), &["c1"], UNLIMITED);
+    let system = self::system(&world, docs.to_vec(), &["c1"]);
     let counts: BTreeMap<String, usize> = (0..3)
         .map(|index| {
             (
@@ -732,7 +729,7 @@ fn creation_and_deletion_candidates_are_closed_and_framed() {
     let spawn = operation("spawn", &[], None, frame(&[], true, false));
     let mut world = world(vec![spawn], "");
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let successors = successors_of(&system, 0);
     assert_eq!(successors.len(), 1 + 18);
     assert_eq!(
@@ -756,7 +753,7 @@ fn creation_and_deletion_candidates_are_closed_and_framed() {
         "linked",
         &[Obj("c1", 0, 0, Some("c2")), Obj("c2", 0, 0, None)],
     );
-    let system = self::system(&world, vec![linked], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![linked], &["c1", "c2"]);
     let successors = successors_of(&system, 0);
     let c1 = expected_transition("remove", &world.reference("c1"), &[]);
     let c2 = expected_transition("remove", &world.reference("c2"), &[]);
@@ -791,7 +788,6 @@ fn the_state_key_is_the_simulation_state_envelope() {
         &world,
         vec![s0.clone(), s0_label, s0_next],
         &["c1", "c2"],
-        UNLIMITED,
     );
     let model = world.model();
     let (state, _) = model
@@ -868,7 +864,7 @@ fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
     let initial: Vec<_> = (0..=200)
         .map(|value| world.start(&format!("s{value}"), &[Obj("c1", value, 0, None)]))
         .collect();
-    let system = system(&world, initial, &["c1", "c2"], UNLIMITED);
+    let system = system(&world, initial, &["c1", "c2"]);
     let layout = system
         .packed_layout()
         .expect("bounded fields and finite object universes have a layout");
@@ -926,7 +922,7 @@ fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
 fn unbounded_model_states_retain_and_restore_the_canonical_byte_fallback() {
     let mut world = world_with_unbounded_fields(Vec::new());
     let initial = world.start("unbounded", &[Obj("c1", 1, 0, None)]);
-    let system = self::system(&world, vec![initial], &["c1"], UNLIMITED);
+    let system = self::system(&world, vec![initial], &["c1"]);
     let state = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
@@ -979,7 +975,7 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
         ),
         world.start("inside-layout", &objects),
     ];
-    let system = self::system(&world, initial, &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, initial, &["c1", "c2"]);
     assert!(system.packed_layout().is_some());
 
     let states = system
@@ -1079,7 +1075,7 @@ fn handler(name: &str) -> SelectedAnchor {
 fn an_invariant_violation_is_a_finding_and_exploration_continues() {
     let mut world = world(vec![increment()], &clauses(&[CAN_INC, INC, SMALL]));
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let exploration = explore(&system);
     assert_eq!(stats(&exploration), (3, 2, 2));
     assert_eq!(exploration.findings.len(), 1);
@@ -1107,7 +1103,7 @@ fn an_invariant_violation_is_a_finding_and_exploration_continues() {
         &clauses(&[CAN_INC, INC, SMALL, reset_post]),
     );
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let exploration = explore(&system);
     assert_eq!(
         stats(&exploration),
@@ -1125,7 +1121,7 @@ fn the_initial_state_is_anchored_to_its_initialization() {
         "invariant Zero using v on M::Counter at current { self.value > 0 }",
     );
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1"]);
     let findings = system
         .successors(
             &system
@@ -1157,7 +1153,7 @@ fn exhausted() -> CatalogCode {
     CatalogCode::new("resource_exhausted", "insufficient-next-charge")
 }
 
-/// FR-120-AC-6 (TC-472): a zero meter budget leaves the invariant
+/// FR-120-AC-6 (TC-472): bounds that admit no scalar leave the invariant
 /// undetermined, or stops the run when a precondition cannot be decided; a
 /// small candidate bound stops the run.
 #[trace("TC-472", "FR-120-AC-6")]
@@ -1165,8 +1161,8 @@ fn exhausted() -> CatalogCode {
 fn an_exhausted_budget_is_undetermined_or_stops_the_run() {
     let mut world = world(vec![increment()], SMALL);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], ZERO);
-    let exploration = explore(&system);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
+    let exploration = explore_under(&system, &starved());
     assert_eq!(stats(&exploration).0, 3);
     assert_eq!(exploration.findings.len(), 3);
     for entry in &exploration.findings {
@@ -1187,8 +1183,8 @@ fn an_exhausted_budget_is_undetermined_or_stops_the_run() {
 
     let mut world = self::world(vec![increment()], CAN_INC);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], ZERO);
-    let exploration = explore(&system);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
+    let exploration = explore_under(&system, &starved());
     let Outcome::Stopped {
         cause, frontier, ..
     } = &exploration.outcome
@@ -1208,7 +1204,6 @@ fn an_exhausted_budget_is_undetermined_or_stops_the_run() {
         &world,
         vec![s0],
         universe(&["c1", "c2"]),
-        UNLIMITED,
         2,
     ))
     .expect("admits");
@@ -1230,22 +1225,9 @@ fn refusal_of(failure: Option<AdmissionFailure>) -> (Code, &'static str) {
     }
 }
 
-fn finite_item(work_units: u64) -> (Budget, PlanLedger) {
-    let item = Budget::from_settings(
-        &IntakeLimits::default(),
-        ScalarLimits {
-            work_units,
-            ..UNLIMITED
-        },
-        &Cancel::new(),
-    );
-    let ledger = PlanLedger::for_finite_replay(&item);
-    (item, ledger)
-}
-
 fn admit_replay<'a>(
     request: &ModelSimulationRequest<'a>,
-    ledger: &PlanLedger,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, FiniteReplayAdmissionError> {
     ModelSystem::for_finite_replay(
         request.input.clone(),
@@ -1254,82 +1236,56 @@ fn admit_replay<'a>(
         &request.initial,
         &request.universes,
         request.limits,
-        ledger,
+        ctx,
     )
 }
 
-fn assert_work_denial(error: PolicyStateError, item: &Budget, bound: u64) {
-    let PolicyStateError::Accounting(stop) = error else {
-        panic!("expected scalar denial, got {error:?}")
-    };
-    assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(stop.charge_point, ChargePoint::ModelCandidate);
-    assert_eq!((stop.limit, stop.consumed), (bound, bound));
-    assert_eq!(stop.next_charge, Integer::from(1_u64));
-    assert_eq!(item.work_scope().consumed_work(), bound);
-}
 
-/// Only c1 is held initially. Checking the other two keys still requires
-/// visiting their population and probing the same initial state for each.
+/// Finite replay admission and the request copy it hands a worker both stop
+/// on a cancelled handle with the original cause, and complete on a live one.
 #[trace("FR-125-AC-8", "FR-255-AC-69")]
 #[test]
-fn claim_bindings_charge_universe_enumeration() {
+fn finite_replay_admission_and_its_request_copy_stop_on_a_cancelled_handle() {
     let mut world = world(vec![increment()], "");
     let start = world.start("start", &[Obj("c1", 0, 0, None)]);
-    let request = request(
-        &world,
-        vec![start],
-        universe(&["c1", "c2", "c3"]),
-        UNLIMITED,
-        1_000_000,
+    let request = request(&world, vec![start], universe(&["c1", "c2", "c3"]), 1_000_000);
+    let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+    let Some(FiniteReplayAdmissionError::Setup(stop)) =
+        admit_replay(&request, &mut route::root(&cancelled)).err()
+    else {
+        panic!("a cancelled handle stops finite replay admission");
+    };
+    assert!(
+        matches!(
+            stop,
+            PolicyStateError::Cancelled(filament_exact::CancelCause::Deadline)
+        ),
+        "{stop:?}"
     );
-    let system = ModelSystem::new(request.clone()).expect("admitted model");
-    let parameter = filament_exact::ValueType::Reference(
-        system.type_identity(&counter()).expect("checked Counter"),
-    );
-    // One population fits. Inspecting its first member needs the second unit.
-    let (item, ledger) = finite_item(1);
-    let stop = system
-        .instances_with_meter(&parameter, &mut ledger.meter())
-        .unwrap_err();
-    assert_work_denial(stop, &item, 1);
 
-    let (item, ledger) = finite_item(1_000_000);
-    let model = admit_replay(&request, &ledger).expect("funded admission");
-    let prefix = item.work_scope().consumed_work();
-    assert!(prefix > 0);
-    let bindings = model
-        .instances_with_meter(&parameter, &mut model.evaluation_meter())
-        .unwrap();
-    assert!(item.work_scope().consumed_work() > prefix);
-    assert_eq!(
-        bindings.as_slice(),
-        &[fsl_eval::model_subject::ModelInstance {
-            population: counters(),
-            key: "c1".to_owned(),
-        }]
-    );
-    let prefix = item.work_scope().consumed_work();
-    model
-        .fresh_meter()
-        .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(1_u64)))
-        .unwrap();
-    assert_eq!(item.work_scope().consumed_work(), prefix + 1);
-    let copy = model.finite_replay_simulation().unwrap();
+    let model = admit_replay(&request, &mut route::root(&route::bounds())).expect("admitted");
+    assert!(matches!(
+        model
+            .finite_replay_simulation(&route::root(&cancelled))
+            .expect_err("a cancelled handle stops the request copy"),
+        PolicyStateError::Cancelled(filament_exact::CancelCause::Deadline)
+    ));
+    let copy = model
+        .finite_replay_simulation(&route::root(&route::bounds()))
+        .expect("the request copies");
     assert_eq!(copy.universes[0].keys, request.universes[0].keys);
-    assert_eq!(item.work_scope().consumed_work(), prefix + 1 + 5);
 }
 
-/// A single complete snapshot supplies both the initial state and the universe.
-/// One population and the first two keys fit. The third key needs unit four.
+
+/// A single complete snapshot supplies both the initial state and the universe;
+/// a one-byte builder stops setup before the copy, and a funded one admits it.
 #[trace("FR-255-AC-70")]
 #[test]
-fn finite_replay_universe_admission_stops_before_the_third_key() {
+fn finite_replay_universe_admission_stops_on_a_short_storage_bound() {
     let mut world = world(vec![increment()], "");
     let keys: Vec<_> = (1..=1500).map(|n| format!("c{n:04}")).collect();
     let objects: Vec<_> = keys.iter().map(|key| Obj(key, 0, 0, None)).collect();
     let start = world.start("start", &objects);
-    let bytes = world.snapshots[&start].len();
     let simulation = request(
         &world,
         vec![start],
@@ -1337,41 +1293,22 @@ fn finite_replay_universe_admission_stops_before_the_third_key() {
             population: counters(),
             keys: keys.clone(),
         }],
-        ScalarLimits {
-            work_units: 3,
-            ..UNLIMITED
-        },
         1_000_000,
     );
-    let limits = simulation.limits.observation;
-    assert!(bytes as u64 <= limits.document_bytes);
-    assert!(keys.len() as u64 <= limits.objects_per_document);
-    assert!(3 * keys.len() as u64 <= limits.values_per_document);
-    for prefix in [0_u64, 1] {
-        let (item, ledger) = finite_item(3 + prefix);
-        if prefix != 0 {
-            ledger
-                .meter()
-                .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(prefix)))
-                .unwrap();
-        }
-        let Some(FiniteReplayAdmissionError::Setup(stop)) =
-            admit_replay(&simulation, &ledger).err()
-        else {
-            panic!("expected setup to stop before copying key three");
-        };
-        assert_work_denial(stop, &item, 3 + prefix);
-    }
-    // Two input copies (population, keys and initial reference), one
-    // population match, key validation, document, two population visits,
-    // and one visit per object before its linear membership search.
-    let n = 1500_u64;
-    let work = 2 * (1 + n + 1) + 1 + n + 1 + 2 + n + n * (n + 1) / 2;
-    let (item, ledger) = finite_item(work);
-    let admitted = admit_replay(&simulation, &ledger).expect("exactly funded");
+    let bounds = route::bounds();
+    let Some(FiniteReplayAdmissionError::Setup(PolicyStateError::Stopped(stop))) =
+        admit_replay(&simulation, &mut route::root_with_storage(&bounds, 1)).err()
+    else {
+        panic!("a one-byte builder stops setup before the universe copy");
+    };
+    assert!(
+        matches!(stop, filament_exact::Stop::Physical(_)),
+        "{stop:?}"
+    );
+    let admitted = admit_replay(&simulation, &mut route::root(&bounds)).expect("funded");
     assert!(admitted.has_initial_state());
-    assert_eq!(item.work_scope().consumed_work(), work);
 }
+
 
 /// FR-120-AC-7 (TC-472): the checks `ModelSystem::new` makes, in order.
 #[trace("TC-472", "FR-120-AC-7")]
@@ -1399,7 +1336,7 @@ fn a_system_refuses_what_is_not_an_initialization_or_not_in_its_universe() {
     let c3 = world.start("c3", &[Obj("c3", 0, 0, None)]);
     let ok = world.start("ok", &[Obj("c1", 0, 0, None)]);
     let new = |world: &World, initial: DocumentRef, universes| {
-        ModelSystem::new(request(world, vec![initial], universes, UNLIMITED, 1000)).err()
+        ModelSystem::new(request(world, vec![initial], universes, 1000), &mut route::root(&route::bounds())).err()
     };
     assert_eq!(
         refusal_of(new(&world, pre, universe(&["c1", "c2"]))),
@@ -1442,7 +1379,6 @@ fn an_unbounded_population_requires_a_bound() {
         &world,
         vec![s0.clone()],
         Vec::new(),
-        UNLIMITED,
         1000,
     ))
     .expect("a system with no universe admits");
@@ -1506,7 +1442,6 @@ fn a_universe_population_the_snapshot_omits_is_incomplete() {
         &world,
         vec![omitted],
         universe(&["c1"]),
-        UNLIMITED,
         10,
     ))
     .err();
@@ -1533,7 +1468,7 @@ fn only_evaluated_result_pairs_are_counted() {
     );
     let mut world = world(vec![count], "");
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = ModelSystem::new(request(&world, vec![s0], universe(&["c1"]), UNLIMITED, 50))
+    let system = ModelSystem::new(request(&world, vec![s0], universe(&["c1"]), 50), &mut route::root(&route::bounds()))
         .expect("admits");
     let exploration = explore(&system);
     assert_eq!(stats(&exploration), (1, 1, 0));
@@ -1556,7 +1491,7 @@ fn every_argument_vector_counts_against_the_bound() {
         "pre Match using v on M::Counter::setTo { self.value - n = 0 }",
     );
     let s0 = world.start("s0", &[Obj("c1", 2, 0, None)]);
-    let system = ModelSystem::new(request(&world, vec![s0], universe(&["c1"]), UNLIMITED, 10))
+    let system = ModelSystem::new(request(&world, vec![s0], universe(&["c1"]), 10), &mut route::root(&route::bounds()))
         .expect("admits");
     let exploration = explore(&system);
     assert!(
@@ -1580,7 +1515,7 @@ fn a_huge_candidate_product_stops_at_the_candidate_bound() {
         keys: vec!["c1".to_owned()],
     }];
     all[0].keys.extend(keys);
-    let system = ModelSystem::new(request(&world, vec![s0], all, UNLIMITED, 10)).expect("admits");
+    let system = ModelSystem::new(request(&world, vec![s0], all, 10), &mut route::root(&route::bounds())).expect("admits");
     let exploration =
         explore_model(&system, 10_000, ExplorationLimits::default(), || false).expect("bounded");
     assert!(
@@ -1609,7 +1544,7 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
     )
     .expect("the enum-typed fixture checks");
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let sampler = sampler();
     let initial = system
         .try_initial()
@@ -1675,14 +1610,26 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
 
     let mut world = self::world(vec![increment()], CAN_INC);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let starved = self::system(&world, vec![s0.clone()], &["c1", "c2"], ZERO);
-    let stopped = sample_model(&starved, 10_000, &sampler, 424_242, 0, 4).expect("samples");
+    let starved_system = self::system(&world, vec![s0.clone()], &["c1", "c2"]);
+    let stopped = {
+        let bounds = starved();
+        sample_model(
+            &starved_system,
+            10_000,
+            &sampler,
+            424_242,
+            0,
+            4,
+            &mut route::root(&bounds),
+        )
+        .expect("samples")
+    };
     assert_eq!(stopped.trace.steps.len(), 0);
     assert_eq!(
         stopped.trace.provenance.as_ref().map(|p| p.stopped),
         Some(StopReason::Stopped(exhausted()))
     );
-    let funded = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let funded = self::system(&world, vec![s0], &["c1", "c2"]);
     let replayed = replay_with(
         &funded,
         &stopped.trace,
@@ -1746,7 +1693,7 @@ fn a_query_result_is_step_effect_data() {
         world.start("v0", &[Obj("c1", 0, 0, None)]),
         world.start("v1", &[Obj("c1", 1, 0, None)]),
     ];
-    let system = self::system(&world, docs.to_vec(), &["c1"], UNLIMITED);
+    let system = self::system(&world, docs.to_vec(), &["c1"]);
     let c1 = world.reference("c1");
     for index in 0..2 {
         let value = int_field(
@@ -1783,7 +1730,7 @@ fn increment_spawn_and_remove_effects_are_typed_data() {
     let mut world = world(vec![increment(), spawn, remove], INC);
     let v0 = world.start("v0", &[Obj("c1", 0, 0, None)]);
     let w = world.start("w", &[Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)]);
-    let system = self::system(&world, vec![v0.clone(), w], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![v0.clone(), w], &["c1", "c2"]);
     let c1 = world.reference("c1");
     let c2 = world.reference("c2");
     let index_of = |count: usize| {
@@ -1829,7 +1776,7 @@ fn increment_spawn_and_remove_effects_are_typed_data() {
 fn expansion_leaves_its_inputs_unchanged() {
     let mut world = world(vec![increment()], &clauses(&[CAN_INC, INC, SMALL]));
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
     let key = |system: &ModelSystem<'_>| {
         filament_canonical::to_vec(
             &system.key(
@@ -1865,7 +1812,7 @@ fn candidate_writes_isolate_parent_and_siblings_and_share_unchanged_keys() {
 
     let mut world = world(vec![increment()], &clauses(&[CAN_INC, INC]));
     let start = world.start("start", &[Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)]);
-    let system = self::system(&world, vec![start], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![start], &["c1", "c2"]);
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs");
@@ -2040,7 +1987,6 @@ impl OrdersWorld {
                 expansion: ExpansionLimits {
                     max_candidates: 1000,
                 },
-                meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         })
@@ -2104,33 +2050,32 @@ fn an_undecided_contract_is_an_undecided_successor() {
             state: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
             undefined: None,
         };
-        let mut denied = RawKeyBudget {
-            storage_limit: 0,
-            ..RawKeyBudget::unlimited()
-        };
-        assert_eq!(
-            system
-                .actions_with_budget(
-                    &state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut denied,
-                    &Cancel::new()
-                )
-                .expect_err("key admission"),
-            fsl_eval::simulation::model::ModelKeyExpansionError::Key(
-                fsl_eval::simulation::model::ModelKeyError::Denied
+        let bounds = route::bounds();
+        let denied = system
+            .actions_with_budget(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut route::root_with_storage(&bounds, 0),
             )
+            .expect_err("key admission");
+        assert!(
+            matches!(
+                denied,
+                fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(
+                        filament_exact::Stop::Physical(_)
+                    )
+                )
+            ),
+            "{denied:?}"
         );
-        assert_eq!(denied.cause, Some("storage"));
-        let mut admitted = RawKeyBudget::unlimited();
         assert_eq!(
             strip(
                 system
                     .actions_with_budget(
                         &state,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        &mut admitted,
-                        &Cancel::new()
+                        &mut route::root(&bounds)
                     )
                     .expect("fresh qualified scope")
                     .expect_err("undecided")
@@ -2336,7 +2281,7 @@ const CHILD: &str = "FR120_CHILD_EXPLORATION";
 fn ac5_exploration() -> String {
     let mut world = world(vec![increment()], &clauses(&[CAN_INC, INC, SMALL]));
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1", "c2"]);
     format!("{:?}", explore(&system))
 }
 
@@ -2384,7 +2329,7 @@ fn a_child_process_in_an_empty_directory_explores_the_same() {
 fn an_ungranted_unbounded_field_is_neither_probed_nor_a_root() {
     let mut world = world_with_unbounded_fields(vec![increment()]);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![s0], &["c1"], UNLIMITED);
+    let system = self::system(&world, vec![s0], &["c1"]);
     assert_eq!(successors_of(&system, 0).len(), 3);
     assert!(system
         .domains()
@@ -2439,25 +2384,6 @@ fn link_repeated(source: &str, target: &str, times: usize) -> Json {
 #[trace("TC-471", "FR-120-AC-4", "FR-120-AC-27")]
 #[test]
 fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
-    struct Admission;
-    impl filament_exact::Reservation for Admission {
-        fn reserve(&mut self, _: usize) -> Result<(), filament_exact::ReservationDenied> {
-            Ok(())
-        }
-    }
-    impl filament_exact::IntegerDecimalBudget for Admission {
-        fn work(&mut self, _: u64) -> Result<(), filament_exact::ReservationDenied> {
-            Ok(())
-        }
-    }
-    impl fsl_eval::simulation::model::ModelKeyBudget for Admission {
-        fn integer(
-            &mut self,
-            _: &filament_exact::Integer,
-        ) -> Result<(), filament_exact::ReservationDenied> {
-            Ok(())
-        }
-    }
     fn bounded(
         system: &ModelSystem<'_>,
         state: &fsl_eval::simulation::model::ModelSimState,
@@ -2466,8 +2392,7 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
             .state_key_bytes_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut Admission,
-                &filament_exact::Cancel::new(),
+                &route::root(&route::bounds()),
             )
             .expect("bounded key")
     }
@@ -2481,7 +2406,7 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         "enum-reverse",
         &[Obj("c2", 1, 0, None), Obj("c1", 2, 1, Some("c2"))],
     );
-    let enum_system = self::system(&enums, vec![first, second], &["c1", "c2"], UNLIMITED);
+    let enum_system = self::system(&enums, vec![first, second], &["c1", "c2"]);
     let states = enum_system
         .try_initial()
         .expect("the fixture native initial domain constructs");
@@ -2494,82 +2419,60 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
     assert_eq!(bounded(&enum_system, &states[0]), first.0);
     use fsl_eval::simulation::model::ModelKeyError;
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-    let live = filament_exact::Cancel::new();
-    let mut measured = RawKeyBudget::unlimited();
-    assert_eq!(
-        enum_system
-            .state_key_bytes_with_budget(&states[0], identity, &mut measured, &live)
-            .unwrap(),
-        first.0
-    );
-    let mut exact = RawKeyBudget {
-        storage_limit: measured.storage,
-        work_limit: measured.work,
-        ..RawKeyBudget::unlimited()
+    let bounds = route::bounds();
+    let key_at = |bytes: u64| {
+        enum_system.state_key_bytes_with_budget(
+            &states[0],
+            identity,
+            &route::root_with_storage(&bounds, bytes),
+        )
     };
-    assert_eq!(
-        enum_system
-            .state_key_bytes_with_budget(&states[0], identity, &mut exact, &live)
-            .unwrap(),
-        first.0
+    let (mut refused, mut held) = (0_u64, route::STORAGE_BYTES);
+    assert_eq!(key_at(held).expect("a funded key"), first.0);
+    assert!(
+        matches!(
+            key_at(refused),
+            Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(_)))
+        ),
+        "an empty builder refuses the key"
     );
-    assert_eq!(
-        enum_system.state_key_bytes_with_budget(&states[0], identity, &mut exact, &live),
-        Err(ModelKeyError::Denied),
-        "the cumulative budget must not reset between keys"
-    );
-    assert_eq!(exact.cause, Some("work"));
-    for (storage_limit, work_limit, cause) in [
-        (0, u64::MAX, "storage"),
-        (measured.storage - 1, u64::MAX, "storage"),
-        (usize::MAX, 0, "work"),
-        (usize::MAX, measured.work - 1, "work"),
-    ] {
-        let mut budget = RawKeyBudget {
-            storage_limit,
-            work_limit,
-            ..RawKeyBudget::unlimited()
-        };
-        assert_eq!(
-            enum_system.state_key_bytes_with_budget(&states[0], identity, &mut budget, &live),
-            Err(ModelKeyError::Denied)
-        );
-        assert_eq!(budget.cause, Some(cause));
+    while held - refused > 1 {
+        let probe = refused + (held - refused) / 2;
+        if key_at(probe).is_ok() {
+            held = probe;
+        } else {
+            refused = probe;
+        }
     }
+    assert_eq!(key_at(held).expect("the held bound admits"), first.0);
+    assert!(
+        matches!(
+            key_at(held - 1),
+            Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(_)))
+        ),
+        "one byte below the held bound refuses"
+    );
     for bytes in [0, first.0.len() - 1] {
-        let mut budget = RawKeyBudget::unlimited();
         let error = enum_system
             .state_key_bytes_with_budget(
                 &states[0],
                 filament_semantic_value::identity_limits::IdentityLimits {
                     input_bytes: bytes as u64,
                 },
-                &mut budget,
-                &live,
+                &route::root(&bounds),
             )
             .unwrap_err();
         assert!(matches!(
             error,
             ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(_))
         ));
-        if bytes == 0 {
-            assert_eq!(budget.storage, 0);
-        }
     }
-    let cancel = filament_exact::Cancel::new();
-    let mut during = RawKeyBudget {
-        cancel_on_integer: Some(cancel.clone()),
-        ..RawKeyBudget::unlimited()
-    };
+    let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
     assert_eq!(
-        enum_system.state_key_bytes_with_budget(&states[0], identity, &mut during, &cancel),
-        Err(ModelKeyError::Cancelled(
-            filament_exact::CancelCause::Deadline
-        ))
-    );
-    assert!(
-        during.storage > 0,
-        "cancellation must happen during real identity construction"
+        enum_system.state_key_bytes_with_budget(&states[0], identity, &route::root(&cancelled)),
+        Err(ModelKeyError::Stopped(filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Deadline
+        }))
     );
     assert_eq!(bounded(&enum_system, &states[0]), first.0);
     assert_eq!(
@@ -2634,7 +2537,7 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         "unlinked-key-vector",
         &[Obj("c2", 1, 0, None), Obj("c1", 2, 1, Some("c2"))],
     );
-    let extent_system = self::system(&extents, vec![linked, unlinked], &["c1", "c2"], UNLIMITED);
+    let extent_system = self::system(&extents, vec![linked, unlinked], &["c1", "c2"]);
     let states = extent_system
         .try_initial()
         .expect("the fixture native initial domain constructs");
@@ -2681,7 +2584,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     let large = "x".repeat(1 << 19);
     let mut world = self::world(Vec::new(), "");
     let initial = world.start("large-identity", &[Obj(&large, 0, 0, None)]);
-    let system = self::system(&world, vec![initial], &[&large], UNLIMITED);
+    let system = self::system(&world, vec![initial], &[&large]);
     let state = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
@@ -2694,25 +2597,19 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
         .expect("legacy identity fits its independent default cap")
         .0;
     assert!(legacy.len() > large.len());
-    let mut denied = RawKeyBudget {
-        storage_limit: 32 * 1024,
-        ..RawKeyBudget::unlimited()
-    };
-    assert_eq!(
-        system.state_key_bytes_with_budget(
-            &state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut denied,
-            &Cancel::new()
-        ),
-        Err(ModelKeyError::Denied)
+    let bounds = route::bounds();
+    let denied = system.state_key_bytes_with_budget(
+        &state,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::root_with_storage(&bounds, 32 * 1024),
     );
-    assert_eq!(denied.cause, Some("storage"));
     assert!(
-        denied.largest_request >= large.len(),
-        "the large source reaches actual before-growth admission"
+        matches!(
+            denied,
+            Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(_)))
+        ),
+        "the large source reaches before-growth admission: {denied:?}"
     );
-    assert!(denied.storage <= denied.storage_limit);
     assert_eq!(
         system
             .state_key(
@@ -2728,20 +2625,28 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     let spawn = operation("spawn", &[], None, frame(&[], true, false));
     let mut world = self::world(vec![spawn], "");
     let initial = world.start("small-origin", &[Obj("c1", 0, 0, None)]);
-    let system = self::system(&world, vec![initial], &["c1", &large], UNLIMITED);
+    let system = self::system(&world, vec![initial], &["c1", &large]);
     let state = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let mut small = RawKeyBudget::unlimited();
-    system
-        .state_key_bytes_with_budget(
+    let key_at = |bytes: u64| {
+        system.state_key_bytes_with_budget(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut small,
-            &Cancel::new(),
+            &route::root_with_storage(&bounds, bytes),
         )
-        .unwrap();
+    };
+    let (mut refused, mut held) = (0_u64, route::STORAGE_BYTES);
+    key_at(held).expect("the small state keys");
+    while held - refused > 1 {
+        let probe = refused + (held - refused) / 2;
+        if key_at(probe).is_ok() {
+            held = probe;
+        } else {
+            refused = probe;
+        }
+    }
     let ordinary = system
         .actions(&state)
         .expect("ordinary expansion")
@@ -2754,36 +2659,30 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
             .any(|(_, post)| post.state().populations[&counters()].contains_key(large.as_str())),
         "ordinary semantic expansion must reach a genuinely larger post state"
     );
-    let limit = small.storage * 2;
+    let limit = held * 2;
     assert!(
-        limit < large.len(),
+        limit < large.len() as u64,
         "the fixture separates small-state admission from large post-state growth"
     );
-    let mut denied = RawKeyBudget {
-        storage_limit: limit,
-        ..RawKeyBudget::unlimited()
-    };
-    assert_eq!(
-        system
-            .actions_with_budget(
-                &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut denied,
-                &Cancel::new()
-            )
-            .expect_err("post-state key admission"),
-        ModelKeyExpansionError::Key(ModelKeyError::Denied)
+    let denied = system
+        .actions_with_budget(
+            &state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut route::root_with_storage(&bounds, limit),
+        )
+        .expect_err("post-state key admission");
+    assert!(
+        matches!(
+            denied,
+            ModelKeyExpansionError::Key(ModelKeyError::Stopped(filament_exact::Stop::Physical(_)))
+        ),
+        "{denied:?}"
     );
-    assert_eq!(denied.cause, Some("storage"));
-    assert!(denied.largest_request >= large.len());
-    assert!(denied.storage <= limit);
-    let mut admitted = RawKeyBudget::unlimited();
     let qualified = system
         .actions_with_budget(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut admitted,
-            &Cancel::new(),
+            &mut route::root(&bounds),
         )
         .expect("fresh scope")
         .expect("decided");
@@ -2813,7 +2712,7 @@ fn states_that_differ_only_in_extents_have_different_keys() {
         &[Obj("c1", 0, 0, None), Obj("c2", 0, 0, None)],
         link_between("c1", "c2"),
     );
-    let system = self::system(&world, vec![linked], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![linked], &["c1", "c2"]);
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs");
@@ -2894,7 +2793,7 @@ fn a_repeated_extent_pair_is_a_different_state() {
         &objects,
         link_repeated("c1", "c2", 2),
     );
-    let system = self::system(&world, vec![once, twice], &["c1", "c2"], UNLIMITED);
+    let system = self::system(&world, vec![once, twice], &["c1", "c2"]);
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs");
@@ -3028,7 +2927,7 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
     let one = float_start(&mut world, "one", "3ff0000000000000");
     let zero = float_start(&mut world, "zero", "0000000000000000");
 
-    let from_one = system(&world, vec![one], &["c1"], UNLIMITED);
+    let from_one = system(&world, vec![one], &["c1"]);
     let successors: Vec<u64> = successors_of(&from_one, 0)
         .iter()
         .map(|(_, state)| float_bits(&state.0, "c1"))
@@ -3051,7 +2950,7 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
         .expect("the float effect is canonical JSON");
     assert_eq!(last_bits["bits"], "3ff0000000000000");
 
-    let from_zero = system(&world, vec![zero], &["c1"], UNLIMITED);
+    let from_zero = system(&world, vec![zero], &["c1"]);
     let mut successors: Vec<u64> = successors_of(&from_zero, 0)
         .iter()
         .map(|(_, state)| float_bits(&state.0, "c1"))
@@ -3077,7 +2976,7 @@ fn float_model_state_keys_distinguish_signed_zero() {
     let mut world = float_world();
     let plus_zero = float_start(&mut world, "plus-zero", "0000000000000000");
     let minus_zero = float_start(&mut world, "minus-zero", "8000000000000000");
-    let system = system(&world, vec![plus_zero, minus_zero], &["c1"], UNLIMITED);
+    let system = system(&world, vec![plus_zero, minus_zero], &["c1"]);
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs");
@@ -3164,7 +3063,7 @@ fn float_snapshot_admission_preserves_ieee_values_and_collections() {
             ]}
         }),
     );
-    let system = system(&world, vec![snapshot], &["c1"], UNLIMITED);
+    let system = system(&world, vec![snapshot], &["c1"]);
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs");
@@ -3243,7 +3142,7 @@ fn checked_float_field_graph_evaluates_exact_and_rounded_sums() {
             "limit": {"kind": "float64", "bits": "3ca0000000000000"}
         }),
     );
-    let system = system(&world, vec![snapshot], &["c1"], UNLIMITED);
+    let system = system(&world, vec![snapshot], &["c1"]);
     let state = system
         .try_initial()
         .expect("the fixture native initial domain constructs")
@@ -3287,7 +3186,7 @@ fn checked_float_field_graph_compares_nan_and_signed_zero() {
             "b": {"kind": "float64", "bits": "7ff8000000000001"}
         }),
     );
-    let nan_system = system(&nan_world, vec![nan], &["c1"], UNLIMITED);
+    let nan_system = system(&nan_world, vec![nan], &["c1"]);
     let nan_state = nan_system
         .try_initial()
         .expect("the fixture native initial domain constructs")
@@ -3360,7 +3259,7 @@ fn checked_float_field_graph_compares_nan_and_signed_zero() {
             ]}
         }),
     );
-    let zero_system = system(&zero_world, vec![plus_zero, minus_zero], &["c1"], UNLIMITED);
+    let zero_system = system(&zero_world, vec![plus_zero, minus_zero], &["c1"]);
     let initial = zero_system
         .try_initial()
         .expect("the fixture native initial domain constructs");
@@ -3673,7 +3572,7 @@ fn a_large_unique_float_set_is_admitted() {
         "large-float-set",
         json!({"levels":{"set":levels}}),
     );
-    let system = system(&world, vec![snapshot], &["c1"], UNLIMITED);
+    let system = system(&world, vec![snapshot], &["c1"]);
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs");

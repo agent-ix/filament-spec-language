@@ -23,13 +23,13 @@ fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
         input_bytes: 1_000_003,
     };
     let selected = system(&fixture).with_identity_limits(identity);
-    let state = selected.try_initial().unwrap().remove(0);
-    let transition = selected.successors(&state).unwrap().successors.remove(0).0;
-    let key = SubjectSystem::canonical_state_key(&selected, &state).unwrap();
+    let state = selected.try_initial(&mut route::root(&route::bounds())).unwrap().remove(0);
+    let transition = selected.successors(&state, &mut route::root(&route::bounds())).unwrap().successors.remove(0).0;
+    let key = SubjectSystem::canonical_state_key(&selected, &state, &route::root(&route::bounds())).unwrap();
     assert_eq!(
         key.as_bytes(),
         selected
-            .encoded_state_key(&state, identity)
+            .encoded_state_key(&state, identity, &route::root(&route::bounds()))
             .unwrap()
             .as_bytes()
     );
@@ -42,7 +42,7 @@ fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
 
     let restricted = selected.with_identity_limits(IdentityLimits { input_bytes: 0 });
     for error in [
-        SubjectSystem::canonical_state_key(&restricted, &state).map(|key| key.as_bytes().to_vec()),
+        SubjectSystem::canonical_state_key(&restricted, &state, &route::root(&route::bounds())).map(|key| key.as_bytes().to_vec()),
         SubjectSystem::transition_key(&restricted, &transition),
     ] {
         match error {
@@ -66,7 +66,7 @@ fn native_key_projection_keeps_original_registration_rest_and_memory_fields() {
     let identity = system.identity_limits();
     assert_eq!(system.memory().models(), &[MemoryModelName::Sc]);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the actual origin states settle")
         .remove(0);
     let (_, registered) = bounded_step_successors(&system, StepKind::Event)
@@ -83,7 +83,7 @@ fn native_key_projection_keeps_original_registration_rest_and_memory_fields() {
             .concrete_key_with_budget(&state, identity, &ctx)
             .expect("the existing exact key is admitted by the original caller budget");
         let legacy = system
-            .encoded_state_key(&state, identity)
+            .encoded_state_key(&state, identity, &route::root(&route::bounds()))
             .expect("the legacy native key encodes");
         assert_eq!(actual.as_bytes(), legacy.as_bytes());
         let key: Json = serde_json::from_slice(actual.as_bytes()).expect("canonical native key");
@@ -171,7 +171,7 @@ fn native_key_projection_keeps_spent_allowances_and_typed_cancellation() {
     let fixture = fixture(1);
     let system = system(&fixture);
     let state = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("original initial states")
         .remove(0);
     let bounds = route::bounds();

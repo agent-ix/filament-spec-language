@@ -18,20 +18,6 @@ use serde_json::json;
 
 use crate::ring_queue::{self, node, CLOCKS};
 
-const LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: 100_000,
-    decimal_digits: 100_000,
-    scale_expansion: 100_000,
-    text_input_bytes: 100_000,
-    text_scalars: 100_000,
-    normalized_scalars: 100_000,
-    unit_edges: 100_000,
-    value_occurrences: 100_000,
-    work_units: 100_000,
-    result_units: 100_000,
-    projection_bytes: 100_000,
-};
-
 fn identity(name: &str) -> DocumentRef {
     DocumentRef {
         authority: "test".into(),

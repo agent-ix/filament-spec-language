@@ -2,6 +2,7 @@
 //! FR-894-AC-1: message, delivery and business-effect occurrence identities
 //! remain separate in the protocol evaluator.
 
+use crate::support::route;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 
@@ -109,12 +110,14 @@ fn fixture(
             }),
         ));
     let domain_bytes = serde_json::to_vec(&domain).expect("domain serializes");
-    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("domain model selected");
     let package = CheckedPackage::link(
@@ -124,6 +127,8 @@ fn fixture(
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("unit assembled")
         .check(
@@ -239,7 +244,7 @@ fn reachable_for_protocol(
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone()).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("model subject built");
     let checked = package
         .checked()
         .protocol(protocol_name)
@@ -265,7 +270,7 @@ fn reachable_for_protocol(
         memory: fsl_eval::simulation::protocol::ResolvedMemory::resolve(checked, &[])
             .expect("sc memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc)
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
         .expect("protocol subject built")
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),

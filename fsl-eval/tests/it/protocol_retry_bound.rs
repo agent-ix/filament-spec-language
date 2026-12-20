@@ -4,6 +4,7 @@
 mod native_key;
 mod recording_view;
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -134,7 +135,7 @@ fn fixture_for_template_with_event(
     }
     let domain = serde_json::to_vec(&domain).expect("domain fixture serializes");
     let packages =
-        fsl_model_intake::package_input([domain.as_slice()]).expect("domain package admitted");
+        fsl_model_intake::package_input([domain.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("domain package admitted");
     let mut source = tc1070::SOURCE.to_owned();
     source = source
         .replace("  capture order: M::Total = view.total;\n", "")
@@ -277,6 +278,8 @@ fn fixture_for_template_with_event(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("domain model selected");
     let package = CheckedPackage::link(
@@ -286,6 +289,8 @@ fn fixture_for_template_with_event(
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("unit assembled")
         .check(
@@ -376,8 +381,8 @@ fn subject(fixture: &Fixture) -> ProtocolSubject<'_> {
 
 fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
     let subject = subject(fixture);
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("model subject built");
-    ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built")
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut route::root(&route::bounds())).expect("model subject built");
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds())).expect("protocol subject built")
 }
 
 /// The package adapter executes the same retry histories, records and
@@ -436,9 +441,9 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
     )
     .expect("native memory selection");
     assert!(native.model.simulation.source_package().is_none());
-    let model = ModelSystem::new(native.model.simulation.clone()).expect("package model subject");
+    let model = ModelSystem::new(native.model.simulation.clone(), &mut route::root(&route::bounds())).expect("package model subject");
     let package =
-        ProtocolSystem::new_package(model, &native, Sc).expect("package protocol subject");
+        ProtocolSystem::new_package(model, &native, Sc, &mut route::root(&route::bounds())).expect("package protocol subject");
     let expected = complete_fixture_graph(&source);
     let actual = complete_fixture_graph(&package);
     assert!(actual.states.iter().flat_map(|state| &state.steps)
@@ -484,7 +489,7 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
                         let footprint = format!(
                             "{:?}",
                             system
-                                .footprint(live, transition)
+                                .footprint(live, transition, &mut route::root(&route::bounds()))
                                 .expect("transition footprint")
                         );
                         (id, reachable.states[*next].key.clone(), footprint)
@@ -563,9 +568,9 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
         &[],
     )
     .expect("native memory selection");
-    let model = ModelSystem::new(native.model.simulation.clone()).expect("package model subject");
+    let model = ModelSystem::new(native.model.simulation.clone(), &mut route::root(&route::bounds())).expect("package model subject");
     let package =
-        ProtocolSystem::new_package(model, &native, Sc).expect("package protocol subject");
+        ProtocolSystem::new_package(model, &native, Sc, &mut route::root(&route::bounds())).expect("package protocol subject");
 
     let scheduler = package
         .fairness_set_with_targets(&[], &[])
@@ -759,15 +764,15 @@ fn bounded_step_successors(
 
     const MAX_STATES: usize = 256;
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("initial states settle")
         .into_iter()
         .next()?;
-    let (key, _) = SubjectSystem::state_key(system, &initial).ok()?;
+    let (key, _) = SubjectSystem::state_key(system, &initial, &route::root(&route::bounds())).ok()?;
     let mut queue = VecDeque::from([(initial, Vec::new())]);
     let mut visited = BTreeSet::from([key]);
     while let Some((state, prefix)) = queue.pop_front() {
-        let expansion = system.successors(&state).ok()?;
+        let expansion = system.successors(&state, &mut route::root(&route::bounds())).ok()?;
         let cends: Vec<_> = expansion
             .successors
             .iter()
@@ -778,7 +783,7 @@ fn bounded_step_successors(
             return Some((prefix, cends));
         }
         for (transition, next) in expansion.successors {
-            let (key, _) = SubjectSystem::state_key(system, &next).ok()?;
+            let (key, _) = SubjectSystem::state_key(system, &next, &route::root(&route::bounds())).ok()?;
             if visited.contains(&key) {
                 continue;
             }
@@ -810,9 +815,9 @@ fn complete_fixture_graph(
     let mut states: Vec<ReachedState<Sc>> = Vec::new();
     let mut known = fsl_eval::simulation::StateKeyMap::default();
     let mut key_bytes = 0;
-    for state in system.try_initial().expect("initial states settle") {
+    for state in system.try_initial(&mut route::root(&route::bounds())).expect("initial states settle") {
         let key = system
-            .canonical_state_key(&state)
+            .canonical_state_key(&state, &route::root(&route::bounds()))
             .expect("initial state key");
         let reconstruction = system
             .reconstruction(&state)
@@ -831,11 +836,11 @@ fn complete_fixture_graph(
     let mut at = 0;
     while at < states.len() {
         let expansion = system
-            .successors(states[at].state.as_ref().expect("fixture retains states"))
+            .successors(states[at].state.as_ref().expect("fixture retains states"), &mut route::root(&route::bounds()))
             .expect("fixture expands completely");
         for (transition, state) in expansion.successors {
             let key = system
-                .canonical_state_key(&state)
+                .canonical_state_key(&state, &route::root(&route::bounds()))
                 .expect("successor state key");
             let next = if let Some(&index) = known.get(&key) {
                 index
@@ -871,18 +876,18 @@ fn replay_transition_path(
     use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 
     let mut state = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("initial states settle")
         .into_iter()
         .next()?;
     for expected in path {
-        let expansion = system.successors(&state).ok()?;
+        let expansion = system.successors(&state, &mut route::root(&route::bounds())).ok()?;
         let (_, next) = expansion.successors.into_iter().find(|(transition, _)| {
             fsl_eval::simulation::protocol::transition_json(transition).as_ref() == Some(expected)
         })?;
         state = next;
     }
-    let (bytes, _) = system.state_key(&state).ok()?;
+    let (bytes, _) = system.state_key(&state, &route::root(&route::bounds())).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -1027,7 +1032,7 @@ fn finish_is_stepped() {
     use fsl_eval::simulation::TransitionSystem;
     assert!(
         finishes.iter().any(|(_, state)| system
-            .successors(state)
+            .successors(state, &mut route::root(&route::bounds()))
             .expect("finished state expands")
             .successors
             .is_empty()),
@@ -1082,7 +1087,7 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
                 .expect("bal is a bounded integer");
         use fsl_eval::simulation::SubjectSystem;
         let (bytes, _) =
-            SubjectSystem::state_key(&protocol_system, next).expect("state key encodes");
+            SubjectSystem::state_key(&protocol_system, next, &route::root(&route::bounds())).expect("state key encodes");
         let state_key: serde_json::Value =
             serde_json::from_slice(&bytes).expect("state key is canonical JSON");
         let transition_json = fsl_eval::simulation::protocol::transition_json(transition)
@@ -1186,7 +1191,7 @@ fn a_recovery_predicate_that_does_not_read_its_binder_binds_no_record() {
                 named_member(&identity, "registration").expect("cend names its registration");
             use fsl_eval::simulation::SubjectSystem;
             let (bytes, _) =
-                SubjectSystem::state_key(&baseline_system, state).expect("state key encodes");
+                SubjectSystem::state_key(&baseline_system, state, &route::root(&route::bounds())).expect("state key encodes");
             let state: serde_json::Value =
                 serde_json::from_slice(&bytes).expect("state key is canonical JSON");
             registration_status(&state, registration)
@@ -1214,7 +1219,7 @@ fn a_recovery_predicate_that_does_not_read_its_binder_binds_no_record() {
             let registration =
                 named_member(&identity, "registration").expect("cend names its registration");
             use fsl_eval::simulation::SubjectSystem;
-            let (bytes, _) = SubjectSystem::state_key(&system, state).expect("state key encodes");
+            let (bytes, _) = SubjectSystem::state_key(&system, state, &route::root(&route::bounds())).expect("state key encodes");
             let state: serde_json::Value =
                 serde_json::from_slice(&bytes).expect("state key is canonical JSON");
             registration_status(&state, registration)

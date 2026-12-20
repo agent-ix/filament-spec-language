@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Recording views over the existing bounded source compensation fixture.
 
+use crate::support::route;
 use filament_canonical::{Encode, Limits};
 use filament_exact::Value;
 use fsl_eval::simulation::protocol::{ProtocolThreadDisposition, Status};
@@ -20,7 +21,7 @@ fn recording_view_distinguishes_absent_instances_from_known_empty_ones() {
     let fixture = fixture(1);
     let system = system(&fixture);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the source fixture has initial states")
         .into_iter()
         .next()
@@ -77,7 +78,7 @@ fn recording_view_borrows_real_folded_registration_activation_and_captures() {
     );
 
     let triggers = system
-        .successors(registered)
+        .successors(registered, &mut route::root(&route::bounds()))
         .expect("the native registered state expands");
     let (trigger, activated) = triggers
         .successors

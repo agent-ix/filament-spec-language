@@ -14,7 +14,7 @@ macro_rules! assert_value_eq {
     ($actual:expr, $expected:expr $(, $message:literal)?) => {{
         let actual = &$actual;
         let expected = &$expected;
-        assert_eq!(filament_exact::compare_keys(actual, expected), Some(std::cmp::Ordering::Equal), "{}; actual {actual:?}; expected {expected:?}", concat!($($message)?));
+        assert_eq!(filament_exact::compare_keys(actual, expected, &route::bounds(), &route::builder(route::STORAGE_BYTES)), Some(std::cmp::Ordering::Equal), "{}; actual {actual:?}; expected {expected:?}", concat!($($message)?));
     }};
 }
 
@@ -91,7 +91,7 @@ fn fixture_named(
     let unit = fsl_forms::build_unit(&parsed).unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([bytes]).unwrap(),
+        &fsl_model_intake::package_input([bytes], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .unwrap();
@@ -104,6 +104,8 @@ fn fixture_named(
                 unit,
                 models,
                 Vec::new(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .unwrap()
             .check(
@@ -139,6 +141,8 @@ fn record(package: &CheckedPackage, name: &str, fields: Vec<(&str, Value)>) -> V
                 .into_iter()
                 .map(|(name, value)| (name, FieldValue::Present(value)))
                 .collect(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap()
 }
@@ -270,7 +274,7 @@ fn other_reference(
     ObjectReference::new(
         view.object_universe_of(&declaration)
             .unwrap()
-            .identity()
+            .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap(),
         view.type_identities()[&declaration].clone(),
         ObjectId::new(key).unwrap(),
@@ -306,6 +310,8 @@ fn ep_receipt_and_bundle(package: &CheckedPackage, refs: [&ObjectReference; 4]) 
                 ),
                 ("sequence", FieldValue::Present(sequence)),
             ],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
     let receipt_key = types
@@ -321,6 +327,8 @@ fn ep_receipt_and_bundle(package: &CheckedPackage, refs: [&ObjectReference; 4]) 
                 ("peer", FieldValue::Present(other())),
                 ("bundle", FieldValue::Present(bundle.clone())),
             ],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
     (receipt, bundle)
@@ -382,6 +390,8 @@ fn ep_observation_state_through_view<'a>(
         &snapshots,
         &selected,
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
 }
 
@@ -399,7 +409,7 @@ fn ep_snapshot(
     std::collections::BTreeMap<DocumentRef, Vec<u8>>,
 ) {
     let domain = serde_json::to_vec(&document_ep()).unwrap();
-    let packages = fsl_model_intake::package_input([domain.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let selected = DocumentRef {
         authority: "test".to_owned(),
         identity: "ep-current".to_owned(),
@@ -925,7 +935,7 @@ fn root_reference_occurrence_requires_the_exact_nodes_declaration() {
     let reference = ObjectReference::new(
         view.object_universe_of(&declaration)
             .unwrap()
-            .identity()
+            .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap(),
         view.type_identities()[&declaration].clone(),
         ObjectId::new("n5").unwrap(),
@@ -997,7 +1007,7 @@ fn observation_authority_is_bound_to_one_checked_package_instance() {
             second_view
                 .object_universe_of(&declaration)
                 .unwrap()
-                .identity()
+                .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .unwrap(),
             second_view.type_identities()[&declaration].clone(),
             ObjectId::new("n5").unwrap(),
@@ -1116,12 +1126,12 @@ fn observation_with_document<'a>(
         node: model::id("Node"),
     };
     let reference = ObjectReference::new(
-        view.object_universe_of(&key).unwrap().identity().unwrap(),
+        view.object_universe_of(&key).unwrap().identity(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         view.type_identities()[&key].clone(),
         ObjectId::new(keys[0]).unwrap(),
     );
     let domain_bytes = serde_json::to_vec(domain_document).unwrap();
-    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let selected = DocumentRef {
         authority: "test".to_owned(),
         identity: "current".to_owned(),
@@ -1174,6 +1184,8 @@ fn observation_with_document<'a>(
         &snapshots,
         &selected,
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     (admission, reference)
 }
@@ -1185,7 +1197,7 @@ fn assert_reader_admits(package: &CheckedPackage) {
     )
     .expect("the complete E/L package emits");
     let bytes = serde_json::to_vec(&document()).unwrap();
-    let input = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let input = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let mut admitted = fsl_package::AdmittedPackages::default();
     fsl_package::read_import_view(
         package,
@@ -1995,7 +2007,7 @@ fn reference_admission_refusals_leave_the_shared_meter_available() {
         foreign_view
             .object_universe_of(&foreign_key)
             .unwrap()
-            .identity()
+            .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap(),
         foreign_view.type_identities()[&foreign_key].clone(),
         ObjectId::new("n5").unwrap(),
@@ -2186,7 +2198,7 @@ fn source_defects_precede_a_refused_observation_result() {
 fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence() {
     let (package, model_view) = fixture_with_view();
     let domain_bytes = serde_json::to_vec(&document()).unwrap();
-    let domain_packages = fsl_model_intake::package_input([domain_bytes.as_slice()]).unwrap();
+    let domain_packages = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let read = fsl_package::read_evaluation_package(
         &package,
         fsl_semantics::library::LibraryName::new("acceptance").unwrap(),
@@ -2221,7 +2233,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
             capture.node.clone(),
             capture.member.clone(),
             capture.index,
-        ))
+        ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("reader view selects the capture term");
     assert!(
         matches!(
@@ -2350,7 +2362,7 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
         foreign_model_view
             .object_universe_of(&foreign_key)
             .unwrap()
-            .identity()
+            .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap(),
         foreign_model_view.type_identities()[&foreign_key].clone(),
         ObjectId::new("n5").unwrap(),
@@ -2635,7 +2647,7 @@ fn read_checked_package_with_model_document<'p>(
     package: &'p CheckedPackage,
     model_document: &[u8],
 ) -> fsl_package::AdmittedPackageRead<'p> {
-    let domain_packages = fsl_model_intake::package_input([model_document]).unwrap();
+    let domain_packages = fsl_model_intake::package_input([model_document], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     fsl_package::read_evaluation_package(
         package,
         fsl_semantics::library::LibraryName::new("acceptance").unwrap(),
@@ -3552,7 +3564,7 @@ fn reader_backed_projection_preserves_compound_quantity_identity() {
             selected.node.clone(),
             selected.member.clone(),
             selected.index,
-        ))
+        ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the checked view selects the compound equality");
     let mut pending = vec![selected_term.checked_body().root()];
     let mut compound_units = Vec::new();
@@ -3842,7 +3854,7 @@ fn foreign_reference_in_a_non_reference_binder_omits_the_required_universe() {
     let foreign_universe = foreign_view
         .object_universe_of(&foreign_key)
         .unwrap()
-        .identity()
+        .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .unwrap();
     assert_ne!(&foreign_universe, peer.universe());
     let foreign_peer = ObjectReference::new(
@@ -3911,14 +3923,14 @@ fn protocol_source_location_is_the_binders_first_occurrence() {
             capture.node.clone(),
             capture.member.clone(),
             capture.index,
-        ))
+        ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the view selects the capture expression");
     let root_location = selected.checked_body().root().location().clone();
     assert!(!selected.sources().is_empty());
     for source in selected.sources() {
         let expected = package
             .checker_record()
-            .occurrences()
+            .occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .find(|(key, _, _)| key == source.binder())
             .map(|(_, _, location)| location.clone())
             .expect("every lowered binder has an occurrence");
@@ -3946,7 +3958,7 @@ fn selected_protocol_term_is_bound_to_its_receiver_package_and_view() {
         capture.index,
     );
     let selected = first_view
-        .select_protocol_slot(&descriptor)
+        .select_protocol_slot(&descriptor, &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the first view selects the checked capture expression");
 
     let second_package = fixture();
@@ -3995,7 +4007,7 @@ fn selected_protocol_term_is_bound_to_its_receiver_package_and_view() {
 
 fn independent_universe_hex(universe: &filament_exact::UniverseId) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let identity = fsl_foundation::node_wire::node_key_to_text(universe.root_type()).unwrap();
+    let identity = fsl_foundation::node_wire::node_key_to_text(universe.root_type(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
     let mut output = String::with_capacity(identity.len().saturating_mul(2));
     for byte in identity.as_bytes() {
         output.push(char::from(HEX[usize::from(byte >> 4)]));
@@ -4086,7 +4098,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
     let root = ObjectReference::new(
         view.object_universe_of(&declaration)
             .expect("Node universe")
-            .identity()
+            .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("Node identity"),
         view.type_identities()[&declaration].clone(),
         ObjectId::new("n5").expect("n5 identity"),
@@ -4133,7 +4145,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
             ],
             "relationships": [{"relationship": model::id("relationship/Other-otherLinks-Other"), "complete": true, "instances": []}]
         });
-        let package_input = fsl_model_intake::package_input([domain_bytes.as_slice()])
+        let package_input = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("domain package input");
         let snapshots = [(
             selected.clone(),
@@ -4148,6 +4160,8 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
             &snapshots,
             &selected,
             ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
     };
     let capture = slot(&package, "Refunds", "Refunds", "captures", Some(0));
@@ -4377,7 +4391,7 @@ fn another_model_snapshot_returns_the_original_fsv_refusal() {
         .replace("test/orders", "test/foreign")
         .into_bytes();
     let packages =
-        fsl_model_intake::package_input([local_bytes.as_slice(), foreign_bytes.as_slice()])
+        fsl_model_intake::package_input([local_bytes.as_slice(), foreign_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap();
     let snapshot = serde_json::json!({
         "format": "filament.state.snapshot/v1",
@@ -4407,6 +4421,8 @@ fn another_model_snapshot_returns_the_original_fsv_refusal() {
         &snapshots,
         &selected,
         ObservationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let ObservationAdmission::Refused(record) = &admission else {
         panic!("expected the original wrong-model refusal: {admission:?}");
@@ -4544,7 +4560,7 @@ fn the_bare_selection_equals_the_source_selection_for_every_tc1070_slot() {
             wanted.index,
         );
         let source = view
-            .select_protocol_slot(&descriptor)
+            .select_protocol_slot(&descriptor, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("source selects");
         // The source selector reads a compensation node's slots from the
         // template at the node's position in the id-sorted `keys`, a
@@ -4566,11 +4582,9 @@ fn the_bare_selection_equals_the_source_selection_for_every_tc1070_slot() {
                     }) && &*node.node_tag == "protocol"
                 })
                 .expect("the owner is declared");
-            let ids = fsl_package::wire_id::WireGraph::new(
-                v2.resolved_graph().nodes.iter().map(|node| &node.node_id),
-            )
+            let ids = fsl_package::wire_id::WireGraph::new(v2.resolved_graph().nodes.iter().map(|node| &node.node_id), &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("wire ids")
-            .key(&declared.node_id)
+            .key(&declared.node_id, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("key");
             if &*declared.semantic_form == "compensation" {
                 ids
@@ -4581,7 +4595,7 @@ fn the_bare_selection_equals_the_source_selection_for_every_tc1070_slot() {
         let bare_descriptor =
             fsl_package::ProtocolSlotDescriptor::new(node, wanted.member.clone(), wanted.index);
         let chosen = bare
-            .select_protocol_slot(&bare_descriptor)
+            .select_protocol_slot(&bare_descriptor, &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap_or_else(|failure| panic!("{}: {failure:?}", parity.name));
         assert_eq!(
             chosen.root(),
@@ -4659,7 +4673,7 @@ fn rows_of_another_package_are_a_foreign_identity_witness() {
     let rows = bare_rows(&package, read.admitted());
     let (other, _) = fixture_named(SOURCE, &serde_json::to_vec(&document()).unwrap(), "other");
     let domain =
-        fsl_model_intake::package_input([serde_json::to_vec(&document()).unwrap().as_slice()])
+        fsl_model_intake::package_input([serde_json::to_vec(&document()).unwrap().as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .unwrap();
     let other_read = fsl_package::read_evaluation_package(
         &other,
@@ -4683,7 +4697,7 @@ fn rows_of_another_package_are_a_foreign_identity_witness() {
         clause,
         "activation.guard",
         None,
-    ));
+    ), &route::bounds(), &route::builder(route::STORAGE_BYTES));
     assert!(matches!(
         result,
         Err(BareSelectionFailure::Identity(
@@ -4719,7 +4733,7 @@ fn the_bare_selection_refuses_as_the_source_selection_does() {
         fsl_package::ProtocolSlotDescriptor::new(clause.clone(), member, index)
     };
     let unsupplied = fsl_package::BarePackage::new(v2)
-        .select_protocol_slot(&descriptor("activation.guard", None));
+        .select_protocol_slot(&descriptor("activation.guard", None), &route::bounds(), &route::builder(route::STORAGE_BYTES));
     assert!(matches!(
         unsupplied,
         Err(BareSelectionFailure::Identity(
@@ -4733,8 +4747,8 @@ fn the_bare_selection_refuses_as_the_source_selection_does() {
         ("nothing", None),
     ] {
         let d = descriptor(member, index);
-        let want = view.select_protocol_slot(&d).err().expect("source refuses");
-        let got = bare.select_protocol_slot(&d).expect_err("bare refuses");
+        let want = view.select_protocol_slot(&d, &route::bounds(), &route::builder(route::STORAGE_BYTES)).err().expect("source refuses");
+        let got = bare.select_protocol_slot(&d, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect_err("bare refuses");
         assert_eq!(
             format!("{want:?}"),
             match got {
@@ -4744,16 +4758,16 @@ fn the_bare_selection_refuses_as_the_source_selection_does() {
         );
     }
     let expression = view
-        .select_protocol_slot(&descriptor("activation.guard", None))
+        .select_protocol_slot(&descriptor("activation.guard", None), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("source selects")
         .root()
         .node()
         .clone();
     let d = fsl_package::ProtocolSlotDescriptor::new(expression, "x", None);
-    let want = view.select_protocol_slot(&d).err().expect("source refuses");
+    let want = view.select_protocol_slot(&d, &route::bounds(), &route::builder(route::STORAGE_BYTES)).err().expect("source refuses");
     assert!(matches!(want, SlotSelectionFailure::MalformedNode(_)));
     assert!(matches!(
-        bare.select_protocol_slot(&d),
+        bare.select_protocol_slot(&d, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
         Err(BareSelectionFailure::Slot(
             SlotSelectionFailure::MalformedNode(_)
         ))
@@ -4800,9 +4814,9 @@ fn a_related_call_is_located_alike_on_both_routes() {
         let wanted = slot(&package, "Pipeline", "Got", member, Some(0));
         let descriptor =
             fsl_package::ProtocolSlotDescriptor::new(wanted.node, member, wanted.index);
-        let checked = view.select_protocol_slot(&descriptor).expect("selects");
-        let selected = bare.select_protocol_slot(&descriptor).expect("selects");
-        let projection = bare.project_protocol_slot(&selected).expect("projects");
+        let checked = view.select_protocol_slot(&descriptor, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("selects");
+        let selected = bare.select_protocol_slot(&descriptor, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("selects");
+        let projection = bare.project_protocol_slot(&selected, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("projects");
         let on_bare = projection
             .location(projection.root())
             .expect("the call is located");
@@ -4869,10 +4883,10 @@ fn the_two_record_related_variant_is_located_alike_in_each_clause_order() {
             let wanted = slot(&package, "Pipeline", "Got", member, Some(index));
             let descriptor =
                 fsl_package::ProtocolSlotDescriptor::new(wanted.node, member, wanted.index);
-            let checked = view.select_protocol_slot(&descriptor).expect("selects");
-            let selected = bare.select_protocol_slot(&descriptor).expect("selects");
+            let checked = view.select_protocol_slot(&descriptor, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("selects");
+            let selected = bare.select_protocol_slot(&descriptor, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("selects");
             let on_bare = selected.origin().map(|_| {
-                let projection = bare.project_protocol_slot(&selected).expect("projects");
+                let projection = bare.project_protocol_slot(&selected, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("projects");
                 projection
                     .location(projection.root())
                     .expect("the call is located")
@@ -4945,7 +4959,7 @@ fn the_bare_route_names_fixture_l_decision_slots_by_node_member_and_index() {
             wanted.node,
             member,
             Some(index),
-        ))
+        ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .unwrap_or_else(|failure| panic!("{owner}.{member}[{index}]: {failure:?}"))
         .origin()
         .map(str::to_owned)
