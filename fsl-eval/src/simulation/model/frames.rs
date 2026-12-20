@@ -3988,13 +3988,16 @@ impl Run<'_, '_, '_, '_> {
     ) -> Result<ComputedCollection, ExpansionStop> {
         let system = self.walk.system;
         let observations = self.post_observations(candidate, delta, info, field_origins)?;
-        match system.evaluator().evaluate_collection_write(
+        // The context borrow ends with this statement: the refusal arm below
+        // polls the same context.
+        let written = system.evaluator().evaluate_collection_write(
             &info.qualified,
             &observations,
             write.field(),
             write.written(),
             &mut self.walk.ctx(),
-        ) {
+        );
+        match written {
             Ok(Some(WrittenCollection::Computed {
                 value,
                 origins,
