@@ -530,8 +530,8 @@ fn hyper_restore_error(error: HyperReconstructionError) -> StateRebuildError {
     }
 }
 
-// A hyper product runs under the context its joint was opened with, so the
-// route's context is not read again here.
+// A hyper product holds no context: its components are packed and restored
+// under the route's context.
 macro_rules! retained_hyper_product {
     ($product:ty) => {
         impl RetainedTransitionSystem for $product {
@@ -540,26 +540,27 @@ macro_rules! retained_hyper_product {
             fn reconstruction(
                 &self,
                 state: &Self::State,
-                _ctx: &EvalContext<'_>,
+                ctx: &EvalContext<'_>,
             ) -> Result<Self::Reconstruction, ReconstructionError> {
-                self.reconstruction_data(state).map_err(hyper_capture_error)
+                self.reconstruction_data(state, ctx)
+                    .map_err(hyper_capture_error)
             }
 
             fn restore(
                 &self,
                 reconstruction: &Self::Reconstruction,
-                _ctx: &EvalContext<'_>,
+                ctx: &EvalContext<'_>,
             ) -> Result<Self::State, StateRebuildError> {
-                self.restore_reconstruction(reconstruction)
+                self.restore_reconstruction(reconstruction, ctx)
                     .map_err(hyper_restore_error)
             }
         }
     };
 }
 
-retained_hyper_product!(HyperProduct<'_, '_, '_>);
-retained_hyper_product!(WitnessProduct<'_, '_, '_>);
-retained_hyper_product!(ProjectedProduct<'_, '_, '_>);
+retained_hyper_product!(HyperProduct<'_, '_>);
+retained_hyper_product!(WitnessProduct<'_, '_>);
+retained_hyper_product!(ProjectedProduct<'_, '_>);
 
 /// Retained model/product payload, using a model's packed form when available.
 #[derive(Clone, Debug, Eq, PartialEq)]
