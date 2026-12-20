@@ -3,6 +3,8 @@
 //! neutral transport conversion handed to replay's independent checker.
 
 use filament_exact::Rational;
+use fsl_eval::automaton::PolicyStateError;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
@@ -11,10 +13,11 @@ use fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateSele
 use fsl_replay_base::plan_certificate_transport::CertificateKind;
 use ix_trace_rs::implements;
 
+use crate::copy;
 use crate::plan_source::PlanOperations;
 
 use super::{
-    certificate_outcome, limit_reached, zero, NodeKey, ObjectiveKind, PlanCertificateChecker,
+    certificate_outcome, kernel_stop_cause, limit_reached, zero, NodeKey, ObjectiveKind, PlanCertificateChecker,
     PlanLengths, PlanLimit, PlanSearchLimits, PlanStopCause, Search,
 };
 
@@ -132,7 +135,7 @@ pub enum CertificateOutcome {
 }
 
 /// One certificate entry: its search node, value and successor records.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Entry<S> {
     key: NodeKey,
     state: ModelSimState,
@@ -152,7 +155,7 @@ pub struct Entry<S> {
 }
 
 /// A written certificate.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Certificate<S> {
     kind: CertificateKind,
     objective: ObjectiveKind,
@@ -194,6 +197,7 @@ impl<S> Certificate<S> {
         entry: usize,
         source: usize,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         ops: &O,
     ) -> Result<(), O::Stop> {
         if let Some(source) = self.entries.get(source) {
@@ -344,41 +348,67 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
         CertificateKind::Potential => Some(potentials(search)?),
         CertificateKind::Closure => None,
     };
-    let entries = order
-        .iter()
-        .map(|&index| {
-            let node = &mut search.nodes[index];
-            Ok(Entry {
-                key: node.key.with_monitors(
-                    search
-                        .ops
-                        .copy_policy_states(search.rules, search.ctx, &node.key.monitors)
-                        .map_err(|stop| search.ops.stop_cause(stop))?,
-                ),
-                state: node.state.clone(),
-                scenarios: node.scenarios.clone(),
-                monitors: search
+    let mut entries = Vec::new();
+    {
+        let route = crate::route::RouteParts::of(search.ctx);
+        crate::route::growth(&mut entries, order.len(), &route)
+            .map_err(|stop| kernel_cause(search.ctx, stop))?;
+    }
+    for &index in &order {
+        let monitors = search
+            .ops
+            .copy_policy_states(search.rules, search.ctx, &search.nodes[index].key.monitors)
+            .map_err(|stop| search.ops.stop_cause(stop))?;
+        let key_monitors = search
+            .ops
+            .copy_policy_states(search.rules, search.ctx, &monitors)
+            .map_err(|stop| search.ops.stop_cause(stop))?;
+        let node = &mut search.nodes[index];
+        let ctx = &*search.ctx;
+        let key = node
+            .key
+            .with_monitors(key_monitors, ctx)
+            .map_err(|error| search.ops.stop_cause(O::Stop::from(error)))?;
+        let state = search
+            .system
+            .clone_state_with_budget(&node.state, search.system.identity_limits(), ctx)
+            .map_err(|error| {
+                search
                     .ops
-                    .copy_policy_states(search.rules, search.ctx, &node.key.monitors)
-                    .map_err(|stop| search.ops.stop_cause(stop))?,
-                timed_cells: std::mem::take(&mut node.timed_cells),
-                weighted_clock_cell: node.weighted_evidence.take(),
-                parent: node
-                    .parent
-                    .as_ref()
-                    .map(|(parent, step)| (position[*parent], step.clone())),
-                value: match &potential {
-                    Some(pi) => pi[index].clone(),
-                    None => node.goal.clone(),
-                },
-                successors: node
-                    .successors
-                    .iter()
-                    .map(|(step, target, _)| (step.clone(), position[*target]))
-                    .collect(),
-            })
-        })
-        .collect::<Result<_, PlanStopCause<O::Stop, O::Retained>>>()?;
+                    .stop_cause(O::Stop::from(PolicyStateError::NativeKey(error)))
+            })?;
+        let scenarios = copy::scenarios(&node.scenarios, search.system, ctx)
+            .map_err(|error| search.ops.stop_cause(O::Stop::from(error)))?;
+        let value = match &potential {
+            Some(pi) => copy::optional_rational(pi[index].as_ref(), ctx),
+            None => copy::optional_rational(node.goal.as_ref(), ctx),
+        }
+        .map_err(|error| search.ops.stop_cause(O::Stop::from(error)))?;
+        let mut successors = Vec::new();
+        crate::route::growth(
+            &mut successors,
+            node.successors.len(),
+            &crate::route::RouteParts::of(ctx),
+        )
+        .map_err(|stop| kernel_cause(ctx, stop))?;
+        for (step, target, _) in &node.successors {
+            successors.push((step.clone(), position[*target]));
+        }
+        entries.push(Entry {
+            key,
+            state,
+            scenarios,
+            monitors,
+            timed_cells: std::mem::take(&mut node.timed_cells),
+            weighted_clock_cell: node.weighted_evidence.take(),
+            parent: node
+                .parent
+                .as_ref()
+                .map(|(parent, step)| (position[*parent], step.clone())),
+            value,
+            successors,
+        });
+    }
     Ok(Certificate {
         kind,
         objective: search.kind,
@@ -387,12 +417,29 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
     })
 }
 
+/// A kernel stop as a stop cause; a refusal that is no stop is the native
+/// failure the search ends with.
+fn kernel_cause<E: std::fmt::Debug, T>(
+    ctx: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> PlanStopCause<E, T> {
+    kernel_stop_cause(ctx, stop)
+        .unwrap_or_else(|error| PlanStopCause::NativeFailure(Box::new(error)))
+}
+
 /// `pi(n)`: the least remaining cost to a goal node, `None` when none is
 /// reachable within the length bound.
 fn potentials<R, O: PlanOperations<R>>(
     search: &mut Search<'_, '_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
 ) -> PotentialResult<O::Stop, O::Retained> {
-    let mut pi: Vec<Option<Rational>> = vec![None; search.nodes.len()];
+    let mut pi: Vec<Option<Rational>> = Vec::new();
+    crate::route::growth(
+        &mut pi,
+        search.nodes.len(),
+        &crate::route::RouteParts::of(search.ctx),
+    )
+    .map_err(|stop| kernel_cause(search.ctx, stop))?;
+    pi.extend(std::iter::repeat_with(|| None).take(search.nodes.len()));
     let deepest = search
         .nodes
         .iter()
@@ -405,7 +452,10 @@ fn potentials<R, O: PlanOperations<R>>(
             if node.depth != depth {
                 continue;
             }
-            let mut best = node.goal.as_ref().map(|_| zero());
+            let mut best = match &node.goal {
+                Some(_) => Some(zero(search.ctx).map_err(|stop| kernel_cause(search.ctx, stop))?),
+                None => None,
+            };
             for (_, target, cost) in &node.successors {
                 if let Some(rest) = &pi[*target] {
                     if let Some(through) = search
@@ -413,7 +463,19 @@ fn potentials<R, O: PlanOperations<R>>(
                         .add_objective_values(search.rules, search.ctx, cost, rest)
                         .map_err(|stop| search.ops.stop_cause(stop))?
                     {
-                        if best.as_ref().is_none_or(|kept| through < *kept) {
+                        let better = match &best {
+                            None => true,
+                            Some(kept) => {
+                                crate::route::compare(
+                                    &through,
+                                    kept,
+                                    &crate::route::RouteParts::of(search.ctx),
+                                )
+                                .map_err(|stop| kernel_cause(search.ctx, stop))?
+                                    == std::cmp::Ordering::Less
+                            }
+                        };
+                        if better {
                             best = Some(through);
                         }
                     }

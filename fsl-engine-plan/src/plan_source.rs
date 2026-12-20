@@ -80,7 +80,7 @@ pub trait PlanOperations<R> {
         post: &ModelSimState,
         recorded: &Self::Step,
     ) -> Result<Option<Self::Step>, Self::Stop> {
-        let prepared = self.prepare_step(rules, prefix, step, post)?;
+        let prepared = self.prepare_step(rules, ctx, prefix, step, post)?;
         Ok(prepared.filter(|step| self.delay(step) == self.delay(recorded)))
     }
     /// Read the already admitted dense native time source.

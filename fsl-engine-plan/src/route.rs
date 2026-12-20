@@ -118,6 +118,29 @@ pub(crate) fn order(
     })
 }
 
+/// The exact order of two rationals, admitted against the route.
+pub(crate) fn compare(
+    left: &Rational,
+    right: &Rational,
+    route: &RouteParts<'_>,
+) -> Result<core::cmp::Ordering, Stop> {
+    route.bounds().poll()?;
+    if left == right {
+        return Ok(core::cmp::Ordering::Equal);
+    }
+    let less = complete(order_numbers(
+        OrderingOperator::Less,
+        OrderedOperands::Rationals(left, right),
+        route.bounds(),
+        route.storage(),
+    ))?;
+    Ok(if less {
+        core::cmp::Ordering::Less
+    } else {
+        core::cmp::Ordering::Greater
+    })
+}
+
 /// The exact rational `numerator / denominator`, reduced.
 pub(crate) fn ratio(
     numerator: &Integer,
