@@ -18,7 +18,6 @@ use crate::model_subject::ModelInstance;
 use crate::simulation::model::domain::values::Values;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError, SelectedKeys};
 use crate::simulation::NotSimulated;
-use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Native metadata inability is the original conservative widening case;
 /// construction resources remain the distinct original diagnostic failure.
@@ -171,6 +170,12 @@ impl<'value, 'owner> Paid<'value, 'owner> {
             identity,
         }
     }
+    /// Observe cancellation and the deadline before more work.
+    fn poll(&self) -> Result<(), UniverseError> {
+        let mut values = self.values.borrow_mut();
+        let polled = values.poll();
+        Ok(values.required(polled)?)
+    }
     fn reference(
         &self,
         type_key: &DeclarationKey,
@@ -252,21 +257,16 @@ impl Provision for Paid<'_, '_> {
         keys: &[&DeclarationKey],
         _system: &ModelSystem<'_>,
     ) -> Result<(), Self::Error> {
-        let extent =
-            fsl_semantics::family::classify_unbounded_populations_with(keys, &mut |bytes| {
-                let mut values = self.values.borrow_mut();
-                let admitted = values.storage(bytes);
-                values.required(admitted).map_err(Into::into)
-            })
-            .map_err(|error| match error {
-                filament_exact::NodeKeyConstructionError::Policy(original) => original,
-                filament_exact::NodeKeyConstructionError::Construction(
-                    filament_exact::InvalidNodeKey::Allocation { requested },
-                ) => ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }).into(),
-                filament_exact::NodeKeyConstructionError::Construction(_) => {
-                    UniverseError::Native(extent_fault("population-root-node"))
-                }
-            })?;
+        let extent = {
+            let mut values = self.values.borrow_mut();
+            let extent = fsl_semantics::family::classify_unbounded_populations_with(
+                keys,
+                values.bounds(),
+                values.budget(),
+            );
+            let extent = values.bounded(extent);
+            values.required(extent)?
+        };
         if let fsl_semantics::family::ClaimExtent::Unbounded(domains) = extent {
             return Err(
                 NotSimulated::RequiresBound(crate::simulation::RequiresBound {
@@ -401,6 +401,9 @@ struct LegacyKeys<'key> {
 }
 impl<'key> SelectedKeys<'key> for LegacyKeys<'key> {
     type Stop = NotSimulated;
+    fn inspect_state(&mut self) -> Result<(), Self::Stop> {
+        Ok(())
+    }
     fn select(&mut self, key: &'key str) -> Result<bool, Self::Stop> {
         Ok(self.keys.insert(key))
     }
@@ -411,6 +414,9 @@ struct PaidKeys<'key, 'budget, 'value, 'owner> {
 }
 impl<'key> SelectedKeys<'key> for PaidKeys<'key, '_, '_, '_> {
     type Stop = UniverseError;
+    fn inspect_state(&mut self) -> Result<(), Self::Stop> {
+        self.budget.poll()
+    }
     #[implements("FR-226-AC-13")]
     fn select(&mut self, key: &'key str) -> Result<bool, Self::Stop> {
         self.budget.insert_key(&mut self.keys, key)

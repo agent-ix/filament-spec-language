@@ -38,6 +38,20 @@ impl<'a> Values<'a> {
         }
     }
 
+    /// Construct under `bounds`, reserving from `storage`: a cache owner's
+    /// storage when what is built outlives the route.
+    pub(in crate::simulation::model) const fn over(
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
+    ) -> Self {
+        Self {
+            bounds,
+            storage,
+            leases: Vec::new(),
+            stopped: None,
+        }
+    }
+
     /// The route's value limits and cancellation handle.
     pub(in crate::simulation::model) const fn bounds(&self) -> &'a Bounds {
         self.bounds
@@ -523,10 +537,21 @@ impl Values<'_> {
         &mut self,
         value: &filament_exact::ObjectReference,
     ) -> Option<Option<filament_exact::ClockPlaceReference>> {
-        self.node_copy_room(value.universe().root_type())?;
+        self.clock_place(value.universe(), value.object().as_str())
+    }
+
+    /// The clock place `text` names in `universe`; `None` when the text is
+    /// not a canonical place id.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(in crate::simulation::model) fn clock_place(
+        &mut self,
+        universe: &filament_exact::UniverseId,
+        text: &str,
+    ) -> Option<Option<filament_exact::ClockPlaceReference>> {
+        self.node_copy_room(universe.root_type())?;
         let result = filament_exact::ClockPlaceReference::new(
-            value.universe().clone(),
-            value.object().as_str(),
+            universe.clone(),
+            text,
             self.bounds,
             self.storage,
         );

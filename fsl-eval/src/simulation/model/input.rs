@@ -3281,14 +3281,12 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         >,
         _current: &ObjectEnvironment,
         _invocation: (
+            &mut EvalContext<'_>,
             filament_eval::SessionLimits,
             filament_semantic_value::identity_limits::IdentityLimits,
         ),
         _owner: &fsl_foundation::budget::DiagnosticBudget,
-        points: (
-            &crate::value::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ),
+        points: &crate::value::PreparedDiagnosticPoints<'_>,
     ) -> Result<
         fsl_foundation::diagnostic::DiagnosticEvaluation<
             fsl_semantics::model::object_environment::ReferenceOrigins,
@@ -3376,14 +3374,12 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _function: &NodeKey,
         _arguments: Vec<Value>,
         _invocation: (
+            &mut EvalContext<'_>,
             filament_eval::SessionLimits,
             filament_semantic_value::identity_limits::IdentityLimits,
         ),
         _owner: &fsl_foundation::budget::DiagnosticBudget,
-        points: (
-            &crate::value::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ),
+        points: &crate::value::PreparedDiagnosticPoints<'_>,
     ) -> Result<
         fsl_foundation::diagnostic::DiagnosticEvaluation<
             fsl_semantics::model::object_environment::ReferenceOrigins,
@@ -3478,7 +3474,8 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _slot: &fsl_package_read::BareSlot,
         _projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
         _over: &NodeKey,
-        _budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
     ) -> Result<
         Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError>,
         InternalFault,
@@ -3796,7 +3793,7 @@ impl ModelEvaluator for CheckedPackage {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        crate::value::evaluate_source_clause_with_observation_using_allocation(
+        crate::value::evaluate_source_clause_with_observation(
             self,
             clause,
             observations,
@@ -4360,14 +4357,12 @@ impl ModelEvaluator for CheckedPackage {
         >,
         current: &ObjectEnvironment,
         invocation: (
+            &mut EvalContext<'_>,
             filament_eval::SessionLimits,
             filament_semantic_value::identity_limits::IdentityLimits,
         ),
         owner: &fsl_foundation::budget::DiagnosticBudget,
-        points: (
-            &crate::value::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ),
+        points: &crate::value::PreparedDiagnosticPoints<'_>,
     ) -> Result<
         fsl_foundation::diagnostic::DiagnosticEvaluation<
             fsl_semantics::model::object_environment::ReferenceOrigins,
@@ -4394,14 +4389,12 @@ impl ModelEvaluator for CheckedPackage {
         function: &NodeKey,
         arguments: Vec<Value>,
         invocation: (
+            &mut EvalContext<'_>,
             filament_eval::SessionLimits,
             filament_semantic_value::identity_limits::IdentityLimits,
         ),
         owner: &fsl_foundation::budget::DiagnosticBudget,
-        points: (
-            &crate::value::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ),
+        points: &crate::value::PreparedDiagnosticPoints<'_>,
     ) -> Result<
         fsl_foundation::diagnostic::DiagnosticEvaluation<
             fsl_semantics::model::object_environment::ReferenceOrigins,
@@ -5514,59 +5507,44 @@ impl ModelEvaluator for BarePackage<'_> {
         slot: &fsl_package_read::BareSlot,
         projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
         over: &NodeKey,
-        budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError>,
         InternalFault,
     > {
         use fsl_semantics::model::footprint::FootprintDerivationError;
 
-        if budget.reserve(8).is_err() {
-            return Ok(Err(FootprintDerivationError::Denied));
-        }
         if !world.belongs_to(self) {
             return Err(InternalFault::new(
                 "FR-533",
                 "native-footprint-world-is-owned-by-admitted-package",
             ));
         }
-
-        let mut prepare = || -> Result<_, FootprintDerivationError> {
+        let allocation = |requested_bytes: usize| {
+            FootprintDerivationError::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes },
+            ))
+        };
+        let prepare = || -> Result<_, FootprintDerivationError> {
+            let sources = slot.sources();
+            // One parameter and at most one receiver per source, reserved
+            // before either list grows and held until the reads are derived.
+            let entry = std::mem::size_of::<(&str, &ValueType)>() + std::mem::size_of::<usize>();
+            let bytes = sources.len().saturating_mul(entry);
+            let _held = storage
+                .reserve(filament_exact::length_amount(bytes))
+                .map_err(FootprintDerivationError::Stopped)?;
             let mut parameters = Vec::new();
             let mut receivers = Vec::new();
-            for source in slot.sources() {
-                budget
-                    .work(1)
-                    .map_err(|_| FootprintDerivationError::Denied)?;
-                budget
-                    .reserve(std::mem::size_of::<(&str, &ValueType)>())
-                    .map_err(|_| FootprintDerivationError::Denied)?;
-                let requested = parameters
-                    .len()
-                    .checked_add(1)
-                    .and_then(|length| {
-                        length.checked_mul(std::mem::size_of::<(&str, &ValueType)>())
-                    })
-                    .ok_or(FootprintDerivationError::SizeOverflow)?;
-                parameters
-                    .try_reserve_exact(1)
-                    .map_err(|_| FootprintDerivationError::Allocation { requested })?;
+            parameters
+                .try_reserve_exact(sources.len())
+                .and_then(|()| receivers.try_reserve_exact(sources.len()))
+                .map_err(|_| allocation(bytes))?;
+            for source in sources {
+                bounds.poll().map_err(FootprintDerivationError::Stopped)?;
                 parameters.push((source.name(), source.value_type()));
-                budget
-                    .admit_node_comparisons(source.binder(), over, 1)
-                    .map_err(|_| FootprintDerivationError::Denied)?;
                 if source.binder() == over {
-                    budget
-                        .reserve(std::mem::size_of::<usize>())
-                        .map_err(|_| FootprintDerivationError::Denied)?;
-                    let requested = receivers
-                        .len()
-                        .checked_add(1)
-                        .and_then(|length| length.checked_mul(std::mem::size_of::<usize>()))
-                        .ok_or(FootprintDerivationError::SizeOverflow)?;
-                    receivers
-                        .try_reserve_exact(1)
-                        .map_err(|_| FootprintDerivationError::Allocation { requested })?;
                     receivers.push(source.index());
                 }
             }
@@ -5577,7 +5555,8 @@ impl ModelEvaluator for BarePackage<'_> {
                 name,
                 &parameters,
                 &receivers,
-                budget,
+                bounds,
+                storage,
             )
         };
         Ok(prepare())

@@ -5,19 +5,24 @@
 //! an allocation ordinal or a state-node id.
 
 use ix_trace_rs::implements;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_exact::{ClockPlaceReference, NodeKey, ObjectReference, Value, ValueType};
-use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_semantics::model::clock_reference::identity::{
-    Decimal, PathEntry, PlaceIdentity, PopulationProjectionError, SlotIndex,
+use filament_exact::{
+    Bounds, ClockPlaceReference, NodeKey, ObjectReference, StorageBudget, Value, ValueType,
 };
-use fsl_semantics::model::clock_reference::{encode_identity, encode_identity_text_with};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_semantics::model::clock_reference::encode_identity_text_with;
+use fsl_semantics::model::clock_reference::identity::{
+    Decimal, PathEntry, PlaceIdentity, PopulationProjectionError,
+};
 
+use super::domain::values::Values;
 use super::domain::{clock_reference_as_object, clock_reference_paths, Domain};
-use super::walk::{NativeOriginBudget, Walk};
-use super::ModelSystem;
+use super::walk::Walk;
+use super::{ModelKeyError, ModelKeyExpansionError, ModelSystem};
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 
 mod construction;
@@ -68,11 +73,16 @@ pub(super) struct ClockReferenceChoices {
 
 enum ClockChoiceFailure {
     Native(ClockDomainRefusal),
-    Diagnostic(ExpansionStop),
+    Stopped(ExpansionStop),
 }
 
+/// Where the chooser's constructions are admitted: under a route's bounds
+/// and a storage owner, or through a diagnostic evaluator's constructor.
 enum ClockChoiceFunding<'call, 'constructor> {
-    Ordinary(&'call mut dyn filament_exact::Reservation),
+    Ordinary {
+        bounds: &'call Bounds,
+        storage: &'call StorageBudget,
+    },
     Diagnostic {
         construct: &'call super::walk::DiagnosticValueConstructor<'constructor>,
         identity: IdentityLimits,
@@ -87,7 +97,63 @@ impl From<ClockDomainRefusal> for ClockChoiceFailure {
 
 impl From<ExpansionStop> for ClockChoiceFailure {
     fn from(error: ExpansionStop) -> Self {
-        Self::Diagnostic(error)
+        Self::Stopped(error)
+    }
+}
+
+/// The expansion stop of a construction that did not complete: a kernel stop
+/// keeps its cause, a refused allocation its measured size.
+fn construction_stop(error: ModelKeyExpansionError) -> ExpansionStop {
+    match error {
+        ModelKeyExpansionError::Expansion(stop) => stop,
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => super::walk::stopped(stop),
+        ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Allocation {
+            requested,
+        })) => ExpansionStop::allocation(requested),
+        ModelKeyExpansionError::Key(_) => super::walk::stop(super::BROKEN),
+    }
+}
+
+impl ClockChoiceFunding<'_, '_> {
+    const fn diagnostic(&self) -> bool {
+        matches!(self, Self::Diagnostic { .. })
+    }
+
+    /// Run one owned-data construction step under this funding.
+    fn prepare<T>(
+        &self,
+        system: &ModelSystem<'_>,
+        prepare: &mut impl FnMut(&mut Values<'_>) -> Result<T, ModelKeyExpansionError>,
+    ) -> Result<T, ClockChoiceFailure> {
+        match self {
+            Self::Ordinary { bounds, storage } => {
+                let mut values = Values::over(bounds, storage);
+                let result = prepare(&mut values);
+                match values.stopped.take() {
+                    Some(error) => Err(error),
+                    None => result,
+                }
+                .map_err(|error| ClockChoiceFailure::Stopped(construction_stop(error)))
+            }
+            Self::Diagnostic { construct, .. } => Ok(super::walk::prepare_native_values(
+                system, construct, prepare,
+            )?),
+        }
+    }
+
+    /// Construct one value the chooser returns. A diagnostic constructor
+    /// retains it under its own owner.
+    fn construct(
+        &self,
+        system: &ModelSystem<'_>,
+        build: &mut impl FnMut(&mut Values<'_>) -> Result<Option<Value>, ModelKeyExpansionError>,
+    ) -> Result<Option<Value>, ClockChoiceFailure> {
+        match self {
+            Self::Ordinary { .. } => self.prepare(system, build),
+            Self::Diagnostic { construct, .. } => Ok(super::walk::construct_native_value(
+                system, construct, build,
+            )?),
+        }
     }
 }
 
@@ -121,8 +187,10 @@ pub enum ClockDomainRefusal {
     MissingAuthority,
     /// An admitted clock-place value cannot be represented as a model identity.
     InvalidAdmittedSeed,
-    /// The original native constructor failed after semantic admission.
-    NativeConstruction(filament_exact::ClockPlaceReferenceError),
+    /// The construction stopped under the route's bounds or storage: a
+    /// cancellation or deadline, a value or storage limit, or a refused
+    /// allocation. It is never a property of the domain.
+    Stopped(ExpansionStop),
 }
 
 type Candidates = Result<Vec<ClockPlaceReference>, ClockDomainRefusal>;
@@ -135,7 +203,7 @@ impl ModelSystem<'_> {
         &self,
         value_type: &ValueType,
         selectors: Option<&ClockSelectorMaxima>,
-        walk: &Walk<'_, '_>,
+        walk: &Walk<'_, '_, '_>,
     ) -> Result<Option<ClockReferenceChoices>, ExpansionStop> {
         self.clock_reference_choices_with_constructor(
             value_type,
@@ -190,9 +258,7 @@ impl ModelSystem<'_> {
                 super::domain::clock_reference_paths_with(value_type, self.types, admission);
             paths.ok_or_else(|| {
                 admission.stopped.take().unwrap_or_else(|| {
-                    crate::simulation::model::ModelKeyExpansionError::Expansion(super::walk::stop(
-                        super::BROKEN,
-                    ))
+                    ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
                 })
             })
         })?;
@@ -201,14 +267,14 @@ impl ModelSystem<'_> {
         }
         match self.build_clock_reference_choices(
             selectors,
-            ClockChoiceFunding::Diagnostic {
+            &ClockChoiceFunding::Diagnostic {
                 construct,
                 identity,
             },
             populations,
         ) {
             Ok(values) => Ok(Some(values)),
-            Err(ClockChoiceFailure::Diagnostic(stop)) => Err(stop),
+            Err(ClockChoiceFailure::Stopped(stop)) => Err(stop),
             Err(ClockChoiceFailure::Native(ClockDomainRefusal::TooMany { limit })) => {
                 if let Some(accounting) = &self.diagnostic_budget {
                     let mut stopped = accounting.stopped.lock().expect("diagnostic stop lock");
@@ -229,6 +295,7 @@ impl ModelSystem<'_> {
                     crate::simulation::expansion::ExpansionLimit::MaxCandidates,
                 ))
             }
+            Err(ClockChoiceFailure::Native(ClockDomainRefusal::Stopped(stop))) => Err(stop),
             Err(ClockChoiceFailure::Native(_)) => Ok(None),
         }
     }
@@ -242,17 +309,14 @@ impl ModelSystem<'_> {
     ///
     /// [`ClockDomainRefusal`] when the domain is not finite under the declared
     /// maxima, exceeds the candidate bound, or the route has no declaration
-    /// table.
+    /// table, and [`ClockDomainRefusal::Stopped`] when the construction stops
+    /// under `ctx`.
     pub fn clock_reference_identities(
         &self,
+        ctx: &EvalContext<'_>,
     ) -> Result<Arc<Vec<ObjectReference>>, ClockDomainRefusal> {
-        Ok(Arc::new(
-            self.clock_reference_candidates(None)?
-                .iter()
-                .map(clock_reference_as_object)
-                .collect::<Option<Vec<_>>>()
-                .ok_or(ClockDomainRefusal::InvalidAdmittedSeed)?,
-        ))
+        let candidates = self.clock_reference_candidates(None, ctx)?;
+        Ok(Arc::new(objects_of(&candidates, ctx)?))
     }
 
     /// [`Self::clock_reference_identities`] under the exploration-derived
@@ -266,43 +330,33 @@ impl ModelSystem<'_> {
     pub fn clock_reference_identities_under(
         &self,
         maxima: &std::collections::BTreeMap<NodeKey, Vec<u64>>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Arc<Vec<ObjectReference>>, ClockDomainRefusal> {
-        Ok(Arc::new(
-            self.clock_reference_candidates(Some(&maxima.clone().into()))?
-                .iter()
-                .map(clock_reference_as_object)
-                .collect::<Option<Vec<_>>>()
-                .ok_or(ClockDomainRefusal::InvalidAdmittedSeed)?,
-        ))
+        let candidates = self.clock_reference_candidates(Some(&maxima.clone().into()), ctx)?;
+        Ok(Arc::new(objects_of(&candidates, ctx)?))
     }
 
     /// The candidates under the exploration-derived `selectors` when the caller
     /// has them, else the declared maxima. Cached per distinct selector set, so
-    /// two timed subjects with different bounds never share one.
-    #[implements("FR-1040-AC-13")]
+    /// two timed subjects with different bounds never share one. A cached
+    /// domain holds its bytes in this system's cache storage; a stopped
+    /// construction is never cached.
+    #[implements("FR-1040-AC-13", "FR-230-AC-78")]
     pub(super) fn clock_reference_candidates(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
-    ) -> Result<Arc<Vec<ClockPlaceReference>>, ClockDomainRefusal> {
-        self.clock_reference_candidates_using(
-            selectors,
-            &mut fsl_foundation::native_allocation::NoQuotaReservation,
-        )
-    }
-
-    #[implements("FR-1040-AC-13", "FR-230-AC-78")]
-    fn clock_reference_candidates_using(
-        &self,
-        selectors: Option<&ClockSelectorMaxima>,
-        allocation: &mut dyn filament_exact::Reservation,
+        ctx: &EvalContext<'_>,
     ) -> Result<Arc<Vec<ClockPlaceReference>>, ClockDomainRefusal> {
         // The live layout changes at each transition. Do not retain a
         // separate model-lifetime cache entry per reached state.
         if selectors.is_some_and(|s| !s.sparse.is_empty()) {
             return self
-                .build_clock_reference_candidates(selectors, allocation)
+                .build_clock_reference_candidates(selectors, ctx.bounds(), ctx.builder())
                 .map(Arc::new);
         }
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| ClockDomainRefusal::Stopped(super::walk::stopped(stop)))?;
         let mut cache = self
             .clock_candidates
             .lock()
@@ -311,9 +365,9 @@ impl ModelSystem<'_> {
             return cached.clone();
         }
         let result = self
-            .build_clock_reference_candidates(selectors, allocation)
+            .build_clock_reference_candidates(selectors, ctx.bounds(), &self.cache)
             .map(Arc::new);
-        if !matches!(&result, Err(ClockDomainRefusal::NativeConstruction(_))) {
+        if !matches!(&result, Err(ClockDomainRefusal::Stopped(_))) {
             cache.insert(selectors.cloned(), result.clone());
         }
         result
@@ -326,18 +380,17 @@ impl ModelSystem<'_> {
         &self,
         value_type: &ValueType,
         selectors: Option<&ClockSelectorMaxima>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<Arc<Vec<ClockPlaceReference>>>, ExpansionStop> {
-        if clock_reference_paths(value_type, self.types).is_empty() {
+        if clock_reference_paths(value_type, self.types, ctx)
+            .map_err(construction_stop)?
+            .is_empty()
+        {
             return Ok(Some(Arc::new(Vec::new())));
         }
-        match self.clock_reference_candidates(selectors) {
+        match self.clock_reference_candidates(selectors, ctx) {
             Ok(candidates) => Ok(Some(candidates)),
-            Err(ClockDomainRefusal::NativeConstruction(
-                filament_exact::ClockPlaceReferenceError::Reservation(
-                    filament_exact::ClockPlaceReferenceReserveError::Allocation { requested },
-                ),
-            )) => Err(ExpansionStop::allocation(requested)),
-            Err(ClockDomainRefusal::NativeConstruction(_)) => Err(super::walk::stop(super::BROKEN)),
+            Err(ClockDomainRefusal::Stopped(stop)) => Err(stop),
             Err(
                 ClockDomainRefusal::UnboundedSlot { .. }
                 | ClockDomainRefusal::UnparseableMaximum { .. }
@@ -353,8 +406,9 @@ impl ModelSystem<'_> {
     pub(super) fn clock_candidates_exist(
         &self,
         value_type: &ValueType,
+        ctx: &EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
-        self.clock_references_for(value_type, None)
+        self.clock_references_for(value_type, None, ctx)
             .map(|candidates| candidates.is_some())
     }
 
@@ -366,52 +420,57 @@ impl ModelSystem<'_> {
         &self,
         value_type: &ValueType,
         objects: &[ObjectReference],
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<Domain>, ExpansionStop> {
-        let Some(clocks) = self.clock_references_for(value_type, None)? else {
+        let Some(clocks) = self.clock_references_for(value_type, None, ctx)? else {
             return Ok(None);
         };
-        Ok(Domain::of_with_clock_references(
+        Domain::of_with_clock_references(
             value_type,
             objects,
             &clocks,
             self.types,
             &self.record_orders,
-        ))
+            ctx,
+        )
+        .map_err(construction_stop)
     }
 
     pub(super) fn map_size_with_clocks(
         &self,
         value_type: &ValueType,
         objects: &[ObjectReference],
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<u128>, ExpansionStop> {
-        let Some(clocks) = self.clock_references_for(value_type, None)? else {
+        let Some(clocks) = self.clock_references_for(value_type, None, ctx)? else {
             return Ok(None);
         };
-        Ok(Domain::map_size_with_clock_references(
+        Domain::map_size_with_clock_references(
             value_type,
             objects,
             &clocks,
             self.types,
             &self.record_orders,
-        ))
+            ctx,
+        )
+        .map_err(construction_stop)
     }
 
     #[implements("FR-1040-AC-13")]
     fn build_clock_reference_candidates(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
-        allocation: &mut dyn filament_exact::Reservation,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Candidates {
         match self.build_clock_reference_choices(
             selectors,
-            ClockChoiceFunding::Ordinary(allocation),
+            &ClockChoiceFunding::Ordinary { bounds, storage },
             None,
         ) {
             Ok(values) => Ok(values),
             Err(ClockChoiceFailure::Native(error)) => Err(error),
-            Err(ClockChoiceFailure::Diagnostic(_)) => {
-                unreachable!("ordinary clock production has no diagnostic visitor")
-            }
+            Err(ClockChoiceFailure::Stopped(stop)) => Err(ClockDomainRefusal::Stopped(stop)),
         }
     }
 
@@ -425,45 +484,22 @@ impl ModelSystem<'_> {
         key: &str,
         population: &super::DeclarationKey,
         selectors: Option<&'a ClockSelectorMaxima>,
-        construct: Option<&super::walk::DiagnosticValueConstructor<'_>>,
+        funding: &ClockChoiceFunding<'_, '_>,
     ) -> Result<SelectorChoices<'a>, ClockChoiceFailure> {
-        let ranges = match construct {
-            Some(construct) => {
-                super::walk::prepare_native_values(self, construct, &mut |admission| {
-                    construction::ranges(
-                        path,
-                        node,
-                        selectors,
-                        &mut construction::Funded(admission),
-                    )
-                })??
-            }
-            None => selector_ranges(path, node, selectors)?,
-        };
+        let ranges = funding.prepare(self, &mut |admission| {
+            construction::ranges(path, node, selectors, &mut construction::Funded(admission))
+        })??;
         let sparse = match selectors.filter(|s| !s.sparse.is_empty()) {
             None => None,
-            Some(s) => match construct {
-                Some(construct) => {
-                    super::walk::prepare_native_values(self, construct, &mut |admission| {
-                        construction::sparse(
-                            &s.sparse,
-                            node,
-                            key,
-                            population,
-                            &mut construction::Funded(admission),
-                        )
-                    })?
-                }
-                None => construction::sparse(
+            Some(s) => funding.prepare(self, &mut |admission| {
+                construction::sparse(
                     &s.sparse,
                     node,
                     key,
                     population,
-                    &mut construction::Plain(
-                        &mut fsl_foundation::native_allocation::NoQuotaReservation,
-                    ),
-                )?,
-            },
+                    &mut construction::Funded(admission),
+                )
+            })?,
         };
         let count = sparse.map_or_else(
             || {
@@ -480,140 +516,196 @@ impl ModelSystem<'_> {
         })
     }
 
+    /// The bounds the identity codec of a construction runs under.
+    fn funding_bounds<'f>(
+        &'f self,
+        funding: &'f ClockChoiceFunding<'_, '_>,
+    ) -> Result<(&'f Bounds, &'f StorageBudget), ClockChoiceFailure> {
+        match funding {
+            ClockChoiceFunding::Ordinary { bounds, storage } => Ok((bounds, storage)),
+            ClockChoiceFunding::Diagnostic { .. } => {
+                let accounting = self
+                    .diagnostic_budget
+                    .as_ref()
+                    .ok_or_else(|| super::walk::stop(super::BROKEN))?;
+                Ok((accounting.budget.bounds(), accounting.budget.workspace()))
+            }
+        }
+    }
+
+    /// The population node of an admitted seed's place, retained as an
+    /// origin column of the diagnostic chooser.
+    #[implements("FR-226-AC-13")]
+    fn seed_population(
+        &self,
+        reference: &ClockPlaceReference,
+        source: &fsl_semantics::model::clock_reference::normalization::SourceDeclarations,
+        funding: &ClockChoiceFunding<'_, '_>,
+    ) -> Result<NodeKey, ClockChoiceFailure> {
+        use fsl_semantics::model::clock_reference::identity::DeclarationScope;
+        let (bounds, storage) = self.funding_bounds(funding)?;
+        let mut poll = |_: u64| bounds.poll().map_err(super::walk::stopped);
+        let scope =
+            PlaceIdentity::population_with(reference.text(), bounds, storage).map_err(|error| {
+                match error {
+                    PopulationProjectionError::Stopped(stop) => {
+                        ClockChoiceFailure::Stopped(super::walk::stopped(stop))
+                    }
+                    PopulationProjectionError::Identity(_) => {
+                        ClockChoiceFailure::Native(ClockDomainRefusal::InvalidAdmittedSeed)
+                    }
+                }
+            })?;
+        Ok(match scope {
+            DeclarationScope::Model {
+                identity,
+                declaration,
+            } => {
+                let declared = filament_checked::key::DeclarationKey {
+                    package: identity,
+                    node: declaration,
+                };
+                let mut found = None;
+                for population in &self.populations {
+                    if fsl_semantics::model::key::declaration_equal_with_work(
+                        &population.key,
+                        &declared,
+                        &mut poll,
+                    )? {
+                        found = Some(&population.key);
+                        break;
+                    }
+                }
+                super::walk::population_choice(
+                    self,
+                    found.ok_or(ClockDomainRefusal::InvalidAdmittedSeed)?,
+                )?
+            }
+            scope @ DeclarationScope::Source { .. } => {
+                let population = source
+                    .node_for_scope_with_work(&scope, &mut poll)?
+                    .ok_or(ClockDomainRefusal::InvalidAdmittedSeed)?;
+                super::walk::copied_population_choice(self, population)?
+            }
+        })
+    }
+
+    /// Admit a new candidate into `found`, and its population into the
+    /// origin column when the caller keeps one.
+    #[implements("FR-226-AC-13")]
+    fn keep_candidate(
+        &self,
+        found: &mut Vec<ClockPlaceReference>,
+        reference: ClockPlaceReference,
+        origin: Option<(&mut Vec<NodeKey>, NodeKey)>,
+        funding: &ClockChoiceFunding<'_, '_>,
+    ) -> Result<(), ClockChoiceFailure> {
+        if let Some((origins, population)) = origin {
+            super::walk::fund_reference_origins(self, std::mem::size_of::<NodeKey>())
+                .map_err(Walk::origin_failure)?;
+            origins
+                .try_reserve_exact(1)
+                .map_err(|_| super::walk::stop(super::EXHAUSTED))?;
+            origins.push(population);
+        }
+        funding.prepare(self, &mut |admission| {
+            let result = admission.room(found, 1);
+            admission.required(result)
+        })?;
+        found.push(reference);
+        Ok(())
+    }
+
     #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-230-AC-78")]
     fn build_clock_reference_choices(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
-        funding: ClockChoiceFunding<'_, '_>,
+        funding: &ClockChoiceFunding<'_, '_>,
         mut origins: Option<&mut Vec<NodeKey>>,
     ) -> Result<Vec<ClockPlaceReference>, ClockChoiceFailure> {
-        let (construct, identity_limits, mut allocation) = match funding {
-            ClockChoiceFunding::Ordinary(allocation) => {
-                (None, IdentityLimits::default(), Some(allocation))
-            }
-            ClockChoiceFunding::Diagnostic {
-                construct,
-                identity,
-            } => (Some(construct), identity, None),
+        let identity_limits = match funding {
+            ClockChoiceFunding::Ordinary { .. } => IdentityLimits::default(),
+            ClockChoiceFunding::Diagnostic { identity, .. } => *identity,
         };
         let Some(table) = self.input.clock_declarations else {
             return Err(ClockDomainRefusal::MissingAuthority.into());
         };
+        let diagnostic = funding.diagnostic();
         let limit = self.limits.max_candidates;
         let mut found = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut diagnostic_seen = Vec::new();
+        let mut seen = Vec::new();
         let mut charged: u128 = 0;
         let limits = filament_canonical::Limits::new(identity_limits.input_bytes);
         let source = table.source_declarations();
         for population in &self.populations {
-            let keys = match construct {
-                Some(construct) => {
-                    super::walk::prepare_native_values(self, construct, &mut |admission| {
-                        construction::universe_keys(
-                            &self.universes,
-                            &population.key,
-                            &mut construction::Funded(admission),
-                        )
-                    })?
-                }
-                None => self.universes.get(&population.key),
-            };
+            let keys = funding.prepare(self, &mut |admission| {
+                construction::universe_keys(
+                    &self.universes,
+                    &population.key,
+                    &mut construction::Funded(admission),
+                )
+            })?;
             let Some(keys) = keys else {
                 continue;
             };
-            let scope = match construct {
-                Some(construct) => {
-                    let node = super::walk::population_choice(self, &population.key)?;
-                    let scope = super::walk::prepare_native_values(
-                        self,
-                        construct,
-                        &mut |admission| {
-                            source.population_scope_with(&population.key, Some(&node), admission.budget).map_err(|error| match error {
-                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Denied => super::ModelKeyError::Denied.into(),
-                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Allocation { requested } => super::ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }).into(),
-                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::SizeOverflow => super::ModelKeyError::SizeOverflow.into(),
-                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Unavailable { .. } | fsl_semantics::model::object_environment::ReferenceOriginProjectionError::InvalidPrefix { .. } => super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN)),
-                        })
-                        },
-                    )?;
-                    // The inner original source-key fault remains separate
-                    // from any failed admission above, as on the native path.
-                    scope.ok()
+            let node = match funding {
+                ClockChoiceFunding::Diagnostic { .. } => {
+                    Some(super::walk::population_choice(self, &population.key)?)
                 }
-                None => {
-                    let node = fsl_semantics::model::key::population_node_key(&population.key).ok();
-                    source.population_scope(&population.key, node.as_ref()).ok()
+                ClockChoiceFunding::Ordinary { bounds, storage } => {
+                    match fsl_semantics::model::key::population_node_key(
+                        &population.key,
+                        bounds,
+                        storage,
+                    ) {
+                        Ok(node) => Some(node),
+                        Err(filament_exact::Stop::Semantic(_)) => None,
+                        Err(stop) => return Err(super::walk::stopped(stop).into()),
+                    }
                 }
             };
-            let Some(scope) = scope else {
+            let scope = funding.prepare(self, &mut |admission| {
+                let scope = source.population_scope_with(
+                    &population.key,
+                    node.as_ref(),
+                    admission.bounds(),
+                    admission.budget(),
+                );
+                Ok(admission.bounded(scope))
+            })?;
+            // The inner original source-key fault remains separate from a
+            // stopped construction, which `prepare` reported above.
+            let Some(Ok(scope)) = scope else {
                 continue;
             };
             for key in keys {
-                let object = match construct {
-                    Some(construct) => {
-                        super::walk::prepare_native_values(self, construct, &mut |admission| {
-                            construction::initial_object(
-                                &self.initial_base,
-                                &population.key,
-                                key,
-                                &mut construction::Funded(admission),
-                            )
-                        })?
-                    }
-                    None => self.initial_base.iter().find_map(|state| {
-                        state
-                            .state()
-                            .populations
-                            .get(&population.key)?
-                            .get(key.as_str())
-                    }),
-                };
+                let object = funding.prepare(self, &mut |admission| {
+                    construction::initial_object(
+                        &self.initial_base,
+                        &population.key,
+                        key,
+                        &mut construction::Funded(admission),
+                    )
+                })?;
                 let Some(object) = object else {
                     continue;
                 };
-                let owner = match construct {
-                    Some(construct) => {
-                        let value = super::walk::construct_native_value(
-                            self,
-                            construct,
-                            &mut |admission| {
-                                Ok(admission
-                                    .object_reference(&self.model, &object.type_identity, key)
-                                    .map(Value::Reference))
-                            },
-                        )?;
-                        match value {
-                            Some(Value::Reference(owner)) => owner,
-                            None => continue,
-                            Some(_) => {
-                                return Err(ClockChoiceFailure::Diagnostic(super::walk::stop(
-                                    super::BROKEN,
-                                )))
-                            }
-                        }
-                    }
-                    None => match self.model.object_reference(&object.type_identity, key) {
-                        Ok(owner) => owner,
-                        Err(_) => continue,
-                    },
+                let value = funding.construct(self, &mut |admission| {
+                    Ok(admission
+                        .object_reference(&self.model, &object.type_identity, key)
+                        .map(Value::Reference))
+                })?;
+                let owner = match value {
+                    Some(Value::Reference(owner)) => owner,
+                    None => continue,
+                    Some(_) => return Err(super::walk::stop(super::BROKEN).into()),
                 };
                 for (node, place) in table.run_places() {
-                    let conforms = match construct {
-                        Some(construct) => {
-                            super::walk::prepare_native_values(self, construct, &mut |admission| {
-                                let conforms = admission.conforms(
-                                    self.types,
-                                    owner.object_type(),
-                                    &place.owner,
-                                );
-                                admission.required(conforms)
-                            })?
-                        }
-                        None => self
-                            .types
-                            .conforms(owner.object_type().clone(), place.owner.clone()),
-                    };
+                    let conforms = funding.prepare(self, &mut |admission| {
+                        let conforms =
+                            admission.conforms(self.types, owner.object_type(), &place.owner);
+                        admission.required(conforms)
+                    })?;
                     if !conforms {
                         continue;
                     }
@@ -627,293 +719,127 @@ impl ModelSystem<'_> {
                         key,
                         &population.key,
                         selectors,
-                        construct,
+                        funding,
                     )?;
                     charged = charged.saturating_add(count);
                     if charged > u128::from(limit) {
-                        if construct.is_some() {
+                        if diagnostic {
                             if let Some(accounting) = &self.diagnostic_budget {
                                 let mut stopped =
                                     accounting.stopped.lock().expect("diagnostic stop lock");
                                 if stopped.is_none() {
-                                    *stopped = Some(fsl_foundation::budget::BudgetStop::Limit(
-                                        fsl_foundation::diagnostic::LimitExceeded::new(
-                                            fsl_foundation::setting::Setting::ExpansionMaxCandidates,
-                                            limit,
-                                            charged,
-                                        ),
-                                    ).into());
+                                    *stopped = Some(
+                                        fsl_foundation::budget::BudgetStop::Limit(
+                                            fsl_foundation::diagnostic::LimitExceeded::new(
+                                                fsl_foundation::setting::Setting::ExpansionMaxCandidates,
+                                                limit,
+                                                charged,
+                                            ),
+                                        )
+                                        .into(),
+                                    );
                                 }
                             }
-                            return Err(ClockChoiceFailure::Diagnostic(super::walk::exhausted(
+                            return Err(super::walk::exhausted(
                                 crate::simulation::expansion::ExpansionLimit::MaxCandidates,
-                            )));
+                            )
+                            .into());
                         }
                         return Err(ClockDomainRefusal::TooMany { limit }.into());
                     }
-                    let tuples = match construct {
-                        Some(construct) => {
-                            super::walk::prepare_native_values(self, construct, &mut |admission| {
-                                construction::product(
-                                    &ranges,
-                                    sparse,
-                                    &mut construction::Funded(admission),
-                                )
-                            })?
-                        }
-                        None => product(&ranges, sparse)?,
-                    };
+                    let tuples = funding.prepare(self, &mut |admission| {
+                        construction::product(&ranges, sparse, &mut construction::Funded(admission))
+                    })?;
                     for indices in tuples {
-                        let identity = match construct {
-                            Some(construct) => {
-                                let mut indices = Some(indices);
-                                super::walk::prepare_native_values(
-                                    self,
-                                    construct,
-                                    &mut |admission| {
-                                        let population = admission.clock_scope_copy(&scope);
-                                        let population = admission.required(population)?;
-                                        let owner = admission.text(key);
-                                        let owner = admission.required(owner)?;
-                                        let template =
-                                            admission.clock_template_copy(place.template.as_ref());
-                                        let template = admission.required(template)?;
-                                        Ok(PlaceIdentity {
-                                            population,
-                                            owner,
-                                            template,
-                                            indices: indices.take().ok_or_else(|| {
-                                                super::ModelKeyExpansionError::Expansion(
-                                                    super::walk::stop(super::BROKEN),
-                                                )
-                                            })?,
-                                        })
-                                    },
-                                )?
-                            }
-                            None => PlaceIdentity {
-                                population: scope.clone(),
-                                owner: key.clone(),
-                                template: place.template.as_ref().clone(),
-                                indices,
-                            },
-                        };
-                        let reference = match construct {
-                            Some(construct) => {
-                                let mut invalid_identity = false;
-                                let value = super::walk::construct_native_value(
-                                    self,
-                                    construct,
-                                    &mut |admission| {
-                                        use fsl_semantics::model::clock_reference::identity::IdentityError;
-                                        let text = match encode_identity_text_with(
-                                        &owner,
-                                        &identity,
-                                        limits,
-                                        admission.budget,
-                                    ) {
-                                        Ok(text) => text,
-                                        Err(IdentityError::Preparation(never)) => match never {},
-                                        Err(IdentityError::Malformed) => {
-                                            invalid_identity = true;
-                                            return Ok(None);
-                                        }
-                                        Err(IdentityError::Canonical(
-                                            filament_canonical::Error::ReservationDenied { .. }
-                                            | filament_canonical::Error::AdmissionDenied {
-                                                request:
-                                                    filament_canonical::ReservationRequest::Capacity { .. }
-                                                    | filament_canonical::ReservationRequest::Work { .. }
-                                                    | filament_canonical::ReservationRequest::Initialized { .. },
-                                            },
-                                        )) => return Err(super::ModelKeyError::Denied.into()),
-                                        Err(IdentityError::Canonical(error @ (
-                                            filament_canonical::Error::Limit(_)
-                                            | filament_canonical::Error::Allocation { .. }
-                                        ))) => {
-                                            return Err(super::ModelKeyError::Encoding(
-                                                fsl_foundation::diagnostic::EncodingRefusal::of(
-                                                    &error,
-                                                    identity_limits,
-                                                ),
-                                            ).into());
-                                        }
-                                        Err(original) => {
-                                            return Err(admission.budget.preserve_clock_identity_failure(original));
-                                        }
-                                    };
-                                        let copied =
-                                            admission.node_copy_room(owner.universe().root_type());
-                                        admission.required(copied)?;
-                                        let result = ClockPlaceReference::new_with_funding(
-                                            owner.universe().clone(),
-                                            &text,
-                                            &mut |request| {
-                                                use filament_exact::ValueFundingRequest;
-                                                let initialized = match request {
-                                                    ValueFundingRequest::Work { units } => {
-                                                        let worked = admission.work(units);
-                                                        return admission.required(worked);
-                                                    }
-                                                    ValueFundingRequest::Reserve { bytes } => {
-                                                        return admission
-                                                            .budget
-                                                            .permit_allocation(bytes)
-                                                            .map_err(|_| {
-                                                                super::ModelKeyError::Denied.into()
-                                                            });
-                                                    }
-                                                    ValueFundingRequest::InitializePayload {
-                                                        retention,
-                                                        initialized_bytes,
-                                                    } => match retention {
-                                                        filament_exact::ValueRetention::Temporary => {
-                                                            let worked = admission.work(
-                                                                u64::try_from(initialized_bytes)
-                                                                    .map_err(|_| super::ModelKeyError::SizeOverflow)?,
-                                                            );
-                                                            admission.required(worked)?;
-                                                            return Ok(());
-                                                        }
-                                                        filament_exact::ValueRetention::Kept => initialized_bytes,
-                                                    },
-                                                    ValueFundingRequest::InitializeInteger {
-                                                        previous_limbs32,
-                                                        initialized_limbs32,
-                                                    } => previous_limbs32
-                                                        .checked_add(initialized_limbs32)
-                                                        .and_then(|total| {
-                                                            total.div_ceil(2).checked_sub(
-                                                                previous_limbs32.div_ceil(2),
-                                                            )
-                                                        })
-                                                        .and_then(|delta| delta.checked_mul(8))
-                                                        .ok_or(
-                                                            super::ModelKeyError::SizeOverflow,
-                                                        )?,
-                                                };
-                                                let stored = admission.storage(initialized);
-                                                admission.required(stored)
-                                            },
-                                        );
-                                        match result {
-                                            Ok(Ok(reference)) => {
-                                                Ok(Some(Value::ClockReference(reference)))
-                                            }
-                                            Ok(Err(_original_construction_refusal)) => {
-                                                invalid_identity = true;
-                                                Ok(None)
-                                            }
-                                            Err(filament_exact::IdentityCopyError::Policy(
-                                                original,
-                                            )) => Err(original),
-                                            Err(
-                                                filament_exact::IdentityCopyError::Allocation {
-                                                    requested,
-                                                },
-                                            ) => Err(super::ModelKeyError::Encoding(
-                                                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                                                    requested,
-                                                },
-                                            )
-                                            .into()),
-                                            Err(filament_exact::IdentityCopyError::Capacity {
-                                                requested,
-                                            }) => {
-                                                Err(admission.budget.preserve_clock_copy_failure(
-                                                    filament_exact::IdentityCopyError::Capacity {
-                                                        requested,
-                                                    },
-                                                ))
-                                            }
-                                        }
-                                    },
-                                )?;
-                                if invalid_identity {
-                                    return Err(ClockDomainRefusal::InvalidAdmittedSeed.into());
+                        let mut indices = Some(indices);
+                        let identity = funding.prepare(self, &mut |admission| {
+                            let population = admission.clock_scope_copy(&scope);
+                            let population = admission.required(population)?;
+                            let owner = admission.text(key);
+                            let owner = admission.required(owner)?;
+                            let template = admission.clock_template_copy(place.template.as_ref());
+                            let template = admission.required(template)?;
+                            Ok(PlaceIdentity {
+                                population,
+                                owner,
+                                template,
+                                indices: indices.take().ok_or_else(|| {
+                                    ModelKeyExpansionError::Expansion(super::walk::stop(
+                                        super::BROKEN,
+                                    ))
+                                })?,
+                            })
+                        })?;
+                        let mut invalid_identity = false;
+                        let value = funding.construct(self, &mut |admission| {
+                            use fsl_semantics::model::clock_reference::identity::IdentityError;
+                            let text = match encode_identity_text_with(
+                                &owner,
+                                &identity,
+                                limits,
+                                admission.bounds(),
+                                admission.budget(),
+                            ) {
+                                Ok(text) => text,
+                                Err(IdentityError::Malformed) => {
+                                    invalid_identity = true;
+                                    return Ok(None);
                                 }
-                                match value {
-                                    Some(Value::ClockReference(reference)) => reference,
-                                    None => continue,
-                                    Some(_) => {
-                                        return Err(ClockChoiceFailure::Diagnostic(
-                                            super::walk::stop(super::BROKEN),
-                                        ))
+                                Err(IdentityError::Stopped(stop)) => {
+                                    return Err(ModelKeyError::Stopped(stop).into());
+                                }
+                                Err(IdentityError::Canonical(
+                                    error @ (filament_canonical::Error::Limit(_)
+                                    | filament_canonical::Error::Allocation { .. }),
+                                )) => {
+                                    if !diagnostic {
+                                        invalid_identity = true;
+                                        return Ok(None);
                                     }
+                                    return Err(ModelKeyError::Encoding(EncodingRefusal::of(
+                                        &error,
+                                        identity_limits,
+                                    ))
+                                    .into());
+                                }
+                                Err(IdentityError::Canonical(_) | IdentityError::Read(_)) => {
+                                    invalid_identity = true;
+                                    return Ok(None);
+                                }
+                            };
+                            let reference = admission.clock_place(owner.universe(), &text);
+                            match admission.required(reference)? {
+                                Some(reference) => Ok(Some(Value::ClockReference(reference))),
+                                None => {
+                                    invalid_identity = true;
+                                    Ok(None)
                                 }
                             }
-                            None => {
-                                let Ok(reference) = encode_identity(&owner, &identity, limits)
-                                else {
-                                    continue;
-                                };
-                                let reference = match ClockPlaceReference::new(
-                                    owner.universe().clone(),
-                                    reference.object().as_str(),
-                                    allocation.as_deref_mut().ok_or_else(|| {
-                                        ClockChoiceFailure::Diagnostic(super::walk::stop(
-                                            super::BROKEN,
-                                        ))
-                                    })?,
-                                ) {
-                                    Ok(reference) => reference,
-                                    Err(
-                                        filament_exact::ClockPlaceReferenceError::Construction(_),
-                                    ) => continue,
-                                    Err(original) => {
-                                        return Err(ClockDomainRefusal::NativeConstruction(
-                                            original,
-                                        )
-                                        .into())
-                                    }
-                                };
-                                reference
+                        })?;
+                        let reference = match value {
+                            Some(Value::ClockReference(reference)) => reference,
+                            None if invalid_identity && diagnostic => {
+                                return Err(ClockDomainRefusal::InvalidAdmittedSeed.into());
                             }
+                            None => continue,
+                            Some(_) => return Err(super::walk::stop(super::BROKEN).into()),
                         };
-                        let inserted = match construct {
-                            Some(construct) => super::walk::prepare_native_values(
-                                self,
-                                construct,
-                                &mut |admission| {
-                                    construction::insert(
-                                        &mut diagnostic_seen,
-                                        &reference,
-                                        &mut construction::Funded(admission),
-                                    )
-                                },
-                            )?,
-                            None => seen.insert(reference.clone()),
-                        };
+                        let inserted = funding.prepare(self, &mut |admission| {
+                            construction::insert(
+                                &mut seen,
+                                &reference,
+                                &mut construction::Funded(admission),
+                            )
+                        })?;
                         if inserted {
-                            if let Some(origins) = &mut origins {
-                                super::walk::fund_reference_origins(
-                                    self,
-                                    std::mem::size_of::<NodeKey>(),
-                                    1,
-                                )
-                                .map_err(Walk::origin_failure)?;
-                                let population =
-                                    super::walk::population_choice(self, &population.key)?;
-                                origins
-                                    .try_reserve_exact(1)
-                                    .map_err(|_| super::walk::stop(super::EXHAUSTED))?;
-                                origins.push(population);
-                            }
-                            if let Some(construct) = construct {
-                                super::walk::prepare_native_values(
-                                    self,
-                                    construct,
-                                    &mut |admission| {
-                                        let result = admission.room(&mut found, 1);
-                                        result.ok_or_else(|| {
-                                        admission.stopped.take().unwrap_or_else(|| {
-                                            crate::simulation::model::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
-                                        })
-                                    })
-                                    },
-                                )?;
-                            }
-                            found.push(reference);
+                            let origin = match &mut origins {
+                                Some(origins) => Some((
+                                    &mut **origins,
+                                    super::walk::population_choice(self, &population.key)?,
+                                )),
+                                None => None,
+                            };
+                            self.keep_candidate(&mut found, reference, origin, funding)?;
                         }
                     }
                 }
@@ -928,152 +854,60 @@ impl ModelSystem<'_> {
                 .flat_map(|objects| objects.values())
             {
                 for value in object.fields.values() {
-                    match construct {
-                        Some(construct) => super::walk::prepare_native_values(
-                            self,
-                            construct,
-                            &mut |admission| {
-                                construction::collect(
-                                    value,
-                                    &mut admitted,
-                                    &mut charged,
-                                    limit,
-                                    &mut construction::Funded(admission),
-                                )
-                            },
-                        )??,
-                        None => collect_clock_references_using(
+                    funding.prepare(self, &mut |admission| {
+                        construction::collect(
                             value,
                             &mut admitted,
                             &mut charged,
                             limit,
-                            allocation.as_deref_mut().ok_or_else(|| {
-                                ClockChoiceFailure::Diagnostic(super::walk::stop(super::BROKEN))
-                            })?,
-                        )?,
-                    }
-                }
-            }
-        }
-        match construct {
-            Some(construct) => {
-                super::walk::prepare_native_values(self, construct, &mut |admission| {
-                    construction::sort(&mut admitted, &mut construction::Funded(admission))
-                })?
-            }
-            None => admitted.sort(),
-        }
-        for reference in admitted {
-            let inserted = match construct {
-                Some(construct) => {
-                    super::walk::prepare_native_values(self, construct, &mut |admission| {
-                        construction::insert(
-                            &mut diagnostic_seen,
-                            &reference,
                             &mut construction::Funded(admission),
                         )
-                    })?
+                    })??;
                 }
-                None => seen.insert(reference.clone()),
-            };
+            }
+        }
+        funding.prepare(self, &mut |admission| {
+            construction::sort(&mut admitted, &mut construction::Funded(admission))
+        })?;
+        for reference in admitted {
+            let inserted = funding.prepare(self, &mut |admission| {
+                construction::insert(&mut seen, &reference, &mut construction::Funded(admission))
+            })?;
             if inserted {
-                if let Some(origins) = &mut origins {
-                    super::walk::fund_reference_origins(self, std::mem::size_of::<NodeKey>(), 1)
-                        .map_err(Walk::origin_failure)?;
-                    let population_scope = PlaceIdentity::population_with(
-                        reference.text(),
-                        &mut NativeOriginBudget(self),
-                    )
-                    .map_err(|error| match error {
-                        PopulationProjectionError::Denied
-                        | PopulationProjectionError::Allocation { .. }
-                        | PopulationProjectionError::SizeOverflow => {
-                            ClockChoiceFailure::Diagnostic(super::walk::stop(super::EXHAUSTED))
-                        }
-                        PopulationProjectionError::Identity(_) => {
-                            ClockChoiceFailure::Native(ClockDomainRefusal::InvalidAdmittedSeed)
-                        }
-                    })?;
-                    let population = match population_scope {
-                        fsl_semantics::model::clock_reference::identity::DeclarationScope::Model { identity, declaration } => {
-                            let declared = filament_checked::key::DeclarationKey { package: identity, node: declaration };
-                            let mut found = None;
-                            for population in &self.populations {
-                                super::walk::fund_reference_origins(self, 0, 1).map_err(Walk::origin_failure)?;
-                                if fsl_semantics::model::key::declaration_equal_with_work(&population.key, &declared, &mut |units| super::walk::fund_reference_origins(self, 0, units)).map_err(Walk::origin_failure)? {
-                                    found = Some(&population.key);
-                                    break;
-                                }
-                            }
-                            super::walk::population_choice(self, found.ok_or(ClockDomainRefusal::InvalidAdmittedSeed)?)?
-                        }
-                        scope @ fsl_semantics::model::clock_reference::identity::DeclarationScope::Source { .. } => {
-                            let population = source.node_for_scope_with_work(&scope, &mut |units| super::walk::fund_reference_origins(self, 0, units)).map_err(Walk::origin_failure)?.ok_or(ClockDomainRefusal::InvalidAdmittedSeed)?;
-                            super::walk::copied_population_choice(self, population)?
-                        }
-                    };
-                    origins
-                        .try_reserve_exact(1)
-                        .map_err(|_| super::walk::stop(super::EXHAUSTED))?;
-                    origins.push(population);
-                }
-                if let Some(construct) = construct {
-                    super::walk::prepare_native_values(self, construct, &mut |admission| {
-                        let result = admission.room(&mut found, 1);
-                        result.ok_or_else(|| {
-                            admission.stopped.take().unwrap_or_else(|| {
-                                crate::simulation::model::ModelKeyExpansionError::Expansion(
-                                    super::walk::stop(super::BROKEN),
-                                )
-                            })
-                        })
-                    })?;
-                }
-                found.push(reference);
+                let origin = match &mut origins {
+                    Some(origins) => Some((
+                        &mut **origins,
+                        self.seed_population(&reference, &source, funding)?,
+                    )),
+                    None => None,
+                };
+                self.keep_candidate(&mut found, reference, origin, funding)?;
             }
         }
         Ok(found)
     }
 }
 
-/// Gather clock references from every admitted value container. Snapshot
-/// seeds are candidates even when they lie outside an exploration selector
-/// maximum; converting them back to the model identity form preserves their
-/// universe and canonical place id.
-///
-/// The values are visited in pre-order from an explicit heap stack, so a
-/// value of any nesting depth uses a fixed native stack.
-#[cfg(test)]
-fn collect_clock_references(
-    value: &Value,
-    references: &mut Vec<ClockPlaceReference>,
-    work: &mut u128,
-    limit: u64,
-) -> Result<(), ClockDomainRefusal> {
-    collect_clock_references_using(
-        value,
-        references,
-        work,
-        limit,
-        &mut fsl_foundation::native_allocation::NoQuotaReservation,
-    )
-}
-
-#[implements("FR-1040-AC-13", "FR-226-AC-13")]
-fn collect_clock_references_using(
-    value: &Value,
-    references: &mut Vec<ClockPlaceReference>,
-    work: &mut u128,
-    limit: u64,
-    allocation: &mut dyn filament_exact::Reservation,
-) -> Result<(), ClockDomainRefusal> {
-    construction::collect(
-        value,
-        references,
-        work,
-        limit,
-        &mut construction::Plain(allocation),
-    )?
+/// The candidates as object references, each copied under `ctx`.
+fn objects_of(
+    candidates: &[ClockPlaceReference],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<ObjectReference>, ClockDomainRefusal> {
+    let mut objects = Vec::new();
+    if objects.try_reserve_exact(candidates.len()).is_err() {
+        return Err(ClockDomainRefusal::Stopped(ExpansionStop::allocation(
+            candidates
+                .len()
+                .saturating_mul(std::mem::size_of::<ObjectReference>()),
+        )));
+    }
+    for candidate in candidates {
+        let object = clock_reference_as_object(candidate, ctx)
+            .map_err(|error| ClockDomainRefusal::Stopped(construction_stop(error)))?
+            .ok_or(ClockDomainRefusal::InvalidAdmittedSeed)?;
+        objects.push(object);
+    }
+    Ok(objects)
 }
 
 fn charge_seed(work: &mut u128, limit: u64) -> Result<(), ClockDomainRefusal> {
@@ -1082,34 +916,6 @@ fn charge_seed(work: &mut u128, limit: u64) -> Result<(), ClockDomainRefusal> {
         return Err(ClockDomainRefusal::TooMany { limit });
     }
     Ok(())
-}
-
-/// The selector range of each collection entry on `path`, in path order.
-fn selector_ranges(
-    path: &[PathEntry],
-    node: &NodeKey,
-    selectors: Option<&ClockSelectorMaxima>,
-) -> Result<Vec<(Decimal, u64)>, ClockDomainRefusal> {
-    construction::ranges(
-        path,
-        node,
-        selectors,
-        &mut construction::Plain(&mut fsl_foundation::native_allocation::NoQuotaReservation),
-    )?
-}
-
-/// Every selector tuple below the given maxima, the first slot most
-/// significant, ascending.
-#[implements("FR-230-AC-78")]
-fn product(
-    ranges: &[(Decimal, u64)],
-    sparse: Option<&[Vec<u64>]>,
-) -> Result<Vec<Vec<SlotIndex>>, ClockDomainRefusal> {
-    construction::product(
-        ranges,
-        sparse,
-        &mut construction::Plain(&mut fsl_foundation::native_allocation::NoQuotaReservation),
-    )
 }
 #[cfg(test)]
 mod tests {

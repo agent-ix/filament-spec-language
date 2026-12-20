@@ -74,14 +74,14 @@ impl Resolved<'_> {
     }
 }
 
-struct Host<'walk, 'state, 'tree, O> {
+struct Host<'walk, 'state, 'tree, 'ctx, O> {
     observations: std::marker::PhantomData<O>,
-    walk: &'walk Walk<'state, 'tree>,
+    walk: &'walk Walk<'state, 'tree, 'ctx>,
     clauses: Clauses<'walk>,
     expansion: RefCell<Option<ExpansionStop>>,
 }
 
-impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
+impl<'walk, 'state, 'tree, 'ctx, O> Host<'walk, 'state, 'tree, 'ctx, O> {
     fn unwind(&self, original: ExpansionStop) -> CallFailure {
         self.expansion.borrow_mut().get_or_insert(original);
         // Private synchronous unwind only: conjunction retrieves the original
@@ -260,8 +260,8 @@ fn resolve_package<'a>(
     Err(InputRefusal::ObservationsMismatch.into())
 }
 
-impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
-    for Host<'walk, 'state, 'tree, O>
+impl<'walk, 'state, 'tree, 'ctx, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
+    for Host<'walk, 'state, 'tree, 'ctx, O>
 {
     type Input = AdmittedObservations<O>;
     type Evaluation = Retained<'state>;
@@ -280,12 +280,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
                 cause.catalog_code() == fsl_foundation::diagnostic::ALLOCATION_FAILED
             }
             DiagnosticEvaluation::Stopped {
-                cause:
-                    DiagnosticStop::Allocation { .. }
-                    | DiagnosticStop::StorageAllocation(_)
-                    | DiagnosticStop::IdentityCopy(filament_exact::IdentityCopyError::Allocation {
-                        ..
-                    }),
+                cause: DiagnosticStop::Allocation { .. },
                 ..
             } => true,
             DiagnosticEvaluation::Completed { .. }
@@ -555,7 +550,7 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
         })?;
     for (clause, observations) in clauses.iter().zip(&observations) {
         let name =
-            match <Host<'_, '_, '_, O> as ClauseSetPolicy>::clone_name(&host, &clause.qualified) {
+            match <Host<'_, '_, '_, '_, O> as ClauseSetPolicy>::clone_name(&host, &clause.qualified) {
                 Ok(name) => name,
                 Err(original) => return stop_call(walk, &host, original),
             };
@@ -642,7 +637,7 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
 
 fn stop_call<T, O>(
     walk: &Walk<'_, '_, '_>,
-    host: &Host<'_, '_, '_, O>,
+    host: &Host<'_, '_, '_, '_, O>,
     original: CallFailure,
 ) -> Result<T, ExpansionStop> {
     if let Some(original) = host.expansion.borrow_mut().take() {

@@ -29,8 +29,7 @@ impl ClockPlace {
                 .map_err(|_| policy.fail(ModelKeyError::SizeOverflow))?;
             reserve(Some(policy), places, count)?;
             for rank in 0..count {
-                // Each deep copy also polls the original cancellation handle.
-                super::super::key_budget::admit_reference_clone(&self.object, Some(policy))?;
+                policy.poll()?;
                 places.push(Self {
                     bank: Some((start, rank)),
                     ..self.clone()

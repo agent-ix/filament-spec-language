@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Clock collection shape reads from original timed states.
 
-use super::key_budget::{admit_reference_components_clone, admit_value_clone, reserve, KeyPolicy};
+use super::key_budget::{reserve, KeyPolicy};
 use super::walk::stop;
 use super::ModelKeyError;
 use super::{DeclarationKey, ModelCheckInput, ModelSystem, BROKEN};
@@ -138,7 +138,6 @@ impl ModelSystem<'_> {
                         selected.field.presence_bit(),
                         policy,
                     )?;
-                    admit_reference_components_clone(owner, name, Some(policy))?;
                     let owner = self
                         .model
                         .object_reference(&stored.type_identity, name)
@@ -191,8 +190,10 @@ fn observed(
                 let mut entries = Vec::new();
                 reserve(Some(policy), &mut entries, values.entries().len())?;
                 for (key, value) in values.entries() {
-                    admit_value_clone(key, Some(policy))?;
-                    entries.push((key.clone(), observed(value, rest, presence, policy)?));
+                    entries.push((
+                        policy.copy_value(key)?,
+                        observed(value, rest, presence, policy)?,
+                    ));
                 }
                 Ok(ClockSizeShape::Entries(entries))
             }
@@ -201,7 +202,7 @@ fn observed(
     }
     match value {
         Value::Integer(count) if !slot.is_map() && !presence => {
-            policy.integer(count)?;
+            policy.poll()?;
             let count = count.to_u64().ok_or_else(|| stop(BROKEN))?;
             Ok(ClockSizeShape::Count(count))
         }
@@ -221,8 +222,7 @@ fn observed(
             let mut keys = Vec::new();
             reserve(Some(policy), &mut keys, values.entries().len())?;
             for (key, _) in values.entries() {
-                admit_value_clone(key, Some(policy))?;
-                keys.push(key.clone());
+                keys.push(policy.copy_value(key)?);
             }
             Ok(ClockSizeShape::MapKeys(keys))
         }
@@ -398,7 +398,7 @@ fn inner_count(
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<u64, ExpansionStop> {
     if let Some(policy) = policy {
-        policy.integer(count)?;
+        policy.poll()?;
     }
     count.to_u64().ok_or_else(|| stop(BROKEN))
 }

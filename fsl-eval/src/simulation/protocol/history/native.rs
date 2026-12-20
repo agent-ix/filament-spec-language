@@ -1548,7 +1548,11 @@ impl Native<'_, '_, '_> {
                         .evaluate_join_predicate_with_points_diagnostic(
                             function,
                             arguments,
-                            (self.session(), self.identity),
+                            (
+                                &mut super::admission::diagnostic_context(self.owner),
+                                self.session(),
+                                self.identity,
+                            ),
                             self.owner,
                             self.points,
                         )

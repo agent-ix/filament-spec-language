@@ -291,9 +291,12 @@ impl ModelSystem<'_> {
                         });
                         continue;
                     };
-                    super::key_budget::admit_reference_clone(&row.reference, policy)?;
                     Some(row.reference.clone())
                 }
+            };
+            let further = {
+                let ctx = walk.ctx();
+                clone_further(further, ctx.bounds(), ctx.builder())?
             };
             let evaluation = if let Some(package) =
                 self.source_package().filter(|_| predicate.body().is_some())
@@ -303,7 +306,7 @@ impl ModelSystem<'_> {
                     *predicate,
                     &walk.observation.environment,
                     bound,
-                    clone_further(further, policy)?,
+                    further,
                     Some(&self.reference_bindings),
                     &mut **walk.ctx(),
                 )
@@ -319,7 +322,7 @@ impl ModelSystem<'_> {
                         types: self.input().types,
                         objects: &walk.observation.environment,
                         over: bound,
-                        further: further.clone(),
+                        further,
                         ctx: &mut **walk.ctx(),
                     })
                     .map_err(|_| stop(BROKEN))?
@@ -330,7 +333,7 @@ impl ModelSystem<'_> {
                         self.input().types,
                         &walk.observation.environment,
                         bound,
-                        clone_further(further, policy)?,
+                        further,
                         &mut **walk.ctx(),
                     )
                     .map_err(|_| stop(BROKEN))?
@@ -397,13 +400,25 @@ fn predicate_verdict<E>(
 #[implements("FR-204-AC-45")]
 fn clone_further(
     further: &[filament_exact::Value],
-    policy: Option<&dyn super::key_budget::KeyPolicy>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<filament_exact::Value>, ExpansionStop> {
     let mut result = Vec::new();
-    super::key_budget::reserve(policy, &mut result, further.len())?;
+    result.try_reserve_exact(further.len()).map_err(|_| {
+        ExpansionStop::from_stop(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: further
+                    .len()
+                    .saturating_mul(std::mem::size_of::<filament_exact::Value>()),
+            },
+        ))
+    })?;
     for value in further {
-        super::key_budget::admit_value_clone(value, policy)?;
-        result.push(value.clone());
+        result.push(
+            value
+                .checked_copy(bounds, storage)
+                .map_err(ExpansionStop::from_stop)?,
+        );
     }
     Ok(result)
 }

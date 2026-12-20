@@ -130,17 +130,9 @@ impl PackageModelInput<'_> {
                 )
             })?;
         for bytes in [entry_bytes, arc_bytes] {
-            filament_contract_model::CheckedTraversalBudget::charge(
-                &mut preparation,
-                filament_contract_model::CheckedTraversalCharge::AllocationReservation {
-                    bytes,
-                    locus: filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "callable-signature-input",
-                    },
-                },
-            )
-            .map_err(InputPreparationFailure::from)?;
+            preparation
+                .storage(1, bytes as u128)
+                .map_err(InputPreparationFailure::from)?;
         }
         facts.try_reserve_exact(1).map_err(|original| {
             InputPreparationFailure::Graph(

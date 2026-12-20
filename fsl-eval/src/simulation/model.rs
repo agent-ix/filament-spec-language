@@ -187,8 +187,8 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
-    ClockPlaceReference, EffectiveId, IntegerInterval, NodeKey, ObjectReference, PhysicalStop,
-    Refusal, Stop, Undefined, UniverseId, Value, ValueType,
+    Bounds, ClockPlaceReference, EffectiveId, Integer, IntegerInterval, NodeKey, ObjectReference,
+    PhysicalStop, Refusal, Stop, StorageBudget, Undefined, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -999,9 +999,11 @@ pub enum ModelFindingCompareFailure {
     SemanticIncomplete(fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure),
 }
 
-fn model_findings_equal_with_funding(
+fn model_findings_equal_admitted(
     actual: &[ModelFinding],
     recorded: &[ModelFinding],
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<bool, ModelFindingCompareFailure> {
     if actual.len() != recorded.len() {
@@ -1049,7 +1051,7 @@ fn model_findings_equal_with_funding(
                     anchor: ba,
                     evaluation: be,
                 },
-            ) => ac == bc && ao == bo && aa == ba && clause_outcomes_equal(ae, be, owner)?,
+            ) => ac == bc && ao == bo && aa == ba && clause_outcomes_equal(ae, be, bounds, storage, owner)?,
             (
                 ModelFinding::ProtocolExpressionUndetermined {
                     node: an,
@@ -1059,7 +1061,7 @@ fn model_findings_equal_with_funding(
                     node: bn,
                     evaluation: be,
                 },
-            ) => an == bn && clause_outcomes_equal(ae, be, owner)?,
+            ) => an == bn && clause_outcomes_equal(ae, be, bounds, storage, owner)?,
             (
                 ModelFinding::ContractUndetermined {
                     transition: at,
@@ -1073,7 +1075,7 @@ fn model_findings_equal_with_funding(
                     clause: bc,
                     evaluation: be,
                 },
-            ) => at == bt && ak == bk && ac == bc && clause_outcomes_equal(ae, be, owner)?,
+            ) => at == bt && ak == bk && ac == bc && clause_outcomes_equal(ae, be, bounds, storage, owner)?,
             _ => false,
         };
         if !equal {
@@ -1088,11 +1090,13 @@ fn model_findings_equal_for_request(
     actual: &[ModelFinding],
     recorded: &[ModelFinding],
     output_admission: &std::sync::Mutex<OutputAdmission>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<bool, ModelFindingCompareFailure> {
     let mut owner = output_admission
         .lock()
         .map_err(|_| ModelFindingCompareFailure::OutputOwnerUnavailable)?;
-    model_findings_equal_with_funding(actual, recorded, &mut owner)
+    model_findings_equal_admitted(actual, recorded, bounds, storage, &mut owner)
 }
 
 #[implements("FSpec-FR-331-AC-87")]
@@ -1100,6 +1104,8 @@ fn model_traces_equal_for_request(
     actual: &ModelTrace,
     recorded: &ModelTrace,
     output_admission: &std::sync::Mutex<OutputAdmission>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<bool, ModelFindingCompareFailure> {
     let mut owner = output_admission
         .lock()
@@ -1117,7 +1123,13 @@ fn model_traces_equal_for_request(
     for (actual, recorded) in actual.trace.findings.iter().zip(&recorded.trace.findings) {
         if actual.state != recorded.state
             || actual.depth != recorded.depth
-            || !model_findings_equal_with_funding(&actual.findings, &recorded.findings, &mut owner)?
+            || !model_findings_equal_admitted(
+                &actual.findings,
+                &recorded.findings,
+                bounds,
+                storage,
+                &mut owner,
+            )?
         {
             return Ok(false);
         }
@@ -1128,6 +1140,8 @@ fn model_traces_equal_for_request(
 fn clause_outcomes_equal(
     actual: &ClauseOutcome,
     recorded: &ClauseOutcome,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<bool, ModelFindingCompareFailure> {
     Ok(match (actual, recorded) {
@@ -1146,7 +1160,7 @@ fn clause_outcomes_equal(
         (ClauseOutcome::FamilyUndefined(a), ClauseOutcome::FamilyUndefined(b)) => a == b,
         (ClauseOutcome::FamilyRefused(a), ClauseOutcome::FamilyRefused(b)) => a == b,
         (ClauseOutcome::FamilyIncomplete(a), ClauseOutcome::FamilyIncomplete(b)) => {
-            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(a, b, owner)
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal(a, b, bounds, storage, owner)
                 .map_err(ModelFindingCompareFailure::SemanticIncomplete)?
         }
         (ClauseOutcome::KernelStopped(a), ClauseOutcome::KernelStopped(b)) => a == b,
@@ -1302,12 +1316,20 @@ fn replay_model_trace(
     (),
     crate::simulation::trace::ReplayWithError<ModelTransition, ModelFindingCompareFailure>,
 > {
+    let bounds = ctx.bounds();
+    let storage = ctx.builder().clone();
     crate::simulation::trace::replay_with(
         view,
         trace,
         identity_limits(),
         |actual, recorded| {
-            model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
+            model_findings_equal_for_request(
+                actual,
+                recorded,
+                &view.system.output_admission,
+                bounds,
+                &storage,
+            )
         },
         ctx,
     )
@@ -1770,8 +1792,10 @@ impl ModelSystem<'_> {
         &self,
         actual: &[ModelFinding],
         recorded: &[ModelFinding],
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<bool, ModelFindingCompareFailure> {
-        model_findings_equal_for_request(actual, recorded, &self.output_admission)
+        model_findings_equal_for_request(actual, recorded, &self.output_admission, bounds, storage)
     }
 
     /// Compare the recorded trace, effects, attempted invocation and boundary
@@ -1786,8 +1810,10 @@ impl ModelSystem<'_> {
         &self,
         actual: &ModelTrace,
         recorded: &ModelTrace,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<bool, ModelFindingCompareFailure> {
-        model_traces_equal_for_request(actual, recorded, &self.output_admission)
+        model_traces_equal_for_request(actual, recorded, &self.output_admission, bounds, storage)
     }
 
     /// Use this independently owned, already admitted system for diagnostics.
@@ -2126,17 +2152,14 @@ impl<'a> ModelSystem<'a> {
             filament_semantic_value::identity_limits::IdentityLimits,
         ),
         budget: &fsl_foundation::budget::DiagnosticBudget,
-        points: (
-            &crate::value::PreparedDiagnosticPoints<'_>,
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ),
+        points: &crate::value::PreparedDiagnosticPoints<'_>,
     ) -> Result<
         fsl_foundation::diagnostic::DiagnosticEvaluation<
             fsl_semantics::model::object_environment::ReferenceOrigins,
         >,
         fsl_foundation::diagnostic::DiagnosticFrameError,
     > {
-        points.0.clear_invocation();
+        points.clear_invocation();
         let prepared = self
             .precheck_package_context(current)
             .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault)?;
@@ -3558,16 +3581,23 @@ impl<'a> ModelSystem<'a> {
             let Some((universe, actual)) = held else {
                 return Ok(None);
             };
-            key_budget::admit_reference_components_clone(actual, actual_key, Some(&scope))?;
-            // All three components originate in original admitted metadata. The
-            // existing copy owner grants the Box/owner-chain/text allocations.
-            let object = filament_exact::ObjectId::new(actual_key.to_owned())
-                .expect("an original admitted object key is nonempty");
-            Ok(Some(ObjectReference::new(
+            // All three components originate in original admitted metadata;
+            // the object text is copied under the route's bounds and storage.
+            let object = filament_exact::ObjectId::construct(
+                actual_key.to_owned(),
+                scope.bounds(),
+                scope.storage(),
+            )
+            .map_err(|stop| scope.fail(ModelKeyError::Stopped(stop)))?;
+            ObjectReference::construct(
                 universe.clone(),
                 actual.clone(),
                 object,
-            )))
+                scope.bounds(),
+                scope.storage(),
+            )
+            .map(Some)
+            .map_err(|stop| scope.fail(ModelKeyError::Stopped(stop)))
         })();
         scope.finish_key(result)
     }
@@ -3607,23 +3637,8 @@ impl<'a> ModelSystem<'a> {
                     reference.object_type(),
                     &scope,
                     |universe, actual| {
-                        let mut before =
-                            |request| Self::recording_reference_funding(&scope, request);
-                        let universe_order = universe
-                            .root_type()
-                            .compare_with_funding(reference.universe().root_type(), &mut before)
-                            .map_err(|error| {
-                                Self::recording_reference_comparison_error(&scope, error)
-                            })?;
-                        if universe_order.is_ne() {
-                            return Ok(false);
-                        }
-                        actual
-                            .compare_with_funding(reference.object_type(), &mut before)
-                            .map(std::cmp::Ordering::is_eq)
-                            .map_err(|error| {
-                                Self::recording_reference_comparison_error(&scope, error)
-                            })
+                        scope.poll()?;
+                        Ok(universe == reference.universe() && actual == reference.object_type())
                     },
                 )?;
                 if held.is_some() {
@@ -3632,39 +3647,6 @@ impl<'a> ModelSystem<'a> {
             }
         })();
         scope.finish_key(result)
-    }
-
-    #[implements("FR-895-AC-57", "FR-895-AC-58")]
-    fn recording_reference_funding(
-        scope: &key_budget::KeyScope<'_>,
-        request: filament_exact::ValueFundingRequest,
-    ) -> Result<(), crate::simulation::ExpansionStop> {
-        use key_budget::KeyPolicy;
-        match request {
-            filament_exact::ValueFundingRequest::Work { units } => scope.work(units),
-            filament_exact::ValueFundingRequest::Reserve { bytes } => scope.admit(bytes),
-            // Borrowed type and identity comparison initializes no owned payload.
-            _ => Err(scope.fail(ModelKeyError::Unsupported("owned conformance projection"))),
-        }
-    }
-
-    #[implements("FR-895-AC-57", "FR-895-AC-58")]
-    fn recording_reference_comparison_error(
-        scope: &key_budget::KeyScope<'_>,
-        error: filament_exact::ValueFundingError<crate::simulation::ExpansionStop>,
-    ) -> crate::simulation::ExpansionStop {
-        use key_budget::KeyPolicy;
-        match error {
-            filament_exact::IdentityCopyError::Policy(error) => error,
-            filament_exact::IdentityCopyError::Allocation { requested } => {
-                scope.fail(ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                ))
-            }
-            filament_exact::IdentityCopyError::Capacity { .. } => {
-                scope.fail(ModelKeyError::SizeOverflow)
-            }
-        }
     }
 
     #[implements("FR-895-AC-56", "FR-895-AC-57", "FR-896-AC-12")]
@@ -3730,19 +3712,8 @@ impl<'a> ModelSystem<'a> {
         use key_budget::KeyPolicy;
         let conforms = |actual: &EffectiveId, expected: &EffectiveId| {
             self.types
-                .conforms_with_funding_ref(actual, expected, &mut |request| {
-                    Self::recording_reference_funding(scope, request)
-                })
-                .map_err(|error| match error {
-                    filament_semantic_value::declaration::AdmissionWorkError::Caller(error) => {
-                        error
-                    }
-                    filament_semantic_value::declaration::AdmissionWorkError::Environment(_) => {
-                        scope.fail(ModelKeyError::Unsupported(
-                            "native reference type admission",
-                        ))
-                    }
-                })
+                .conforms(actual, expected, scope.bounds(), scope.storage())
+                .map_err(|stop| scope.fail(ModelKeyError::Stopped(stop)))
         };
         let mut covered =
             |actual_type: &DeclarationKey,
@@ -3750,7 +3721,7 @@ impl<'a> ModelSystem<'a> {
              -> Result<Option<&EffectiveId>, crate::simulation::ExpansionStop> {
                 let Some(actual) = self
                     .model
-                    .type_identity_with_work(actual_type, &mut |units| scope.work(units))?
+                    .type_identity_with_work(actual_type, &mut |_| scope.poll())?
                 else {
                     return Ok(None);
                 };
@@ -3768,7 +3739,7 @@ impl<'a> ModelSystem<'a> {
                     };
                     let Some(member_type) = self
                         .model
-                        .type_identity_with_work(member_type, &mut |units| scope.work(units))?
+                        .type_identity_with_work(member_type, &mut |_| scope.poll())?
                     else {
                         continue;
                     };
@@ -4354,22 +4325,8 @@ impl<'a> ModelSystem<'a> {
                     break;
                 };
                 key_budget::reserve(Some(&scope), &mut operations, 1)?;
-                let declaring = application
-                    .declaring
-                    .try_clone_with(&mut |bytes| {
-                        scope.work(u64::try_from(bytes).unwrap_or(u64::MAX).saturating_add(1))?;
-                        scope.admit(bytes)
-                    })
-                    .map_err(|error| match error {
-                        filament_exact::IdentityCopyError::Policy(stop) => stop,
-                        filament_exact::IdentityCopyError::Allocation { requested } => scope.fail(
-                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }
-                                .into(),
-                        ),
-                        filament_exact::IdentityCopyError::Capacity { .. } => {
-                            scope.fail(ModelKeyError::SizeOverflow)
-                        }
-                    })?;
+                // The identity shares its admitted owner chain; no bytes are copied.
+                let declaring = application.declaring.clone();
                 operations.push((
                     declaring,
                     application.name.as_str(),
@@ -5426,18 +5383,10 @@ impl<'a> ModelSystem<'a> {
         }
         let extent = fsl_semantics::family::classify_unbounded_populations_with(
             &unbounded,
-            &mut |units| {
-                budget.work(usize::try_from(units).map_err(|_| PolicyStateError::Invalid)?)
-            },
-            &mut |bytes| budget.reserve(bytes),
+            budget.bounds(),
+            budget.storage(),
         )
-        .map_err(|error| match error {
-            filament_exact::NodeKeyConstructionError::Policy(error) => error,
-            filament_exact::NodeKeyConstructionError::Construction(
-                filament_exact::InvalidNodeKey::Allocation { requested },
-            ) => PolicyStateError::Encoding(filament_canonical::Error::Allocation { requested }),
-            filament_exact::NodeKeyConstructionError::Construction(_) => PolicyStateError::Invalid,
-        })?;
+        .map_err(Budget::<PolicyStateError>::stop)?;
         if let fsl_semantics::family::ClaimExtent::Unbounded(domains) = extent {
             return Err(crate::simulation::NotSimulated::RequiresBound(
                 crate::simulation::RequiresBound {
@@ -7041,7 +6990,6 @@ pub fn sample_model_runs(
 /// key and anchor alone (each expansion draws a fresh budget), so a hit is
 /// the expansion the system would return. The run that makes the memo owns
 /// it; it holds every state its walks reached and is dropped with the run.
-#[derive(Default)]
 pub struct WalkMemo {
     expansions: std::cell::RefCell<
         BTreeMap<crate::simulation::StateKey, AnchoredExpansions<SharedModelExpansion>>,
@@ -7497,20 +7445,10 @@ fn handler_anchor(operation: &str) -> SelectedAnchor {
 /// carries no duplicate content identity.
 #[implements("FR-101-AC-2")]
 fn state_document() -> DocumentRef {
-    match state_document_using(|text| Ok::<_, std::convert::Infallible>(text.to_owned())) {
-        Ok(document) => document,
-        Err(never) => match never {},
+    DocumentRef {
+        authority: String::from("filament"),
+        identity: String::from("filament.simulation.state"),
     }
-}
-
-#[implements("FR-226-AC-13")]
-fn state_document_using<E>(
-    mut text: impl FnMut(&str) -> Result<String, E>,
-) -> Result<DocumentRef, E> {
-    Ok(DocumentRef {
-        authority: text("filament")?,
-        identity: text("filament.simulation.state")?,
-    })
 }
 
 /// One range of the initial set: the member `field` of every object of type
