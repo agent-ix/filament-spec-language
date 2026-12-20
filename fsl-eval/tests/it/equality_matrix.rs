@@ -396,14 +396,8 @@ fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
             ));
             let result = route::with_ctx(|ctx| invoke(arguments(), ctx));
             if mixed_declarations {
-                // The bounded filament-eval delivers a broken body invariant as
-                // the body failure `Fault`.
-                let fault = match result {
-                    Err(CallFailure::Body(body)) => match *body {
-                        filament_eval::BodyFailure::Fault(fault) => fault,
-                        other => panic!("a body invariant fault, not {other:?}"),
-                    },
-                    other => panic!("real scheduled comparator producer, not {other:?}"),
+                let Err(CallFailure::Fault(fault)) = result else {
+                    panic!("real scheduled comparator producer, not {result:?}");
                 };
                 assert_eq!(fault.stage(), "S6a");
                 assert_eq!(fault.invariant(), "checked-program-invariant");

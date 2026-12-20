@@ -154,7 +154,7 @@ pub use value_invariants::{
 use filament_checked::model::hyper::CheckedModelRelation;
 use filament_checked::CheckedNode;
 use filament_eval::{
-    CallAdmissionFailure, CallAdmissionLocus, CallFailure, Evaluation, FamilyOutcome,
+    BodyFailure, CallAdmissionFailure, CallAdmissionLocus, CallFailure, Evaluation, FamilyOutcome,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_package_base::CheckedPackage;
@@ -3711,6 +3711,20 @@ fn resolve_quantifier<'g>(
     None
 }
 
+/// The failure of a session run, with a broken body invariant carried as
+/// [`CallFailure::Fault`]. The session returns it as the body failure
+/// `Fault`; every reader of this crate's calls takes it as the fault it is.
+/// Every other failure is returned unchanged.
+fn session_failure(failure: CallFailure) -> CallFailure {
+    match failure {
+        CallFailure::Body(body) => match *body {
+            BodyFailure::Fault(fault) => CallFailure::Fault(fault),
+            other => other.into(),
+        },
+        other => other,
+    }
+}
+
 /// How [`evaluate_expression`] enters an expression.
 #[derive(Clone, Copy)]
 struct Entry {
@@ -3796,7 +3810,8 @@ fn evaluate_expression(
             objects,
             ctx.exec_mut(),
         )?
-        .run()?;
+        .run()
+        .map_err(session_failure)?;
     evaluation.peak_live_occurrences = evaluation
         .peak_live_occurrences
         .max(peak_live_occurrences.load(Ordering::Relaxed));
@@ -3916,7 +3931,8 @@ pub fn call_checked_package_with_session_limits(
             objects,
             ctx.exec_mut(),
         )?
-        .run()?;
+        .run()
+        .map_err(session_failure)?;
     evaluation.peak_live_occurrences = evaluation
         .peak_live_occurrences
         .max(peak_live_occurrences.load(Ordering::Relaxed));
