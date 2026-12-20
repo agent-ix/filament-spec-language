@@ -407,7 +407,7 @@ enum ArenaNode {
     Boolean(bool),
     Text(String),
     Prepared(Arc<CanonicalValue>),
-    Ordinal { value: u64, digits: usize },
+    Ordinal { value: u64 },
     Object(Vec<ArenaMember>),
     Array(Vec<ArenaMember>),
 }
@@ -721,10 +721,7 @@ impl fsl_foundation::node_wire::NodeIdentitySink for Bounded<'_, '_> {
         let text = self.scope.decimal(&Integer::from(ordinal), offset)?;
         self.separator()?;
         self.charge(text.len())?;
-        self.store(ArenaNode::Ordinal {
-            value: ordinal,
-            digits: text.len(),
-        })
+        self.store(ArenaNode::Ordinal { value: ordinal })
     }
     fn text(&mut self, text: &str) -> Result<(), Self::Error> {
         StructuralSink::text(self, text)
@@ -870,7 +867,7 @@ impl ValueSink for Bounded<'_, '_> {
                 ..
             } => {
                 let (effective, universe) = model
-                    .reference_components_with_work(object_type, &mut |units| self.scope.poll())?
+                    .reference_components_with_work(object_type, &mut |_| self.scope.poll())?
                     .ok_or(ModelKeyError::Unsupported("unresolved object reference"))?;
                 let universe = universe
                     .identity_view()

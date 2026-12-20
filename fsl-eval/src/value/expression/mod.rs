@@ -80,7 +80,6 @@ pub(crate) use bare::evaluate_owned_package_protocol_frame_diagnostic;
 pub(crate) use bare::evaluate_owned_package_protocol_frame_with_points_diagnostic;
 pub(crate) use bare::evaluate_prepared_package_state_clause_frame_with_points_diagnostic;
 pub use bare::evaluate_selected_protocol_slot as bare_evaluate_selected_protocol_slot;
-pub(crate) use bare::native_frame_key_work;
 pub(crate) use bare::native_frame_keys_equal;
 pub(crate) use bare::post_targets as bare_post_targets;
 pub use bare::{

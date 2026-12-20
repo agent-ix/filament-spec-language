@@ -1909,14 +1909,6 @@ impl Allowed {
     /// application is enumerated instead: two equations assign the field,
     /// or an `e` the field reads has no value (FR-120 "Value", FR-851
     /// "Narrowing").
-    fn of(
-        domain: &Domain,
-        targets: &FieldTargets,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Option<Self>, ExpansionStop> {
-        Self::of_selected(domain, targets, &NarrowScope::Ctx(ctx))
-    }
-
     #[implements("FR-226-AC-13")]
     fn of_selected(
         domain: &Domain,
@@ -1979,21 +1971,10 @@ impl Allowed {
                         }
                     }
                     (None, _) => {
-                        let length = match walk {
-                            Some(walk) => walk.diagnostic_domain_len(domain)?,
-                            None => scope
-                                .with(|ctx| domain.len(ctx))
-                                .map_err(construction_stop)?,
-                        };
+                        let length = walk.diagnostic_domain_len(domain)?;
                         for index in 0..length {
-                            let candidate = match walk {
-                                Some(walk) => {
-                                    walk.chosen_origins(domain, index)?.map(|(value, _)| value)
-                                }
-                                None => scope
-                                    .with(|ctx| domain.nth(index, ctx))
-                                    .map_err(construction_stop)?,
-                            };
+                            let candidate =
+                                walk.chosen_origins(domain, index)?.map(|(value, _)| value);
                             let Some(candidate) = candidate else { continue };
                             let accepted = match (equal, &candidate) {
                                 (Value::Float(target), Value::Float(value)) => {
@@ -2209,27 +2190,18 @@ fn narrowing_room<T>(
 
 /// Where narrowing takes its limits from: the walk's own context, borrowed
 /// only for the duration of one step so that the walk's domain operations may
-/// borrow it between steps, or a context the caller already holds.
-enum NarrowScope<'a, 's, 'w, 'c> {
-    Walk(&'a Walk<'s, 'w, 'c>),
-    Ctx(&'a EvalContext<'c>),
-}
+/// borrow it between steps.
+struct NarrowScope<'a, 's, 'w, 'c>(&'a Walk<'s, 'w, 'c>);
 
 impl<'a, 's, 'w, 'c> NarrowScope<'a, 's, 'w, 'c> {
-    /// The walk, when narrowing runs inside one.
-    fn walk(&self) -> Option<&'a Walk<'s, 'w, 'c>> {
-        match self {
-            Self::Walk(walk) => Some(walk),
-            Self::Ctx(_) => None,
-        }
+    /// The walk narrowing runs inside.
+    fn walk(&self) -> &'a Walk<'s, 'w, 'c> {
+        self.0
     }
 
     /// Run `step` under the context.
     fn with<T>(&self, step: impl FnOnce(&EvalContext<'_>) -> T) -> T {
-        match self {
-            Self::Walk(walk) => step(&walk.ctx()),
-            Self::Ctx(ctx) => step(ctx),
-        }
+        step(&self.0.ctx())
     }
 }
 
@@ -2892,7 +2864,7 @@ impl Run<'_, '_, '_, '_> {
                             && !field.optional
                             && member.reference.as_ref() == &self.row.reference =>
                     {
-                        Allowed::of_selected(&domain, targets, &NarrowScope::Walk(self.walk))?
+                        Allowed::of_selected(&domain, targets, &NarrowScope(self.walk))?
                     }
                     _ => Some(Allowed::All),
                 };
@@ -4341,7 +4313,7 @@ fn float_probe_values(
             .try_reserve_exact(2)
             .map_err(|_| room_stop::<Value>(2))?;
         for coefficient in [decimal_type.lower(), decimal_type.upper()] {
-            let coefficient = narrowing_integer_copy(&NarrowScope::Walk(walk), coefficient)?;
+            let coefficient = narrowing_integer_copy(&NarrowScope(walk), coefficient)?;
             let ctx = walk.ctx();
             let value = Value::Decimal(
                 filament_exact::Decimal::from_coefficient(
@@ -4383,7 +4355,7 @@ fn float_probe_values(
 /// the occurrences retained so far accumulate over the invocation. Duplicate raw
 /// outcomes count until deduplication, so sorting cannot hide retained memory.
 fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), ExpansionStop> {
-    let scope = NarrowScope::Walk(walk);
+    let scope = NarrowScope(walk);
     let add = |left: &Integer, right: &Integer| narrowing_integer_add(&scope, left, right);
     let occurrences_of = |value: &Value| -> Result<Integer, ExpansionStop> {
         let ctx = walk.ctx();

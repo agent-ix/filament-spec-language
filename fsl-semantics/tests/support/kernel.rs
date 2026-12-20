@@ -3,18 +3,16 @@
 //! names of the operations they call, so a test names a bound or a cancel
 //! handle only when it is about one; a `Stop` here is a broken fixture.
 
-use std::collections::BTreeMap;
-
-use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{
-    Bounds, Cancel, CardinalityBound, CollectionKind, CollectionType, Identifier, Integer,
-    Decimal, EffectiveId, EnumMember, IntegerInterval, NodeKey, ObjectId, ObjectReference,
+    Bounds, Cancel, CardinalityBound, CollectionKind, CollectionType, Decimal, EffectiveId,
+    EnumMember, Identifier, Integer, IntegerInterval, NodeKey, ObjectId, ObjectReference,
     OriginalDeclarationKey, PathSegment, Rational, Stop, StorageBudget, StorageClass, UniverseId,
-    VariantId,
-    ValueLimits, ValueType,
+    ValueLimits, ValueType, VariantId,
 };
-use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::declaration::{
+    Admission, CompositeDeclaration, ObjectTypeDeclaration, TypeEnvironment, TypeEnvironmentLimits,
+};
 use fsl_foundation::selection::ModelSelection;
 use fsl_semantics::check::{AssemblyLimits, AssemblyRefusal, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -121,7 +119,10 @@ pub(crate) fn assemble(
 
 pub(crate) fn assemble_units(
     package_name: String,
-    units: Vec<(fsl_foundation::source::provenance::RawSourceRef, fsl_forms::ParsedUnit)>,
+    units: Vec<(
+        fsl_foundation::source::provenance::RawSourceRef,
+        fsl_forms::ParsedUnit,
+    )>,
     models: impl Into<SelectedModels>,
     imports: Vec<fsl_semantics::check::AdmittedImport>,
     limits: AssemblyLimits,
@@ -213,7 +214,12 @@ pub(crate) fn effective_id(
     owner: Option<&EffectiveId>,
     original: OriginalDeclarationKey,
 ) -> EffectiveId {
-    built(EffectiveId::construct(owner, original, &bounds(), &storage()))
+    built(EffectiveId::construct(
+        owner,
+        original,
+        &bounds(),
+        &storage(),
+    ))
 }
 
 pub(crate) fn universe_id(root_type: NodeKey) -> UniverseId {
@@ -265,5 +271,24 @@ pub(crate) fn type_environment(
         TypeEnvironmentLimits::default(),
         &bounds(),
         &storage(),
+    )
+}
+
+/// The canonical decimal spelling of an integer.
+pub(crate) fn integer_text(value: &Integer) -> String {
+    built(value.to_decimal_text(&bounds(), &storage())).to_string()
+}
+
+/// The integer a canonical decimal spelling names.
+pub(crate) fn parse_integer(text: &str) -> Integer {
+    built(Integer::parse_canonical(text, &bounds(), &storage()))
+}
+
+/// A rational spelled `numerator/denominator`.
+pub(crate) fn rational_text(value: &Rational) -> String {
+    format!(
+        "{}/{}",
+        integer_text(value.numerator()),
+        integer_text(value.denominator())
     )
 }

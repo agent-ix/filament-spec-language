@@ -523,7 +523,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
 > {
     use filament_checked::model::observation::Observation;
     use fsl_semantics::model::footprint::{
-        ClauseBody, FootprintAdmission, FootprintDerivationError, FootprintRefusal,
+        ClauseBody, FootprintAdmission, FootprintRefusal,
     };
     let admission = FootprintAdmission::new(bounds, storage);
     let mut texts = TextLease::new(storage);
@@ -643,9 +643,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
         selected,
         bounds,
         storage,
-    )
-    .map_err(FootprintDerivationError::from)
-}
+    )}
 
 /// One storage lease that grows with every text copy a derivation makes and
 /// is released when the derivation returns.

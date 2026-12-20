@@ -17,8 +17,8 @@ mod expression;
 pub mod stop;
 
 use filament_exact::{
-    Bounds, Integer, IntegerInterval, MapValue, NumericMembershipFailure, PhysicalStop, Rational,
-    RationalDomain, StorageBudget, Stop, Value,
+    Bounds, Integer, IntegerInterval, MapValue, NumericMembershipFailure, PhysicalStop,
+    StorageBudget, Stop, Value,
 };
 
 pub(crate) use expression::call_prepared_package_function;
@@ -32,7 +32,6 @@ pub(crate) use expression::evaluate_generated_package_protocol_slot;
 pub(crate) use expression::evaluate_owned_package_protocol_frame_diagnostic;
 pub(crate) use expression::evaluate_protocol_slot_diagnostic;
 pub(crate) use expression::evaluate_source_clause_with_observation;
-pub(crate) use expression::native_frame_key_work;
 pub(crate) use expression::native_frame_keys_equal;
 pub(crate) use expression::native_protocol_session_policy;
 pub(crate) use expression::package_node_reads_diagnostic;
@@ -166,21 +165,6 @@ pub(crate) fn interval_contains(
     bounds: &Bounds,
 ) -> Result<bool, Stop> {
     interval
-        .try_contains_bounded(value, bounds.limits().integer_bits, bounds.cancel())
-        .map_err(membership_stop)
-}
-
-/// Whether `domain` holds `value`, under the route's integer-size limit and
-/// cancellation.
-///
-/// # Errors
-/// The value-limit or cancellation stop of the bounded membership test.
-pub(crate) fn domain_contains(
-    domain: &RationalDomain,
-    value: &Rational,
-    bounds: &Bounds,
-) -> Result<bool, Stop> {
-    domain
         .try_contains_bounded(value, bounds.limits().integer_bits, bounds.cancel())
         .map_err(membership_stop)
 }

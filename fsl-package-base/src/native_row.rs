@@ -635,3 +635,136 @@ pub fn value_type<B: NativeRowFunding + ?Sized>(
         | ValueType::Population(_) => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+    use filament_exact::{Cancel, CancelCause, StorageClass, ValueLimits};
+    use ix_trace_rs::trace;
+
+    const LOCUS: NativeJoinLocus = NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "row-integer",
+    };
+
+    fn bounds(cancel: Cancel) -> Bounds {
+        Bounds::new(
+            ValueLimits {
+                integer_bits: 1 << 16,
+                decimal_digits: 1 << 16,
+                scale_expansion: 1 << 16,
+                text_input_bytes: 1 << 16,
+                text_scalars: 1 << 16,
+                normalized_scalars: 1 << 16,
+                unit_edges: 1 << 16,
+                value_occurrences: 1 << 16,
+            },
+            cancel,
+        )
+    }
+
+    fn owner(bound: u64) -> StorageBudget {
+        StorageBudget::new(StorageClass::Workspace, bound)
+    }
+
+    /// A cold heap integer's copy is admitted against the caller's storage
+    /// before anything is allocated, and the ledger returns what it held.
+    #[trace("TC-1331", "FR-531-AC-29", "FR-531-AC-33")]
+    #[test]
+    fn a_cold_integer_copy_is_refused_by_a_short_owner_without_allocating() {
+        let bounds = bounds(Cancel::new());
+        let fixture = owner(1 << 20);
+        let cold = Integer::parse_canonical(
+            "-340282366920938463463374607431768211457",
+            &bounds,
+            &fixture,
+        )
+        .expect("exact integer")
+        .checked_copy(&bounds, &fixture)
+        .expect("cold owned digits");
+        let funded = owner(1 << 20);
+        let mut ledger = NativeLedger::new(&bounds, &funded).expect("phase opens");
+        integer(&mut ledger, LOCUS, &cold).expect("funded copy");
+        let held = funded.live();
+        assert!(held > 0, "the heap payload is charged");
+        drop(ledger);
+        assert_eq!(funded.live(), 0);
+
+        let exact = owner(held);
+        let mut ledger = NativeLedger::new(&bounds, &exact).expect("phase opens");
+        integer(&mut ledger, LOCUS, &cold).expect("a bound equal to the need admits");
+        drop(ledger);
+        assert_eq!(exact.live(), 0);
+
+        let short = owner(held - 1);
+        let mut ledger = NativeLedger::new(&bounds, &short).expect("phase opens");
+        let _ = allocation_counter::measure(|| {});
+        let mut result = None;
+        let allocations = allocation_counter::measure(|| {
+            result = Some(integer(&mut ledger, LOCUS, &cold));
+        });
+        let refusal = result
+            .expect("preflight ran")
+            .expect_err("owned storage is unavailable");
+        assert_eq!(allocations.count_total, 0);
+        assert_eq!(refusal.code(), NativeRowErrorCode::Stopped);
+        assert_eq!(refusal.locus(), Some(LOCUS));
+        assert!(matches!(refusal.stop(), Some(Stop::Physical(_))));
+        assert_eq!(short.live(), 0, "a refused charge holds nothing");
+    }
+
+    #[trace("TC-1331", "FR-531-AC-31")]
+    #[test]
+    fn compact_identity_row_error_codes_have_a_closed_stable_catalog() {
+        let expected = [
+            (NativeRowErrorCode::Stopped, "native-row-stopped"),
+            (
+                NativeRowErrorCode::IncompleteEnum,
+                "native-row-incomplete-enum",
+            ),
+        ];
+        assert_eq!(NativeRowErrorCode::all().len(), expected.len());
+        for (code, spelling) in expected {
+            assert!(NativeRowErrorCode::all().contains(&code));
+            assert_eq!(code.as_str(), spelling);
+            assert_eq!(NativeRowErrorCode::from_code(spelling), Some(code));
+        }
+        assert_eq!(NativeRowErrorCode::from_code("work-limit"), None);
+        assert_eq!(
+            NativeRowErrorCode::from_code("native-row-unsupported-map"),
+            None
+        );
+        assert_eq!(NativeRowErrorCode::from_code(""), None);
+    }
+
+    #[trace("FR-531-AC-30")]
+    #[test]
+    fn compact_refusal_preserves_the_original_stop_and_locus() {
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
+        let cancelled = NativeLedger::new(&bounds(cancel), &owner(0))
+            .map(|_| ())
+            .expect_err("a pre-cancelled handle opens no phase");
+        let exhausted = owner(0).reserve(1).map(|_| ()).expect_err("no storage");
+        for stop in [cancelled, exhausted] {
+            let refusal = NativeRowError::stopped(stop.clone(), LOCUS);
+            assert_eq!(refusal.clone(), refusal);
+            assert_eq!(refusal.code(), NativeRowErrorCode::Stopped);
+            assert_eq!(refusal.stop(), Some(&stop));
+            assert_eq!(refusal.locus(), Some(LOCUS));
+            assert_eq!(
+                format!("{refusal:?}"),
+                format!(
+                    "NativeRowError {{ code: Stopped, stop: {:?}, locus: {:?} }}",
+                    Some(&stop),
+                    Some(LOCUS)
+                )
+            );
+        }
+        let incomplete = NativeRowError::incomplete_enum(LOCUS);
+        assert_eq!(incomplete.code(), NativeRowErrorCode::IncompleteEnum);
+        assert_eq!(incomplete.stop(), None);
+        assert_eq!(incomplete.locus(), Some(LOCUS));
+    }
+}

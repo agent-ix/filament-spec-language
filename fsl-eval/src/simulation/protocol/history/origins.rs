@@ -198,21 +198,6 @@ impl<'owner> LogicalOriginRetention<'owner> {
         result
     }
 
-    /// Validate actual original O metadata BEFORE even its outgoing index
-    /// handle copy. No product, index, pin or extra owned reference is made.
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub(super) fn validate_environment_inputs(
-        &self,
-        environment: &ObjectEnvironment,
-        native: &mut LogicalValueRetention<'owner>,
-    ) -> Result<(), ProjectionStop> {
-        self.require_native_owner(native)?;
-        environment.visit_reference_origin_storage(&mut KnownInput {
-            ledger: self,
-            native,
-        })
-    }
-
     /// The controlled upper entry runs this BEFORE the original native delta
     /// factory. Every input root/view/locus/node must belong to these SAME
     /// original ledgers, including empty selections retaining an old locus.
@@ -256,7 +241,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
         native: &mut LogicalValueRetention<'owner>,
     ) -> Result<(), ProjectionStop> {
         self.require_native_owner(native)?;
-        work(self.owner, 3)?;
+        work(self.owner)?;
         if !constructed.shares_unchanged_delta_inputs_with(original) {
             return Err(delta_invariant(
                 "original-delta-construction-keeps-base-context-and-catalog-roots",
@@ -273,64 +258,6 @@ impl<'owner> LogicalOriginRetention<'owner> {
             ledger: self,
             native,
         });
-        if result.is_err() {
-            self.seen.truncate(checkpoint);
-        }
-        result
-    }
-
-    /// Validate the original mask before the SAME typed native writer runs.
-    /// No new mask/root is inferred from entries or semantic state keys.
-    pub(super) fn validate_state_writes_inputs(
-        &self,
-        original: Option<&Arc<ReferenceOriginWrites>>,
-        native: &mut LogicalValueRetention<'owner>,
-    ) -> Result<(), ProjectionStop> {
-        self.require_native_owner(native)?;
-        if let Some(original) = original {
-            visit_reference_origin_writes(
-                original,
-                &mut KnownInput {
-                    ledger: self,
-                    native,
-                },
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Immediate continuation of the ORIGINAL funded typed mask writer.
-    /// Its new root/entries/owned strings were initialized under the same
-    /// constructor. Only this ledger's actual pin/slot and inspection are new.
-    pub(super) fn adopt_constructed_state_writes(
-        &mut self,
-        original: Option<&Arc<ReferenceOriginWrites>>,
-        constructed: &Arc<ReferenceOriginWrites>,
-        native: &mut LogicalValueRetention<'owner>,
-    ) -> Result<(), ProjectionStop> {
-        self.validate_state_writes_inputs(original, native)?;
-        let id = OriginId::WriteMask(Arc::as_ptr(constructed) as usize);
-        for pin in &self.seen {
-            work(self.owner, 1)?;
-            if pin.id() == id {
-                return Ok(());
-            }
-        }
-        let checkpoint = self.seen.len();
-        let result = (|| {
-            self.admit_constructed_pin()?;
-            self.seen.push(Pin::WriteMask(Arc::clone(constructed)));
-            // The original owner visitor lends exactly the newly returned
-            // mask. KnownInput inspects initialized entries without owning
-            // their paid strings again; mask rows contain no Value payloads.
-            visit_reference_origin_writes(
-                constructed,
-                &mut KnownInput {
-                    ledger: self,
-                    native,
-                },
-            )
-        })();
         if result.is_err() {
             self.seen.truncate(checkpoint);
         }
@@ -354,7 +281,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn known_input(&self, id: OriginId) -> Result<(), ProjectionStop> {
         for pin in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if pin.id() == id {
                 return Ok(());
             }
@@ -368,7 +295,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     fn adopt_delta_index(&mut self, index: &Arc<FieldOriginIndex>) -> Result<bool, ProjectionStop> {
         let id = OriginId::FieldIndex(Arc::as_ptr(index) as usize);
         for pin in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if pin.id() == id {
                 return Ok(false);
             }
@@ -385,7 +312,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     ) -> Result<bool, ProjectionStop> {
         let id = OriginId::Locus(Arc::as_ptr(locus) as usize);
         for pin in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if pin.id() == id {
                 return Ok(false);
             }
@@ -402,7 +329,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
 
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn admit_constructed_pin(&mut self) -> Result<(), ProjectionStop> {
-        work(self.owner, 1)?;
+        work(self.owner)?;
         // Original constructor already paid the returned parent and its
         // outgoing handle. ONLY this ledger's real new pin/slot is new here.
         retain(self.owner, 8)?;
@@ -441,7 +368,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
         clone: impl FnOnce() -> Pin,
     ) -> Result<bool, ProjectionStop> {
         for pin in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if pin.id() == id {
                 return Ok(false);
             }
@@ -486,7 +413,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
         right: &ReferenceOrigins,
         values: &mut NativeValues<'owner>,
     ) -> Result<bool, ProjectionStop> {
-        work(self.owner, 1)?;
+        work(self.owner)?;
         values.proof_origins(left, right)
     }
 
@@ -531,7 +458,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
         native: &mut NativeValues<'owner>,
     ) -> Result<ReferenceOrigins, ProjectionStop> {
         native.retain_origin_node(population)?;
-        work(self.owner, 1)?;
+        work(self.owner)?;
         retain(
             self.owner,
             u64::try_from(size_of::<ReferenceOccurrence>()).map_err(|_| overflow())?,
@@ -554,7 +481,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
         .map_err(origin_stop)?;
         // The scalar receiver view has a real backing. Receiver is the
         // original unit locus; no field/type/key/text payload is synthesized.
-        work(self.owner, 1)?;
+        work(self.owner)?;
         retain(self.owner, 256 + 8)?;
         let origins = origins.with_locus(ReferenceOriginLocus::Receiver);
         let checkpoint = self.seen.len();
@@ -575,7 +502,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
         locus: &Arc<ReferenceOriginLocus>,
     ) -> Result<bool, ProjectionStop> {
         for held in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if matches!(held, Pin::Locus(existing) if Arc::ptr_eq(existing, locus)) {
                 return Ok(false);
             }
@@ -609,14 +536,14 @@ impl<'owner> LogicalOriginRetention<'owner> {
         backing: &Arc<ReferenceOriginBuilder>,
     ) -> Result<bool, ProjectionStop> {
         for pin in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if matches!(pin, Pin::Backing(existing) if Arc::ptr_eq(existing, backing)) {
                 return Ok(false);
             }
         }
         // The just-completed native constructor paid the actual backing and
         // returned Arc. This ledger adds only its own strong pin/sequence slot.
-        work(self.owner, 1)?;
+        work(self.owner)?;
         retain(self.owner, 8)?;
         let slot = u64::try_from(size_of::<Pin>()).map_err(|_| overflow())?;
         retain(self.owner, slot)?;
@@ -659,7 +586,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
         let mut marked = Vec::new();
         for roots in [roots, baseline] {
             for root in roots {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 root.visit_retained_storage(&mut MarkSink {
                     owner: self.owner,
                     marked: &mut marked,
@@ -668,7 +595,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
             }
         }
         for indices in indices {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             indices.visit_retained_storage(&mut MarkSink {
                 owner: self.owner,
                 marked: &mut marked,
@@ -676,7 +603,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
             })?;
         }
         for writes in writes {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             visit_reference_origin_writes(
                 writes,
                 &mut MarkSink {
@@ -687,7 +614,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
             )?;
         }
         for environment in environments {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             environment.visit_reference_origin_storage(&mut MarkSink {
                 owner: self.owner,
                 marked: &mut marked,
@@ -698,7 +625,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
         for pin in &self.seen {
             let mut live = false;
             for id in &marked {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 if *id == pin.id() {
                     live = true;
                     break;
@@ -708,10 +635,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
         }
         // Sweep itself is infallible; its actual entry visits are admitted
         // before either ledger can drop its first original strong reference.
-        work(
-            self.owner,
-            u64::try_from(self.seen.len()).map_err(|_| overflow())?,
-        )?;
+        work(self.owner)?;
         Ok(OriginSweep { keep })
     }
 
@@ -752,7 +676,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     fn backing(&mut self, backing: &Arc<ReferenceOriginBuilder>) -> Result<bool, ProjectionStop> {
         retain(self.owner, 8)?;
         for pin in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if matches!(pin, Pin::Backing(existing) if Arc::ptr_eq(existing, backing)) {
                 return Ok(false);
             }
@@ -766,7 +690,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     fn locus(&mut self, locus: &Arc<ReferenceOriginLocus>) -> Result<bool, ProjectionStop> {
         retain(self.owner, 8)?;
         for pin in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if matches!(pin, Pin::Locus(existing) if Arc::ptr_eq(existing, locus)) {
                 return Ok(false);
             }
@@ -778,7 +702,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
 
     #[implements("FR-226-AC-13")]
     fn admit_pin(&mut self) -> Result<(), ProjectionStop> {
-        work(self.owner, 1)?;
+        work(self.owner)?;
         // Admit both the native payload's fixed overhead and this ledger's
         // own strong reference/sequence slot before Arc::clone or Vec growth.
         retain(self.owner, 256 + 8)?;
@@ -807,9 +731,8 @@ fn delta_invariant(invariant: &'static str) -> ProjectionStop {
 }
 
 #[implements("FR-226-AC-9", "FR-226-AC-13")]
-fn inspect_entries(owner: &DiagnosticBudget, len: usize) -> Result<(), ProjectionStop> {
-    let count = u64::try_from(len).map_err(|_| overflow())?;
-    work(owner, count.checked_add(1).ok_or_else(overflow)?)
+fn inspect_entries(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
+    work(owner)
 }
 
 /// Read-only validation through the SAME original borrowed visitor. No
@@ -909,8 +832,8 @@ impl ReferenceOriginStorageSink for KnownInput<'_, '_, '_> {
         Ok(true)
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn entries(&mut self, len: usize, _: usize) -> Result<(), Self::Error> {
-        inspect_entries(self.ledger.owner, len)
+    fn entries(&mut self, _: usize, _: usize) -> Result<(), Self::Error> {
+        inspect_entries(self.ledger.owner)
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn text(&mut self, _: &str) -> Result<(), Self::Error> {
@@ -928,7 +851,7 @@ impl ReferenceOriginStorageSink for KnownInput<'_, '_, '_> {
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        work(self.ledger.owner, 1)
+        work(self.ledger.owner)
     }
 }
 impl ReferenceOriginIndexStorageSink for KnownInput<'_, '_, '_> {
@@ -991,8 +914,8 @@ impl ReferenceOriginStorageSink for AdoptDelta<'_, '_, '_> {
         Ok(true)
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn entries(&mut self, len: usize, _: usize) -> Result<(), Self::Error> {
-        inspect_entries(self.ledger.owner, len)
+    fn entries(&mut self, _: usize, _: usize) -> Result<(), Self::Error> {
+        inspect_entries(self.ledger.owner)
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn text(&mut self, _: &str) -> Result<(), Self::Error> {
@@ -1008,7 +931,7 @@ impl ReferenceOriginStorageSink for AdoptDelta<'_, '_, '_> {
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        work(self.ledger.owner, 1)
+        work(self.ledger.owner)
     }
 }
 impl ReferenceOriginIndexStorageSink for AdoptDelta<'_, '_, '_> {
@@ -1082,8 +1005,8 @@ impl ReferenceOriginStorageSink for DeltaEntry<'_, '_, '_> {
         self.ledger.adopt_delta_locus(value)
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn entries(&mut self, len: usize, _: usize) -> Result<(), Self::Error> {
-        inspect_entries(self.ledger.owner, len)
+    fn entries(&mut self, _: usize, _: usize) -> Result<(), Self::Error> {
+        inspect_entries(self.ledger.owner)
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn text(&mut self, _: &str) -> Result<(), Self::Error> {
@@ -1099,7 +1022,7 @@ impl ReferenceOriginStorageSink for DeltaEntry<'_, '_, '_> {
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        work(self.ledger.owner, 1)
+        work(self.ledger.owner)
     }
 }
 
@@ -1151,11 +1074,7 @@ impl ReferenceOriginStorageSink for Constructed<'_, '_, '_> {
         }
     }
     fn entries(&mut self, len: usize, entry_bytes: usize) -> Result<(), Self::Error> {
-        let count = u64::try_from(len).map_err(|_| overflow())?;
-        work(
-            self.ledger.owner,
-            count.checked_add(1).ok_or_else(overflow)?,
-        )?;
+        work(self.ledger.owner)?;
         if self.locus {
             let bytes = len.checked_mul(entry_bytes).ok_or_else(overflow)?;
             retain(
@@ -1185,7 +1104,7 @@ impl ReferenceOriginStorageSink for Constructed<'_, '_, '_> {
         self.native.retain_origin_effective(identity)
     }
     fn visit(&mut self) -> Result<(), Self::Error> {
-        work(self.ledger.owner, 1)
+        work(self.ledger.owner)
     }
 }
 
@@ -1198,7 +1117,7 @@ struct MarkSink<'visit, 'native, 'owner> {
 impl MarkSink<'_, '_, '_> {
     fn enter(&mut self, id: OriginId) -> Result<bool, ProjectionStop> {
         for existing in self.marked.iter() {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if *existing == id {
                 return Ok(false);
             }
@@ -1222,18 +1141,12 @@ impl ReferenceOriginStorageSink for MarkSink<'_, '_, '_> {
         self.enter(OriginId::Locus(Arc::as_ptr(locus) as usize))
     }
 
-    fn entries(&mut self, len: usize, _: usize) -> Result<(), Self::Error> {
-        work(
-            self.owner,
-            u64::try_from(len)
-                .map_err(|_| overflow())?
-                .checked_add(1)
-                .ok_or_else(overflow)?,
-        )
+    fn entries(&mut self, _: usize, _: usize) -> Result<(), Self::Error> {
+        work(self.owner)
     }
 
     fn text(&mut self, _: &str) -> Result<(), Self::Error> {
-        work(self.owner, 1)
+        work(self.owner)
     }
 
     fn node(&mut self, key: &NodeKey) -> Result<(), Self::Error> {
@@ -1241,11 +1154,11 @@ impl ReferenceOriginStorageSink for MarkSink<'_, '_, '_> {
     }
 
     fn effective(&mut self, _: &EffectiveId) -> Result<(), Self::Error> {
-        work(self.owner, 1)
+        work(self.owner)
     }
 
     fn visit(&mut self) -> Result<(), Self::Error> {
-        work(self.owner, 1)
+        work(self.owner)
     }
 }
 
@@ -1289,7 +1202,7 @@ fn temporary<T>(
     values: &mut Vec<T>,
     value: T,
 ) -> Result<(), ProjectionStop> {
-    work(owner, 1)?;
+    work(owner)?;
     let slot = u64::try_from(size_of::<T>()).map_err(|_| overflow())?;
     retain(owner, slot.checked_add(8).ok_or_else(overflow)?)?;
     let requested = values
@@ -1331,11 +1244,7 @@ impl ReferenceOriginStorageSink for Sink<'_, '_, '_> {
     fn entries(&mut self, len: usize, entry_bytes: usize) -> Result<(), Self::Error> {
         // Length comes from the owning immutable collection, never a caller
         // claim. Fund its bounded native iteration before the owner starts it.
-        let count = u64::try_from(len).map_err(|_| overflow())?;
-        work(
-            self.ledger.owner,
-            count.checked_add(1).ok_or_else(overflow)?,
-        )?;
+        work(self.ledger.owner)?;
         let bytes = len.checked_mul(entry_bytes).ok_or_else(overflow)?;
         retain(
             self.ledger.owner,
@@ -1363,7 +1272,7 @@ impl ReferenceOriginStorageSink for Sink<'_, '_, '_> {
 
     #[implements("FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        work(self.ledger.owner, 1)
+        work(self.ledger.owner)
     }
 }
 
@@ -1418,7 +1327,7 @@ fn retain(owner: &DiagnosticBudget, bytes: u64) -> Result<(), ProjectionStop> {
 }
 
 #[implements("FR-226-AC-13")]
-fn work(owner: &DiagnosticBudget, units: u64) -> Result<(), ProjectionStop> {
+fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
         .bounds()
         .poll()

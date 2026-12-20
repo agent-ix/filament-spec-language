@@ -766,7 +766,7 @@ impl ModelSystem<'_> {
 
     /// The random parameters of the operation whose identity text is `text`,
     /// in ascending position.
-    pub(crate) fn random_of_text(&self, text: &str) -> &[RandomSupport] {
+    pub(crate) fn random_of_text(&self, text: &str) -> &[RandomSupport<'_>] {
         match self.operation_of_text(text) {
             Some((declaring, name)) => self.probabilistic.random_of(declaring, name),
             None => &[],
@@ -1802,7 +1802,7 @@ impl ModelSystem<'_> {
             let Some(effective_weight) = drawn.get(action.identity.operation.as_str()) else {
                 continue;
             };
-            let count = numbers.from_count(*identities).map_err(stopped)?;
+            let count = numbers.count(*identities).map_err(stopped)?;
             let share = match numbers.div(effective_weight, &total).map_err(stopped)? {
                 Some(share) => numbers.div(&share, &count).map_err(stopped)?,
                 None => None,

@@ -103,9 +103,7 @@ impl<'walk, 'state, 'tree, 'ctx, O> Host<'walk, 'state, 'tree, 'ctx, O> {
             for name in [left, right] {
                 let visited = values.poll();
                 values.required(visited)?;
-                for segment in name.segments() {
-                    let work = u64::try_from(segment.as_str().len())
-                        .map_err(|_| ModelKeyError::SizeOverflow)?;
+                for _ in name.segments() {
                     let visited = values.poll();
                     values.required(visited)?;
                 }
@@ -114,14 +112,8 @@ impl<'walk, 'state, 'tree, 'ctx, O> Host<'walk, 'state, 'tree, 'ctx, O> {
         })
     }
 
-    fn text_work(&self, left: &str, right: &str) -> Result<(), CallFailure> {
+    fn text_work(&self) -> Result<(), CallFailure> {
         self.metadata(&mut |values| {
-            let units = left
-                .len()
-                .checked_add(right.len())
-                .and_then(|n| n.checked_add(1))
-                .and_then(|n| u64::try_from(n).ok())
-                .ok_or(ModelKeyError::SizeOverflow)?;
             let work = values.poll();
             values.required(work)
         })
@@ -201,7 +193,7 @@ impl<'walk, 'state, 'tree, 'ctx, O> Host<'walk, 'state, 'tree, 'ctx, O> {
         match &self.clauses {
             Clauses::Source(package) => {
                 for clause in package.checked().state_clauses() {
-                    self.text_work(selected, clause.name())?;
+                    self.text_work()?;
                     if clause.name() != selected {
                         continue;
                     }
@@ -225,7 +217,7 @@ impl<'walk, 'state, 'tree, 'ctx, O> Host<'walk, 'state, 'tree, 'ctx, O> {
                         values.required(equal)
                     })
                 },
-                |name| self.text_work(selected, name),
+                |_| self.text_work(),
             )
             .map(Resolved::Package),
         }

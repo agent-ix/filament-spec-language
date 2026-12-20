@@ -17,11 +17,11 @@ use filament_exact::{ObjectReference, Rational, Value};
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
-use super::letters::{classify, copy_value, Classified};
+use super::letters::{classify, Classified};
 use super::numbers::Numbers;
 use super::observed::HoldsStop;
 use super::window::{WindowRead, WindowSource};
-use super::{LetterStop, TemporalPosition, UndefinedCause};
+use super::{LetterStop, TemporalPosition};
 use crate::value::evaluate_over_admitted_environment;
 
 /// The expressions of an aggregate term, each with the `over` object as its

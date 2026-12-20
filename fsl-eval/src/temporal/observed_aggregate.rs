@@ -184,7 +184,7 @@ impl SampleWindowSource<'_> {
         if self.trigger {
             bindings.push(copy_value(&*ctx, sample)?);
         }
-        bindings.extend(copy_values(&*ctx, &self.captures)?);
+        bindings.extend(copy_values(&*ctx, self.captures)?);
         Ok(
             match read(self.package, expression, bindings, &mut self.refused, ctx)? {
                 Reading::Defined(value) => WindowRead::Defined(value),

@@ -32,14 +32,14 @@ pub(super) fn prepare_source_points<'a>(
     .map_err(super::native::Stop::Frame)?;
     let mut index = 0usize;
     loop {
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         let Some(source) = points.source_graph(index) else {
             break;
         };
         add_recorded_source_points(&mut points, source, owner)?;
         let mut function = 0usize;
         loop {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             let Some(callable) = source.functions().function_state(function) else {
                 break;
             };
@@ -53,17 +53,17 @@ pub(super) fn prepare_source_points<'a>(
             function = function.checked_add(1).ok_or_else(point_overflow)?;
         }
         for clause in source.state_clauses() {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             add_source_body_points(&mut points, source, clause.body(), owner, producers)?;
         }
         for clause in source.operation_clauses() {
-            super::driver::work(owner, 1)?;
+            super::driver::work(owner)?;
             add_source_body_points(&mut points, source, clause.body(), owner, producers)?;
         }
         index = index.checked_add(1).ok_or_else(point_overflow)?;
     }
     for body in bodies {
-        super::driver::work(owner, 1)?;
+        super::driver::work(owner)?;
         add_source_body_points(&mut points, graph, body, owner, producers)?;
     }
     Ok(points)

@@ -167,7 +167,6 @@ enum Task<'value> {
     MarkState(&'value fsl_semantics::model::state::ModelState),
     KnownStateValue(&'value Value),
     KnownNode(&'value NodeKey),
-    ConstructedType(&'value ValueType),
     KnownType(&'value ValueType),
     StateFields(&'value Arc<Vec<fsl_semantics::model::state::StateField>>),
     Contracts(&'value Arc<BTreeSet<NodeKey>>),
@@ -178,7 +177,6 @@ enum Task<'value> {
     Type(&'value ValueType),
     Node(&'value NodeKey),
     BorrowedValue(&'value Value),
-    BorrowedType(&'value ValueType),
     BorrowedNode(&'value NodeKey),
     ConstructedValue(&'value Value),
     Unit(&'value UnitId),
@@ -205,13 +203,12 @@ enum InputStorage {
 enum TypeStorage {
     Retain,
     Known,
-    Constructed,
 }
 impl TypeStorage {
     fn child(self, value: &ValueType) -> Task<'_> {
         match self {
             Self::Retain => Task::Type(value),
-            Self::Known | Self::Constructed => Task::KnownType(value),
+            Self::Known => Task::KnownType(value),
         }
     }
 }
@@ -245,7 +242,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         node: &NodeKey,
     ) -> Result<(), ProjectionStop> {
         let checkpoint = self.seen.len();
-        let result = work(self.owner, 1)
+        let result = work(self.owner)
             .and_then(|()| self.node_with_storage(node, NodeStorage::Constructed));
         if result.is_err() {
             self.seen.truncate(checkpoint);
@@ -264,7 +261,7 @@ impl<'owner> LogicalValueRetention<'owner> {
     /// no outgoing reference, new node, payload adoption or key walk occurs.
     #[implements("FR-226-AC-13")]
     pub(super) fn require_origin_node(&self, node: &NodeKey) -> Result<(), ProjectionStop> {
-        work(self.owner, 1)?;
+        work(self.owner)?;
         if self.contains(StorageId::Node(node.package().as_ptr() as usize))? {
             Ok(())
         } else {
@@ -432,7 +429,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             let mut live = false;
             if matches!(entry, Seen::EnumMembers(_)) {
                 for held in &marked.enum_roots {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                     if *held == position {
                         live = true;
                         break;
@@ -440,7 +437,7 @@ impl<'owner> LogicalValueRetention<'owner> {
                 }
             }
             for id in &marked.ids {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 if Some(*id) == entry.id() {
                     live = true;
                     break;
@@ -470,15 +467,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         })?;
         // Commit only reads/moves these prepared slots. Admit that sweep work
         // now, while every original pin can still be preserved on refusal.
-        let sweep_work = self
-            .seen
-            .len()
-            .checked_add(additional)
-            .ok_or_else(overflow)?;
-        work(
-            self.owner,
-            u64::try_from(sweep_work).map_err(|_| overflow())?,
-        )?;
+        work(self.owner)?;
         let marked = self.mark.take().expect("active storage mark");
         Ok(StorageSweep {
             keep,
@@ -525,10 +514,7 @@ impl<'owner> LogicalValueRetention<'owner> {
     #[implements("FR-226-AC-13")]
     fn input_text(&self, value: &str, copying: bool) -> Result<(), ProjectionStop> {
         if copying && !value.is_empty() {
-            work(
-                self.owner,
-                u64::try_from(value.len()).map_err(|_| overflow())?,
-            )?;
+            work(self.owner)?;
         }
         self.payload_text(value)
     }
@@ -550,16 +536,16 @@ impl<'owner> LogicalValueRetention<'owner> {
         storage: EffectiveStorage,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         let chain = identity.owner_chain();
         if storage == EffectiveStorage::Retain {
             self.payload_sequence::<filament_exact::OriginalDeclarationKey>(chain.len())?;
         }
         for original in chain {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if copying {
-                work(self.owner, 1)?;
+                work(self.owner)?;
             }
             if storage == EffectiveStorage::Retain {
                 self.input_text(original.package(), copying)?;
@@ -572,7 +558,7 @@ impl<'owner> LogicalValueRetention<'owner> {
     fn mark_id(&mut self, id: StorageId) -> Result<bool, ProjectionStop> {
         let marked = self.mark.as_mut().expect("active storage mark");
         for existing in &marked.ids {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if *existing == id {
                 return Ok(false);
             }
@@ -591,7 +577,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         }
         let address = node.package().as_ptr() as usize;
         for entry in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if matches!(entry, Seen::NodeRoot(key) if key.package().as_ptr() as usize == address) {
                 // Its normal Node mark keeps the existing strong root pin.
                 return Ok(());
@@ -599,7 +585,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         }
         let anchor = StorageId::Anchor(address);
         for entry in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if entry.id() == Some(anchor) {
                 self.mark_id(anchor)?;
                 return Ok(());
@@ -607,7 +593,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         }
         let marked = self.mark.as_mut().expect("active storage mark");
         for entry in &marked.anchors {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if entry.id() == Some(anchor) {
                 return Ok(());
             }
@@ -622,43 +608,12 @@ impl<'owner> LogicalValueRetention<'owner> {
         Ok(())
     }
 
-    /// Original chooser input, before its real shallow container copy. The
-    /// chooser owns that copy's outer reference; this ledger owns the first
-    /// retained shared payload and its own strong pins.
-    pub(super) fn borrowed_value(&mut self, value: &Value) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::BorrowedValue(value))
-    }
-
-    /// Admit the actual copied descriptor's logical fields and register shared
-    /// metadata before cloning. The caller separately admits physical copy
-    /// reservations and each outgoing reference before the native copy.
-    pub(super) fn borrowed_type(&mut self, value: &ValueType) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::BorrowedType(value))
-    }
-
     pub(super) fn borrowed_node(&mut self, node: &NodeKey) -> Result<(), ProjectionStop> {
         self.walk_atomic(Task::BorrowedNode(node))
     }
 
-    /// Only the private whole-nth constructor calls this after every borrowed
-    /// seed/type/key copy passed its input hook. Unknown Value container Arcs
-    /// are then actual newly constructed backings, not a variant-based guess.
-    /// No type or node allocation is adopted by this path.
-    /// The actual owned unit copy borrows the original unit descriptor.
-    /// Use the same input mode as a copied Quantity ValueType; outgoing
-    /// native-node references belong to the caller's real copy operation.
-    pub(super) fn admit_unit_copy(&mut self, unit: &UnitId) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::UnitInput(unit))
-    }
-
     pub(super) fn adopt_constructed_value(&mut self, value: &Value) -> Result<(), ProjectionStop> {
         self.walk_atomic(Task::ConstructedValue(value))
-    }
-
-    /// The synchronous original node factory has admitted and constructed
-    /// this actual root under this same owner before this adoption edge.
-    pub(super) fn adopt_constructed_node(&mut self, node: &NodeKey) -> Result<(), ProjectionStop> {
-        self.adopt_constructed_origin_node(node)
     }
 
     /// Share the arena's native-node ledger with retained origin metadata.
@@ -689,7 +644,7 @@ impl<'owner> LogicalValueRetention<'owner> {
     #[implements("FR-226-AC-13")]
     fn contains(&self, id: StorageId) -> Result<bool, ProjectionStop> {
         for entry in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if entry.id() == Some(id) {
                 return Ok(true);
             }
@@ -722,7 +677,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         let mut pending = Vec::new();
         push(self.owner, &mut pending, root)?;
         while let Some(task) = pending.pop() {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             match task {
                 Task::EnumMembers(index) => self.enum_members(index, &mut pending)?,
                 Task::EnumMemberNames(names) => self.enum_member_names(names)?,
@@ -740,9 +695,6 @@ impl<'owner> LogicalValueRetention<'owner> {
                     self.borrowed_value_parts_using(value, &mut pending, InputStorage::Known)?
                 }
                 Task::KnownNode(node) => self.require_origin_node(node)?,
-                Task::ConstructedType(value) => {
-                    self.type_with_storage(value, &mut pending, false, TypeStorage::Constructed)?
-                }
                 Task::KnownType(value) => {
                     self.type_with_storage(value, &mut pending, false, TypeStorage::Known)?
                 }
@@ -758,7 +710,6 @@ impl<'owner> LogicalValueRetention<'owner> {
                 Task::Type(value) => self.value_type(value, &mut pending)?,
                 Task::Node(node) => self.node(node)?,
                 Task::BorrowedValue(value) => self.borrowed_value_parts(value, &mut pending)?,
-                Task::BorrowedType(value) => self.borrowed_type_parts(value, &mut pending)?,
                 Task::BorrowedNode(node) => self.node_with_reference(node, false)?,
                 Task::ConstructedValue(value) => self.constructed_value(value, &mut pending)?,
                 Task::Unit(unit) => self.unit_parts(unit, &mut pending, true, false)?,
@@ -779,15 +730,11 @@ impl<'owner> LogicalValueRetention<'owner> {
                 )?,
                 Task::CopyEffective(identity) => self.effective_parts(identity, true)?,
                 Task::CopyNode(node) => {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                     self.node(node)?;
                 }
                 Task::CopyInteger(integer) => {
-                    // Native small magnitudes use at most four u32 limbs;
-                    // large copies use the public exact owned limb length.
-                    let limbs = integer.copy_footprint().limbs;
-                    let copied = if limbs == 0 { 4 } else { limbs };
-                    work(self.owner, u64::try_from(copied).map_err(|_| overflow())?)?;
+                    work(self.owner)?;
                     integer_bytes(self.owner, integer)?;
                 }
                 Task::Integer(integer) => {
@@ -821,7 +768,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             self.payload(PAYLOAD)?;
             self.payload_sequence::<fsl_semantics::model::state::StateField>(fields.len())?;
             for field in fields.iter() {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 self.payload_text(&field.key.package)?;
                 self.payload_text(&field.key.node)?;
                 self.payload_text(&field.name)?;
@@ -847,13 +794,13 @@ impl<'owner> LogicalValueRetention<'owner> {
         )? {
             self.payload(PAYLOAD)?;
             for _ in 0..contracts.len() {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 self.payload(PAYLOAD)?;
             }
-            work(self.owner, 1)?;
+            work(self.owner)?;
             let mut nodes = contracts.iter();
             loop {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 let Some(node) = nodes.next() else { break };
                 push(self.owner, pending, Task::Node(node))?;
             }
@@ -871,7 +818,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         copying: bool,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         self.input_text(value.object().as_str(), copying)?;
         push(
@@ -904,7 +851,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         copying: bool,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         match value {
             Value::Integer(value) => push(
@@ -919,7 +866,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             Value::Rational(value) => rational(self.owner, pending, value, copying)?,
             Value::Decimal(value) => {
                 if copying {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                 }
                 push(
                     self.owner,
@@ -943,7 +890,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             Value::Quantity(value) => quantity(self.owner, pending, value, copying)?,
             Value::Text(value) => {
                 if copying {
-                    work(self.owner, 2)?;
+                    work(self.owner)?;
                 }
                 self.input_text(value.payload().as_str(), copying)?;
                 if let Some(retained) = value.retained_storage() {
@@ -959,10 +906,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             Value::String(value) => self.input_text(value, copying)?,
             Value::Bytes(value) => {
                 if copying {
-                    work(
-                        self.owner,
-                        u64::try_from(value.len()).map_err(|_| overflow())?,
-                    )?;
+                    work(self.owner)?;
                 }
                 self.payload_sequence::<u8>(value.len())?;
             }
@@ -1024,7 +968,7 @@ impl<'owner> LogicalValueRetention<'owner> {
                     self.payload_sequence::<FieldValue>(value.slots().len())?;
                     push(self.owner, pending, Task::Node(value.declaration()))?;
                     for field in value.slots() {
-                        work(self.owner, 1)?;
+                        work(self.owner)?;
                         match field {
                             FieldValue::Present(value) => {
                                 push(self.owner, pending, Task::Value(value))?
@@ -1180,14 +1124,6 @@ impl<'owner> LogicalValueRetention<'owner> {
     // reservations. This original type walk separately admits the logical
     // owned descriptor fields; shared metadata remains payload-once. In
     // particular an inline Integer copy footprint is not its logical limbs.
-    fn borrowed_type_parts<'value>(
-        &mut self,
-        value: &'value ValueType,
-        pending: &mut Vec<Task<'value>>,
-    ) -> Result<(), ProjectionStop> {
-        self.type_with_reference(value, pending, false)
-    }
-
     fn unit_parts<'value>(
         &mut self,
         unit: &'value UnitId,
@@ -1196,7 +1132,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         copying: bool,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         match unit {
             UnitId::Declared(node) => push(
@@ -1214,7 +1150,7 @@ impl<'owner> LogicalValueRetention<'owner> {
                 self.payload_sequence::<(NodeKey, Integer)>(terms.len())?;
                 for (node, exponent) in terms.iter() {
                     if copying {
-                        work(self.owner, 1)?;
+                        work(self.owner)?;
                     }
                     push(
                         self.owner,
@@ -1250,7 +1186,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         copying: bool,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         self.input_text(variant.case(), copying)?;
         push(
@@ -1276,7 +1212,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             UnitId::Declared(node) => push(self.owner, pending, storage.node(node))?,
             UnitId::Compound(terms) => {
                 for (node, _) in terms.iter() {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                     push(self.owner, pending, storage.node(node))?;
                 }
             }
@@ -1311,7 +1247,7 @@ impl<'owner> LogicalValueRetention<'owner> {
                     || Seen::Composite(ValueArc::clone(value)),
                 )? {
                     for field in value.slots() {
-                        work(self.owner, 1)?;
+                        work(self.owner)?;
                         match field {
                             FieldValue::Present(value) => {
                                 push(self.owner, pending, Task::ConstructedValue(value))?
@@ -1657,7 +1593,7 @@ impl NodeIdentitySink for NodeSink<'_, '_> {
 
     #[implements("FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        work(self.retention.owner, 1)
+        work(self.retention.owner)
     }
 
     #[implements("FR-226-AC-13")]
@@ -1753,7 +1689,7 @@ fn retain(owner: &DiagnosticBudget, bytes: u64) -> Result<(), ProjectionStop> {
 }
 
 #[implements("FR-226-AC-13")]
-fn work(owner: &DiagnosticBudget, units: u64) -> Result<(), ProjectionStop> {
+fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
         .bounds()
         .poll()
@@ -1778,7 +1714,7 @@ fn sequence<T>(owner: &DiagnosticBudget, len: usize) -> Result<(), ProjectionSto
 // reservation stays distinct from the owner's denied logical-storage charge.
 #[implements("FR-226-AC-13")]
 fn reserve_slot<T>(owner: &DiagnosticBudget, values: &mut Vec<T>) -> Result<(), ProjectionStop> {
-    work(owner, 1)?;
+    work(owner)?;
     let requested = values
         .len()
         .checked_add(1)
@@ -1802,7 +1738,7 @@ fn push<T>(owner: &DiagnosticBudget, values: &mut Vec<T>, value: T) -> Result<()
 
 #[implements("FR-226-AC-13")]
 fn integer_bytes(owner: &DiagnosticBudget, value: &Integer) -> Result<(), ProjectionStop> {
-    work(owner, 1)?;
+    work(owner)?;
     // The logical magnitude in whole 64-bit words, whatever the representation.
     let bytes = value
         .magnitude_bits()
@@ -1820,7 +1756,7 @@ fn rational<'value>(
     copying: bool,
 ) -> Result<(), ProjectionStop> {
     if copying {
-        work(owner, 1)?;
+        work(owner)?;
     }
     push(
         owner,
@@ -1850,7 +1786,7 @@ fn quantity<'value>(
     copying: bool,
 ) -> Result<(), ProjectionStop> {
     if copying {
-        work(owner, 1)?;
+        work(owner)?;
     }
     rational(owner, pending, value.magnitude(), copying)?;
     push(

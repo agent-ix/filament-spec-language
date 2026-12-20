@@ -30,11 +30,8 @@ impl Dispatches {
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
         if let Some(previous) = &mut self.0 {
-            driver::work(owner, previous.reads.len().saturating_add(call.reads.len()))?;
-            driver::work(
-                owner,
-                previous.enabling.len().saturating_add(call.enabling.len()),
-            )?;
+            driver::work(owner)?;
+            driver::work(owner)?;
             previous.reads.append(&mut call.reads);
             previous.enabling.append(&mut call.enabling);
         } else {
@@ -188,7 +185,7 @@ pub(super) fn extend(
             )?;
         }
     }
-    driver::work(native.owner, lifecycle.committed.len().saturating_add(1))?;
+    driver::work(native.owner)?;
     if compensating.count >= template.attempts || lifecycle.template_closed(template) {
         return Ok(alternatives);
     }
@@ -316,7 +313,7 @@ pub(super) fn extend(
                     outcome,
                 );
             next.threads[thread.0].control.retry_compensation(index);
-            native.observe_summary(&mut next, thread, effect, producers)?;
+            native.observe_summary(&mut next, thread, effect)?;
             trace(
                 native,
                 &mut next,
@@ -384,7 +381,7 @@ fn admit_lookups(
         .registration;
     // Native lookup uses the actual FORWARD thread in the registration key.
     for candidate in lifecycle.registrations.keys() {
-        driver::work(native.owner, 2)?;
+        driver::work(native.owner)?;
         super::lifecycle::path_comparison(&candidate.thread, &key.thread, native.owner)?;
     }
     Ok(())
@@ -784,7 +781,7 @@ protocol Undoable using p over (c: M::Cell) on origin {
         for record in [first, second] {
             let ordinal =
                 crate::simulation::protocol::roles::free_instance_ordinal_using(|candidate| {
-                    driver::work(&owner, instances.len().saturating_add(1))?;
+                    driver::work(&owner)?;
                     Ok::<_, driver::Stop>(instances.contains_key(&candidate))
                 })
                 .unwrap_or_else(|_| panic!("original native least-free instance ordinal"));

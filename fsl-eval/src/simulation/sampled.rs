@@ -245,7 +245,7 @@ pub(crate) fn step_probability(
     drawn: &Rational,
     numbers: &Numbers<'_>,
 ) -> Result<Option<Rational>, Stop> {
-    let count = numbers.from_count(filament_exact::length_amount(identities))?;
+    let count = numbers.count(filament_exact::length_amount(identities))?;
     let Some(share) = numbers.div(weight, total)? else {
         return Ok(None);
     };
@@ -717,7 +717,7 @@ fn take_step(
         )?;
         let mut weights = Vec::with_capacity(items.len());
         for item in &items {
-            weights.push(numbers.copy(&item.weight)?);
+            weights.push(numbers.copy(item.weight)?);
         }
         let item = items.get(draws.choose(&weights, ctx)?).ok_or_else(broken)?;
         random.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);

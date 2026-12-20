@@ -26,21 +26,6 @@ use super::{
 use crate::context::EvalContext;
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 
-pub(crate) type TypeArcBuilder<'a> = &'a mut dyn FnMut(
-    &filament_exact::Bounds,
-    &filament_exact::StorageBudget,
-) -> Result<
-    std::sync::Arc<filament_exact::ValueType>,
-    super::ModelKeyExpansionError,
->;
-pub(crate) type StateOriginWritesBuilder<'a> = &'a mut dyn FnMut(
-    &filament_exact::Bounds,
-    &filament_exact::StorageBudget,
-) -> Result<
-    std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-    super::ModelKeyExpansionError,
->;
-
 /// Retain original chooser paths/population metadata through the same actual
 /// diagnostic owner, whether the chooser belongs to a Walk or stored OVER.
 #[implements("FR-226-AC-13")]
@@ -339,33 +324,6 @@ pub(crate) trait DiagnosticValueAdmission {
         original: &fsl_semantics::model::state::ModelState,
         constructed: &fsl_semantics::model::state::ModelState,
     ) -> Result<(), super::ModelKeyExpansionError>;
-    /// The original optional-field descriptor factory pays its real copy and
-    /// new std Arc under this same budget, then pins that exact output once.
-    ///
-    fn construct_type_arc(
-        &mut self,
-        build: TypeArcBuilder<'_>,
-    ) -> Result<std::sync::Arc<filament_exact::ValueType>, super::ModelKeyExpansionError>;
-
-    /// Register the actual shared custody roots before the original state
-    /// clone. The same request origin/value ledgers retain payload once;
-    /// actual copier work/handles remain with the original clone budget.
-    /// No root is inferred from state keys.
-    fn retain_state_origin_inputs(
-        &mut self,
-        indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
-        writes: Option<
-            &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-        >,
-    ) -> Result<(), super::ModelKeyExpansionError>;
-
-    /// Validate the SAME original O metadata before copying its outgoing
-    /// origin handles. This does not adopt an unknown borrowed product.
-    fn validate_origin_environment(
-        &mut self,
-        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
-    ) -> Result<(), super::ModelKeyExpansionError>;
-
     /// Immediately consume the original controlled delta factory and pin
     /// its actual new output after validating every borrowed input root.
     fn construct_origin_delta(
@@ -381,86 +339,6 @@ pub(crate) trait DiagnosticValueAdmission {
         fsl_semantics::model::object_environment::ReferenceOriginIndices,
         super::ModelKeyExpansionError,
     >;
-
-    /// Only the original typed state's funded mask writer supplies this
-    /// synchronous build. Its actual returned root is pinned immediately;
-    /// known inputs and constructor-paid owned fields are never rebilled.
-    ///
-    fn construct_state_origin_writes(
-        &mut self,
-        original: Option<
-            &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-        >,
-        build: StateOriginWritesBuilder<'_>,
-    ) -> Result<
-        std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-        super::ModelKeyExpansionError,
-    >;
-
-    /// Preserve an original native environment-query failure before unwind.
-    fn preserve_environment_failure(
-        &mut self,
-        original: filament_semantic_value::declaration::EnvironmentFailure,
-    ) -> super::ModelKeyExpansionError;
-
-    /// Move the original observation/index/identity preparation error into
-    /// the same actual owner before returning the generic key unwind.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_observation_failure(
-        &mut self,
-        original: fsl_semantics::model::observation::ObservationPreparationError,
-    ) -> super::ModelKeyExpansionError;
-
-    /// Move an original owned Clock codec failure into the SAME first-stop
-    /// slot before generic key unwind; no Clone/Eq public carrier is changed.
-    fn preserve_clock_identity_failure(
-        &mut self,
-        original: fsl_semantics::model::clock_reference::identity::IdentityError,
-    ) -> super::ModelKeyExpansionError;
-
-    /// Move the original native parse invariant record into the SAME first
-    /// stop, without a generic broken-construction replacement.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_noncanonical_integer(
-        &mut self,
-        original: filament_exact::NonCanonicalInteger,
-    ) -> super::ModelKeyExpansionError;
-
-    /// Preserve the original native decimal writer bound/overflow record.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_integer_decimal_failure(
-        &mut self,
-        original: filament_exact::IntegerDecimalError,
-    ) -> super::ModelKeyExpansionError;
-
-    /// Preserve the original universe normalization error before generic unwind.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_universe_identity_failure(
-        &mut self,
-        original: fsl_semantics::model::normalize::UniverseIdentityError,
-    ) -> super::ModelKeyExpansionError;
-
-    /// Preserve the native empty-object-identity refusal without losing it in None.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_empty_object_identity(
-        &mut self,
-        original: filament_exact::EmptyObjectIdentity,
-    ) -> super::ModelKeyExpansionError;
-
-    fn nodes_equal(
-        &mut self,
-        left: &filament_exact::NodeKey,
-        right: &filament_exact::NodeKey,
-    ) -> Result<bool, super::ModelKeyExpansionError>;
-    fn borrowed_value(&mut self, value: &Value) -> Result<(), super::ModelKeyExpansionError>;
-    fn borrowed_type(
-        &mut self,
-        value_type: &filament_exact::ValueType,
-    ) -> Result<(), super::ModelKeyExpansionError>;
-    fn borrowed_node(
-        &mut self,
-        node: &filament_exact::NodeKey,
-    ) -> Result<(), super::ModelKeyExpansionError>;
 }
 
 /// Actual products retained by the selected package's original paid cache.

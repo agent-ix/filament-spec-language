@@ -12,14 +12,6 @@ use filament_semantic_value::enumeration::{EnumMemberIndex, EnumValue};
 
 impl LogicalValueRetention<'_> {
     #[implements("FR-226-AC-13")]
-    pub(in crate::simulation::protocol::history) fn retain_enum_members(
-        &mut self,
-        index: &EnumMemberIndex,
-    ) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::EnumMembers(index))
-    }
-
-    #[implements("FR-226-AC-13")]
     pub(in crate::simulation::protocol::history) fn mark_enum_members(
         &mut self,
         index: &EnumMemberIndex,
@@ -33,10 +25,10 @@ impl LogicalValueRetention<'_> {
         &self,
         index: &EnumMemberIndex,
     ) -> Result<Option<usize>, ProjectionStop> {
-        work(self.owner, 1)?;
+        work(self.owner)?;
         let mut held = self.seen.iter().enumerate();
         loop {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             let Some((position, held)) = held.next() else {
                 break;
             };
@@ -56,10 +48,10 @@ impl LogicalValueRetention<'_> {
         let held = self.enum_owner_position(index)?;
         if let Some(marked) = self.mark.as_mut() {
             if let Some(position) = held {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 let mut visited = marked.enum_roots.iter();
                 loop {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                     let Some(visited) = visited.next() else { break };
                     if *visited == position {
                         return Ok(());
@@ -82,7 +74,7 @@ impl LogicalValueRetention<'_> {
             self.payload(PAYLOAD)?;
         }
         let owner = self.owner;
-        let mut before = || work(owner, 1);
+        let mut before = || work(owner);
         let entries = index.entries_with_admission(&mut before)?;
         for entry in entries {
             let (variant, member) = entry?;
@@ -114,10 +106,10 @@ impl LogicalValueRetention<'_> {
         )? {
             self.payload(PAYLOAD)?;
             self.payload_sequence::<String>(names.len())?;
-            work(self.owner, 1)?;
+            work(self.owner)?;
             let mut names = names.iter();
             loop {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 let Some(name) = names.next() else { break };
                 self.payload_text(name)?;
             }

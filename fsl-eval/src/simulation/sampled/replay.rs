@@ -389,7 +389,7 @@ pub(crate) fn drawn_step(
         )?;
         let mut weights = Vec::with_capacity(items.len());
         for item in &items {
-            weights.push(numbers.copy(&item.weight)?);
+            weights.push(numbers.copy(item.weight)?);
         }
         let item = items.get(draws.choose(&weights, ctx)?).ok_or_else(broken)?;
         random.push(item.value.checked_copy(ctx.bounds(), ctx.builder())?);
@@ -475,7 +475,7 @@ fn outside_support(system: &ModelSystem<'_>, steps: &[SampledStep]) -> Option<(u
                 !support
                     .items
                     .iter()
-                    .any(|item| same_value(&item.value, value))
+                    .any(|item| same_value(item.value, value))
             })
             .map(|(parameter, _)| (index, parameter))
     })

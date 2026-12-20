@@ -48,12 +48,6 @@ pub(super) enum ProjectionStop {
     Native(ModelKeyError),
     Origins(ReferenceOriginProjectionError),
     ObservationPreparation(fsl_semantics::model::observation::ObservationPreparationError),
-    Environment(filament_semantic_value::declaration::EnvironmentFailure),
-    ClockIdentity(fsl_semantics::model::clock_reference::identity::IdentityError),
-    NonCanonicalInteger(filament_exact::NonCanonicalInteger),
-    IntegerDecimal(filament_exact::IntegerDecimalError),
-    UniverseIdentity(fsl_semantics::model::normalize::UniverseIdentityError),
-    EmptyObjectIdentity(filament_exact::EmptyObjectIdentity),
     Fault(filament_semantic_value::catalog::InternalFault),
 }
 
@@ -80,30 +74,6 @@ impl core::fmt::Debug for ProjectionStop {
             Self::Origins(original) => formatter.debug_tuple("Origins").field(original).finish(),
             Self::ObservationPreparation(original) => formatter
                 .debug_tuple("ObservationPreparation")
-                .field(original)
-                .finish(),
-            Self::Environment(original) => formatter
-                .debug_tuple("Environment")
-                .field(original)
-                .finish(),
-            Self::ClockIdentity(original) => formatter
-                .debug_tuple("ClockIdentity")
-                .field(original)
-                .finish(),
-            Self::NonCanonicalInteger(original) => formatter
-                .debug_tuple("NonCanonicalInteger")
-                .field(original)
-                .finish(),
-            Self::IntegerDecimal(original) => formatter
-                .debug_tuple("IntegerDecimal")
-                .field(original)
-                .finish(),
-            Self::UniverseIdentity(original) => formatter
-                .debug_tuple("UniverseIdentity")
-                .field(original)
-                .finish(),
-            Self::EmptyObjectIdentity(original) => formatter
-                .debug_tuple("EmptyObjectIdentity")
                 .field(original)
                 .finish(),
             Self::Fault(original) => formatter.debug_tuple("Fault").field(original).finish(),

@@ -72,7 +72,7 @@ pub(super) fn classify_using<'locations, 'record>(
     compare: &mut impl FnMut(&Location, &Location) -> Result<bool, super::native::Stop>,
 ) -> Result<super::transfer::Step<&'locations Location, &'record ModelTransition>, WitnessStop> {
     use super::transfer::Step;
-    work(owner, 1)?;
+    work(owner)?;
     match &record.effect {
         Effect::Fence(ordering) if acquires(Some(*ordering)) => Ok(Step::Acquire),
         Effect::Attempt {
@@ -110,7 +110,7 @@ pub(super) fn classify_using<'locations, 'record>(
                 }
                 let mut same = None;
                 for (cell, selected) in record.writes.iter().zip(*unchanged) {
-                    work(owner, 1)?;
+                    work(owner)?;
                     if compare(cell, location)
                         .map_err(|stop| WitnessStop::Comparison(Box::new(stop)))?
                     {
@@ -147,7 +147,7 @@ fn contains_using(
     compare: &mut impl FnMut(&Location, &Location) -> Result<bool, super::native::Stop>,
 ) -> Result<bool, WitnessStop> {
     for value in values {
-        work(owner, 1)?;
+        work(owner)?;
         if compare(value, wanted).map_err(|stop| WitnessStop::Comparison(Box::new(stop)))? {
             return Ok(true);
         }
@@ -162,16 +162,7 @@ pub(super) fn add_pair(
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
     for pair in found.iter() {
-        let Warning::LoadBufferingShape {
-            load: held_load,
-            store: held_store,
-        } = pair;
-        let comparisons = transition_bytes(load)?
-            .checked_add(transition_bytes(store)?)
-            .and_then(|n| n.checked_add(transition_bytes(held_load).ok()?))
-            .and_then(|n| n.checked_add(transition_bytes(held_store).ok()?))
-            .ok_or_else(overflow)?;
-        work(owner, usize::try_from(comparisons).map_err(|_| overflow())?)?;
+        work(owner)?;
         let Warning::LoadBufferingShape {
             load: held_load,
             store: held_store,
@@ -229,7 +220,7 @@ fn acquires(ordering: Option<AccessOrdering>) -> bool {
         Some(AccessOrdering::Acquire | AccessOrdering::AcqRel | AccessOrdering::SeqCst)
     )
 }
-fn work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
+fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
         .bounds()
         .poll()

@@ -67,11 +67,6 @@ fn write_hex(output: &mut impl std::fmt::Write, bytes: &[u8]) -> std::fmt::Resul
     }
     Ok(())
 }
-fn hex_bytes(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
-    write_hex(&mut text, bytes).expect("writing hexadecimal to String succeeds");
-    text
-}
 struct HexBytes<'a>(&'a [u8]);
 impl std::fmt::Display for HexBytes<'_> {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -718,7 +713,7 @@ impl ValueSink for Retained<'_, '_> {
         Ok(object
             .fields
             .get(key)
-            .map(|value| Field::Borrowed(&**value)))
+            .map(|value| Field::Borrowed(value)))
     }
 
     fn declaration_equal(

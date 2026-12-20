@@ -90,34 +90,9 @@ impl QueueEntry<'_> {
         &self,
         owner: &fsl_foundation::budget::DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
-        names(owner, &["delivery", "message", "payload", "type"])?;
-        names(owner, &["instance", "node", "ordinal", "path", "type"])?;
-        names(owner, &["instance", "steps", "type"])?;
-        for text in [
-            self.delivery,
-            self.instance,
-            self.ordinal,
-            self.path_instance,
-            self.message.node(),
-            "queue-entry",
-            "message-occurrence",
-            "thread-path",
-        ] {
-            driver::work(owner, text.len())?;
-        }
-        for (step, ordinal) in self.message.path().steps.iter().zip(self.step_ordinals) {
-            driver::work(owner, ordinal.len())?;
-            match step {
-                PathStep::Branch { node, branch, .. } => {
-                    names(owner, &["branch", "node", "ordinal"])?;
-                    driver::work(owner, node.len())?;
-                    driver::work(owner, branch.len())?;
-                }
-                PathStep::Compensation { template, .. } => {
-                    names(owner, &["ordinal", "template"])?;
-                    driver::work(owner, template.len())?;
-                }
-            }
+        driver::work(owner)?;
+        for _ in &self.message.path().steps {
+            driver::work(owner)?;
         }
         Ok(())
     }
@@ -186,33 +161,13 @@ impl bounded::ValueEnvelope for QueueEntry<'_> {
     }
 }
 
-/// Fixed original ASCII schema names. These input scans and the original
-/// writer's actual adjacent comparisons are admitted before it emits members.
-fn names(
-    owner: &fsl_foundation::budget::DiagnosticBudget,
-    names: &[&str],
-) -> Result<(), ProjectionStop> {
-    for name in names {
-        driver::work(owner, name.len())?;
-    }
-    for pair in names.windows(2) {
-        let units = pair[0]
-            .len()
-            .checked_add(pair[1].len())
-            .and_then(|n| n.checked_add(2))
-            .ok_or_else(driver::overflow)?;
-        driver::work(owner, units)?;
-    }
-    Ok(())
-}
-
 fn decimal(
     value: u64,
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<String, ProjectionStop> {
     let digits = usize::try_from(value.checked_ilog10().map_or(1, |log| log + 1))
         .map_err(|_| driver::overflow())?;
-    driver::work(owner, digits)?;
+    driver::work(owner)?;
     owner
         .retain(256 + u64::try_from(digits).map_err(|_| driver::overflow())?)
         .map_err(ProjectionStop::Owned)?;

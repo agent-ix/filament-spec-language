@@ -207,7 +207,7 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
             let value = self
                 .seams
                 .letters
-                .atom(*atom, self.instance, &states, &mut **self.ctx.borrow_mut())
+                .atom(*atom, self.instance, &states, &mut self.ctx.borrow_mut())
                 .map_err(|stop| match stop {
                     AtomStop::Stopped(stop) => self.record(HyperProductHalt::from(stop)),
                     other => self.record(HyperProductHalt::Atom(other)),
@@ -246,7 +246,7 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
         };
         self.poll()?;
         let labels = self.labels(step)?;
-        let reading = matcher.universal(self.instance, &labels, &mut **self.ctx.borrow_mut());
+        let reading = matcher.universal(self.instance, &labels, &mut self.ctx.borrow_mut());
         self.read(reading)
     }
 
@@ -260,7 +260,7 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
         };
         self.poll()?;
         let labels = self.labels(step)?;
-        let reading = matcher.existential(self.instance, &labels, &mut **self.ctx.borrow_mut());
+        let reading = matcher.existential(self.instance, &labels, &mut self.ctx.borrow_mut());
         self.read(reading)
     }
 
@@ -319,7 +319,7 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
             )))
         })?;
         let expansion = system
-            .successors(model, &mut **self.ctx.borrow_mut())
+            .successors(model, &mut self.ctx.borrow_mut())
             .inspect_err(|stop| {
                 self.record(HyperProductHalt::Expansion {
                     component,

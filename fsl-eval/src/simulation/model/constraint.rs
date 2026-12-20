@@ -127,7 +127,7 @@ impl ModelSystem<'_> {
                     &clause.qualified,
                     &observations,
                     self.types,
-                    &mut **walk.ctx(),
+                    &mut walk.ctx(),
                 )
                 .map_err(|_| stop(BROKEN))?;
             match verdict(
