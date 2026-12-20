@@ -22,7 +22,7 @@ use super::model_operations::{
 fn run(document: &[u8], limits: ModelNormalizationLimits) -> Result<(), Box<UnitIntakeRefusal>> {
     let (unit, packages) = config_unit(document);
     let built = parse_and_build(&unit);
-    admit_unit(&built.selections().models, &packages, limits)
+    crate::kernel::admit_unit(&built.selections().models, &packages, limits)
         .map(|_| ())
         .map_err(Box::new)
 }

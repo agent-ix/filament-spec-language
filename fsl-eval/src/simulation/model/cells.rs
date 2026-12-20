@@ -36,13 +36,17 @@ impl ModelSimState {
     /// The value `cell` holds; `None` when the object is absent or leaves
     /// the field absent.
     pub fn cell(&self, cell: &Cell) -> Option<&Value> {
+        self.retained_cell(cell).map(|value| &**value)
+    }
+
+    /// The retained value `cell` holds, so a copy shares its storage.
+    pub(crate) fn retained_cell(&self, cell: &Cell) -> Option<&StorageBox<Value>> {
         self.state()
             .populations
             .get(&cell.population)?
             .get(cell.key.as_str())?
             .fields
             .get(&cell.field)
-            .map(|value| &**value)
     }
 
     /// This state with `cell` holding `value`; an absent object is left

@@ -27,7 +27,7 @@ fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreig
     });
     let package = read_k2(&valid).expect("filament guard is admitted");
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::default())
+        crate::kernel::normalize(&package, ModelNormalizationLimits::default())
     else {
         panic!("filament guard normalizes");
     };
@@ -76,7 +76,7 @@ fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreig
         machine["clauses"][0]["language"] = json!(language);
         let package = read_k2(&foreign).expect("foreign language passes schema admission");
         let NormalizeOutcome::Refused(errors) =
-            normalize(&package, ModelNormalizationLimits::default())
+            crate::kernel::normalize(&package, ModelNormalizationLimits::default())
         else {
             panic!("foreign transition guard must refuse");
         };
@@ -87,7 +87,7 @@ fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreig
             .remove("guard");
         let package = read_k2(&foreign).expect("non-guard foreign clause is retained");
         let NormalizeOutcome::Completed(view) =
-            normalize(&package, ModelNormalizationLimits::default())
+            crate::kernel::normalize(&package, ModelNormalizationLimits::default())
         else {
             panic!("non-guard foreign clause must normalize");
         };
@@ -1360,7 +1360,7 @@ fn tc1049_view_exposes_machine_scope_and_conformance_by_key() {
     // A second normalization of the package, which no accessor has read: its
     // identities are the baseline for the read view.
     let without_calls = {
-        let (outcome, _) = normalize_with_meter(&package, ModelNormalizationLimits::default());
+        let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
         let NormalizeOutcome::Completed(fresh) = outcome else {
             panic!("normalization must complete");
         };

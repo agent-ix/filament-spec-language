@@ -429,7 +429,7 @@ fn checked(variant: &Variant) -> Admission {
          invariant SysOk using v on M::Sys at current {{ true }}\n{clauses}"
     );
     let built = crate::model_operations::parse_and_build(&unit);
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -446,7 +446,7 @@ fn checked(variant: &Variant) -> Admission {
     .source()
     .reference()
     .clone();
-    let graph = PackageDeclarations::assemble(
+    let graph = crate::kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -512,6 +512,8 @@ impl Admission {
                 },
             },
             limits,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         );
         (admitted, snapshot)
     }
@@ -560,6 +562,8 @@ fn read(variant: &Variant, document: Value) -> Reader {
                 &admission.packages,
                 ModelNormalizationLimits::default(),
                 crate::relationship_navigation::object(&admission.graph, type_name),
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
             )
             .expect("the type has a universe");
             (initial, universe)
@@ -1119,14 +1123,14 @@ fn the_snapshot_built_manifest_is_closed_and_every_stored_end_is_present() {
         let types = admission.graph.scope().types();
         let bundle = reader
             .admitted
-            .bundle(ObservationRole::Current, &source, types)
+            .bundle(ObservationRole::Current, &source, types, &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("a bundle");
         for (relationship, source_name) in [(COMPOSITION, "s1"), (HOUSING, "p1")] {
             for target in reader.targets(relationship, source_name) {
                 assert_eq!(bundle.resolve(&target), Resolution::Present);
             }
         }
-        let manifest = reader.extents().manifest(types).expect("a manifest");
+        let manifest = reader.extents().manifest(types, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest");
         (
             manifest.state(),
             manifest
@@ -1298,6 +1302,8 @@ impl Admission {
                 },
             },
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
     }
 
@@ -1328,14 +1334,14 @@ impl Admission {
         use fsl_semantics::model::observation::{
             admit_frame_invocation, FrameFacts, OperationFacts,
         };
-        let identifier = |text: &str| filament_exact::Identifier::new(text).expect("an identifier");
+        let identifier = |text: &str| crate::kernel::identifier(text).expect("an identifier");
         let selection = self
             .graph
             .resolve_operation(&identifier("M"), &identifier("Pump"), &identifier("rehome"))
             .expect("the operation resolves");
         let (context, frame) = self
             .graph
-            .operation_frame(&selection)
+            .operation_frame(&selection, &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("a clause names the operation, so the package holds its frame");
         let facts = FrameFacts {
             context,
@@ -1357,10 +1363,12 @@ impl Admission {
             },
             &documents.invocation,
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )?;
         let effect = supplied.unwrap_or_else(|| frame.operation().declaration().effect());
         Ok(admitted
-            .check_frame(effect)
+            .check_frame(effect, &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("check 11 does not fault"))
     }
 }
@@ -1788,14 +1796,14 @@ fn a_frame_a_package_declares_with_modifies_of_a_relationship_grants_its_links()
         FrameVerdict::Holds
     );
     // The declared effect names the relationship.
-    let identifier = |text: &str| filament_exact::Identifier::new(text).expect("an identifier");
+    let identifier = |text: &str| crate::kernel::identifier(text).expect("an identifier");
     let selection = admission
         .graph
         .resolve_operation(&identifier("M"), &identifier("Pump"), &identifier("rehome"))
         .expect("the operation resolves");
     let (_, frame) = admission
         .graph
-        .operation_frame(&selection)
+        .operation_frame(&selection, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a frame");
     assert_eq!(
         frame.operation().declaration().effect().modifies,

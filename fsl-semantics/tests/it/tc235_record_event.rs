@@ -366,7 +366,7 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
     }
     let cyclic_package = DomainPackage::new(package.model_selection.clone(), records);
     let (outcome, meter) =
-        normalize_with_meter(&cyclic_package, ModelNormalizationLimits::default());
+        crate::kernel::normalize_with_meter(&cyclic_package, ModelNormalizationLimits::default());
     assert_record_charge_count(&meter, 23);
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("cycle must be refused, got {outcome:?}");
@@ -686,7 +686,7 @@ fn tc235_m21_relationship_sources_and_owner_rules_are_retained() {
     assert_eq!(
         crate::relationship_navigation::navigations(&checked),
         [(
-            filament_exact::ValueType::option(filament_exact::ValueType::Reference(
+            crate::kernel::option_type(filament_exact::ValueType::Reference(
                 crate::relationship_navigation::object(&checked, "Order")
             )),
             key("relationship/Fulfilment-order-Order"),
@@ -879,13 +879,13 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
     .expect("M22 assembly unit parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("M22 assembly unit builds");
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("M22 package admits for assembly");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -1306,7 +1306,7 @@ fn money_value(
     }
     declarations
         .types
-        .record(assembled_composite(declarations, name).key(), fields)
+        .record(assembled_composite(declarations, name).key(), fields, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the record constructs")
 }
 
@@ -1353,11 +1353,11 @@ fn qsl_732_composite_subtype_is_admitted_at_its_parent_slot_only() {
     let unrelated = money_value(&declarations, "M::Discount", false);
 
     assert_eq!(
-        types.admits(&ValueType::Composite(money.clone()), &child),
+        types.admits(&ValueType::Composite(money.clone()), &child, &crate::kernel::bounds(), &crate::kernel::storage()),
         Ok(true)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(taxed.clone()), &child),
+        types.admits(&ValueType::Composite(taxed.clone()), &child, &crate::kernel::bounds(), &crate::kernel::storage()),
         Ok(true)
     );
     // The child keeps its own identity when admitted at the parent's slot.
@@ -1367,23 +1367,23 @@ fn qsl_732_composite_subtype_is_admitted_at_its_parent_slot_only() {
     assert_eq!(record.declaration(), &taxed);
 
     assert_eq!(
-        types.admits(&ValueType::Composite(taxed.clone()), &parent),
+        types.admits(&ValueType::Composite(taxed.clone()), &parent, &crate::kernel::bounds(), &crate::kernel::storage()),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(money.clone()), &unrelated),
+        types.admits(&ValueType::Composite(money.clone()), &unrelated, &crate::kernel::bounds(), &crate::kernel::storage()),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(taxed.clone()), &unrelated),
+        types.admits(&ValueType::Composite(taxed.clone()), &unrelated, &crate::kernel::bounds(), &crate::kernel::storage()),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(discount.clone()), &child),
+        types.admits(&ValueType::Composite(discount.clone()), &child, &crate::kernel::bounds(), &crate::kernel::storage()),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(discount.clone()), &parent),
+        types.admits(&ValueType::Composite(discount.clone()), &parent, &crate::kernel::bounds(), &crate::kernel::storage()),
         Ok(false)
     );
 }
@@ -1480,13 +1480,13 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
             .collect();
         declarations
             .types
-            .record(composite.key(), slots)
+            .record(composite.key(), slots, &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("the record constructs")
     };
     let child = build("M::TaxedMoney", Some(20));
     let parent = build("M::Money", None);
 
-    assert_eq!(declarations.types.admits(&total_type, &child), Ok(true));
+    assert_eq!(declarations.types.admits(&total_type, &child, &crate::kernel::bounds(), &crate::kernel::storage()), Ok(true));
     let Value::Composite(record) = &child else {
         panic!("t is a composite value");
     };

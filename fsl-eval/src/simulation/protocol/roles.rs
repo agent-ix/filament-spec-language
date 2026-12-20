@@ -117,8 +117,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     frame.resize_with(self.program.slots.len(), || None);
                     let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
                     let supply = package
-                        .supply_for_slot(slot, binders, Some(&observation))
-                        .map_err(|_| super::broken())?;
+                        .supply_for_slot(slot, binders, Some(&observation), ctx)
+                        .map_err(super::program_stop)?;
                     let result = self
                         .evaluator
                         .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)
@@ -473,8 +473,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 *trigger = Some(record.checked_copy(ctx.bounds(), ctx.builder())?);
                 let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
                 let supply = package
-                    .supply_for_slot(slot, binders, Some(&observation))
-                    .map_err(|_| super::broken())?;
+                    .supply_for_slot(slot, binders, Some(&observation), ctx)
+                    .map_err(super::program_stop)?;
                 match self
                     .evaluator
                     .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)

@@ -75,7 +75,7 @@ fn plain_peek() -> Value {
 }
 
 fn identifier(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    crate::kernel::identifier(text).expect("an identifier")
 }
 
 /// The population domain `model::population` keys.

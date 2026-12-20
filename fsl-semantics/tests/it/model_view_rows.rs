@@ -189,13 +189,13 @@ impl Model {
 }
 
 fn type_id(at: usize) -> EffectiveId {
-    effective_id_of(None, &type_key(at))
+    effective_id_of(None, &type_key(at), &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing")
 }
 
 fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     let model = Model::new(shapes);
     let (outcome, meter) =
-        normalize_with_meter(&model.package(), ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&model.package(), ModelNormalizationLimits::UNLIMITED);
     let view = match outcome {
         NormalizeOutcome::Completed(view) => view,
         // Two redefiners of one target that neither dominates the other.
@@ -224,7 +224,7 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     }
     prop_assert!(view.validate_order().is_ok());
     for (position, entry) in owned.iter().enumerate() {
-        prop_assert_eq!(&entry.effective_id, &entry.preimage.identity());
+        prop_assert_eq!(&entry.effective_id, &entry.preimage.identity(&crate::kernel::bounds(), &crate::kernel::storage()));
         prop_assert!(entry.preimage.validate_derivation_detail().is_ok());
         let got = declarations.get(position).map(|found| found.to_entry());
         prop_assert_eq!(got.as_ref(), Some(entry));
@@ -245,8 +245,8 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     prop_assert_eq!(types.len(), model.parents.len());
 
     // An owner the view does not hold, or a member identity, owns nothing.
-    let foreign = effective_id_of(None, &DeclarationKey::fixture("model.Foreign"));
-    let member = effective_id_of(Some(type_id(0)), &field_key(0));
+    let foreign = effective_id_of(None, &DeclarationKey::fixture("model.Foreign"), &crate::kernel::bounds(), &crate::kernel::storage());
+    let member = effective_id_of(Some(type_id(0)), &field_key(0), &crate::kernel::bounds(), &crate::kernel::storage());
     for owner in [&foreign, &member] {
         prop_assert_eq!(declarations.members_of(owner).count(), 0);
         prop_assert_eq!(Declarations::from(&owned).members_of(owner).count(), 0);
@@ -329,7 +329,7 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
                     expected.push((
                         RULE_INHERIT.identity,
                         vec![type_key(parent), field_key(member)],
-                        Some(effective_id_of(Some(type_id(parent)), &field_key(member))),
+                        Some(effective_id_of(Some(type_id(parent)), &field_key(member), &crate::kernel::bounds(), &crate::kernel::storage())),
                     ));
                 }
             }

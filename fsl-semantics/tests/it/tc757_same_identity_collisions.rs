@@ -101,7 +101,7 @@ fn two_parameters_sharing_an_identity_are_conflicting_binding() {
 fn assert_admitted(document: &Value) {
     let package = read_k2(document)
         .unwrap_or_else(|refusals| panic!("distinct identities are admitted, got {refusals:?}"));
-    let (outcome, _meter) = normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, _meter) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     assert!(
         matches!(outcome, NormalizeOutcome::Completed(_)),
         "distinct identities are admitted, got {outcome:?}"

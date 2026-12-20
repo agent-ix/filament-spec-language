@@ -141,7 +141,8 @@ impl NotSimulated {
         }
     }
 
-    /// Preserve an initial constructor's actual typed refusal.
+    /// Preserve an initial constructor's actual typed refusal; a kernel stop
+    /// stays the stop.
     pub(crate) fn initial(refusal: crate::simulation::protocol::ProtocolRefusal) -> Self {
         match refusal {
             crate::simulation::protocol::ProtocolRefusal::InitialStop(stop)

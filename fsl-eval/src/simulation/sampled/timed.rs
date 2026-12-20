@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-253/FR-254: exact conditioning of timed delay laws over enabled windows.
 
+use std::cmp::Ordering;
+
 use filament_checked::model::probabilistic::DelayDistribution;
-use filament_exact::{Integer, NonZeroInteger, Rational};
+use filament_exact::{Integer, Rational, Stop, StorageBox};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
-use super::super::bounds::{exp_neg, ln, significant_floor};
-use super::super::choice::{uniform_grid_value, weighted_choice_counted, ChoicePoint};
+use super::super::bounds::{exp_neg, ln, significant_floor, BoundsFailure};
+use super::super::choice::{
+    uniform_grid_value, weighted_choice_counted, ChoicePoint, WeightsRefusal,
+};
 use super::super::model::DelayInterval;
+use super::held;
+use crate::context::EvalContext;
+use crate::temporal::Numbers;
 
 /// Why a delay law has no supported draw in an enabled window.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -33,6 +40,9 @@ pub enum TimedDelayRefusal {
     /// An exact-arithmetic invariant broke.
     #[error("internal fault: {0:?}")]
     Internal(InternalFault),
+    /// The draw stopped under its bounds before it settled.
+    #[error("the delay draw stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 impl From<InternalFault> for TimedDelayRefusal {
@@ -41,15 +51,30 @@ impl From<InternalFault> for TimedDelayRefusal {
     }
 }
 
+impl From<Stop> for TimedDelayRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl From<BoundsFailure> for TimedDelayRefusal {
+    fn from(failure: BoundsFailure) -> Self {
+        match failure {
+            BoundsFailure::Fault(fault) => Self::Internal(fault),
+            BoundsFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
 /// One delay drawn from a law, and what drawing it used.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TimedDelayDraw {
     /// The drawn delay.
-    pub delay: Rational,
+    pub delay: StorageBox<Rational>,
     /// The probability of this draw: a discrete delay's weight over the
     /// enabled weights, `1/n` over `n` points, `2^-q` on the grid, and 1
     /// where the delay is determined.
-    pub probability: Rational,
+    pub probability: StorageBox<Rational>,
     /// Whether the draw used the sampler choice it was given, so the next
     /// draw or tie-break takes the next choice index.
     pub consumed_choice: bool,
@@ -57,60 +82,99 @@ pub struct TimedDelayDraw {
 
 impl TimedDelayDraw {
     /// A delay the law and the windows determine, with no choice.
-    fn determined(delay: Rational) -> Self {
-        Self {
-            delay,
-            probability: Rational::from_integer(Integer::one()),
+    fn determined(delay: Rational, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            delay: held(delay, ctx)?,
+            probability: held(Numbers::of(ctx).one()?, ctx)?,
             consumed_choice: false,
-        }
+        })
     }
 
     /// A delay taken from the grid value of one choice. At `q = 0` the grid
     /// is the one value 0 and no choice is used.
-    fn on_grid(delay: Rational, q: u32) -> Self {
-        Self {
-            delay,
-            probability: Rational::from_integer(Integer::one())
-                .divided_by_power_of_two(u64::from(q)),
+    fn on_grid(delay: Rational, q: u32, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            delay: held(delay, ctx)?,
+            probability: held(grid_step(q, 0, &Numbers::of(ctx))?, ctx)?,
             consumed_choice: q > 0,
-        }
+        })
     }
+}
+
+/// `2^-(q + extra)`, the spacing of the delay grid of `q` refined `extra`
+/// times. Callers reach it only after [`grid`] admitted `q`, so the doubling
+/// runs at most 257 times.
+fn grid_step(q: u32, extra: u32, numbers: &Numbers<'_>) -> Result<Rational, Stop> {
+    let mut power = Integer::one();
+    for _ in 0..q.saturating_add(extra) {
+        power = numbers.integer_add(&power, &power)?;
+    }
+    numbers.ratio(&Integer::one(), &power)
 }
 
 /// Draw one exact delay from `distribution` conditioned on the union of
 /// `windows`, using `at` as its one sampler choice (FR-253/FR-254). The
 /// delay returned is always one the windows include.
+///
+/// # Errors
+///
+/// A [`TimedDelayRefusal`] where the law has no supported draw in the
+/// windows; [`TimedDelayRefusal::Stopped`] where the exact arithmetic stops
+/// under the bounds of `ctx`.
 #[implements("FSpec-FR-420-AC-2")]
 pub fn draw_timed_delay(
     distribution: &DelayDistribution,
     windows: &[DelayInterval],
     at: ChoicePoint,
     q: u32,
+    ctx: &EvalContext<'_>,
 ) -> Result<TimedDelayDraw, TimedDelayRefusal> {
+    let numbers = Numbers::of(ctx);
     match distribution {
         DelayDistribution::Discrete(support) => {
-            let (delays, weights): (Vec<_>, Vec<_>) = support
-                .iter()
-                .filter(|(delay, _)| windows.iter().any(|window| window.contains(delay)))
-                .map(|(delay, weight)| (delay, weight.clone()))
-                .unzip();
-            draw_listed(&delays, &weights, at)
+            let mut delays = Vec::new();
+            let mut weights = Vec::new();
+            for (delay, weight) in support {
+                let mut enabled = false;
+                for window in windows {
+                    if window.contains(delay, ctx)? {
+                        enabled = true;
+                        break;
+                    }
+                }
+                if enabled {
+                    delays.push(delay);
+                    weights.push(numbers.copy(weight)?);
+                }
+            }
+            draw_listed(&delays, &weights, at, ctx)
         }
-        DelayDistribution::Uniform => draw_uniform(&ranges(windows, None)?, at, q),
+        DelayDistribution::Uniform => draw_uniform(&ranges(windows, None, ctx)?, at, q, ctx),
         DelayDistribution::UniformRange { lower, upper } => {
-            let ranges = ranges(windows, Some((lower, upper)))?;
+            let ranges = ranges(windows, Some((lower, upper)), ctx)?;
             // A law over `[a, b]` with `a < b` has no mass on points alone.
-            if lower < upper && !ranges.iter().any(DelayInterval::has_length) {
+            if numbers.order(lower, upper)? == Ordering::Less && !any_length(&ranges, ctx)? {
                 return Err(TimedDelayRefusal::NoMass);
             }
-            draw_uniform(&ranges, at, q)
+            draw_uniform(&ranges, at, q, ctx)
         }
         DelayDistribution::Exponential { rate } => {
-            let ranges = ranges(windows, None)?;
-            let delay = conditioned_exponential(rate, &ranges, &grid(at, q)?, q)?;
-            Ok(TimedDelayDraw::on_grid(delay, q))
+            let ranges = ranges(windows, None, ctx)?;
+            let u = grid(at, q, ctx)?;
+            let delay = conditioned_exponential(rate, &ranges, &u, q, ctx)?;
+            Ok(TimedDelayDraw::on_grid(delay, q, ctx)?)
         }
     }
+}
+
+/// Whether any of `ranges` has positive length.
+fn any_length(ranges: &[DelayInterval], ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+    for range in ranges {
+        if range.has_length(ctx)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Draw one of finitely many `delays` by exact `weights`; one delay uses no
@@ -119,26 +183,33 @@ fn draw_listed(
     delays: &[&Rational],
     weights: &[Rational],
     at: ChoicePoint,
+    ctx: &EvalContext<'_>,
 ) -> Result<TimedDelayDraw, TimedDelayRefusal> {
+    let numbers = Numbers::of(ctx);
     if let [delay] = delays {
-        return Ok(TimedDelayDraw::determined((*delay).clone()));
+        return Ok(TimedDelayDraw::determined(numbers.copy(delay)?, ctx)?);
     }
     if delays.is_empty() {
         return Err(TimedDelayRefusal::NoMass);
     }
-    let (selected, _) = weighted_choice_counted(at, weights);
-    let index = selected.map_err(|_| TimedDelayRefusal::NoMass)?;
+    let (selected, _) = weighted_choice_counted(at, weights, ctx.bounds(), ctx.builder());
+    let index = selected.map_err(|refusal| match refusal {
+        WeightsRefusal::Stopped(stop) => TimedDelayRefusal::Stopped(stop),
+        _ => TimedDelayRefusal::NoMass,
+    })?;
     let (Some(delay), Some(weight)) = (delays.get(index), weights.get(index)) else {
         return Err(TimedDelayRefusal::NoMass);
     };
-    let total = weights
-        .iter()
-        .fold(Rational::from_integer(Integer::zero()), |sum, weight| {
-            sum.add(weight)
-        });
+    let mut total = numbers.zero()?;
+    for weight in weights {
+        total = numbers.add(&total, weight)?;
+    }
+    let probability = numbers
+        .div(weight, &total)?
+        .ok_or(TimedDelayRefusal::NoMass)?;
     Ok(TimedDelayDraw {
-        delay: (*delay).clone(),
-        probability: weight.div(&total).ok_or(TimedDelayRefusal::NoMass)?,
+        delay: held(numbers.copy(delay)?, ctx)?,
+        probability: held(probability, ctx)?,
         consumed_choice: true,
     })
 }
@@ -148,95 +219,120 @@ fn draw_listed(
 fn ranges(
     windows: &[DelayInterval],
     clip: Option<(&Rational, &Rational)>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<DelayInterval>, TimedDelayRefusal> {
-    let clip = clip.map(|(a, b)| DelayInterval::closed(a.clone(), b.clone()));
-    let ranges: Vec<_> = windows
-        .iter()
-        .map(|window| {
-            clip.as_ref()
-                .map_or_else(|| window.clone(), |clip| window.meet(clip))
-        })
-        .filter(|range| !range.is_empty())
-        .collect();
+    let clip = match clip {
+        Some((lower, upper)) => Some(DelayInterval::closed(lower, upper, ctx)?),
+        None => None,
+    };
+    let mut ranges = Vec::with_capacity(windows.len());
+    for window in windows {
+        let range = match &clip {
+            Some(clip) => window.meet(clip, ctx)?,
+            None => window.clone(),
+        };
+        if !range.is_empty(ctx)? {
+            ranges.push(range);
+        }
+    }
     if ranges.is_empty() {
         Err(TimedDelayRefusal::NoMass)
     } else {
-        Ok(DelayInterval::union(ranges))
+        Ok(DelayInterval::union(ranges, ctx)?)
     }
 }
 
 /// `delay`, or where it is at or past an excluded end of `range`, the delay
 /// `2^-(q+1)` of the range's length inside that end (`unbounded` stands for
 /// the length of an unbounded range). An included end is kept.
-fn inside(delay: Rational, range: &DelayInterval, q: u32, unbounded: &Rational) -> Rational {
+fn inside(
+    delay: Rational,
+    range: &DelayInterval,
+    q: u32,
+    unbounded: &Rational,
+    ctx: &EvalContext<'_>,
+) -> Result<Rational, Stop> {
+    let numbers = Numbers::of(ctx);
     let (lower, lower_closed) = range.lower();
     let upper = range.upper();
-    let length = upper.map_or_else(|| unbounded.clone(), |(upper, _)| upper.sub(lower));
-    let step = length.divided_by_power_of_two(u64::from(q) + 1);
-    if delay <= *lower {
+    let length = match upper {
+        Some((upper, _)) => numbers.sub(upper, lower)?,
+        None => numbers.copy(unbounded)?,
+    };
+    let step = numbers.mul(&length, &grid_step(q, 1, &numbers)?)?;
+    if numbers.order(&delay, lower)? != Ordering::Greater {
         return if lower_closed {
-            lower.clone()
+            numbers.copy(lower)
         } else {
-            lower.add(&step)
+            numbers.add(lower, &step)
         };
     }
     match upper {
-        Some((upper, closed)) if delay >= *upper => {
+        Some((upper, closed)) if numbers.order(&delay, upper)? != Ordering::Less => {
             if closed {
-                upper.clone()
+                numbers.copy(upper)
             } else {
-                upper.sub(&step)
+                numbers.sub(upper, &step)
             }
         }
-        _ => delay,
+        _ => Ok(delay),
     }
 }
 
-const GRID_DIVISOR: InternalFault = InternalFault::new("timed-delay", "nonzero-grid-divisor");
-
-/// `floor(value · 2^q)`, the index of the greatest multiple of `2^-q` that is
-/// at most `value`, and whether `value` is itself that multiple.
-fn grid_floor(value: &Rational, q: u32) -> Result<(Integer, bool), TimedDelayRefusal> {
-    let divisor = NonZeroInteger::try_from(value.denominator()).map_err(|_| GRID_DIVISOR)?;
-    let (index, remainder) = value
-        .numerator()
-        .shifted_left(u64::from(q))
-        .div_mod_floor(divisor);
-    Ok((index, remainder.is_zero()))
+/// The greatest multiple of `step` that is at most `value`, and whether
+/// `value` is itself that multiple.
+fn grid_floor(
+    value: &Rational,
+    step: &Rational,
+    numbers: &Numbers<'_>,
+) -> Result<(Rational, bool), TimedDelayRefusal> {
+    let scaled = numbers.div(value, step)?.ok_or(GRID_DIVISOR)?;
+    let (index, remainder) = numbers.floor_divide(scaled.numerator(), scaled.denominator())?;
+    let point = numbers.mul(&numbers.rational(&index)?, step)?;
+    Ok((point, remainder.is_zero()))
 }
+
+const GRID_DIVISOR: InternalFault = InternalFault::new("timed-delay", "nonzero-grid-divisor");
 
 /// `delay` of an exponential law, which `inside` has moved into `range`,
 /// rounded up to a multiple of `2^-q`. A result outside `range` becomes the
 /// greatest multiple of `2^-q` inside it, and a range with none refuses
 /// (FSpec FR-420 "Delay from the grid value").
 #[implements("FSpec-FR-420-AC-17", "FSpec-FR-420-AC-18")]
-fn on_grid(delay: Rational, range: &DelayInterval, q: u32) -> Result<Rational, TimedDelayRefusal> {
-    let one = Integer::one();
-    let at = |index: &Integer| {
-        Rational::from_integer(index.clone()).divided_by_power_of_two(u64::from(q))
+fn on_grid(
+    delay: Rational,
+    range: &DelayInterval,
+    q: u32,
+    ctx: &EvalContext<'_>,
+) -> Result<Rational, TimedDelayRefusal> {
+    let numbers = Numbers::of(ctx);
+    let step = grid_step(q, 0, &numbers)?;
+    let (floor, exact) = grid_floor(&delay, &step, &numbers)?;
+    let rounded = if exact {
+        floor
+    } else {
+        numbers.add(&floor, &step)?
     };
-    let (floor, exact) = grid_floor(&delay, q)?;
-    let up = if exact { floor } else { floor.add(&one) };
-    let rounded = at(&up);
     let Some((upper, closed)) = range.upper() else {
         return Ok(rounded);
     };
-    if rounded < *upper || (rounded == *upper && closed) {
-        return Ok(rounded);
+    match numbers.order(&rounded, upper)? {
+        Ordering::Less => return Ok(rounded),
+        Ordering::Equal if closed => return Ok(rounded),
+        Ordering::Equal | Ordering::Greater => {}
     }
     // The greatest multiple at or below the upper end, below it if excluded.
-    let (floor, exact) = grid_floor(upper, q)?;
-    let last = if exact && !closed {
-        floor.sub(&one)
+    let (floor, exact) = grid_floor(upper, &step, &numbers)?;
+    let point = if exact && !closed {
+        numbers.sub(&floor, &step)?
     } else {
         floor
     };
-    let point = at(&last);
     let (lower, lower_closed) = range.lower();
-    if point > *lower || (point == *lower && lower_closed) {
-        Ok(point)
-    } else {
-        Err(TimedDelayRefusal::NoGridPoint)
+    match numbers.order(&point, lower)? {
+        Ordering::Greater => Ok(point),
+        Ordering::Equal if lower_closed => Ok(point),
+        Ordering::Equal | Ordering::Less => Err(TimedDelayRefusal::NoGridPoint),
     }
 }
 
@@ -244,18 +340,24 @@ fn draw_uniform(
     ranges: &[DelayInterval],
     at: ChoicePoint,
     q: u32,
+    ctx: &EvalContext<'_>,
 ) -> Result<TimedDelayDraw, TimedDelayRefusal> {
     if ranges.iter().any(|range| range.upper().is_none()) {
         return Err(TimedDelayRefusal::UnboundedUniform);
     }
-    if ranges.iter().any(DelayInterval::has_length) {
-        let delay = conditioned_uniform(ranges, &grid(at, q)?, q)?;
-        return Ok(TimedDelayDraw::on_grid(delay, q));
+    if any_length(ranges, ctx)? {
+        let u = grid(at, q, ctx)?;
+        let delay = conditioned_uniform(ranges, &u, q, ctx)?;
+        return Ok(TimedDelayDraw::on_grid(delay, q, ctx)?);
     }
     // A set of zero length is uniform over its points.
+    let numbers = Numbers::of(ctx);
     let points: Vec<_> = ranges.iter().map(|range| range.lower().0).collect();
-    let weights = vec![Rational::from_integer(Integer::one()); points.len()];
-    draw_listed(&points, &weights, at)
+    let mut weights = Vec::with_capacity(points.len());
+    for _ in &points {
+        weights.push(numbers.one()?);
+    }
+    draw_listed(&points, &weights, at, ctx)
 }
 
 /// The uniform law over the bounded `ranges` at the grid value `u` in
@@ -265,31 +367,37 @@ fn conditioned_uniform(
     ranges: &[DelayInterval],
     u: &Rational,
     q: u32,
+    ctx: &EvalContext<'_>,
 ) -> Result<Rational, TimedDelayRefusal> {
-    let long: Vec<_> = ranges
-        .iter()
-        .filter(|range| range.has_length())
-        .filter_map(|range| {
-            let (upper, _) = range.upper()?;
-            Some((range, upper.sub(range.lower().0)))
-        })
-        .collect();
-    let zero = Rational::from_integer(Integer::zero());
-    let total = long
-        .iter()
-        .fold(zero.clone(), |sum, (_, length)| sum.add(length));
-    let mut remaining = total.mul(u);
-    for (range, length) in long {
-        if remaining <= length {
-            return Ok(inside(range.lower().0.add(&remaining), range, q, &zero));
+    let numbers = Numbers::of(ctx);
+    let mut long = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if !range.has_length(ctx)? {
+            continue;
         }
-        remaining = remaining.sub(&length);
+        if let Some((upper, _)) = range.upper() {
+            long.push((range, numbers.sub(upper, range.lower().0)?));
+        }
+    }
+    let zero = numbers.zero()?;
+    let mut total = numbers.zero()?;
+    for (_, length) in &long {
+        total = numbers.add(&total, length)?;
+    }
+    let mut remaining = numbers.mul(&total, u)?;
+    for (range, length) in long {
+        if numbers.order(&remaining, &length)? != Ordering::Greater {
+            let delay = numbers.add(range.lower().0, &remaining)?;
+            return Ok(inside(delay, range, q, &zero, ctx)?);
+        }
+        remaining = numbers.sub(&remaining, &length)?;
     }
     Err(TimedDelayRefusal::NoMass)
 }
 
-fn grid(at: ChoicePoint, q: u32) -> Result<Rational, TimedDelayRefusal> {
-    uniform_grid_value(at, q).ok_or(TimedDelayRefusal::GridExponent { q })
+fn grid(at: ChoicePoint, q: u32, ctx: &EvalContext<'_>) -> Result<Rational, TimedDelayRefusal> {
+    uniform_grid_value(at, q, ctx.bounds(), ctx.builder())?
+        .ok_or(TimedDelayRefusal::GridExponent { q })
 }
 
 /// The significant bits a conditioned survival value keeps, rounded down so
@@ -310,55 +418,67 @@ fn conditioned_exponential(
     ranges: &[DelayInterval],
     u: &Rational,
     q: u32,
+    ctx: &EvalContext<'_>,
 ) -> Result<Rational, TimedDelayRefusal> {
+    let numbers = Numbers::of(ctx);
     // A continuous law has no mass on points.
-    let ranges: Vec<_> = ranges.iter().filter(|range| range.has_length()).collect();
-    let Some(first) = ranges.first().map(|range| range.lower().0) else {
+    let mut long = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if range.has_length(ctx)? {
+            long.push(range);
+        }
+    }
+    let Some(first) = long.first().map(|range| range.lower().0) else {
         return Err(TimedDelayRefusal::NoMass);
     };
-    let unbounded = Rational::from_integer(Integer::one())
-        .div(rate)
-        .ok_or(TimedDelayRefusal::NoMass)?;
-    let survival = |at: &Rational| -> Result<Rational, TimedDelayRefusal> {
-        Ok(exp_neg(&rate.mul(&at.sub(first)))?.lower)
+    let one = numbers.one()?;
+    let zero = numbers.zero()?;
+    let unbounded = numbers.div(&one, rate)?.ok_or(TimedDelayRefusal::NoMass)?;
+    let survival = |at: &Rational| -> Result<StorageBox<Rational>, TimedDelayRefusal> {
+        let elapsed = numbers.sub(at, first)?;
+        Ok(exp_neg(&numbers.mul(rate, &elapsed)?, ctx.bounds(), ctx.builder())?.lower)
     };
-    let zero = Rational::from_integer(Integer::zero());
-    let one = Rational::from_integer(Integer::one());
-    let mut intervals = Vec::with_capacity(ranges.len());
-    let mut total = zero.clone();
-    for range in ranges {
+    let mut intervals = Vec::with_capacity(long.len());
+    let mut total = numbers.zero()?;
+    for range in long {
         let from = survival(range.lower().0)?;
         let to = match range.upper() {
             Some((upper, _)) => survival(upper)?,
-            None => zero.clone(),
+            None => held(numbers.zero()?, ctx)?,
         };
-        total = total.add(&from.sub(&to));
+        total = numbers.add(&total, &numbers.sub(&from, &to)?)?;
         intervals.push((range, from, to));
     }
     // A single unbounded interval needs no exponential: its survival value
     // is exactly `1 - u`.
     let exact = intervals.len() == 1 && intervals[0].0.upper().is_none();
-    let mut remaining = total.mul(u);
+    let mut remaining = numbers.mul(&total, u)?;
     let last = intervals.len() - 1;
     for (index, (range, from, to)) in intervals.into_iter().enumerate() {
-        let mass = from.sub(&to);
-        if remaining > mass && index < last {
-            remaining = remaining.sub(&mass);
+        let mass = numbers.sub(&from, &to)?;
+        if numbers.order(&remaining, &mass)? == Ordering::Greater && index < last {
+            remaining = numbers.sub(&remaining, &mass)?;
             continue;
         }
-        let mut value = from.sub(&remaining);
-        if value <= zero {
+        let mut value = numbers.sub(&from, &remaining)?;
+        if numbers.order(&value, &zero)? != Ordering::Greater {
             // Only a bounded interval's far end is left within the precision.
             let (upper, _) = range.upper().ok_or(TimedDelayRefusal::NoMass)?;
-            return on_grid(inside(upper.clone(), range, q, &unbounded), range, q);
+            let end = inside(numbers.copy(upper)?, range, q, &unbounded, ctx)?;
+            return on_grid(end, range, q, ctx);
         }
         if !exact {
-            value = significant_floor(&value, SURVIVAL_BITS)?;
+            value = significant_floor(&value, SURVIVAL_BITS, ctx.bounds(), ctx.builder())?;
         }
-        let inverse = one.div(&value).ok_or(TimedDelayRefusal::NoMass)?;
-        let elapsed = ln(&inverse)?.upper;
-        let delay = first.add(&elapsed.div(rate).ok_or(TimedDelayRefusal::NoMass)?);
-        return on_grid(inside(delay, range, q, &unbounded), range, q);
+        let inverse = numbers
+            .div(&one, &value)?
+            .ok_or(TimedDelayRefusal::NoMass)?;
+        let elapsed = ln(&inverse, ctx.bounds(), ctx.builder())?.upper;
+        let elapsed = numbers
+            .div(&elapsed, rate)?
+            .ok_or(TimedDelayRefusal::NoMass)?;
+        let delay = numbers.add(first, &elapsed)?;
+        return on_grid(inside(delay, range, q, &unbounded, ctx)?, range, q, ctx);
     }
     Err(TimedDelayRefusal::NoMass)
 }
