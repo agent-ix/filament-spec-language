@@ -10,6 +10,7 @@
 //! message text.
 
 use super::*;
+use fsl_replay_base::test_support::prelude::*;
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
@@ -283,10 +284,15 @@ fn tc_1028_a_wrong_native_kind_is_refused_before_the_call() {
         ),
         ("W5", "txt", vec![string("abc")], 0),
     ] {
+        let context = FixtureContext::new();
         let assignments = |compiled: &ComposedUnit| {
             values
                 .iter()
-                .cloned()
+                .map(|value| {
+                    value
+                        .checked_copy(context.bounds(), context.storage())
+                        .expect("the fixture witness value copies within bounds")
+                })
                 .enumerate()
                 .map(|(index, value)| CanonicalAssignment {
                     parameter: parameter(compiled, function, index),
@@ -332,6 +338,7 @@ fn pairs(n: usize) -> String {
 /// arm and from the `Witness` arm.
 fn text_calls(function: &str, text: &str) -> [(&'static str, ReplayRequestWire); 2] {
     let value = WitnessValue::Text(text.to_owned());
+    let context = FixtureContext::new();
     let compiled = spine(
         UNIT,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
@@ -342,7 +349,9 @@ fn text_calls(function: &str, text: &str) -> [(&'static str, ReplayRequestWire);
         name(&[function]),
         ReplaySource::Input(vec![CanonicalAssignment {
             parameter: parameter(&compiled, function, 0),
-            value: value.clone(),
+            value: value
+                .checked_copy(context.bounds(), context.storage())
+                .expect("the fixture witness value copies within bounds"),
         }]),
     );
     [

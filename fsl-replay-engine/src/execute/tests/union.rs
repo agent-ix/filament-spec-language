@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 use filament_exact::{compare_keys, ValueLimits, Value, ValueType};
 use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedLimitKind, SuppliedPhase};
 use fsl_semantics::check::union_fixture as fixture;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use super::{
@@ -23,7 +24,7 @@ use crate::execute::argument::{convert_arguments_in, ReferenceModel, Stopped};
 
 /// An integer inside a value text, which reads back as an exact integer.
 fn int(number: i64) -> WitnessValue {
-    WitnessValue::ExactInteger(filament_exact::Integer::from(number))
+    WitnessValue::ExactInteger(fixture_integer_value(i128::from(number)))
 }
 
 fn union(name: &str, member: &str, components: Vec<WitnessValue>) -> WitnessValue {
@@ -53,20 +54,30 @@ fn convert(
     limits: &ValueLimits,
 ) -> Result<Value, Stopped> {
     let types = fixture::types(fsl_replay_base::test_support::fixture_effective(9));
+    let context = FixtureContext::new().with_limits(*limits);
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        context.bounds().clone(),
+        context.storage().clone(),
+    )
+    .expect("a bounded supplied run");
     convert_arguments_in(
         &types,
         Vec::new(),
         std::slice::from_ref(declared),
         std::slice::from_ref(value),
-        limits,
-        &mut default_run(),
+        &mut run,
         &ReferenceModel::unselected(),
     )
     .map(|mut converted| converted.values.remove(0))
 }
 
 fn equal(left: &Value, right: &Value) -> bool {
-    compare_keys(left, right) == Some(Ordering::Equal)
+    let context = FixtureContext::new();
+    matches!(
+        compare_keys(left, right, context.bounds(), context.storage()),
+        Ok(Some(Ordering::Equal))
+    )
 }
 
 /// Run `body` on a thread with a 512 KiB stack.
@@ -153,7 +164,11 @@ fn a_ten_thousand_level_witness_tree_converts_and_is_bounded_by_occurrences() {
         let witness = tree(10_000);
         let kernel = convert(&declared, &witness, &UNLIMITED).expect("any depth converts");
         assert!(equal(&kernel, &fixture::tree(10_000)));
-        assert!(equal(&kernel, &kernel.clone()));
+        let context = FixtureContext::new();
+        let copied = kernel
+            .checked_copy(context.bounds(), context.storage())
+            .expect("the fixture value copies within bounds");
+        assert!(equal(&kernel, &copied));
 
         let limits = |value_occurrences| ValueLimits {
             value_occurrences,
@@ -211,11 +226,12 @@ fn a_union_input_evaluates_a_checked_case_through_replay() {
         (supplied("Rect", vec![int(2), int(3)]), true),
         (supplied("Rect", vec![int(1), int(2)]), false),
     ] {
+        let description = format!("{value:?}");
         let request = request(
             SHAPE_UNIT.as_bytes(),
             &compiled,
             name(&["big"]),
-            typed_input(parameter(&compiled, "big", 0), value.clone()),
+            typed_input(parameter(&compiled, "big", 0), value),
         );
         let ReplayResult::Input(result) =
             replay(request, ReplayLimits::default()).expect("the replay runs")
@@ -225,7 +241,7 @@ fn a_union_input_evaluates_a_checked_case_through_replay() {
         assert_eq!(
             result.value(),
             Some(EvaluatedValue::Boolean(expected)),
-            "{value:?}"
+            "{description}"
         );
     }
 }
