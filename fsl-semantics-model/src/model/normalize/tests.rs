@@ -1263,7 +1263,7 @@ fn every_inherited_member_links_to_the_same_member_of_the_preceding_type() {
     let facts: usize = view
         .declarations()
         .iter()
-        .map(|entry| entry.derivation().len())
+        .map(|entry| entry.facts().count())
         .sum();
     assert_eq!(facts, 2_661);
     let by_id: HashMap<EffectiveId, ViewEntry> = view
