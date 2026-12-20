@@ -93,7 +93,8 @@ pub use bare::{evaluate_frame as bare_evaluate_frame, PackageOperations, Project
 pub(crate) use bare::{
     evaluate_probability_predicate as evaluate_bare_probability_predicate,
     evaluate_state_graph_predicate as evaluate_bare_state_graph_predicate,
-    evaluate_terminal_predicate as evaluate_bare_terminal_predicate, StateGraphOver,
+    evaluate_terminal_predicate as evaluate_bare_terminal_predicate, selection_stop,
+    StateGraphOver,
 };
 pub(crate) use evaluate::reader_source::{
     package_constraint_reads, package_guard_reads, package_node_reads, package_operation_footprint,
