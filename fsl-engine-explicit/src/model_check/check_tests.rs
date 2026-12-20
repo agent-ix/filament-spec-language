@@ -5,6 +5,7 @@ mod worker_determinism_tests {
     use crate::counter;
     use crate::counter::CounterStarts as _;
     use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::simulation::test_route::with_ctx;
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -26,7 +27,7 @@ mod worker_determinism_tests {
             counter::UNLIMITED,
         );
 
-        let refusal = check_model(
+        let refusal = with_ctx(|ctx| check_model(
             ModelCheckRequest {
                 subject,
                 workers: 1,
@@ -40,8 +41,8 @@ mod worker_determinism_tests {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &Cancel::new(),
-        )
+            ctx,
+        ))
         .expect_err("zero cannot start an EN-1 run");
 
         assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
@@ -75,11 +76,9 @@ mod worker_determinism_tests {
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
         let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
-        let cancel = Cancel::new();
+        with_ctx(|ctx| {
         let retained = fsl_foundation::budget::Budget::from_settings(
-            &RetainedLimit(allowance),
-            subject.simulation.limits.value,
-            &cancel,
+            &RetainedLimit(allowance), ctx.bounds().cancel(),
         );
         let result = check_model_with_probe(
             ModelCheckRequest {
@@ -95,11 +94,11 @@ mod worker_determinism_tests {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &cancel,
             false,
             &retained,
             #[cfg(feature = "engine-probe")]
             None,
+            ctx,
             None,
         )
         .map(|run| run.outcome);
@@ -107,6 +106,7 @@ mod worker_determinism_tests {
             .consumed(fsl_foundation::Setting::AnalysisRetainedBytes)
             .expect("the retained setting is metered");
         (result, paid)
+        })
     }
 
     #[test]
@@ -156,7 +156,7 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let system = || {
+        let system = || with_ctx(|ctx| {
             ModelSystem::new(
                 counter::subject(
                     &package,
@@ -166,9 +166,10 @@ mod worker_determinism_tests {
                     counter::UNLIMITED,
                 )
                 .simulation,
+                ctx,
             )
             .expect("actual admitted runtime")
-        };
+        });
         for cancelled in [false, true] {
             let earlier = system();
             let kept = system();
@@ -230,7 +231,7 @@ mod worker_determinism_tests {
                 .expect("a valid fixed seed"),
         };
 
-        let outcome = check_model(
+        let outcome = with_ctx(|ctx| check_model(
             ModelCheckRequest {
                 subject,
                 workers: 1,
@@ -244,8 +245,8 @@ mod worker_determinism_tests {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &Cancel::new(),
-        )
+            ctx,
+        ))
         .expect("the bounded counter model admits");
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
             panic!("the value-3 terminal state must be reported as a deadlock: {outcome:?}");
@@ -367,13 +368,12 @@ mod worker_determinism_tests {
             counter::UNLIMITED,
         );
         subject.simulation.limits.expansion.max_candidates = max_candidates;
-        let cancel = Cancel::new();
         let worker_hook = hook(workers > 1, cancel_after_merged);
         WORKER_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&worker_hook)));
         WORKER_TEST_FRONTIER.with(|frontier| frontier.borrow_mut().clear());
         WORKER_TEST_MERGE.set(None);
         WORKER_TEST_STOP_MERGE.set(None);
-        let outcome = check_model(
+        let outcome = with_ctx(|ctx| check_model(
             ModelCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
@@ -387,8 +387,8 @@ mod worker_determinism_tests {
                 smt_run: Default::default(),
                 reductions: Reductions::default(),
             },
-            &cancel,
-        );
+            ctx,
+        ));
         WORKER_TEST_HOOK.with(|slot| {
             slot.borrow_mut().take();
         });
@@ -644,7 +644,6 @@ mod atom_reading_cache_tests {
         let cancel = Cancel::new();
         let budget = Budget::from_settings(
             &RetainedLimit(0),
-            *crate::model_check::exec::unlimited().limits(),
             &cancel,
         );
         let state_key = StateKey::from_canonical_bytes(b"model-state".to_vec());
@@ -688,16 +687,20 @@ mod prepare_stop_tests {
                 ..
             })
         ));
-        let limit = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::ValueLimit {
-            limit_kind: filament_exact::LimitKind::IntegerBits,
-            limit: 3,
+        let limit = ModelCheckRefusal::Item(ItemRefusal::Stopped(filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            bound: 3,
+            needed: filament_exact::Needed::Exact(4),
         }));
-        assert!(matches!(
-            prepare_stop::<ModelTransition>(limit),
-            Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                ..
-            })
-        ));
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            assert!(matches!(
+                settle_stop::<ModelTransition>(Err(limit), ctx),
+                Ok(ModelCheckOutcome::Stopped {
+                    cause: IncompleteCause::Stopped { stop },
+                    ..
+                }) if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                    && stop.bound == Some(3)
+            ));
+        });
     }
 }

@@ -101,7 +101,7 @@ fn lifecycle_outcome() -> JsonValue {
             prepare: PrepareLimits::default(),
             session: SessionLimits::default(),
         },
-        &mut filament_exact::Meter::new(default_accounting(u64::MAX)).with_cancel(cancel.clone()),
+        &mut filament_exact::Meter::new(default_accounting()).with_cancel(cancel.clone()),
         &mut run,
         &cancel,
     )
@@ -212,7 +212,7 @@ fn replay_outcome() -> JsonValue {
         obligation_identity: site.obligation_identity().clone(),
         backend: "fsl.test-counterexample".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: default_accounting(u64::MAX),
+        accounting_limits: default_accounting(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -226,7 +226,7 @@ fn replay_outcome() -> JsonValue {
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
+            work_units: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             output_bytes: wire.accounting_limits.projection_bytes,
         },
     );

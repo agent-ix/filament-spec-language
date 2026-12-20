@@ -20,7 +20,8 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, ScalarLimits, Value};
+use filament_exact::{Integer, Value};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -40,21 +41,6 @@ use crate::ring_world::ring_queue::{
 };
 
 const BOOLEAN: &str = "ix://filament/native/Boolean";
-
-/// A budget no fixture evaluation exhausts.
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 /// A refusal of the unit with the text it is located at.
 #[derive(Debug)]
@@ -938,13 +924,8 @@ impl<'u> World<'u> {
     }
 
     /// The request over `package` with `initial` states, the universe
-    /// `{r}`, and each clause evaluated under `meter`.
-    fn request(
-        &self,
-        package: &str,
-        initial: Vec<DocumentRef>,
-        meter: ScalarLimits,
-    ) -> ModelSimulationRequest<'_> {
+    /// `{r}`.
+    fn request(&self, package: &str, initial: Vec<DocumentRef>) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
@@ -960,37 +941,32 @@ impl<'u> World<'u> {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         }
     }
 
     /// The concrete subject's request.
-    pub fn concrete_request(&self, meter: ScalarLimits) -> ModelSimulationRequest<'_> {
-        self.request(
-            self.unit.concrete_package,
-            self.concrete_initials.clone(),
-            meter,
-        )
+    pub fn concrete_request(&self) -> ModelSimulationRequest<'_> {
+        self.request(self.unit.concrete_package, self.concrete_initials.clone())
     }
 
-    /// The abstract subject's system, evaluating each clause under `meter`.
-    pub fn abstract_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
+    /// The abstract subject's system, admitted under `ctx`.
+    pub fn abstract_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
         ModelSystem::over_model(
             self.request(
                 self.unit.abstract_package,
                 vec![self.abstract_initial.clone()],
-                meter,
             ),
             self.unit.abstract_package,
+            ctx,
         )
         .expect("the abstract system admits")
     }
 
-    /// The concrete subject's system, evaluating each clause under `meter`.
-    pub fn concrete_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
-        ModelSystem::over_model(self.concrete_request(meter), self.unit.concrete_package)
+    /// The concrete subject's system, admitted under `ctx`.
+    pub fn concrete_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        ModelSystem::over_model(self.concrete_request(), self.unit.concrete_package, ctx)
             .expect("the concrete system admits")
     }
 

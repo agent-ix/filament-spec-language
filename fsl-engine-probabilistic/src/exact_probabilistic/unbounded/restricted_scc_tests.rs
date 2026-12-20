@@ -69,10 +69,13 @@ fn the_restricted_decomposition_stops_one_over_the_visit_bound() {
     })
     .expect("an uncounted walk cannot stop");
     let fit = item_with(Cancel::new(), total);
-    assert!(restricted_scc_with_work(&members, &adjacency, &mut || charge_refinement_work(&fit))
-        .is_ok());
+    assert!(
+        restricted_scc_with_work(&members, &adjacency, &mut || charge_refinement_work(&fit))
+            .is_ok()
+    );
     let over = item_with(Cancel::new(), total - 1);
-    let result = restricted_scc_with_work(&members, &adjacency, &mut || charge_refinement_work(&over));
+    let result =
+        restricted_scc_with_work(&members, &adjacency, &mut || charge_refinement_work(&over));
     assert!(matches!(&result, Err(UnboundedError::Stopped(stop))
         if stop.0.cause == fsl_foundation::stop_record::StopCause::SearchLimit));
 }

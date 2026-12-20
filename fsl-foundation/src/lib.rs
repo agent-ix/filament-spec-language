@@ -28,9 +28,11 @@ pub const APPLICATION_NAME: &str = "filament-spec-language";
 pub mod backend;
 pub mod bound;
 pub mod budget;
+pub mod cache;
 pub mod canonical_json;
 pub mod consequent;
 pub mod diagnostic;
+pub mod eval_storage;
 pub mod exec;
 pub mod ident;
 pub mod identifier_mangling;
@@ -64,6 +66,7 @@ pub mod tally;
 pub mod task_transition;
 #[cfg(test)]
 pub(crate) mod test_context;
+pub mod timeout;
 pub mod walk;
 pub mod wire_format;
 
@@ -102,8 +105,9 @@ pub use reduction::ReductionKind;
 pub use request_index::RequestIndex;
 pub use runtime_subject::{WorkflowInstanceKey, WorkflowKeyCode, WorkflowKeyReadError};
 pub use setting::{
-    AccountingSetting, CountKind, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
-    DEFAULT_I2_READ_STORAGE_BYTES, DEFAULT_TASK_PRODUCT_MAX_WORK,
+    default_value_limits, value_limit_field, value_limits, CountKind, Setting, SettingLimits,
+    UsageCause, UsageRefusal, DEFAULT_I2_READ_STORAGE_BYTES, DEFAULT_TASK_PRODUCT_MAX_WORK,
+    VALUE_SETTINGS,
 };
 pub use source::{
     LocatedSpan, Position, Source, SourceCoordinates, SourceIdentity, SourceLabel, SourcePoint,

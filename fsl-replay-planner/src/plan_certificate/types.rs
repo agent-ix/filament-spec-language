@@ -91,10 +91,9 @@ pub(crate) fn copy_outcome(
 
 /// A plan-owned invocation identity plus its canonical runtime outcome.
 /// Native ModelTransition remains unchanged for every other model caller.
-/// The plan producer's step contract requires `Clone`; the clone shares the
-/// native values and scheduled identity and copies the invocation and delay
-/// as the kernel's own `Clone` does.
-#[derive(Clone, Debug)]
+/// A step is copied with [`PlanStep::copy`], which admits its exact values
+/// against the route and shares its native values and scheduled identity.
+#[derive(Debug)]
 pub struct PlanStep {
     invocation: ModelTransition,
     outcome_ordinal: Option<u64>,
@@ -114,30 +113,36 @@ impl PartialEq for PlanStep {
     }
 }
 impl Eq for PlanStep {}
-impl PartialOrd for PlanStep {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for PlanStep {
-    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (
-            &self.invocation,
-            self.outcome_ordinal,
-            &self.delay,
-            &self.objective_bound,
-        )
-            .cmp(&(
-                &other.invocation,
-                other.outcome_ordinal,
-                &other.delay,
-                &other.objective_bound,
-            ))
-    }
-}
 
 impl PlanStep {
+    /// Copy an already admitted invocation and its exact plan data under the
+    /// caller's execution context.
+    ///
+    /// # Errors
+    /// The route stops when the copy cannot fit its bounds or storage, or
+    /// cancellation is observed.
+    pub fn checked_copy(&self, exec: &EvalContext<'_>) -> Result<Self, RuleStop> {
+        exec.poll()?;
+        let stop = |stop| RuleStop::from_stop(exec, stop);
+        let delay = exact_ops::copy_rational(&self.delay, exec).map_err(stop)?;
+        let objective_bound = copy_bound(self.objective_bound.as_ref(), exec).map_err(stop)?;
+        let bytes = u64::try_from(self.invocation.retained_bytes()).map_err(|_| {
+            stop(Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))
+        })?;
+        let _lease = exec.builder().reserve(bytes).map_err(stop)?;
+        exec.poll()?;
+        Ok(Self {
+            invocation: self.invocation.clone(),
+            outcome_ordinal: self.outcome_ordinal,
+            delay,
+            objective_bound,
+            native: self.native.clone(),
+            scheduled: self.scheduled.clone(),
+        })
+    }
+
     /// Bind an invocation to an ordinal, present only for multiple outcomes.
     /// Its zero delay is admitted against the route.
     ///
@@ -576,7 +581,19 @@ impl RetainedPlanSemanticIncomplete {
 pub trait PlanRules {
     /// FSpec FR-804's step order key: operation declaration order, then the
     /// arguments in their canonical value order.
-    type StepKey: Ord + Clone;
+    type StepKey;
+
+    /// The FSpec FR-804 order of two step keys. Exact values are compared
+    /// under the route, so the order can stop.
+    ///
+    /// # Errors
+    /// [`RuleStop`] when the route stops the comparison.
+    fn compare_step_keys(
+        &mut self,
+        left: &Self::StepKey,
+        right: &Self::StepKey,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<std::cmp::Ordering, RuleStop>;
 
     /// The objective's direction.
     fn direction(&self) -> Direction;
@@ -611,9 +628,9 @@ pub trait PlanRules {
         _prefix: &PlanView<'_>,
         step: &PlanStep,
         _post: &ModelSimState,
-        _exec: &mut EvalContext<'_>,
+        exec: &mut EvalContext<'_>,
     ) -> Result<Option<PlanStep>, RuleStop> {
-        Ok(Some(step.clone()))
+        step.checked_copy(exec).map(Some)
     }
 
     /// Qualify an actual reported invocation delay against the native path.

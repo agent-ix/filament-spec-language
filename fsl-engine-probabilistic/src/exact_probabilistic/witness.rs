@@ -26,7 +26,7 @@
 //! Entries are keyed by product state; the canonical FR-202 scheduler keys
 //! each by its complete canonical product key, which the checker encodes.
 
-use crate::exact_probabilistic::{Q, Rewards, Values};
+use crate::exact_probabilistic::{Rewards, Values, Q};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -64,7 +64,6 @@ pub enum WitnessScope {
     /// choices; fixed race weights and distributions stay the workload's.
     Workload,
 }
-
 /// One step of a produced path.
 #[derive(Clone, Debug)]
 pub struct ProducedStep {
@@ -90,7 +89,6 @@ pub struct ProducedStep {
     /// The step's rewards, in ascending name order.
     pub rewards: Rewards,
 }
-
 /// One produced path from an initial state.
 #[derive(Clone, Debug)]
 pub struct ProducedPath {
@@ -99,7 +97,6 @@ pub struct ProducedPath {
     /// The product of the steps' probabilities.
     pub probability: Q,
 }
-
 /// A produced witness: the policy's actions on the evidence's states and the
 /// path set.
 #[derive(Clone, Debug)]
@@ -110,7 +107,6 @@ pub struct ProducedWitness {
     /// The paths, most probable first; their sum exceeds the bound.
     pub paths: Vec<ProducedPath>,
 }
-
 /// Why no witness could be read from the product and policy.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum WitnessError {
@@ -563,11 +559,13 @@ struct Frontier<'i, 'a> {
 impl Frontier<'_, '_> {
     /// Whether `left` is taken before `right`.
     fn precedes(&self, left: &Partial, right: &Partial) -> Result<bool, WitnessError> {
-        Ok(match self.item.cmp(&left.probability, &right.probability)? {
-            Ordering::Greater => true,
-            Ordering::Less => false,
-            Ordering::Equal => left.sequence < right.sequence,
-        })
+        Ok(
+            match self.item.cmp(&left.probability, &right.probability)? {
+                Ordering::Greater => true,
+                Ordering::Less => false,
+                Ordering::Equal => left.sequence < right.sequence,
+            },
+        )
     }
 
     fn push(&mut self, partial: Partial) -> Result<(), WitnessError> {
@@ -1122,9 +1120,7 @@ fn produce_with_goal(
     }
     let mut held = Retained::new(item)?;
     let induced = induce(product, policy, initial, accepting, stopped, &mut held)?;
-    search_induced(
-        induced, scope, initial, accepting, goal, limits, &mut held,
-    )
+    search_induced(induced, scope, initial, accepting, goal, limits, &mut held)
 }
 
 /// A randomized witness: the entry at each state the randomized policy's
@@ -1437,6 +1433,21 @@ fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
     }
 }
 
+impl From<Fail> for WitnessError {
+    fn from(fail: Fail) -> Self {
+        match fail {
+            Fail::Stopped(record) => Self::Stopped(record.into()),
+            Fail::Kernel(_) => Self::InvalidState,
+        }
+    }
+}
+
+impl From<Box<fsl_foundation::stop_record::StopRecord>> for WitnessError {
+    fn from(record: Box<fsl_foundation::stop_record::StopRecord>) -> Self {
+        Self::Stopped(record.into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::item::fixture;
@@ -1531,10 +1542,10 @@ mod tests {
             item()
                 .boxed(fsl_eval::simulation::model::ScheduledIdentity {
                     operation: format!("\"{name}\""),
-                    receiver: filament_exact::ObjectReference::new(
-                        crate::test_ids::universe_id([1]),
-                        crate::test_ids::effective_id([2]),
-                        filament_exact::ObjectId::new("n").expect("a key"),
+                    receiver: crate::exact_probabilistic::item::fixture::object_reference(
+                        item(),
+                        "1",
+                        "n",
                     ),
                     arguments: Vec::new(),
                 })
@@ -1594,9 +1605,11 @@ mod tests {
         assert_eq!(shape, [(1, false, 0), (2, false, 2), (1, true, 3)]);
         let sums: Vec<_> = steps.iter().map(|step| step.probability.clone()).collect();
         assert_eq!(sums, [fraction(1, 2), fraction(1, 4), fraction(1, 4)]);
-        assert!(action_steps(&product, ProbStateId(0), &tick("other"), item())
-            .expect("the item does not stop")
-            .is_none());
+        assert!(
+            action_steps(&product, ProbStateId(0), &tick("other"), item())
+                .expect("the item does not stop")
+                .is_none()
+        );
     }
 
     #[trace("TC-639", "FR-204-AC-38")]
@@ -1755,20 +1768,5 @@ mod tests {
         )
         .expect("the initial target has unit mass")
         .is_some());
-    }
-}
-
-impl From<Fail> for WitnessError {
-    fn from(fail: Fail) -> Self {
-        match fail {
-            Fail::Stopped(record) => Self::Stopped(record.into()),
-            Fail::Kernel(_) => Self::InvalidState,
-        }
-    }
-}
-
-impl From<Box<fsl_foundation::stop_record::StopRecord>> for WitnessError {
-    fn from(record: Box<fsl_foundation::stop_record::StopRecord>) -> Self {
-        Self::Stopped(record.into())
     }
 }

@@ -12,8 +12,8 @@ use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Identifier, Rational, Stop, StorageBox, Value};
-use fsl_eval::probabilistic::MeasureError;
 use fsl_eval::automaton::{translate_body, Monitor, PropertyAutomaton, StateId};
+use fsl_eval::probabilistic::MeasureError;
 use fsl_foundation::Span;
 
 use crate::model_check::false_extension::false_extension_rejects;

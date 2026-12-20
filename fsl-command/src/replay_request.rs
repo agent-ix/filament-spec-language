@@ -470,7 +470,10 @@ fn decode<E: From<RequestDefect>>(
     input_bytes: u64,
 ) -> Result<ReplayRequestWire, E> {
     let package = &value["package"];
-    let graph = fsl_replay::WireGraph::of_package_value(package)
+    // The request reader has no route: it reads the package's node keys
+    // under the fixed reader context.
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let graph = fsl_replay::WireGraph::of_package_value(package, bounds, storage)
         .map_err(|message| RequestDefect::new("/package", message.to_string()))?;
     let (mut target_wire, function_target) = decode_target_wire(value, &graph)?;
     // The public request reader, rather than this adapter, decides missing or
@@ -550,21 +553,19 @@ fn decode<E: From<RequestDefect>>(
             .map_err(|error| RequestDefect::new(&pointer, error.to_string()))?;
         stage_limits.insert(setting.clone(), bound);
     }
-    let mut accounting = fsl_replay::AccountingLimits::default();
+    let mut value_limits = fsl_replay_base::limits::default_value_limits();
     for (counter, bound) in object(&value["accounting_limits"], "/accounting_limits")? {
+        let pointer = format!("/accounting_limits/{counter}");
         let Some(SettingName::Accounting(setting)) =
             SettingName::from_name(&format!("accounting.{counter}"))
         else {
-            return Err(RequestDefect::new(
-                format!("/accounting_limits/{counter}"),
-                "unknown counter",
-            )
-            .into());
+            return Err(RequestDefect::new(pointer, "unknown counter").into());
         };
-        accounting.set_bound(
-            setting,
-            unsigned(bound, &format!("/accounting_limits/{counter}"))?,
-        );
+        let bound = unsigned(bound, &pointer)?;
+        // A counter that bounds no value is not a limit.
+        if !fsl_replay_base::limits::ValueLimitsExt::set_bound(&mut value_limits, setting, bound) {
+            return Err(RequestDefect::new(pointer, "the counter bounds no value").into());
+        }
     }
     let supplied_limits = optional(&value["supplied_limits"], |value| {
         let parsed = object(value, "/supplied_limits")?
@@ -685,7 +686,7 @@ fn decode<E: From<RequestDefect>>(
             .collect::<Result<_, RequestDefect>>()?,
         dependencies,
         replay_target: std::mem::take(&mut target_wire),
-        source: replay_source,
+        source: std::sync::Arc::new(replay_source),
         invocation,
         observation,
         source_invocation,
@@ -703,7 +704,7 @@ fn decode<E: From<RequestDefect>>(
         ),
         backend: text(&value["backend"], "/backend")?.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(state_environment),
-        accounting_limits: accounting.0,
+        value_limits,
         stage_limits,
         supplied_limits,
         object_environment: optional(&value["object_environment"], |value| {

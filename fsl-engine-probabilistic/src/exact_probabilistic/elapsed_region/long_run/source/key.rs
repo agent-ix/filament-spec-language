@@ -3,7 +3,7 @@
 
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{TimedSystem};
+use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
 use fsl_replay_base::probability_certificate::region_key::types::{
@@ -88,9 +88,7 @@ impl<'a> NativeKeys<'a> {
         budget
             .reserve_storage(super::super::super::storage_bytes(bytes))
             .map_err(|_| budget.denied())?;
-        budget
-            .poll()
-            .map_err(|_| budget.denied())?;
+        budget.poll().map_err(|_| budget.denied())?;
         let places = position.geometry.region.places();
         let live = &position.geometry.live;
         if places.len() != position.geometry.corner.len()

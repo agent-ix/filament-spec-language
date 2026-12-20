@@ -10,7 +10,8 @@ use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
 };
 use filament_exact::{
-    planned_equality, Cancel, Decimal, Integer, Meter, Outcome, ScalarLimits, Value,
+    planned_equality, Bounds, Cancel, Decimal, Integer, Outcome, Stop, StorageBudget, StorageClass,
+    Value, ValueLimits,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
@@ -89,20 +90,17 @@ pub struct ParityClauseCase {
     pub observations: AdmittedObservations,
 }
 
-/// Accounting under which no budget is reached: comparing two results costs no
-/// more than the values the bounded calls already built.
-const UNMETERED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
+/// The value limits parity calls run under by default, and under which
+/// generated values are admitted: every value the generator builds fits.
+const PARITY_VALUES: ValueLimits = ValueLimits {
+    integer_bits: 1 << 20,
+    decimal_digits: 1 << 20,
+    scale_expansion: 1 << 20,
+    text_input_bytes: 1 << 20,
+    text_scalars: 1 << 20,
+    normalized_scalars: 1 << 20,
+    unit_edges: 1 << 10,
+    value_occurrences: 1 << 20,
 };
 
 /// Bounds for parity calls, unit generation and report retention.
@@ -116,8 +114,8 @@ pub struct ParityLimits {
     pub max_discarded: u64,
     /// Backend preparation bounds.
     pub prepare: PrepareLimits,
-    /// Evaluation accounting bounds.
-    pub accounting: ScalarLimits,
+    /// Value limits every parity call and comparison fits.
+    pub accounting: ValueLimits,
 }
 
 impl Default for ParityLimits {
@@ -126,10 +124,7 @@ impl Default for ParityLimits {
             max_reported: 100,
             max_discarded: 10_000,
             prepare: PrepareLimits::default(),
-            accounting: ScalarLimits {
-                work_units: 1_000_000,
-                ..UNMETERED
-            },
+            accounting: PARITY_VALUES,
         }
     }
 }
@@ -149,8 +144,8 @@ pub enum ParityMember {
     Location,
     /// The operation loss records.
     Losses,
-    /// An incomplete result's limit or charge point.
-    IncompleteChargePoint,
+    /// A stop that differs: its limit, bound and size, or its cause.
+    StopCause,
     /// A `CallFailure` variant or payload.
     CallFailurePayload,
 }
@@ -1078,7 +1073,7 @@ fn compare_unit(
                 return Err(ParityRefusal::Cancelled);
             }
             report.compared = report.compared.saturating_add(1);
-            if difference(&first, &second, cancel)?.is_some() {
+            if difference(&first, &second, limits.accounting, cancel)?.is_some() {
                 record_finding(
                     report,
                     limits.max_reported,
@@ -1097,7 +1092,7 @@ fn compare_unit(
                 );
                 continue;
             }
-            if let Some(member) = difference(&expected, &first, cancel)? {
+            if let Some(member) = difference(&expected, &first, limits.accounting, cancel)? {
                 record_finding(
                     report,
                     limits.max_reported,
@@ -1243,7 +1238,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                 return Err(ParityRefusal::Cancelled);
             }
             report.compared = report.compared.saturating_add(1);
-            if difference(&first, &second, cancel)?.is_some() {
+            if difference(&first, &second, limits.accounting, cancel)?.is_some() {
                 record_finding(
                     report,
                     limits.max_reported,
@@ -1262,7 +1257,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                 );
                 continue;
             }
-            if let Some(member) = difference(&expected, &first, cancel)? {
+            if let Some(member) = difference(&expected, &first, limits.accounting, cancel)? {
                 record_finding(
                     report,
                     limits.max_reported,
@@ -1299,18 +1294,20 @@ fn call(
     arguments: &[Value],
     environment: &ObjectEnvironment,
     limits: &CallLimits,
-    accounting: ScalarLimits,
+    accounting: ValueLimits,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
         .map_err(CallFailure::Supplied)?;
-    let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     prepared.call(fsl_eval::execution::PreparedCall {
         entry,
         arguments,
         environment,
         limits,
-        meter: &mut meter,
+        ctx: &mut ctx,
         run: &mut run,
         cancel,
     })
@@ -1320,11 +1317,13 @@ fn evaluate_clause(
     prepared: &dyn PreparedEntries,
     clause: &QualifiedName,
     observations: &AdmittedObservations,
-    accounting: ScalarLimits,
+    accounting: ValueLimits,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
-    let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
-    prepared.evaluate(clause, observations, &mut meter, cancel)
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    prepared.evaluate(clause, observations, &mut ctx, cancel)
 }
 
 fn clause_arguments(observations: &AdmittedObservations) -> Vec<Value> {
@@ -1345,6 +1344,7 @@ fn clause_arguments(observations: &AdmittedObservations) -> Vec<Value> {
 fn difference(
     expected: &Result<Evaluation, CallFailure>,
     actual: &Result<Evaluation, CallFailure>,
+    accounting: ValueLimits,
     cancel: &Cancel,
 ) -> Result<Option<ParityMember>, ParityRefusal> {
     match (expected, actual) {
@@ -1352,13 +1352,20 @@ fn difference(
         (Err(expected), Err(actual)) => {
             Ok((expected != actual).then_some(ParityMember::CallFailurePayload))
         }
-        (Ok(expected), Ok(actual)) => compare_evaluations(expected, actual, cancel),
+        (Ok(expected), Ok(actual)) => compare_evaluations(expected, actual, accounting, cancel),
     }
+}
+
+/// Whether a stop is a typed semantic outcome (undefined or refused) rather
+/// than a limit, a cancellation or a physical failure.
+fn semantic(stop: &Stop) -> bool {
+    matches!(stop, Stop::Semantic(_))
 }
 
 fn compare_evaluations(
     expected: &Evaluation,
     actual: &Evaluation,
+    accounting: ValueLimits,
     cancel: &Cancel,
 ) -> Result<Option<ParityMember>, ParityRefusal> {
     match (&expected.outcome, &actual.outcome) {
@@ -1367,16 +1374,8 @@ fn compare_evaluations(
             FamilyOutcome::Evaluated(Outcome::Completed(_)),
         )
         | (
-            FamilyOutcome::Evaluated(Outcome::Undefined(_)),
-            FamilyOutcome::Evaluated(Outcome::Undefined(_)),
-        )
-        | (
-            FamilyOutcome::Evaluated(Outcome::Refused(_)),
-            FamilyOutcome::Evaluated(Outcome::Refused(_)),
-        )
-        | (
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_)),
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_)),
+            FamilyOutcome::Evaluated(Outcome::Stopped(_)),
+            FamilyOutcome::Evaluated(Outcome::Stopped(_)),
         )
         | (FamilyOutcome::FamilyEvaluated(_), FamilyOutcome::FamilyEvaluated(_)) => {}
         _ => return Ok(Some(ParityMember::OutcomeKind)),
@@ -1389,23 +1388,21 @@ fn compare_evaluations(
             if cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
-            let equal = completed_values_equal(a, b, cancel)?;
+            let equal = completed_values_equal(a, b, accounting, cancel)?;
             if !equal {
                 return Ok(Some(ParityMember::CompletedValue));
             }
         }
         (
-            FamilyOutcome::Evaluated(Outcome::Undefined(a)),
-            FamilyOutcome::Evaluated(Outcome::Undefined(b)),
-        ) if a != b => return Ok(Some(ParityMember::TypedCause)),
-        (
-            FamilyOutcome::Evaluated(Outcome::Refused(a)),
-            FamilyOutcome::Evaluated(Outcome::Refused(b)),
-        ) if a != b => return Ok(Some(ParityMember::TypedCause)),
-        (
-            FamilyOutcome::Evaluated(Outcome::Incomplete(a)),
-            FamilyOutcome::Evaluated(Outcome::Incomplete(b)),
-        ) if a != b => return Ok(Some(ParityMember::IncompleteChargePoint)),
+            FamilyOutcome::Evaluated(Outcome::Stopped(a)),
+            FamilyOutcome::Evaluated(Outcome::Stopped(b)),
+        ) if a != b => {
+            return Ok(Some(if semantic(a) && semantic(b) {
+                ParityMember::TypedCause
+            } else {
+                ParityMember::StopCause
+            }));
+        }
         (FamilyOutcome::FamilyEvaluated(a), FamilyOutcome::FamilyEvaluated(b)) => {
             let equal = match (a, b) {
                 (
@@ -1441,20 +1438,22 @@ fn compare_evaluations(
 fn completed_values_equal(
     left: &Value,
     right: &Value,
+    accounting: ValueLimits,
     cancel: &Cancel,
 ) -> Result<bool, ParityRefusal> {
     check_cancel(cancel)?;
-    let outcome = planned_equality(
-        left,
-        right,
-        &mut Meter::new(UNMETERED).with_cancel(cancel.clone()),
+    let bounds = Bounds::new(accounting, cancel.clone());
+    let storage = StorageBudget::new(
+        StorageClass::Builder,
+        fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
     );
+    let outcome = planned_equality(left, right, &bounds, &storage);
     check_cancel(cancel)?;
     match outcome {
         Outcome::Completed(equal) => Ok(equal),
-        // With no budget to reach and the run not cancelled, a comparison that
-        // does not complete has not shown the values equal.
-        Outcome::Incomplete(_) | Outcome::Undefined(_) | Outcome::Refused(_) => Ok(false),
+        // The run is not cancelled, so a comparison that does not complete
+        // has not shown the values equal.
+        Outcome::Stopped(_) => Ok(false),
     }
 }
 
@@ -2447,7 +2446,12 @@ fn generated_text(text: &str) -> Value {
     use filament_exact::{admit_text, TextPayload, TextProfile, TextType};
     let payload = TextPayload::from_utf8(text.as_bytes()).expect("generated UTF-8 text");
     let text_type = TextType::new(0, 8, TextProfile::Nfc).expect("bounded NFC text type");
-    match admit_text(&payload, &text_type, &mut Meter::new(UNMETERED)) {
+    let bounds = Bounds::new(PARITY_VALUES, Cancel::new());
+    let storage = StorageBudget::new(
+        StorageClass::Builder,
+        fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+    );
+    match admit_text(&payload, &text_type, &bounds, &storage) {
         Outcome::Completed(value) => Value::Text(value),
         other => panic!("generated text is admitted: {other:?}"),
     }
@@ -2513,16 +2517,20 @@ mod generator_tests {
             self.inner.unsupported()
         }
 
-        fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
             let mut evaluation = self.inner.call(request)?;
             match self.mutation {
                 KernelMutation::TypedCause => {
                     if matches!(
                         evaluation.outcome,
-                        FamilyOutcome::Evaluated(Outcome::Undefined(_))
+                        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                            filament_exact::SemanticStop::Undefined(_)
+                        )))
                     ) {
-                        evaluation.outcome = FamilyOutcome::Evaluated(Outcome::Undefined(
-                            filament_exact::Undefined::IeeeNotFinite,
+                        evaluation.outcome = FamilyOutcome::Evaluated(Outcome::Stopped(
+                            Stop::Semantic(filament_exact::SemanticStop::Undefined(
+                                filament_exact::Undefined::IeeeNotFinite,
+                            )),
                         ));
                     }
                 }
@@ -2535,10 +2543,10 @@ mod generator_tests {
             &self,
             clause: &QualifiedName,
             input: &AdmittedObservations,
-            meter: &mut filament_exact::Meter,
+            ctx: &mut fsl_eval::context::EvalContext<'_>,
             cancel: &Cancel,
         ) -> Result<Evaluation, CallFailure> {
-            self.inner.evaluate(clause, input, meter, cancel)
+            self.inner.evaluate(clause, input, ctx, cancel)
         }
 
         fn evaluate_expression(
@@ -2547,17 +2555,11 @@ mod generator_tests {
             arguments: &[Value],
             environment: &ObjectEnvironment,
             limits: &CallLimits,
-            meter: &mut filament_exact::Meter,
+            ctx: &mut fsl_eval::context::EvalContext<'_>,
             cancel: &Cancel,
         ) -> Result<Evaluation, CallFailure> {
-            self.inner.evaluate_expression(
-                expression,
-                arguments,
-                environment,
-                limits,
-                meter,
-                cancel,
-            )
+            self.inner
+                .evaluate_expression(expression, arguments, environment, limits, ctx, cancel)
         }
     }
 

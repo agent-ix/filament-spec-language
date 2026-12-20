@@ -230,7 +230,7 @@ mod backend_agreement {
                 &item.claim.item.claim,
             )
             .unwrap()
-            .with_limits(item.limits.accounting);
+            .with_limits(item.limits.value);
             match target.evaluate(
                 &[RuntimeValue::Integer(Integer::from(4_i64))],
                 &Cancel::new(),
@@ -693,7 +693,7 @@ mod backend_agreement {
     fn replay_refusals_are_not_definite_and_faults_fail() {
         let mut provider = FixtureProvider::new(Plan::WrongProof, 2);
         let outcome = Corpus::new()
-            .run(&provider, &["--limit", "accounting.work_units=0"])
+            .run(&provider, &["--limit", "accounting.value_occurrences=0"])
             .unwrap();
         assert_eq!(outcome.code, 0);
         assert_eq!(

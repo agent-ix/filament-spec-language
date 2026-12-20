@@ -114,12 +114,12 @@ use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Cancel;
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{AutomatonError, PropertyAutomaton};
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
 };
@@ -135,8 +135,8 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances,
 };
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, ExplorationLimits, InitialStream, Limit, Outcome,
-    SymmetryClass, SymmetryGroup, TransitionSystem,
+    Expansion, ExpansionStop, ExplorationLimits, InitialStream, Limit, Outcome, SymmetryClass,
+    SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
@@ -846,7 +846,10 @@ impl Ending {
 /// # Errors
 ///
 /// [`ModelCheckRefusal`] carrying the stop unchanged.
-fn stop_ending(stop: filament_exact::Stop, ctx: &EvalContext<'_>) -> Result<Ending, ModelCheckRefusal> {
+fn stop_ending(
+    stop: filament_exact::Stop,
+    ctx: &EvalContext<'_>,
+) -> Result<Ending, ModelCheckRefusal> {
     match exec::record(ctx, stop) {
         Ok(record) => {
             let (cause, limit) = exec::incomplete(record);
@@ -859,13 +862,13 @@ fn stop_ending(stop: filament_exact::Stop, ctx: &EvalContext<'_>) -> Result<Endi
 /// The product of one instance: the self-composition of an HP-2 clause, the
 /// witness-set product of an HP-3 clause or the projected product of an HP-6
 /// clause.
-enum Built<'r, 's, 'b> {
-    Universal(HyperProduct<'r, 's, 'b>),
-    Witness(WitnessProduct<'r, 's, 'b>),
-    Projected(ProjectedProduct<'r, 's, 'b>),
+enum Built<'r, 's> {
+    Universal(HyperProduct<'r, 's>),
+    Witness(WitnessProduct<'r, 's>),
+    Projected(ProjectedProduct<'r, 's>),
 }
 
-impl Built<'_, '_, '_> {
+impl Built<'_, '_> {
     fn state_at(
         &self,
         graph: &HyperGraph,
@@ -933,9 +936,9 @@ impl Built<'_, '_, '_> {
 }
 
 /// One explored instance.
-struct Explored<'r, 's, 'b> {
+struct Explored<'r, 's> {
     instance: &'r [ParameterBinding],
-    product: Built<'r, 's, 'b>,
+    product: Built<'r, 's>,
     graph: HyperGraph,
     /// Whether the graph is the quotient by the clause's copy group.
     reduced: bool,
@@ -943,7 +946,7 @@ struct Explored<'r, 's, 'b> {
     bounded: bool,
 }
 
-impl Explored<'_, '_, '_> {
+impl Explored<'_, '_> {
     fn state_at(
         &self,
         id: ProductStateId,
@@ -1000,7 +1003,7 @@ enum Found {
 
 /// What one instance of a clause gave: its explored product, when it was
 /// built, and the outcome it ends with when it does not hold.
-type InstanceRun<'r, 'a, 'b> = (Option<Explored<'r, 'a, 'b>>, Option<HyperOutcome>);
+type InstanceRun<'r, 'a> = (Option<Explored<'r, 'a>>, Option<HyperOutcome>);
 
 /// The FR-621 reading of what one instance, or one tuple of it, ended with:
 /// a refutation stands, a cancellation ends the run, and every other outcome
@@ -1290,7 +1293,7 @@ impl<'a> Run<'_, 'a> {
     /// outcome. `holds` builds the outcome of a run whose instances all
     /// held.
     #[implements("FR-176-AC-8", "FR-177-AC-11", "FR-177-AC-12")]
-    fn each_instance<'x, 'b: 'x>(
+    fn each_instance<'x, 'b>(
         &'x self,
         instances: &'x [Vec<ParameterBinding>],
         mut totals: Totals,
@@ -1298,9 +1301,9 @@ impl<'a> Run<'_, 'a> {
             &'x [ParameterBinding],
             &mut Totals,
             &mut EvalContext<'b>,
-        ) -> Result<InstanceRun<'x, 'a, 'b>, ModelCheckRefusal>,
+        ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal>,
         holds: impl FnOnce(
-            &[Explored<'x, 'a, 'b>],
+            &[Explored<'x, 'a>],
             &Totals,
             &mut EvalContext<'b>,
         ) -> Result<HyperOutcome, ModelCheckRefusal>,
@@ -1330,12 +1333,12 @@ impl<'a> Run<'_, 'a> {
     /// One instance of an HP-2 item: its first phase's finding, else its
     /// second phase's lasso, else the state constraint or search horizon
     /// that cut it.
-    fn universal_instance<'x, 'b>(
+    fn universal_instance<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
         totals: &mut Totals,
-        ctx: &'x mut EvalContext<'b>,
-    ) -> Result<InstanceRun<'x, 'a, 'b>, ModelCheckRefusal> {
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal> {
         let horizon = self.request.max_depth;
         let cut = totals.boundary;
         let run = match self.explore(instance, horizon, totals, ctx)? {
@@ -1414,12 +1417,12 @@ impl<'a> Run<'_, 'a> {
     /// are at (ADR-023 HV-8). An undefined evaluation ranks before a refused
     /// `match` at one position, and a refused `match` before an empty
     /// witness set, which it may have dropped a member of.
-    fn witness_instance<'x, 'b>(
+    fn witness_instance<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
         totals: &mut Totals,
-        ctx: &'x mut EvalContext<'b>,
-    ) -> Result<InstanceRun<'x, 'a, 'b>, ModelCheckRefusal> {
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<InstanceRun<'x, 'a>, ModelCheckRefusal> {
         let horizon = self.request.max_depth;
         let run = match self.explore(instance, horizon, totals, ctx)? {
             Ok(run) => run,
@@ -1528,7 +1531,7 @@ impl<'a> Run<'_, 'a> {
     /// while the lasso it describes does not change.
     fn exhaustion(
         &self,
-        run: &Explored<'_, '_, '_>,
+        run: &Explored<'_, '_>,
         totals: &Totals,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Exhausted, ModelCheckRefusal> {
@@ -1675,7 +1678,7 @@ impl<'a> Run<'_, 'a> {
     /// behaviours (ADR-023 HM-7), otherwise holding.
     fn clean(
         &self,
-        explored: &[Explored<'_, '_, '_>],
+        explored: &[Explored<'_, '_>],
         totals: &Totals,
         ctx: &EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
@@ -1892,73 +1895,79 @@ impl<'a> Run<'_, 'a> {
 
     /// The product of `instance`, with its initial states read. `Err(outcome)`
     /// is a run that ended before it had a graph to explore.
-    fn build<'x, 'b>(
+    fn build<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
         totals: &Totals,
-        ctx: &'x mut EvalContext<'b>,
-    ) -> Result<Result<Built<'x, 'a, 'b>, HyperOutcome>, ModelCheckRefusal> {
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Result<Built<'x, 'a>, HyperOutcome>, ModelCheckRefusal> {
         let clause = self.request.clause;
         let evaluator_clause = self.request.evaluator_clause;
         let limits = &self.request.limits;
         let systems = self.slots.iter().map(|slot| &self.systems[*slot]).collect();
         let built = if self.projected {
-            ProjectedProduct::new(ProjectedInputs {
-                systems,
-                instance,
-                body: evaluator_clause.formula(),
-                profile: evaluator_clause.profile(),
-                align_skip: evaluator_clause.align_skip(),
-                letters: self.request.letters,
-                matcher: fsl_semantics::source::has_universal_match(clause)
-                    .then_some(self.request.matcher),
-                max_automaton_states: limits.max_automaton_states,
+            ProjectedProduct::new(
+                ProjectedInputs {
+                    systems,
+                    instance,
+                    body: evaluator_clause.formula(),
+                    profile: evaluator_clause.profile(),
+                    align_skip: evaluator_clause.align_skip(),
+                    letters: self.request.letters,
+                    matcher: fsl_semantics::source::has_universal_match(clause)
+                        .then_some(self.request.matcher),
+                    max_automaton_states: limits.max_automaton_states,
+                },
                 ctx,
-            })
+            )
             .map(Built::Projected)
         } else if self.witness {
-            WitnessProduct::new(WitnessInputs {
-                systems,
-                universal: fsl_semantics::source::hyper_universals(clause),
-                instance,
-                body: evaluator_clause.formula(),
-                profile: evaluator_clause.profile(),
-                letters: self.request.letters,
-                universal_match: fsl_semantics::source::has_universal_match(clause)
-                    .then_some(self.request.matcher),
-                existential_match: fsl_semantics::source::has_existential_match(clause)
-                    .then_some(self.request.matcher),
-                max_automaton_states: limits.max_automaton_states,
-                max_witness_set: limits.max_witness_set,
+            WitnessProduct::new(
+                WitnessInputs {
+                    systems,
+                    universal: fsl_semantics::source::hyper_universals(clause),
+                    instance,
+                    body: evaluator_clause.formula(),
+                    profile: evaluator_clause.profile(),
+                    letters: self.request.letters,
+                    universal_match: fsl_semantics::source::has_universal_match(clause)
+                        .then_some(self.request.matcher),
+                    existential_match: fsl_semantics::source::has_existential_match(clause)
+                        .then_some(self.request.matcher),
+                    max_automaton_states: limits.max_automaton_states,
+                    max_witness_set: limits.max_witness_set,
+                },
                 ctx,
-            })
+            )
             .map(Built::Witness)
         } else {
-            HyperProduct::new(HyperInputs {
-                systems,
-                instance,
-                body: evaluator_clause.formula(),
-                profile: evaluator_clause.profile(),
-                sense: BodySense::Negated,
-                letters: self.request.letters,
-                matcher: fsl_semantics::source::has_universal_match(clause)
-                    .then_some(self.request.matcher),
-                max_automaton_states: limits.max_automaton_states,
-                ctx,
-                key_generators: reduce::generators(&self.stabiliser_of(instance))
-                    .into_iter()
-                    .map(|(_, generator)| generator)
-                    .collect(),
-                constraint: self.request.reductions.constraint.as_deref(),
-                copy_swap: (!self.group.is_trivial()).then(|| CopySwapInputs {
-                    variables: clause
-                        .quantifiers()
-                        .iter()
-                        .map(|quantifier| quantifier.variable())
+            HyperProduct::new(
+                HyperInputs {
+                    systems,
+                    instance,
+                    body: evaluator_clause.formula(),
+                    profile: evaluator_clause.profile(),
+                    sense: BodySense::Negated,
+                    letters: self.request.letters,
+                    matcher: fsl_semantics::source::has_universal_match(clause)
+                        .then_some(self.request.matcher),
+                    max_automaton_states: limits.max_automaton_states,
+                    key_generators: reduce::generators(&self.stabiliser_of(instance))
+                        .into_iter()
+                        .map(|(_, generator)| generator)
                         .collect(),
-                    group: &self.copy,
-                }),
-            })
+                    constraint: self.request.reductions.constraint.as_deref(),
+                    copy_swap: (!self.group.is_trivial()).then(|| CopySwapInputs {
+                        variables: clause
+                            .quantifiers()
+                            .iter()
+                            .map(|quantifier| quantifier.variable())
+                            .collect(),
+                        group: &self.copy,
+                    }),
+                },
+                ctx,
+            )
             .map(Built::Universal)
         };
         let mut built = match built {
@@ -1981,13 +1990,11 @@ impl<'a> Run<'_, 'a> {
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };
         let started = match &mut built {
-            Built::Universal(product) => product.start(),
-            Built::Witness(product) => product.start(),
-            Built::Projected(product) => product.start(),
+            Built::Universal(product) => product.start(ctx),
+            Built::Witness(product) => product.start(ctx),
+            Built::Projected(product) => product.start(ctx),
         };
         if started.is_err() {
-            // QSL-4942 context gap: the product holds the route context, so
-            // the halt is read through a context the product has borrowed.
             return self.halted(&built, totals, ctx).map(Err);
         }
         Ok(Ok(built))
@@ -2117,11 +2124,7 @@ impl<'a> Run<'_, 'a> {
     /// The group `product` canonicalises under: the clause's copy classes when
     /// it swaps them, and the stabiliser of the keys `instance` binds in the
     /// selected key symmetry. Only an HP-2 product takes the latter.
-    fn reduced_by(
-        &self,
-        product: &Built<'_, '_, '_>,
-        instance: &[ParameterBinding],
-    ) -> SymmetryGroup {
+    fn reduced_by(&self, product: &Built<'_, '_>, instance: &[ParameterBinding]) -> SymmetryGroup {
         let mut classes = Vec::new();
         if product.swaps_copies() {
             classes.extend(self.group.classes.iter().cloned());
@@ -2135,18 +2138,13 @@ impl<'a> Run<'_, 'a> {
     /// Explore `instance`'s product. `Err(outcome)` is a run that ended
     /// before it had a graph to examine.
     #[implements("FR-621-AC-37")]
-    fn explore<'x, 'b>(
+    fn explore<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
         cap: Option<usize>,
         totals: &mut Totals,
-        ctx: &'x mut EvalContext<'b>,
-    ) -> Result<Result<Explored<'x, 'a, 'b>, HyperOutcome>, ModelCheckRefusal> {
-        // QSL-4942 context gap: `build` lends `ctx` to the product for its
-        // whole life, while the retained exploration, the halt reading and
-        // every later phase need the same context again. The engine builds
-        // none of its own, so this does not borrow-check until the products
-        // stop holding the route context.
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Result<Explored<'x, 'a>, HyperOutcome>, ModelCheckRefusal> {
         let product = match self.build(instance, totals, ctx)? {
             Ok(product) => product,
             Err(outcome) => return Ok(Err(outcome)),
@@ -2233,7 +2231,7 @@ impl<'a> Run<'_, 'a> {
     /// The outcome of a product that halted before it had a graph.
     fn halted(
         &self,
-        product: &Built<'_, '_, '_>,
+        product: &Built<'_, '_>,
         totals: &Totals,
         ctx: &EvalContext<'_>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
@@ -2254,7 +2252,7 @@ impl<'a> Run<'_, 'a> {
     #[implements("FR-177-AC-7")]
     fn first_phase(
         &self,
-        run: &Explored<'_, '_, '_>,
+        run: &Explored<'_, '_>,
         totals: &Totals,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<(usize, FirstHit)>, ModelCheckRefusal> {
@@ -2405,9 +2403,9 @@ impl<'a> Run<'_, 'a> {
             }
             Some((depth, _, Candidate::Rejected(id))) => {
                 let hit = match self.confirmed_rejection(run, id, totals, ctx)? {
-                    Ok(()) => FirstHit::Violated(Box::new(
-                        self.projected_counterexample(run, id, ctx)?,
-                    )),
+                    Ok(()) => {
+                        FirstHit::Violated(Box::new(self.projected_counterexample(run, id, ctx)?))
+                    }
                     Err(outcome) => FirstHit::Stopped(outcome),
                 };
                 Some((depth, hit))
@@ -2476,7 +2474,7 @@ impl<'a> Run<'_, 'a> {
     #[implements("FR-262-AC-14")]
     fn traces(
         &self,
-        run: &Explored<'_, '_, '_>,
+        run: &Explored<'_, '_>,
         lifted: &Lifted,
         last: Option<(&HyperTransition, &[fsl_eval::simulation::StateKey])>,
         partner: Option<&PartnerPath<'_>>,
@@ -2498,7 +2496,11 @@ impl<'a> Run<'_, 'a> {
             let (initial, steps, marks) = if component < universals {
                 let system = &self.systems[self.slots[component]];
                 let start = system
-                    .state_key(&root_state.components[component], IdentityLimits::default(), ctx)
+                    .state_key(
+                        &root_state.components[component],
+                        IdentityLimits::default(),
+                        ctx,
+                    )
                     .map_err(super::check::key_refusal)?
                     .0;
                 let mut initial = None;
@@ -2606,7 +2608,7 @@ impl<'a> Run<'_, 'a> {
     /// the partner of the member the evaluation was made on.
     fn undefined_counterexample(
         &self,
-        run: &Explored<'_, '_, '_>,
+        run: &Explored<'_, '_>,
         at: ProductStateId,
         found: Found,
         ctx: &mut EvalContext<'_>,
@@ -2835,7 +2837,7 @@ impl<'a> Run<'_, 'a> {
     /// constraints scoped to their own variables (HC-4).
     fn fair_graph(
         &self,
-        run: &Explored<'_, '_, '_>,
+        run: &Explored<'_, '_>,
     ) -> Result<(Graph, Vec<Constraint>), ModelCheckRefusal> {
         let graph = &run.graph;
         let joints: BTreeSet<&HyperTransition> = graph
@@ -2973,7 +2975,7 @@ impl<'a> Run<'_, 'a> {
     #[implements("FR-126-AC-27")]
     fn accepting(
         &self,
-        run: &Explored<'_, '_, '_>,
+        run: &Explored<'_, '_>,
         base: &Graph,
         ctx: &EvalContext<'_>,
     ) -> Result<Graph, ModelCheckRefusal> {
@@ -3030,7 +3032,7 @@ impl<'a> Run<'_, 'a> {
     /// Whether the product has a fair cycle with the acceptance sets set
     /// aside: a tuple of fair behaviours matched at every joint step (HM-7).
     /// `None` when the run was cancelled.
-    fn fair_cycle(&self, run: &Explored<'_, '_, '_>) -> Result<Option<bool>, ModelCheckRefusal> {
+    fn fair_cycle(&self, run: &Explored<'_, '_>) -> Result<Option<bool>, ModelCheckRefusal> {
         let (graph, constraints) = self.fair_graph(run)?;
         let all: BTreeSet<Vertex> = graph.vertices().collect();
         match analyze(&graph, &all, &constraints, self.cancel) {
@@ -3047,7 +3049,7 @@ impl<'a> Run<'_, 'a> {
     /// variable.
     fn second_phase(
         &self,
-        run: &Explored<'_, '_, '_>,
+        run: &Explored<'_, '_>,
         totals: &Totals,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Second, ModelCheckRefusal> {
@@ -3108,7 +3110,7 @@ impl<'a> Run<'_, 'a> {
     /// confirms the automaton's verdict.
     fn false_position(
         &self,
-        run: &Explored<'_, '_, '_>,
+        run: &Explored<'_, '_>,
         sequence: &[&HyperState],
         prefix: usize,
         loop_len: usize,

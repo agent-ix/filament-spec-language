@@ -363,10 +363,7 @@ fn target_validation_and_activation_setting_precede_the_stream() {
         },
     );
     unavailable
-        .set(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::MonitorMaxActivations),
-            8,
-        )
+        .set(fsl_foundation::Setting::MonitorMaxActivations, 8)
         .expect("caller can set activation capacity");
     let mut target_without_handoff = request();
     target_without_handoff["request"]["target"] = json!({
@@ -446,10 +443,7 @@ fn malformed_target_objects_refuse_before_driver_handoff() {
         },
     );
     caller
-        .set(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::MonitorMaxActivations),
-            8,
-        )
+        .set(fsl_foundation::Setting::MonitorMaxActivations, 8)
         .expect("caller can set activation capacity");
     let options = fsl_analyze::provider::ProviderOptions::default();
     for malformed in [positional, duplicate_rate] {
@@ -505,10 +499,7 @@ fn accepted_target_and_activation_bound_reach_driver_preparer() {
         },
     );
     caller
-        .set(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::MonitorMaxActivations),
-            8,
-        )
+        .set(fsl_foundation::Setting::MonitorMaxActivations, 8)
         .expect("caller can set activation capacity");
     let prepared = std::cell::RefCell::new(None);
     let mut preparer = |_: &fsl_package::CheckedPackage,
@@ -569,10 +560,7 @@ fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
         },
     );
     caller
-        .set(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::MonitorMaxActivations),
-            8,
-        )
+        .set(fsl_foundation::Setting::MonitorMaxActivations, 8)
         .expect("caller can set activation capacity");
     let prepared = std::cell::Cell::new(false);
     let mut preparer = |_: &fsl_package::CheckedPackage,

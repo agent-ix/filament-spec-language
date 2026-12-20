@@ -3554,6 +3554,7 @@ pub fn choose_protocol_ample_for_test<M>(
     enabled: &[ProtocolTransition],
     claim: ClaimReads,
     fresh: &dyn Fn(&ProtocolTransition) -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<ProtocolTransition>, ExpansionStop>
 where
     M: MemoryModel + Sync,
@@ -3567,7 +3568,7 @@ where
         anchor_reads: Some(claim.anchors),
         has_fairness: false,
     };
-    Chooser::choose(&ample, state, enabled, fresh)
+    Chooser::choose(&ample, state, enabled, fresh, ctx)
 }
 
 #[implements("FR-162-AC-8")]

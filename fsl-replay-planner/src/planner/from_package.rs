@@ -451,8 +451,10 @@ fn guarantee_declaration(
         .iter()
         .map(|member| environment_member(member, &clause.fairness))
         .collect::<Result<Vec<_>, _>>()?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let slots = guarantee
-        .slots(identity)
+        .slots(identity, bounds, storage)
+        .map_err(DeclarationRefusal::Stopped)?
         .iter()
         .map(|slot| guarantee_slot(slot, &clause.fairness, regions))
         .collect::<Result<Vec<_>, _>>()?;

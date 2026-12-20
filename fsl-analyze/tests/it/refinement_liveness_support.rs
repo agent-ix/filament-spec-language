@@ -69,6 +69,7 @@ pub(crate) fn run_with_spill(
             retained: None,
         },
         &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the refinement is checked")
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use super::*;
 use super::scenario_support::{limited, refusal_stop_cause, refusal_storage_bound};
+use super::*;
 use crate::exact_probabilistic::item::{fixture, ItemExec};
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;

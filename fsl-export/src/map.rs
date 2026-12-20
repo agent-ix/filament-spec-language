@@ -15,7 +15,6 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedTerm, LiteralKind,
 };
 use filament_exact::NodeKey;
-use fsl_foundation::setting::Setting;
 use fsl_package::wire_id::WireGraph;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -364,24 +363,18 @@ fn validate_capacity_bindings(
     Ok(())
 }
 
-/// The export's FR-255 charges: one node and one work unit per node of the
-/// dependency closures read.
-struct Meter<'a> {
+/// The distinct package nodes admitted for one projection.
+struct ProjectionProgress<'a> {
     limits: &'a EffectiveLimits,
     nodes: u64,
-    work: u64,
 }
 
-impl Meter<'_> {
-    /// Charge one node; the denied setting and its bound when a limit is hit.
-    fn charge(&mut self) -> std::result::Result<(), (Setting, u64)> {
+impl ProjectionProgress<'_> {
+    /// Admit one node, returning its bound when the projection is too large.
+    fn admit_node(&mut self) -> std::result::Result<(), u64> {
         self.nodes = self.nodes.saturating_add(1);
-        self.work = self.work.saturating_add(1);
         if self.nodes > self.limits.nodes {
-            return Err((Setting::ExportNodes, self.limits.nodes));
-        }
-        if self.work > self.limits.work_units {
-            return Err((Setting::ExportWorkUnits, self.limits.work_units));
+            return Err(self.limits.nodes);
         }
         Ok(())
     }
@@ -571,10 +564,9 @@ pub fn map_package(
 ) -> Result<Mapped> {
     let graph = Graph::new(package)?;
     validate_protocol_bindings(&graph, clauses, initial, selection)?;
-    let mut meter = Meter {
+    let mut progress = ProjectionProgress {
         limits: effective,
         nodes: 0,
-        work: 0,
     };
     let mut charged = BTreeSet::new();
     // One slot per requested name, in request order. The slot of an
@@ -606,9 +598,11 @@ pub fn map_package(
         let closure = graph.closure(root);
         for &position in &closure {
             if charged.insert(position) {
-                if let Err((setting, bound)) = meter.charge() {
-                    let setting = setting.name();
-                    return Ok(Mapped::Incomplete { setting, bound });
+                if let Err(bound) = progress.admit_node() {
+                    return Ok(Mapped::Incomplete {
+                        setting: "export.nodes",
+                        bound,
+                    });
                 }
             }
         }
@@ -773,7 +767,7 @@ pub fn map_package(
             name_map: Vec::new(),
             records: slots.into_iter().flatten().collect(),
             unlowered,
-            work: meter.work,
+            projected_nodes: progress.nodes,
             regions_written: 0,
         });
     }
@@ -819,7 +813,7 @@ pub fn map_package(
         name_map,
         records,
         unlowered: None,
-        work: meter.work,
+        projected_nodes: progress.nodes,
         regions_written,
     })
 }
@@ -1337,7 +1331,7 @@ mod tests {
                 name_map: ln,
                 records: lr,
                 unlowered: Some(lu),
-                work: lw,
+                projected_nodes: lw,
                 regions_written: lg,
             },
             Mapped::Assembled {
@@ -1345,7 +1339,7 @@ mod tests {
                 name_map: rn,
                 records: rr,
                 unlowered: Some(ru),
-                work: rw,
+                projected_nodes: rw,
                 regions_written: rg,
             },
         ) = (left, right)

@@ -30,12 +30,7 @@ impl OutputAdmissionFailure {
                 limit,
                 consumed,
                 requested,
-            } => (
-                crate::AccountingSetting::WorkUnits.name(),
-                limit,
-                consumed,
-                requested,
-            ),
+            } => ("output.projected_nodes", limit, consumed, requested),
             Self::OutputBytes {
                 limit,
                 consumed,
@@ -119,6 +114,12 @@ pub enum LimitKind {
     /// temporal evidence call reports it as `Incomplete`, never as a stage
     /// limit, so it is outside [`Self::ALL`].
     TickCount,
+    /// Elapsed time: a wall-clock bound in whole seconds (FR-255). It has no
+    /// `stage_limit_exceeded` cause: the bounded run reports its own typed
+    /// timeout outcome, or the route's deadline stop when the deadline was
+    /// the earlier bound (see [`crate::timeout::Timeout`]), so it is outside
+    /// [`Self::ALL`].
+    ElapsedTime,
 }
 
 impl LimitKind {
@@ -152,6 +153,7 @@ impl LimitKind {
             Self::RationalBits => "rational-bits-exceeded",
             Self::LineCount => "line-count-exceeded",
             Self::TickCount => "tick-count-exceeded",
+            Self::ElapsedTime => "elapsed-time-exceeded",
         }
     }
 
@@ -170,6 +172,7 @@ impl LimitKind {
             Self::RationalBits => "rational bit",
             Self::LineCount => "line",
             Self::TickCount => "tick",
+            Self::ElapsedTime => "second",
         }
     }
 }

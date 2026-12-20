@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use super::*;
 use super::scenario_support::{limited, refusal_storage_bound};
+use super::*;
 use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
@@ -99,8 +99,7 @@ fn restricted_walk<'model, S: Scenario<'model>>(
         vec![3, 5, 4],
     ];
     let item = limited(storage_bytes, Cancel::new());
-    let admission =
-        admitted.then(|| Rc::new(RefCell::new(scenario.operations().admission(item))));
+    let admission = admitted.then(|| Rc::new(RefCell::new(scenario.operations().admission(item))));
     components_in(
         &adjacency,
         [0, 1, 2, 3, 5].into_iter(),

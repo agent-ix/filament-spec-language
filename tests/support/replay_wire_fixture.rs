@@ -56,7 +56,7 @@ pub(crate) fn request_from_package(
         ),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: default_accounting(1_000_000),
+        accounting_limits: default_accounting(),
         stage_limits: std::collections::BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

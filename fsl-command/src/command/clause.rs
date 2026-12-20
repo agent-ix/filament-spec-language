@@ -8,7 +8,7 @@ use fsl_replay::spine::{
     ClauseRunRequest, ClauseRunSource, DependencyInput, SpineLimits, SuppliedLibrary,
     SuppliedObservation,
 };
-use fsl_replay_spine::spine::ClauseRequestParts;
+use fsl_replay_spine::spine::{ClauseReadError, ClauseRequestParts};
 
 use super::{wire, FormalSource, Intake, Result, RunCause};
 
@@ -110,11 +110,7 @@ pub(super) fn read_observation_inputs(
         .enumerate()
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
-    let packages = super::package_input_from_selected_models(
-        intake.parser_context(),
-        &request.models,
-        &documents,
-    )
+    let packages = super::package_input_from_selected_models(intake, &request.models, &documents)
     .map_err(|cause| match cause {
         RunCause::ClauseRequest { member, reason } => invalid(member, reason),
         cause => cause,
@@ -189,7 +185,9 @@ fn read_with_source(
         .ledger_path()
         .map(|path| {
             let bytes = intake.file(path, intake.remaining)?;
-            fsl_replay_spine::spine::read_ledger(&bytes).map_err(|error| invalid(error.at, error.reason))
+            fsl_replay_spine::spine::read_ledger(&bytes, intake.bounds(), intake.storage())
+                .map_err(|stop| intake.stop(stop))?
+                .map_err(|error| invalid(error.at, error.reason))
         })
         .transpose()?;
     // The selection is decoded first, so a correction member off a
@@ -233,7 +231,10 @@ fn read_with_source(
             ledger,
         },
         request.limits.supplied.unwrap_or_default(),
-        intake.cancel.clone(),
+        &intake.exec(),
     )
-    .map_err(|error| invalid(error.at, error.reason))
+    .map_err(|error| match error {
+        ClauseReadError::Invalid(error) => invalid(error.at, error.reason),
+        ClauseReadError::Stopped(record) => super::stopped(record),
+    })
 }

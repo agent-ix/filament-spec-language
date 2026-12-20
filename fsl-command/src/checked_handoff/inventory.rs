@@ -292,13 +292,13 @@ impl Inventory {
     pub(super) fn derive(
         outcome: &SourceInventoryOutcome,
         package_bytes: &[u8],
+        exec: &fsl_foundation::exec::Exec<'_>,
     ) -> Result<Self, Error> {
         let unnameable = |what: String| Error::Unnameable { what };
         if outcome.completeness() != &SourceInventoryCompleteness::Complete {
             return Err(unnameable("a complete inventory".to_owned()));
         }
-        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(package_bytes)
-            .map_err(|error| unnameable(error.to_string()))?;
+        let wire = super::package_graph(package_bytes, exec)?;
         let count = |value: usize, what: &str| {
             u64::try_from(value).map_err(|_| unnameable(format!("inventory {what}")))
         };

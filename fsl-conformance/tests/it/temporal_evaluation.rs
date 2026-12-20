@@ -208,7 +208,7 @@ fn run_source(source: &str, values: &[(&str, &str)]) -> ClauseRunReport {
         },
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
+        accounting: default_accounting(),
         clocks: Default::default(),
     };
     spine::run_clause(request).expect("the request returns an evaluation report")
@@ -260,7 +260,7 @@ fn run_kernel_package(values: &[(&str, &str)]) -> ClauseRunReport {
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &inputs.snapshots,
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
+        accounting: default_accounting(),
         name: "Bounded",
         trace: &inputs.trace,
         over: Some(&inputs.over),

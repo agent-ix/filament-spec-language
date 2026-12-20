@@ -327,7 +327,7 @@ fn assert_exploration_parity(
 #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-25")]
 #[test]
 fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
 
     let ws = Workspace::new("caller-simulation-max-steps");
     let items = json!([{"kind": "simulation", "simulation": {"mode": "enumerate"}}]);
@@ -387,9 +387,7 @@ fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
 
     // Unavailable elsewhere, malformed at the operand.
     let mut replay = fsl_command::command::CommandLimits::replay();
-    assert!(replay
-        .set(SettingName::Stage(Setting::SimulationMaxSteps), 2)
-        .is_err());
+    assert!(replay.set(Setting::SimulationMaxSteps, 2).is_err());
     let mut monitor = fsl_command::command::CommandLimits::monitor(
         fsl_command::command::MonitorPreparationLimits {
             work: 1,
@@ -397,7 +395,7 @@ fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
         },
     );
     monitor
-        .set(SettingName::Stage(Setting::SimulationMaxSteps), 2)
+        .set(Setting::SimulationMaxSteps, 2)
         .expect("monitor accepts it beside routed items");
     assert!(monitor.require_no_routed_only().is_err());
     for operand in [

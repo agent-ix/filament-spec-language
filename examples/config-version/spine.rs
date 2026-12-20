@@ -382,8 +382,14 @@ pub fn request(directory: &Path, case: Case) -> io::Result<ClauseRunRequest> {
         selection: written.selection,
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        // `exhausted-work`'s own `work_units: 0` (FR-108's Corpus table);
-        // every other case gets a generous ceiling it never approaches.
-        accounting: default_accounting(case.spec().expression_steps.unwrap_or(1_000_000)),
+        // `value-limit-stop`'s own `value.integer_bits` 0 (FR-108's Corpus
+        // table); every other case runs at the published value limits.
+        accounting: filament_exact::ValueLimits {
+            integer_bits: case
+                .spec()
+                .integer_bits
+                .unwrap_or(default_accounting().integer_bits),
+            ..default_accounting()
+        },
     })
 }

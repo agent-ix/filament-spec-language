@@ -63,7 +63,7 @@ pub(super) fn execute(
         .map_err(|error| Failure::decode(&file.path, error))?;
     let mut graph_budget = limits.spine.imports.native_join_budget();
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: limits.accounting.0.work_units,
+        work_units: super::OUTPUT_WORK_UNITS,
         output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
     });
     command::with_analyze_execution(

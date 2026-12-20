@@ -95,7 +95,7 @@ fn json_file(value: &impl serde::Serialize, what: &'static str) -> Result<Vec<u8
 }
 
 struct DependencyArtifact {
-    emission: fsl_package_base::Emission,
+    emission: Arc<fsl_package_base::Emission>,
     package: Arc<CheckedPackageV2>,
 }
 
@@ -135,8 +135,8 @@ pub enum ErrorCode {
     Compile,
     /// Contract IR's reader refused or could not finish reading the package.
     Reader,
-    /// The host refused an allocation the reader had already admitted.
-    HostAllocationFailed,
+    /// A bound or the caller's cancellation stopped a read or write.
+    Stopped,
     /// The admitted package differs from the in-process checked unit.
     ReadBackDiffers,
     /// A corpus case does not get the refusal its table row declares.
@@ -194,14 +194,10 @@ pub enum Error {
     /// Contract IR's reader had no operation catalog to read the package against.
     #[error("the reader had no operation catalog: {0}")]
     ReaderCatalogUnavailable(String),
-    /// The host refused an allocation Contract IR's reader had admitted; nothing was judged.
-    #[error(
-        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
-        fsl_package::refusal_text::package_read_stage_text(.0.stage),
-        .0.requested,
-        .0.consumed
-    )]
-    ReaderHostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
+    /// A value limit, storage bound or the caller's cancellation stopped a
+    /// read or write before a conclusion; nothing was judged.
+    #[error("handoff preparation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The admitted package differs from the in-process checked unit.
     #[error("the admitted package differs from the checked unit: {detail}")]
     ReadBackDiffers {
@@ -293,6 +289,23 @@ impl Error {
     }
 }
 
+/// The wire graph of the checked-package `bytes`, under the route's bounds and
+/// storage.
+fn package_graph(
+    bytes: &[u8],
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<fsl_package_base::wire_id::WireGraph, Error> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| {
+        Error::unreadable_graph(fsl_package_base::wire_id::WireGraphError::Document(error))
+    })?;
+    fsl_package_base::wire_id::WireGraph::of_package_value(
+        &value,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(Error::unreadable_graph)
+}
+
 impl Error {
     /// The stable code of this error.
     #[implements("FR-665-AC-7")]
@@ -304,7 +317,7 @@ impl Error {
             Self::ReaderRefused(_)
             | Self::ReaderIncomplete(_)
             | Self::ReaderCatalogUnavailable(_) => ErrorCode::Reader,
-            Self::ReaderHostAllocationFailed(_) => ErrorCode::HostAllocationFailed,
+            Self::Stopped(_) => ErrorCode::Stopped,
             Self::ReadBackDiffers { .. } | Self::SelectionMismatch(_) => ErrorCode::ReadBackDiffers,
             Self::CaseMismatch { .. } => ErrorCode::CaseMismatch,
             Self::Dependency { .. } => ErrorCode::Dependency,
@@ -328,7 +341,7 @@ impl Error {
             ErrorCode::Exists => "handoff-exists",
             ErrorCode::Compile => "handoff-compile",
             ErrorCode::Reader => "handoff-reader",
-            ErrorCode::HostAllocationFailed => "runtime_invariant",
+            ErrorCode::Stopped => "stopped",
             ErrorCode::ReadBackDiffers => "handoff-read-back-differs",
             ErrorCode::CaseMismatch => "handoff-case-mismatch",
             ErrorCode::Dependency => "handoff-dependency",
@@ -510,12 +523,22 @@ fn stage_compiled(
     cancel: &filament_exact::Cancel,
 ) -> Result<StagedTree, Error> {
     poll_cancel(cancel)?;
+    // The staging route's root: the default value limits over the caller's
+    // cancellation handle, with the route's builder storage.
+    let bounds = route_bounds(cancel);
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let bytes = compiled.emitted.package().bytes().to_vec();
-    let (evidence, dependencies) = acquire_evidence(&compiled)?;
+    let (evidence, dependencies) = acquire_evidence(&compiled, &exec)?;
     poll_cancel(cancel)?;
     let package = admit(environment.read(&bytes, READ_LIMITS, &evidence))?;
     let selection =
-        CheckedHandoffSelection::derive(&compiled, &request.emit, &bytes, command_source_file)?;
+        CheckedHandoffSelection::derive(
+            &compiled,
+            &request.emit,
+            &bytes,
+            command_source_file,
+            &exec,
+        )?;
     environment
         .check(&selection, &package)
         .map_err(|refusal| Error::ReadBackDiffers {
@@ -524,12 +547,14 @@ fn stage_compiled(
     poll_cancel(cancel)?;
     let mut files = tree::Files::new();
     files.insert("checked-package.json", bytes.clone())?;
-    let plans =
-        fsl_package::emit_verification_plans(compiled.checked.package()).map_err(|refusal| {
-            Error::ReadBackDiffers {
-                detail: refusal.to_string(),
-            }
-        })?;
+    let plans = fsl_package::emit_verification_plans(
+        compiled.checked.package(),
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|refusal| Error::ReadBackDiffers {
+        detail: refusal.to_string(),
+    })?;
     for (index, plan) in plans.iter().enumerate() {
         poll_cancel(cancel)?;
         files.insert(
@@ -546,7 +571,7 @@ fn stage_compiled(
         command_source_file,
     )?;
     files.insert("selection.json", selection.to_bytes()?)?;
-    files.insert("inventory.json", inventory_file(&compiled, &bytes)?)?;
+    files.insert("inventory.json", inventory_file(&compiled, &bytes, &exec)?)?;
     let mut budget = request.native_join.budget();
     let manifest = DependencyManifest {
         format: DEPENDENCIES_FORMAT,
@@ -606,7 +631,16 @@ fn stage_compiled(
     )?;
     if request.corpus == Corpus::Standard {
         poll_cancel(cancel)?;
-        let cases = corpus::build(&bytes, &selection, &evidence, environment)?;
+        let cases = corpus::build(
+            &bytes,
+            &selection,
+            &evidence,
+            environment,
+            &corpus::SlotBudget {
+                native: &budget,
+                cancel,
+            },
+        )?;
         for (path, contents) in cases.files()? {
             files.insert(&path, contents)?;
         }
@@ -628,9 +662,7 @@ pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<CheckedPac
         CheckedPackageDispatchResult::CatalogUnavailable(unavailable) => {
             Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
-            Err(Error::ReaderHostAllocationFailed(failure))
-        }
+        CheckedPackageDispatchResult::Stopped(stop) => Err(Error::Stopped(stop)),
     }
 }
 
@@ -794,32 +826,30 @@ fn read_catalog_bound(
     ) {
         Read::AdmittedV2(package) => Ok(package),
         Read::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
-        Read::BudgetIncomplete(incomplete) => Err(Error::ReaderIncomplete(
-            fsl_package::refusal_text::checked_package_budget_incomplete_text(&incomplete),
-        )),
-        Read::Exhausted(exhausted) => Err(Error::ReaderIncomplete(
-            fsl_package::refusal_text::checked_package_read_exhausted_text(&exhausted),
-        )),
         Read::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
             fsl_package::refusal_text::checked_package_incomplete_text(&incomplete),
         )),
         Read::CatalogUnavailable(unavailable) => {
             Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
-        Read::HostAllocationFailed(failure) => Err(Error::ReaderHostAllocationFailed(failure)),
+        Read::Stopped(stop) => Err(Error::Stopped(stop)),
     }
 }
 
 /// `inventory.json` (FR-517 "The inventory file"): `fsl_inventory` over the
 /// in-process unit, joined to the wire node ids of the emitted `bytes`.
-fn inventory_file(compiled: &EmittedPackageInputs, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+fn inventory_file(
+    compiled: &EmittedPackageInputs,
+    bytes: &[u8],
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<Vec<u8>, Error> {
     let outcome = compiled
         .inventory
         .as_ref()
         .map_err(|what| Error::Unnameable {
             what: format!("inventory: {what}"),
         })?;
-    Inventory::derive(outcome, bytes)?.to_bytes()
+    Inventory::derive(outcome, bytes, exec)?.to_bytes()
 }
 
 /// `identities.json` (FR-531 "The identity file"): the selected model identity
@@ -923,21 +953,36 @@ pub fn evidence(request: &CheckedHandoffRequest) -> Result<CheckedPackageEvidenc
 /// The compiler's evidence, the domain package documents the writer holds,
 /// and the admitted package of every library the unit imports.
 fn read_evidence(compiled: &EmittedPackageInputs) -> Result<CheckedPackageEvidence, Error> {
-    acquire_evidence(compiled).map(|(evidence, _)| evidence)
+    // A read of a handoff directory takes no cancellation handle.
+    let bounds = route_bounds(&filament_exact::Cancel::new());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    acquire_evidence(compiled, &exec).map(|(evidence, _)| evidence)
+}
+
+/// The bounds of a handoff route: the default value limits over `cancel`.
+fn route_bounds(cancel: &filament_exact::Cancel) -> filament_exact::Bounds {
+    fsl_replay_spine::route::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel)
 }
 
 #[implements("FR-640-AC-17")]
 fn acquire_evidence(
     compiled: &EmittedPackageInputs,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<(CheckedPackageEvidence, BTreeMap<String, DependencyArtifact>), Error> {
+    use fsl_semantics::model::intake::ReadFailure;
     let (documents, original_bytes) = fsl_model_intake::package_input_with_original_bytes(
         compiled.models.iter().map(Vec::as_slice),
+        exec.bounds(),
+        exec.storage().budget(),
     )
-    .map_err(|refused| Error::Unnameable {
-        what: format!(
-            "domain package documents: {} ({}): {}",
-            refused.code, refused.cause, refused.detail
-        ),
+    .map_err(|failure| match failure {
+        ReadFailure::Refused(refused) => Error::Unnameable {
+            what: format!(
+                "domain package documents: {} ({}): {}",
+                refused.code, refused.cause, refused.detail
+            ),
+        },
+        ReadFailure::Stopped(stop) => Error::Stopped(stop),
     })?;
     let mut evidence = compiled.emitted.evidence().clone();
     supply_documents(&mut evidence, &documents, &original_bytes, "the unit")?;

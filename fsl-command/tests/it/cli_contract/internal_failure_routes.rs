@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, CommandLimits, RunLimits};
-use fsl_foundation::SettingName;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

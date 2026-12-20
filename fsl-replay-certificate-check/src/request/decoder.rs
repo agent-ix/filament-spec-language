@@ -62,7 +62,7 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 use filament_semantic_value::value_path::InvocationDocumentRef;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::BackendId;
-use fsl_foundation::SettingName;
+use fsl_foundation::Setting;
 use fsl_package_base::ObligationIdentity;
 use fsl_replay_base::result::ReplaySource;
 use fsl_semantics::library::LibraryName;
@@ -84,10 +84,7 @@ impl ReplayRequestWire {
         <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
             self.value_limits,
             self.stage_limits.iter().filter_map(|(name, bound)| {
-                match SettingName::from_name(name) {
-                    Some(SettingName::Accounting(setting)) => Some((setting, *bound)),
-                    _ => None,
-                }
+                Setting::from_name(name).map(|setting| (setting, *bound))
             }),
         )
     }

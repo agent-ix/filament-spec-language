@@ -3739,7 +3739,7 @@ impl OutcomeItem {
                         item.refusal = Some(refusal.as_str());
                     }
                     UnavailabilityCause::TotalAboveDrawRange { total } => {
-                        item.total = Some(total.to_string());
+                        item.total = spelled_count(total);
                     }
                     UnavailabilityCause::WeakAccessShape { failures } => {
                         item.failures = Some(failures.clone());
@@ -3914,16 +3914,27 @@ impl OutcomeItem {
             TerminalValue::Measured(measured_verdict) => {
                 match record
                     .backend_verdict()
-                    .map(|wire| Ok(VerdictOutput::Backend(wire.clone())))
+                    .map(|wire| Ok(Ok(VerdictOutput::Backend(wire.clone()))))
                     .unwrap_or_else(|| {
-                        statistical_verdict_wire(measured_verdict).map(VerdictOutput::Native)
+                        statistical_verdict_wire(measured_verdict, &writer_wire_limits())
+                            .map(|spelled| spelled.map(VerdictOutput::Native))
                     }) {
-                    Ok(wire) => (Some(wire), result, cause, value.category()),
-                    Err(_) => (
+                    Ok(Ok(wire)) => (Some(wire), result, cause, value.category()),
+                    Ok(Err(_)) => (
                         None,
                         ItemLabel::Failed,
                         Some(ItemCause::kind("internal-fault")),
                         TerminalValue::Failed.category(),
+                    ),
+                    // Spelling the verdict stopped: the item is incomplete
+                    // with the stop's cause, never an internal failure.
+                    Err(stop) => (
+                        None,
+                        ItemLabel::Incomplete,
+                        Some(ItemCause::kind(
+                            fsl_replay_base::shared_wire::diagnostic::stop_catalog(&stop).1,
+                        )),
+                        Category::Incomplete,
                     ),
                 }
             }
@@ -4056,10 +4067,11 @@ impl OutcomeItem {
         let mut item = Self::terminal_item_with_basis(record, preparation);
         item.accounting = recording_accounting::OutcomeAccounting::from_admitted_terminal(record);
         if let Some(cause) = family_cause {
-            let fields = incomplete_fields_json(cause, owner)?;
+            let (bounds, storage) = writer_context();
+            let fields = incomplete_fields_json(cause, owner, bounds, storage)?;
             let value_path = cause
                 .source_value_path()
-                .map(|path| runtime_value_path_json(path, Some(owner)))
+                .map(|path| runtime_value_path_json(path, Some(owner), &writer_wire_limits()))
                 .transpose()?;
             if let ItemCauseMember::Present {
                 cause: Some(item_cause),
@@ -4896,6 +4908,19 @@ fn has_timed_trace_subject_refusal(refusal: &CompileRefusal) -> bool {
     })
 }
 
+/// The fixed bounds and storage of an outcome writer or reader that takes no
+/// route context: the context the shared serde impls use.
+fn writer_context() -> (&'static filament_exact::Bounds, &'static filament_exact::StorageBudget) {
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    (bounds, storage)
+}
+
+/// The identity-text limits of [`writer_context`].
+fn writer_wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
+    let (bounds, storage) = writer_context();
+    fsl_foundation::identity_text::WireLimits::new(bounds, storage)
+}
+
 /// The cancellation source of a deadline or cancel stop; `None` for a bound.
 fn stop_source(stop: &StopRecord) -> Option<CancelCause> {
     match stop.cause {
@@ -5354,18 +5379,28 @@ pub struct GenerateSourceMapEntry {
 }
 
 impl GenerateSourceMapEntry {
-    /// Attribute the complete artifact to its authenticated checked occurrence.
+    /// Attribute the complete artifact to its authenticated checked
+    /// occurrence, spelling the identities under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop when an identity's spelling exceeds a bound.
     #[implements("FR-286-AC-44")]
     pub fn whole_artifact(
         occurrence: &filament_semantic_value::provenance::OccurrenceKey,
         byte_len: usize,
-    ) -> Self {
-        Self::new(
-            occurrence.node().to_string(),
-            occurrence.to_string(),
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self::new(
+            occurrence
+                .node()
+                .to_identity_text(bounds, storage)?
+                .as_str()
+                .to_owned(),
+            occurrence.render(bounds, storage)?,
             0,
             u64::try_from(byte_len).expect("supported pointer widths fit in u64"),
-        )
+        ))
     }
 
     /// Construct one typed source-map entry.
@@ -5501,7 +5536,8 @@ impl OutcomeDocumentRead {
         self.accounting.get(position).and_then(Option::as_ref)
     }
 
-    /// Resolve accounting references in the request's own or named dependency graph.
+    /// Resolve accounting references in the request's own or named dependency
+    /// graph, under the reading route's native owner and identity limits.
     ///
     /// # Errors
     /// Returns the exact item scope/reference refusal; a node's package does not select a graph.
@@ -5510,6 +5546,8 @@ impl OutcomeDocumentRead {
         &self,
         own: &fsl_package_base::wire_id::WireGraph,
         dependencies: &BTreeMap<String, fsl_package_base::wire_id::WireGraph>,
+        native: &filament_contract_model::NativeJoinBudget,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<(), OutcomeReadError> {
         for (position, accounting) in self.accounting.iter().enumerate() {
             let Some(accounting) = accounting else {
@@ -5533,7 +5571,7 @@ impl OutcomeDocumentRead {
                 }
                 None => own,
             };
-            accounting.validate_references_in(graph).map_err(|error| {
+            accounting.validate_references_in(graph, native, identity).map_err(|error| {
                 OutcomeReadError::Schema(LocatedReason::new(
                     format!("/items/{position}/accounting"),
                     error.to_string(),
@@ -6559,8 +6597,12 @@ impl OutcomeDocument {
     pub fn from_replay(result: &Result<ReplayResult, ReplayRefusal>) -> Self {
         match result {
             Ok(arm) => {
-                let row = fsl_replay_settle::settle::replay_result_function_json(arm, None)
-                    .and_then(|row| serde_json::from_str(&row).map_err(Into::into));
+                let row = fsl_replay_settle::settle::replay_result_function_json(
+                    arm,
+                    None,
+                    &writer_wire_limits(),
+                )
+                .and_then(|row| serde_json::from_str(&row).map_err(Into::into));
                 Self::from_replay_row(arm, 0, row)
             }
             Err(refusal) => Self::from_replay_refusal(refusal),
@@ -6714,13 +6756,22 @@ impl OutcomeDocument {
         .with_details(match refusal {
             ReplayRefusal::ObservedTemporalRefusal(
                 fsl_eval::temporal::TemporalRefusal::PopulationRefused { at, refusal },
-            ) => fsl_foundation::diagnostic::kernel_refusal_record(refusal, None).map(|record| {
-                record.fields().iter().map(|(name, value)| {
-                    ((*name).to_owned(), serde_json::Value::String(value.clone()))
-                }).chain(std::iter::once((
-                    "position".to_owned(), serde_json::Value::String(at.index().to_string()),
-                ))).collect()
-            }),
+            ) => {
+                let (bounds, storage) = writer_context();
+                let spelling = fsl_foundation::diagnostic::Spelling::new(bounds, storage);
+                // A detail record that cannot be spelled is left off; the
+                // refusal's code, cause and message are still written.
+                fsl_foundation::diagnostic::kernel_refusal_record(refusal, None, &spelling)
+                    .ok()
+                    .flatten()
+                    .map(|record| {
+                        record.fields().iter().map(|(name, value)| {
+                            ((*name).to_owned(), serde_json::Value::String(value.clone()))
+                        }).chain(std::iter::once((
+                            "position".to_owned(), serde_json::Value::String(at.index().to_string()),
+                        ))).collect()
+                    })
+            }
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::Identity(
                     fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
@@ -6826,8 +6877,12 @@ impl OutcomeDocument {
                 document.diagnostics = vec![OutcomeDiagnostic::from_call_refusal(refusal)];
             }
             CallOutcome::Completed(value) => {
+                let (bounds, storage) = writer_context();
+                let form = value
+                    .form(bounds, storage)
+                    .map_err(CauseCodecError::Stopped)?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::Completed {
-                    value: ResultValue(value.form()),
+                    value: ResultValue(form),
                 }));
             }
             CallOutcome::Undefined { reason, .. } => {
@@ -6842,10 +6897,13 @@ impl OutcomeDocument {
                 let owner = output_owner
                     .as_deref_mut()
                     .ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-                let fields = fsl_replay_base::result::keep_incomplete_fields_json(cause, owner)?;
+                let (bounds, storage) = writer_context();
+                let fields = fsl_replay_base::result::keep_incomplete_fields_json(
+                    cause, owner, bounds, storage,
+                )?;
                 let value_path = cause
                     .source_value_path()
-                    .map(|path| runtime_value_path_json(path, output_owner))
+                    .map(|path| runtime_value_path_json(path, output_owner, &writer_wire_limits()))
                     .transpose()?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
                     code: cause.code.clone(),
@@ -7137,7 +7195,6 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         ReplayRefusal::RecompileWithProtocolResults { refusal, .. }
         | ReplayRefusal::RefinementInternals { refusal, .. } => Some(refusal.stage().into()),
         ReplayRefusal::Fault(_)
-        | ReplayRefusal::HostAllocationFailed(_)
         | ReplayRefusal::CatalogUnavailable(_)
         | ReplayRefusal::InvalidPackageName(_)
         | ReplayRefusal::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::Fault(_))

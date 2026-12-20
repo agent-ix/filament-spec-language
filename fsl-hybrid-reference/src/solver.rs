@@ -18,6 +18,8 @@ use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use fsl_foundation::timeout::{ClippedTimeout, Timeout};
+use fsl_foundation::Setting;
 use fsl_replay::{
     check_hybrid_certificate_for, read_hybrid_certificate, BoundDimension, HybridAnswer, HybridBox,
     HybridCertificateExpect, HybridCertificateOutcome, HybridCertificateRule, HybridCheckBounds,
@@ -155,16 +157,36 @@ pub(crate) fn stopped(stop: SolverStop) -> HybridAnswer {
     })
 }
 
+/// The request budget's `hybrid.max_solver_time`, clipped to the time the
+/// route's root deadline has left (`None` when the request has no row bound
+/// and no deadline).
+fn clip(request: &HybridSolveRequest<'_>) -> Option<ClippedTimeout> {
+    let remaining = request.deadline_ms.map(Duration::from_millis);
+    match request.budget.time_seconds() {
+        Some(seconds) => Some(Timeout::new(Setting::HybridMaxSolverTime, seconds).clip(remaining)),
+        None => remaining
+            .map(|left| Timeout::new(Setting::HybridMaxSolverTime, u64::MAX).clip(Some(left))),
+    }
+}
+
 /// The existing request budget produces one absolute solver deadline.
 #[implements("FSpec-FR-193-AC-8")]
-fn deadline(request: &HybridSolveRequest<'_>) -> Option<Instant> {
-    let seconds = request.budget.time_seconds().map(Duration::from_secs);
+fn deadline(clip: Option<ClippedTimeout>) -> Option<Instant> {
     // A limit too large for the clock to represent is no deadline.
-    [seconds, request.deadline_ms.map(Duration::from_millis)]
-        .into_iter()
-        .flatten()
-        .min()
-        .and_then(|limit| Instant::now().checked_add(limit))
+    clip.and_then(|clip| Instant::now().checked_add(clip.limit()))
+}
+
+/// A wall-clock expiry: the row's own `Time` stop when the row was the
+/// earlier bound, the route's deadline stop when the root deadline was.
+fn expired(clip: Option<ClippedTimeout>, cancel: &Cancel) -> HybridAnswer {
+    if clip.is_some_and(|clip| clip.deadline_stop().is_some()) {
+        cancel.cancel(CancelCause::Deadline);
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return cancelled(cause, cancel);
+        }
+    }
+    stopped(SolverStop::Time)
 }
 
 /// The lifecycle's existing post-engine guard (analyze.rs's verdict_cancel)
@@ -188,7 +210,8 @@ pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> Hybrid
         Err(Stop::Deadline) => return stopped(SolverStop::Time),
         Err(Stop::Native(_)) => return unknown(),
     };
-    let deadline = deadline(request);
+    let clip = clip(request);
+    let deadline = deadline(clip);
     reader.set_deadline(deadline);
     let mut run = Run {
         req: request,
@@ -201,6 +224,7 @@ pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> Hybrid
     };
     match run.decide() {
         Ok(answer) => answer,
+        Err(Halt::Stop(SolverStop::Time)) => expired(clip, cancel),
         Err(Halt::Stop(stop)) => stopped(stop),
         Err(Halt::Cancelled(cause)) => cancelled(cause, cancel),
         Err(Halt::Give) => unknown(),

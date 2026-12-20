@@ -116,12 +116,12 @@ fn complements(values: &[Dyadic], item: &ItemExec<'_>) -> Result<Vec<Dyadic>, Un
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exact_probabilistic::item::fixture::item;
+    use crate::exact_probabilistic::Q;
     use crate::exact_probabilistic::{
         decide_fair_reachability, ExtRational, ProbEdge, ProbKey, ProbStateId, ProductAction,
         ProductKind,
     };
-    use crate::exact_probabilistic::item::fixture::item;
-    use crate::exact_probabilistic::Q;
     use ix_trace_rs::trace;
 
     fn rational(numerator: i64, denominator: i64) -> Q {

@@ -21,11 +21,11 @@ use fsl_eval::simulation::model::{
     PredicateReading, ScheduledIdentity, Unsteppable,
 };
 use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
@@ -216,7 +216,10 @@ pub fn admit_in_scope<'a>(
 /// A kernel stop raised in the item as the build's stop. A semantic refusal or
 /// a physical failure is no stop, so the operation that raised it was not
 /// defined.
-pub(super) fn kernel_stop_refusal(item: &ItemExec<'_>, stop: filament_exact::Stop) -> ProductRefusal {
+pub(super) fn kernel_stop_refusal(
+    item: &ItemExec<'_>,
+    stop: filament_exact::Stop,
+) -> ProductRefusal {
     item.stop_record(stop).map_or_else(
         |_| crate::exact_probabilistic::product_fault("kernel-stop-is-a-stop"),
         |record| ProductRefusal::Stopped(ProductStop::Record(record)),
@@ -293,10 +296,10 @@ mod tests {
         lower_completion, plan_refusal, Node, OmittedEdge, PlanFault, Product, ProductRefusal,
         ProductStateStore,
     };
+    use crate::exact_probabilistic::item::fixture;
     use crate::exact_probabilistic::{
         ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind,
     };
-    use crate::exact_probabilistic::item::fixture;
     use ix_trace_rs::trace;
 
     /// FR-204-AC-4 (TC-639): the exact planner keeps the timed form refusal's source span.
@@ -315,13 +318,11 @@ mod tests {
 
         // The plan path carries the selected claim's identity.
         let key = filament_semantic_value::provenance::OccurrenceKey::generated(
-            filament_exact::NodeKey::new(
-                "p",
-                vec![filament_exact::PathSegment::Text("k".into())],
-                0,
-            )
-            .expect("a valid key"),
-        );
+            fixture::node_key(&item, "k"),
+            item.bounds(),
+            item.storage(),
+        )
+        .expect("a valid key");
         let ProductRefusal::TimedFormShape { claim, .. } =
             plan_refusal(PlanFault::TimedFormShape { span }, Some(&key), None, &item)
         else {
@@ -857,8 +858,7 @@ impl Builder<'_, '_, '_, '_> {
                 let truths = match self.truths(&state, binding)? {
                     Ok(truths) => truths,
                     Err(hit) => {
-                        let (monitor, accumulator) =
-                            self.plan.initial_control(self.item)?;
+                        let (monitor, accumulator) = self.plan.initial_control(self.item)?;
                         let key = ProbKey {
                             binding: self.bindings[binding].0.clone(),
                             activation_binding: None,
@@ -1012,11 +1012,9 @@ impl Builder<'_, '_, '_, '_> {
         let (model, state_key) = if self.key_policy.is_some() {
             (self.key_bytes(state)?, None)
         } else {
-            let read = self.system.state_key(
-                state,
-                IdentityLimits::default(),
-                &self.item.ctx(),
-            );
+            let read = self
+                .system
+                .state_key(state, IdentityLimits::default(), &self.item.ctx());
             let (model, key) = read.map_err(|error| self.state_key_halt(error))?;
             (model, Some(key))
         };
@@ -1033,9 +1031,9 @@ impl Builder<'_, '_, '_, '_> {
             .iter()
             .map(|(_, predicate)| (*predicate, over))
             .collect();
-        let readings =
-            self.system
-                .state_predicates(state, &predicates, &mut self.item.ctx_mut());
+        let readings = self
+            .system
+            .state_predicates(state, &predicates, &mut self.item.ctx_mut());
         self.poll()?;
         let readings = readings.map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
         let mut truths = Vec::with_capacity(readings.len());
@@ -1612,7 +1610,9 @@ impl Builder<'_, '_, '_, '_> {
         let mut cursor = last;
         while let (Some(parent), Some(taken)) = (swept[cursor].parent, swept[cursor].step.clone()) {
             let Some(target) = swept[cursor].key.clone() else {
-                return Ok(crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into());
+                return Ok(
+                    crate::exact_probabilistic::product_fault("a-swept-path-has-keys").into(),
+                );
             };
             let choice_source = if self.workload.is_none() {
                 let Some(source) = swept[parent].key.clone() else {
@@ -1691,11 +1691,11 @@ impl Builder<'_, '_, '_, '_> {
                     Some(policy) => self
                         .system
                         .weighted_steps_with_budget(
-                model,
-                workload,
-                policy.identity,
-                &mut self.item.ctx_mut(),
-            )
+                            model,
+                            workload,
+                            policy.identity,
+                            &mut self.item.ctx_mut(),
+                        )
                         .map_err(Self::expansion_error),
                     None => self
                         .system
@@ -1856,11 +1856,11 @@ impl Builder<'_, '_, '_, '_> {
             Some(policy) => self
                 .system
                 .weighted_steps_with_budget(
-                model,
-                workload,
-                policy.identity,
-                &mut self.item.ctx_mut(),
-            )
+                    model,
+                    workload,
+                    policy.identity,
+                    &mut self.item.ctx_mut(),
+                )
                 .map_err(Self::expansion_error),
             None => self
                 .system

@@ -1125,7 +1125,7 @@ fn coverage_report_class_counts_keep_each_actual_settlement_and_authored_class()
     );
     fixture.value["coverage"]["primary"][0]["applicability"]["consumer_types"] =
         json!(["runtime", "language"]);
-    fs::write(fixture.corpus.join("inputs/zero.json"), br#"{"function":"digits","arguments":[{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}],"accounting":{"work_units":"0"}}"#).unwrap();
+    fs::write(fixture.corpus.join("inputs/zero.json"), br#"{"function":"digits","arguments":[{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}],"accounting":{"integer_bits":"0"}}"#).unwrap();
     let unsupported_source = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile t = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading { level: Int[0,9]; }\ntemporal Watch using t over (r: Reading) clock \"events\" on origin { eventually holds(r.level = 2) }\n";
     fs::write(
         fixture.corpus.join("inputs/unsupported.native"),
@@ -1220,16 +1220,16 @@ fn coverage_report_class_counts_keep_each_actual_settlement_and_authored_class()
 #[test]
 #[trace("FR-352-AC-6", "FR-350-AC-3")]
 fn coverage_report_class_counts_distinguish_expected_limits_from_unexecuted_values() {
-    // FR-090-AC-1 stops at the root function.call charge: zero consumed,
-    // next charge one. FR-277-AC-3 and FR-286 retain its typed limit result;
+    // A zero integer_bits limit stops the first integer value. FR-277-AC-3
+    // and FR-286 retain its typed limit result;
     // this operation does not project that incomplete arm as a diagnostic.
     let limit = json!({"disposition":"value", "value":{"kind":"incomplete", "limit":{
-        "kind":"work_units", "bound":"0", "counter":"1", "field":"work_units", "setting":"accounting.work_units"
+        "kind":"integer_bits", "bound":"0", "field":"integer_bits", "setting":"accounting.integer_bits"
     }}});
     let mut fixture = Fixture::new("runtime", "run", COUNTER, limit);
     fixture.run_call(
         json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
-        json!({"work_units":"0"}),
+        json!({"integer_bits":"0"}),
     );
     fixture.value["vectors"][0]["id"] = json!("expected-limit");
     fixture.value["vectors"][0]["class"] = json!("lower-boundary");
@@ -1375,7 +1375,7 @@ fn runtime_limits_remain_incomplete_and_are_fresh_for_siblings() {
     let mut fixture = Fixture::new("runtime", "run", COUNTER, expected);
     fixture.run_call(
         json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
-        json!({"work_units":"0"}),
+        json!({"integer_bits":"0"}),
     );
     let incomplete = fixture.execute(&[]);
     let actual = report(&incomplete);
@@ -1388,7 +1388,7 @@ fn runtime_limits_remain_incomplete_and_are_fresh_for_siblings() {
         limit.is_object(),
         "the public incomplete payload survives: {actual}"
     );
-    let raised = fixture.execute(&["--limit", "accounting.work_units=100"]);
+    let raised = fixture.execute(&["--limit", "accounting.integer_bits=100"]);
     assert_eq!(raised.outcome.code, 0, "{}", raised.outcome.stdout);
 }
 
@@ -2610,7 +2610,7 @@ fn runtime_vector_failures_do_not_change_sibling_budgets_or_source_bytes() {
     let required = (1..=100)
         .find(|bound| {
             fixture
-                .execute(&["--limit", &format!("accounting.work_units={bound}")])
+                .execute(&["--limit", &format!("accounting.integer_bits={bound}")])
                 .outcome
                 .code
                 == 0
@@ -2624,7 +2624,7 @@ fn runtime_vector_failures_do_not_change_sibling_budgets_or_source_bytes() {
     absent["input"]["files"][0]["path"] = json!("inputs/missing.native");
     fixture.value["vectors"] = json!([first, absent, sibling]);
     let source = fs::read(fixture.corpus.join("inputs/unit.native")).unwrap();
-    let limits = format!("accounting.work_units={required}");
+    let limits = format!("accounting.integer_bits={required}");
     let result = fixture.execute(&["--limit", &limits]);
     let report_value = report(&result);
     assert_eq!(report_value["counts"]["tool-failure"], 1, "{report_value}");
@@ -2730,7 +2730,7 @@ fn population_arguments_use_the_actual_admitted_model_binding() {
 
 #[test]
 #[trace("TC-1325", "FR-350-AC-3", "FR-350-AC-10", "FR-350-AC-11")]
-fn replay_pre_call_limits_keep_the_full_owner_context_and_zero_evaluation_charges() {
+fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     let mut fixture = replay_fixture();
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -2763,18 +2763,16 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_zero_evaluation_charge
     );
     let row = &mismatch["capabilities"][0]["vectors"][0]["actual"]["results"][0];
     assert_eq!(row["supplied"]["phase"], "admission");
-    assert_eq!(row["supplied"]["consumed"], "0");
     assert_eq!(row["supplied"]["cause"]["kind"], "limit");
     assert_eq!(
         row["supplied"]["cause"]["field"],
         "supplied.admission_work_units"
     );
     assert_eq!(row["supplied"]["cause"]["limit"], "0");
-    assert_eq!(row["charges"]["work_units"], "0");
     assert!(row["value"].is_null());
     assert!(
         row.get("limit").is_none(),
-        "pre-call stops have no evaluated charge point"
+        "pre-call stops have no evaluated limit"
     );
     fixture.value["vectors"][0]["expected"] =
         json!({"disposition":"value", "value":{"results":[expected]}});
@@ -2787,20 +2785,17 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_zero_evaluation_charge
 
 #[test]
 #[trace("TC-1325", "FR-350-AC-3", "FR-350-AC-10")]
-fn replay_evaluated_limits_retain_the_actual_named_charge_and_bound() {
+fn replay_evaluated_limits_retain_the_named_setting_and_bound() {
     let fixture = replay_fixture();
-    let limited = report(&fixture.execute(&["--limit", "accounting.work_units=1"]));
+    let limited = report(&fixture.execute(&["--limit", "accounting.value_occurrences=0"]));
     assert_eq!(
         limited["capabilities"][0]["outcome"], "incomplete",
         "{limited}"
     );
     let row = &limited["capabilities"][0]["vectors"][0]["actual"]["results"][0];
-    assert_eq!(row["limit"]["kind"], "work_units", "{row}");
-    assert_eq!(row["limit"]["bound"], "1");
-    assert_eq!(row["limit"]["setting"], "accounting.work_units");
-    assert!(row["limit"]["charge_point"]
-        .as_str()
-        .is_some_and(|point| !point.is_empty()));
+    assert_eq!(row["limit"]["kind"], "value_occurrences", "{row}");
+    assert_eq!(row["limit"]["bound"], "0");
+    assert_eq!(row["limit"]["setting"], "accounting.value_occurrences");
     assert!(row.get("supplied").is_none());
     assert!(row["value"].is_null());
 }

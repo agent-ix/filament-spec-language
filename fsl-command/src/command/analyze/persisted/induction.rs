@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reproduce a stored induction assignment against the independently selected declaration.
 
-use super::AnalyzeReadError;
-use filament_exact::Cancel;
+use super::{replay_stop, AnalyzeReadError};
 use filament_semantic_value::supplied_stop::SuppliedCause;
 use fsl_analyze::value_check::ValueCounterexample;
-use fsl_foundation::budget::BudgetStop;
+use fsl_eval::context::EvalContext;
 use fsl_replay::value_check::{InductionObligation, ValueTarget};
 use fsl_replay::ReplayRefusal;
 use ix_trace_rs::implements;
@@ -17,7 +16,13 @@ const INVALID_VALUE: AnalyzeReadError = AnalyzeReadError::Context("/items/counte
 #[implements("FSpec-FR-347-AC-3")]
 fn conversion_error(refusal: ReplayRefusal) -> AnalyzeReadError {
     match refusal {
-        ReplayRefusal::Cancelled(cause) => AnalyzeReadError::Cancelled(cause),
+        ReplayRefusal::Stopped(record) => {
+            replay_stop(fsl_replay_base::outcome::Stop::Stopped(record))
+        }
+        ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled { cause }) => {
+            AnalyzeReadError::Cancelled(cause)
+        }
+        ReplayRefusal::ValueMaterialization(_) => AnalyzeReadError::ReplayLimit,
         ReplayRefusal::Fault(fault) => AnalyzeReadError::Evaluation(fault),
         ReplayRefusal::Storage { .. } => AnalyzeReadError::ReplayLimit,
         ReplayRefusal::UnsupportedHelper(_) => {
@@ -42,8 +47,9 @@ fn conversion_error(refusal: ReplayRefusal) -> AnalyzeReadError {
 fn resolve_names(
     target: &ValueTarget<'_>,
     counterexample: &mut Value,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), AnalyzeReadError> {
+    let cancel = ctx.bounds().cancel();
     let Some(entries) = counterexample
         .get_mut("values")
         .and_then(Value::as_array_mut)
@@ -82,7 +88,9 @@ fn resolve_names(
         return Ok(());
     }
     let mut declarations = BTreeMap::new();
-    let keys = target.induction_declarations().map_err(conversion_error)?;
+    let keys = target
+        .induction_declarations(ctx)
+        .map_err(conversion_error)?;
     for key in &keys {
         if let Some(cause) = cancel.tripped() {
             return Err(AnalyzeReadError::Cancelled(cause));
@@ -117,10 +125,10 @@ pub(super) fn replay(
     target: &ValueTarget<'_>,
     obligation: &InductionObligation,
     counterexample: &mut Value,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     remaining: &mut u64,
 ) -> Result<ValueCounterexample, AnalyzeReadError> {
-    resolve_names(target, counterexample, cancel)?;
+    resolve_names(target, counterexample, ctx)?;
     let mut assignments = fsl_replay::read_assignment_counterexample(counterexample)?;
     let parameters = match assignments.len() {
         1 => obligation.base_parameters(),
@@ -139,7 +147,7 @@ pub(super) fn replay(
         witnesses.push(assignments.swap_remove(index).value);
     }
     let values = target
-        .induction_values(&witnesses, cancel)
+        .induction_values(&witnesses, ctx)
         .map_err(conversion_error)?;
     let ordered: Vec<_> = parameters
         .iter()
@@ -147,14 +155,13 @@ pub(super) fn replay(
         .zip(values)
         .collect();
     let (result, cases, exhausted) = target
-        .replay_induction(&ordered, cancel, *remaining)
+        .replay_induction(&ordered, ctx, *remaining)
         .map_err(AnalyzeReadError::Evaluation)?;
     *remaining = remaining
         .checked_sub(cases)
         .ok_or(AnalyzeReadError::ReplayLimit)?;
     let reproduced = match result {
-        Err(BudgetStop::Cancelled(cause)) => return Err(AnalyzeReadError::Cancelled(cause)),
-        Err(_) => return Err(AnalyzeReadError::ReplayLimit),
+        Err(stop) => return Err(replay_stop(stop)),
         Ok(_) if exhausted => return Err(AnalyzeReadError::ReplayLimit),
         Ok(None) => return Err(AnalyzeReadError::Context("/items/counterexample/replay")),
         Ok(Some(found)) => found,

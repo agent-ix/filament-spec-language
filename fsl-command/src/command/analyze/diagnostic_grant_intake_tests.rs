@@ -11,8 +11,7 @@ fn grant(cap: u64) -> Value {
         "scalar_limits": {
             "integer_bits": count, "decimal_digits": count, "scale_expansion": count,
             "text_input_bytes": count, "text_scalars": count, "normalized_scalars": count,
-            "unit_edges": count, "value_occurrences": count, "work_units": count,
-            "result_units": count, "projection_bytes": count
+            "unit_edges": count, "value_occurrences": count
         },
         "expansion_limits": {"max_candidates": count}
     })
@@ -41,7 +40,7 @@ fn source_and_package_request_readers_retain_explicit_exact_diagnostic_caps() {
             let read: wire::AnalyzeRequest = super::super::request(&encoded).unwrap();
             let grant: DiagnosticGrant = read.diagnostics.unwrap().load_buffering;
             assert_eq!(serde_json::to_value(grant).unwrap(), original);
-            assert_eq!(grant.scalar_limits.work_units, cap);
+            assert_eq!(grant.scalar_limits.value_occurrences, cap);
             assert_eq!(grant.retained_bytes, cap);
             assert_eq!(grant.max_candidates, cap);
             assert_eq!(read.package.is_some(), package);
@@ -66,15 +65,19 @@ fn source_and_package_request_readers_retain_explicit_exact_diagnostic_caps() {
 #[trace("FR-226-AC-13", "FSpec-FR-520-AC-11")]
 #[test]
 fn malformed_diagnostic_caps_refuse_before_source_or_package_intake() {
+    // A grant that still names a counter that bounds no value refuses too.
+    let mut removed = grant(1);
+    removed["scalar_limits"]["work_units"] = json!("1");
     for package in [false, true] {
         for (pointer, bad, member) in [
-            ("/scalar_limits/work_units", json!(0), "work_units"),
+            ("/scalar_limits/value_occurrences", json!(0), "value_occurrences"),
             ("/retained_bytes", json!(null), "retained_bytes"),
             (
                 "/expansion_limits/max_candidates",
                 json!("18446744073709551616"),
                 "max_candidates",
             ),
+            ("", removed.clone(), "work_units"),
         ] {
             let mut value = grant(1);
             *value.pointer_mut(pointer).unwrap() = bad;

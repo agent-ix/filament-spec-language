@@ -6,7 +6,8 @@ use ix_trace_rs::implements;
 /// The finite limits of one request's output owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OutputAdmissionLimits {
-    /// Maximum cumulative output preparation work units.
+    /// Maximum projected nodes one request admits, from `output.projected_nodes`.
+    /// Each admitted unit is one projected node visited.
     pub work_units: u64,
     /// Maximum cumulative canonical output bytes retained, from `emit.output_bytes`.
     pub output_bytes: u64,

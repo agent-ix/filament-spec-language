@@ -464,7 +464,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
     let started = Instant::now();
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.accounting_limits.work_units,
+            work_units: fsl_bench::package::OUTPUT_WORK_UNITS,
             output_bytes: u64::MAX,
         },
     );

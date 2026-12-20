@@ -2069,8 +2069,9 @@ mod tests {
 
         fn initial_iter(
             &self,
-        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-            std::iter::once(Ok(0))
+        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_
+        {
+            fsl_eval::simulation::Plain(std::iter::once(Ok(0)))
         }
         fn key(&self, state: &usize) -> usize {
             *state
@@ -2078,6 +2079,7 @@ mod tests {
         fn successors(
             &self,
             state: &usize,
+            _ctx: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<
             fsl_eval::simulation::Expansion<String, usize, usize>,
             fsl_eval::simulation::ExpansionStop,
@@ -2097,13 +2099,18 @@ mod tests {
     impl fsl_analyze::model_check::RetainedTransitionSystem for Chain {
         type Reconstruction = usize;
 
-        fn reconstruction(&self, state: &usize) -> Result<usize, filament_canonical::Error> {
+        fn reconstruction(
+            &self,
+            state: &usize,
+            _ctx: &fsl_eval::context::EvalContext<'_>,
+        ) -> Result<usize, fsl_analyze::model_check::ReconstructionError> {
             Ok(*state)
         }
 
         fn restore(
             &self,
             reconstruction: &usize,
+            _ctx: &fsl_eval::context::EvalContext<'_>,
         ) -> Result<usize, fsl_analyze::model_check::StateRebuildError> {
             Ok(*reconstruction)
         }
@@ -2112,12 +2119,16 @@ mod tests {
     fn explore_chain(
         states: usize,
     ) -> fsl_analyze::model_check::GraphExploration<usize, String, usize, usize> {
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let mut ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         fsl_analyze::model_check::retain(
             &Chain(states),
             fsl_eval::simulation::ExplorationLimits::default(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             None,
             || false,
+            &mut ctx,
         )
         .expect("a chain has canonical identities")
     }

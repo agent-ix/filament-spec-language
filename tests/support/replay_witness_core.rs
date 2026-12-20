@@ -190,7 +190,7 @@ pub(crate) fn clause_request(
         ClauseRunSelection::Clause(selection),
     );
     request.snapshots = snapshots;
-    request.accounting = default_accounting(work_units);
+    request.accounting = default_accounting();
     request
 }
 

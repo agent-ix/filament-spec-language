@@ -58,8 +58,6 @@ pub struct EffectiveLimits {
     pub(crate) output_bytes: u64,
     /// Maximum checked-package nodes to visit.
     pub(crate) nodes: u64,
-    /// Maximum mapper work units.
-    pub(crate) work_units: u64,
 }
 /// One export request admitted strictly by the command edge.
 #[derive(Debug)]
@@ -90,22 +88,17 @@ pub struct ExportRequestLimits {
     pub output_bytes: Option<u64>,
     /// Caller override for checked-package nodes.
     pub nodes: Option<u64>,
-    /// Caller override for mapper work units.
-    pub work_units: Option<u64>,
 }
 /// Default output-byte ceiling.
 pub(crate) const DEFAULT_OUTPUT_BYTES: u64 = fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT;
 /// Default node ceiling.
 pub(crate) const DEFAULT_NODES: u64 = 100_000;
-/// Default work-unit ceiling.
-pub(crate) const DEFAULT_WORK_UNITS: u64 = 16_777_216;
 impl ExportRequestLimits {
     /// Resolve missing request limits to the producer defaults.
     pub fn effective(self) -> EffectiveLimits {
         EffectiveLimits {
             output_bytes: self.output_bytes.unwrap_or(DEFAULT_OUTPUT_BYTES),
             nodes: self.nodes.unwrap_or(DEFAULT_NODES),
-            work_units: self.work_units.unwrap_or(DEFAULT_WORK_UNITS),
         }
     }
 }
@@ -242,8 +235,8 @@ pub enum Mapped {
         records: Vec<Record>,
         /// First supported construct that this build cannot lower.
         unlowered: Option<Unlowered>,
-        /// Mapper work charged for this result.
-        work: u64,
+        /// Distinct package nodes projected for this result.
+        projected_nodes: u64,
         /// Output regions charged for this result.
         regions_written: u64,
     },

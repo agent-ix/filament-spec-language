@@ -19,7 +19,7 @@ Scope: FR-267-AC-1 to FR-267-AC-3 and FR-267-AC-19.
 ## Test Procedure
 
 1. Write the `/2` documents for FR-266-AC-1's `AllBelow` over `high` and
-   over `low` reports and FR-108's exhausted-work report. Re-encode each
+   over `low` reports and FR-108's value-limit-stop report. Re-encode each
    document's parsed JSON with the RFC 8785 encoder and compare bytes; read
    each back.
 2. Edit the `high` document, one edit per read: remove `witness.index`;

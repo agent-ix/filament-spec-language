@@ -99,6 +99,7 @@ pub fn map_compiled_package(
 #[allow(clippy::too_many_arguments)]
 pub fn produce_compiled_source_export(
     cancel: filament_exact::Cancel,
+    accounting: filament_exact::ValueLimits,
     checked: CheckedUnit,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     initial: Option<InitialSnapshot>,
@@ -122,6 +123,7 @@ pub fn produce_compiled_source_export(
     )?;
     let derivation = ReplayDerivation::new(
         cancel,
+        accounting,
         checked,
         packages,
         initial,

@@ -2,6 +2,7 @@
 //! Original native records and strictly admitted supplied transfer pairs.
 
 use fsl_replay_settle::TerminalRecord;
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 use serde_json::Value;
 use fsl_replay_settle::settle::premise::PremiseDecision;
@@ -85,7 +86,9 @@ impl SuppliedTransferPremise {
 #[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 pub fn read_supplied_transfer_premise(
     value: &Value,
+    exec: &Exec<'_>,
 ) -> Result<SuppliedTransferPremise, RequestRefusal> {
+    exec.bounds().poll().map_err(|stop| RequestRefusal::stopped(stop, None))?;
     let members = super::super::json::object(value, "")?;
     super::super::json::check_members(members, "", &["request", "result"], &["counterexamples"])?;
     if let Some(counterexamples) = members.get("counterexamples") {
@@ -94,7 +97,9 @@ pub fn read_supplied_transfer_premise(
     let request = super::super::json::require(members, "request", "")?;
     let item = read_premise_item(request).map_err(|fault| fault.under("/request"))?;
     let result = super::super::json::require(members, "result", "")?;
-    let entry = read_result_entry(result, 0, ProviderParty::FirstParty).map_err(|refusal| {
+    let entry = read_result_entry(result, 0, ProviderParty::FirstParty, exec)
+        .map_err(|stop| RequestRefusal::stopped(stop, None))?
+        .map_err(|refusal| {
         RequestRefusal::Entry {
             pointer: "/result".to_owned(),
             refusal: Box::new(refusal),

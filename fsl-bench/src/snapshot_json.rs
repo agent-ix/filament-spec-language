@@ -1010,6 +1010,7 @@ fn request(
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
         accounting: crate::world::AMPLE,
+        cancel: filament_exact::Cancel::new(),
         clocks: Default::default(),
     }
 }

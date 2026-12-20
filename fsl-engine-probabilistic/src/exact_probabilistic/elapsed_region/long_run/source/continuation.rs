@@ -32,9 +32,7 @@ impl Source {
         }
         {
             let mut admission = operations.admission(item);
-            admission
-                .poll()
-                .map_err(|_| admission.denied())?;
+            admission.poll().map_err(|_| admission.denied())?;
         }
         let ready = |at: usize| {
             needed[at]
@@ -71,9 +69,7 @@ impl Source {
         let mut admission = operations.admission(item);
         let mut changed = false;
         for at in 0..self.positions.len() {
-            admission
-                .poll()
-                .map_err(|_| admission.denied())?;
+            admission.poll().map_err(|_| admission.denied())?;
             let position = &self.positions[at];
             if !needed[at]
                 || !matches!(position.control, GeneralLongRunControl::Ready { .. })
@@ -115,9 +111,7 @@ impl Source {
             changed = true;
         }
         if changed {
-            admission
-                .poll()
-                .map_err(|_| admission.denied())?;
+            admission.poll().map_err(|_| admission.denied())?;
             let decided = &self.product.decided;
             self.dead
                 .retain(|state| !decided.iter().any(|(known, _)| known == state));

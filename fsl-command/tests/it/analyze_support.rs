@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, RunLimits};
-use fsl_foundation::{Setting, SettingName};
+use fsl_foundation::Setting;
 use serde_json::{json, Value};
 
 pub(super) fn compile_request_with_semantic_model(
@@ -201,7 +201,7 @@ pub(super) fn analyze_size_limits() -> command::CommandLimits {
         (Setting::EmitUseLocationStorage, 100_000_000),
     ] {
         limits
-            .set(SettingName::Stage(setting), bound)
+            .set(setting, bound)
             .expect("analyze exposes the compile controls");
     }
     limits

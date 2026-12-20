@@ -181,20 +181,21 @@ mod tests {
             pulled.set(0);
             ROOT_PEAK.with(|peak| peak.set(0));
             let mut declarations = Vec::new();
-            let states = (0_u32..1026).map(|i| {
+            let mut states = (0_u32..1026).map(|i| {
                 pulled.set(pulled.get() + 1);
                 Ok::<_, Infallible>(512 - (i / 2))
             });
             let roots = admit_initial(
-                states,
+                |_: &mut ()| states.next(),
                 max_states,
                 ceiling,
-                |ordinal, value| {
+                |ordinal, value, _| {
                     let mut bytes = vec![42; 1057];
                     bytes.extend_from_slice(&value.to_be_bytes());
                     Ok::<_, Infallible>((bytes, (ordinal, value)))
                 },
                 |ordinal, first| declarations.push((ordinal, first)),
+                &mut (),
             );
             (roots, declarations, ROOT_PEAK.with(Cell::get))
         };
@@ -234,16 +235,18 @@ mod tests {
     fn root_order_io_failure_never_emits_partial_roots() {
         use fsl_replay_base::model_check::spill::inject_failure_once;
         for operation in ["read", "write", "flush", "verify", "close", "remove"] {
+            let mut states = [Ok::<_, Infallible>(1u8), Ok(0)].into_iter();
             let roots = admit_initial(
-                [Ok::<_, Infallible>(1u8), Ok(0)],
+                |_: &mut ()| states.next(),
                 2,
                 Some(1024),
-                |_, n| Ok::<_, Infallible>((vec![n], ())),
+                |_, n, _| Ok::<_, Infallible>((vec![n], ())),
                 |index, _| {
                     if index == 1 {
                         inject_failure_once("seen-set", operation)
                     }
                 },
+                &mut (),
             );
             assert!(matches!(roots, Err(Refused::Storage(error)) if error.operation == operation));
         }
@@ -256,19 +259,20 @@ mod tests {
     #[trace("TC-521", "FR-126-AC-26")]
     fn over_budget_initial_set_stops_after_the_state_that_exceeds_it() {
         let pulled = Cell::new(0_usize);
-        let source = (0_u32..1000)
+        let mut source = (0_u32..1000)
             .inspect(|_| pulled.set(pulled.get() + 1))
             .map(Ok::<_, Infallible>);
         let mut keyed = 0_usize;
         let refused = admit_initial(
-            source,
+            |_: &mut ()| source.next(),
             1,
             None,
-            |_, state| -> Result<_, ()> {
+            |_, state, _| -> Result<_, ()> {
                 keyed += 1;
                 Ok((state.to_be_bytes().to_vec(), ()))
             },
             |_, _| {},
+            &mut (),
         );
         assert!(matches!(refused, Err(Refused::OverBudget)));
         assert_eq!(keyed, 2);
@@ -284,13 +288,14 @@ mod tests {
     #[test]
     #[trace("TC-521", "FR-126-AC-26")]
     fn equal_keys_coalesce_into_the_first_state() {
-        let source = [3_u8, 1, 3, 1].map(Ok::<_, Infallible>);
+        let mut source = [3_u8, 1, 3, 1].map(Ok::<_, Infallible>).into_iter();
         let admitted = admit_initial(
-            source,
+            |_: &mut ()| source.next(),
             2,
             None,
-            |index, state| -> Result<_, ()> { Ok((vec![state], index)) },
+            |index, state, _| -> Result<_, ()> { Ok((vec![state], index)) },
             |_, _| {},
+            &mut (),
         );
         let Ok(admitted) = admitted else {
             panic!("two distinct keys fit a budget of two");
@@ -303,12 +308,14 @@ mod tests {
     #[test]
     #[trace("TC-521", "FR-126-AC-26")]
     fn a_keying_failure_is_reported() {
+        let mut source = [Ok::<_, Infallible>(1_u8)].into_iter();
         let refused = admit_initial(
-            [Ok::<_, Infallible>(1_u8)],
+            |_: &mut ()| source.next(),
             4,
             None,
-            |_, _| Err::<(Vec<u8>, ()), _>("unkeyable"),
+            |_, _, _| Err::<(Vec<u8>, ()), _>("unkeyable"),
             |_, _| {},
+            &mut (),
         );
         assert!(matches!(refused, Err(Refused::Keying("unkeyable"))));
     }
@@ -337,14 +344,16 @@ mod tests {
                 }
             })
         };
-        let key = |_: usize, state| Ok::<_, Infallible>((vec![state], ()));
+        let key = |_: usize, state, _: &mut ()| Ok::<_, Infallible>((vec![state], ()));
+        let mut first = source();
         assert!(matches!(
-            admit_initial(source(), 2, None, key, |_, _| {}),
+            admit_initial(|_: &mut ()| first.next(), 2, None, key, |_, _| {}, &mut ()),
             Err(Refused::Construction(refusal)) if refusal == fault
         ));
         assert_eq!(constructed.get(), 3);
+        let mut second = source();
         assert!(matches!(
-            admit_initial(source(), 1, None, key, |_, _| {}),
+            admit_initial(|_: &mut ()| second.next(), 1, None, key, |_, _| {}, &mut ()),
             Err(Refused::OverBudget)
         ));
         assert_eq!(constructed.get(), 2);

@@ -41,8 +41,8 @@ pub(in crate::command) struct PackageRun<'a> {
     pub(in crate::command) model_limits: ModelNormalizationLimits,
     /// The bytes of the `initial` snapshot file.
     pub(in crate::command) snapshot: Option<&'a [u8]>,
-    /// The accounting limits each valuation runs under.
-    pub(in crate::command) accounting: filament_exact::ScalarLimits,
+    /// The value limits each valuation runs under.
+    pub(in crate::command) accounting: filament_exact::ValueLimits,
     /// The limits the `initial` snapshot is admitted under.
     pub(in crate::command) observation_limits: fsl_semantics::model::observation::ObservationLimits,
 }
@@ -248,10 +248,12 @@ fn trace(
         trace,
         authenticated: None,
         native_join_budget: None,
-        cancel: run.cancel,
-        accounting: run.accounting,
     };
-    match fsl_replay::spine::run_package_valuation(&request) {
+    // The valuation's route root: the request's value limits over the
+    // caller's cancellation handle.
+    let bounds = fsl_replay_spine::route::route_bounds(run.accounting, run.cancel);
+    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    match fsl_replay::spine::run_package_valuation(&request, &mut ctx) {
         Ok(positions) => Ok(Observation::Valued(Observed {
             positions: Some(positions),
             behaviours: None,
@@ -286,6 +288,7 @@ fn behaviours(
         initial: &initial.observation.reference,
         observation_limits: run.observation_limits,
         accounting: run.accounting,
+        cancel: run.cancel,
         max_steps: initial.max_steps,
         emit: fsl_replay::spine::PackageEmissionLimits::default().emit(),
     });

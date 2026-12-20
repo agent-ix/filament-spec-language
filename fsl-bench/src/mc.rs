@@ -28,7 +28,7 @@ use fsl_cst::ParserContext;
 use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
     check_model, check_state_graph, FingerprintBits, FingerprintOptions, FingerprintSeed,
@@ -38,6 +38,7 @@ use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ProtocolSubject, RoleBinding,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
 use fsl_eval::simulation::TransitionSystem;
@@ -192,7 +193,7 @@ impl ModelLetters for FieldLetters {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         self.evaluations.set(self.evaluations.get() + 1);
         let value = state
@@ -218,7 +219,7 @@ impl ModelLetters for FieldLetters {
         &self,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Err(unobserved())
     }

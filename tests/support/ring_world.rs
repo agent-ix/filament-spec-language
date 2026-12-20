@@ -19,9 +19,8 @@ use std::sync::Arc;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
-use filament_exact::{
-    FieldValue, Integer, ScalarLimits, UnionMember, UnionValue, Value, ValueType,
-};
+use filament_exact::{FieldValue, Integer, UnionMember, UnionValue, Value, ValueType};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -43,35 +42,19 @@ pub(crate) use ring_queue::{key, node, QUEUE, RING};
 
 const BOOLEAN: &str = "ix://filament/native/Boolean";
 
-/// A budget no fixture evaluation exhausts.
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
-/// A budget that admits no charge.
-pub const ZERO: ScalarLimits = ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
-};
+/// The reference to the object `key_text` of `type_key` in `system`, taken
+/// under fresh test bounds.
+fn object_reference(
+    system: &ModelSystem<'_>,
+    type_key: &filament_checked::key::DeclarationKey,
+    key_text: &str,
+) -> filament_exact::ObjectReference {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    system
+        .object_reference(type_key, key_text, &ctx)
+        .expect("the object is referenced")
+}
 
 /// Which ring model a [`RingWorld`] is.
 #[derive(Clone, Copy, Debug, Default)]
@@ -1014,12 +997,7 @@ impl RingWorld {
 
     /// The request over `model` with `initial` states and the universes
     /// `rings = {r}`, `slots = {s0, s1}` (the abstract model's derived).
-    pub fn request(
-        &self,
-        model: &str,
-        initial: Vec<DocumentRef>,
-        meter: ScalarLimits,
-    ) -> ModelSimulationRequest<'_> {
+    pub fn request(&self, model: &str, initial: Vec<DocumentRef>) -> ModelSimulationRequest<'_> {
         let universes = if model == QUEUE {
             vec![PopulationUniverse {
                 population: key(QUEUE, "queues"),
@@ -1057,29 +1035,29 @@ impl RingWorld {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         }
     }
 
     /// The concrete subject's request.
-    pub fn concrete_request(&self, meter: ScalarLimits) -> ModelSimulationRequest<'_> {
-        self.request(RING, vec![self.ring_initial.clone()], meter)
+    pub fn concrete_request(&self) -> ModelSimulationRequest<'_> {
+        self.request(RING, vec![self.ring_initial.clone()])
     }
 
-    /// The abstract subject's system, evaluating each clause under `meter`.
-    pub fn abstract_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
+    /// The abstract subject's system, admitted under `ctx`.
+    pub fn abstract_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
         ModelSystem::over_model(
-            self.request(QUEUE, vec![self.queue_initial.clone()], meter),
+            self.request(QUEUE, vec![self.queue_initial.clone()]),
             QUEUE,
+            ctx,
         )
         .expect("the abstract system admits")
     }
 
-    /// The concrete subject's system, evaluating each clause under `meter`.
-    pub fn concrete_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
-        ModelSystem::over_model(self.concrete_request(meter), RING)
+    /// The concrete subject's system, admitted under `ctx`.
+    pub fn concrete_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        ModelSystem::over_model(self.concrete_request(), RING, ctx)
             .expect("the concrete system admits")
     }
 }
@@ -1093,9 +1071,7 @@ fn integer(value: i64) -> Value {
 pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 2]) -> ModelState {
     let ring = |field: &str| key(RING, &format!("Ring/{field}"));
     let slot = |field: &str| key(RING, &format!("Slot/{field}"));
-    let reference = system
-        .object_reference(&key(RING, "Ring"), "r")
-        .expect("the ring is referenced");
+    let reference = object_reference(system, &key(RING, "Ring"), "r");
     let mut ring_fields =
         BTreeMap::from([(ring("head"), integer(head)), (ring("size"), integer(size))]);
     if let Some(ValueType::Composite(box_type)) = system
@@ -1239,11 +1215,7 @@ pub fn custom_state(
     slots: &[(&str, &str, i64, i64)],
 ) -> ModelState {
     let reference = |type_name: &str, key_text: &str| {
-        Value::Reference(
-            system
-                .object_reference(&key(RING, type_name), key_text)
-                .expect("the object is referenced"),
-        )
+        Value::Reference(object_reference(system, &key(RING, type_name), key_text))
     };
     let ring_objects = rings
         .iter()
@@ -1348,7 +1320,12 @@ impl MapWorld {
         )
     }
 
-    fn system(&self, model: &str, universes: Vec<PopulationUniverse>) -> ModelSystem<'_> {
+    fn system(
+        &self,
+        model: &str,
+        universes: Vec<PopulationUniverse>,
+        ctx: &mut EvalContext<'_>,
+    ) -> ModelSystem<'_> {
         ModelSystem::over_model(
             ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
@@ -1362,17 +1339,17 @@ impl MapWorld {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
             model,
+            ctx,
         )
         .expect("the system admits")
     }
 
     /// The abstract subject's system.
-    pub fn abstract_system(&self) -> ModelSystem<'_> {
+    pub fn abstract_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
         let keys = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         self.system(
             QUEUE,
@@ -1386,11 +1363,12 @@ impl MapWorld {
                     keys: keys(&["s0", "s1"]),
                 },
             ],
+            ctx,
         )
     }
 
     /// The concrete subject's system.
-    pub fn concrete_system(&self) -> ModelSystem<'_> {
+    pub fn concrete_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
         let keys = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         self.system(
             RING,
@@ -1404,6 +1382,7 @@ impl MapWorld {
                     keys: keys(&["s0", "s1"]),
                 },
             ],
+            ctx,
         )
     }
 }

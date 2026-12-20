@@ -785,7 +785,7 @@ pub(super) fn prepare(
     let effective = super::overrides::effective_limits(
         super::overrides::RunRoute::ModelBasedTest,
         super::overrides::RequestLimits {
-            accounting: published.subject.meter,
+            accounting: published.value,
             observation: None,
         },
         overrides,
@@ -816,11 +816,8 @@ pub(super) fn prepare(
         .enumerate()
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
-    let packages = super::package_input_from_selected_models(
-        intake.parser_context(),
-        &request.models,
-        &domain_sources,
-    )?;
+    let packages =
+        super::package_input_from_selected_models(intake, &request.models, &domain_sources)?;
     let libraries = request
         .libraries
         .iter()
@@ -872,6 +869,8 @@ pub(super) fn prepare(
         },
     };
     let cancel = intake.cancel.clone();
+    let bounds = intake.bounds().clone();
+    let storage = intake.storage().clone();
     let parse_request = fsl_replay::spine::ParseRequest {
         source: source.source().identity(),
         path: source.source().path(),
@@ -889,9 +888,10 @@ pub(super) fn prepare(
     )
     .map_err(failure)?
     .into_value();
-    let admitted = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(failure)?
-        .into_value();
+    let admitted =
+        fsl_replay::spine::select(&parsed, &packages, limits.model, &bounds, &storage)
+            .map_err(failure)?
+            .into_value();
     let checked = match &integer_division {
         Some(law) => fsl_replay::spine::check(
             &parsed,
@@ -902,7 +902,8 @@ pub(super) fn prepare(
                     &admitted,
                     &dependencies,
                     limits,
-                    &cancel,
+                    &bounds,
+                    &storage,
                 )
             },
         ),
@@ -913,7 +914,8 @@ pub(super) fn prepare(
                 &admitted,
                 &dependencies,
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         ),
     }
@@ -1029,20 +1031,24 @@ pub(super) fn prepare(
         expansion: super::overrides::analyze_limits(published, overrides)
             .subject
             .expansion,
-        accounting: effective.accounting.0,
         normalization: limits.model,
         observation: effective.observation,
         emit: limits.package.emit(),
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
         position_limit: published.position_limit,
     };
+    // The run's route root: the effective value limits over the request's
+    // cancellation handle.
+    let run_bounds = fsl_replay_spine::route::route_bounds(effective.value, &cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&run_bounds, filament_eval::StorageLimits::default());
     let record = fsl_eval::simulation::model::run_model_based_test(
         fsl_eval::simulation::model::ModelBasedTestInput::Source(
             fsl_eval::simulation::model::ModelCheckInput::source(package),
         ),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
-        &cancel,
+        &mut ctx,
     )
     .map_err(model_input_error)?;
     let exit_code = record.exit_code();
@@ -1141,7 +1147,7 @@ mod tests {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                accounting: fsl_replay::spine::default_accounting(1_000_000),
+                accounting: fsl_replay::spine::default_accounting(),
                 normalization: Default::default(),
                 observation: Default::default(),
                 emit: fsl_package_base::EmitLimits::fixture(),

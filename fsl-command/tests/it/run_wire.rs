@@ -2882,7 +2882,7 @@ fn a_monitor_routed_item_and_the_caller_may_not_both_state_a_limit() {
     use fsl_command::command::{
         monitor, CommandLimits, MonitorPreparationLimits, MonitorProviders, RunLimits,
     };
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
 
     let directory = tempfile::tempdir().unwrap();
     let mut request = monitor_request(json!([{"name": "Reaches"}]), json!({"kind": "finite"}));
@@ -2895,7 +2895,7 @@ fn a_monitor_routed_item_and_the_caller_may_not_both_state_a_limit() {
         storage: 268_435_456,
     });
     caller
-        .set(SettingName::Stage(Setting::ExactProbMaxStates), 2)
+        .set(Setting::ExactProbMaxStates, 2)
         .expect("monitor accepts it beside routed items");
     let mut events = 0;
     let refused = monitor(

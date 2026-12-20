@@ -1280,7 +1280,7 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
                 snapshot: None,
                 function: function.to_owned(),
                 arguments,
-                accounting: default_accounting(work_units),
+                accounting: default_accounting(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,

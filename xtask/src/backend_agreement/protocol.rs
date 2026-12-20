@@ -114,7 +114,6 @@ pub(super) fn recheck_protocol(
             normalization: limits.spine.model,
             observation: limits.observation,
             expansion: subject.expansion,
-            meter: limits.accounting.0,
             emit: limits.spine.package.emit(),
         },
     };

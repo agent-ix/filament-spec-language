@@ -127,8 +127,7 @@ impl ExternalProvider for BaseWitness {
         };
         let witness = match (self.0, obligation.domain()) {
             (Domain::Sequence, ValueType::Collection(ty)) => {
-                let mut meter =
-                    filament_exact::Meter::new(fsl_replay::spine::default_accounting(1000));
+                let mut meter = filament_exact::Meter::new(fsl_replay::spine::default_accounting());
                 let filament_exact::Outcome::Completed(empty) =
                     filament_exact::construct_collection(ty, vec![], &mut meter)
                 else {

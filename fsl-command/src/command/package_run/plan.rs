@@ -110,8 +110,7 @@ pub(super) fn prepare(
         definition_catalog: core.definition_catalog,
         packages: core.packages,
         model_limits: stage.model,
-        emit_output_bytes: super::super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+        output_limits: super::super::overrides::output_limits(overrides),
         work: super::Work::Plan(Box::new(Work {
             request: selected,
             document,
@@ -147,7 +146,6 @@ pub(super) fn execute(
         &[],
         packages,
         limits.subject.normalization,
-        settle.cancel,
         &mut budget,
     )
     .map_err(|error| super::super::analyze::package_input_refusal(error, bare.package().name()))?

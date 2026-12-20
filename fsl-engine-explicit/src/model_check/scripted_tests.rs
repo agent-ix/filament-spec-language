@@ -7,8 +7,10 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding, ModelSimState, ModelSystem};
+use fsl_eval::simulation::test_route::with_ctx;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -69,7 +71,8 @@ fn versions_of(world: &World) -> impl Fn(&ModelSimState) -> (i64, i64) + 'static
             .fields
             .get(&field)
         {
-            Some(Value::Integer(version)) => version.to_string().parse().expect("small"),
+            Some(Value::Integer(version)) => i64::try_from(version.to_u64().expect("nonnegative version"))
+                .expect("small version"),
             other => panic!("{object}.versionNumber is not an integer: {other:?}"),
         };
         (read("a"), read("b"))
@@ -90,7 +93,7 @@ impl<'w> Letters<'w> {
         let atoms = fsl_eval::automaton::translate(
             &world.extra.clauses[0],
             1 << 20,
-            &crate::model_check::exec::unlimited(),
+            Cancel::new(),
         )
         .expect("the clause translates")
         .atoms()
@@ -118,7 +121,7 @@ impl ModelLetters for Letters<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _exec: &mut filament_eval::Exec<'_>,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         assert_eq!(atom, self.atom);
         if instance.key == "b" {
@@ -142,13 +145,13 @@ fn check(
     max_depth: Option<usize>,
     limits: ModelCheckLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    run(
+    with_ctx(|ctx| run(
         world,
         max_depth,
         limits,
         Letters::new(world),
-        &Cancel::new(),
-    )
+        ctx,
+    ))
 }
 
 fn run(
@@ -156,7 +159,7 @@ fn run(
     max_depth: Option<usize>,
     limits: ModelCheckLimits,
     letters: Letters<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     check_model(
         ModelCheckRequest {
@@ -175,7 +178,7 @@ fn run(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        cancel,
+        ctx,
     )
 }
 
@@ -220,11 +223,13 @@ fn is_the_finding_for_b(counterexample: &TemporalCounterexample) {
 
 /// One transition of the world, to name in a scripted finding.
 fn some_transition(world: &World) -> filament_semantic_value::model_transition::ModelTransition {
-    let system =
-        ModelSystem::new(world.subject(UNLIMITED).simulation.clone()).expect("the world admits");
-    let initial = system.try_initial().expect("an initial state");
-    let expansion = system.successors(&initial[0]).expect("expands");
-    expansion.successors[0].0.clone()
+    with_ctx(|ctx| {
+        let system = ModelSystem::new(world.subject(UNLIMITED).simulation, ctx)
+            .expect("the world admits");
+        let initial = system.try_initial(ctx).expect("an initial state");
+        let expansion = system.successors(&initial[0], ctx).expect("expands");
+        expansion.successors[0].0.clone()
+    })
 }
 
 /// FR-126-AC-29 (TC-1085): over AC-27's subject with the expansion of
@@ -272,6 +277,7 @@ fn a_tp4_binding_that_ends_on_max_candidates_does_not_end_the_item() {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(ExpansionLimit::MaxCandidates),
+                kernel: None,
             })
         })
     });
@@ -293,6 +299,7 @@ fn a_tp4_binding_that_ends_on_max_candidates_does_not_end_the_item_in_either_ord
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(ExpansionLimit::MaxCandidates),
+                kernel: None,
             })
         })
     });
@@ -309,16 +316,11 @@ fn a_tp4_binding_that_ends_on_max_candidates_does_not_end_the_item_in_either_ord
 #[test]
 fn a_cancellation_when_binding_b_is_read_overrides_binding_a() {
     let world = world(LIVE, (0, 1));
-    let cancel = Cancel::new();
-    let mut letters = Letters::new(&world);
-    letters.cancel_at_b = Some(cancel.clone());
-    let outcome = run(
-        &world,
-        Some(1),
-        ModelCheckLimits::default(),
-        letters,
-        &cancel,
-    );
+    let outcome = with_ctx(|ctx| {
+        let mut letters = Letters::new(&world);
+        letters.cancel_at_b = Some(ctx.bounds().cancel().clone());
+        run(&world, Some(1), ModelCheckLimits::default(), letters, ctx)
+    });
     assert!(
         matches!(
             outcome,

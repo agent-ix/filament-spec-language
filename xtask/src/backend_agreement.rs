@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
+
+/// The output stage's own bound on the nodes it projects into one result:
+/// a count of the output stage, not a share of evaluation work.
+pub(crate) const OUTPUT_WORK_UNITS: u64 = 1_000_000;
 use crate::Outcome;
 
 #[path = "backend_agreement/driver.rs"]

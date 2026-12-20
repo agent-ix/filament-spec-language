@@ -780,6 +780,37 @@ impl GeneratePackageItemError {
                 }
             };
         }
+        // A stop of the route reaches the item as the stop it is: the
+        // caller's cancellation with its cause, or a value bound reached.
+        match native_join.and_then(fsl_package_base::NativeJoinFailure::stop) {
+            Some(filament_exact::Stop::Cancelled { cause }) => {
+                let cause = match cause {
+                    filament_exact::CancelCause::Requested => "requested",
+                    filament_exact::CancelCause::Deadline => "deadline",
+                };
+                return GenerateSettlement::from_diagnostic(
+                    GenerateTerminal::Incomplete,
+                    fsl_replay::outcome::OutcomeDiagnostic::new(
+                        Some(cause),
+                        fsl_foundation::Code::Cancelled.as_str(),
+                        None,
+                        self.to_string(),
+                    ),
+                );
+            }
+            Some(filament_exact::Stop::ValueLimit { .. }) => {
+                return GenerateSettlement::from_diagnostic(
+                    GenerateTerminal::Incomplete,
+                    fsl_replay::outcome::OutcomeDiagnostic::new(
+                        None,
+                        fsl_foundation::Code::StageLimitExceeded.as_str(),
+                        None,
+                        self.to_string(),
+                    ),
+                );
+            }
+            _ => {}
+        }
         let allocation = matches!(
             self,
             Self::CompositionAllocation(_) | Self::FairnessAllocation(_)
@@ -4052,19 +4083,9 @@ mod tests {
                         }
                     )
                 ));
-                let mut denied = filament_contract_model::NativeJoinBudget::new(7, 1_048_576);
-                denied
-                    .accounted_charge(
-                        filament_contract_model::NativeJoinChargeKind::Work,
-                        7,
-                        filament_contract_model::NativeJoinLocus {
-                            source: filament_contract_model::NativeJoinLocusSource::AdapterRow(
-                                row_index,
-                            ),
-                            form: "generate-refinement-prefix",
-                        },
-                    )
-                    .unwrap();
+                // A live storage owner that holds no byte refuses the first
+                // reservation of the identity supply.
+                let mut denied = filament_contract_model::NativeJoinBudget::new(7, 0);
                 let error = rows
                     .candidate_context(
                         row_index,
@@ -4075,18 +4096,19 @@ mod tests {
                         1_048_576,
                     )
                     .err()
-                    .expect("the original native join allowance is exhausted");
+                    .expect("the original native join storage is exhausted");
                 assert!(
                     matches!(error, GeneratePackageItemError::NativeJoin { row_index: at,
                     field: "refinement identity supply", ref failure } if at == row_index && failure.limit().is_some()),
                     "{error:?}"
                 );
-                assert_eq!(denied.work_limit(), 7);
-                assert_eq!(denied.consumed().work, 7);
-                assert_eq!(
-                    denied.first_unpaid().unwrap().kind,
-                    filament_contract_model::NativeJoinChargeKind::Work
-                );
+                let GeneratePackageItemError::NativeJoin { failure, .. } = error else {
+                    unreachable!("matched above");
+                };
+                let limit = failure.limit().expect("matched above");
+                assert_eq!(limit.setting(), fsl_foundation::Setting::I2NativeJoinStorage);
+                assert_eq!(limit.configured_bound(), 0);
+                assert_eq!(denied.storage().bound(), 0);
             }
         }
     }
@@ -4113,10 +4135,7 @@ mod tests {
 
         let mut caller = super::super::limits::CommandLimits::generate();
         caller
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::GenerateWorkUnits),
-                8,
-            )
+            .set(fsl_foundation::Setting::GenerateWorkUnits, 8)
             .unwrap();
         let duplicate = request.effective_limits(&caller).unwrap_err();
         assert_eq!(duplicate.pointer, "/request/limits/generate.work_units");
@@ -4163,13 +4182,13 @@ mod tests {
         let mut caller_limits = super::super::limits::CommandLimits::generate();
         caller_limits
             .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::GenerateWorkUnits),
+                fsl_foundation::Setting::GenerateWorkUnits,
                 limits.work_units,
             )
             .expect("valid work limit");
         caller_limits
             .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::GenerateOutputBytes),
+                fsl_foundation::Setting::GenerateOutputBytes,
                 limits.output_bytes,
             )
             .expect("valid byte limit");
@@ -5392,12 +5411,7 @@ mod tests {
         source["request"].as_object_mut().unwrap().remove("package");
         source["request"]["program"] = json!({"source":{"file":"unit.native","authority":"agent-ix","identity":"test:requirements","document":"Requirements","formal_revision":1}});
         let mut limits = super::super::CommandLimits::generate();
-        limits
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::S1Tokens),
-                1,
-            )
-            .unwrap();
+        limits.set(fsl_foundation::Setting::S1Tokens, 1).unwrap();
         let mut source_executor = SourceCallerLimits { seen: None };
         let result = generate_bytes(
             directory.path(),
@@ -5416,9 +5430,7 @@ mod tests {
             fsl_foundation::Setting::I2NativeJoinStorage,
         ] {
             let mut limits = super::super::CommandLimits::generate();
-            limits
-                .set(fsl_foundation::SettingName::Stage(setting), 1)
-                .unwrap();
+            limits.set(setting, 1).unwrap();
             let mut executor = FakeExecutor {
                 cancel_in_callback: None,
                 calls: 0,
@@ -5542,20 +5554,10 @@ mod tests {
             let mut limits = super::super::CommandLimits::generate();
             match mode {
                 0 => limits
-                    .set(
-                        fsl_foundation::SettingName::Stage(
-                            fsl_foundation::Setting::GenerateWorkUnits,
-                        ),
-                        1,
-                    )
+                    .set(fsl_foundation::Setting::GenerateWorkUnits, 1)
                     .unwrap(),
                 1 => limits
-                    .set(
-                        fsl_foundation::SettingName::Stage(
-                            fsl_foundation::Setting::GenerateOutputBytes,
-                        ),
-                        15,
-                    )
+                    .set(fsl_foundation::Setting::GenerateOutputBytes, 15)
                     .unwrap(),
                 2 => executor.settled[1] = Some(GenerateTerminal::Incomplete),
                 3 => executor.callback_stop = Some(1),
@@ -5830,9 +5832,7 @@ mod tests {
             ),
         ] {
             let mut caller = super::super::CommandLimits::generate();
-            caller
-                .set(fsl_foundation::SettingName::Stage(setting), bound)
-                .unwrap();
+            caller.set(setting, bound).unwrap();
             let mut executor = LedgerProjection {
                 project: true,
                 work: 0,

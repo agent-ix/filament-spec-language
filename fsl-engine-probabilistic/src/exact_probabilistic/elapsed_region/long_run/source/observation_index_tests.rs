@@ -2,7 +2,9 @@
 //! Private producer assertions supplied with genuine upper-owned native operations.
 
 use super::*;
-use crate::exact_probabilistic::elapsed_region::scenario_support::{limited, stop_cause, storage_bound};
+use crate::exact_probabilistic::elapsed_region::scenario_support::{
+    limited, stop_cause, storage_bound,
+};
 use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;

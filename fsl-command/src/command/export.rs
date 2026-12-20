@@ -838,20 +838,35 @@ fn written(
 /// The cause of an admission refusal of the compiled package: the refusal's
 /// own catalogued code, typed cause and pointer, and the identity at fault.
 fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
-    if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
-        refusal.reader_failure.as_deref()
-    {
-        return RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::RuntimeInvariant,
-            cause: None,
-            pointer: None,
-            message: format!(
-                "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
-                fsl_package::refusal_text::package_read_stage_text(failure.stage),
-                failure.requested,
-                failure.consumed
-            ),
-        };
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    match refusal.reader_failure.as_deref() {
+        Some(fsl_package::PackageAdmissionReaderFailure::Stopped(Stop::Physical(
+            PhysicalStop::Allocation { requested_bytes },
+        ))) => {
+            return RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::RuntimeInvariant,
+                cause: None,
+                pointer: None,
+                message: format!(
+                    "host allocation failed while reading the package: requested {requested_bytes} bytes"
+                ),
+            };
+        }
+        // The caller's cancellation stopped the read: the run's stop, with
+        // its cause.
+        Some(fsl_package::PackageAdmissionReaderFailure::Stopped(Stop::Cancelled { cause })) => {
+            let cause = match cause {
+                CancelCause::Requested => "requested",
+                CancelCause::Deadline => "deadline",
+            };
+            return RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::Cancelled,
+                cause: Some(cause.to_owned()),
+                pointer: None,
+                message: format!("the package the run compiled was not read: cancelled/{cause}"),
+            };
+        }
+        _ => {}
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
         refusal.reader_failure.as_deref()

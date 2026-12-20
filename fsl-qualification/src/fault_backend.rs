@@ -5,6 +5,7 @@
 use filament_eval::{CallFailure, Evaluation, UnsupportedEntry};
 use filament_exact::{Cancel, Value};
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries,
 };
@@ -50,7 +51,7 @@ impl PreparedEntries for FaultInjectingPrepared {
 
     fn call(
         &self,
-        _request: fsl_eval::execution::PreparedCall<'_>,
+        _request: fsl_eval::execution::PreparedCall<'_, '_>,
     ) -> Result<Evaluation, CallFailure> {
         Err(fault())
     }
@@ -59,7 +60,7 @@ impl PreparedEntries for FaultInjectingPrepared {
         &self,
         _clause: &QualifiedName,
         _input: &AdmittedObservations,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(fault())
@@ -71,7 +72,7 @@ impl PreparedEntries for FaultInjectingPrepared {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(fault())

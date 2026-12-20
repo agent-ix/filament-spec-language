@@ -2941,7 +2941,15 @@ impl TryFrom<Setting> for CheckingLimitKind {
             Setting::S3RationalBits => Ok(Self::RationalBits),
             Setting::S3DecimalLiteralScale => Ok(Self::DecimalLiteralScale),
             Setting::S3DecimalLiteralScaleTotal => Ok(Self::DecimalLiteralScaleTotal),
-            Setting::ExtractionSourceBytes
+            Setting::ValueIntegerBits
+            | Setting::ValueDecimalDigits
+            | Setting::ValueScaleExpansion
+            | Setting::ValueTextInputBytes
+            | Setting::ValueTextScalars
+            | Setting::ValueNormalizedScalars
+            | Setting::ValueUnitEdges
+            | Setting::ValueValueOccurrences
+            | Setting::ExtractionSourceBytes
             | Setting::ExtractionLines
             | Setting::S1InputBytes
             | Setting::S1Tokens
@@ -3002,6 +3010,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::I2WorkUnits
             | Setting::I2NativeJoinStorage
             | Setting::I2ReadStorageBytes
+            | Setting::OutputProjectedNodes
             | Setting::EmitOutputBytes
             | Setting::EmitUseLocationWorkUnits
             | Setting::EmitUseLocationStorage

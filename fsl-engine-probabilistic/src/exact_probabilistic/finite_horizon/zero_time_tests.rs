@@ -10,7 +10,7 @@ use filament_exact::{Cancel, Integer};
 use ix_trace_rs::trace;
 
 use super::super::item::fixture;
-use super::super::item::{ItemExec, Q, Rewards};
+use super::super::item::{ItemExec, Rewards, Q};
 use super::super::{ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind};
 use super::{action_groups, expand_zero_time_component_policy, is_one, rational_fits};
 use super::{FhError, FhObjective, ZeroTimeSolver};
@@ -371,12 +371,7 @@ fn solver<'p, 'i, 'a>(
 }
 
 /// The solver's whole observable state.
-type Seen = (
-    Vec<Option<Q>>,
-    Vec<Option<usize>>,
-    Vec<bool>,
-    Vec<bool>,
-);
+type Seen = (Vec<Option<Q>>, Vec<Option<usize>>, Vec<bool>, Vec<bool>);
 
 fn seen(solver: &ZeroTimeSolver<'_, '_, '_>) -> Seen {
     (

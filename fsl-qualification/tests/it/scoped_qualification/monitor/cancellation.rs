@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A real adapter meter charge trips the original invocation handle.
+//! A cancelled invocation handle is observed by the selected operation.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use fsl_qualification::{Code, Error};
 use fsl_replay::CancelCause;
 
 use super::*;
 
-fn trip_on_charge(cause: CancelCause) -> Arc<Cancel> {
-    Arc::new_cyclic(|handle: &Weak<Cancel>| {
-        let handle = handle.clone();
-        Cancel::observing(move || handle.upgrade().unwrap().cancel(cause))
-    })
+fn cancelled(cause: CancelCause) -> Arc<Cancel> {
+    let handle = Arc::new(Cancel::new());
+    handle.cancel(cause);
+    handle
 }
 
 fn assert_stopped(error: Error, cancel: &Cancel, expected: CancelCause) {
@@ -29,7 +28,7 @@ fn assert_stopped(error: Error, cancel: &Cancel, expected: CancelCause) {
 #[trace("FR-350-AC-86")]
 fn incremental_monitor_cancellation_suppresses_the_entire_execution() {
     let fixture = super::stream::stream_fixture();
-    let cancel = trip_on_charge(CancelCause::Deadline);
+    let cancel = cancelled(CancelCause::Deadline);
     let mut inputs = fixture.inputs(&["V1-RUN-004"]);
     inputs.cancel = Some(&cancel);
     let error = qualify::execute(&inputs).err().expect("no execution");
@@ -38,9 +37,9 @@ fn incremental_monitor_cancellation_suppresses_the_entire_execution() {
 
 #[test]
 #[trace("FR-350-AC-86")]
-fn function_call_stops_at_an_original_spine_charge() {
+fn function_call_observes_a_cancelled_handle() {
     let fixture = Fixture::new();
-    let cancel = trip_on_charge(CancelCause::Requested);
+    let cancel = cancelled(CancelCause::Requested);
     let mut inputs = fixture.inputs(&[A]);
     inputs.cancel = Some(&cancel);
     let error = qualify::execute(&inputs).err().expect("no execution");
@@ -56,8 +55,8 @@ fn runtime_run_batch_stops_at_the_first_hosted_vector() {
         .unwrap()
         .truncate(3);
     fixture.write();
-    let host = Host(Cell::new(0));
-    let cancel = trip_on_charge(CancelCause::Requested);
+    let host = Host(Cell::new(0), Some(CancelCause::Requested));
+    let cancel = Arc::new(Cancel::new());
     let mut inputs = fixture.inputs(&[B]);
     inputs.cancel = Some(&cancel);
     let error = qualify::execute_with_analysis(&inputs, Some(&host))

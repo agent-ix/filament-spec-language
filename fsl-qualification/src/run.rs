@@ -4,7 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Cancel, Integer, Meter, Value};
+use filament_exact::{Cancel, Integer, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -369,8 +369,7 @@ fn front_end(
         let limits = match input.limit {
             FrontEndLimit::S3Nodes(nodes) => SpineLimits {
                 checking: CheckingLimits::new(nodes)
-                    .with_input_bytes(defaults.checking.input_bytes())
-                    .with_work_budget(defaults.checking.work_budget()),
+                    .with_input_bytes(defaults.checking.input_bytes()),
                 ..defaults
             },
             FrontEndLimit::Default
@@ -473,7 +472,9 @@ fn run_execute(
         prepare: PrepareLimits::default(),
         session: Default::default(),
     };
-    let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let evaluated = filament_semantic_value::supplied_stop::SuppliedRun::new(
         Default::default(),
         cancel.clone(),
@@ -485,7 +486,7 @@ fn run_execute(
             &request,
             &backends,
             &limits,
-            &mut meter,
+            &mut ctx,
             &mut run,
             cancel,
         )
@@ -508,6 +509,7 @@ fn run_execute(
             })
             .collect(),
         accounting,
+        storage: Default::default(),
         supplied: Default::default(),
         backend: choice,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -809,7 +811,6 @@ fn run_analyze(
                 invocation: None,
             };
             let mut limits = AnalyzeLimits::published(*deadline);
-            limits.subject.meter = parameters.accounting;
             match analyze(
                 subject.checked.package(),
                 &request,
@@ -895,7 +896,6 @@ fn run_prove(
         ProveInput::Provider { subject, item } => {
             let subject = Subject::new(subject, parameters)?;
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-            limits.subject.meter = parameters.accounting;
             let mut records = provider::run(
                 subject.checked.package(),
                 &subject.binding(),

@@ -12,8 +12,11 @@
 
 use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
+use fsl_eval::context::EvalContext;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
+use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_analyze::plan_adapter::{
     PlanAdapterError, PlanExecutionError, PlanObjective, PlanRenderFailure,
 };
@@ -74,6 +77,8 @@ struct HybridPlanContext<'r> {
     checked: &'r CheckedSynthesis,
     engines: &'r fsl_analyze::analyze::Engines,
     cancel: &'r Cancel,
+    /// The value limits the hybrid plan evaluates under.
+    value: filament_exact::ValueLimits,
     wire: &'r fsl_package_base::wire_id::WireGraph,
     synthesis_node: &'r filament_exact::NodeKey,
 }
@@ -186,12 +191,6 @@ pub(super) fn run(
     } = plan;
     let request = read_request(member, checked).map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
-        let work_units = overrides
-            .accounting_over(scalar_limits(
-                &request,
-                super::call_accounting(&super::wire::Accounting::default()),
-            ))
-            .work_units;
         let output_bytes = match stated_emit(overrides) {
             Some(bound) => bound,
             None => u64::try_from(intake.remaining).map_err(|_| {
@@ -200,12 +199,11 @@ pub(super) fn run(
                 )
             })?,
         };
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units,
-                output_bytes,
-            },
-        );
+        let mut output_owner = super::package_run::output_owner(output_bytes);
+        let value = overrides.accounting_over(value_limits(
+            &request,
+            super::call_accounting(&super::wire::Accounting::default()),
+        ));
         return run_hybrid_plan(
             HybridPlanContext {
                 package_name,
@@ -214,6 +212,7 @@ pub(super) fn run(
                 checked,
                 engines,
                 cancel,
+                value,
                 wire,
                 synthesis_node,
             },
@@ -265,7 +264,7 @@ pub(super) fn run(
     let effective = effective_limits(
         RunRoute::PlanSynthesis,
         RequestLimits {
-            accounting: scalar_limits(
+            accounting: value_limits(
                 &request,
                 super::call_accounting(&super::wire::Accounting::default()),
             ),
@@ -273,7 +272,7 @@ pub(super) fn run(
         },
         overrides,
     )?;
-    let limits = effective.accounting.0;
+    let limits = effective.value;
     let emit_output_bytes = match stated_emit(overrides) {
         Some(bound) => bound,
         None => u64::try_from(intake.remaining).map_err(|_| {
@@ -292,13 +291,17 @@ pub(super) fn run(
             normalization: effective.spine.model,
             observation: effective.observation,
             expansion: ExpansionLimits { max_candidates: 0 },
-            meter: limits,
             emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
                 effective.spine.package.use_location_work_units,
                 effective.spine.package.use_location_storage,
             ),
         },
     };
+    // The plan search is its own route root: the request's value limits over
+    // the run's cancellation handle, which the route deadline trips.
+    let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (mut result, rendered) = fsl_analyze::plan_adapter::execute_plan_with(
         fsl_analyze::plan_adapter::PlanExecutionInput::new(
             package,
@@ -306,9 +309,9 @@ pub(super) fn run(
             model,
             &request.policy,
             lengths,
-            limits,
             request.limits,
             cancel,
+            &mut ctx,
             #[cfg(feature = "test-support")]
             plan_fault,
             #[cfg(not(feature = "test-support"))]
@@ -325,29 +328,10 @@ pub(super) fn run(
             PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
                 stop,
             ))) => {
-                let cause = match *stop {
-                    RuleStop::NativePolicy(PolicyStateError::Accounting(original)) => {
-                        PlanStopCause::MeterIncomplete(original)
-                    }
-                    RuleStop::NativePolicy(PolicyStateError::Cancelled(original)) => {
-                        PlanStopCause::Cancelled(original)
-                    }
-                    _ => return Err(plan_failure(PlanSearchError::RuleStopped(stop))),
+                let Some(cause) = rule_stop_cause(&ctx, &stop) else {
+                    return Err(plan_failure(PlanSearchError::RuleStopped(stop)));
                 };
-                return Ok((
-                    PlanResult {
-                        status: PlanStatus::Incomplete,
-                        plan: None,
-                        objective: None,
-                        bound: None,
-                        certificate: None,
-                        certified: false,
-                        explored: Default::default(),
-                        cause: Some(cause),
-                        negative_step: None,
-                    },
-                    None,
-                ));
+                return Ok((stopped_result(cause), None));
             }
             other => other,
         };
@@ -426,15 +410,76 @@ pub(super) fn run(
         header,
         &mut result,
         rendered.as_ref(),
-        Some(&mut fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.work_units,
-                output_bytes: emit_output_bytes,
-            },
-        )),
+        Some(&mut super::package_run::output_owner(emit_output_bytes)),
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
+}
+
+/// An `incomplete` plan result that stopped for `cause` before any plan.
+fn stopped_result(
+    cause: PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>,
+) -> PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete> {
+    PlanResult {
+        status: PlanStatus::Incomplete,
+        plan: None,
+        objective: None,
+        bound: None,
+        certificate: None,
+        certified: false,
+        explored: Default::default(),
+        cause: Some(cause),
+        negative_step: None,
+    }
+}
+
+/// The plan's stop cause for a stop a plan rule met: a cancellation or the
+/// deadline as `cancelled`, every bound as `limit-reached` naming its
+/// setting. `None` for a rule failure that is not a stop.
+#[implements("FR-262-AC-14")]
+fn rule_stop_cause(
+    ctx: &EvalContext<'_>,
+    stop: &RuleStop,
+) -> Option<PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
+    match stop {
+        RuleStop::Cancelled(cause)
+        | RuleStop::NativePolicy(PolicyStateError::Cancelled(cause)) => {
+            Some(PlanStopCause::Cancelled(*cause))
+        }
+        RuleStop::Stopped(record) => Some(record_cause(record)),
+        RuleStop::Kernel(stop) | RuleStop::NativePolicy(PolicyStateError::Stopped(stop)) => {
+            kernel_cause(ctx, stop.clone())
+        }
+        _ => None,
+    }
+}
+
+/// The plan's stop cause for a kernel stop: `None` for a semantic or physical
+/// refusal, which is no stop.
+fn kernel_cause(
+    ctx: &EvalContext<'_>,
+    stop: Stop,
+) -> Option<PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>> {
+    match stop {
+        Stop::Cancelled { cause } => Some(PlanStopCause::Cancelled(cause)),
+        other => ctx
+            .portable_stop(other, None)
+            .ok()
+            .map(|record| record_cause(&record)),
+    }
+}
+
+/// The plan's stop cause for a portable stop record.
+fn record_cause(record: &StopRecord) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
+    match record.cause {
+        StopCause::Cancelled => PlanStopCause::Cancelled(CancelCause::Requested),
+        StopCause::Deadline => PlanStopCause::Cancelled(CancelCause::Deadline),
+        other => PlanStopCause::LimitReached {
+            limit: other.as_str(),
+            value: record.bound.unwrap_or_default(),
+            setting: record.setting.unwrap_or_default().to_owned(),
+        },
+    }
 }
 
 #[implements("FR-1012-AC-13")]
@@ -470,7 +515,7 @@ pub(super) fn run_package(
         execute_package_plan_with, package_objective, plan_length_range, PlanAdapterError,
         PlanExecutionError, PlanModelError, PlanRenderFailure,
     };
-    use fsl_eval::simulation::model::{plan_ledger::PlanLedger, PackageModelInput};
+    use fsl_eval::simulation::model::PackageModelInput;
     let request = PlanRequest::read(member, NATIVE_RUN_POINTER)
         .map_err(request_refusal)
         .map_err(super::synthesis::after_package_read)?;
@@ -511,7 +556,7 @@ pub(super) fn run_package(
     let effective = effective_limits(
         RunRoute::PackagePlanSynthesis,
         RequestLimits {
-            accounting: scalar_limits(
+            accounting: value_limits(
                 &request,
                 super::call_accounting(&super::wire::Accounting::default()),
             ),
@@ -519,7 +564,7 @@ pub(super) fn run_package(
         },
         overrides,
     )?;
-    let limits = effective.accounting.0;
+    let limits = effective.value;
     let identity = fsl_foundation::Setting::IdentityInputBytes;
     let identity = filament_semantic_value::identity_limits::IdentityLimits {
         input_bytes: overrides
@@ -537,21 +582,22 @@ pub(super) fn run_package(
     )?;
     let package = bare.package().name();
     let pending = |original| super::analyze::package_input_refusal(original, package);
+    // The package plan search is its own route root: the request's value
+    // limits over the run's cancellation handle.
+    let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let (mut result, rendered, objective) = {
         let owner = PackageModelInput::of_with_native_budget(
             bare,
             packages,
             effective.spine.model,
-            cancel,
-            Some(&mut budget),
+            &mut budget,
         )
         .map_err(pending)?
         .with_reference_budget(std::sync::Arc::new(std::sync::Mutex::new(budget)), identity);
-        let ledger = PlanLedger::from_original_meter(
-            filament_exact::Meter::new(limits).with_cancel(cancel.clone()),
-        );
         let projected = owner
-            .project_plan(bare, &claim.declaration, &mut ledger.meter())
+            .project_plan(bare, &claim.declaration, &mut ctx)
             .map_err(pending)?;
         let objective = package_objective(bare, owner.refinement_world(), &projected)
             .map_err(objective_failure)?;
@@ -573,7 +619,6 @@ pub(super) fn run_package(
                 normalization: effective.spine.model,
                 observation: effective.observation,
                 expansion: ExpansionLimits { max_candidates: 0 },
-                meter: limits,
                 emit: fsl_package_base::EmitLimits::new(emit_output_bytes)
                     .with_use_location_limits(
                         effective.spine.package.use_location_work_units,
@@ -587,7 +632,6 @@ pub(super) fn run_package(
             &claim.name,
             &projected,
             model,
-            &ledger,
             &request.policy,
             fsl_analyze::plan_search::PlanSearchRequest {
                 lengths,
@@ -598,11 +642,18 @@ pub(super) fn run_package(
                 #[cfg(not(feature = "test-support"))]
                 fault: None,
             },
+            &mut ctx,
             |system, rules, result| render(None, system, rules, result),
         )
-        .map_err(|error| match error {
-            PlanRenderFailure::Render(original) => original,
-            PlanRenderFailure::Analysis(original) => match *original {
+        .or_else(|error| match error {
+            PlanRenderFailure::Render(original) => Err(original),
+            PlanRenderFailure::Analysis(original) => Err(match *original {
+                PlanExecutionError::Search(PlanAdapterError::Search(
+                    PlanSearchError::RuleStopped(stop),
+                )) => match rule_stop_cause(&ctx, &stop) {
+                    Some(cause) => return Ok((stopped_result(cause), None)),
+                    None => plan_failure(PlanSearchError::RuleStopped(stop)),
+                },
                 PlanExecutionError::Policy {
                     position,
                     code,
@@ -638,7 +689,7 @@ pub(super) fn run_package(
                 )) => pending(*original),
                 PlanExecutionError::Search(PlanAdapterError::Search(
                     PlanSearchError::PackagePolicy(original),
-                )) => super::package_run::clause_form_not_read(*original),
+                )) => super::package_run::clause_form_not_read(&ctx, *original),
                 PlanExecutionError::Search(PlanAdapterError::Source(
                     PlanReaderError::PackageUnsupported(reason),
                 )) => RunCause::SynthesisRequest {
@@ -652,7 +703,7 @@ pub(super) fn run_package(
                     plan_failure(original)
                 }
                 original => method_failure(&original.to_string()),
-            },
+            }),
         })?;
         (result, rendered, objective)
     };
@@ -665,12 +716,7 @@ pub(super) fn run_package(
         },
         &mut result,
         rendered.as_ref(),
-        Some(&mut fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.work_units,
-                output_bytes: emit_output_bytes,
-            },
-        )),
+        Some(&mut super::package_run::output_owner(emit_output_bytes)),
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
@@ -717,6 +763,7 @@ fn run_hybrid_plan(
         checked,
         engines,
         cancel,
+        value,
         wire,
         synthesis_node,
     } = context;
@@ -736,12 +783,16 @@ fn run_hybrid_plan(
         )));
     };
     let deadline_ms = Some(u64::try_from(deadline.remaining().as_millis()).unwrap_or(u64::MAX));
+    // The hybrid plan is its own route root over the run's cancellation
+    // handle, which the route deadline trips.
+    let bounds = fsl_replay_spine::route::route_bounds(value, cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let execution = fsl_analyze::hybrid_plan_adapter::execute_hybrid_plan(
         fsl_analyze::hybrid_plan_adapter::ExecuteHybridPlanRequest {
             package,
             checked,
             engines,
-            cancel,
+            exec: &ctx,
             wire,
             synthesis_node,
             grid,
@@ -811,17 +862,19 @@ fn run_hybrid_plan(
     }
 }
 
-/// The evaluation meter's limits: the plan request's `accounting` over the
-/// defaults.
-fn scalar_limits(
+/// The value limits the plan evaluates under: the plan request's `accounting`
+/// over the defaults. The reader admits only value counters.
+fn value_limits(
     request: &PlanRequest,
-    defaults: filament_exact::ScalarLimits,
-) -> filament_exact::ScalarLimits {
-    let mut limits = fsl_replay::AccountingLimits(defaults);
-    for (setting, bound) in &request.accounting {
-        limits.set_bound(*setting, bound.get());
-    }
-    limits.0
+    defaults: filament_exact::ValueLimits,
+) -> filament_exact::ValueLimits {
+    filament_exact::ValueLimits::with_entries(
+        defaults,
+        request
+            .accounting
+            .iter()
+            .map(|(setting, bound)| (*setting, bound.get())),
+    )
 }
 
 /// Preserve a capability refusal at the checked objective's authored source
@@ -923,7 +976,10 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
     let error = match error {
         PlanSearchError::RuleStopped(stop) => return plan_rule_failure(stop),
         PlanSearchError::Encoding(original) => return RunCause::PlanEncoding(original),
-        PlanSearchError::NativeKeyStorage(original) => return storage_failure(original),
+        PlanSearchError::Kernel(original) => match physical_failure(&original) {
+            Some(cause) => return cause,
+            None => PlanSearchError::Kernel(original),
+        },
         PlanSearchError::NativeEvaluation(outcome) => match *outcome {
             fsl_eval::simulation::model::ClauseOutcome::Allocation {
                 requested,
@@ -1000,7 +1056,10 @@ fn plan_rule_failure(stop: Box<RuleStop>) -> RunCause {
         RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::TransitionIdentity(
             original,
         ))) => RunCause::PlanTransitionIdentity(original),
-        RuleStop::NativeCopy(original) => storage_failure(original),
+        RuleStop::Kernel(ref original) => match physical_failure(original) {
+            Some(cause) => cause,
+            None => plan_rule_invariant(stop),
+        },
         RuleStop::Temporal(TemporalRefusal::Encoding(original)) => RunCause::PlanEncoding(original),
         RuleStop::NativeTimed(TimedStop::PredicateReadingRefused(original)) => match &*original {
             ClauseOutcome::Allocation { .. } => RunCause::NativeConstructionShared(original),
@@ -1049,19 +1108,29 @@ fn plan_rule_invariant(stop: Box<RuleStop>) -> RunCause {
     }
 }
 
+/// The outcome of a physical kernel failure in the plan's native storage: an
+/// unrepresentable layout keeps its requested size, an allocator denial its
+/// requested bytes. `None` for any other kernel refusal.
 #[implements("FR-286-AC-43", "FR-1012-AC-19")]
-fn storage_failure(
-    original: filament_exact::IdentityCopyError<std::convert::Infallible>,
-) -> RunCause {
-    use filament_exact::IdentityCopyError;
+fn physical_failure(original: &Stop) -> Option<RunCause> {
+    use filament_exact::{Needed, PhysicalStop};
     match original {
-        IdentityCopyError::Capacity { requested } => RunCause::PlanStorageCapacity { requested },
-        IdentityCopyError::Allocation { requested } => {
-            RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested,
+        Stop::Physical(PhysicalStop::Capacity { requested }) => {
+            Some(RunCause::PlanStorageCapacity {
+                requested: match requested {
+                    Needed::Exact(bytes) | Needed::AtLeast(bytes) => {
+                        usize::try_from(*bytes).unwrap_or(usize::MAX)
+                    }
+                    Needed::Unrepresentable => usize::MAX,
+                },
             })
         }
-        IdentityCopyError::Policy(never) => match never {},
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => Some(
+            RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: *requested_bytes,
+            }),
+        ),
+        _ => None,
     }
 }
 
@@ -1328,13 +1397,16 @@ mod tests {
     #[test]
     #[trace("FR-286-AC-43", "FR-1012-AC-19")]
     fn plan_storage_capacity_keeps_the_requested_bytes_in_both_codecs() {
-        use filament_exact::IdentityCopyError;
+        use filament_exact::{Needed, PhysicalStop};
 
+        let capacity = || {
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Exact(4096),
+            })
+        };
         for original in [
-            PlanSearchError::NativeKeyStorage(IdentityCopyError::Capacity { requested: 4096 }),
-            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(
-                IdentityCopyError::Capacity { requested: 4096 },
-            ))),
+            PlanSearchError::Kernel(Box::new(capacity())),
+            PlanSearchError::RuleStopped(Box::new(RuleStop::Kernel(capacity()))),
         ] {
             let error = super::super::RunError::new(
                 fsl_replay::Operation::Analyze,

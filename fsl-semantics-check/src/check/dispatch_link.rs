@@ -41,7 +41,7 @@ use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use crate::model::accounting::{
-    ModelNormalizationLimits, NormalizationLimitKind, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationMeter,
 };
 use crate::model::dispatch::{DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome};
 use crate::model::domain_package::DomainPackageRecord;
@@ -359,15 +359,12 @@ impl PackageDeclarations {
         {
             return false;
         }
-        let remaining = state.remaining_work();
         let root = DispatchRoot {
             key: key.clone(),
             closure: GeneralizationClosure::Closed,
         };
-        let (linked, model_work) = state.observe_native(|cancel, exact| {
-            let mut meter =
-                NormalizationMeter::new(limits.with_work_units(remaining.min(limits.work_units)))
-                    .with_cancel(cancel.clone());
+        let (linked, cancelled) = state.observe_native(|cancel, exact| {
+            let mut meter = NormalizationMeter::new(limits).with_cancel(cancel.clone());
             let linked = checked_dispatch_core(
                 view,
                 &root,
@@ -378,20 +375,13 @@ impl PackageDeclarations {
                 self.identity,
                 exact,
             );
-            (linked, meter.consumed(NormalizationLimitKind::WorkUnits))
+            (linked, meter.cancelled())
         });
-        if !state.charge(model_work, 0) {
-            return false;
-        }
         let linked = match linked {
             Ok(linked) => linked,
             Err(DispatchBridgeRefusal::Unlinked(outcome)) => {
-                if let LinkCheckOutcome::Incomplete(limit) = *outcome {
-                    if remaining <= limits.work_units
-                        && limit.limit_kind == NormalizationLimitKind::WorkUnits
-                    {
-                        state.charge(limit.next_charge, 0);
-                    } else {
+                if let LinkCheckOutcome::Incomplete(_) = *outcome {
+                    if cancelled.is_none() {
                         state.incomplete_dispatch = true;
                     }
                     return false;
