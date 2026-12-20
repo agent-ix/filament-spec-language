@@ -1082,6 +1082,9 @@ pub use certificate::zone_certificate::{
     ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateMember, CertificateRule};
+/// FR-255-AC-74: the certificate checker's `storage.checker_bytes` owner and
+/// the value bounds of its route context.
+pub use certificate::resources::{checker_bounds, checker_storage};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};

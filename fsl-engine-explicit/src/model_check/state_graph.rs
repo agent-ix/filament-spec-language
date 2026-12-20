@@ -717,12 +717,17 @@ pub(super) fn expansion_stop(
 pub(super) fn cancelled(ctx: &EvalContext<'_>) -> Option<Halt> {
     let cancel = ctx.bounds().cancel();
     if cancel.poll() {
-        return cancel.cause().map(|source| Halt {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
-        });
+        return cancel.cause().map(cancelled_by);
     }
     None
+}
+
+/// The stop of a run cancelled with the observed `source`.
+pub(super) fn cancelled_by(source: filament_exact::CancelCause) -> Halt {
+    Halt {
+        cause: IncompleteCause::Cancelled { source },
+        limit: None,
+    }
 }
 
 /// FR-166 to FR-168: run phase 0, explore the subject once and decide each
@@ -946,7 +951,7 @@ pub fn check_state_graph_with_accounting(
         horizon: request.max_depth,
         seed,
         budgets,
-        walks: fsl_eval::simulation::model::WalkMemo::new(),
+        walks: fsl_eval::simulation::model::WalkMemo::new(system.cache_owner().clone()),
     };
     let mut phase_zero_started = false;
     let (sampled, halt) = phase_zero.run(

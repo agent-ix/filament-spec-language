@@ -84,7 +84,7 @@ macro_rules! settings {
             /// The published default FR-255's tables give the setting, or
             /// `None` when the setting has no published numeric default.
             #[must_use]
-            #[implements("FR-255-AC-6", "FR-255-AC-15", "FR-255-AC-27")]
+            #[implements("FR-255-AC-6", "FR-255-AC-15", "FR-255-AC-27", "FR-255-AC-73")]
             pub const fn default_bound(self) -> Option<u64> {
                 match self {
                     $(Self::$variant => $default,)+
@@ -219,6 +219,10 @@ settings! {
     ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker", WorkBudget, Some(DEFAULT_ZONE_CHECK_MAX_CHECK_WORK);
     TaskProductMaxWork => "task_product.max_work", "EN-6 timed task-product search", WorkBudget, Some(DEFAULT_TASK_PRODUCT_MAX_WORK);
     AnalysisRetainedBytes => "analysis.retained_bytes", "analysis item retained exploration state", LogicalStorage, Some(4_294_967_296);
+    StorageCheckerBytes => "storage.checker_bytes", "certificate checking", LogicalStorage, Some(1_073_741_824);
+    StorageCacheBytes => "storage.cache_bytes", "evaluation caches", LogicalStorage, Some(268_435_456);
+    StorageSessionBytes => "storage.session_bytes", "S6a suspended evaluation", LogicalStorage, Some(268_435_456);
+    StorageBuilderBytes => "storage.builder_bytes", "S6a collection formation", LogicalStorage, Some(268_435_456);
     CertificateCheckMaxCertificateEdges => "certificate_check.max_certificate_edges", "certificate checkers", EdgeCount, Some(16_777_216);
     CertificateCheckMaxCertificateBytes => "certificate_check.max_certificate_bytes", "certificate checkers", InputBytes, Some(1_073_741_824);
     CertificateCheckMaxWorkingBytes => "certificate_check.max_working_bytes", "probability document writer/reader", InputBytes, Some(1_073_741_824);
@@ -670,6 +674,7 @@ mod tests {
     }
 
     #[trace("FR-255-AC-6", "FR-255-AC-15")]
+    #[trace("TC-3312", "FR-255-AC-73")]
     #[test]
     fn every_row_defaults_to_the_value_fr_255_tabulates() {
         const TABLE: &[(&str, Option<u64>)] = &[
@@ -797,6 +802,10 @@ mod tests {
             ("zone_check.max_check_work", Some(100000)),
             ("task_product.max_work", Some(100000)),
             ("analysis.retained_bytes", Some(4294967296)),
+            ("storage.checker_bytes", Some(1073741824)),
+            ("storage.cache_bytes", Some(268435456)),
+            ("storage.session_bytes", Some(268435456)),
+            ("storage.builder_bytes", Some(268435456)),
             ("certificate_check.max_certificate_edges", Some(16777216)),
             ("certificate_check.max_certificate_bytes", Some(1073741824)),
             ("certificate_check.max_working_bytes", Some(1073741824)),

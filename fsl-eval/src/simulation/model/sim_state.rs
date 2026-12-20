@@ -39,6 +39,9 @@ pub struct ModelSimState {
 struct KeyMemo {
     key: OnceLock<Arc<StateKey>>,
     encoding: Mutex<()>,
+    /// The run's cache reservation for a key published as an optional
+    /// cache entry, released with the last state sharing this memo.
+    lease: OnceLock<filament_exact::StorageLease>,
 }
 
 impl std::fmt::Debug for ModelSimState {
@@ -299,6 +302,23 @@ impl ModelSimState {
         &self,
         encode: impl FnOnce(&ModelState) -> Result<StateKey, E>,
     ) -> Result<&StateKey, E> {
+        self.memoize_key(|state| encode(state).map(|key| (key, None)))
+    }
+
+    /// [`Self::memoized_key`] for a key published as an optional cache
+    /// entry: `encode` returns the key with its cache reservation, which the
+    /// memo then holds. A key already memoized is returned as it is.
+    pub(super) fn memoized_key_leased<E>(
+        &self,
+        encode: impl FnOnce(&ModelState) -> Result<(StateKey, filament_exact::StorageLease), E>,
+    ) -> Result<&StateKey, E> {
+        self.memoize_key(|state| encode(state).map(|(key, lease)| (key, Some(lease))))
+    }
+
+    fn memoize_key<E>(
+        &self,
+        encode: impl FnOnce(&ModelState) -> Result<(StateKey, Option<filament_exact::StorageLease>), E>,
+    ) -> Result<&StateKey, E> {
         if let Some(key) = self.canonical_key.key.get() {
             return Ok(key.as_ref());
         }
@@ -310,7 +330,10 @@ impl ModelSimState {
         if let Some(key) = self.canonical_key.key.get() {
             return Ok(key.as_ref());
         }
-        let key = encode(&self.state)?;
+        let (key, lease) = encode(&self.state)?;
+        if let Some(lease) = lease {
+            let _ = self.canonical_key.lease.set(lease);
+        }
         Ok(self
             .canonical_key
             .key

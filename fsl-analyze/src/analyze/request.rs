@@ -677,9 +677,13 @@ pub(crate) fn with_analyze_bound<'a, R>(
             super::reference_output::identity_limits(limits),
         ),
     };
+    // FR-255-AC-75: every model system and worker of the request, the
+    // components' included, reserves its optional caches on one owner.
+    let cache = super::route_cache_owner(limits);
     analysis.model = analysis
         .model
-        .with_reference_budget(reference_budget.clone(), reference_identity);
+        .with_reference_budget(reference_budget.clone(), reference_identity)
+        .with_cache_owner(cache.clone());
     let package = analysis.package;
     // The compiled package is read back through the strict reader once,
     // before the binding is admitted and before any item runs: a reader
@@ -829,7 +833,8 @@ pub(crate) fn with_analyze_bound<'a, R>(
             input.invocation = invocation.clone();
             input.model = input
                 .model
-                .with_reference_budget(reference_budget.clone(), reference_identity);
+                .with_reference_budget(reference_budget.clone(), reference_identity)
+                .with_cache_owner(cache.clone());
             (*index, input)
         })
         .collect();
