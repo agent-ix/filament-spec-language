@@ -119,7 +119,7 @@ fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
     ] {
         let held = system_metered(&world, &["c"], 1_000_000, limits);
         let result =
-            TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(count).expect("bank"));
+            TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(count).expect("bank"), &crate::ctx());
         assert!(
             matches!(result, Err(TimedSubjectRefusal::Construction(stop))
             if stop.limit == Some(ExpansionLimit::EvaluationMeter(expected))
@@ -144,7 +144,7 @@ fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
     assert!(token.set(cancel.clone()).is_ok());
     held.cancel_plan_with(&cancel);
     assert!(matches!(
-        TimedSystem::new(&held, "M"),
+        TimedSystem::new(&held, "M", &crate::ctx()),
         Err(TimedSubjectRefusal::Cancelled(CancelCause::Deadline))
     ));
 }
@@ -154,7 +154,7 @@ fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
 fn sparse_snapshot_guards_and_arguments_use_original_paths() {
     let world = rows(&[0, 0, 1], false);
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN).expect("subject");
+    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()).expect("subject");
     let initial = timed.initial().expect("snapshot").remove(0);
     assert_eq!(timed.live_clocks(initial.discrete()), 1);
     assert_eq!(timed.places().len(), 1);
@@ -258,7 +258,7 @@ fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
         json!({"hs":{"bag": fields(&counts)["hs"]["sequence"]}}),
     );
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN).expect("one clock");
+    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()).expect("one clock");
     let initial = timed.initial().expect("snapshot").remove(0);
     let aged = TimedState::new(
         initial.discrete().clone(),
@@ -317,7 +317,7 @@ fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
 fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
     let world = rows(&[1, 1], false);
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(2).expect("limit"))
+    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(2).expect("limit"), &crate::ctx())
         .expect("subject");
     let initial = timed.initial().expect("snapshot").remove(0);
     let aged = TimedState::new(
@@ -347,7 +347,7 @@ fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
         let target = rows(&counts, false);
         let target_system = system(&target);
         let target_timed =
-            TimedSystem::with_max_clocks(&target_system, "M", NonZeroU64::new(2).expect("limit"))
+            TimedSystem::with_max_clocks(&target_system, "M", NonZeroU64::new(2).expect("limit"), &crate::ctx())
                 .expect("target");
         let post = target_timed.initial().expect("post snapshot").remove(0);
         let moved = timed
@@ -375,7 +375,7 @@ fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
 fn bounded_nested_reset_changes_only_the_enabled_clock_argument() {
     let world = rows(&[1, 1], true);
     let held = system(&world);
-    let timed = TimedSystem::new(&held, "M").expect("subject");
+    let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("subject");
     assert!(!timed.has_nested_banks());
     let initial = timed.initial().expect("snapshot").remove(0);
     let aged = TimedState::new(
@@ -397,7 +397,7 @@ fn a_live_clock_limit_does_not_bound_a_granted_nested_data_field() {
     let world = snapshot(&[1], false, true);
     let held = system(&world);
     assert!(matches!(
-        TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN),
+        TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()),
         Err(
             fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
                 NotSimulated::RequiresBound(_)

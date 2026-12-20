@@ -18,7 +18,7 @@ fn task_world(extra: &str) -> World {
 }
 
 fn product<'s, 'a>(system: &'s ModelSystem<'a>) -> TaskProductSystem<'s, 'a> {
-    TaskProductSystem::new(TimedSystem::new(system, "M").expect("timed"), "OneFp")
+    TaskProductSystem::new(TimedSystem::new(system, "M", &crate::ctx()).expect("timed"), "OneFp")
         .expect("task product")
 }
 
@@ -102,7 +102,7 @@ fn equal_key_and_anchor_do_not_transfer_original_origin_custody_through_task_cac
 fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
     let world = task_world("");
     let control_system = system(&world);
-    let ordinary = TimedSystem::new(&control_system, "M").expect("ordinary source");
+    let ordinary = TimedSystem::new(&control_system, "M", &crate::ctx()).expect("ordinary source");
     let control_initial = ordinary
         .initial()
         .expect("the fixture native initial domain constructs")
@@ -457,7 +457,7 @@ fn probability_work_scope_bypasses_task_source_reuse_and_keeps_charging() {
     let scope = filament_exact::WorkScope::new(METER);
     let cancel = Cancel::new();
     let system = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
+        model_request(&world, &["c"], 1_000_000),
         scope.clone(),
         &cancel,
     )
@@ -511,7 +511,7 @@ fn ordered_admission_alone_bypasses_a_warm_task_source_memo() {
 fn optional_source_key_refusal_preserves_fresh_expansion() {
     let world = task_world("");
     let control = system(&world);
-    let ordinary = TimedSystem::new(&control, "M").expect("ordinary");
+    let ordinary = TimedSystem::new(&control, "M", &crate::ctx()).expect("ordinary");
     let initial = ordinary
         .initial()
         .expect("the fixture native initial domain constructs")
@@ -528,7 +528,7 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
         let mut limits = METER;
         limits.result_units = u64::try_from(bound).expect("key storage size");
         let ordinary_system = system_metered(&world, &["c"], 1_000_000, limits);
-        let ordinary = TimedSystem::new(&ordinary_system, "M").expect("ordinary");
+        let ordinary = TimedSystem::new(&ordinary_system, "M", &crate::ctx()).expect("ordinary");
         let ordinary_initial = ordinary
             .initial()
             .expect("the fixture native initial domain constructs")
@@ -584,7 +584,7 @@ fn concurrent_anchor_insertion_keeps_the_shared_retention_ledger_bounded() {
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let expected = relation(
-        &TimedSystem::new(&system, "M")
+        &TimedSystem::new(&system, "M", &crate::ctx())
             .expect("ordinary")
             .guarded_expansion(initial.discrete())
             .expect("fresh control"),

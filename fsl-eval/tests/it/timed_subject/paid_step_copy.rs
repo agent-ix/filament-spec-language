@@ -93,12 +93,12 @@ fn with_rich_step(
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
+        model_request(&world, &["c"], 1_000_000),
         scope.clone(),
         &cancel,
     )
     .expect("one original worker scope");
-    let timed = TimedSystem::new(&held, "M")
+    let timed = TimedSystem::new(&held, "M", &crate::ctx())
         .unwrap()
         .with_task_releases(vec![TaskReleaseBinding::new(
             release.task_set().to_owned(),
@@ -542,12 +542,12 @@ fn paid_step_copy_keeps_opaque_transition_arguments_and_collection_carries() {
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
+        model_request(&world, &["c"], 1_000_000),
         scope.clone(),
         &cancel,
     )
     .unwrap();
-    let timed = TimedSystem::new(&held, "M").unwrap();
+    let timed = TimedSystem::new(&held, "M", &crate::ctx()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")
@@ -577,12 +577,12 @@ fn paid_step_copy_keeps_opaque_transition_arguments_and_collection_carries() {
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
+        model_request(&world, &["c"], 1_000_000),
         scope.clone(),
         &cancel,
     )
     .unwrap();
-    let timed = TimedSystem::new(&held, "M").unwrap();
+    let timed = TimedSystem::new(&held, "M", &crate::ctx()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")
@@ -643,12 +643,12 @@ fn with_native_drawn_steps(
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
+        model_request(&world, &["c"], 1_000_000),
         scope.clone(),
         &cancel,
     )
     .unwrap();
-    let timed = TimedSystem::new(&held, "M").unwrap();
+    let timed = TimedSystem::new(&held, "M", &crate::ctx()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")

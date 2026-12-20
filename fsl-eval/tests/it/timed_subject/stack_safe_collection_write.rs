@@ -160,7 +160,7 @@ fn stack_safe_collection_write_deep() {
         .spawn(move || {
             let world = deep_world(timer_sequence_written_by_reply(), &body, objects, DEPTH);
             let held = system(&world);
-            let timed = TimedSystem::new(&held, "M").expect("a timed subject");
+            let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
             let [initial] = &timed
                 .initial()
                 .expect("the original timed initial states complete")[..]
@@ -237,7 +237,7 @@ fn stack_safe_collection_write_matches_recursive() {
             json!({"t": timer("0"), "ts": {"sequence": [timer("1"), timer("2")]}}),
         );
         let held = system(&world);
-        let timed = TimedSystem::new(&held, "M").expect("a timed subject");
+        let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
         let [initial] = &timed
             .initial()
             .expect("the original timed initial states complete")[..]

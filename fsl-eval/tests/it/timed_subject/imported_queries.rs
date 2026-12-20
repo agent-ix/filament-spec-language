@@ -20,9 +20,9 @@ pub(super) fn with_timed_system(
             super::ModelNormalizationLimits::default(),
         )
         .expect("dense model input");
-        let mut request = model_request(world, &["c"], 1_000_000, METER);
+        let mut request = model_request(world, &["c"], 1_000_000);
         request.input = input.input();
-        let model = ModelSystem::new(request).expect("admitted package");
+        let model = ModelSystem::new(request, &mut crate::ctx()).expect("admitted package");
         check(&bare, &model);
     });
 }
@@ -31,7 +31,7 @@ fn enabled(held: &ModelSystem<'_>, bits: &[bool]) -> bool {
     let [only] = held.input().timed_models else {
         panic!("the fixture has a single dense model")
     };
-    let timed = TimedSystem::new(held, only.model()).expect("a timed subject");
+    let timed = TimedSystem::new(held, only.model(), &crate::ctx()).expect("a timed subject");
     let initial = timed
         .initial()
         .expect("native initial domain")

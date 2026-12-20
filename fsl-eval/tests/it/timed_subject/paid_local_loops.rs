@@ -62,12 +62,12 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
+        model_request(&world, &["c"], 1_000_000),
         scope.clone(),
         &cancel,
     )
     .expect("the worker uses the one original scope");
-    let timed = TimedSystem::new(&held, "M").expect("checked timed subject");
+    let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("checked timed subject");
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs");
@@ -200,12 +200,12 @@ fn paid_local_loops_honor_spent_storage_work_and_cancellation_prefixes() {
         let scope = WorkScope::new(METER);
         let cancel = Cancel::new();
         let held = ModelSystem::new_probability_worker(
-            model_request(&world, &["c"], 1_000_000, METER),
+            model_request(&world, &["c"], 1_000_000),
             scope.clone(),
             &cancel,
         )
         .expect("setup under the original scope");
-        let timed = TimedSystem::new(&held, "M").expect("checked timed subject");
+        let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("checked timed subject");
         let state = timed
             .initial()
             .expect("the fixture initial domain constructs")
@@ -319,12 +319,12 @@ fn paid_urgency_reuses_complete_steps_and_preserves_rpc_waiting_urgency() {
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
+        model_request(&world, &["c"], 1_000_000),
         scope.clone(),
         &cancel,
     )
     .expect("original scoped worker");
-    let timed = TimedSystem::new(&held, "M").expect("checked timed subject");
+    let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("checked timed subject");
     let mut behaviour = TimedBehaviour::new(
         timed
             .initial()
@@ -395,12 +395,12 @@ fn paid_urgency_retains_the_original_undefined_predicate_stop() {
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
+        model_request(&world, &["c"], 1_000_000),
         scope.clone(),
         &cancel,
     )
     .expect("original scoped worker");
-    let timed = TimedSystem::new(&held, "M").expect("the predicate is checked, not evaluated");
+    let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("the predicate is checked, not evaluated");
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")
@@ -435,12 +435,12 @@ fn paid_quiescence_keeps_the_invariant_short_circuit_before_undefined_urgency() 
     let scope = WorkScope::new(METER);
     let cancel = Cancel::new();
     let held = ModelSystem::new_probability_worker(
-        model_request(&world, &["c"], 1_000_000, METER),
+        model_request(&world, &["c"], 1_000_000),
         scope.clone(),
         &cancel,
     )
     .expect("original scoped worker");
-    let timed = TimedSystem::new(&held, "M").expect("checked timed subject");
+    let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("checked timed subject");
     let state = timed
         .initial()
         .expect("the fixture initial domain constructs")
