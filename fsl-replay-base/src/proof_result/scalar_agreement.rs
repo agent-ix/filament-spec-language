@@ -441,7 +441,7 @@ pub struct ValueIdentity {
     pub occurrence_key: Option<OccurrenceKey>,
     /// The request's `source`: the bindings of the function's declared
     /// parameters, as supplied.
-    pub source: ReplaySource,
+    pub source: std::sync::Arc<ReplaySource>,
     /// The accounting limits the exact evaluation runs under.
     pub limits: ValueLimits,
     /// The effective supplied-value ceilings A, H and B, each omitted
@@ -622,7 +622,7 @@ mod value_tests {
                 QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
             ),
             occurrence_key: None,
-            source: ReplaySource::Input(Vec::new()),
+            source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
             limits: ValueLimits {
                 integer_bits: 1,
                 decimal_digits: 1,

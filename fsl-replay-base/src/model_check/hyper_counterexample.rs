@@ -338,3 +338,43 @@ impl HyperCounterexample {
         })
     }
 }
+
+impl HyperTrace {
+    /// A bounded copy of the trace: each step's exact delay is copied under
+    /// the caller's value limits and storage, and the step list is reserved
+    /// before it grows.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a value copy or a reservation.
+    pub fn copy_within(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut steps = Vec::new();
+        steps.try_reserve_exact(self.steps.len()).map_err(|_| {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::from_size(
+                    (self.steps.len() as u128)
+                        .saturating_mul(std::mem::size_of::<HyperStep>() as u128),
+                ),
+            })
+        })?;
+        for step in &self.steps {
+            bounds.poll()?;
+            steps.push(match step {
+                HyperStep::Model(step) => HyperStep::Model(step.copy_within(bounds, storage)?),
+                HyperStep::TerminalStutter => HyperStep::TerminalStutter,
+            });
+        }
+        Ok(Self {
+            variable: self.variable.clone(),
+            alias: self.alias.clone(),
+            initial: self.initial,
+            steps,
+            results: self.results.clone(),
+            marks: self.marks.clone(),
+        })
+    }
+}

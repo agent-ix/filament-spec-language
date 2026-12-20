@@ -65,6 +65,22 @@ impl SolverHorizon {
     pub const fn seconds(&self) -> &Rational {
         &self.0.seconds
     }
+
+    /// A copy under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying the seconds raised.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self(Box::new(HorizonParts {
+            seconds: self.0.seconds.checked_copy(bounds, storage)?,
+            numerator: self.0.numerator.clone(),
+            denominator: self.0.denominator.clone(),
+        })))
+    }
 }
 
 impl Serialize for SolverHorizon {
