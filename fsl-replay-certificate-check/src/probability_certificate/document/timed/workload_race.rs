@@ -320,7 +320,6 @@ mod tests {
             orders(
                 &tied,
                 &one,
-                &mut Vec::new(),
                 &mut out,
                 limits.edges,
                 Some(&mut work),
@@ -395,7 +394,6 @@ mod tests {
             let stop = orders(
                 &tied,
                 &one,
-                &mut Vec::new(),
                 &mut out,
                 limits.edges,
                 Some(&mut window::Arithmetic {
