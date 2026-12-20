@@ -47,9 +47,10 @@ pub(crate) mod kernel {
         selections: &[ModelSelection],
         packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
-    ) -> Result<SelectedModels, UnitIntakeRefusal> {
+    ) -> Result<SelectedModels, Box<UnitIntakeRefusal>> {
         let (bounds, storage) = crate::emit::tests::execution();
         fsl_semantics::model::intake::admit_unit(selections, packages, limits, &bounds, &storage)
+            .map_err(Box::new)
     }
 
     pub(crate) fn assemble(

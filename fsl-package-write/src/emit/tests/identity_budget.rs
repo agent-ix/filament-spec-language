@@ -520,7 +520,6 @@ fn source_record_and_union_copies_without_storage_refuse_without_allocating() {
 #[test]
 #[trace("TC-1331", "FR-531-AC-31")]
 fn sparse_producer_input_selection_keeps_its_retained_field_index() {
-    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 
     let (mut emission, _) = fixture();
     let (_, selected_fields) = fsl_package_base::internal::emission_identity_selection(&emission);
