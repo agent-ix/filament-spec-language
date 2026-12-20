@@ -2957,11 +2957,14 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
         cancel_at_index: Some(cancellation.clone()),
     };
     let (result, retained) = run(EmitLimits::fixture(), &mut probe, &cancellation);
-    assert!(matches!(
-        result,
-        Err(EmitRefusal::Cancelled {
+    let Err(EmitRefusal::Stopped(stop)) = result else {
+        panic!("a cancelled index phase stops the emission");
+    };
+    assert_eq!(
+        *stop,
+        filament_exact::Stop::Cancelled {
             cause: filament_exact::CancelCause::Deadline
-        })
-    ));
+        }
+    );
     assert!(retained.graph.is_none());
 }

@@ -9320,6 +9320,7 @@ fn emit_package_nodes_with(
         keep_nodes
             || !selected_exact_declaration_rows.is_empty()
             || !selected_exact_field_rows.is_empty(),
+        Admission { bounds, storage },
     )?;
     let capability_report = [CheckedCapability {
         feature: root.into(),
@@ -9385,7 +9386,16 @@ fn emit_package_nodes_with(
                 &diagnostics,
                 fsl_package_base::internal::canonical_limits(limits),
             )
-            .map_err(fsl_package_base::EmitRefusal::from)
+            .map_err(|error| {
+                semantic_graph
+                    .nodes
+                    .iter()
+                    .find_map(|node| node.body.stopped())
+                    .map_or_else(
+                        || fsl_package_base::EmitRefusal::from(error),
+                        |stop| fsl_package_base::EmitRefusal::from(stop.clone()),
+                    )
+            })
         },
     )?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::FinalEncode));
@@ -9487,6 +9497,7 @@ fn assemble_typed_graph<'a>(
     streaming_views: Vec<Option<&'a fsl_semantics::model::normalize::EffectiveView>>,
     operand_rows: Vec<Vec<CheckedOperandEntry>>,
     keep_document: bool,
+    admission: Admission<'_>,
 ) -> Result<TypedGraph<'a>, EmitRefusal> {
     let type_kinds = nodes
         .iter()
@@ -9528,7 +9539,12 @@ fn assemble_typed_graph<'a>(
                 check_mode,
                 body,
             } = node;
-            let body = model_correspondence::streaming_body(body, view, &type_kinds)?;
+            let body = model_correspondence::streaming_body(
+                body,
+                view,
+                &type_kinds,
+                admission,
+            )?;
             Ok(CheckedSemanticNodeV2 {
                 node_id,
                 schema_version,
@@ -13887,7 +13903,9 @@ fn component_target_packages(
         packages_by_component.insert(component.name.as_ref(), component.package.as_ref());
         targets.insert(
             ids.key(&component.subject, bounds, storage)
-                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
+                .map_err(|error| {
+                    wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
+                })?,
             component.package.clone(),
         );
     }
@@ -13898,7 +13916,9 @@ fn component_target_packages(
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             targets.insert(
                 ids.key(&clause.clause, bounds, storage)
-                    .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
+                    .map_err(|error| {
+                        wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
+                    })?,
                 (*package).into(),
             );
             Ok(())
@@ -13968,7 +13988,9 @@ fn write_index_segments(
     // Retain the encoder's original operand keys. Rebuilding an independent
     // key table makes every later source-key equality walk its full depth.
     let mut keys = ids.key_reader();
-    let invariant = |_| fsl_package_base::EmitRefusal::SourceMapInvariant;
+    let invariant = |error| {
+        wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
+    };
     // The graph-key vector keeps its existing ordinary collect policy. Only
     // the new guarded root-index operations use the producer allowance here.
     let graph_keys = nodes
@@ -14133,8 +14155,11 @@ fn write_index_segments(
                 }
                 let id_key = match keys.key(id, bounds, storage) {
                     Ok(key) => key,
-                    Err(_) => {
-                        refusal = Some(fsl_package_base::EmitRefusal::SourceMapInvariant);
+                    Err(error) => {
+                        refusal = Some(wire_id_refusal(
+                            error,
+                            fsl_package_base::EmitRefusal::SourceMapInvariant,
+                        ));
                         return None;
                     }
                 };

@@ -318,7 +318,7 @@ fn fixture_e_keys_each_visit_to_the_occurrence_recorded_at_its_position() {
         [(0, path(in_less)), (1, path(in_plus))]
     );
 
-    // `target >= 0`: one node held by the trigger guard and the retry
+    // `wanted >= 0`: one node held by the trigger guard and the retry
     // relation, occurrence 0 in the guard and 1 in the retry relation.
     let in_guard = row_at(&wire, &guard, &[1]);
     let in_retry = row_at(&wire, &retry, &[0, 1]);
@@ -719,7 +719,7 @@ fn missing_location(failure: &ViewFailure) -> &crate::MissingLocation {
 /// FR-390-AC-31/52/53: each visit of an application reads the row of its
 /// own slot's origin at its visit number: `earlier.tally`, visited twice in
 /// `Refund`'s retry relation, reads its two rows in walk order, and
-/// `target >= 0`, held by the trigger guard and the retry relation, reads
+/// `wanted >= 0`, held by the trigger guard and the retry relation, reads
 /// the row of each slot's own origin.
 #[trace("TC-1070", "FR-390-AC-31", "FR-390-AC-52", "FR-390-AC-53")]
 #[test]
@@ -823,7 +823,7 @@ fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_s
 
 /// FR-390-AC-33/54: with the `Location`s of the two retry-origin
 /// `earlier.tally` rows swapped, and separately of the guard- and
-/// retry-origin `target >= 0` rows, each handle reads the swapped row.
+/// retry-origin `wanted >= 0` rows, each handle reads the swapped row.
 #[trace("TC-1070", "FR-390-AC-33", "FR-390-AC-54")]
 #[test]
 fn reader_handles_read_swapped_row_locations() {
@@ -968,7 +968,7 @@ fn reader_refuses_a_row_its_slot_never_visits() {
 #[test]
 fn reader_reports_the_smallest_node_key_of_several_refusals() {
     // Each defect drops one row: an application's second retry visit, the
-    // guard's `target >= 0`, and the retry relation's `target >= 0`.
+    // guard's `wanted >= 0`, and the retry relation's `wanted >= 0`.
     let defects = [
         (refunds("retry 0"), vec![0u64, 0, 1, 1, 0]),
         (refunds("trigger-guard 0"), vec![1]),

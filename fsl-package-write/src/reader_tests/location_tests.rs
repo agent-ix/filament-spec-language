@@ -107,9 +107,10 @@ mod tests {
                 &mut input_budget,
             )
             .unwrap();
+        let roomy = crate::emit::tests::execution();
         let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
             let mut projection = package
-                .project_function("f", bounds, storage)
+                .project_function("f", &roomy.0, &roomy.1)
                 .unwrap()
                 .expect("actual native function body");
             let selected = projection

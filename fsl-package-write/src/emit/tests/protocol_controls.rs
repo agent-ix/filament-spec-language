@@ -2451,7 +2451,7 @@ pub(super) fn expression_occurrences_of_node_at(
 /// TC-1063 row L8h: an application written at two positions has one
 /// `expression` occurrence per position, numbered in document order -- in
 /// one slot (`earlier.tally` twice in `Refund`'s retry relation) and across
-/// two slots (`target >= 0` in the trigger guard, then the retry relation).
+/// two slots (`wanted >= 0` in the trigger guard, then the retry relation).
 /// These are the occurrences FR-383 keys each visit's row to.
 #[trace("TC-1063", "FR-383-AC-61")]
 #[test]
@@ -2475,7 +2475,7 @@ fn each_position_of_an_application_has_its_own_occurrence_in_document_order() {
         )
     };
     // `((earlier.tally < 3 and later.tally = earlier.tally + 1) and
-    // target >= 0) and not activated`: `earlier.tally` is the left operand
+    // wanted >= 0) and not activated`: `earlier.tally` is the left operand
     // of `<` and of `+`.
     let in_less = site("retry 0", &[0, 0, 0, 0]);
     let in_plus = site("retry 0", &[0, 0, 1, 1, 0]);
@@ -2487,8 +2487,8 @@ fn each_position_of_an_application_has_its_own_occurrence_in_document_order() {
         expression_occurrences_of_node_at(&graph, &in_plus),
         [(0, in_less), (1, in_plus)]
     );
-    // `not trigger.ready and target >= 0`, then the retry relation's
-    // `target >= 0` at `[0, 1]`.
+    // `not trigger.ready and wanted >= 0`, then the retry relation's
+    // `wanted >= 0` at `[0, 1]`.
     let in_guard = site("trigger-guard 0", &[1]);
     let in_retry = site("retry 0", &[0, 1]);
     assert_eq!(
