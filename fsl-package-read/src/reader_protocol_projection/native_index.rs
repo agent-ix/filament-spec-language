@@ -123,8 +123,6 @@ pub(crate) trait NativeLookup: NativeTypeProvision {
     ) -> Result<std::cmp::Ordering, TypeError>;
     fn admit_type_copy(&self, value: &ValueType) -> Result<(), TypeError>;
     fn admit_key_copy(&self, value: &NodeKey) -> Result<(), TypeError>;
-    fn admit_unit_copy(&self, value: &filament_exact::UnitId) -> Result<(), TypeError>;
-    fn admit_integer_copy(&self, value: &filament_exact::Integer) -> Result<(), TypeError>;
     fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, TypeError>;
     fn codec_failure(&self, original: WireGraphPreparationError) -> TypeError;
     fn take_failure(&self) -> Option<InputPreparationFailure>;
@@ -309,16 +307,6 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     fn admit_key_copy(&self, _value: &NodeKey) -> Result<(), TypeError> {
         self.types().work(1)?;
         self.types().storage(1, std::mem::size_of::<NodeKey>())
-    }
-    #[implements("FR-752-AC-26")]
-    fn admit_unit_copy(&self, value: &filament_exact::UnitId) -> Result<(), TypeError> {
-        self.types()
-            .rows(|rows| fsl_package_base::internal::native_row::unit(rows, body_locus(), value))
-    }
-    #[implements("FR-752-AC-26")]
-    fn admit_integer_copy(&self, value: &filament_exact::Integer) -> Result<(), TypeError> {
-        self.types()
-            .rows(|rows| fsl_package_base::internal::native_row::integer(rows, body_locus(), value))
     }
     #[implements("FR-752-AC-26")]
     fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, TypeError> {

@@ -41,7 +41,6 @@ pub trait EmitProbe {
     fn repeated_compile_index_rewrites(&self) -> bool {
         false
     }
-    fn use_location_spend(&mut self, _work: u64, _storage: u64) {}
     fn event(&mut self, event: EmitProbeEvent<'_>);
 }
 

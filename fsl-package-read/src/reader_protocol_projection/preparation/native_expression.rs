@@ -256,15 +256,6 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         })
     }
     #[implements("FR-940-AC-67")]
-    fn retain_enum_members_input(
-        &self,
-        _members: &filament_semantic_value::enumeration::EnumMemberIndex,
-    ) -> Result<(), AdmissionStopped> {
-        // Original native input stays borrowed; the reader separately admits
-        // the actual outgoing reference before the existing shallow clone.
-        self.work(1)
-    }
-    #[implements("FR-940-AC-67")]
     fn construct_type_input(
         &self,
         build: &mut dyn FnMut() -> Result<ValueType, Stop>,

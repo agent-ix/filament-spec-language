@@ -420,7 +420,7 @@ pub(crate) fn package_node_reads(
 }
 
 /// Original admitted ReaderNode static rules using borrowed native binder
-/// metadata and the caller's actual diagnostic admission.
+/// metadata, under the caller's bounds and storage owner.
 pub(crate) fn package_node_reads_diagnostic(
     projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -428,14 +428,17 @@ pub(crate) fn package_node_reads_diagnostic(
     name: &str,
     parameters: &[(&str, &ValueType)],
     receivers: &[usize],
-    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError> {
     let root = ReaderNode::root(projection);
     Ok(BodyReads {
         reads: fsl_semantics::model::footprint::derive_node_reads_over_with_budget(
-            types, model, None, name, parameters, receivers, root, budget,
+            types, model, None, name, parameters, receivers, root, bounds, storage,
         )?,
-        literals: fsl_semantics::model::footprint::reference_literals_of_with_budget(root, budget)?,
+        literals: fsl_semantics::model::footprint::reference_literals_of_with_budget(
+            root, bounds, storage,
+        )?,
     })
 }
 
@@ -457,7 +460,8 @@ pub(crate) fn package_operation_footprint_diagnostic(
     reference_literals: &fsl_semantics::model::footprint::ReferenceLiterals,
     operation: fsl_semantics::model::footprint::PackageOperation<'_>,
     selected: &std::collections::BTreeSet<filament_exact::NodeKey>,
-    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<
     fsl_semantics::model::footprint::SymbolicFootprint,
     fsl_semantics::model::footprint::FootprintDerivationError,
@@ -470,12 +474,15 @@ pub(crate) fn package_operation_footprint_diagnostic(
         reference_literals,
         operation,
         Some(selected),
-        budget,
+        bounds,
+        storage,
     )
 }
 
 /// The original prepared ReaderNode footprint with optional exact selection.
 /// None retains every actual clause of this operation; Some(empty) retains none.
+/// Every temporary list and text copy is reserved in `storage` for the
+/// derivation's duration.
 #[allow(
     clippy::too_many_arguments,
     reason = "all original prepared derivation inputs and optional selection stay explicit"
@@ -492,27 +499,25 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
     reference_literals: &fsl_semantics::model::footprint::ReferenceLiterals,
     operation: fsl_semantics::model::footprint::PackageOperation<'_>,
     selected: Option<&std::collections::BTreeSet<filament_exact::NodeKey>>,
-    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<
     fsl_semantics::model::footprint::SymbolicFootprint,
     fsl_semantics::model::footprint::FootprintDerivationError,
 > {
     use filament_checked::model::observation::Observation;
-    use fsl_semantics::model::footprint::{ClauseBody, FootprintDerivationError, FootprintRefusal};
+    use fsl_semantics::model::footprint::{
+        ClauseBody, FootprintAdmission, FootprintDerivationError, FootprintRefusal,
+    };
+    let admission = FootprintAdmission::new(bounds, storage);
+    let mut texts = TextLease::new(storage);
     let mut retained = Vec::new();
     for clause in clauses {
-        budget
-            .work(1)
-            .map_err(|_| FootprintDerivationError::Denied)?;
+        admission.work(1)?;
         let Some(owner) = &clause.declaration.operation else {
             continue;
         };
-        if !footprint_effective_equal(&owner.declaring, &operation.declaring, budget)? {
-            continue;
-        }
-        footprint_text_work(&owner.operation, budget)?;
-        footprint_text_work(operation.operation.name(), budget)?;
-        if owner.operation != operation.operation.name() {
+        if owner.declaring != operation.declaring || owner.operation != operation.operation.name() {
             continue;
         }
         let admitted = match selected {
@@ -520,12 +525,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
             Some(selected) => {
                 let mut admitted = false;
                 for identity in selected {
-                    budget
-                        .work(1)
-                        .map_err(|_| FootprintDerivationError::Denied)?;
-                    budget
-                        .admit_node_comparisons(identity, &clause.declaration.identity, 1)
-                        .map_err(|_| FootprintDerivationError::Denied)?;
+                    admission.admit_node_comparisons(identity, &clause.declaration.identity, 1)?;
                     if *identity == clause.declaration.identity {
                         admitted = true;
                         break;
@@ -535,22 +535,21 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
             }
         };
         if admitted {
-            footprint_push(&mut retained, clause, budget)?;
+            admission.push(&mut retained, clause)?;
         }
     }
     // Complete this vector before borrowing self-type shells from it. Each
-    // effective identity copy is the native fallible copy, never a ValueType
-    // reparse or a caller's claim that a clone was already funded.
+    // effective identity copy shares the original's storage owner.
     let mut self_types = Vec::new();
     for clause in &retained {
-        let context = footprint_effective_copy(&clause.declaration.context, budget)?;
-        footprint_push(&mut self_types, ValueType::Reference(context), budget)?;
+        admission.push(
+            &mut self_types,
+            ValueType::Reference(clause.declaration.context.clone()),
+        )?;
     }
     let mut bodies = Vec::new();
     for (projected, self_type) in retained.iter().zip(&self_types) {
-        budget
-            .work(1)
-            .map_err(|_| FootprintDerivationError::Denied)?;
+        admission.work(1)?;
         let declaration = &projected.declaration;
         let result = if declaration.observation == Observation::Post {
             operation.operation.result()
@@ -558,26 +557,21 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
             None
         };
         let declared = projected.clause.parameters();
+        let unordered = || FootprintRefusal::Unresolved {
+            what: "state clause parameters in slot order",
+        };
         let expected = 1usize
             .checked_add(usize::from(result.is_some()))
             .and_then(|n| n.checked_add(operation.operation.parameters().len()))
-            .ok_or(FootprintDerivationError::SizeOverflow)?;
+            .ok_or_else(unordered)?;
         if declared.len() != expected {
-            return Err(FootprintRefusal::Unresolved {
-                what: "state clause parameters in slot order",
-            }
-            .into());
+            return Err(unordered().into());
         }
         let mut parameters = Vec::new();
         for (position, (name, slot)) in declared.iter().enumerate() {
-            budget
-                .work(1)
-                .map_err(|_| FootprintDerivationError::Denied)?;
+            admission.work(1)?;
             if position != *slot {
-                return Err(FootprintRefusal::Unresolved {
-                    what: "state clause parameters in slot order",
-                }
-                .into());
+                return Err(unordered().into());
             }
             let value_type = match (position, result) {
                 (0, _) => self_type,
@@ -585,44 +579,35 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
                 (position, _) => {
                     let parameter = position
                         .checked_sub(1 + usize::from(result.is_some()))
-                        .ok_or(FootprintDerivationError::SizeOverflow)?;
+                        .ok_or_else(unordered)?;
                     &operation
                         .operation
                         .parameters()
                         .get(parameter)
-                        .ok_or(FootprintRefusal::Unresolved {
-                            what: "state clause parameters in slot order",
-                        })?
+                        .ok_or_else(unordered)?
                         .1
                 }
             };
-            footprint_push(&mut parameters, (name.as_str(), value_type), budget)?;
+            admission.push(&mut parameters, (name.as_str(), value_type))?;
         }
         let root = ReaderNode::root(projected.clause.projection());
         let pre_reads = fsl_semantics::model::footprint::pre_observed_locations_with_budget(
             root,
             declaration.observation,
             parameters.len(),
-            budget,
+            bounds,
+            storage,
         )?;
-        budget
-            .reserve(8)
-            .map_err(|_| FootprintDerivationError::Denied)?;
-        let identity = declaration.identity.clone();
-        let context = footprint_effective_copy(&declaration.context, budget)?;
         let owner = match &declaration.operation {
-            Some(owner) => Some((
-                footprint_effective_copy(&owner.declaring, budget)?,
-                footprint_text(&owner.operation, budget)?,
-            )),
+            Some(owner) => Some((owner.declaring.clone(), texts.copy(&owner.operation)?)),
             None => None,
         };
-        footprint_push(
+        admission.push(
             &mut bodies,
             ClauseBody {
                 name: &declaration.name,
-                identity,
-                context,
+                identity: declaration.identity.clone(),
+                context: declaration.context.clone(),
                 operation: owner,
                 binds_result: result.is_some(),
                 parameters,
@@ -630,7 +615,6 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
                 pre_reads,
                 root,
             },
-            budget,
         )?;
     }
     fsl_semantics::model::footprint::derive_footprint_over_selecting_with_budget(
@@ -641,104 +625,50 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
         reference_literals,
         operation,
         selected,
-        budget,
+        bounds,
+        storage,
     )
+    .map_err(FootprintDerivationError::from)
 }
 
-fn footprint_push<T>(
-    values: &mut Vec<T>,
-    value: T,
-    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
-) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
-    use fsl_semantics::model::footprint::FootprintDerivationError;
-    budget
-        .work(1)
-        .map_err(|_| FootprintDerivationError::Denied)?;
-    let bytes = std::mem::size_of::<T>();
-    let requested = values
-        .len()
-        .checked_add(1)
-        .and_then(|n| n.checked_mul(bytes))
-        .ok_or(FootprintDerivationError::SizeOverflow)?;
-    budget
-        .reserve(bytes)
-        .map_err(|_| FootprintDerivationError::Denied)?;
-    values
-        .try_reserve_exact(1)
-        .map_err(|_| FootprintDerivationError::Allocation { requested })?;
-    values.push(value);
-    Ok(())
+/// One storage lease that grows with every text copy a derivation makes and
+/// is released when the derivation returns.
+struct TextLease<'a> {
+    storage: &'a filament_exact::StorageBudget,
+    lease: Option<filament_exact::StorageLease>,
 }
-fn footprint_text_work(
-    text: &str,
-    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
-) -> Result<(), fsl_semantics::model::footprint::FootprintDerivationError> {
-    use fsl_semantics::model::footprint::FootprintDerivationError;
-    let units = u64::try_from(text.len()).map_err(|_| FootprintDerivationError::SizeOverflow)?;
-    budget
-        .work(units)
-        .map_err(|_| FootprintDerivationError::Denied)
-}
-fn footprint_text(
-    text: &str,
-    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
-) -> Result<String, fsl_semantics::model::footprint::FootprintDerivationError> {
-    use fsl_semantics::model::footprint::FootprintDerivationError;
-    footprint_text_work(text, budget)?;
-    budget
-        .reserve(text.len())
-        .map_err(|_| FootprintDerivationError::Denied)?;
-    let mut output = String::new();
-    output
-        .try_reserve_exact(text.len())
-        .map_err(|_| FootprintDerivationError::Allocation {
-            requested: text.len(),
-        })?;
-    output.push_str(text);
-    Ok(output)
-}
-fn footprint_effective_copy(
-    value: &filament_exact::EffectiveId,
-    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
-) -> Result<filament_exact::EffectiveId, fsl_semantics::model::footprint::FootprintDerivationError>
-{
-    use fsl_semantics::model::footprint::FootprintDerivationError;
-    for part in value.owner_chain() {
-        budget
-            .work(1)
-            .map_err(|_| FootprintDerivationError::Denied)?;
-        footprint_text_work(part.package(), budget)?;
-        footprint_text_work(part.node(), budget)?;
-    }
-    value
-        .try_clone_with(&mut |bytes| budget.reserve(bytes))
-        .map_err(|error| match error {
-            filament_exact::IdentityCopyError::Policy(_) => FootprintDerivationError::Denied,
-            filament_exact::IdentityCopyError::Allocation { requested }
-            | filament_exact::IdentityCopyError::Capacity { requested } => {
-                FootprintDerivationError::Allocation { requested }
-            }
-        })
-}
-fn footprint_effective_equal(
-    left: &filament_exact::EffectiveId,
-    right: &filament_exact::EffectiveId,
-    budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
-) -> Result<bool, fsl_semantics::model::footprint::FootprintDerivationError> {
-    use fsl_semantics::model::footprint::FootprintDerivationError;
-    for value in [left, right] {
-        budget
-            .work(1)
-            .map_err(|_| FootprintDerivationError::Denied)?;
-        for part in value.owner_chain() {
-            budget
-                .work(1)
-                .map_err(|_| FootprintDerivationError::Denied)?;
-            footprint_text_work(part.package(), budget)?;
-            footprint_text_work(part.node(), budget)?;
+
+impl<'a> TextLease<'a> {
+    fn new(storage: &'a filament_exact::StorageBudget) -> Self {
+        Self {
+            storage,
+            lease: None,
         }
     }
-    Ok(left == right)
+
+    fn copy(&mut self, text: &str) -> Result<String, filament_exact::Stop> {
+        use filament_exact::{Needed, PhysicalStop, Stop};
+        let bytes = filament_exact::length_amount(text.len());
+        match self.lease.as_mut() {
+            Some(lease) => {
+                let total = lease.bytes().checked_add(bytes).ok_or(Stop::Physical(
+                    PhysicalStop::Capacity {
+                        requested: Needed::Unrepresentable,
+                    },
+                ))?;
+                lease.resize(total)?;
+            }
+            None => self.lease = Some(self.storage.reserve(bytes)?),
+        }
+        let mut output = String::new();
+        output.try_reserve_exact(text.len()).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: text.len(),
+            })
+        })?;
+        output.push_str(text);
+        Ok(output)
+    }
 }
 
 /// FR-216-AC-6: model reads of an admitted protocol predicate, with every

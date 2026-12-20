@@ -46,8 +46,7 @@ use super::slot_supply::{admit_slot_supply, AdmittedSupply, SlotHost, SourceView
 use super::{
     unsupported_projection, ApplicationObservation, ApplicationObservationOptions,
     CheckedPackageEvaluation, ClauseEvaluation, ClauseSetEvaluation, FrameEvaluation,
-    QualifiedName, Separation, SuppliedFailure, SuppliedLimits, SuppliedRun,
-    ValueInvariantEvaluation,
+    QualifiedName, Separation, SuppliedLimits, SuppliedRun, ValueInvariantEvaluation,
 };
 use crate::context::{EvalContext, StorageSettings};
 mod prepared_function;
@@ -347,8 +346,15 @@ pub fn evaluate_bare_source_operation_clause(
     let world = package
         .world_with_source_objects()
         .map_err(|failure| BareSourceOperationEvaluationFailure::Call(refusal(package, failure)))?;
-    super::admit_arguments_under_context(&parameters, &arguments, objects, world.types(), ctx)
-        .map_err(BareSourceOperationEvaluationFailure::Call)?;
+    super::admit_arguments_under(
+        &parameters,
+        &arguments,
+        objects,
+        world.types(),
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(BareSourceOperationEvaluationFailure::Call)?;
     Machine::from_bare_package(&world, objects, ctx)
         .run(ReaderNode::root(&projection), selected.slots, arguments)
         .map_err(|fault| BareSourceOperationEvaluationFailure::Call(CallFailure::Fault(fault)))
@@ -2038,7 +2044,7 @@ pub(crate) fn evaluate_state_graph_predicate(
 
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
-    input: crate::simulation::model::ProbabilityPredicateInput<'_>,
+    input: crate::simulation::model::ProbabilityPredicateInput<'_, '_>,
 ) -> Result<Evaluation, InternalFault> {
     let crate::simulation::model::ProbabilityPredicateInput {
         types,
@@ -2326,9 +2332,12 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let cancel = ctx.bounds().cancel().clone();
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel)
-            .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
+        let mut run = SuppliedRun::new(
+            SuppliedLimits::default(),
+            ctx.bounds().clone(),
+            ctx.builder().clone(),
+        )
+        .map_err(CallFailure::Supplied)?;
         self.call_supplied(function, arguments, objects, ctx, &mut run)
     }
 
@@ -2361,9 +2370,12 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                 .body_location
                 .or_else(|| projection.location(selected.body));
             let world = self.world().map_err(|failure| refusal(self, failure))?;
-            let cancel = ctx.bounds().cancel().clone();
-            let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel)
-                .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
+            let mut run = SuppliedRun::new(
+                SuppliedLimits::default(),
+                ctx.bounds().clone(),
+                ctx.builder().clone(),
+            )
+            .map_err(CallFailure::Supplied)?;
             super::admit_arguments(&parameters, &arguments, objects, world.types(), &mut run)?;
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;

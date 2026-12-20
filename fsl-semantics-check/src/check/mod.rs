@@ -2577,19 +2577,12 @@ impl SourceCheckedGraph {
             equality_producer_data: self
                 .equality_producer_data
                 .iter()
-                .map(|(key, data)| {
-                    Ok((key.clone(), data.checked_copy(exact_ops::Exact::new(bounds, storage))?))
-                })
+                .map(|(key, data)| Ok((key.clone(), data.checked_copy(bounds, storage)?)))
                 .collect::<Result<_, filament_exact::Stop>>()?,
             equality_producer_identities: self
                 .equality_producer_identities
                 .iter()
-                .map(|(key, identity)| {
-                    Ok((
-                        key.clone(),
-                        identity.checked_copy(exact_ops::Exact::new(bounds, storage))?,
-                    ))
-                })
+                .map(|(key, identity)| Ok((key.clone(), identity.checked_copy(bounds, storage)?)))
                 .collect::<Result<_, filament_exact::Stop>>()?,
             dispatch_producer_decisions: self
                 .dispatch_producer_decisions

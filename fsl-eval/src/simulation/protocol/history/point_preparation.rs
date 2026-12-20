@@ -18,8 +18,7 @@ pub(super) fn prepare_source_points<'a>(
     graph: &'a filament_checked::CheckedGraph,
     bodies: &[&'a filament_checked::CheckedBody],
     owner: &'a DiagnosticBudget,
-    producers: &mut Producers<'_>,
-    session: filament_eval::SessionLimits,
+    producers: &Producers<'_>,
 ) -> Result<crate::value::PreparedDiagnosticPoints<'a>, super::native::Stop> {
     if !producers.shares_owner_with(owner) {
         return Err(point_fault(
@@ -37,7 +36,7 @@ pub(super) fn prepare_source_points<'a>(
         let Some(source) = points.source_graph(index) else {
             break;
         };
-        add_recorded_source_points(&mut points, source, producers, session)?;
+        add_recorded_source_points(&mut points, source, owner)?;
         let mut function = 0usize;
         loop {
             super::driver::work(owner, 1)?;
@@ -50,37 +49,22 @@ pub(super) fn prepare_source_points<'a>(
                 callable.body().body(),
                 owner,
                 producers,
-                session,
             )?;
             function = function.checked_add(1).ok_or_else(point_overflow)?;
         }
         for clause in source.state_clauses() {
             super::driver::work(owner, 1)?;
-            add_source_body_points(
-                &mut points,
-                source,
-                clause.body(),
-                owner,
-                producers,
-                session,
-            )?;
+            add_source_body_points(&mut points, source, clause.body(), owner, producers)?;
         }
         for clause in source.operation_clauses() {
             super::driver::work(owner, 1)?;
-            add_source_body_points(
-                &mut points,
-                source,
-                clause.body(),
-                owner,
-                producers,
-                session,
-            )?;
+            add_source_body_points(&mut points, source, clause.body(), owner, producers)?;
         }
         index = index.checked_add(1).ok_or_else(point_overflow)?;
     }
     for body in bodies {
         super::driver::work(owner, 1)?;
-        add_source_body_points(&mut points, graph, body, owner, producers, session)?;
+        add_source_body_points(&mut points, graph, body, owner, producers)?;
     }
     Ok(points)
 }
@@ -89,38 +73,14 @@ pub(super) fn prepare_source_points<'a>(
 fn add_recorded_source_points<'a>(
     points: &mut crate::value::PreparedDiagnosticPoints<'a>,
     graph: &'a filament_checked::CheckedGraph,
-    producers: &mut Producers<'_>,
-    session: filament_eval::SessionLimits,
+    owner: &DiagnosticBudget,
 ) -> Result<(), super::native::Stop> {
-    use crate::simulation::model::ModelKeyError;
-    use filament_exact::ReservationDenied;
-
-    let mut point_failure = None;
-    let built = producers.construct_value(
-        &mut |_ctx, _session, admission| {
-            graph
-                .try_for_each_diagnostic_point(
-                    &mut fsl_semantics::model::footprint::GraphFootprint(admission),
-                    &mut |location, occurrence, adapter| {
-                        if let Some((node, _)) = occurrence {
-                            adapter.0.retain_node_input(node)?;
-                        }
-                        if let Err(original) = points.push_source(graph, location, occurrence) {
-                            point_failure = Some(original);
-                            return Err(ReservationDenied);
-                        }
-                        Ok::<(), ReservationDenied>(())
-                    },
-                )
-                .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
-            Ok(None)
-        },
-        session,
-    );
-    finish_point_construction(built, point_failure)?;
-    // The callback never constructs a Value: it owns metadata inspection and
-    // actual source-point references only, under the unchanged request owner.
-    Ok(())
+    // The rows borrow the graph's own keys and origins; nothing is copied.
+    graph
+        .try_for_each_diagnostic_point(&mut PointBudget(owner), &mut |location, occurrence, _| {
+            points.push_source(graph, location, occurrence)
+        })
+        .map_err(super::native::Stop::Frame)
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -129,27 +89,20 @@ pub(super) fn add_source_body_points<'a>(
     graph: &'a filament_checked::CheckedGraph,
     body: &'a filament_checked::CheckedBody,
     owner: &DiagnosticBudget,
-    producers: &mut Producers<'_>,
-    session: filament_eval::SessionLimits,
+    producers: &Producers<'_>,
 ) -> Result<(), super::native::Stop> {
-    use crate::simulation::model::ModelKeyError;
-    use filament_exact::ReservationDenied;
-
     if !producers.shares_owner_with(owner) {
         return Err(point_fault(
             "point-preparation-shares-the-request-producer-owner",
         ));
     }
+    let mut budget = PointBudget(owner);
     if !points
         .authenticates_source_clause(graph, owner)
         .map_err(super::native::Stop::Frame)?
         || !graph
             .authenticates_checked_body_with_work(body, &mut |units| {
-                owner
-                    .bounds()
-                    .poll()
-                    .map_err(fsl_foundation::budget::BudgetStop::from)
-                    .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Budget)
+                filament_checked::budget::GraphBudget::work(&mut budget, units)
             })
             .map_err(super::native::Stop::Frame)?
     {
@@ -157,54 +110,47 @@ pub(super) fn add_source_body_points<'a>(
             "a-prepared-point-body-has-its-original-checked-authority",
         ));
     }
-    let mut point_failure = None;
-    let built = producers.construct_value(
-        &mut |_ctx, _session, admission| {
-            let admission = RefCell::new(admission);
-            body.try_for_each_location_with_work(
-                &mut |units| admission.borrow_mut().work(units),
-                &mut |location| -> Result<(), ReservationDenied> {
-                    let mut admission = admission.borrow_mut();
-                    let occurrence = graph.diagnostic_point_at_with_budget(
-                        location,
-                        &mut fsl_semantics::model::footprint::GraphFootprint(&mut **admission),
-                    )?;
-                    if let Some((node, _)) = occurrence {
-                        admission.retain_node_input(node)?;
-                    }
-                    if let Err(original) = points.push_source(graph, location, occurrence) {
-                        point_failure = Some(original);
-                        return Err(ReservationDenied);
-                    }
-                    Ok(())
-                },
-            )
-            .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
-            Ok(None)
+    let budget = RefCell::new(budget);
+    body.try_for_each_location_with_work(
+        &mut |units| filament_checked::budget::GraphBudget::work(&mut *budget.borrow_mut(), units),
+        &mut |location| {
+            let occurrence =
+                graph.diagnostic_point_at_with_budget(location, &mut *budget.borrow_mut())?;
+            points.push_source(graph, location, occurrence)
         },
-        session,
-    );
-    finish_point_construction(built, point_failure)
+    )
+    .map_err(super::native::Stop::Frame)
 }
 
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
-pub(super) fn finish_point_construction(
-    built: Result<Option<filament_exact::Value>, super::values::ValueConstructionStop>,
-    point_failure: Option<fsl_foundation::diagnostic::DiagnosticFrameError>,
-) -> Result<(), super::native::Stop> {
-    if let Some(original) = point_failure {
-        return Err(super::native::Stop::Frame(original));
+/// Graph lookups of point preparation under the request owner's bounds:
+/// each lookup step polls its cancellation.
+pub(super) struct PointBudget<'a>(pub(super) &'a DiagnosticBudget);
+
+impl filament_checked::budget::GraphBudget for PointBudget<'_> {
+    type Error = fsl_foundation::diagnostic::DiagnosticFrameError;
+
+    fn work(&mut self, _units: u64) -> Result<(), Self::Error> {
+        point_poll(self.0)
     }
-    match built {
-        Ok(None) => Ok(()),
-        Ok(Some(_)) => Err(point_fault("point-preparation-constructs-no-runtime-value")),
-        Err(super::values::ValueConstructionStop::Projection(original)) => {
-            Err(super::native::Stop::Projection(original))
-        }
-        Err(super::values::ValueConstructionStop::Expansion(original)) => {
-            Err(super::native::Stop::Expansion(original))
-        }
+
+    fn compare(
+        &mut self,
+        _left: &filament_exact::NodeKey,
+        _right: &filament_exact::NodeKey,
+        _count: u64,
+    ) -> Result<(), Self::Error> {
+        point_poll(self.0)
     }
+}
+
+fn point_poll(
+    owner: &DiagnosticBudget,
+) -> Result<(), fsl_foundation::diagnostic::DiagnosticFrameError> {
+    owner
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
+        .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Budget)
 }
 
 pub(super) fn point_overflow() -> super::native::Stop {

@@ -4,10 +4,7 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use filament_exact::{
-    Charge, ChargePoint, EffectiveId, Integer, IntegerDecimalBudget, NodeKey, Reservation,
-    ReservationDenied,
-};
+use filament_exact::{EffectiveId, NodeKey};
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::model::object_environment::{
     visit_reference_origin_writes, ContextOriginIndex, FieldOriginIndex, ObjectEnvironment,
@@ -504,14 +501,12 @@ impl<'owner> LogicalOriginRetention<'owner> {
         raw: Vec<ReferenceOccurrence>,
         native: &mut NativeValues<'owner>,
     ) -> Result<ReferenceOrigins, ProjectionStop> {
-        let origins = {
-            let mut admission = ConstructionAdmission {
-                owner: self.owner,
-                denied: None,
-            };
-            let result = ReferenceOrigins::try_from_occurrences_with(raw, &mut admission);
-            admission.finish(result)?
-        };
+        let origins = ReferenceOrigins::try_from_occurrences_with(
+            raw,
+            self.owner.bounds(),
+            self.owner.workspace(),
+        )
+        .map_err(origin_stop)?;
         let checkpoint = self.seen.len();
         let result = origins.visit_retained_storage(&mut Constructed {
             ledger: self,
@@ -551,14 +546,12 @@ impl<'owner> LogicalOriginRetention<'owner> {
             path: Vec::new(),
             population: population.clone(),
         });
-        let origins = {
-            let mut admission = ConstructionAdmission {
-                owner: self.owner,
-                denied: None,
-            };
-            let built = ReferenceOrigins::try_from_occurrences_with(raw, &mut admission);
-            admission.finish(built)?
-        };
+        let origins = ReferenceOrigins::try_from_occurrences_with(
+            raw,
+            self.owner.bounds(),
+            self.owner.workspace(),
+        )
+        .map_err(origin_stop)?;
         // The scalar receiver view has a real backing. Receiver is the
         // original unit locus; no field/type/key/text payload is synthesized.
         work(self.owner, 1)?;
@@ -1110,70 +1103,23 @@ impl ReferenceOriginStorageSink for DeltaEntry<'_, '_, '_> {
     }
 }
 
-struct ConstructionAdmission<'owner> {
-    owner: &'owner DiagnosticBudget,
-    denied: Option<ProjectionStop>,
-}
-
-impl ConstructionAdmission<'_> {
-    fn admit(
-        &mut self,
-        result: Result<(), fsl_foundation::budget::BudgetStop>,
-    ) -> Result<(), ReservationDenied> {
-        match result {
-            Ok(()) => Ok(()),
-            Err(stop) => {
-                if self.denied.is_none() {
-                    self.denied = Some(ProjectionStop::Owned(stop));
-                }
-                Err(ReservationDenied)
-            }
+/// A native origin construction's failure as the owner's own stop: a kernel
+/// stop stays a stop, never an origin finding.
+fn origin_stop(error: ReferenceOriginProjectionError) -> ProjectionStop {
+    match error {
+        ReferenceOriginProjectionError::Stopped(stop) => {
+            ProjectionStop::Owned(fsl_foundation::budget::BudgetStop::from(stop))
         }
-    }
-
-    fn finish<T>(
-        &mut self,
-        result: Result<T, ReferenceOriginProjectionError>,
-    ) -> Result<T, ProjectionStop> {
-        if let Some(stop) = self.denied.take() {
-            return Err(stop);
+        ReferenceOriginProjectionError::Allocation { requested } => {
+            ProjectionStop::Native(ModelKeyError::Encoding(EncodingRefusal::Allocation {
+                requested,
+            }))
         }
-        result.map_err(|error| match error {
-            ReferenceOriginProjectionError::Allocation { requested } => {
-                ProjectionStop::Native(ModelKeyError::Encoding(EncodingRefusal::Allocation {
-                    requested,
-                }))
-            }
-            ReferenceOriginProjectionError::SizeOverflow => overflow(),
-            original @ (ReferenceOriginProjectionError::Denied
-            | ReferenceOriginProjectionError::Unavailable { .. }
-            | ReferenceOriginProjectionError::InvalidPrefix { .. }) => {
-                ProjectionStop::Origins(original)
-            }
-        })
-    }
-}
-
-impl Reservation for ConstructionAdmission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        let Ok(bytes) = u64::try_from(bytes) else {
-            if self.denied.is_none() {
-                self.denied = Some(overflow());
-            }
-            return Err(ReservationDenied);
-        };
-        self.admit(self.owner.retain(bytes))
-    }
-}
-
-impl IntegerDecimalBudget for ConstructionAdmission<'_> {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.admit(
-            self.owner
-                .bounds()
-                .poll()
-                .map_err(fsl_foundation::budget::BudgetStop::from),
-        )
+        ReferenceOriginProjectionError::SizeOverflow => overflow(),
+        original @ (ReferenceOriginProjectionError::Unavailable { .. }
+        | ReferenceOriginProjectionError::InvalidPrefix { .. }) => {
+            ProjectionStop::Origins(original)
+        }
     }
 }
 

@@ -22,11 +22,10 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use filament_exact::{
-    BoundedQuantityType, CarriedQuantityType, Charge, ChargePoint, CollectionType, CollectionValue,
-    CompositeValue, DecimalType, EffectiveId, FieldValue, Integer, IntegerInterval, MapType,
-    MapValue, NodeKey, NodePathIter, ObjectReference, OptionValue, PathSegment, Quantity,
-    QuantityCarrier, Rational, RationalDomain, TextProvenance, UnionValue, UnitId, Value, ValueArc,
-    ValueType, VariantId,
+    BoundedQuantityType, CarriedQuantityType, CollectionType, CollectionValue, CompositeValue,
+    DecimalType, EffectiveId, FieldValue, Integer, IntegerInterval, MapType, MapValue, NodeKey,
+    NodePathIter, ObjectReference, OptionValue, PathSegment, Quantity, QuantityCarrier, Rational,
+    RationalDomain, TextProvenance, UnionValue, UnitId, Value, ValueArc, ValueType, VariantId,
 };
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -1793,14 +1792,14 @@ fn push<T>(owner: &DiagnosticBudget, values: &mut Vec<T>, value: T) -> Result<()
 
 #[implements("FR-226-AC-13")]
 fn integer_bytes(owner: &DiagnosticBudget, value: &Integer) -> Result<(), ProjectionStop> {
-    let mut admission = super::admission::Admission::new(owner);
-    let result = fsl_foundation::budget::admit_integer_logical_storage(
-        value,
-        &mut admission,
-        &mut || crate::simulation::protocol::history::admission::unwound(),
-        &mut || ModelKeyError::SizeOverflow,
-    );
-    admission.finish(result)
+    work(owner, 1)?;
+    // The logical magnitude in whole 64-bit words, whatever the representation.
+    let bytes = value
+        .magnitude_bits()
+        .div_ceil(64)
+        .checked_mul(8)
+        .ok_or_else(overflow)?;
+    retain(owner, bytes)
 }
 
 #[implements("FR-226-AC-13")]

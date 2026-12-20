@@ -3,9 +3,7 @@
 
 use std::sync::Arc;
 
-use filament_exact::{
-    Charge, ChargePoint, EffectiveId, Integer, NodeKey, ObjectReference, Value, ValueType,
-};
+use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::implements;
@@ -366,16 +364,6 @@ impl<'owner> NativeValues<'owner> {
         Ok(Some(raw.clone()))
     }
 
-    /// The same actual retained-input owner for synchronous runtime copies.
-    /// No result root is retained, adopted or cloned by this entry itself.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub(super) fn with_copy_inputs<T>(
-        &mut self,
-        build: impl FnOnce(&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget) -> T,
-    ) -> Result<T, ProjectionStop> {
-        self.with_admission(|admission| build(admission))
-    }
-
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn with_admission<T>(
         &mut self,
@@ -563,6 +551,8 @@ struct ConstructionAdmission<'retained, 'owner> {
     stopped: Option<ProjectionStop>,
 }
 
+type Unwind = crate::simulation::model::ModelKeyExpansionError;
+
 impl ConstructionAdmission<'_, '_> {
     fn remember(&mut self, original: ProjectionStop) {
         if self.stopped.is_none() {
@@ -570,242 +560,21 @@ impl ConstructionAdmission<'_, '_> {
         }
     }
 
-    fn borrowed(
-        &mut self,
-        result: Result<(), ProjectionStop>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        result.map_err(|original| {
-            self.remember(original);
-            // Unwind only. construct_value retrieves the original slot first.
-            crate::simulation::protocol::history::admission::unwound().into()
-        })
+    /// Unwind only. construct_value retrieves the original slot first.
+    fn unwind(&mut self, original: ProjectionStop) -> Unwind {
+        self.remember(original);
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
-    fn admitted(
-        &mut self,
-        result: Result<(), fsl_foundation::budget::BudgetStop>,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        result.map_err(|original| {
-            self.remember(ProjectionStop::Owned(original));
-            filament_exact::ReservationDenied
-        })
-    }
-}
-
-impl fsl_foundation::budget::DiagnosticPreparationBudget for ConstructionAdmission<'_, '_> {
-    fn retain_enum_members_input(
-        &mut self,
-        index: &filament_semantic_value::enumeration::EnumMemberIndex,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained
-            .retain_enum_members(index)
-            .map_err(|original| {
-                self.remember(original);
-                filament_exact::ReservationDenied
-            })
+    fn borrowed(&mut self, result: Result<(), ProjectionStop>) -> Result<(), Unwind> {
+        result.map_err(|original| self.unwind(original))
     }
 
-    fn construct_type_input(
-        &mut self,
-        build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<ValueType, filament_exact::ReservationDenied>,
-    ) -> Result<ValueType, filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let value = build(self)?;
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        if let Err(original) = self.retained.adopt_constructed_type(&value) {
-            self.remember(original);
-            return Err(filament_exact::ReservationDenied);
-        }
-        Ok(value)
-    }
-
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn retain_value_input(
-        &mut self,
-        value: &Value,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained.retain_copy(value).map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn retain_reference_input(
-        &mut self,
-        reference: &ObjectReference,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained
-            .retain_reference(reference)
-            .map_err(|original| {
-                self.remember(original);
-                filament_exact::ReservationDenied
-            })
-    }
-
-    fn permit_allocation(
-        &mut self,
-        _requested: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        // The controlled producer has admitted its actual logical storage.
-        // A physical native reservation request is permission to allocate,
-        // not another retained debit for that SAME output buffer. Check the
-        // same diagnostic cancellation owner at this real reservation edge.
-        let permission = self
-            .owner
-            .bounds()
-            .poll()
-            .map_err(fsl_foundation::budget::BudgetStop::from)
-            .map_err(ProjectionStop::Owned);
-        permission.map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-
-    fn construct_node_input(
-        &mut self,
-        build: &mut dyn FnMut(
-            &mut dyn FnMut(usize) -> Result<(), filament_exact::ReservationDenied>,
-        ) -> Result<
-            NodeKey,
-            filament_exact::NodeKeyConstructionError<filament_exact::ReservationDenied>,
-        >,
-    ) -> Result<NodeKey, filament_exact::NodeKeyConstructionError<filament_exact::ReservationDenied>>
-    {
-        use filament_exact::{NodeKeyConstructionError, ReservationDenied};
-        if self.stopped.is_some() {
-            return Err(NodeKeyConstructionError::Policy(ReservationDenied));
-        }
-        // Sole trusted producer: original node factory after actual logical
-        // node/path/moved-part admission. Never accepts a borrowed output.
-        let node = build(&mut |requested| {
-            fsl_foundation::budget::DiagnosticPreparationBudget::permit_allocation(self, requested)
-        })?;
-        if let Err(original) = self.retained.adopt_constructed_node(&node) {
-            self.remember(original);
-            return Err(NodeKeyConstructionError::Policy(ReservationDenied));
-        }
-        Ok(node)
-    }
-
-    fn retain_type_input(
-        &mut self,
-        value: &filament_exact::ValueType,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let result = self.retained.borrowed_type(value);
-        result.map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-
-    fn retain_effective_input(
-        &mut self,
-        identity: &EffectiveId,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained
-            .retain_origin_effective(identity)
-            .map_err(|original| {
-                self.remember(original);
-                filament_exact::ReservationDenied
-            })
-    }
-
-    fn retain_unit_input(
-        &mut self,
-        unit: &filament_exact::UnitId,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained.admit_unit_copy(unit).map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-
-    fn retain_node_input(
-        &mut self,
-        value: &NodeKey,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let result = self.retained.borrowed_node(value);
-        result.map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-}
-
-impl fsl_semantics::model::footprint::FootprintBudget for ConstructionAdmission<'_, '_> {
-    #[implements("FR-226-AC-13")]
-    fn admit_node_comparisons(
-        &mut self,
-        left: &NodeKey,
-        right: &NodeKey,
-        count: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        if count == 0 {
-            return Ok(());
-        }
-        let result = (|| {
-            let left = crate::value::native_frame_key_work(left, self.owner)?;
-            let right = crate::value::native_frame_key_work(right, self.owner)?;
-            let work = left
-                .checked_add(right)
-                .and_then(|pair| pair.checked_mul(count))
-                .and_then(|work| u64::try_from(work).ok())
-                .ok_or(fsl_foundation::diagnostic::DiagnosticFrameError::SizeOverflow)?;
-            self.owner
-                .bounds()
-                .poll()
-                .map_err(fsl_foundation::budget::BudgetStop::from)
-                .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Budget)
-        })();
-        match result {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                use fsl_foundation::diagnostic::DiagnosticFrameError;
-                self.remember(match error {
-                    DiagnosticFrameError::Budget(original) => ProjectionStop::Owned(original),
-                    DiagnosticFrameError::Allocation { requested } => ProjectionStop::Native(
-                        ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }),
-                    ),
-                    DiagnosticFrameError::SizeOverflow => size_overflow(),
-                    DiagnosticFrameError::Fault(original) => ProjectionStop::Fault(original),
-                });
-                Err(filament_exact::ReservationDenied)
-            }
+    /// A stop of an earlier hook ends every later hook of this construction.
+    fn live(&self) -> Result<(), Unwind> {
+        match self.stopped {
+            Some(_) => Err(crate::simulation::protocol::history::admission::unwound().into()),
+            None => Ok(()),
         }
     }
 }
@@ -818,20 +587,17 @@ impl<'retained, 'owner> ConstructionAdmission<'retained, 'owner> {
         build: impl FnOnce(
             &mut Self,
             &mut super::origins::LogicalOriginRetention<'owner>,
-        ) -> Result<T, crate::simulation::model::ModelKeyExpansionError>,
-    ) -> Result<T, crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(crate::simulation::protocol::history::admission::unwound().into());
-        }
+        ) -> Result<T, Unwind>,
+    ) -> Result<T, Unwind> {
+        self.live()?;
         let original = std::mem::replace(&mut self.origins, OriginAdmission::ValueOnly);
         let OriginAdmission::Request(origins) = original else {
-            self.remember(ProjectionStop::Fault(
+            return Err(self.unwind(ProjectionStop::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "diagnostic-origin-construction",
                     "the-original-request-origin-ledger-is-required",
                 ),
-            ));
-            return Err(crate::simulation::protocol::history::admission::unwound().into());
+            )));
         };
         let result = build(self, origins);
         self.origins = OriginAdmission::Request(origins);
@@ -843,10 +609,8 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
     fn retain_state_inputs(
         &mut self,
         original: &fsl_semantics::model::state::ModelState,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(crate::simulation::protocol::history::admission::unwound().into());
-        }
+    ) -> Result<(), Unwind> {
+        self.live()?;
         let result = self.retained.retain_state_inputs(original);
         self.borrowed(result)
     }
@@ -854,44 +618,29 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         &mut self,
         original: &fsl_semantics::model::state::ModelState,
         constructed: &fsl_semantics::model::state::ModelState,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(crate::simulation::protocol::history::admission::unwound().into());
-        }
+    ) -> Result<(), Unwind> {
+        self.live()?;
         let result = self.retained.adopt_constructed_state(original, constructed);
         self.borrowed(result)
     }
     fn construct_type_arc(
         &mut self,
         build: crate::simulation::model::TypeArcBuilder<'_>,
-    ) -> Result<Arc<ValueType>, crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(crate::simulation::protocol::history::admission::unwound().into());
-        }
-        let mut failure = None;
-        let constructed = fsl_foundation::budget::DiagnosticPreparationBudget::construct_type_input(
-            self,
-            &mut |budget| {
-                build(budget).map(ValueType::Option).map_err(|original| {
-                    failure = Some(original);
-                    filament_exact::ReservationDenied
-                })
-            },
-        );
-        match constructed.as_ref() {
-            Ok(ValueType::Option(payload)) => Ok(Arc::clone(payload)),
-            Ok(_) => unreachable!("the same native descriptor factory returns its original Arc"),
-            Err(_) => Err(failure.unwrap_or_else(|| {
-                crate::simulation::protocol::history::admission::unwound().into()
-            })),
-        }
+    ) -> Result<Arc<ValueType>, Unwind> {
+        self.live()?;
+        // The descriptor's own storage is leased from the owner's workspace
+        // by its constructor; the ledger records it as a known root.
+        let payload = build(self.owner.bounds(), self.owner.workspace())?;
+        let known = self.retained.borrowed_type(&payload);
+        self.borrowed(known)?;
+        Ok(payload)
     }
 
     fn retain_state_origin_inputs(
         &mut self,
         indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
         writes: Option<&Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
+    ) -> Result<(), Unwind> {
         self.with_origins(|admission, origins| {
             let result =
                 origins.register_indices_with_retainer(indices, writes, admission.retained);
@@ -902,12 +651,11 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
     fn validate_origin_environment(
         &mut self,
         environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
-    ) -> Result<(), filament_exact::ReservationDenied> {
+    ) -> Result<(), Unwind> {
         self.with_origins(|admission, origins| {
             let result = origins.validate_environment_inputs(environment, admission.retained);
             admission.borrowed(result)
         })
-        .map_err(|_| filament_exact::ReservationDenied)
     }
 
     fn construct_origin_delta(
@@ -919,27 +667,20 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
             filament_semantic_value::declaration::FieldRef,
             ReferenceOrigins,
         )>,
-    ) -> Result<
-        fsl_semantics::model::object_environment::ReferenceOriginIndices,
-        filament_exact::ReservationDenied,
-    > {
+    ) -> Result<fsl_semantics::model::object_environment::ReferenceOriginIndices, Unwind> {
+        let (bounds, storage) = (self.owner.bounds(), self.owner.workspace());
         self.with_origins(move |admission, origins| {
             let checked = origins.validate_delta_inputs(original, &rows, admission.retained);
             admission.borrowed(checked)?;
+            // An empty delta shares the original indices; a delta copies
+            // only its new rows, leased from the owner's workspace.
             let constructed = if rows.is_empty() {
-                original.try_clone_with_budget(admission).map_err(|_| {
-                    crate::simulation::model::ModelKeyExpansionError::Key(
-                        crate::simulation::protocol::history::admission::unwound(),
-                    )
-                })?
+                original.clone()
             } else {
                 original
-                    .with_delta_with_budget(rows, admission)
+                    .with_delta_with_budget(rows, bounds, storage)
                     .map_err(|original| {
-                        admission.remember(ProjectionStop::ObservationPreparation(original));
-                        crate::simulation::model::ModelKeyExpansionError::Key(
-                            crate::simulation::protocol::history::admission::unwound(),
-                        )
+                        admission.unwind(ProjectionStop::ObservationPreparation(original))
                     })?
             };
             let adopted =
@@ -947,21 +688,18 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
             admission.borrowed(adopted)?;
             Ok(constructed)
         })
-        .map_err(|_| filament_exact::ReservationDenied)
     }
 
     fn construct_state_origin_writes(
         &mut self,
         original: Option<&Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>>,
         build: crate::simulation::model::StateOriginWritesBuilder<'_>,
-    ) -> Result<
-        Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-        crate::simulation::model::ModelKeyExpansionError,
-    > {
+    ) -> Result<Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>, Unwind> {
+        let (bounds, storage) = (self.owner.bounds(), self.owner.workspace());
         self.with_origins(|admission, origins| {
             let checked = origins.validate_state_writes_inputs(original, admission.retained);
             admission.borrowed(checked)?;
-            let constructed = build(admission)?;
+            let constructed = build(bounds, storage)?;
             let adopted =
                 origins.adopt_constructed_state_writes(original, &constructed, admission.retained);
             admission.borrowed(adopted)?;
@@ -972,84 +710,60 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
     fn preserve_environment_failure(
         &mut self,
         original: filament_semantic_value::declaration::EnvironmentFailure,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::Environment(original));
-        crate::simulation::protocol::history::admission::unwound().into()
+    ) -> Unwind {
+        self.unwind(ProjectionStop::Environment(original))
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn preserve_observation_failure(
         &mut self,
         original: fsl_semantics::model::observation::ObservationPreparationError,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::ObservationPreparation(original));
-        crate::simulation::protocol::history::admission::unwound().into()
+    ) -> Unwind {
+        self.unwind(ProjectionStop::ObservationPreparation(original))
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn preserve_clock_identity_failure(
         &mut self,
-        original: fsl_semantics::model::clock_reference::identity::IdentityError<
-            core::convert::Infallible,
-        >,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::ClockIdentity(original));
-        crate::simulation::protocol::history::admission::unwound().into()
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_identity_copy_failure(
-        &mut self,
-        original: filament_exact::IdentityCopyError<core::convert::Infallible>,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::IdentityCopy(original));
-        crate::simulation::protocol::history::admission::unwound().into()
+        original: fsl_semantics::model::clock_reference::identity::IdentityError,
+    ) -> Unwind {
+        self.unwind(ProjectionStop::ClockIdentity(original))
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn preserve_noncanonical_integer(
         &mut self,
         original: filament_exact::NonCanonicalInteger,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::NonCanonicalInteger(original));
-        crate::simulation::protocol::history::admission::unwound().into()
+    ) -> Unwind {
+        self.unwind(ProjectionStop::NonCanonicalInteger(original))
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn preserve_integer_decimal_failure(
         &mut self,
         original: filament_exact::IntegerDecimalError,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::IntegerDecimal(original));
-        crate::simulation::protocol::history::admission::unwound().into()
+    ) -> Unwind {
+        self.unwind(ProjectionStop::IntegerDecimal(original))
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn preserve_universe_identity_failure(
         &mut self,
         original: fsl_semantics::model::normalize::UniverseIdentityError,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::UniverseIdentity(original));
-        crate::simulation::protocol::history::admission::unwound().into()
+    ) -> Unwind {
+        self.unwind(ProjectionStop::UniverseIdentity(original))
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn preserve_empty_object_identity(
         &mut self,
         original: filament_exact::EmptyObjectIdentity,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::EmptyObjectIdentity(original));
-        crate::simulation::protocol::history::admission::unwound().into()
+    ) -> Unwind {
+        self.unwind(ProjectionStop::EmptyObjectIdentity(original))
     }
 
-    fn nodes_equal(
-        &mut self,
-        left: &NodeKey,
-        right: &NodeKey,
-    ) -> Result<bool, crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(crate::simulation::protocol::history::admission::unwound().into());
-        }
+    fn nodes_equal(&mut self, left: &NodeKey, right: &NodeKey) -> Result<bool, Unwind> {
+        self.live()?;
         match crate::value::native_frame_keys_equal(left, right, self.owner) {
             Ok(equal) => Ok(equal),
             Err(error) => {
@@ -1062,37 +776,27 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
                     DiagnosticFrameError::SizeOverflow => size_overflow(),
                     DiagnosticFrameError::Fault(original) => ProjectionStop::Fault(original),
                 };
-                self.remember(original);
-                Err(crate::simulation::protocol::history::admission::unwound().into())
+                Err(self.unwind(original))
             }
         }
     }
 
-    fn borrowed_value(
-        &mut self,
-        value: &Value,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(crate::simulation::protocol::history::admission::unwound().into());
-        }
+    fn borrowed_value(&mut self, value: &Value) -> Result<(), Unwind> {
+        self.live()?;
         let result = self.retained.borrowed_value(value);
         self.borrowed(result)
     }
 
-    fn borrowed_type(
-        &mut self,
-        value: &filament_exact::ValueType,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        fsl_foundation::budget::DiagnosticPreparationBudget::retain_type_input(self, value)
-            .map_err(|_| crate::simulation::protocol::history::admission::unwound().into())
+    fn borrowed_type(&mut self, value: &filament_exact::ValueType) -> Result<(), Unwind> {
+        self.live()?;
+        let result = self.retained.borrowed_type(value);
+        self.borrowed(result)
     }
 
-    fn borrowed_node(
-        &mut self,
-        value: &NodeKey,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        fsl_foundation::budget::DiagnosticPreparationBudget::retain_node_input(self, value)
-            .map_err(|_| crate::simulation::protocol::history::admission::unwound().into())
+    fn borrowed_node(&mut self, value: &NodeKey) -> Result<(), Unwind> {
+        self.live()?;
+        let result = self.retained.borrowed_node(value);
+        self.borrowed(result)
     }
 }
 
@@ -1136,7 +840,7 @@ fn size_overflow() -> ProjectionStop {
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        admit_text, Cancel, ClockPlaceReference, Decimal, NodeKey, Outcome, PathSegment,
+        admit_text, Cancel, ClockPlaceReference, Decimal, Integer, NodeKey, Outcome, PathSegment,
         ScalarLimits, TextPayload, TextProfile, TextProvenance, TextType, UniverseId, ValueArc,
     };
     use fsl_foundation::budget::BudgetStop;

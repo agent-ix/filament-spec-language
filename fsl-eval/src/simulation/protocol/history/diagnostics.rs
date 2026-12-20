@@ -81,7 +81,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             family_projection::FamilyProjectionError,
         ),
     > {
-        family_projection::project(original, &mut self.producers.borrow_mut())
+        family_projection::project(original, self.owner)
     }
 
     /// Reserve/initialize the real request-root slot before frontier work.
@@ -119,9 +119,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
 // The checkpoint's genuine original-owner preparer is shared immediately.
 // Tests retain their existing diagnostics::prepare_source_points spelling.
 pub(super) use super::point_preparation::prepare_source_points;
-pub(super) use super::point_preparation::{
-    add_source_body_points, finish_point_construction, point_fault, point_overflow,
-};
+pub(super) use super::point_preparation::{add_source_body_points, point_fault, point_overflow};
 
 /// Own the actual field roots after the guarded native owner visitor returns.
 /// The same request ledger pins their payload; these are the separately funded
@@ -459,7 +457,6 @@ pub(super) fn prepare_package_points<'a>(
     ),
     owner: &'a DiagnosticBudget,
     producers: &mut Producers<'_>,
-    session: filament_eval::SessionLimits,
 ) -> Result<crate::value::PreparedDiagnosticPoints<'a>, super::native::Stop> {
     if !producers.shares_owner_with(owner) {
         return Err(point_fault(
@@ -484,17 +481,17 @@ pub(super) fn prepare_package_points<'a>(
     loop {
         super::driver::work(owner, 1)?;
         let Some(slot) = slots.next() else { break };
-        add_package_projection_points(&mut points, &slot.projection, producers, session)?;
+        add_package_projection_points(&mut points, &slot.projection, owner)?;
     }
     super::driver::work(owner, 1)?;
     let mut clauses = prepared.1.iter();
     loop {
         super::driver::work(owner, 1)?;
         let Some(clause) = clauses.next() else { break };
-        add_package_projection_points(&mut points, clause.clause.projection(), producers, session)?;
+        add_package_projection_points(&mut points, clause.clause.projection(), owner)?;
     }
     visit_program_rows(owner, || prepared.2.iter(), &mut |projection| {
-        add_package_projection_points(&mut points, projection, producers, session)
+        add_package_projection_points(&mut points, projection, owner)
     })?;
     Ok(points)
 }
@@ -507,46 +504,25 @@ pub(super) fn prepare_package_points<'a>(
 fn add_package_projection_points<'a>(
     points: &mut crate::value::PreparedDiagnosticPoints<'a>,
     projection: &'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
-    producers: &mut Producers<'_>,
-    session: filament_eval::SessionLimits,
+    owner: &DiagnosticBudget,
 ) -> Result<(), super::native::Stop> {
-    use crate::simulation::model::ModelKeyError;
-
-    let mut point_failure = None;
-    let built = producers.construct_value(
-        &mut |_ctx, _session, admission| {
-            let mut index = 0usize;
-            loop {
-                admission
-                    .work(1)
-                    .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
-                if projection.kind(index).is_none() {
-                    return Ok(None);
-                }
-                if let Some(location) = projection.location(index) {
-                    let occurrence = projection
-                        .occurrence(index)
-                        .map(|original| (original.node(), original.origin()));
-                    if let Some((node, _)) = occurrence {
-                        admission.retain_node_input(node).map_err(|_| {
-                            crate::simulation::protocol::history::admission::unwound()
-                        })?;
-                    }
-                    if let Err(original) =
-                        points.push_package(projection, index, location, occurrence)
-                    {
-                        point_failure = Some(original);
-                        return Err(
-                            crate::simulation::protocol::history::admission::unwound().into()
-                        );
-                    }
-                }
-                index = index.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?;
-            }
-        },
-        session,
-    );
-    finish_point_construction(built, point_failure)
+    // The rows borrow the projection's own keys and origins; nothing is copied.
+    let mut index = 0usize;
+    loop {
+        super::driver::work(owner, 1)?;
+        if projection.kind(index).is_none() {
+            return Ok(());
+        }
+        if let Some(location) = projection.location(index) {
+            let occurrence = projection
+                .occurrence(index)
+                .map(|original| (original.node(), original.origin()));
+            points
+                .push_package(projection, index, location, occurrence)
+                .map_err(super::native::Stop::Frame)?;
+        }
+        index = index.checked_add(1).ok_or_else(point_overflow)?;
+    }
 }
 
 /// Prepare every actual source body the ORIGINAL Program can execute. This
@@ -559,11 +535,10 @@ pub(super) fn prepare_program_source_points<'a>(
     program: &super::super::program::Program<'a>,
     owner: &'a DiagnosticBudget,
     producers: &mut Producers<'_>,
-    session: filament_eval::SessionLimits,
 ) -> Result<crate::value::PreparedDiagnosticPoints<'a>, super::native::Stop> {
-    let mut points = prepare_source_points(graph, &[], owner, producers, session)?;
+    let mut points = prepare_source_points(graph, &[], owner, producers)?;
     visit_program_source_bodies(program, owner, &mut |body| {
-        add_source_body_points(&mut points, graph, body, owner, producers, session)
+        add_source_body_points(&mut points, graph, body, owner, producers)
     })?;
     Ok(points)
 }

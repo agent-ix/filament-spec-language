@@ -326,7 +326,7 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
         arguments: Vec<Value>,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<Value, fsl_semantics::model::reward::RewardEvaluationFailure> {
+    ) -> Result<Result<Value, fsl_semantics::model::reward::RewardEvaluationFailure>, Stop> {
         use filament_eval::{FamilyOutcome, FamilyResult, StorageLimits};
         use filament_semantic_value::catalog::CatalogCode;
         use fsl_foundation::diagnostic::{kernel_refusal_record, refusal_record, Code};
@@ -342,42 +342,6 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
                 catalog,
                 fields: fields.into_iter().collect(),
                 semantic_incomplete: None,
-            }
-        }
-
-        /// The failure a kernel stop ends a reward evaluation with: a value
-        /// limit and a storage stop are the stage limit, a cancellation its
-        /// own code.
-        fn stopped(stop: &Stop) -> fsl_semantics::model::reward::RewardEvaluationFailure {
-            match stop {
-                Stop::ValueLimit {
-                    limit,
-                    bound,
-                    needed,
-                } => failure(
-                    Code::StageLimitExceeded,
-                    CatalogCode::new("stage_limit_exceeded", "value-limit-exceeded"),
-                    [
-                        ("limit", format!("{limit:?}")),
-                        ("bound", bound.to_string()),
-                        ("needed", format!("{needed:?}")),
-                    ],
-                ),
-                Stop::Physical(physical) => failure(
-                    Code::StageLimitExceeded,
-                    CatalogCode::new("stage_limit_exceeded", "storage-limit-exceeded"),
-                    [("stop", format!("{physical:?}"))],
-                ),
-                Stop::Cancelled { cause } => failure(
-                    Code::Cancelled,
-                    CatalogCode::new("cancelled", "caller-cancelled"),
-                    [("cause", format!("{cause:?}"))],
-                ),
-                Stop::Semantic(semantic) => failure(
-                    Code::RuntimeInvariant,
-                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    [("reason", format!("{semantic:?}"))],
-                ),
             }
         }
 
@@ -405,15 +369,15 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
                 pending: "storage.pending_bytes",
             },
         );
-        let evaluation =
-            evaluate_reward_in_graph(graph, reward, arguments, &mut ctx).map_err(|_| {
-                failure(
-                    Code::RuntimeInvariant,
-                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    std::iter::empty::<(&'static str, String)>(),
-                )
-            })?;
-        match evaluation.outcome {
+        let Ok(evaluation) = evaluate_reward_in_graph(graph, reward, arguments, &mut ctx) else {
+            return Ok(Err(failure(
+                Code::RuntimeInvariant,
+                CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                std::iter::empty::<(&'static str, String)>(),
+            )));
+        };
+        // A kernel stop ends the evaluation as a stop, never as a finding.
+        Ok(match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
             FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
                 SemanticStop::Undefined(reason),
@@ -426,11 +390,11 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
                 refusal,
             )))) => {
                 let Some(record) = kernel_refusal_record(&refusal, None) else {
-                    return Err(failure(
+                    return Ok(Err(failure(
                         Code::RuntimeInvariant,
                         CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                         [("reason", format!("{refusal:?}"))],
-                    ));
+                    )));
                 };
                 let catalog = record.code();
                 Err(failure(
@@ -442,7 +406,7 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
                         .map(|(key, value)| (*key, value.clone())),
                 ))
             }
-            FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Err(stopped(&stop)),
+            FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => return Err(stop),
             FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
                 let record = cause.undefined_record();
                 Err(failure(
@@ -453,11 +417,11 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
             }
             FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
                 let Some(record) = refusal_record(cause.as_ref(), None) else {
-                    return Err(failure(
+                    return Ok(Err(failure(
                         Code::RuntimeInvariant,
                         CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                         [("reason", format!("{cause:?}"))],
-                    ));
+                    )));
                 };
                 let catalog = record.code();
                 Err(failure(
@@ -481,7 +445,7 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
             }
             #[cfg(seam_probe)]
             FamilyOutcome::__SeamProbe => unreachable!("probe outcome is not constructed"),
-        }
+        })
     }
 }
 
