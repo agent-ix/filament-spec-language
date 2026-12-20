@@ -16,7 +16,6 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{FieldValue, Value as Datum, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::FieldRef;
-use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_forms::build_unit;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{IntakeLimits, SourceIdentity};
@@ -25,8 +24,8 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
-use fsl_semantics::model::intake::{admit, admit_unit, read_domain_package};
-use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
+use fsl_semantics::model::intake::admit;
+use fsl_semantics::model::normalize::NormalizeOutcome;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, population_universe_for, AdmissionFailure,
     DocumentRef, FrameChange, FrameFacts, FrameVerdict, ObservationLimits, OperationFacts,

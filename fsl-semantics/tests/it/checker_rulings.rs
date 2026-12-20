@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{NodeKind, Visit};
-use filament_exact::{CardinalityBound, CollectionKind, CollectionType, NodeKey, ValueType};
+use filament_exact::{CardinalityBound, CollectionKind, NodeKey, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::SourceCheckedGraph;

@@ -35,7 +35,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome, OfferedSelection,
+    EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome, OfferedSelection,
 };
 use fsl_semantics::model::population::{
     admit_binding, admit_invocation, admit_invocation_bound, all_instances, decide_frame, lookup,

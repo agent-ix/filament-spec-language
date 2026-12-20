@@ -23,7 +23,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{EffectiveId, RULE_REDEFINE};
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveParameterType, EffectiveView, ModelRefusalCause, NormalizeOutcome,
+    EffectiveParameterType, EffectiveView, ModelRefusalCause, NormalizeOutcome,
     ViewEntry,
 };
 use ix_trace_rs::trace;
@@ -1202,7 +1202,7 @@ fn a_wide_domain_and_a_literal_above_i64_max_are_decided_exactly() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use crate::model_operations::parse_and_build;
     use filament_semantic_value::checking::CheckingLimits;
-    use fsl_semantics::check::{CheckCause, PackageDeclarations, RefinementObligation};
+    use fsl_semantics::check::{CheckCause, RefinementObligation};
     use fsl_semantics::model::intake::SelectedModels;
 
     // The exact record fixture avoids a lossy JCS encoding above 2^53,

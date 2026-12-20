@@ -16,7 +16,7 @@ use fsl_semantics::model::key::{
 };
 use fsl_semantics::model::links::{ExpandError, Links};
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome, ViewEntry,
+    EffectiveView, ModelRefusalCause, NormalizeOutcome, ViewEntry,
 };
 use ix_trace_rs::trace;
 

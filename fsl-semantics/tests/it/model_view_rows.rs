@@ -18,7 +18,7 @@ use fsl_semantics::model::key::{
     effective_id_of, EffectiveId, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
 use fsl_semantics::model::links::Links;
-use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
+use fsl_semantics::model::normalize::NormalizeOutcome;
 use fsl_semantics::model::view_declarations::{DeclarationRef, Declarations};
 use ix_trace_rs::trace;
 use proptest::prelude::*;

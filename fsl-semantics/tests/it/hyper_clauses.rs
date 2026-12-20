@@ -29,7 +29,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::source::{HyperClauseFacts, RelationFacts};
 use ix_trace_rs::trace;
 use serde_json::json;

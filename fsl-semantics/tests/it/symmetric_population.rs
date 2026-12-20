@@ -17,7 +17,7 @@ use fsl_semantics::check::{
     CheckCause, IdentityForm, IdentityNode, IdentityObserving, SemanticCheckRefusal,
 };
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use fsl_semantics::model::intake::{read_records, ModelPackageDocument};
+use fsl_semantics::model::intake::ModelPackageDocument;
 use fsl_semantics::model::refusal::{MemberSegment, ModelRefusalCause};
 use ix_trace_rs::trace;
 use serde_json::json;

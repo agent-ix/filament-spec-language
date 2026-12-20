@@ -27,7 +27,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::ObjectTypeDeclaration;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
-use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
+use fsl_semantics::model::intake::UnitIntakeCause;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

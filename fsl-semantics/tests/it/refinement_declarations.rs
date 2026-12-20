@@ -11,7 +11,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::{CheckedRefinement, CheckedStepClass, CheckedStepTarget};
 use filament_checked::node::NodeKind;
-use filament_exact::{NodeKey, PathSegment, ValueType};
+use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -22,7 +22,7 @@ use fsl_semantics::check::{
     LiteralValue, MemberTerm, PackageDeclarations, RefinementCause, RowClass, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
+use fsl_semantics::model::intake::{meaning, ModelPackageInput};
 use fsl_semantics::source::RefinementFacts;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

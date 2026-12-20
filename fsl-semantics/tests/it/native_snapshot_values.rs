@@ -10,10 +10,9 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
-use filament_exact::{ConstructionCause, FieldValue, Identifier, Value as Datum};
+use filament_exact::{ConstructionCause, FieldValue, Value as Datum};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
-use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
@@ -21,7 +20,6 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, admit_observations,
     admit_value_invariant_selection, population_universe_for, AdmissionFailure,
@@ -1867,7 +1865,7 @@ fn a_field_typed_by_a_text_value_type_is_that_text() {
         attributes
             .iter()
             .find(|attribute| attribute.field().name() == name)
-            .map(|attribute| attribute.field().value_type().clone())
+            .map(|attribute| attribute.field().value_type())
             .unwrap_or_else(|| panic!("{name} is declared"))
     };
     let text = |min, max, profile| {

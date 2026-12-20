@@ -1237,8 +1237,7 @@ fn a_package_sequence_type_is_an_unbounded_clock_collection() {
         .attribute(q.owner().clone(), "ds")
         .expect("Call.ds")
         .field()
-        .value_type()
-        .clone();
+        .value_type();
     let filament_exact::ValueType::Collection(ds) = &ds else {
         panic!("ds is a collection: {ds:?}");
     };
@@ -1353,8 +1352,7 @@ fn a_clock_collection_field_parameter_and_result_check_with_their_bounds() {
             .attribute(owner.clone(), "r")
             .expect("Call.r")
             .field()
-            .value_type()
-            .clone();
+            .value_type();
         let filament_exact::ValueType::Collection(shape) = &r else {
             panic!("r is a collection: {r:?}");
         };
@@ -1428,7 +1426,6 @@ fn an_alias_of_a_clock_or_a_unit_types_its_members() {
             .unwrap_or_else(|| panic!("Call.{name}"))
             .field()
             .value_type()
-            .clone()
     };
     assert!(
         matches!(typed("d"), filament_exact::ValueType::Quantity(_)),
@@ -1771,7 +1768,6 @@ fn a_unit_alias_or_sequence_types_each_position_and_refuses_a_ghost_unit() {
             .unwrap_or_else(|| panic!("Call.{name}"))
             .field()
             .value_type()
-            .clone()
     };
     let quantity = typed("d");
     assert!(

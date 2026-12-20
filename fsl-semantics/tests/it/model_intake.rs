@@ -12,10 +12,10 @@ use fsl_semantics::model::accounting::{
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
-    admit, admit_unit, meaning, read_domain_package, read_records, ModelPackageDocument,
+    admit, meaning, ModelPackageDocument,
     ModelPackageInput,
 };
-use fsl_semantics::model::normalize::{normalize, normalize_with_meter, NormalizeOutcome};
+use fsl_semantics::model::normalize::NormalizeOutcome;
 use fsl_semantics::model::systems::{
     check_allocation, check_connection, classify, AllocationCheckOutcome, ConnectionCheckOutcome,
     ConnectionOutcome,
@@ -3004,7 +3004,7 @@ mod float_members {
     use fsl_semantics::check::SourceCheckedGraph;
     use fsl_semantics::check::{CheckCause, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{admit_unit, meaning};
+    use fsl_semantics::model::intake::meaning;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -3707,7 +3707,7 @@ fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
 #[test]
 fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
     use filament_exact::{
-        CollectionKind, CollectionType, FloatType, IeeeWidth, RoundingMode, ValueType,
+        CollectionKind, FloatType, IeeeWidth, RoundingMode, ValueType,
     };
 
     let package = "test/rational-value-type";

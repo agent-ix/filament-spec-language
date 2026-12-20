@@ -23,7 +23,7 @@ use filament_checked::model::probabilistic::{
 use filament_checked::model::task::{ProbabilisticOperation, Workload};
 use filament_checked::node::CheckedLiteral;
 use filament_exact::{
-    Bounds, Integer, IntegerInterval, NodeKey, PathSegment, Rational, StorageBox, StorageBudget,
+    Bounds, Integer, PathSegment, Rational, StorageBudget,
     Value as KernelValue, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
@@ -38,7 +38,7 @@ use fsl_semantics::check::{
     SemanticNode, WeightOwner,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::source::ClaimFacts;
 use ix_trace_rs::trace;

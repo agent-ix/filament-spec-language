@@ -20,7 +20,7 @@ use fsl_semantics::model::key::{
     RULE_SUBSET,
 };
 use fsl_semantics::model::normalize::{
-    normalize, normalize_with_meter, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
+    ModelRefusal, ModelRefusalCause, NormalizeOutcome,
     ObjectUniverse, Refusals,
 };
 use ix_trace_rs::trace;

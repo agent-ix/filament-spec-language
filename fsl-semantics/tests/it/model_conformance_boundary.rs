@@ -9,7 +9,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckCause, ModelConformanceFailure, PackageDeclarations, RefinementObligation,
+    CheckCause, ModelConformanceFailure, RefinementObligation,
     SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::{
@@ -17,7 +17,7 @@ use fsl_semantics::model::accounting::{
     NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::ValueTypeRef;
-use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
+use fsl_semantics::model::intake::UnitIntakeCause;
 use fsl_semantics::model::normalize::{EffectiveParameterType, ModelRefusalCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

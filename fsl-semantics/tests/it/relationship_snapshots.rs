@@ -19,10 +19,9 @@ use filament_exact::ObjectReference;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     admit_observations, AdmissionFailure, AdmissionRecord, AdmittedObservations, AnchorKind,

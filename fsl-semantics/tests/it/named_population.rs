@@ -9,7 +9,7 @@ use filament_checked::model::observation::Observation;
 use filament_checked::node::{NodeKind, Visit};
 use filament_checked::CheckedNode;
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, Identifier, IntegerInterval, ValueType,
+    CardinalityBound, CollectionKind, ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;

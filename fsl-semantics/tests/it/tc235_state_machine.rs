@@ -13,7 +13,7 @@ fn lifecycle_state(owner: &str, name: &str) -> Value {
 #[trace("FR-056-AC-33")]
 #[test]
 fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreign_guards() {
-    use fsl_semantics::model::normalize::normalize;
+    
     let original = json!({"source": {
         "sourceIdentity": "ix://test/orders/language-source", "path": "orders.md",
         "startLine": 7, "startColumn": 3,

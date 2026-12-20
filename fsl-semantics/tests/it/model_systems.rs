@@ -25,7 +25,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{RULE_INHERIT, RULE_QUALIFY};
 use fsl_semantics::model::normalize::{
-    normalize, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
+    ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 use fsl_semantics::model::systems::{
     check_allocation, check_connection, classify, resolve_kind, AllocationCheckOutcome,

@@ -12,7 +12,7 @@ use filament_checked::model::refinement::{
 };
 use filament_checked::node::NodeKind;
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, IntegerInterval, ValueType,
+    CardinalityBound, CollectionKind, ValueType,
 };
 use fsl_foundation::Code;
 use fsl_semantics::check::{

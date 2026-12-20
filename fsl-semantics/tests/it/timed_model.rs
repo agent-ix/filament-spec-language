@@ -474,7 +474,7 @@ fn timed_predicates_name_the_models_own_population() {
             .iter()
             .filter_map(|node| match node.kind() {
                 NodeKind::NamedPopulation { population, .. } => {
-                    Some((population.node.clone(), node.value_type().clone()))
+                    Some((population.node.clone(), node.value_type()))
                 }
                 _ => None,
             })
@@ -738,7 +738,7 @@ fn many_clocks_and_a_huge_constant_check() {
     let graph = check(&rpc_document(&clocks), &body).expect("the constant checks");
     let model = timed(&graph);
     assert_eq!(model.clocks().len(), 65);
-    let bound = model.guards()[0].parts()[0].clocks()[0].bound().clone();
+    let bound = model.guards()[0].parts()[0].clocks()[0].bound();
     let expected = format!("1{}", "0".repeat(40));
     assert_eq!(crate::kernel::integer_text(bound.numerator()), expected);
 }
@@ -1444,8 +1444,8 @@ fn a_place_selected_by_a_clock_or_a_recursive_expansion_refuses() {
 #[trace("FR-480-AC-17")]
 #[test]
 fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
-    use filament_exact::Cancel;
-    use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
+    
+    use fsl_semantics::check::AssemblyLimits;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let unit = |identity: &str, declarations: &str| {
@@ -1521,8 +1521,8 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
 #[trace("FR-480")]
 #[test]
 fn a_clock_reading_parameter_names_its_own_units_package() {
-    use filament_exact::Cancel;
-    use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
+    
+    use fsl_semantics::check::AssemblyLimits;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     const CLOCKLESS: &str = "example/clockless-config-version";

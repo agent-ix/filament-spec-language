@@ -16,8 +16,8 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{
-    FieldValue, Integer, IntegerInterval, ObjectId, ObjectReference, OriginalDeclarationKey,
-    Presence, UniverseId, Value, ValueType,
+    FieldValue, Integer, ObjectReference,
+    Presence, Value, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
@@ -30,7 +30,7 @@ use filament_semantic_value::object_closure::{
     ObjectClosure, ObjectClosureCause, ObjectClosureError, ObjectClosureRefusal,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, Stopped};
+use fsl_foundation::diagnostic::{LimitExceeded, Stopped};
 use fsl_semantics::check::object_type_supertypes;
 use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -41,7 +41,7 @@ use fsl_semantics::model::domain_package::{
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome,
+    EffectiveView, ModelRefusalCause, NormalizeOutcome,
 };
 use fsl_semantics::model::population::{
     admit_binding, lookup, AdmissionMeter, AdmissionOutcome, LookupKey, LookupOutcome,

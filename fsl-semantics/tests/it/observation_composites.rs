@@ -7,7 +7,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
-use filament_exact::{CollectionKind, CollectionType, Integer, IntegerInterval, Value, ValueType};
+use filament_exact::{CollectionKind, CollectionType, Integer, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
