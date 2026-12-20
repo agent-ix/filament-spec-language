@@ -840,11 +840,19 @@ mod tests {
             )
             .expect("an application item");
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let copied_bounds = bounds
+            .iter()
+            .map(|bound| {
+                bound
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture proof bound copy is admissible")
+            })
+            .collect();
         let expected = fsl_replay_engine::execute::process_provider_obligation(
             member.occurrence().node(),
             member.occurrence().origin(),
             fsl_replay_engine::execute::BoundEntries::new(
-                bounds.to_vec(),
+                copied_bounds,
                 fixture.bounds(),
                 fixture.storage(),
             )

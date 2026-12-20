@@ -173,9 +173,9 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
                 "case {wrong}"
             );
         }
-        let mut mismatched_index = payload.clone();
+        let mut mismatched_index = initial_failure();
         mismatched_index.refinement = Some(RefinementFailure::InitialNotAbstract { initial: 1 });
-        let mut absent_initial = payload.clone();
+        let mut absent_initial = initial_failure();
         absent_initial.initial_state = 1;
         absent_initial.refinement = Some(RefinementFailure::InitialNotAbstract { initial: 1 });
         let mut owner = output_owner();
@@ -194,17 +194,17 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
             test_safety(&settled).value.native_value(),
             TerminalValue::Refuted
         ));
-        let mut later = payload.clone();
+        let mut later = initial_failure();
         later.refinement = Some(RefinementFailure::NoAbstractMatch { position: 1 });
-        let mut lasso = payload.clone();
+        let mut lasso = initial_failure();
         lasso.lasso = Some(fsl_replay_base::model_check::counterexample::Lasso {
             entry: 0,
             terminal_stutter: true,
             terminal_stutter_delay: None,
         });
-        let mut other_kind = payload.clone();
+        let mut other_kind = initial_failure();
         other_kind.kind = CounterexampleKind::Deadlock;
-        let mut delayed = payload.clone();
+        let mut delayed = initial_failure();
         delayed.final_delay = Some(fsl_replay_base::test_support::fixture_rational(
             1_i64, 1_i64,
         ));

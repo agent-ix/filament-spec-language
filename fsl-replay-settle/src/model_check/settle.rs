@@ -2812,13 +2812,20 @@ mod retained_terminal_tests {
     }
 
     fn dynamically_retained_cause() -> IncompleteCause {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         IncompleteCause::PrecisionBudget {
-            lower: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
-                0_i64,
-            )))),
-            upper: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
-                1_i64,
-            )))),
+            lower: Box::new(ExactRational::new(
+                fsl_replay_base::test_support::fixture_rational(0_i64, 1_i64),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture rational is admissible")),
+            upper: Box::new(ExactRational::new(
+                fsl_replay_base::test_support::fixture_rational(1_i64, 1_i64),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture rational is admissible")),
         }
     }
 

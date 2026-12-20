@@ -13,6 +13,7 @@ use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, Code, ReductionKind, RequestIndex, SourceIdentity};
 use fsl_replay_base::proof_result::solver_basis::{SolverHorizon, SolverMethod};
 use fsl_replay_base::test_support::prelude::FixtureContext;
+use fsl_replay_base::test_support::prelude::fixture_rational;
 use fsl_route::ProviderParty;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -1149,7 +1150,17 @@ fn tc_774_function_contract_and_application_items_replay() {
     ));
 
     // The item's identity is the process-provider preimage of its bounds.
-    let entries = bound_entries(bounds.to_vec());
+    let bound_fixture = FixtureContext::new();
+    let entries = bound_entries(
+        bounds
+            .iter()
+            .map(|bound| {
+                bound
+                    .checked_copy(bound_fixture.bounds(), bound_fixture.storage())
+                    .expect("fixture proof bound copy is admissible")
+            })
+            .collect(),
+    );
     let identity = process_provider_obligation(p.node(), p.origin(), entries).unwrap();
     assert_eq!(wire.obligation_identity, identity);
 
