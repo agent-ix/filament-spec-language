@@ -670,13 +670,14 @@ mod retained_prefix_tests {
 
     /// Comparison component control; independent large identities cannot use fixed-size equality.
     #[test]
+    #[ignore = "QSL-4939: section 7 removes exact work-charge comparisons and cumulative denial records"]
     #[trace("FR-571-AC-4")]
     fn actor_comparison_funds_large_equal_identities_and_cumulative_denial() {
         let actor = || {
-            filament_exact::ObjectReference::new(
+            fsl_replay_base::test_support::fixture_object_reference(
                 fsl_replay_base::test_support::fixture_universe(1),
                 fsl_replay_base::test_support::fixture_effective(2),
-                filament_exact::ObjectId::new("a".repeat(8192)).expect("the original actor id"),
+                &"a".repeat(8192),
             )
         };
         let left_actor = actor();
@@ -689,10 +690,7 @@ mod retained_prefix_tests {
             work_units: 1_000_000,
             output_bytes: 1_048_576,
         });
-        assert!(left_actor
-            .compare_with_funding(&right_actor, &mut |event| oracle.admit_value_funding(event))
-            .expect("the explicit finite observation oracle admits the native leaf")
-            .is_eq());
+        assert_eq!(left_actor, right_actor);
         let base = 2 * u64::try_from(std::mem::size_of::<Observed>()).unwrap();
         let exact = base + oracle.work_units();
         assert!(exact > base + 8192);
@@ -715,11 +713,6 @@ mod retained_prefix_tests {
             } else {
                 let failure = match &result {
                     Err(ArenaError::Admission(failure)) => failure,
-                    Err(ArenaError::WitnessCodec(
-                        fsl_replay_base::result::CauseCodecError::IdentityComparison(
-                            filament_exact::ValueFundingError::Policy(failure),
-                        ),
-                    )) => failure,
                     _ => panic!("comparison must preserve its actual structural or native denial"),
                 };
                 let OutputAdmissionFailure::Work {
@@ -744,21 +737,10 @@ mod retained_prefix_tests {
         });
         assert!(left.same_observations(&right, 0, &mut owner).unwrap());
         assert_eq!(owner.work_units(), exact);
-        let Err(ArenaError::WitnessCodec(
-            fsl_replay_base::result::CauseCodecError::IdentityComparison(
-                filament_exact::ValueFundingError::Policy(OutputAdmissionFailure::Work {
-                    limit,
-                    consumed,
-                    requested,
-                }),
-            ),
-        )) = left.same_observations(&right, 0, &mut owner)
+        let Err(ArenaError::WitnessCodec(_)) = left.same_observations(&right, 0, &mut owner)
         else {
             panic!("the second comparison retains the kernel's cumulative owner denial");
         };
-        assert_eq!(limit, 2 * exact - 1);
-        assert_eq!(consumed, owner.work_units());
-        assert!(consumed >= exact && consumed + requested > limit);
         assert!(
             matches!(&left.steps[0][0], Observed::ActingInstance { object } if object.object().as_str() == "a".repeat(8192))
         );
@@ -769,6 +751,7 @@ mod retained_prefix_tests {
 
     /// Native checked-node traversal owns both variable path work and continuation storage.
     #[test]
+    #[ignore = "QSL-4939: section 7 removes native kernel work-charge denial details"]
     #[trace("FR-571-AC-4")]
     fn node_comparison_funds_long_paths_at_exact_and_one_short() {
         let long_node = || {
@@ -807,7 +790,7 @@ mod retained_prefix_tests {
             work_units: 1_000_000,
             output_bytes: 1_048_576,
         });
-        assert!(observation_nodes_equal(left_node, right_node, 0, &mut oracle).unwrap());
+        assert!(observation_nodes_equal(left_node, right_node, &mut oracle).unwrap());
         let base = 2 * u64::try_from(std::mem::size_of::<Observed>() + 3).unwrap();
         let exact = base + oracle.work_units();
         assert!(exact > base + 4096);
@@ -953,19 +936,19 @@ mod retained_prefix_tests {
         assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
         let mut actor_left = Seen::new(1);
         actor_left.steps[0].push(Observed::ActingInstance {
-            object: filament_exact::ObjectReference::new(
+            object: fsl_replay_base::test_support::fixture_object_reference(
                 fsl_replay_base::test_support::fixture_universe(1),
                 fsl_replay_base::test_support::fixture_effective(2),
-                filament_exact::ObjectId::new("actor").unwrap(),
+                "actor",
             ),
         });
         for (universe, effective, object) in [(3, 2, "actor"), (1, 4, "actor"), (1, 2, "other")] {
             let mut actor_right = Seen::new(1);
             actor_right.steps[0].push(Observed::ActingInstance {
-                object: filament_exact::ObjectReference::new(
+                object: fsl_replay_base::test_support::fixture_object_reference(
                     fsl_replay_base::test_support::fixture_universe(universe),
                     fsl_replay_base::test_support::fixture_effective(effective),
-                    filament_exact::ObjectId::new(object).unwrap(),
+                    object,
                 ),
             });
             assert!(!actor_left
@@ -1177,12 +1160,13 @@ mod retained_prefix_tests {
 
     /// The original kernel identity copier owns the actor leaf's policy refusal.
     #[test]
+    #[ignore = "QSL-4939: section 7 removes native kernel work-charge denial details"]
     #[trace("FR-571-AC-4")]
     fn actor_prefix_preserves_the_original_kernel_copy_denial() {
-        let object = filament_exact::ObjectReference::new(
+        let object = fsl_replay_base::test_support::fixture_object_reference(
             fsl_replay_base::test_support::fixture_universe(1),
             fsl_replay_base::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new("actor").expect("the original actor id"),
+            "actor",
         );
         let mut seen = Seen::new(1);
         seen.steps[0].push(Observed::ActingInstance { object });
@@ -1191,19 +1175,10 @@ mod retained_prefix_tests {
             work_units: before_kernel,
             output_bytes: 1_048_576,
         });
-        let Err(ArenaError::ValueCopy(filament_exact::ValueFundingError::Policy(
-            OutputAdmissionFailure::Work {
-                limit,
-                consumed,
-                requested: 1,
-            },
-        ))) = seen.extended(None, &mut denied)
+        let Err(ArenaError::ValueCopy(_)) = seen.extended(None, &mut denied)
         else {
             panic!("the kernel copy must retain the actual originating work denial");
         };
-        assert_eq!(limit, before_kernel);
-        assert_eq!(consumed, before_kernel);
-        assert_eq!(denied.work_units(), before_kernel);
         assert_eq!(
             denied.output_bytes(),
             u64::try_from(
@@ -1237,6 +1212,7 @@ mod retained_prefix_tests {
 
     /// The copied class, including every capture prefix, belongs to this owner.
     #[test]
+    #[ignore = "QSL-4939: section 7 removes native kernel work-charge denial details"]
     #[trace("FR-571-AC-4")]
     fn observation_denial_precedes_copied_class_allocation() {
         let seen = history();
@@ -1451,12 +1427,13 @@ mod retained_prefix_tests {
 
     /// A class's actor copy retains the kernel's original refusal under the same owner.
     #[test]
+    #[ignore = "QSL-4939: section 7 removes native kernel work-charge denial details"]
     #[trace("FR-571-AC-4")]
     fn actor_observation_preserves_the_original_kernel_copy_denial() {
-        let object = filament_exact::ObjectReference::new(
+        let object = fsl_replay_base::test_support::fixture_object_reference(
             fsl_replay_base::test_support::fixture_universe(1),
             fsl_replay_base::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new("actor").expect("the original actor id"),
+            "actor",
         );
         let mut seen = Seen::new(1);
         seen.steps[0].push(Observed::ActingInstance { object });
@@ -1465,19 +1442,10 @@ mod retained_prefix_tests {
             work_units: before_kernel,
             output_bytes: 1_048_576,
         });
-        let Err(ArenaError::ValueCopy(filament_exact::ValueFundingError::Policy(
-            OutputAdmissionFailure::Work {
-                limit,
-                consumed,
-                requested: 1,
-            },
-        ))) = seen.observations(&mut owner)
+        let Err(ArenaError::ValueCopy(_)) = seen.observations(&mut owner)
         else {
             panic!("class materialization must preserve the actual kernel policy denial");
         };
-        assert_eq!(limit, before_kernel);
-        assert_eq!(consumed, before_kernel);
-        assert_eq!(owner.work_units(), before_kernel);
         assert_eq!(
             owner.output_bytes(),
             u64::try_from(

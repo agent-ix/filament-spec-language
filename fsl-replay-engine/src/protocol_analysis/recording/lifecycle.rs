@@ -669,13 +669,19 @@ fn admit_carrier(
     lifecycle: Option<&PreparedLifecycle>,
 ) -> Result<bool, RecordingRefusal> {
     // Structural-only tests never construct native authority.
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
+    let mut funds = super::RouteFunds::new(&ctx);
     admit_carrier_with(
         document,
         indices,
         count,
         selected,
         lifecycle,
-        &mut |_, _| Ok(()),
+        &mut funds,
     )
 }
 #[implements("FR-895-AC-58")]
@@ -1429,13 +1435,24 @@ fn prepare_structural(
     indices: &[usize],
     count: usize,
 ) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
+    let mut funds = super::RouteFunds::new(&ctx);
     prepare_with(
         document,
         indices,
         count,
-        &mut |_, _| Ok(()),
+        &mut funds,
         &mut |raw, pointer| {
-            fsl_foundation::node_wire::node_key_from_json(&raw["definition"])
+            fsl_foundation::node_wire::node_key_from_json(
+                &raw["definition"],
+                exec.bounds(),
+                exec.storage().budget(),
+            )
                 .map_err(|_| fail("invalid-value", pointer))
         },
         &mut |value, pointer| {

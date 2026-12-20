@@ -161,6 +161,8 @@ mod tests {
     #[trace("TC-904", "FR-357-AC-19")]
     #[test]
     fn bound_entries_order_structurally_and_refuse_a_repeat() {
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let bound = |path: Vec<u32>| {
             ProofBound::new(
                 key(path),
@@ -169,8 +171,12 @@ mod tests {
             )
             .unwrap()
         };
-        let entries =
-            BoundEntries::new(vec![bound(vec![2]), bound(vec![10]), bound(vec![0])]).unwrap();
+        let entries = BoundEntries::new(
+            vec![bound(vec![2]), bound(vec![10]), bound(vec![0])],
+            &bounds,
+            exec.storage().budget(),
+        )
+        .unwrap();
         let order: Vec<_> = entries
             .entries()
             .iter()
@@ -178,8 +184,12 @@ mod tests {
             .collect();
         assert_eq!(order, [key(vec![0]), key(vec![2]), key(vec![10])]);
         assert!(matches!(
-            BoundEntries::new(vec![bound(vec![1]), bound(vec![1])]),
-            Err(IdentityEncodeError::DuplicateKey { .. })
+            BoundEntries::new(
+                vec![bound(vec![1]), bound(vec![1])],
+                &bounds,
+                exec.storage().budget(),
+            ),
+            Err(ParityIdentityError::Encode(IdentityEncodeError::DuplicateKey { .. }))
         ));
     }
 
@@ -187,9 +197,17 @@ mod tests {
     #[trace("TC-904", "FR-357-AC-19")]
     #[test]
     fn a_parity_identity_is_the_structural_triple() {
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let preimage = ParityPreimage {
             node: node(),
-            occurrence: Origin::new(filament_exact::Role::new("expression"), 3),
+            occurrence: Origin::construct(
+                filament_exact::Role::from("expression"),
+                3,
+                &bounds,
+                exec.storage().budget(),
+            )
+            .unwrap(),
             obligation_kind: "operator_parity".to_owned(),
             arguments: Vec::new(),
         };

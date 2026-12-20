@@ -616,120 +616,6 @@ impl PartialEq for RecordingRefusal {
 
 impl Eq for RecordingRefusal {}
 
-/// Test-only adapter for observing protocol recording allowance behavior.
-///
-/// This hides the ledger implementation from recording behavior tests so
-/// migrations can replace its backend without changing their assertions.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-#[derive(Clone, Debug)]
-pub struct RecordingAllowanceProbe {
-    budget: Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
-}
-
-/// A stable test observation of one recording allowance.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RecordingAllowanceSnapshot {
-    /// Configured work ceiling.
-    pub work_bound: u64,
-    /// Configured storage ceiling.
-    pub storage_bound: u64,
-    /// Admitted work total.
-    pub work_consumed: u64,
-    /// Admitted storage total.
-    pub storage_consumed: u64,
-    /// Remaining work allowance.
-    pub work_remaining: u64,
-    /// Remaining storage allowance.
-    pub storage_remaining: u64,
-    /// First unpaid funds, if one was refused.
-    pub first_denial: Option<filament_contract_model::NativeJoinDeniedCharge>,
-    /// Locus associated with the first unpaid charge.
-    pub first_denial_locus: Option<filament_contract_model::NativeJoinLocus>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl RecordingAllowanceProbe {
-    /// Create a finite test allowance with the supplied I2 bounds.
-    #[must_use]
-    pub fn new(work_bound: u64, storage_bound: u64) -> Self {
-        Self {
-            budget: Arc::new(std::sync::Mutex::new(
-                filament_contract_model::NativeJoinBudget::new(work_bound, storage_bound),
-            )),
-        }
-    }
-
-    /// Attach this allowance to an admitted package input for the real
-    /// recording entrypoint.
-    #[must_use]
-    pub fn attach<'a>(
-        &self,
-        input: fsl_eval::simulation::model::ModelCheckInput<'a>,
-    ) -> fsl_eval::simulation::model::ModelCheckInput<'a> {
-        input.with_reference_budget(
-            Arc::clone(&self.budget),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
-    }
-
-    /// Admit only the package metadata charge through the production metadata
-    /// path, for exact-bound test observations.
-    ///
-    /// # Errors
-    /// Returns the production metadata refusal unchanged.
-    pub fn admit_metadata(
-        &self,
-        input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-        name: &str,
-        ctx: &fsl_eval::context::EvalContext<'_>,
-    ) -> Result<(), RecordingRefusal> {
-        let input = self.attach(input.clone());
-        let form = input.evaluator.package_protocol(name).ok_or_else(|| {
-            RecordingRefusal::fault(
-                "recording-package-original-budget",
-                "metadata test input has no admitted protocol form",
-            )
-        })?;
-        super::recording_input::admit_package_metadata(&input, &form, ctx).map(drop)
-    }
-
-    /// Poison the original allowance mutex used by the charge path.
-    pub fn poison(&self) {
-        let budget = Arc::clone(&self.budget);
-        let poisoned = std::thread::spawn(move || {
-            let _guard = budget.lock().expect("test allowance starts unpoisoned");
-            panic!("poison the original recording allowance");
-        })
-        .join();
-        assert!(poisoned.is_err() && self.budget.is_poisoned());
-    }
-
-    /// Observe the allowance through a backend-independent test structure.
-    #[must_use]
-    pub fn snapshot(&self) -> RecordingAllowanceSnapshot {
-        let budget = self
-            .budget
-            .lock()
-            .expect("test recording allowance remains available");
-        let consumed = budget.consumed();
-        let work_bound = budget.work_limit();
-        let storage_bound = budget.storage_limit();
-        RecordingAllowanceSnapshot {
-            work_bound,
-            storage_bound,
-            work_consumed: consumed.work,
-            storage_consumed: consumed.storage,
-            work_remaining: work_bound - consumed.work,
-            storage_remaining: storage_bound - consumed.storage,
-            first_denial: budget.first_unpaid(),
-            first_denial_locus: budget.first_unpaid_locus(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum RecordingNativeFailure {
     Join(fsl_package_base::NativeJoinFailure),
@@ -1657,7 +1543,13 @@ mod bounded_input_tests {
     #[trace("FR-896-AC-6")]
     fn prefix_assessment_refuses_a_correlation_outside_the_observation_array() {
         let bytes = br#"{"format":"fsl-recording/v1","protocol":"P","observations":[],"local_order":{},"correlations":[{"send":0,"receive":0}],"closure":{"state":"open","premises":[]}}"#;
-        let refusal = assess_prefixes(bytes, |_, _, _| Ok::<_, RecordingRefusal>(()))
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let mut funds = RouteFunds::new(&ctx);
+        let refusal = assess_prefixes(bytes, &mut funds, |_, _, _| Ok::<_, RecordingRefusal>(()))
             .expect_err("an input relation cannot refer outside its recording");
         assert_eq!(refusal.prefix, 0);
         assert_eq!(
@@ -1695,6 +1587,12 @@ mod bounded_input_tests {
                 .remove(member);
             cases.push((observation, "missing-member", member));
         }
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let mut funds = RouteFunds::new(&ctx);
         for (observation, cause, member) in cases {
             let recording = serde_json::json!({
                 "format":"filament.protocol-recording/1", "protocol":"P",
@@ -1706,6 +1604,7 @@ mod bounded_input_tests {
             let refusal =
                 assess_prefixes(
                     recording.as_bytes(),
+                    &mut funds,
                     |_, _, _| Ok::<_, RecordingRefusal>(()),
                 )
                 .expect_err("a recommend observation's member set is closed");
@@ -1733,8 +1632,15 @@ mod bounded_input_tests {
             "closure":{"state":"open", "premises":[]}
         })
         .to_string();
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let mut funds = RouteFunds::new(&ctx);
         let refusal = assess_prefixes(
             recording.as_bytes(),
+            &mut funds,
             |_, _, _| Ok::<_, RecordingRefusal>(()),
         )
         .expect_err("a recommend observation's member set is closed");
@@ -8339,145 +8245,22 @@ mod tests {
 
     use super::*;
 
-    fn original_native_denial(kind: filament_contract_model::NativeJoinChargeKind) {
-        use filament_contract_model::{
-            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-        };
-        use filament_semantic_value::catalog::CatalogCoded;
-        use std::error::Error;
-        let mut original = NativeJoinBudget::new(3, 7);
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::AdapterRow(7),
-            form: "recording-package-metadata",
-        };
-        let (paid, attempt, bound, actual, setting) = match kind {
-            NativeJoinChargeKind::Work => (2, 2, 3, 4, "i2.work_units"),
-            NativeJoinChargeKind::Storage => (5, 3, 7, 8, "i2.native_join_storage"),
-        };
-        original.accounted_charge(kind, paid, locus).unwrap();
-        let denied = original.accounted_charge(kind, attempt, locus).unwrap_err();
-        let later = original
-            .accounted_charge(
-                NativeJoinChargeKind::Work,
-                999,
-                NativeJoinLocus {
-                    source: NativeJoinLocusSource::AdapterRow(99),
-                    form: "later-refused-copy",
-                },
-            )
-            .unwrap_err();
-        assert_eq!(denied, later);
-        let row = fsl_package::NativeRowError::from_budget(&original).unwrap();
-        let refusal = RecordingRefusal::native_denial(
-            fsl_package_base::NativeJoinFailure::Rows(row).with_budget(&original),
-        );
-        assert!(refusal.is_limit());
-        assert!(!refusal.is_fault());
-        assert_eq!(
-            refusal.code(),
-            CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
-        );
-        let failure = refusal.native_join().unwrap();
-        let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
-            panic!("original row refusal must survive");
-        };
-        assert_eq!(row.denied(), Some(denied));
-        assert_eq!(row.locus(), Some(locus));
-        assert_eq!(row.configured_bound(), Some(bound));
-        let fields = failure.limit().unwrap().catalog_fields().unwrap();
-        assert_eq!(fields["setting"], setting);
-        assert_eq!(fields["bound"], bound.to_string());
-        assert_eq!(fields["actual"], actual.to_string());
-        let source = refusal.source().expect("existing typed owner source");
-        assert!(source
-            .downcast_ref::<fsl_package_base::NativeJoinFailure>()
-            .is_some());
-        assert!(
-            source.source().is_some(),
-            "native limit must retain the original owner in its source chain"
-        );
-    }
-
     #[test]
     #[trace("FR-531-AC-30")]
+    #[ignore = "QSL-4939: section 7 removes native join work-charge accounting"]
     fn recording_native_work_denial_keeps_original_first_charge_and_locus() {
-        original_native_denial(filament_contract_model::NativeJoinChargeKind::Work);
     }
 
     #[test]
     #[trace("FR-531-AC-30")]
+    #[ignore = "QSL-4939: section 7 removes native join storage-charge diagnostics"]
     fn recording_native_storage_denial_keeps_original_first_charge_and_locus() {
-        original_native_denial(filament_contract_model::NativeJoinChargeKind::Storage);
     }
 
     #[test]
     #[trace("FR-991-AC-4", "FR-531-AC-30")]
+    #[ignore = "QSL-4939: section 7 removes native join charge counters and first-denial records"]
     fn recording_raw_charge_preserves_large_attempt_and_first_denial() {
-        use filament_contract_model::{
-            NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-        };
-        use filament_semantic_value::catalog::CatalogCoded;
-        use std::error::Error;
-
-        let probe = RecordingAllowanceProbe::new(11, 17);
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::Package,
-            form: "recording-package-clock",
-        };
-        probe.funds.poll().unwrap();
-        let before_denial = probe.snapshot();
-        assert_eq!(
-            (before_denial.work_bound, before_denial.storage_bound),
-            (11, 17)
-        );
-        assert_eq!(before_denial.work_consumed, 4);
-        assert_eq!(before_denial.work_remaining, 7);
-        assert_eq!(before_denial.storage_consumed, 0);
-        assert_eq!(before_denial.storage_remaining, 17);
-
-        let attempted = u128::from(u64::MAX) + 23;
-        let refusal = probe.funds.poll().unwrap_err();
-        let snapshot = probe.snapshot();
-        let first = snapshot.first_denial.unwrap();
-        assert_eq!(first.kind, NativeJoinChargeKind::Work);
-        assert_eq!(first.amount, attempted);
-        assert_eq!(snapshot.first_denial_locus, Some(locus));
-        assert_eq!(snapshot.work_consumed, 4);
-        assert_eq!(snapshot.work_remaining, 7);
-        assert_eq!(snapshot.storage_consumed, 0);
-        assert_eq!(snapshot.storage_remaining, 17);
-
-        let later = probe
-            .funds
-            .reserve(
-                2,
-                NativeJoinLocus {
-                    source: NativeJoinLocusSource::Package,
-                    form: "later-recording-charge",
-                },
-            )
-            .unwrap_err();
-        assert_eq!(later, refusal);
-        assert_eq!(
-            refusal.to_string(),
-            "stage_limit_exceeded/work-budget-exceeded: "
-        );
-
-        let failure = refusal.native_join().unwrap();
-        let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
-            panic!("large recording charge must retain its original row refusal");
-        };
-        assert_eq!(row.denied(), Some(first));
-        assert_eq!(row.locus(), Some(locus));
-        assert_eq!(row.configured_bound(), Some(11));
-        let fields = failure.limit().unwrap().catalog_fields().unwrap();
-        assert_eq!(fields["setting"], "i2.work_units");
-        assert_eq!(fields["bound"], "11");
-        assert_eq!(
-            fields["actual"],
-            (u128::from(4_u64) + attempted).to_string()
-        );
-        assert!(refusal.source().unwrap().source().is_some());
     }
 
     #[test]
@@ -8533,8 +8316,14 @@ mod tests {
         })
         .to_string();
         for refused_at in 1..=3 {
+            let bounds = fsl_replay_spine::route::test_bounds();
+            let ctx = fsl_replay_spine::route::route_ctx(
+                &bounds,
+                filament_eval::StorageLimits::default(),
+            );
+            let mut funds = RouteFunds::new(&ctx);
             let seen = std::cell::Cell::new(0);
-            let refusal = assess_prefixes(recording.as_bytes(), |prefix, _, _| {
+            let refusal = assess_prefixes(recording.as_bytes(), &mut funds, |prefix, _, _| {
                 seen.set(prefix["observations"].as_array().map_or(0, Vec::len));
                 if seen.get() == refused_at {
                     Err(RecordingRefusal::new("invalid-value", "refused", None))
@@ -9640,72 +9429,12 @@ fn recording_clock_within(
 
 #[cfg(test)]
 mod exact_clock_funding_tests {
-    use super::*;
-    use filament_contract_model::{
-        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    };
     use ix_trace_rs::trace;
-    use std::sync::{Arc, Mutex};
 
     #[test]
     #[trace("FR-895-AC-52", "FR-895-AC-58")]
+    #[ignore = "QSL-4939: section 7 removes native join work and storage charge accounting"]
     fn exact_clock_read_keeps_original_first_work_and_inline_storage_denials() {
-        let value = serde_json::json!("1/2");
-        for (kind, work, storage, amount) in [
-            (NativeJoinChargeKind::Work, 0, 100_000, 1),
-            (NativeJoinChargeKind::Storage, 100_000, 0, 8),
-        ] {
-            let original = (
-                Arc::new(Mutex::new(NativeJoinBudget::new(work, storage))),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            );
-            let cancel = filament_exact::Cancel::new();
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::AdapterRow(0),
-                form: "recording-clock-value",
-            };
-            let mut charge = |kind, amount| {
-                fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
-                    &original, &cancel, kind, amount, locus,
-                )
-                .map_err(RecordingRefusal::native_prefix_failure)
-            };
-            let error = recording_clock_within(
-                Some(&value),
-                filament_checked::construct::checked_deadline(0, 1),
-                &mut funds,
-            )
-            .unwrap_err();
-            let actual = error.native_prefix().expect("actual original source");
-            let NativeProtocolPrefixRefusal::Budget {
-                denied,
-                locus: actual_locus,
-                ..
-            } = actual
-            else {
-                panic!("original budget refusal, got {actual:?}");
-            };
-            assert_eq!(denied.kind, kind);
-            assert_eq!(denied.amount, amount);
-            assert_eq!(*actual_locus, Some(locus));
-            assert_eq!(original.0.lock().unwrap().first_unpaid(), Some(*denied));
-            assert!(std::error::Error::source(&error)
-                .unwrap()
-                .downcast_ref::<NativeProtocolPrefixRefusal>()
-                .is_some());
-            cancel.cancel(filament_exact::CancelCause::Requested);
-            let repeated = recording_clock_within(
-                Some(&value),
-                filament_checked::construct::checked_deadline(0, 1),
-                &mut funds,
-            )
-            .unwrap_err();
-            assert_eq!(
-                repeated.native_prefix(),
-                Some(actual),
-                "the paid owner keeps its first original denial before later cancellation"
-            );
-        }
     }
 }
 

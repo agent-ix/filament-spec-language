@@ -19,14 +19,17 @@ use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
 fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     ScalarClaim::Function(Box::new(crate::scalar::ValueIdentity {
         obligation: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(1), None, 0),
         package: crate::request_fixture::raw_package_descriptor("fixture", &[]),
         function: Some(
-            fsl_foundation::QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
+            fsl_foundation::QualifiedName::unqualified("f", &bounds, exec.storage().budget())
+                .unwrap(),
         ),
-        source: fsl_replay_base::result::ReplaySource::Input(assignments),
-        limits: filament_exact::ScalarLimits {
+        source: fsl_replay_base::result::ReplaySource::Input(assignments).into(),
+        limits: filament_exact::ValueLimits {
             integer_bits: 1,
             decimal_digits: 1,
             scale_expansion: 1,
@@ -35,9 +38,6 @@ fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
             normalized_scalars: 1,
             unit_edges: 1,
             value_occurrences: 1,
-            work_units: 1,
-            result_units: 1,
-            projection_bytes: 1,
         },
         occurrence_key: None,
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
@@ -46,15 +46,33 @@ fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
 }
 
 fn agreement() -> ScalarAgreement {
-    scalar_agreement(function_claim(Vec::new()), ScalarOutcome::OutOfRange)
-        .expect("the generated and exact outcomes agree")
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    scalar_agreement(
+        function_claim(Vec::new()),
+        ScalarOutcome::OutOfRange,
+        &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
+    )
+    .expect("the agreement read stays within bounds")
+    .expect("the generated and exact outcomes agree")
 }
 
 #[trace("FR-357-AC-10")]
 #[test]
 fn a_different_exact_outcome_cannot_supply_an_agreement() {
     let exact = ScalarOutcome::OtherRefusal;
-    assert_eq!(scalar_agreement(function_claim(Vec::new()), exact.clone()).unwrap_err(), exact);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    assert_eq!(
+        scalar_agreement(
+            function_claim(Vec::new()),
+            exact.clone(),
+            &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
+        )
+        .expect("the comparison read stays within bounds")
+        .unwrap_err(),
+        exact
+    );
 }
 
 /// FR-357-AC-10: a copy of the cause names the claim and the outcome, and
@@ -294,6 +312,8 @@ fn tc_177_every_fr331_value_maps_to_its_exact_category() {
 #[trace("TC-178", "FR-069-AC-4", "FR-357-AC-10")]
 #[test]
 fn tc_178_refuses_an_oversized_scalar_agreement_cause() {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let oversized = scalar_agreement(
         function_claim(vec![
             CanonicalAssignment {
@@ -303,7 +323,10 @@ fn tc_178_refuses_an_oversized_scalar_agreement_cause() {
             DEFAULT_INPUT_BYTES / 40 + 1
         ]),
         ScalarOutcome::OutOfRange,
-    ).expect("the generated and exact outcomes agree");
+        &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
+    )
+    .expect("the agreement read stays within bounds")
+    .expect("the generated and exact outcomes agree");
     let source = source(vec![TerminalRecord::from_value(
         RequestIndex::new(0),
         TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(oversized)),

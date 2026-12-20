@@ -193,9 +193,9 @@ pub fn call_site<S: CallSiteSelection>(
 pub fn check_fences(
     request: &FenceCheckRequest<'_>,
     limits: CheckLimits,
-    cancel: &Cancel,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Staged<FenceReport>, StageFailure<FilamentFenceCheckCause>> {
-    spine::check_fences::<UseEmissionBudget>(request, limits, cancel)
+    spine::check_fences::<UseEmissionBudget>(request, limits, ctx)
 }
 
 /// Run [`spine::check_native_fences`] with the package writer.
@@ -203,9 +203,9 @@ pub fn check_fences(
 pub fn check_native_fences(
     request: &NativeFenceRequest<'_>,
     limits: CheckLimits,
-    cancel: &Cancel,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Staged<NativeFenceReport>, StageFailure<FenceCheckCause>> {
-    spine::check_native_fences::<UseEmissionBudget>(request, limits, cancel)
+    spine::check_native_fences::<UseEmissionBudget>(request, limits, ctx)
 }
 
 /// Read the replay context from the same fixed-writer operation as the call.

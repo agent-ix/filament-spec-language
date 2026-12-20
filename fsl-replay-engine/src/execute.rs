@@ -197,7 +197,7 @@ fn producer_native_join_refusal(
 /// `replay_target` line, does not compile.
 ///
 /// ```compile_fail,E0308
-/// # use filament_exact::{Identifier, NodeKey, PathSegment, ScalarLimits};
+/// # use filament_exact::{Identifier, NodeKey, PathSegment, ValueLimits};
 /// # use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 /// # use fsl_foundation::{QualifiedName, SourceIdentity};
 /// # use fsl_replay_base::bounds::ReplayLimits;
@@ -225,7 +225,7 @@ fn producer_native_join_refusal(
 /// #     &small,
 /// # )
 /// # .unwrap();
-/// # let unlimited = ScalarLimits {
+/// # let unlimited = ValueLimits {
 /// #     integer_bits: u64::MAX,
 /// #     decimal_digits: u64::MAX,
 /// #     scale_expansion: u64::MAX,
@@ -270,7 +270,7 @@ fn producer_native_join_refusal(
 /// #   obligation_identity: fsl_package_base::ObligationIdentity::new(NodeKey::new("fixture", vec![filament_exact::PathSegment::Text("0".to_owned())], 0).unwrap(), None, 0),
 /// #   backend: "kani-backend-1".to_owned(),
 /// #   state_environment: StateEnvironment::new(vec![]),
-/// #   accounting_limits: unlimited,
+/// #   value_limits: unlimited,
 /// #   stage_limits: std::collections::BTreeMap::new(),
 /// #   supplied_limits: None,
 /// #   object_environment: None,
@@ -300,7 +300,7 @@ fn producer_native_join_refusal(
 /// replays:
 ///
 /// ```
-/// # use filament_exact::{Identifier, NodeKey, PathSegment, ScalarLimits};
+/// # use filament_exact::{Identifier, NodeKey, PathSegment, ValueLimits};
 /// # use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 /// # use fsl_foundation::{QualifiedName, SourceIdentity};
 /// # use fsl_replay_base::bounds::ReplayLimits;
@@ -328,7 +328,7 @@ fn producer_native_join_refusal(
 /// #     &small,
 /// # )
 /// # .unwrap();
-/// # let unlimited = ScalarLimits {
+/// # let unlimited = ValueLimits {
 /// #     integer_bits: u64::MAX,
 /// #     decimal_digits: u64::MAX,
 /// #     scale_expansion: u64::MAX,
@@ -373,7 +373,7 @@ fn producer_native_join_refusal(
 /// #   obligation_identity: fsl_package_base::ObligationIdentity::new(NodeKey::new("fixture", vec![filament_exact::PathSegment::Text("0".to_owned())], 0).unwrap(), None, 0),
 /// #   backend: "kani-backend-1".to_owned(),
 /// #   state_environment: StateEnvironment::new(vec![]),
-/// #   accounting_limits: unlimited,
+/// #   value_limits: unlimited,
 /// #   stage_limits: std::collections::BTreeMap::new(),
 /// #   supplied_limits: None,
 /// #   object_environment: None,

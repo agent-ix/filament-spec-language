@@ -160,7 +160,7 @@ fn tc_1252_a_request_from_the_retained_inputs_replays_and_carries_them() {
         assert!(
             matches!((&held.source, &wire.source), (ReplaySource::Input(left), ReplaySource::Input(right)) if left == right)
         );
-        assert_eq!(held.limits, wire.accounting_limits);
+        assert_eq!(held.limits, wire.value_limits);
         assert_eq!(held.supplied, SuppliedLimits::default());
         assert!(held.generated.same_as(&integer(generated)));
         assert!(super::value_identity_matches(
@@ -371,7 +371,7 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
             clause_node: Some(located.site.function.clone()),
             replay_target: fsl_replay_base::target::ReplayTargetMembers::function(name(&[function])),
             profile_selections: Some(Vec::<ProfileSelection>::new()),
-            run_limits: Some(wire.accounting_limits),
+            run_limits: Some(wire.value_limits),
             declared_domains: Some(Vec::new()),
             backend: Some("generator-under-test".to_owned()),
             trace_position: Some(None::<TracePosition>),
@@ -409,7 +409,7 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
         let mut built = wire;
         built.obligation_identity = envelope.obligation_identity();
         built.profile_selections = envelope.profile_selections().to_vec();
-        built.accounting_limits = envelope.run_limits();
+        built.value_limits = envelope.run_limits();
         built.backend = envelope.backend().as_str().to_owned();
         built.source = envelope.source().clone().into();
         built.replay_target = envelope

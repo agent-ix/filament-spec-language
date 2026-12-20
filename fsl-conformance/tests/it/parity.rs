@@ -1210,6 +1210,7 @@ fn comparison_member_differences_are_named_and_reproducible() {
 }
 
 /// QSL-4939: section 7 removes kernel charge-counter parity.
+#[trace("TC-1386", "FR-563-AC-2")]
 #[ignore = "QSL-4939: section 7 removes kernel charge-counter parity"]
 #[test]
 fn incomplete_charge_point_difference_is_removed() {

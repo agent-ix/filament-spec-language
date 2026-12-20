@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-098-AC-9, FR-098-AC-12, FR-277-AC-4, FR-277-AC-5 (TC-906, TC-830):
 //! the supplied-value phase budgets of the public replay. The caller's
-//! `limits.supplied` ceilings bound the conversion helper work H and the
-//! final admission helper work A as two cumulative budgets; a stop is a
-//! phase-marked pre-call record with zero replay charges and no
-//! `FunctionCall` charge point.
+//! `limits.supplied` ceilings bound conversion and final admission as two
+//! cumulative budgets; a stop is a phase-marked pre-call record with no
+//! `FunctionCall`.
 //!
 //! The expected event sequences are enumerated here from FR-098's
 //! conversion event table and FSV FR-109's membership event order, never
@@ -123,8 +122,8 @@ fn only_a(units: u64) -> SuppliedLimits {
     SuppliedLimits::default().with_admission_work_units(units)
 }
 
-/// A pre-call limit: no call, `inconclusive` with cause `NoValue`, zero
-/// replay charges, and no kernel `Incomplete` (so no charge point).
+/// A pre-call limit: no call, `inconclusive` with cause `NoValue`, and no
+/// kernel `Incomplete`.
 fn pre_call(result: &Result<ReplayResult, ReplayRefusal>) -> &SuppliedStop {
     let result = result.as_ref().expect("the replay settles");
     assert_eq!(result.category(), Category::Incomplete);
@@ -132,7 +131,6 @@ fn pre_call(result: &Result<ReplayResult, ReplayRefusal>) -> &SuppliedStop {
         result.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
-    assert_eq!(result.charges(), charges(std::iter::empty()), "no charge");
     assert!(
         result.limit().is_none(),
         "no kernel Incomplete, no FunctionCall"
@@ -144,7 +142,6 @@ fn assert_reproduced(result: &Result<ReplayResult, ReplayRefusal>) {
     let result = result.as_ref().expect("the replay runs");
     assert_eq!(result.category(), Category::Violation);
     assert!(result.pre_call_limit().is_none());
-    assert!(result.charges().work_units > 0, "the call ran");
 }
 
 /// FSpec FR-323 AC-10 (TC-278 RE-12, RE-14): an omitted `limits.supplied`
@@ -482,7 +479,7 @@ fn the_node_and_occurrence_limits_are_conversion_phase_pre_call_records() {
     let count = 3;
     let nodes = u64::try_from(count + 1).unwrap();
     let mut wire = unit.request("seq", vec![booleans(count)]);
-    wire.accounting_limits.work_units = nodes - 1;
+    wire.value_limits.integer_bits = nodes - 1;
     let result = run(wire);
     let stop = pre_call(&result);
     assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
@@ -499,7 +496,7 @@ fn the_node_and_occurrence_limits_are_conversion_phase_pre_call_records() {
     assert_eq!(limit.counter, AttemptedCount::Count(nodes));
 
     let mut at_bound = unit.request("seq", vec![booleans(count)]);
-    at_bound.accounting_limits.work_units = nodes;
+    at_bound.value_limits.integer_bits = nodes;
     // Evaluation needs its own allowance: the converted nodes do not seed it.
     let at_bound = run(at_bound);
     let at_bound = at_bound.as_ref().expect("the replay runs");
@@ -509,7 +506,7 @@ fn the_node_and_occurrence_limits_are_conversion_phase_pre_call_records() {
     // one for itself.
     let occurrences = nodes;
     let mut wire = unit.request("seq", vec![booleans(count)]);
-    wire.accounting_limits.value_occurrences = occurrences - 1;
+    wire.value_limits.value_occurrences = occurrences - 1;
     let result = run(wire);
     let stop = pre_call(&result);
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueOccurrence));
@@ -736,17 +733,8 @@ fn supplied_decimal_membership_and_stops_leave_evaluation_unentered() {
 
     let admitted = run(unit.request("money", vec![decimal(150)]));
     assert_reproduced(&admitted);
-    assert!(
-        admitted.as_ref().unwrap().charges().work_units > 0,
-        "the supplied argument reached the evaluator"
-    );
     let same_decimal_with_room = run(unit.with("money", vec![decimal(150)], only_a(100)));
     assert_reproduced(&same_decimal_with_room);
-    assert_eq!(
-        admitted.as_ref().unwrap().charges(),
-        same_decimal_with_room.as_ref().unwrap().charges(),
-        "membership accounting does not alter evaluator charges"
-    );
 
     let nonmember = supplied_stop(run(unit.request("money", vec![decimal(15_001)])));
     assert_eq!(
@@ -942,7 +930,7 @@ fn the_full_size_supplied_tree_is_bounded_by_occurrences_and_admission_events() 
 
     let request = |limits: SuppliedLimits, bound: u64| {
         let mut wire = unit.with("weigh", vec![tree_witness(&unit, DEPTH)], limits);
-        wire.accounting_limits.value_occurrences = bound;
+        wire.value_limits.value_occurrences = bound;
         wire
     };
 
@@ -995,12 +983,12 @@ fn rational_witness(numerator: i64, denominator: i64) -> WitnessValue {
 }
 
 /// FR-486-AC-4: Integer and Rational supplied membership keep FSL's resolved
-/// magnitude bound on the replay side and do not add a second evaluator charge
-/// sequence; a four-bit bound admits both literal values and a three-bit
+/// magnitude bound on the replay side; a four-bit bound admits both literal
+/// values and a three-bit
 /// bound refuses the Rational denominator before evaluation.
 #[trace("TC-906", "FR-486-AC-4")]
 #[test]
-fn integer_and_rational_membership_keep_the_resolved_bound_and_evaluator_charges() {
+fn integer_and_rational_membership_keep_the_resolved_bound() {
     let unit = unit();
     let integer = WitnessValue::Integer(3);
     let rational = rational_witness(7, 12);
@@ -1012,11 +1000,6 @@ fn integer_and_rational_membership_keep_the_resolved_bound_and_evaluator_charges
     ));
     assert_reproduced(&default_integer);
     assert_reproduced(&explicit_integer);
-    assert_eq!(
-        default_integer.as_ref().unwrap().charges(),
-        explicit_integer.as_ref().unwrap().charges(),
-        "the Integer helper does not debit the evaluator meter"
-    );
 
     let default_rational = run(unit.request("ratio", vec![rational.clone()]));
     let explicit_rational = run(unit.with(
@@ -1026,11 +1009,6 @@ fn integer_and_rational_membership_keep_the_resolved_bound_and_evaluator_charges
     ));
     assert_reproduced(&default_rational);
     assert_reproduced(&explicit_rational);
-    assert_eq!(
-        default_rational.as_ref().unwrap().charges(),
-        explicit_rational.as_ref().unwrap().charges(),
-        "the Rational helper does not debit the evaluator meter"
-    );
 
     let too_narrow = run(unit.with(
         "ratio",
