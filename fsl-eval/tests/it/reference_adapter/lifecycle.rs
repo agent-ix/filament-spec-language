@@ -28,8 +28,8 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
     type Environment = C::Environment;
     type Task = C::Task;
 
-    fn signature(&self, callable: &NodeKey) -> Option<Signature> {
-        self.0.signature(callable)
+    fn admits_signature(&self, callable: &NodeKey, expected: &Signature) -> Option<bool> {
+        self.0.admits_signature(callable, expected)
     }
 
     fn root_call_site(&self, _callable: &NodeKey) -> Option<Location> {
@@ -41,9 +41,9 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         callable: &NodeKey,
         arguments: &[Value],
         environment: &Self::Environment,
-        meter: &Meter,
+        exec: &filament_eval::Exec<'_>,
     ) -> Result<(), CallFailure> {
-        self.0.admit_call(callable, arguments, environment, meter)
+        self.0.admit_call(callable, arguments, environment, exec)
     }
 
     fn admit_request(
@@ -51,8 +51,9 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         callable: &NodeKey,
         arguments: &[Value],
         environment: &Self::Environment,
+        exec: &filament_eval::Exec<'_>,
     ) -> Result<(), RequestRefusal> {
-        self.0.admit_request(callable, arguments, environment)
+        self.0.admit_request(callable, arguments, environment, exec)
     }
 
     fn admit_expression(
@@ -60,10 +61,10 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         expression: &Self::Expression,
         parameters: &[Value],
         environment: &Self::Environment,
-        meter: &Meter,
+        exec: &filament_eval::Exec<'_>,
     ) -> Result<(), CallFailure> {
         self.0
-            .admit_expression(expression, parameters, environment, meter)
+            .admit_expression(expression, parameters, environment, exec)
     }
 
     fn bind_call(
@@ -80,8 +81,10 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         expression: &Self::Expression,
         parameters: Vec<Value>,
         environment: &Self::Environment,
-    ) -> Result<Self::Task, filament_semantic_value::catalog::InternalFault> {
-        self.0.bind_expression(expression, parameters, environment)
+        exec: &filament_eval::Exec<'_>,
+    ) -> Result<Self::Task, filament_eval::BindFailure> {
+        self.0
+            .bind_expression(expression, parameters, environment, exec)
     }
 
     fn advance(
@@ -90,9 +93,9 @@ impl<C: CheckedClosure> CheckedClosure for MissingRoot<C> {
         delivered: Option<Evaluation>,
         context: &mut LiveContext,
         environment: &Self::Environment,
-        meter: &mut Meter,
-    ) -> Result<Transition, filament_semantic_value::catalog::InternalFault> {
-        self.0.advance(task, delivered, context, environment, meter)
+        exec: &mut filament_eval::Exec<'_>,
+    ) -> Result<Transition, filament_eval::BodyFailure> {
+        self.0.advance(task, delivered, context, environment, exec)
     }
 }
 
