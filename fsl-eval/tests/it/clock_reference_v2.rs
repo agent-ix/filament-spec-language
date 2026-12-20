@@ -780,7 +780,7 @@ fn assert_supplied_clock_data(
         let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluator
             .evaluate_protocol_slot(
                 slot,
-                &supply(place_copy(&reference)),
+                &supply(place_copy(reference)),
                 &mut route::root(&route::bounds()),
             )
             .expect("Clock DATA supply")
@@ -789,7 +789,7 @@ fn assert_supplied_clock_data(
         };
         assert_value(
             &completed(evaluation),
-            &Value::ClockReference(place_copy(&reference)),
+            &Value::ClockReference(place_copy(reference)),
         );
     }
     let failure = evaluator
@@ -2807,7 +2807,7 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
             )
             .expect("stored-data call"),
     );
-    assert_value(&read, &Value::ClockReference(place_copy(&stored)));
+    assert_value(&read, &Value::ClockReference(place_copy(stored)));
     // The Bare route admits the same snapshot and reads the same identity.
     let read = fsl_package::read_evaluation_package(
         &package,
@@ -2869,7 +2869,7 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
         )
         .expect("Bare stored-data call"),
     );
-    assert_value(&bare_value, &Value::ClockReference(place_copy(&stored)));
+    assert_value(&bare_value, &Value::ClockReference(place_copy(stored)));
 }
 
 /// The canonical identity of the declared `Call.q` place of `owner` with the
