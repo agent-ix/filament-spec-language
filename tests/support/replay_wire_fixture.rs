@@ -2,11 +2,10 @@
 #![cfg(test)]
 //! Original private replay wire input shared by frame and temporal tests.
 use fsl_replay_base::request::StateEnvironment;
-use fsl_replay_base::target::ReplayTarget;
 use fsl_replay_base::result::ReplaySource;
+use fsl_replay_base::target::ReplayTarget;
 use fsl_replay_base::witness::Witness;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_spine::spine::default_accounting;
 use fsl_semantics::model::observation::DocumentRef;
 /// The labels `source()` gives the unit, as the request's source reference
 /// spells them; the recompile displays the unit under its identity.
@@ -56,7 +55,7 @@ pub(crate) fn request_from_package(
         ),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: default_accounting(),
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: std::collections::BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

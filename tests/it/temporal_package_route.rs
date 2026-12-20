@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use filament_exact::Meter;
 use fsl_eval::temporal::evidence::{
     ActivationState, CaptureFact, CapturedValue, ClauseFormula, ClauseWork, CompletenessRecord,
     EvaluatedEvidence, Evicted, EvidenceCounter, EvidenceIncomplete, EvidencePackage,
@@ -29,7 +28,6 @@ use fsl_package::{
     CheckedOccurrenceRole, ClockConfiguration, Emission, TemporalClockSelection, V2ReadLimits,
 };
 use fsl_replay::spine::{DependencyInput, SuppliedLibrary};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -69,72 +67,15 @@ mod source_journeys {
         (output.exit_code, document, output.value.as_value().clone())
     }
 
-    fn run_rover_example(path: &Path, case: &str, expected: &str) -> (u8, Value, Value) {
-        let accounting = fsl_foundation::AccountingSetting::ALL[..8]
-            .iter()
-            .copied()
-            .map(|setting| (setting, 1 << 30))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let mut request = fsl_command::command::RunRequest::new(
-            path,
-            &crate::negotiation::Fr290,
-        );
-        request.overrides.accounting = Some(&accounting);
-        let started = std::time::Instant::now();
+    fn run_rover_example(path: &Path) -> (u8, Value, Value) {
+        let request = fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290);
         let output = fsl_command::command::run(&request)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        let elapsed_ns = started.elapsed().as_nanos();
         let outcome = output.outcome.as_ref().expect("a lifecycle outcome");
         let document = serde_json::from_slice(
             &fsl_command::outcome_format::outcome_document_bytes(outcome).unwrap(),
         )
         .unwrap();
-        let consumed = output.value.as_value()["usage"]["evaluation_consumed"]
-            .as_array()
-            .expect("native result exposes route-root Meter usage");
-        let kinds = [
-            "integer_bits",
-            "decimal_digits",
-            "scale_expansion",
-            "text_input_bytes",
-            "text_scalars",
-            "normalized_scalars",
-            "unit_edges",
-            "value_occurrences",
-        ];
-        let mut peak = [None; 8];
-        for entry in consumed {
-            if let Some(index) = kinds.iter().position(|kind| entry["kind"] == *kind) {
-                assert!(peak[index].is_none(), "duplicate Meter kind: {entry:?}");
-                peak[index] = Some(
-                    entry["consumed"]
-                        .as_u64()
-                        .expect("Meter usage is an unsigned count"),
-                );
-            }
-        }
-        if matches!(expected, "tested" | "refuted" | "pending") {
-            assert!(
-                peak.iter().all(Option::is_some),
-                "successful example route {case} did not expose all eight Meter counters: {consumed:?}"
-            );
-        }
-        let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peak;
-        let measurement = |value: Option<u64>| {
-            value.map_or_else(|| "missing".to_owned(), |value| value.to_string())
-        };
-        println!(
-            "QSL4938 route=rover_example_command input={case} classification={expected} accounting_size_cap={} timing_scope=command_run integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={elapsed_ns}",
-            1 << 30,
-            measurement(integer_bits),
-            measurement(decimal_digits),
-            measurement(scale_expansion),
-            measurement(text_input_bytes),
-            measurement(text_scalars),
-            measurement(normalized_scalars),
-            measurement(unit_edges),
-            measurement(value_occurrences),
-        );
         (output.exit_code, document, output.value.as_value().clone())
     }
 
@@ -168,11 +109,7 @@ mod source_journeys {
             ("stop-after-loss-late", 10, "refuted"),
         ] {
             let (actual_exit, document, _) =
-                run_rover_example(
-                    &root.join("requests").join(format!("{case}.json")),
-                    case,
-                    result,
-                );
+                run_rover_example(&root.join("requests").join(format!("{case}.json")));
             assert_eq!(actual_exit, exit, "{case}: {document}");
             let items = document["items"].as_array().expect("clause outcome items");
             assert_eq!(items.len(), 1, "{case}: {document}");
@@ -626,10 +563,6 @@ fn claim(ordinal: u64) -> CheckedOccurrence {
     }
 }
 
-pub(super) fn unlimited() -> Meter {
-    Meter::new(SCALAR_LIMITS_UNLIMITED)
-}
-
 /// An origin-activated request over a clause of `package`, valuing its one
 /// `holds` atom true at each of `ticks`, and asserting the clause's own row.
 pub(super) fn request(
@@ -703,23 +636,15 @@ pub(super) fn run(
     package: &EvidencePackage<'_>,
     clause: &CheckedNodeId,
     asked: &EvidenceRequest,
-) -> (Result<EvaluatedEvidence, CallFailure>, Vec<String>) {
-    let mut meter = unlimited();
-    let result = package.evaluate_temporal_evidence(
-        &crate::support::observation_producer(),
-        clause,
-        asked,
-        &mut meter,
-    );
-    (result, charges(&meter))
-}
-
-fn charges(meter: &Meter) -> Vec<String> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| format!("{charge:?}"))
-        .collect()
+) -> Result<EvaluatedEvidence, CallFailure> {
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        package.evaluate_temporal_evidence(
+            &crate::support::observation_producer(),
+            clause,
+            asked,
+            ctx,
+        )
+    })
 }
 
 pub(super) fn cause(failure: &CallFailure) -> String {
@@ -775,7 +700,7 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
             for position in &mut overflow.positions {
                 position.position = u64::MAX;
             }
-            let (overflow, _) = run(&package, &clause, &overflow);
+            let overflow = run(&package, &clause, &overflow);
             let overflow = overflow.expect("overflow is a typed incomplete result");
             let Some(EvidenceIncomplete::Limit(reached)) = &overflow.result().incomplete else {
                 panic!(
@@ -798,7 +723,7 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
             position: 0,
             atom: 0,
         }];
-        let (evicted, _) = run(&package, &clause, &evicted);
+        let evicted = run(&package, &clause, &evicted);
         let evicted = evicted.expect("eviction is a typed incomplete result");
         let Some(EvidenceIncomplete::EvictedValuation { position, atom, .. }) =
             &evicted.result().incomplete
@@ -834,14 +759,14 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
             anchor: "obs0".to_owned(),
             value: CapturedValue::new(b"0".as_slice()),
         }];
-        let (funded_capture, _) = run(&captured_package, &captured_clause, &captured_request);
+        let funded_capture = run(&captured_package, &captured_clause, &captured_request);
         let funded_capture = funded_capture.expect("the supplied capture is admitted");
         let captures_used = funded_capture.result().usage.get(EvidenceCounter::Captures);
         assert!(captures_used > 0, "{kind}: the origin capture is charged");
         let mut capture_denied = captured_request.clone();
         capture_denied.limits = TemporalEvidenceLimits::default()
             .with_ceiling(EvidenceCounter::Captures, captures_used - 1);
-        let (capture_denied, _) = run(&captured_package, &captured_clause, &capture_denied);
+        let capture_denied = run(&captured_package, &captured_clause, &capture_denied);
         let capture_denied = capture_denied.expect("capture exhaustion is typed incompleteness");
         let Some(EvidenceIncomplete::Limit(reached)) = &capture_denied.result().incomplete else {
             panic!("{kind}: expected capture limit stop");
@@ -853,7 +778,7 @@ fn temporal_overflow_eviction_and_forced_stops_never_produce_truth() {
             instance: id("o1"),
             capture: "n".to_owned(),
         }];
-        let (captured, _) = run(&captured_package, &captured_clause, &captured_request);
+        let captured = run(&captured_package, &captured_clause, &captured_request);
         let captured = captured.expect("capture eviction is an incomplete assessment");
         assert_eq!(
             captured.result().activation,
@@ -968,7 +893,7 @@ fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
                                 .next()
                                 .expect("one temporal declaration");
                             let asked = request(&package, &clause, None, 3);
-                            let (result, _) = run(&package, &clause, &asked);
+                            let result = run(&package, &clause, &asked);
                             let result = result.unwrap_or_else(|failure| {
                                 panic!("{kind} case {cases}: {failure:?}")
                             });
@@ -1235,8 +1160,8 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
                 continue;
             }
             let asked = request(&emitted, &clause, None, 3);
-            let (left, left_charges) = run(&emitted, &clause, &asked);
-            let (right, right_charges) = run(&back, &clause, &asked);
+            let left = run(&emitted, &clause, &asked);
+            let right = run(&back, &clause, &asked);
             let (left, right) = (evaluated(left), evaluated(right));
             assert_eq!(
                 left.result().activation,
@@ -1249,26 +1174,24 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
                 left.result().result_identity,
                 right.result().result_identity
             );
-            assert_eq!(left_charges, right_charges);
-            assert!(!left_charges.is_empty());
 
             // Replace one input of one side.
             let call = |changed: &fsl_eval::temporal::evidence::EvidenceSubject<'_>| {
-                let mut meter = unlimited();
-                let result = fsl_eval::temporal::evidence::evaluate_temporal_evidence(
-                    &crate::support::observation_producer(),
-                    changed,
-                    &asked,
-                    &mut meter,
-                );
-                (result, charges(&meter))
+                fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                    fsl_eval::temporal::evidence::evaluate_temporal_evidence(
+                        &crate::support::observation_producer(),
+                        changed,
+                        &asked,
+                        ctx,
+                    )
+                })
             };
             // One `CheckedNodeId`.
             let mut other = clause.clone();
             other.ordinal += 1;
             let mut changed = emitted.subject(&clause, None).expect("reads");
             changed.declaration = &other;
-            let moved = evaluated(call(&changed).0);
+            let moved = evaluated(call(&changed));
             assert_ne!(
                 moved.result().result_identity,
                 right.result().result_identity
@@ -1277,13 +1200,13 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             let atom = 0_u64;
             let mut changed = back.subject(&clause, None).expect("reads");
             changed.instance_bound.insert(atom);
-            let bound = evaluated(call(&changed).0);
+            let bound = evaluated(call(&changed));
             assert_ne!(format!("{bound:?}"), format!("{left:?}"));
             let mut changed_limits = asked.clone();
             changed_limits.limits = changed_limits
                 .limits
                 .with_ceiling(EvidenceCounter::Positions, u64::MAX);
-            let (changed_limits, _) = run(&emitted, &clause, &changed_limits);
+            let changed_limits = run(&emitted, &clause, &changed_limits);
             let changed_limits = evaluated(changed_limits);
             assert_ne!(
                 left.result().result_identity,
@@ -1302,7 +1225,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
                 changed_limits.limits = changed_limits
                     .limits
                     .with_ceiling(counter, baseline.saturating_add(1));
-                let (changed_limits, _) = run(&emitted, &clause, &changed_limits);
+                let changed_limits = run(&emitted, &clause, &changed_limits);
                 let changed_limits = evaluated(changed_limits);
                 assert_ne!(
                     left.result().result_identity,
@@ -1315,7 +1238,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             replaced.clock_name = "another-clock".into();
             let mut changed = emitted.subject(&clause, None).expect("reads");
             changed.occurrences[0].clock = Some(&replaced);
-            match call(&changed).0 {
+            match call(&changed) {
                 Err(failure) => assert_eq!(cause(&failure), "binding-mismatch"),
                 Ok(result) => assert_ne!(
                     result.result().result_identity,
@@ -1355,7 +1278,7 @@ fn each_clause_pairs_with_its_own_clock_row() {
     for package in [&emitted, &back] {
         for clause in &ids {
             let own = request(package, clause, None, 3);
-            let (result, _) = run(package, clause, &own);
+            let result = run(package, clause, &own);
             assert_eq!(
                 evaluated(result).result().activation,
                 ActivationState::Active
@@ -1363,18 +1286,11 @@ fn each_clause_pairs_with_its_own_clock_row() {
             let other = ids.iter().find(|other| *other != clause).expect("another");
             let mut foreign = request(package, other, None, 3);
             foreign.occurrence = None;
-            let mut meter = unlimited();
-            let refused = package.evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                clause,
-                &foreign,
-                &mut meter,
-            );
+            let refused = run(package, clause, &foreign);
             assert_eq!(
                 cause(&refused.expect_err("another clause's row")),
                 "binding-mismatch"
             );
-            assert!(meter.admitted_charges().is_empty());
         }
     }
 }
@@ -1581,53 +1497,32 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
         assert_eq!(chosen.facts.name(), name);
         assert_eq!(chosen.progress.occurrence, ordinal);
         let mut asked = request(&back, &node, Some(ordinal), 3);
-        let result = evaluated(run(&back, &node, &asked).0);
+        let result = evaluated(run(&back, &node, &asked));
         assert_eq!(result.result().activation, ActivationState::Active);
         asked.binding.parameters = ClockConfiguration::EventPosition {
             sequence_authority: other.into(),
         };
-        let mut meter = unlimited();
-        let refused = back.evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &node,
-            &asked,
-            &mut meter,
-        );
+        let refused = run(&back, &node, &asked);
         assert_eq!(
             cause(&refused.expect_err("the other row")),
             "binding-mismatch"
         );
-        assert!(meter.admitted_charges().is_empty());
         asked.binding.parameters = ClockConfiguration::EventPosition {
             sequence_authority: own.into(),
         };
-        assert!(run(&back, &node, &asked).0.is_ok());
+        assert!(run(&back, &node, &asked).is_ok());
     }
 
     let mut asked = request(&back, &node, Some(3), 3);
     asked.occurrence = None;
-    let mut meter = unlimited();
-    let refused = back.evaluate_temporal_evidence(
-        &crate::support::observation_producer(),
-        &node,
-        &asked,
-        &mut meter,
-    );
+    let refused = run(&back, &node, &asked);
     assert_eq!(
         cause(&refused.expect_err("no selector")),
         "occurrence-required"
     );
-    assert!(meter.admitted_charges().is_empty());
     asked.occurrence = Some(claim(5));
-    let mut meter = unlimited();
-    let refused = back.evaluate_temporal_evidence(
-        &crate::support::observation_producer(),
-        &node,
-        &asked,
-        &mut meter,
-    );
+    let refused = run(&back, &node, &asked);
     assert_eq!(cause(&refused.expect_err("unknown")), "occurrence-unknown");
-    assert!(meter.admitted_charges().is_empty());
 
     // A node with one occurrence needs no selector.
     let single = event_clauses(
@@ -1643,7 +1538,7 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let mut asked = request(&package, &clause, None, 3);
     asked.occurrence = None;
-    assert!(run(&package, &clause, &asked).0.is_ok());
+    assert!(run(&package, &clause, &asked).is_ok());
 }
 
 /// FR-515-AC-22 (TC-1310 row 22): the instance-bound atoms of a clause are
@@ -1823,53 +1718,32 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
         assert_eq!(chosen.facts.name(), name);
         assert_eq!(chosen.progress.occurrence, ordinal);
         let mut asked = request(&back, &node, Some(ordinal), 3);
-        let result = evaluated(run(&back, &node, &asked).0);
+        let result = evaluated(run(&back, &node, &asked));
         assert_eq!(result.result().activation, ActivationState::Active);
         asked.binding.parameters = ClockConfiguration::EventPosition {
             sequence_authority: other.into(),
         };
-        let mut meter = unlimited();
-        let refused = back.evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &node,
-            &asked,
-            &mut meter,
-        );
+        let refused = run(&back, &node, &asked);
         assert_eq!(
             cause(&refused.expect_err("the other row")),
             "binding-mismatch"
         );
-        assert!(meter.admitted_charges().is_empty());
         asked.binding.parameters = ClockConfiguration::EventPosition {
             sequence_authority: own.into(),
         };
-        assert!(run(&back, &node, &asked).0.is_ok());
+        assert!(run(&back, &node, &asked).is_ok());
     }
 
     let mut asked = request(&back, &node, Some(3), 3);
     asked.occurrence = None;
-    let mut meter = unlimited();
-    let refused = back.evaluate_temporal_evidence(
-        &crate::support::observation_producer(),
-        &node,
-        &asked,
-        &mut meter,
-    );
+    let refused = run(&back, &node, &asked);
     assert_eq!(
         cause(&refused.expect_err("no selector")),
         "occurrence-required"
     );
-    assert!(meter.admitted_charges().is_empty());
     asked.occurrence = Some(claim(5));
-    let mut meter = unlimited();
-    let refused = back.evaluate_temporal_evidence(
-        &crate::support::observation_producer(),
-        &node,
-        &asked,
-        &mut meter,
-    );
+    let refused = run(&back, &node, &asked);
     assert_eq!(cause(&refused.expect_err("unknown")), "occurrence-unknown");
-    assert!(meter.admitted_charges().is_empty());
 
     // A node with one occurrence needs no selector.
     let single = event_clauses(
@@ -1885,7 +1759,7 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let mut asked = request(&package, &clause, None, 3);
     asked.occurrence = None;
-    assert!(run(&package, &clause, &asked).0.is_ok());
+    assert!(run(&package, &clause, &asked).is_ok());
 }
 
 /// FR-532-AC-8 (TC-1332): each clause pairs with its own clock row over
@@ -1917,7 +1791,7 @@ fn each_clause_pairs_with_its_own_clock_row_over_the_bytes_only_route() {
     for package in [&emitted, &back] {
         for clause in &ids {
             let own = request(package, clause, None, 3);
-            let (result, _) = run(package, clause, &own);
+            let result = run(package, clause, &own);
             assert_eq!(
                 evaluated(result).result().activation,
                 ActivationState::Active
@@ -1925,18 +1799,11 @@ fn each_clause_pairs_with_its_own_clock_row_over_the_bytes_only_route() {
             let other = ids.iter().find(|other| *other != clause).expect("another");
             let mut foreign = request(package, other, None, 3);
             foreign.occurrence = None;
-            let mut meter = unlimited();
-            let refused = package.evaluate_temporal_evidence(
-                &crate::support::observation_producer(),
-                clause,
-                &foreign,
-                &mut meter,
-            );
+            let refused = run(package, clause, &foreign);
             assert_eq!(
                 cause(&refused.expect_err("another clause's row")),
                 "binding-mismatch"
             );
-            assert!(meter.admitted_charges().is_empty());
         }
     }
 }

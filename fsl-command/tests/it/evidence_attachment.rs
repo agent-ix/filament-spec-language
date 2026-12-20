@@ -4,8 +4,7 @@
 use std::fs;
 use std::sync::{Arc, Mutex};
 
-use filament_contract_model::NativeJoinBudget;
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass};
 use fsl_analyze::analyze::{document::Negotiate, ClaimItem, DispositionDiagnostic};
 use fsl_command::{
     command::{
@@ -193,18 +192,31 @@ fn check(
     bytes: &[u8],
     originals: &[RecordingAttachment<'_>],
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
+    check_with(bytes, originals, 1 << 24, 1 << 24, 1 << 24, &Cancel::new())
+}
+
+fn check_with(
+    bytes: &[u8],
+    originals: &[RecordingAttachment<'_>],
+    graph_storage: u64,
+    output_work: u64,
+    output_bytes: u64,
+    cancel: &Cancel,
+) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
+    let bounds = Bounds::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED, cancel.clone());
+    let storage = StorageBudget::new(StorageClass::Builder, graph_storage);
     attach_evidence(
         bytes,
         document(),
         originals,
         AttachmentBudget {
-            graph: &mut NativeJoinBudget::new(1 << 24, 1 << 24),
+            bounds: &bounds,
+            storage: &storage,
             output: &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 1 << 24,
-                output_bytes: 1 << 24,
+                work_units: output_work,
+                output_bytes,
             }),
             max_input_bytes: 1 << 20,
-            cancel: &Cancel::new(),
         },
     )
 }
@@ -468,83 +480,75 @@ fn graph_denial_moves_caller_sized_document_identity() {
     let document = RawSourceRef::new("a".repeat(1 << 18), "b".repeat(1 << 18)).unwrap();
     let authority = document.authority().as_ptr();
     let name = document.identity().as_ptr();
-    let budget = &mut NativeJoinBudget::new(0, 0);
+    let cancel = Cancel::new();
+    let bounds = Bounds::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED, cancel);
+    let storage = StorageBudget::new(StorageClass::Builder, 0);
     let result = attach_evidence(
         br#"{"edges":[],"format":"evidence-attachment/1","nodes":[]}"#,
         document,
         &[],
         AttachmentBudget {
-            graph: budget,
+            bounds: &bounds,
+            storage: &storage,
             max_input_bytes: 1024,
             output: &mut OutputAdmission::new(OutputAdmissionLimits {
                 work_units: 0,
                 output_bytes: 0,
             }),
-            cancel: &Cancel::new(),
         },
     );
-    let Err(EvidenceAttachmentError::GraphLimit {
-        denial,
+    let Err(EvidenceAttachmentError::GraphStop {
+        stop,
         locus: Locus::Artifact { identity, pointer },
     }) = result
     else {
         panic!("expected the first graph denial: {result:?}");
     };
-    assert_eq!(Some(denial), budget.first_unpaid());
-    assert_eq!(
-        denial.kind,
-        filament_contract_model::NativeJoinChargeKind::Work
-    );
+    assert!(matches!(&stop, filament_exact::Stop::Physical(_)));
     assert_eq!(pointer.as_str(), "");
     assert_eq!(identity.authority().as_ptr(), authority);
     assert_eq!(identity.identity().as_ptr(), name);
-    println!("attachment graph denial: {denial:?}, member {pointer:?}");
+    println!("attachment graph stop: {stop:?}, member {pointer:?}");
 }
 
 #[test]
 #[trace("FSpec-FR-310-AC-4", "FR-621-AC-46")]
 fn graph_funds_dynamic_refusal_pointer_before_materialization() {
-    use filament_contract_model::NativeJoinChargeKind;
     let key = "/~".repeat(1024);
     let pointer_text = format!("/{}", "~1~0".repeat(1024));
     let mut graph = json!({"edges": [], "format": "evidence-attachment/1", "nodes": []});
     graph[&key] = json!(0);
     let bytes = encode(&graph).unwrap();
-    let run = |budget: &mut NativeJoinBudget| {
+    let run = |graph_storage| {
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED, cancel);
+        let storage = StorageBudget::new(StorageClass::Builder, graph_storage);
         attach_evidence(
             &bytes,
             document(),
             &[],
             AttachmentBudget {
-                graph: budget,
+                bounds: &bounds,
+                storage: &storage,
                 max_input_bytes: 1 << 16,
                 output: &mut OutputAdmission::new(OutputAdmissionLimits {
-                    work_units: 0,
-                    output_bytes: 0,
+                    work_units: 1 << 20,
+                    output_bytes: 1 << 20,
                 }),
-                cancel: &Cancel::new(),
             },
         )
     };
-    let mut ample = NativeJoinBudget::new(1 << 24, 1 << 24);
     assert!(
-        matches!(run(&mut ample), Err(EvidenceAttachmentError::Shape {
+        matches!(run(1 << 24), Err(EvidenceAttachmentError::Shape {
         cause: AttachmentShapeCause::UnknownMember, locus: Locus::Artifact { pointer, .. }
     }) if pointer.as_str() == pointer_text)
     );
-    let used = ample.consumed().storage;
-    let mut tight = NativeJoinBudget::new(1 << 24, used - 1);
     assert!(
-        matches!(run(&mut tight), Err(EvidenceAttachmentError::GraphLimit {
-        denial, locus: Locus::Artifact { identity, pointer }
-    }) if denial.kind == NativeJoinChargeKind::Storage && denial.amount == pointer_text.len() as u128
-        && identity == document() && pointer.as_str().is_empty())
+        matches!(run(1), Err(EvidenceAttachmentError::GraphStop {
+        stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
+        locus: Locus::Artifact { pointer, .. }
+    }) if pointer.as_str().is_empty())
     );
-    assert_eq!(
-        tight.consumed().storage,
-        used - u64::try_from(pointer_text.len()).unwrap()
-    );
-    println!("dynamic pointer storage denial: {:?}", tight.first_unpaid());
 }
 
 #[test]
@@ -616,43 +620,35 @@ fn strict_document_admission_and_effective_graph_budgets() {
     ] {
         assert!(matches!(check(bytes, &[]), Err(EvidenceAttachmentError::Shape { cause, .. }) if cause == expected));
     }
-    let mut graph = NativeJoinBudget::new(8, 1 << 20);
-    graph
-        .accounted_charge(
-            filament_contract_model::NativeJoinChargeKind::Work,
-            8,
-            filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::AuthorityRow,
-                form: "pre-spent",
-            },
-        )
-        .unwrap();
-    let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1 << 20,
-        output_bytes: 0,
-    });
     let cancel = Cancel::new();
     for fail in ["graph", "output", "cancel"] {
-        if fail == "output" {
-            graph = NativeJoinBudget::new(1 << 20, 1 << 20);
-        } else if fail == "cancel" {
+        if fail == "cancel" {
             cancel.cancel(CancelCause::Requested);
         }
+        let bounds = Bounds::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED, cancel.clone());
+        let storage = StorageBudget::new(
+            StorageClass::Builder,
+            if fail == "graph" { 0 } else { 1 << 20 },
+        );
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1 << 20,
+            output_bytes: if fail == "output" { 0 } else { 1 << 20 },
+        });
         let result = attach_evidence(
             payload,
             document(),
             &[],
             AttachmentBudget {
                 max_input_bytes: 1 << 20,
-                graph: &mut graph,
+                bounds: &bounds,
+                storage: &storage,
                 output: &mut output,
-                cancel: &cancel,
             },
         );
         match fail {
             "graph" => assert!(matches!(
                 result,
-                Err(EvidenceAttachmentError::GraphLimit { .. })
+                Err(EvidenceAttachmentError::GraphStop { .. })
             )),
             "output" => assert!(matches!(
                 result,

@@ -137,6 +137,7 @@ pub(super) fn derive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::ProbabilityBounds;
     use ix_trace_rs::trace;
 
     #[trace("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]

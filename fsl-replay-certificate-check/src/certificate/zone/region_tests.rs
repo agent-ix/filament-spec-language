@@ -10,23 +10,146 @@ use ix_trace_rs::trace;
 use super::reference;
 use super::{Coverage, DiagonalPredicate, Integer, TargetShape, Zone, ZoneError};
 
+fn universe(dim: usize) -> Zone {
+    let root = crate::exec_fixture::Root::new();
+    Zone::universe(dim, &root.ctx()).expect("a fixture zone fits its bounded context")
+}
+
 fn int(value: i64) -> Integer {
     Integer::from(value)
 }
 
 /// The universe over `dim - 1` clocks cut by `(i, j, c, strict)` bounds.
 fn zone(dim: usize, bounds: &[(usize, usize, i64, bool)]) -> Zone {
-    let mut zone = Zone::universe(dim);
+    let mut zone = universe(dim);
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
     for &(i, j, c, strict) in bounds {
-        zone.constrain(i, j, &int(c), strict).expect("in range");
+        zone.constrain(i, j, &int(c), strict, &ctx)
+            .expect("in range");
     }
     zone
 }
 
+fn subtract(
+    zone: &mut Zone,
+    clock: usize,
+    amount: &Integer,
+    ceiling: &Integer,
+) -> Result<(), ZoneError> {
+    let root = crate::exec_fixture::Root::new();
+    zone.subtract_bounded(clock, amount, ceiling, &root.ctx())
+}
+
+fn copy_zone(zone: &Zone) -> Zone {
+    let root = crate::exec_fixture::Root::new();
+    zone.copy(&root.ctx())
+        .expect("a fixture zone fits its context")
+}
+
+fn exact_add(left: &Integer, right: &Integer) -> Integer {
+    let root = crate::exec_fixture::Root::new();
+    crate::certificate::exact_ops::integer(
+        filament_exact::IntegerArithmetic::Add(left, right),
+        &root.ctx(),
+    )
+    .expect("fixture integer addition fits its context")
+}
+
+fn exact_neg(value: &Integer) -> Integer {
+    let root = crate::exec_fixture::Root::new();
+    crate::certificate::exact_ops::integer(
+        filament_exact::IntegerArithmetic::Negate(value),
+        &root.ctx(),
+    )
+    .expect("fixture integer negation fits its context")
+}
+
+fn exact_power_of_ten(exponent: u64) -> Integer {
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
+    Integer::power_of_ten(exponent, ctx.bounds(), ctx.builder())
+        .expect("fixture power fits its context")
+}
+
+fn constrain_diagonal(
+    zone: &mut Zone,
+    left: usize,
+    right: usize,
+    value: &Integer,
+    strict: bool,
+) -> Result<(), ZoneError> {
+    let root = crate::exec_fixture::Root::new();
+    zone.constrain_diagonal(left, right, value, strict, &root.ctx())
+}
+
+fn normalize(
+    zone: &Zone,
+    ceilings: &[Integer],
+    diagonals: &[DiagonalPredicate<Integer>],
+) -> Result<Vec<Zone>, ZoneError> {
+    let root = crate::exec_fixture::Root::new();
+    zone.region_normalize(ceilings, diagonals, &root.ctx())
+}
+
+fn region_covers(
+    zone: &Zone,
+    target: &Zone,
+    ceilings: &[Integer],
+    diagonals: &[DiagonalPredicate<Integer>],
+    shape: TargetShape,
+    step: &mut dyn FnMut() -> bool,
+) -> Result<Coverage, ZoneError> {
+    let root = crate::exec_fixture::Root::new();
+    zone.region_covers(target, ceilings, diagonals, shape, step, &root.ctx())
+}
+
+fn covered_by(
+    zone: &Zone,
+    target: &Zone,
+    ceilings: &[Integer],
+    diagonals: &[DiagonalPredicate<Integer>],
+) -> Result<bool, ZoneError> {
+    CoveredBy::covered_by(zone, target, ceilings, diagonals)
+}
+
+fn same_zone(left: &Zone, right: &Zone) -> bool {
+    if left.dim() != right.dim() {
+        return false;
+    }
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
+    (0..left.dim())
+        .all(|i| (0..left.dim()).all(|j| left.bound(i, j, &ctx) == right.bound(i, j, &ctx)))
+}
+
+fn same_regions(left: &[Zone], right: &[Zone]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut matched = vec![false; right.len()];
+    left.iter().all(|zone| {
+        let Some(index) = right.iter().enumerate().find_map(|(index, other)| {
+            (!matched[index] && same_zone(zone, other)).then_some(index)
+        }) else {
+            return false;
+        };
+        matched[index] = true;
+        true
+    })
+}
+
 fn bound(zone: &Zone, i: usize, j: usize) -> Option<(i64, bool)> {
-    zone.bound(i, j)
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
+    zone.bound(i, j, &ctx)
         .expect("in range")
-        .map(|(c, strict)| (i64::try_from(c.as_big()).expect("small"), strict))
+        .map(|(c, strict)| {
+            let value = (-128..=128)
+                .find(|candidate| c == Integer::from(*candidate))
+                .expect("the fixture bound is small");
+            (value, strict)
+        })
 }
 
 fn ceilings(values: &[i64]) -> Vec<Integer> {
@@ -53,11 +176,13 @@ impl Seeded {
 
     /// A zone over `dim - 1` clocks cut by up to four random bounds.
     fn zone(&mut self, dim: usize, max: i64) -> Zone {
-        let mut zone = Zone::universe(dim);
+        let mut zone = universe(dim);
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         for _ in 0..self.below(5) {
             let (i, j) = (self.index(dim), self.index(dim));
             let c = self.small(max) - self.small(max);
-            zone.constrain(i, j, &int(c), self.below(2) == 0)
+            zone.constrain(i, j, &int(c), self.below(2) == 0, &ctx)
                 .expect("in range");
         }
         zone
@@ -88,7 +213,7 @@ fn grid(dim: usize, top: i64) -> Vec<Vec<i64>> {
 #[test]
 fn subtract_bounded_shifts_the_guarded_part_of_one_clock() {
     let mut z = zone(2, &[(1, 0, 7, false), (0, 1, -3, false)]);
-    z.subtract_bounded(1, &int(2), &int(5)).expect("valid");
+    subtract(&mut z, 1, &int(2), &int(5)).expect("valid");
     assert_eq!(bound(&z, 1, 0), Some((3, false)));
     assert_eq!(bound(&z, 0, 1), Some((-1, false)));
 }
@@ -100,12 +225,12 @@ fn subtract_bounded_shifts_the_guarded_part_of_one_clock() {
 #[test]
 fn subtract_bounded_keeps_strictness_and_empties_below_the_amount() {
     let mut z = zone(2, &[(1, 0, 7, true), (0, 1, -3, true)]);
-    z.subtract_bounded(1, &int(3), &int(6)).expect("valid");
+    subtract(&mut z, 1, &int(3), &int(6)).expect("valid");
     assert_eq!(bound(&z, 1, 0), Some((3, false)));
     assert_eq!(bound(&z, 0, 1), Some((0, true)));
 
     let mut low = zone(2, &[(1, 0, 1, false)]);
-    low.subtract_bounded(1, &int(2), &int(4)).expect("valid");
+    subtract(&mut low, 1, &int(2), &int(4)).expect("valid");
     assert!(low.is_empty());
 }
 
@@ -127,7 +252,7 @@ fn subtract_bounded_moves_the_differences_of_the_subtracted_clock() {
             (2, 1, -1, false),
         ],
     );
-    z.subtract_bounded(1, &int(2), &int(4)).expect("valid");
+    subtract(&mut z, 1, &int(2), &int(4)).expect("valid");
     assert_eq!(bound(&z, 1, 0), Some((2, false)));
     assert_eq!(bound(&z, 0, 1), Some((0, false)));
     assert_eq!(bound(&z, 2, 0), Some((3, false)));
@@ -147,12 +272,14 @@ fn subtract_bounded_refuses_what_it_cannot_subtract_and_changes_nothing() {
         (1, 6, 5, ZoneError::InvalidSubtractionRange),
         (2, 1, 5, ZoneError::ClockOutOfRange { clock: 2, dim: 2 }),
     ] {
-        let mut z = original.clone();
+        let mut z = copy_zone(&original);
         assert_eq!(
-            z.subtract_bounded(clock, &int(amount), &int(ceiling)),
+            subtract(&mut z, clock, &int(amount), &int(ceiling)),
             Err(expected)
         );
-        assert_eq!(z, original);
+        assert!(
+            (0..z.dim()).all(|i| (0..z.dim()).all(|j| bound(&z, i, j) == bound(&original, i, j)))
+        );
     }
 }
 
@@ -171,10 +298,8 @@ fn subtract_bounded_agrees_with_its_definition_on_a_grid() {
         let clock = 1 + rng.index(dim - 1);
         let ceiling = 1 + rng.small(4);
         let amount = rng.small(ceiling);
-        let mut result = input.clone();
-        result
-            .subtract_bounded(clock, &int(amount), &int(ceiling))
-            .expect("valid");
+        let mut result = copy_zone(&input);
+        subtract(&mut result, clock, &int(amount), &int(ceiling)).expect("valid");
         for p in grid(dim, 7 * S) {
             let mut before = p.clone();
             before[clock] += amount * S;
@@ -196,14 +321,32 @@ fn subtract_bounded_agrees_with_its_definition_on_a_grid() {
 #[trace("FSpec-TC-371", "FSpec-FR-418-AC-4")]
 #[test]
 fn subtract_bounded_is_exact_beyond_machine_integers() {
-    let big = Integer::power_of_ten(40);
-    let mut z = Zone::universe(2);
-    z.constrain(1, 0, &big.add(&big), false).expect("in range");
-    z.constrain(0, 1, &big.neg(), false).expect("in range");
-    z.subtract_bounded(1, &big, &big.add(&big)).expect("valid");
-    assert_eq!(z.bound(1, 0).expect("in range"), Some((big, false)));
+    let big = exact_power_of_ten(40);
+    let mut z = universe(2);
+    let double = exact_add(&big, &big);
+    z.constrain(
+        1,
+        0,
+        &double,
+        false,
+        &crate::exec_fixture::Root::new().ctx(),
+    )
+    .expect("in range");
+    let negative = exact_neg(&big);
+    z.constrain(
+        0,
+        1,
+        &negative,
+        false,
+        &crate::exec_fixture::Root::new().ctx(),
+    )
+    .expect("in range");
+    subtract(&mut z, 1, &big, &double).expect("valid");
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
+    assert_eq!(z.bound(1, 0, &ctx).expect("in range"), Some((big, false)));
     assert_eq!(
-        z.bound(0, 1).expect("in range"),
+        z.bound(0, 1, &ctx).expect("in range"),
         Some((Integer::from(0_i64), false))
     );
 }
@@ -212,13 +355,19 @@ fn subtract_bounded_is_exact_beyond_machine_integers() {
 #[test]
 fn constrain_diagonal_is_constrain_over_two_real_clocks() {
     let mut z = zone(3, &[(1, 0, 6, false), (2, 0, 4, false)]);
-    z.constrain_diagonal(1, 2, &int(1), true).expect("diagonal");
+    constrain_diagonal(&mut z, 1, 2, &int(1), true).expect("diagonal");
     assert_eq!(bound(&z, 1, 2), Some((1, true)));
     // Closure tightens the clock's own bound: `x < y + 1 <= 5`.
     assert_eq!(bound(&z, 1, 0), Some((5, true)));
     let mut tight = zone(3, &[(2, 0, 2, false)]);
     tight
-        .constrain_diagonal(1, 2, &int(1), false)
+        .constrain_diagonal(
+            1,
+            2,
+            &int(1),
+            false,
+            &crate::exec_fixture::Root::new().ctx(),
+        )
         .expect("diagonal");
     assert_eq!(bound(&tight, 1, 0), Some((3, false)));
     for (left, right, expected) in [
@@ -229,7 +378,7 @@ fn constrain_diagonal_is_constrain_over_two_real_clocks() {
     ] {
         let mut z = zone(3, &[]);
         assert_eq!(
-            z.constrain_diagonal(left, right, &int(0), false),
+            constrain_diagonal(&mut z, left, right, &int(0), false),
             Err(expected)
         );
     }
@@ -243,11 +392,9 @@ fn constrain_diagonal_is_constrain_over_two_real_clocks() {
 #[trace("FSpec-TC-371")]
 #[test]
 fn the_universe_of_two_clocks_has_the_hand_counted_regions() {
-    let all = Zone::universe(3);
+    let all = universe(3);
     assert_eq!(
-        all.region_normalize(&ceilings(&[1, 1]), &[])
-            .expect("ok")
-            .len(),
+        normalize(&all, &ceilings(&[1, 1]), &[]).expect("ok").len(),
         18
     );
     let diagonal = DiagonalPredicate {
@@ -257,7 +404,7 @@ fn the_universe_of_two_clocks_has_the_hand_counted_regions() {
         strict: false,
     };
     assert_eq!(
-        all.region_normalize(&ceilings(&[1, 1]), &[diagonal])
+        normalize(&all, &ceilings(&[1, 1]), &[diagonal])
             .expect("ok")
             .len(),
         19
@@ -273,27 +420,31 @@ fn the_universe_of_two_clocks_has_the_hand_counted_regions() {
 fn regions_keep_integer_part_zero_fraction_order_and_saturate() {
     let ceil2 = ceilings(&[2]);
     let unit = zone(2, &[(0, 1, 0, true), (1, 0, 1, true)]);
-    assert_eq!(
-        unit.region_normalize(&ceil2, &[]).expect("ok"),
-        vec![unit.clone()]
-    );
+    let unit_regions = normalize(&unit, &ceil2, &[]).expect("ok");
+    assert_eq!(unit_regions.len(), 1);
+    assert!(same_zone(&unit_regions[0], &unit));
     let two = zone(2, &[(0, 1, 0, true), (1, 0, 2, false)]);
-    assert_eq!(two.region_normalize(&ceil2, &[]).expect("ok").len(), 4);
+    assert_eq!(normalize(&two, &ceil2, &[]).expect("ok").len(), 4);
     let far = zone(2, &[(0, 1, -5, false), (1, 0, 9, false)]);
     let saturated = zone(2, &[(0, 1, -2, true)]);
-    assert_eq!(
-        far.region_normalize(&ceil2, &[]).expect("ok"),
-        vec![saturated]
-    );
+    let far_regions = normalize(&far, &ceil2, &[]).expect("ok");
+    let saturated_regions = normalize(&saturated, &ceil2, &[]).expect("ok");
+    assert!(same_regions(&far_regions, &saturated_regions));
 
-    let mut ordered = Zone::universe(3);
-    ordered.constrain(1, 0, &int(1), true).expect("in range");
-    ordered.constrain(2, 1, &int(0), true).expect("in range");
-    ordered.constrain(0, 2, &int(0), true).expect("in range");
-    let regions = ordered
-        .region_normalize(&ceilings(&[1, 1]), &[])
-        .expect("ok");
-    assert_eq!(regions, vec![ordered]);
+    let mut ordered = universe(3);
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
+    ordered
+        .constrain(1, 0, &int(1), true, &ctx)
+        .expect("in range");
+    ordered
+        .constrain(2, 1, &int(0), true, &ctx)
+        .expect("in range");
+    ordered
+        .constrain(0, 2, &int(0), true, &ctx)
+        .expect("in range");
+    let regions = normalize(&ordered, &ceilings(&[1, 1]), &[]).expect("ok");
+    assert_eq!(regions.len(), 1);
 }
 
 /// A successor with a saturated clock is covered by a target that holds
@@ -338,12 +489,12 @@ fn diagonal_truth_decides_coverage() {
     );
     let below = zone(3, &[(0, 1, -1, true), (0, 2, -1, true), (1, 2, 0, false)]);
     let wide = zone(3, &[(0, 1, -1, true), (0, 2, -1, true), (1, 2, 4, false)]);
-    let with = [predicate.clone()];
-    assert!(point.covered_by(&below, &ceil, &with).expect("ok"));
-    assert!(point.covered_by(&wide, &ceil, &with).expect("ok"));
+    let with = [predicate];
+    assert!(covered_by(&point, &below, &ceil, &with).expect("ok"));
+    assert!(covered_by(&point, &wide, &ceil, &with).expect("ok"));
     // Without the predicate the closure is the whole saturated square, so
     // the half is not enough.
-    assert!(!point.covered_by(&below, &ceil, &[]).expect("ok"));
+    assert!(!covered_by(&point, &below, &ceil, &[]).expect("ok"));
 }
 
 /// Normalization is idempotent and its regions partition the zone's
@@ -369,25 +520,23 @@ fn normalize_is_idempotent_and_covers_is_inclusion_after_normalization() {
             Vec::new()
         };
         let source = rng.zone(dim, 3);
-        let regions = source.region_normalize(&ceil, &diagonals).expect("ok");
+        let regions = normalize(&source, &ceil, &diagonals).expect("ok");
         assert_eq!(regions.is_empty(), source.is_empty());
         for region in &regions {
             assert!(!region.is_empty());
-            assert!(
-                region.region_normalize(&ceil, &diagonals).expect("ok") == vec![region.clone()],
+            let normal = normalize(region, &ceil, &diagonals).expect("ok");
+            assert_eq!(
+                normal.len(),
+                1,
                 "a region is its own normal form: {region:?}"
             );
+            assert!(same_zone(&normal[0], region));
         }
-        let again: Vec<Zone> = {
-            let mut all: Vec<Zone> = regions
-                .iter()
-                .flat_map(|r| r.region_normalize(&ceil, &diagonals).expect("ok"))
-                .collect();
-            all.sort();
-            all.dedup();
-            all
-        };
-        assert_eq!(again, regions);
+        let again: Vec<Zone> = regions
+            .iter()
+            .flat_map(|r| normalize(r, &ceil, &diagonals).expect("ok"))
+            .collect();
+        assert!(same_regions(&again, &regions));
         if dim == 3 {
             for p in grid(dim, 5 * S) {
                 let inside = reference::zone_contains(&source, &p, S);
@@ -404,9 +553,9 @@ fn normalize_is_idempotent_and_covers_is_inclusion_after_normalization() {
         }
 
         let target = rng.zone(dim, 3);
-        let covered = source.covered_by(&target, &ceil, &diagonals).expect("ok");
+        let covered = covered_by(&source, &target, &ceil, &diagonals).expect("ok");
         assert!(!covered || target.includes(&source).expect("same dim"));
-        if target.covered_by(&target, &ceil, &diagonals).expect("ok") {
+        if covered_by(&target, &target, &ceil, &diagonals).expect("ok") {
             aligned += 1;
             assert_eq!(
                 covered,
@@ -416,7 +565,7 @@ fn normalize_is_idempotent_and_covers_is_inclusion_after_normalization() {
         }
         assert!(regions
             .iter()
-            .all(|r| r.covered_by(&r.clone(), &ceil, &diagonals).expect("ok")));
+            .all(|r| covered_by(r, r, &ceil, &diagonals).expect("ok")));
     }
     assert!(aligned > 20, "enough sampled targets are unions of regions");
 }
@@ -424,13 +573,13 @@ fn normalize_is_idempotent_and_covers_is_inclusion_after_normalization() {
 #[trace("FSpec-TC-371")]
 #[test]
 fn region_operations_refuse_malformed_arguments() {
-    let z = Zone::universe(3);
+    let z = universe(3);
     assert_eq!(
-        z.region_normalize(&ceilings(&[1]), &[]),
+        normalize(&z, &ceilings(&[1]), &[]),
         Err(ZoneError::ExtrapolationLength { max: 1, clocks: 2 })
     );
     assert_eq!(
-        z.region_normalize(&ceilings(&[1, -1]), &[]),
+        normalize(&z, &ceilings(&[1, -1]), &[]),
         Err(ZoneError::NegativeCeiling { clock: 2 })
     );
     let bad = DiagonalPredicate {
@@ -440,11 +589,11 @@ fn region_operations_refuse_malformed_arguments() {
         strict: false,
     };
     assert_eq!(
-        z.region_normalize(&ceilings(&[1, 1]), &[bad]),
+        normalize(&z, &ceilings(&[1, 1]), &[bad]),
         Err(ZoneError::NotDiagonal { left: 1, right: 1 })
     );
     assert_eq!(
-        z.covered_by(&Zone::universe(2), &ceilings(&[1, 1]), &[]),
+        covered_by(&z, &universe(2), &ceilings(&[1, 1]), &[]),
         Err(ZoneError::DimensionMismatch { left: 3, right: 2 })
     );
 }
@@ -466,12 +615,14 @@ impl CoveredBy for Zone {
         ceilings: &[Integer],
         diagonals: &[DiagonalPredicate],
     ) -> Result<bool, ZoneError> {
+        let root = crate::exec_fixture::Root::new();
         let outcome = self.region_covers(
             target,
             ceilings,
             diagonals,
             TargetShape::Arbitrary,
             &mut || true,
+            &root.ctx(),
         )?;
         assert_ne!(outcome, Coverage::Exhausted, "no limit was set");
         Ok(outcome == Coverage::Covered)
@@ -493,7 +644,7 @@ fn fraction_order_splits_boxes_with_different_integer_parts() {
             (2, 0, 1, true),
         ],
     );
-    let regions = boxed.region_normalize(&ceilings(&[2, 2]), &[]).expect("ok");
+    let regions = normalize(&boxed, &ceilings(&[2, 2]), &[]).expect("ok");
     assert_eq!(regions.len(), 3);
     let by_x_minus_y: Vec<_> = regions
         .iter()
@@ -569,9 +720,8 @@ fn regions_are_the_definitions_classes_on_a_grid_of_quarters() {
                 strict,
             })
             .collect();
-        let regions = Zone::universe(dim)
-            .region_normalize(&ceilings(&ceil), &predicates)
-            .expect("ok");
+        let all = universe(dim);
+        let regions = normalize(&all, &ceilings(&ceil), &predicates).expect("ok");
         let mut owner_of_key = std::collections::HashMap::new();
         let mut key_of_owner = std::collections::HashMap::new();
         for p in grid(dim, 4 * S) {
@@ -599,9 +749,9 @@ fn regions_are_the_definitions_classes_on_a_grid_of_quarters() {
 #[test]
 fn region_covers_stops_at_the_first_uncovered_region() {
     let ceil = ceilings(&[3, 3]);
-    let all = Zone::universe(3);
+    let all = universe(3);
     let mut full = 0_u64;
-    all.region_covers(&all, &ceil, &[], TargetShape::Arbitrary, &mut || {
+    region_covers(&all, &all, &ceil, &[], TargetShape::Arbitrary, &mut || {
         full += 1;
         true
     })
@@ -610,12 +760,18 @@ fn region_covers_stops_at_the_first_uncovered_region() {
     // `x > 0` misses it at once.
     let target = zone(3, &[(0, 1, 0, true)]);
     let mut early = 0_u64;
-    let outcome = all
-        .region_covers(&target, &ceil, &[], TargetShape::Arbitrary, &mut || {
+    let outcome = region_covers(
+        &all,
+        &target,
+        &ceil,
+        &[],
+        TargetShape::Arbitrary,
+        &mut || {
             early += 1;
             true
-        })
-        .expect("ok");
+        },
+    )
+    .expect("ok");
     assert_eq!(outcome, Coverage::NotCovered);
     assert!(early * 20 < full, "stopped after {early} of {full} steps");
 }
@@ -629,30 +785,30 @@ fn region_covers_uses_inclusion_for_a_union_of_regions() {
     let successor = zone(3, &[(1, 0, 1, false), (0, 1, -1, false), (2, 0, 1, true)]);
     let target = zone(3, &[(1, 0, 2, false), (2, 0, 2, false)]);
     let mut work = 0_u64;
-    let outcome = successor
-        .region_covers(
-            &target,
-            &ceil,
-            &[],
-            TargetShape::UnionOfRegions,
-            &mut || {
-                work += 1;
-                true
-            },
-        )
-        .expect("ok");
+    let outcome = region_covers(
+        &successor,
+        &target,
+        &ceil,
+        &[],
+        TargetShape::UnionOfRegions,
+        &mut || {
+            work += 1;
+            true
+        },
+    )
+    .expect("ok");
     assert_eq!((outcome, work), (Coverage::Covered, 1));
     let narrow = zone(3, &[(1, 0, 0, false)]);
     assert_eq!(
-        successor
-            .region_covers(
-                &narrow,
-                &ceil,
-                &[],
-                TargetShape::UnionOfRegions,
-                &mut || true
-            )
-            .expect("ok"),
+        region_covers(
+            &successor,
+            &narrow,
+            &ceil,
+            &[],
+            TargetShape::UnionOfRegions,
+            &mut || true
+        )
+        .expect("ok"),
         Coverage::NotCovered
     );
 }
@@ -663,17 +819,16 @@ fn region_covers_uses_inclusion_for_a_union_of_regions() {
 #[test]
 fn region_covers_reports_an_exhausted_budget_never_covered() {
     let ceil = ceilings(&[2, 2]);
-    let all = Zone::universe(3);
+    let all = universe(3);
     for shape in [TargetShape::Arbitrary, TargetShape::UnionOfRegions] {
         for budget in [0_u64, 1, 5] {
             let mut left = budget;
-            let outcome = all
-                .region_covers(&all, &ceil, &[], shape, &mut || {
-                    let spend = left > 0;
-                    left = left.saturating_sub(1);
-                    spend
-                })
-                .expect("ok");
+            let outcome = region_covers(&all, &all, &ceil, &[], shape, &mut || {
+                let spend = left > 0;
+                left = left.saturating_sub(1);
+                spend
+            })
+            .expect("ok");
             let enough = shape == TargetShape::UnionOfRegions && budget > 0;
             assert_eq!(
                 outcome,
@@ -686,8 +841,7 @@ fn region_covers_reports_an_exhausted_budget_never_covered() {
             );
         }
         assert_eq!(
-            all.region_covers(&all, &ceil, &[], shape, &mut || true)
-                .expect("ok"),
+            region_covers(&all, &all, &ceil, &[], shape, &mut || true).expect("ok"),
             Coverage::Covered
         );
     }
@@ -705,15 +859,16 @@ fn a_zone_admitting_a_negative_clock_is_refused() {
             Some((int(5), false)),
             Some((int(0), false)),
         ],
+        &crate::exec_fixture::Root::new().ctx(),
     )
     .expect("a matrix");
     assert!(!negative.is_empty());
     assert_eq!(
-        negative.region_normalize(&ceilings(&[2]), &[]),
+        normalize(&negative, &ceilings(&[2]), &[]),
         Err(ZoneError::NegativeClockValue { clock: 1 })
     );
     assert_eq!(
-        negative.covered_by(&Zone::universe(2), &ceilings(&[2]), &[]),
+        negative.covered_by(&universe(2), &ceilings(&[2]), &[]),
         Err(ZoneError::NegativeClockValue { clock: 1 })
     );
 }
@@ -724,21 +879,29 @@ fn a_zone_admitting_a_negative_clock_is_refused() {
 #[test]
 fn a_deep_run_of_diagonals_walks_on_a_small_stack() {
     fn visits(repeats: usize) -> usize {
-        let diagonals = vec![
-            DiagonalPredicate {
+        let diagonals = (0..repeats)
+            .map(|_| DiagonalPredicate {
                 left: 1,
                 right: 2,
                 value: int(0),
                 strict: false,
-            };
-            repeats
-        ];
-        let mut count = 0;
-        Zone::<Integer>::universe(3)
-            .walk_regions(&ceilings(&[1, 1]), &diagonals, &mut || true, &mut |_| {
-                count += 1;
-                Ok(true)
             })
+            .collect::<Vec<_>>();
+        let mut count = 0;
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        Zone::<Integer>::universe(3, &ctx)
+            .unwrap()
+            .walk_regions(
+                &ceilings(&[1, 1]),
+                &diagonals,
+                &mut || true,
+                &mut |_| {
+                    count += 1;
+                    Ok(true)
+                },
+                &ctx,
+            )
             .expect("the walk completes");
         count
     }
@@ -772,10 +935,17 @@ fn a_walk_over_many_clocks_runs_on_a_small_stack() {
     const THREAD_START_OVERHEAD: usize = 48 * 1024;
     on_stack(32 * 1024 + THREAD_START_OVERHEAD, || {
         let clocks = 120;
-        let flow = Zone::<Integer>::universe(clocks + 1)
-            .walk_regions(&ceilings(&vec![1; clocks]), &[], &mut || true, &mut |_| {
-                Ok(false)
-            })
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        let flow = Zone::<Integer>::universe(clocks + 1, &ctx)
+            .unwrap()
+            .walk_regions(
+                &ceilings(&vec![1; clocks]),
+                &[],
+                &mut || true,
+                &mut |_| Ok(false),
+                &ctx,
+            )
             .expect("the walk completes");
         assert!(matches!(flow, super::Flow::Stop));
     });

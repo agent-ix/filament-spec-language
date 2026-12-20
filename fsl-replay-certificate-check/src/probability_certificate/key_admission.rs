@@ -236,6 +236,8 @@ impl filament_canonical::Reservation for ProbabilityKeyAdmission<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::ProbabilityBounds;
+    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits;
     use ix_trace_rs::trace;
 
     #[trace("FR-204-AC-45")]

@@ -13,13 +13,14 @@ use filament_eval_corpus::{
     AdmissionCode, AdmissionRefusal, CaseAdmission, CaseRecord, Dependency, PackageId, Source,
     SourceLabels, SourceRef,
 };
-use filament_exact::{Cancel, Integer, LimitKind, NodeKey, ScalarLimits, Value};
+use filament_exact::{Cancel, Integer, LimitKind, NodeKey, Value, ValueLimits};
+use fsl_foundation::Setting;
 use fsl_replay::spine::{
-    self, default_accounting, CheckedUnit, DependencyInput, ParseRequest, SpineLimits,
-    SuppliedLibrary,
+    self, CheckedUnit, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
 use fsl_replay::WitnessValue;
 use fsl_replay::{compile_package, CompileUnit, ReplayLimits, SourceIdentity, StageLimits};
+use fsl_replay_base::limits::ValueLimitsExt;
 
 /// The manifest name every corpus unit compiles under.
 const PACKAGE_NAME: &str = "evaluator-corpus";
@@ -31,7 +32,7 @@ pub(crate) struct Admitted {
     name: String,
     identity: NodeKey,
     arguments: Vec<Value>,
-    limits: ScalarLimits,
+    limits: ValueLimits,
 }
 
 impl Admitted {
@@ -56,7 +57,7 @@ impl Admitted {
     }
 
     /// The case's scalar limits: FR-100's defaults, with the case's overrides.
-    pub(crate) fn limits(&self) -> ScalarLimits {
+    pub(crate) fn limits(&self) -> ValueLimits {
         self.limits
     }
 }
@@ -199,25 +200,24 @@ fn wire(value: &WitnessValue) -> serde_json::Value {
 
 /// The limits of a case: FR-100's defaults for every counter, with the
 /// case's own entries applied.
-pub(crate) fn scalar_limits(case: &BTreeMap<LimitKind, u64>) -> ScalarLimits {
-    let mut limits = default_accounting();
+pub(crate) fn value_limits(case: &BTreeMap<LimitKind, u64>) -> ValueLimits {
+    let mut limits = fsl_replay_base::limits::default_value_limits();
     for (kind, amount) in case {
-        let slot = match kind {
-            LimitKind::IntegerBits => &mut limits.integer_bits,
-            LimitKind::DecimalDigits => &mut limits.decimal_digits,
-            LimitKind::ScaleExpansion => &mut limits.scale_expansion,
-            LimitKind::TextInputBytes => &mut limits.text_input_bytes,
-            LimitKind::TextScalars => &mut limits.text_scalars,
-            LimitKind::NormalizedScalars => &mut limits.normalized_scalars,
-            LimitKind::UnitEdges => &mut limits.unit_edges,
-            LimitKind::ValueOccurrences => &mut limits.value_occurrences,
-            LimitKind::WorkUnits => &mut limits.work_units,
-            LimitKind::ResultUnits => &mut limits.result_units,
-            LimitKind::ProjectionBytes => &mut limits.projection_bytes,
-            // `load` refuses it: it is no `filament.value.accounting/v1` counter.
+        let setting = match kind {
+            LimitKind::IntegerBits => Setting::ValueIntegerBits,
+            LimitKind::DecimalDigits => Setting::ValueDecimalDigits,
+            LimitKind::ScaleExpansion => Setting::ValueScaleExpansion,
+            LimitKind::TextInputBytes => Setting::ValueTextInputBytes,
+            LimitKind::TextScalars => Setting::ValueTextScalars,
+            LimitKind::NormalizedScalars => Setting::ValueNormalizedScalars,
+            LimitKind::UnitEdges => Setting::ValueUnitEdges,
+            LimitKind::ValueOccurrences => Setting::ValueValueOccurrences,
+            // These are obsolete paid-work/result/projection counters and do
+            // not map onto the bounded value limits.
+            LimitKind::WorkUnits | LimitKind::ResultUnits | LimitKind::ProjectionBytes => continue,
             LimitKind::LiveOccurrences => continue,
         };
-        *slot = *amount;
+        let _ = limits.set_bound(setting, *amount);
     }
     limits
 }
@@ -314,7 +314,7 @@ impl CaseAdmission for StdAdmission {
             name: members.function.clone(),
             identity,
             arguments,
-            limits: scalar_limits(&members.limits),
+            limits: value_limits(&members.limits),
         })
     }
 }

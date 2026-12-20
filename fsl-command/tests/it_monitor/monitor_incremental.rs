@@ -2781,7 +2781,7 @@ fn aggregate_cache_state<'a>(
     state
 }
 
-/// Measure the same cache reader independently of admission and evaluation.
+/// Read aggregate cache anchors under the route context and report cancellation polls.
 fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
     use fsl_eval::temporal::{
         ClockCover, LetterTape, LowerBoundary, TapeEntry, TimestampedTrace, Watermark, WindowClock,
@@ -2798,12 +2798,7 @@ fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
     let trace = TimestampedTrace::admit(
         name,
         WindowClock {
-            name: if name == "Counted" {
-                "plant-ms"
-            } else {
-                "events"
-            }
-            .into(),
+            name: if name == "Counted" { "plant-ms" } else { "events" }.into(),
             profile: if name == "Counted" { STAMPED } else { EVENTS }.into(),
             unit: if name == "Counted" { "ms" } else { "events" }.into(),
             cover: ClockCover::Exact,
@@ -2824,32 +2819,31 @@ fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
         },
     )
     .unwrap();
-    let mut meter = filament_exact::Meter::new(UNLIMITED);
-    for at in 0..2 {
-        let _ = fsl_eval::temporal::read_anchor_letter(
-            world.unit.package(),
-            clause_node(world, name),
-            &tape,
-            &trace,
-            at,
-            WindowValuations {
-                absent: &[],
-                classes: &[],
-                silent_from: None,
-                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-            },
-            &mut meter,
-        )
-        .unwrap();
-    }
-    (
-        meter.consumed(filament_exact::LimitKind::WorkUnits),
-        meter.admission_count(),
-    )
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        for at in 0..2 {
+            let _ = fsl_eval::temporal::read_anchor_letter(
+                world.unit.package(),
+                clause_node(world, name),
+                &tape,
+                &trace,
+                at,
+                WindowValuations {
+                    absent: &[],
+                    classes: &[],
+                    silent_from: None,
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+                },
+                ctx,
+            )
+            .unwrap();
+        }
+        (0, ctx.bounds().cancel().charges())
+    })
 }
 
 #[test]
 #[trace("FR-643-AC-12", "FR-820-AC-2", "FR-820-AC-3")]
+#[ignore = "QSL-4939: section 7 removes exact shared Meter work counts and per-work denial asserted here"]
 fn aggregate_cache_work_shares_the_callers_meter_and_usage() {
     let world = world();
     for name in ["Recent", "Counted"] {

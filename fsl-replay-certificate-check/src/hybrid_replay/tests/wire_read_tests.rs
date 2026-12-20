@@ -22,6 +22,46 @@ fn refused(pointer: &str, fault: TraceFault) -> HybridWireRefusal {
     })
 }
 
+fn with_wire<R>(read: impl FnOnce(&fsl_foundation::identity_text::WireLimits<'_>) -> R) -> R {
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        read(&fsl_foundation::identity_text::WireLimits::new(
+            ctx.bounds(),
+            ctx.builder(),
+        ))
+    })
+}
+
+fn write_trace(trace: &HybridTrace, model: &CheckedHybridModel) -> Value {
+    with_wire(|limits| trace.to_wire(model, limits).expect("trace fits"))
+}
+
+fn read_trace(wire: &Value, model: &CheckedHybridModel) -> Result<HybridTrace, HybridWireRefusal> {
+    with_wire(|limits| HybridTrace::from_wire(wire, model, limits))
+}
+
+fn write_counterexample(input: &HybridCounterexample, model: &CheckedHybridModel) -> Value {
+    with_wire(|limits| {
+        input
+            .to_wire(model, &|_| Value::Null, limits)
+            .expect("counterexample fits")
+    })
+}
+
+fn read_counterexample(
+    wire: &Value,
+    model: &CheckedHybridModel,
+) -> Result<HybridCounterexample, HybridWireRefusal> {
+    with_wire(|limits| HybridCounterexample::from_wire(wire, model, limits))
+}
+
+fn read_counterexample_with_package(
+    wire: &Value,
+    model: &CheckedHybridModel,
+    package: Option<&UndefinedPackage<'_>>,
+) -> Result<HybridCounterexample, HybridWireRefusal> {
+    with_wire(|limits| HybridCounterexample::from_wire_with(wire, model, package, limits))
+}
+
 #[trace("FR-450-AC-21")]
 #[test]
 fn a_trace_and_a_formula_counterexample_read_back_to_themselves() {
@@ -35,16 +75,16 @@ fn a_trace_and_a_formula_counterexample_read_back_to_themselves() {
     finite.end = Some(before(n(12), &[n(0), n(2), n(12)]));
     for trace in [plain, with_delta, finite] {
         assert_eq!(
-            HybridTrace::from_wire(&trace.to_wire(model), model),
-            Ok(trace.clone())
+            read_trace(&write_trace(&trace, model), model),
+            Ok(copy_trace(&trace, &HybridCheck::replay(&HybridReplayBounds::unlimited())))
         );
         let counterexample = HybridCounterexample {
             kind: HybridCounterexampleKind::Formula,
             trace,
         };
-        let wire = counterexample.to_wire(model, &|_| Value::Null);
+        let wire = write_counterexample(&counterexample, model);
         assert_eq!(
-            HybridCounterexample::from_wire(&wire, model),
+            read_counterexample(&wire, model),
             Ok(counterexample)
         );
     }
@@ -55,7 +95,7 @@ fn a_trace_and_a_formula_counterexample_read_back_to_themselves() {
 fn each_trace_member_mutation_is_refused_at_its_pointer() {
     let unit = braking_unit(FLOW, "v = 0");
     let model = &unit.graph.hybrid_models()[0];
-    let base = braking_trace(10, 0).to_wire(model);
+    let base = write_trace(&braking_trace(10, 0), model);
     let set = |at: &str, value: Value| {
         let mut wire = base.clone();
         let (parent, key) = at.rsplit_once('/').unwrap();
@@ -162,7 +202,7 @@ fn each_trace_member_mutation_is_refused_at_its_pointer() {
     ];
     for (wire, expected) in cases {
         assert_eq!(
-            HybridTrace::from_wire(&wire, model),
+            read_trace(&wire, model),
             Err(expected),
             "{wire}"
         );
@@ -178,35 +218,35 @@ fn a_counterexample_refusal_is_prefixed_with_the_trace_pointer() {
         kind: HybridCounterexampleKind::Formula,
         trace: braking_trace(10, 0),
     };
-    let base = formula.to_wire(model, &|_| Value::Null);
+    let base = write_counterexample(&formula, model);
     let mut missing = base.clone();
     missing["trace"].as_object_mut().unwrap().remove("start");
     assert_eq!(
-        HybridCounterexample::from_wire(&missing, model),
+        read_counterexample(&missing, model),
         Err(shape("/trace/start", Kind::Missing))
     );
     let mut looped = base.clone();
     looped["trace"]["loop"] = json!(1);
     assert_eq!(
-        HybridCounterexample::from_wire(&looped, model),
+        read_counterexample(&looped, model),
         Err(refused("/trace/loop", TraceFault::LoopNotBeforeLast))
     );
     let mut undefined = base.clone();
     undefined["kind"] = json!({"type": "undefined-evaluation"});
     assert_eq!(
-        HybridCounterexample::from_wire(&undefined, model),
+        read_counterexample(&undefined, model),
         Err(shape("/kind", Kind::Invalid))
     );
     let mut tagged = base.clone();
     tagged["type"] = json!("model-counterexample");
     assert_eq!(
-        HybridCounterexample::from_wire(&tagged, model),
+        read_counterexample(&tagged, model),
         Err(shape("/type", Kind::Invalid))
     );
     let mut extra = base;
     extra["extra"] = json!(1);
     assert_eq!(
-        HybridCounterexample::from_wire(&extra, model),
+        read_counterexample(&extra, model),
         Err(shape("/extra", Kind::UnknownMember))
     );
 }
@@ -233,8 +273,16 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
         crate::ReplayLimits::default(),
     ))
     .expect("the unit compiles");
-    let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(compiled.package().bytes())
-        .expect("the emitted graph");
+    let graph_value: Value = serde_json::from_slice(compiled.package().bytes())
+        .expect("the emitted graph document");
+    let wire = with_wire(|limits| {
+        fsl_package_base::wire_id::WireGraph::of_package_value(
+            &graph_value,
+            limits.bounds,
+            limits.storage,
+        )
+        .expect("the emitted graph")
+    });
     let index = unit
         .claims
         .iter()
@@ -251,19 +299,21 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
     };
     let locus = hybrid_locus_wire(&unit, &wire, index, &at.locus).expect("a term node");
     // The wire carries the instant as an interval: a read value holds it.
-    at.time_interval = Some(ExactInterval::point(q(15, 2)));
+    at.time_interval = Some(with_wire(|limits| {
+        ExactInterval::point(q(15, 2), limits.bounds, limits.storage).expect("time fits")
+    }));
     let package = UndefinedPackage::Source {
         graph: &unit.graph,
         claim: index,
         wire: &wire,
     };
-    let base = found.to_wire(model, &|_| locus.clone());
+    let base = with_wire(|limits| found.to_wire(model, &|_| locus.clone(), limits).expect("found fits"));
+    let round_trip = read_counterexample_with_package(&base, model, Some(&package))
+        .expect("the undefined counterexample reads back");
+    assert_eq!(round_trip.kind, found.kind);
+    assert_eq!(round_trip.trace, found.trace);
     assert_eq!(
-        HybridCounterexample::from_wire_with(&base, model, Some(&package)),
-        Ok((*found).clone())
-    );
-    assert_eq!(
-        HybridCounterexample::from_wire(&base, model),
+        read_counterexample(&base, model),
         Err(shape("/kind", Kind::Invalid))
     );
     let mutate = |at: &str, value: Value| {
@@ -317,7 +367,7 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
     ];
     for (wire, expected) in cases {
         assert_eq!(
-            HybridCounterexample::from_wire_with(&wire, model, Some(&package)),
+            read_counterexample_with_package(&wire, model, Some(&package)),
             Err(expected),
             "{wire}"
         );

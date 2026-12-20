@@ -5,8 +5,8 @@ use crate::support::refinement_cas::{self, Variant};
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary};
 use fsl_replay::{
-    AccountingLimits, EvaluatedValue, Identifier, InputSettlement, QualifiedName, ReplayLimits,
-    ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
+    EvaluatedValue, Identifier, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage,
+    ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
     StateEnvironment,
 };
 use ix_trace_rs::trace;
@@ -226,7 +226,7 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "actual-refinement-replay".into(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: AccountingLimits::default().0,
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

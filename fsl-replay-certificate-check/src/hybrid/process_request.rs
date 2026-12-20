@@ -611,18 +611,18 @@ impl HybridProcessRequest {
             _ => HybridProcessRequestRefusal::PackageRefused,
         })?;
         let mut items = Vec::new();
-        items
-            .try_reserve_exact(admitted_items.len())
-            .map_err(|_| {
-                HybridProcessRequestRefusal::Stopped(Box::new(filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: admitted_items
-                            .len()
-                            .saturating_mul(size_of::<AdmittedHybridProcessItem>()),
-                    },
-                )))
-            })?;
-        for ((request_index, budget, options), claim) in admitted_items.into_iter().zip(&hybrids.claims) {
+        items.try_reserve_exact(admitted_items.len()).map_err(|_| {
+            HybridProcessRequestRefusal::Stopped(Box::new(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: admitted_items
+                        .len()
+                        .saturating_mul(size_of::<AdmittedHybridProcessItem>()),
+                },
+            )))
+        })?;
+        for ((request_index, budget, options), claim) in
+            admitted_items.into_iter().zip(&hybrids.claims)
+        {
             let claim = ReadHybridClaim {
                 node: claim.node.clone(),
                 claim: claim

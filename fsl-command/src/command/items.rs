@@ -601,11 +601,18 @@ pub(super) fn run_bytes(
                     }
                     _ => None,
                 };
+                let clause_accounting = match batch_selection.as_ref() {
+                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
+                        Some(request.accounting)
+                    }
+                    _ => None,
+                };
                 batch_slots.push((
                     slot,
                     call_output.take(),
                     clause_selection,
                     clause_output_owner,
+                    clause_accounting,
                 ));
                 batch_selections.push(*batch_selection);
             }
@@ -655,7 +662,7 @@ pub(super) fn run_bytes(
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
-        for ((slot, call_output, clause_selection, clause_output_owner), outcome) in
+        for ((slot, call_output, clause_selection, clause_output_owner, clause_accounting), outcome) in
             batch_slots.into_iter().zip(batch.items)
         {
             let execution = match (outcome, call_output, clause_selection) {
@@ -665,7 +672,11 @@ pub(super) fn run_bytes(
                     Some(selection),
                 ) => match clause_output_owner {
                     Some(mut owner) => ItemExecution::Run(Box::new(super::output::clause_report(
-                        *report, &selection, &mut owner,
+                        *report,
+                        &selection,
+                        &mut owner,
+                        clause_accounting.unwrap_or_else(fsl_replay::spine::default_accounting),
+                        settle.cancel,
                     ))),
                     None => return Err(RunCause::ItemsFault),
                 },

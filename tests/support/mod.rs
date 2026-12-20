@@ -100,19 +100,6 @@ pub(crate) fn observation_producer() -> filament_observation::AdmittedStaticBund
         .expect("caller admits producer")
 }
 
-#[allow(
-    dead_code,
-    unused_imports,
-    reason = "each root binary uses the part of the shared support its modules need"
-)]
-#[path = "admitted_charge.rs"]
-mod admitted_charge;
-#[allow(
-    unused_imports,
-    reason = "only some root binaries use the charge points"
-)]
-pub(crate) use admitted_charge::admitted_charge_points;
-
 /// A checked-package document's JSON in its resolved form: every FR-322
 /// operand slot a node holds replaced by the graph index its row names, so a
 /// node's ids are comparable across nodes and edits keep their meaning.

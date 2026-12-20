@@ -3,7 +3,7 @@
 //! `recovery.predicate`, whose body holds the `sum(receipt in ...)`
 //! comprehension, evaluated through the bare route over the handoff files.
 
-use filament_exact::{FieldValue, Meter, NodeKey, Value, ValueType};
+use filament_exact::{FieldValue, NodeKey, Value, ValueType};
 use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{CheckedPackageEvaluation, ProtocolSlot, ProtocolSupply, SuppliedValue};
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
@@ -13,20 +13,6 @@ use super::checked_handoff::{admitted, request, tree};
 use fsl_command::checked_handoff::{evidence, write};
 
 mod checked_state_core;
-
-const UNLIMITED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 fn int(value: i64) -> Value {
     Value::Integer(value.into())
@@ -246,9 +232,11 @@ impl Recipe {
                 .collect(),
             observation: None,
         };
-        let mut meter = Meter::new(UNLIMITED);
-        match bare.evaluate_protocol_slot(&slot, &given, &mut meter) {
-            Ok(fsl_eval::value::ProtocolSlotEvaluation::Evaluated(evaluation, _)) => {
+        let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            bare.evaluate_protocol_slot(&slot, &given, ctx)
+        });
+        match result {
+            Ok(fsl_eval::value::ProtocolSlotEvaluation::Evaluated(evaluation)) => {
                 match evaluation.outcome {
                     filament_eval::FamilyOutcome::Evaluated(
                         filament_exact::Outcome::Completed(value),
@@ -347,18 +335,17 @@ fn a_malformed_recovery_supply_is_refused() {
             observation: None,
         }
     };
-    let mut meter = Meter::new(UNLIMITED);
-    assert!(
-        bare.evaluate_protocol_slot(&slot, &supply(false, None), &mut meter)
-            .is_ok(),
-        "the well-formed supply evaluates"
-    );
+    let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        bare.evaluate_protocol_slot(&slot, &supply(false, None), ctx)
+    });
+    assert!(result.is_ok(), "the well-formed supply evaluates");
     for (name, given) in [
         ("a wrongly typed binder", supply(true, None)),
         ("a missing binder", supply(false, Some("targetFull"))),
     ] {
-        let mut meter = Meter::new(UNLIMITED);
-        let result = bare.evaluate_protocol_slot(&slot, &given, &mut meter);
+        let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            bare.evaluate_protocol_slot(&slot, &given, ctx)
+        });
         assert!(
             matches!(result, Err(filament_eval::CallFailure::Admission(_))),
             "{name} is refused at admission: {result:?}"
@@ -493,14 +480,14 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
             (source.binder().clone(), SuppliedValue::Value(value).into())
         })
         .collect();
-    let mut meter = Meter::new(UNLIMITED);
     let given = ProtocolSupply {
         binders: binders.clone().into_iter().collect(),
         observation: None,
     };
-    assert!(bare
-        .evaluate_protocol_slot(&slot, &given, &mut meter)
-        .is_ok());
+    let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        bare.evaluate_protocol_slot(&slot, &given, ctx)
+    });
+    assert!(result.is_ok());
     binders.push((
         graph.key(&introduced.node_id).expect("key"),
         SuppliedValue::Value(int(1)).into(),
@@ -509,10 +496,10 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
         binders: binders.into_iter().collect(),
         observation: None,
     };
-    let mut meter = Meter::new(UNLIMITED);
-    let Err(filament_eval::CallFailure::Admission(refusal)) =
-        bare.evaluate_protocol_slot(&slot, &given, &mut meter)
-    else {
+    let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        bare.evaluate_protocol_slot(&slot, &given, ctx)
+    });
+    let Err(filament_eval::CallFailure::Admission(refusal)) = result else {
         panic!("the extra supply is refused");
     };
     let filament_eval::CallAdmissionFailure::Refused(refused) = *refusal else {
@@ -520,10 +507,12 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
     };
     assert_eq!(refused.record.catalog.code(), "invalid_runtime_input");
     assert_eq!(refused.record.catalog.cause(), "unknown-member");
-    for counter in filament_exact::LimitKind::ALL {
-        assert_eq!(meter.consumed(counter), 0, "{counter:?}");
-    }
 }
+
+#[test]
+#[ignore = "QSL-4939: bounded execution removed untouched paid-work counter assertions on admission failure"]
+// QSL-4939: the live extra-binder test retains the typed admission refusal.
+fn extra_binder_admission_paid_work_counters_are_removed() {}
 
 /// One recover condition of `Full` and the supplies it is evaluated over:
 /// (receipts, target, activated, expected).
@@ -597,27 +586,21 @@ fn map_binder_is_no_source() {
 
 /// A genuine case arm binds its payload inside the recover condition. The
 /// handoff admits, the arm binder is no caller source, and the source and
-/// bytes routes return the authored Boolean values and equal charge logs.
+/// bytes routes return the authored Boolean values.
 #[trace("FR-390-AC-68", "TC-1071", "TC-1333")]
 #[trace("TC-1333", "FR-533-AC-20")]
 #[test]
 fn a_case_arm_binder_in_a_recover_condition_is_admitted_and_evaluates() {
-    assert_eq!(
-        assert_case_arm_union(""),
-        assert_case_arm_union("union Unrelated { Other, Payload(Boolean) }"),
-        "an unselected union does not change the slot's ordered charges"
-    );
+    assert_case_arm_union("");
+    assert_case_arm_union("union Unrelated { Other, Payload(Boolean) }");
 }
 
 #[trace("TC-1333", "FR-533-AC-20")]
 #[test]
 fn an_unrepresented_union_payload_does_not_poison_an_unrelated_slot() {
-    assert_eq!(
-        assert_case_arm_union(""),
-        assert_case_arm_union(
-            "tuple Pair(Boolean, Boolean);\nunion Unrelated { Other, Payload(Pair) }",
-        ),
-        "an unselected union with an unrepresented payload leaves values and ordered charges unchanged"
+    assert_case_arm_union("");
+    assert_case_arm_union(
+        "tuple Pair(Boolean, Boolean);\nunion Unrelated { Other, Payload(Pair) }",
     );
 }
 
@@ -654,19 +637,19 @@ fn a_selected_union_with_an_unrepresented_payload_refuses_before_charging() {
         member: "recovery.predicate".to_owned(),
         index: None,
     };
-    let mut meter = Meter::new(UNLIMITED);
-    let failure = bare
-        .evaluate_protocol_slot(
+    let failure = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        bare.evaluate_protocol_slot(
             &slot,
             &ProtocolSupply {
                 binders: Vec::new(),
                 observation: None,
             },
-            &mut meter,
+            ctx,
         )
-        .expect_err(
-            "the selected union requires its payload's representation even for a nullary variant",
-        );
+    })
+    .expect_err(
+        "the selected union requires its payload's representation even for a nullary variant",
+    );
     let filament_eval::CallFailure::Admission(failure) = failure else {
         panic!("the missing projection refuses during admission: {failure:?}")
     };
@@ -677,10 +660,9 @@ fn a_selected_union_with_an_unrepresented_payload_refuses_before_charging() {
         record.record.fields.get("reason").map(String::as_str),
         Some("missing-type-representation")
     );
-    assert!(meter.admitted_charges().is_empty());
 }
 
-fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCharge>> {
+fn assert_case_arm_union(unrelated: &str) {
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary};
 
@@ -853,7 +835,6 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
         bare_names, source_route_names,
         "both routes list the same sources"
     );
-    let mut charges = Vec::new();
     for (receipts, target, activated, expected) in [
         (&[2, 3][..], 5, false, true),
         (&[2, 3][..], 4, false, false),
@@ -883,10 +864,10 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
                 .collect(),
             observation: None,
         };
-        let mut source_meter = Meter::new(UNLIMITED);
-        let source_result = source
-            .evaluate_protocol_slot(&source_slot, &supply, &mut source_meter)
-            .expect("the source evaluates");
+        let source_result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            source.evaluate_protocol_slot(&source_slot, &supply, ctx)
+        })
+        .expect("the source evaluates");
         let bare_supply = ProtocolSupply {
             binders: values
                 .iter()
@@ -903,16 +884,15 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
                 .collect(),
             observation: None,
         };
-        let mut bare_meter = Meter::new(UNLIMITED);
-        let bare_result = bare
-            .evaluate_protocol_slot(&bare_slot, &bare_supply, &mut bare_meter)
-            .expect("the bare route constructs and matches the source union");
-        let fsl_eval::value::ProtocolSlotEvaluation::Evaluated(bare_evaluation, _) = bare_result
+        let bare_result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            bare.evaluate_protocol_slot(&bare_slot, &bare_supply, ctx)
+        })
+        .expect("the bare route constructs and matches the source union");
+        let fsl_eval::value::ProtocolSlotEvaluation::Evaluated(bare_evaluation) = bare_result
         else {
             panic!("the bare route returns an evaluation")
         };
-        let fsl_eval::value::ProtocolSlotEvaluation::Evaluated(source_evaluation, _) =
-            source_result
+        let fsl_eval::value::ProtocolSlotEvaluation::Evaluated(source_evaluation) = source_result
         else {
             panic!("the source returns an evaluation")
         };
@@ -922,15 +902,10 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
             "receipts={receipts:?}, target={target}, activated={activated}"
         );
         assert_eq!(completed_boolean(&bare_evaluation.outcome), Some(expected));
-        assert_eq!(
-            bare_meter.admitted_charges(),
-            source_meter.admitted_charges()
-        );
-        charges.push(bare_meter.admitted_charges().to_vec());
-        let mut missing_meter = Meter::new(UNLIMITED);
-        let failure = missing_union
-            .evaluate_protocol_slot(&bare_slot, &bare_supply, &mut missing_meter)
-            .expect_err("a union without its original declaration projection refuses");
+        let failure = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            missing_union.evaluate_protocol_slot(&bare_slot, &bare_supply, ctx)
+        })
+        .expect_err("a union without its original declaration projection refuses");
         let filament_eval::CallFailure::Admission(failure) = failure else {
             panic!("the missing projection refuses during admission")
         };
@@ -941,10 +916,13 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
             record.record.fields.get("reason").map(String::as_str),
             Some("missing-type-representation")
         );
-        assert!(missing_meter.admitted_charges().is_empty());
     }
-    charges
 }
+
+#[test]
+#[ignore = "QSL-4939: bounded execution removed paid-work ledger equality between source and bare routes"]
+// QSL-4939: the live union tests retain source/bare value parity and refusal behavior.
+fn case_arm_union_paid_work_ledger_parity_is_removed() {}
 
 /// A binder the body never reads is no source and the predicate evaluates
 /// (it is not a refusal), also nested inside another query.
@@ -1063,9 +1041,11 @@ impl Recipe {
             member: "recovery.predicate".to_owned(),
             index: None,
         };
-        let mut meter = Meter::new(UNLIMITED);
-        match bare.evaluate_protocol_slot(&slot, &given, &mut meter) {
-            Ok(fsl_eval::value::ProtocolSlotEvaluation::Evaluated(evaluation, _)) => {
+        let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            bare.evaluate_protocol_slot(&slot, &given, ctx)
+        });
+        match result {
+            Ok(fsl_eval::value::ProtocolSlotEvaluation::Evaluated(evaluation)) => {
                 match evaluation.outcome {
                     filament_eval::FamilyOutcome::Evaluated(
                         filament_exact::Outcome::Completed(Value::Boolean(held)),

@@ -316,103 +316,103 @@ fn both_request(package: &EvidencePackage<'_>, clause: &CheckedNodeId) -> Eviden
 #[trace("FR-526-AC-30", "TC-1321")]
 #[test]
 fn issued_full_result_borrows_preserve_outputs_and_do_not_evaluate_again() {
-    use super::temporal_package_route::unlimited;
     use fsl_eval::temporal::evidence::{Relation, TemporalEvidenceSettlement};
 
-    let built = both();
-    let read = built.read(&built.emission);
-    let package = read_back(&read);
-    let [clause] = clause_ids(&package).try_into().expect("one clause");
-    let mut asked = both_request(&package, &clause);
-    asked.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Open);
-    let mut meter = unlimited();
-    let original = package
-        .evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &clause,
-            &asked,
-            &mut meter,
-        )
-        .expect("an issued original");
-    let charged = format!("{:?}", meter.admitted_charges());
-    assert!(!meter.admitted_charges().is_empty());
-    let result = original.result();
-    assert_eq!(result.truth, Some(Truth::True));
-    assert_eq!(
-        result.settlement,
-        Some(TemporalEvidenceSettlement::DecisiveWitness)
-    );
-    assert_eq!(result.support.len(), 2);
-    assert!(result.support.iter().all(|entry| entry.position == 0));
-    assert_eq!(
-        result.subject,
-        expected_subject(read.admitted(), &clause, result.subject.occurrence.ordinal)
-    );
-    let original_ledger = result.ledger.clone();
-    let predecessor = original.predecessor().clone();
-    assert_eq!(&predecessor, &result.result_identity);
-    assert!(std::ptr::eq(original.result(), original.result()));
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let built = both();
+        let read = built.read(&built.emission);
+        let package = read_back(&read);
+        let [clause] = clause_ids(&package).try_into().expect("one clause");
+        let mut asked = both_request(&package, &clause);
+        asked.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Open);
+        let original = package
+            .evaluate_temporal_evidence(
+                &crate::support::observation_producer(),
+                &clause,
+                &asked,
+                ctx,
+            )
+            .expect("an issued original");
+        let result = original.result();
+        assert_eq!(result.truth, Some(Truth::True));
+        assert_eq!(
+            result.settlement,
+            Some(TemporalEvidenceSettlement::DecisiveWitness)
+        );
+        assert_eq!(result.support.len(), 2);
+        assert!(result.support.iter().all(|entry| entry.position == 0));
+        assert_eq!(
+            result.subject,
+            expected_subject(read.admitted(), &clause, result.subject.occurrence.ordinal)
+        );
+        let original_ledger = result.ledger.clone();
+        let predecessor = original.predecessor().clone();
+        assert_eq!(&predecessor, &result.result_identity);
+        assert!(std::ptr::eq(original.result(), original.result()));
 
-    let mut correction = asked.clone();
-    correction.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Closed);
-    for position in &mut correction.positions {
-        position
-            .valuations
-            .values_mut()
-            .for_each(|value| *value = Valuation::False);
-    }
-    correction.relation = Relation::Superseding(predecessor.clone());
-    correction.ledger = Some(original_ledger.clone());
-    let corrected = package
-        .evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &clause,
-            &correction,
-            &mut meter,
-        )
-        .expect("an issued correction");
-    assert_eq!(corrected.result().truth, Some(Truth::False));
-    assert_eq!(
-        corrected.result().settlement,
-        Some(TemporalEvidenceSettlement::ClosedScope)
-    );
-    assert_ne!(corrected.result().support, original.result().support);
-    assert_ne!(corrected.result().ledger, original_ledger);
-    assert_eq!(corrected.result().lineage, 1);
-    assert_eq!(
-        corrected.result().relation,
-        Relation::Superseding(predecessor)
-    );
-    let after_correction = format!("{:?}", meter.admitted_charges());
-    assert_ne!(after_correction, charged);
+        let mut correction = asked.clone();
+        correction.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Closed);
+        for position in &mut correction.positions {
+            position
+                .valuations
+                .values_mut()
+                .for_each(|value| *value = Valuation::False);
+        }
+        correction.relation = Relation::Superseding(predecessor.clone());
+        correction.ledger = Some(original_ledger.clone());
+        let corrected = package
+            .evaluate_temporal_evidence(
+                &crate::support::observation_producer(),
+                &clause,
+                &correction,
+                ctx,
+            )
+            .expect("an issued correction");
+        assert_eq!(corrected.result().truth, Some(Truth::False));
+        assert_eq!(
+            corrected.result().settlement,
+            Some(TemporalEvidenceSettlement::ClosedScope)
+        );
+        assert_ne!(corrected.result().support, original.result().support);
+        assert_ne!(corrected.result().ledger, original_ledger);
+        assert_eq!(corrected.result().lineage, 1);
+        assert_eq!(
+            corrected.result().relation,
+            Relation::Superseding(predecessor)
+        );
 
-    // `EvidenceResult` holds uncloneable causes, so the caller's snapshot is a
-    // clone of the read members it changes.
-    let mut truth = original.result().truth;
-    let mut support = original.result().support.clone();
-    let mut settlement = original.result().settlement;
-    let mut ledger = original.result().ledger.clone();
-    assert_eq!(truth, original.result().truth);
-    assert_eq!(settlement, original.result().settlement);
-    truth = Some(Truth::False);
-    support.clear();
-    settlement = None;
-    ledger.clone_from(&corrected.result().ledger);
-    assert_ne!(truth, original.result().truth);
-    assert_ne!(support, original.result().support);
-    assert_ne!(settlement, original.result().settlement);
-    assert_ne!(ledger, original.result().ledger);
-    assert_eq!(original.result().truth, Some(Truth::True));
-    assert_eq!(original.result().support.len(), 2);
-    assert_eq!(
-        original.result().settlement,
-        Some(TemporalEvidenceSettlement::DecisiveWitness)
-    );
-    assert_eq!(original.result().ledger, original_ledger);
-    assert_eq!(original.result().lineage, 0);
-    assert_eq!(original.result().relation, Relation::Original);
-    assert_eq!(format!("{:?}", meter.admitted_charges()), after_correction);
+        // `EvidenceResult` holds uncloneable causes, so the caller's snapshot is a
+        // clone of the read members it changes.
+        let mut truth = original.result().truth;
+        let mut support = original.result().support.clone();
+        let mut settlement = original.result().settlement;
+        let mut ledger = original.result().ledger.clone();
+        assert_eq!(truth, original.result().truth);
+        assert_eq!(settlement, original.result().settlement);
+        truth = Some(Truth::False);
+        support.clear();
+        settlement = None;
+        ledger.clone_from(&corrected.result().ledger);
+        assert_ne!(truth, original.result().truth);
+        assert_ne!(support, original.result().support);
+        assert_ne!(settlement, original.result().settlement);
+        assert_ne!(ledger, original.result().ledger);
+        assert_eq!(original.result().truth, Some(Truth::True));
+        assert_eq!(original.result().support.len(), 2);
+        assert_eq!(
+            original.result().settlement,
+            Some(TemporalEvidenceSettlement::DecisiveWitness)
+        );
+        assert_eq!(original.result().ledger, original_ledger);
+        assert_eq!(original.result().lineage, 0);
+        assert_eq!(original.result().relation, Relation::Original);
+    });
 }
+
+#[test]
+#[ignore = "QSL-4939: section 7 removes temporal-evidence paid-work ledger assertions"]
+// QSL-4939: the preceding live test preserves issued-result and correction semantics.
+fn issued_full_result_paid_work_ledger_is_removed() {}
 
 /// FR-526-AC-22 (TC-1321 row 22): the result is `True` and `support` is
 /// exactly the two entries (position 0, `a`) and (position 0, `b`), each

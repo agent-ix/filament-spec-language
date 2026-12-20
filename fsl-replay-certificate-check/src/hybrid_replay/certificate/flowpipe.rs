@@ -235,13 +235,21 @@ fn forced_flow_end(
         };
         let zero = zero();
         let upper = matches!(op, CompareOp::Le | CompareOp::Eq)
-            && at_least(endpoint[i].lower.as_ref(), limit.upper.as_ref(), Ordering::Less)?
+            && at_least(
+                endpoint[i].lower.as_ref(),
+                limit.upper.as_ref(),
+                Ordering::Less,
+            )?
             && match rate.lower.as_ref() {
                 Some(r) => meter.compare(r, &zero)? == Ordering::Greater,
                 None => false,
             };
         let lower = matches!(op, CompareOp::Ge | CompareOp::Eq)
-            && at_least(endpoint[i].upper.as_ref(), limit.lower.as_ref(), Ordering::Greater)?
+            && at_least(
+                endpoint[i].upper.as_ref(),
+                limit.lower.as_ref(),
+                Ordering::Greater,
+            )?
             && match rate.upper.as_ref() {
                 Some(r) => meter.compare(r, &zero)? == Ordering::Less,
                 None => false,
@@ -436,7 +444,13 @@ pub(super) fn check(
         for (t, transition) in mode.transitions.iter().enumerate() {
             let target = &mx.modes[transition.target];
             let mut scope: Vec<usize> = Vec::new();
-            for (k, sample) in lay.s.iter().enumerate().take(dwell.last + 1).skip(dwell.first) {
+            for (k, sample) in lay
+                .s
+                .iter()
+                .enumerate()
+                .take(dwell.last + 1)
+                .skip(dwell.first)
+            {
                 if meter.compare(&sample.0, horizon)? != Ordering::Greater {
                     meter.growth(&mut scope, 1)?;
                     scope.push(k);

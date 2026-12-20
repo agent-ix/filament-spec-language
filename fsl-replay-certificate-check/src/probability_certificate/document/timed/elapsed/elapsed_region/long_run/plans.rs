@@ -804,6 +804,7 @@ pub(super) fn fire_at_current(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use filament_exact::Integer;
     use fsl_eval::simulation::model::ClockValuation;
     use ix_trace_rs::trace;

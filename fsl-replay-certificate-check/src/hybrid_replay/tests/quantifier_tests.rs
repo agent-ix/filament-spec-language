@@ -61,7 +61,7 @@ fn exists_within(body: &Exp, at: &ExactReal, steps: u64) -> Result<bool, HybridR
     };
     let bounds = limited(steps);
     let meter = HybridCheck::replay(&bounds);
-    Section::new(at, &meter)
+    Section::new(at, &meter)?
         .has_witness(body, &env)
         .map(|(found, _)| found)
 }
@@ -87,7 +87,7 @@ fn cube_root_of_four() -> ExactReal {
     let [root] = roots.as_slice() else {
         panic!("one real root: {roots:?}");
     };
-    root.clone()
+    with_meter(|meter| root.copy(meter)).expect("the root fits")
 }
 
 /// `x * x = t` has a real solution exactly where `t >= 0`, at rational and
@@ -107,7 +107,8 @@ fn a_square_has_a_real_root_exactly_where_it_is_not_negative() {
         (n(-1), false),
         (q(-1, 1000), false),
     ] {
-        assert_eq!(exists_at(&body, &rational(at.clone())), expected, "{at:?}");
+        let label = format!("{at:?}");
+        assert_eq!(exists_at(&body, &rational(at)), expected, "{label}");
     }
     let two = roots_over(&Poly::new(vec![n(-2), n(0), n(1)]), n(-2), n(2));
     let [negative, positive] = two.as_slice() else {
@@ -147,7 +148,8 @@ fn a_solution_at_one_irrational_instant_is_found_and_no_neighbour_has_one() {
     );
     assert!(exists_at(&body, &cube_root_of_four()));
     for near in [q(3, 2), q(8, 5), q(1587, 1000), q(1588, 1000), n(4), n(0)] {
-        assert!(!exists_at(&body, &rational(near.clone())), "{near:?}");
+        let label = format!("{near:?}");
+        assert!(!exists_at(&body, &rational(near)), "{label}");
     }
 }
 
@@ -539,7 +541,9 @@ fn root_isolation_steps_past_the_first_radii() {
     ]);
     let bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
     let meter = HybridCheck::replay(&bounds);
-    let roots = Section::new(&rational(n(0)), &meter).roots(&square);
+    let roots = Section::new(&rational(n(0)), &meter)
+        .expect("the section admits")
+        .roots(&square);
     assert_eq!(roots.expect("unlimited").len(), 2);
 }
 
@@ -575,7 +579,11 @@ fn nonlinear_lasso(third: bool) -> HybridTrace {
     } else {
         vec![n(0), n(0)]
     };
-    let mut end = zero.clone();
+    let mut end = if third {
+        vec![n(0), n(0), n(0)]
+    } else {
+        vec![n(0), n(0)]
+    };
     end[0] = n(1);
     HybridTrace {
         start: state(0, n(0), &zero),
@@ -757,7 +765,9 @@ fn cad_actual_trace_zero_divisor_retains_the_undefined_cause_and_locus() {
 fn coupled_solver_result(trace: &HybridTrace) -> crate::hybrid::SolverResult {
     crate::hybrid::SolverResult {
         method: crate::hybrid::SolverMethod::FlowpipeOutwardRounded,
-        outcome: crate::hybrid::SolverOutcome::Unknown(Some(Box::new(trace.clone()))),
+        outcome: crate::hybrid::SolverOutcome::Unknown(Some(Box::new(with_meter(|meter| {
+            super::copy_trace(trace, meter)
+        })))),
         coverage: crate::hybrid::SolverCoverage::Inductive,
     }
 }
@@ -794,7 +804,7 @@ fn cad_replay_step_bound_is_deterministic_and_both_provider_paths_settle_incompl
     };
     let claimed = HybridCounterexample {
         kind: HybridCounterexampleKind::Formula,
-        trace: lasso.clone(),
+        trace: with_meter(|meter| super::copy_trace(&lasso, meter)),
     };
     let provider =
         HybridSettlement::from_provider_counterexample(&unit, checked, claimed, bounds).unwrap();
@@ -850,7 +860,7 @@ fn cad_actual_undefined_trace_settles_refuted_through_both_provider_paths() {
     let provider = HybridSettlement::from_provider_counterexample(
         &unit,
         checked,
-        (*found).clone(),
+        with_meter(|meter| super::copy_counterexample(&found, meter)),
         super::super::check::OwnedBounds::unlimited().bounds(),
     )
     .unwrap();
@@ -868,6 +878,9 @@ fn cad_actual_undefined_trace_settles_refuted_through_both_provider_paths() {
             settled.value.native_value(),
             TerminalValue::Refuted
         ));
-        assert_eq!(settled.counterexample, Some((*found).clone()));
+        assert_eq!(
+            settled.counterexample,
+            Some(with_meter(|meter| super::copy_counterexample(&found, meter)))
+        );
     }
 }

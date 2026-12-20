@@ -64,6 +64,8 @@ pub mod measurement_support;
 mod task_candidates;
 #[cfg(test)]
 mod exec_fixture;
+#[cfg(test)]
+pub(crate) use fsl_replay_spine::route;
 /// Read plugin evidence and the base result vocabulary.
 pub mod proof_result {
     pub(crate) use fsl_replay_base::proof_result::*;
@@ -292,7 +294,14 @@ mod timed_fixture_tests {
     #[test]
     fn prepared_fixture_cannot_suppress_an_excluded_clock_guard() {
         let document = timed_world::document(&["x"], &[("read", &[])]);
-        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            fsl_model_intake::package_input(
+                [document.as_slice()],
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .unwrap()
+        });
         let prepare = |lower| {
             let body = format!(
                 "{}pre ReadReady using v on M::Call::read {{ self.x >= {lower} ms or self.phase > 0 }}\n",

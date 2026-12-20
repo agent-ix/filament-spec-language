@@ -45,9 +45,7 @@ use fsl_eval::smt::{
 use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
-use super::alethe::{
-    read_proof, read_query, Interrupt, Meter, Proof, ProofOutcome, Query, Reading,
-};
+use super::alethe::{read_proof, read_query, Interrupt, Proof, ProofOutcome, Query, Reading};
 use super::closure::CertificateRejection;
 use super::exact_ops::{self, LentRoute, Settle as _};
 use super::zone_certificate::CertificateCheckLimits;
@@ -84,7 +82,9 @@ impl SmtProofBasis {
             Self::BoundedComplete { depth } => {
                 fsl_replay_base::proof_result::ProofBasis::BoundedComplete { depth }
             }
-            Self::Inductive { depth } => fsl_replay_base::proof_result::ProofBasis::Inductive { depth },
+            Self::Inductive { depth } => {
+                fsl_replay_base::proof_result::ProofBasis::Inductive { depth }
+            }
         }
     }
 }
@@ -214,17 +214,10 @@ impl Budget<'_, '_> {
         })
     }
 
-    /// The kernel stop an interrupted proof check names: a refused count
-    /// already recorded its halt in `recorded`.
-    fn interrupted(
-        &self,
-        interrupt: Interrupt,
-        recorded: Option<Halt>,
-        fault: &'static str,
-    ) -> Halt {
+    /// The bounded context's stop when a proof operation is interrupted.
+    fn interrupted(&self, interrupt: Interrupt) -> Halt {
         match interrupt {
             Interrupt::Stopped(stop) => self.kernel(stop),
-            Interrupt::Refused => recorded.unwrap_or_else(|| proof_fault(fault)),
         }
     }
 
@@ -662,28 +655,14 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_, '_>) -> Result<SmtProofC
     for part in parts {
         let Some(query) = &part.query else { continue };
         budget.bytes(part.carried.proof.len())?;
-        let mut stop = None;
-        let mut count = |count| match budget.edges(count) {
-            Ok(()) => true,
-            Err(halt) => {
-                stop = Some(halt);
-                false
-            }
-        };
-        let read = read_proof(
-            &part.carried.proof,
-            query,
-            &mut Meter::new(&budget.exec, &mut count),
-        );
+        let read = budget
+            .exec
+            .read(|ctx| read_proof(&part.carried.proof, query, ctx));
         let read = match read {
             Reading::Read(proof) => Some(proof),
             Reading::Malformed => None,
             Reading::Interrupted(interrupt) => {
-                return Err(budget.interrupted(
-                    interrupt,
-                    stop,
-                    "a stopped proof read names its stop",
-                ));
+                return Err(budget.interrupted(interrupt));
             }
         };
         let Some(proof) = read else {
@@ -692,6 +671,7 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_, '_>) -> Result<SmtProofC
                 CertificateLocus::Query { part: part.part },
             ));
         };
+        budget.edges(proof.edges())?;
         proofs.push((part.part, query, proof));
     }
     if let Some((part, _, _)) = proofs.iter().find(|(_, _, proof)| proof.len() == 0) {
@@ -701,23 +681,11 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_, '_>) -> Result<SmtProofC
         ));
     }
     for (part, query, proof) in &proofs {
-        let mut stop = None;
-        let mut count = |count| match budget.edges(count) {
-            Ok(()) => true,
-            Err(halt) => {
-                stop = Some(halt);
-                false
-            }
-        };
-        let invalid = proof.invalid_step(query, &mut Meter::new(&budget.exec, &mut count));
+        let invalid = budget.exec.read(|ctx| proof.invalid_step(query, ctx));
         let invalid = match invalid {
             Ok(invalid) => invalid,
             Err(interrupt) => {
-                return Err(budget.interrupted(
-                    interrupt,
-                    stop,
-                    "a stopped polynomial check names its stop",
-                ));
+                return Err(budget.interrupted(interrupt));
             }
         };
         if let Some(index) = invalid {
@@ -744,23 +712,11 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_, '_>) -> Result<SmtProofC
         let Some((_, query, proof)) = checked.next() else {
             return Err(proof_fault("every encodable part has a proof"));
         };
-        let mut stop = None;
-        let mut count = |count| match budget.edges(count) {
-            Ok(()) => true,
-            Err(halt) => {
-                stop = Some(halt);
-                false
-            }
-        };
-        let outcome = proof.outcome(query, &mut Meter::new(&budget.exec, &mut count));
+        let outcome = budget.exec.read(|ctx| proof.outcome(query, ctx));
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(interrupt) => {
-                return Err(budget.interrupted(
-                    interrupt,
-                    stop,
-                    "a stopped polynomial check names its stop",
-                ));
+                return Err(budget.interrupted(interrupt));
             }
         };
         if let ProofOutcome::Unverifiable { step } = outcome {

@@ -30,7 +30,7 @@ fn call(
         &Call::new(
             function.to_owned(),
             arguments,
-            spine::default_accounting(),
+            fsl_replay_base::limits::default_value_limits(),
             Default::default(),
         ),
         &ObjectEnvironment::default(),

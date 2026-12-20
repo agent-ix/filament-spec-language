@@ -11,6 +11,7 @@ use filament_checked::model::task::Workload;
 use filament_exact::CancelCause;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
+pub(crate) use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};

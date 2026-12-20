@@ -3676,6 +3676,7 @@ fn run_extracted_clause_bytes(
     }
     let request =
         read_clause_run_request_bytes(directory, bytes, Some(dependent_bytes), overrides, cancel)?;
+    let accounting = request.accounting;
     require_interpreter(execution_backend)?;
     let (extraction, map) = extraction_record(&request.source, &value)?;
     let selection = request.selection.clone();
@@ -3691,8 +3692,16 @@ fn run_extracted_clause_bytes(
             reason: error.to_string(),
         }
     })?;
-    output::clause_report_with_extraction(report, &selection, extraction, &map, &mut output_owner)
-        .map(Some)
+    output::clause_report_with_extraction(
+        report,
+        &selection,
+        extraction,
+        &map,
+        &mut output_owner,
+        accounting,
+        cancel,
+    )
+    .map(Some)
 }
 
 #[derive(serde::Deserialize)]
@@ -7410,6 +7419,7 @@ fn execute_lowering(
         emit_output_bytes,
     } = prepared;
     let selection = request.selection.clone();
+    let accounting = request.accounting;
     let report = match &behaviours {
         Some((initial, max_steps)) => fsl_replay::spine::run_temporal_behaviours_with_cancel(
             request, initial, *max_steps, cancel,
@@ -7443,7 +7453,7 @@ fn execute_lowering(
                 }
             }
             let mut output_owner = package_run::output_owner(emit_output_bytes);
-            return output::clause_report(report, &selection, &mut output_owner);
+            return output::clause_report(report, &selection, &mut output_owner, accounting, cancel);
         }
     };
     let record = tl::lower(valuation, &source, &lowering)?;
@@ -7515,6 +7525,7 @@ fn execute_prepared(
                 emit_output_bytes,
             } = *prepared;
             let selection = request.selection.clone();
+            let accounting = request.accounting;
             // The source map is kept on every clause run: it is an Arc clone of the
             // emission's map, and JSON rendering never reads it, so only text
             // witness lines pay for it.
@@ -7531,7 +7542,13 @@ fn execute_prepared(
                 reason: error.to_string(),
             })?;
             let mut output_owner = package_run::output_owner(emit_output_bytes);
-            let mut result = output::clause_report(report, &selection, &mut output_owner)?;
+            let mut result = output::clause_report(
+                report,
+                &selection,
+                &mut output_owner,
+                accounting,
+                settle.cancel,
+            )?;
             result.sources = sources.with_source_map(source_map);
             return Ok(result);
         }

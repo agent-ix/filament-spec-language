@@ -2,7 +2,9 @@
 //! Test-only route roots: finite value limits, a live byte owner and the
 //! caller's cancellation handle, the way a production route root builds them.
 
+use filament_eval::StorageLimits;
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+use fsl_eval::{context::StorageSettings, EvalContext};
 use fsl_foundation::exec::{Exec, StorageOwner};
 
 /// Finite value limits generous enough for every fixture in this crate.
@@ -58,5 +60,21 @@ impl Root {
     pub(crate) fn exec(&self) -> Exec<'_> {
         let budget = StorageBudget::new(StorageClass::Retained, self.retained_bytes);
         Exec::route_root(&self.bounds, StorageOwner::new(budget, RETAINED_SETTING))
+    }
+
+    /// The evaluator context for a fixture route, with storage owned under
+    /// the same retained-byte allowance as its route root.
+    pub(crate) fn ctx(&self) -> EvalContext<'_> {
+        EvalContext::route_root(
+            &self.bounds,
+            StorageLimits {
+                pending_bytes: self.retained_bytes,
+                builder_bytes: self.retained_bytes,
+            },
+            StorageSettings {
+                builder: RETAINED_SETTING,
+                pending: RETAINED_SETTING,
+            },
+        )
     }
 }

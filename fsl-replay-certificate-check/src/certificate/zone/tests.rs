@@ -13,40 +13,64 @@ use crate::exec_fixture::Root;
 use super::reference::{self, RawZone, RefBound, Update};
 use super::{Integer, Zone, ZoneError};
 
+fn universe(dim: usize) -> Zone {
+    let root = Root::new();
+    Zone::universe(dim, &root.ctx()).expect("a fixture zone fits its bounded context")
+}
+
+fn same_zone(left: &Zone, right: &Zone, ctx: &fsl_eval::context::EvalContext<'_>) -> bool {
+    left.dim() == right.dim()
+        && (0..left.dim())
+            .all(|i| (0..left.dim()).all(|j| left.bound(i, j, ctx) == right.bound(i, j, ctx)))
+}
+
+fn large_power_of_two(ctx: &fsl_eval::context::EvalContext<'_>, shift: usize) -> Integer {
+    let two = Integer::from(2_i64);
+    (0..shift).fold(Integer::one(), |value, _| {
+        crate::certificate::exact_ops::integer(
+            filament_exact::IntegerArithmetic::Multiply(&value, &two),
+            ctx,
+        )
+        .expect("the fixture's exact context admits the power")
+    })
+}
+
 #[test]
 fn reindex_preserves_relations_and_can_split_a_clock_block() {
-    let mut zone = Zone::universe(3);
-    zone.constrain(1, 0, &Integer::from(4_i64), false)
+    let root = Root::new();
+    let ctx = root.ctx();
+    let mut zone = universe(3);
+    zone.constrain(1, 0, &Integer::from(4_i64), false, &ctx)
         .expect("x is a clock");
-    zone.constrain(2, 1, &Integer::from(-2_i64), false)
+    zone.constrain(2, 1, &Integer::from(-2_i64), false, &ctx)
         .expect("y is a clock");
-    let split = zone.reindex(&[0, 1, 2, 1]).expect("all clocks exist");
+    let split = zone.reindex(&[0, 1, 2, 1], &ctx).expect("all clocks exist");
     assert_eq!(split.dim(), 4);
     assert!(
         !split.is_empty(),
         "reindexing must preserve a non-empty zone"
     );
     assert_eq!(
-        split.bound(3, 1).expect("in range"),
+        split.bound(3, 1, &ctx).expect("in range"),
         Some((Integer::from(0_i64), false))
     );
     assert_eq!(
-        split.bound(1, 3).expect("in range"),
+        split.bound(1, 3, &ctx).expect("in range"),
         Some((Integer::from(0_i64), false))
     );
     assert_eq!(
-        split.bound(2, 1).expect("in range"),
+        split.bound(2, 1, &ctx).expect("in range"),
         Some((Integer::from(-2_i64), false))
     );
 
-    let appended = zone.append_zero_clocks(2);
+    let appended = zone.append_zero_clocks(2, &ctx).unwrap();
     assert_eq!(appended.dim(), 5);
     assert_eq!(
-        appended.bound(3, 0).expect("in range"),
+        appended.bound(3, 0, &ctx).expect("in range"),
         Some((Integer::from(0_i64), false))
     );
     assert_eq!(
-        appended.bound(4, 0).expect("in range"),
+        appended.bound(4, 0, &ctx).expect("in range"),
         Some((Integer::from(0_i64), false))
     );
 }
@@ -119,6 +143,8 @@ fn grid(dim: usize, top: i64) -> Vec<Vec<i64>> {
 fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
     const S: i64 = 3;
     const TOP: i64 = 6 * S;
+    let root = Root::new();
+    let ctx = root.ctx();
     let mut rng = Seeded(0x5eed_0700);
     let mut outcomes = [0_u32; 2];
     for _ in 0..600 {
@@ -126,7 +152,7 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
         let points = grid(dim, TOP);
         let raw = rng.raw(dim, 4);
         let mut zone: Zone = raw.to_zone();
-        zone.close();
+        zone.close(&ctx).unwrap();
         let in_zone: Vec<bool> = points.iter().map(|p| raw.contains(p, S)).collect();
         for (p, expected) in points.iter().zip(&in_zone) {
             assert_eq!(
@@ -152,9 +178,9 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
         } else {
             RefBound::Le(c)
         };
-        let mut constrained = zone.clone();
+        let mut constrained = zone.copy(&ctx).unwrap();
         constrained
-            .constrain(i, j, &Integer::from(c), is_strict)
+            .constrain(i, j, &Integer::from(c), is_strict, &ctx)
             .expect("indices in range");
         for (p, inside) in points.iter().zip(&in_zone) {
             assert_eq!(
@@ -164,7 +190,7 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
             );
         }
 
-        let mut elapsed = zone.clone();
+        let mut elapsed = zone.copy(&ctx).unwrap();
         elapsed.up();
         let up = raw.up_constraints();
         for p in &points {
@@ -178,8 +204,8 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
         if dim > 1 {
             let x = 1 + rng.below(dim as u64 - 1) as usize;
             let v = rng.constant(2).abs();
-            let mut reset = zone.clone();
-            reset.reset(x, &Integer::from(v)).expect("a clock");
+            let mut reset = zone.copy(&ctx).unwrap();
+            reset.reset(x, &Integer::from(v), &ctx).expect("a clock");
             let expected = raw.reset_constraints(x, v);
             for p in &points {
                 assert_eq!(
@@ -192,7 +218,7 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
 
         let other_raw = rng.raw(dim, 4);
         let mut other: Zone = other_raw.to_zone();
-        other.close();
+        other.close(&ctx).unwrap();
         let in_other: Vec<bool> = points.iter().map(|p| other_raw.contains(p, S)).collect();
         let grid_included = in_other.iter().zip(&in_zone).all(|(o, z)| !o || *z);
         assert_eq!(
@@ -213,7 +239,7 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
             .map(|_| (rng.below(3) > 0).then(|| rng.constant(4)))
             .collect();
         let covered = zone
-            .alu_covered_by(&other, &reference::lu_of::<Integer>(&lower, &upper))
+            .alu_covered_by(&other, &reference::lu_of::<Integer>(&lower, &upper), &ctx)
             .expect("matching shapes");
         // Every point of the zone is simulated by some point of the target;
         // the target's points range over a finer grid so a strict bound
@@ -259,41 +285,58 @@ fn tc_700_checker_zone_agrees_with_the_reference_on_a_grid() {
 #[trace("TC-685", "FR-230-AC-20")]
 #[test]
 fn carried_clock_updates_are_simultaneous_and_have_an_exact_preimage() {
-    let mut before = Zone::zero(4);
+    let root = Root::new();
+    let ctx = root.ctx();
+    let mut before = Zone::zero(4, &ctx).unwrap();
     before
-        .reset(1, &Integer::from(2_i64))
+        .reset(1, &Integer::from(2_i64), &ctx)
         .expect("x is a clock");
     before
-        .reset(2, &Integer::from(7_i64))
+        .reset(2, &Integer::from(7_i64), &ctx)
         .expect("y is a clock");
     before
-        .reset(3, &Integer::from(9_i64))
+        .reset(3, &Integer::from(9_i64), &ctx)
         .expect("z is a clock");
 
     let carries = [(1, 2)];
     let resets = [(2, Integer::from(5_i64))];
-    let mut after = before.clone();
+    let mut after = before.copy(&ctx).unwrap();
     after
-        .assign_clocks(&carries, &resets)
+        .assign_clocks(&carries, &resets, &ctx)
         .expect("valid model clock updates");
-    assert_eq!(after.bound(1, 0), Ok(Some((Integer::from(7_i64), false))));
-    assert_eq!(after.bound(0, 1), Ok(Some((Integer::from(-7_i64), false))));
-    assert_eq!(after.bound(2, 0), Ok(Some((Integer::from(5_i64), false))));
-    assert_eq!(after.bound(0, 2), Ok(Some((Integer::from(-5_i64), false))));
-    assert_eq!(after.bound(3, 0), Ok(Some((Integer::from(9_i64), false))));
+    assert_eq!(
+        after.bound(1, 0, &ctx),
+        Ok(Some((Integer::from(7_i64), false)))
+    );
+    assert_eq!(
+        after.bound(0, 1, &ctx),
+        Ok(Some((Integer::from(-7_i64), false)))
+    );
+    assert_eq!(
+        after.bound(2, 0, &ctx),
+        Ok(Some((Integer::from(5_i64), false)))
+    );
+    assert_eq!(
+        after.bound(0, 2, &ctx),
+        Ok(Some((Integer::from(-5_i64), false)))
+    );
+    assert_eq!(
+        after.bound(3, 0, &ctx),
+        Ok(Some((Integer::from(9_i64), false)))
+    );
 
-    let mut target = Zone::zero(4);
+    let mut target = Zone::zero(4, &ctx).unwrap();
     target
-        .reset(1, &Integer::from(7_i64))
+        .reset(1, &Integer::from(7_i64), &ctx)
         .expect("x is a clock");
     target
-        .reset(2, &Integer::from(5_i64))
+        .reset(2, &Integer::from(5_i64), &ctx)
         .expect("y is a clock");
     target
-        .reset(3, &Integer::from(9_i64))
+        .reset(3, &Integer::from(9_i64), &ctx)
         .expect("z is a clock");
     let predecessors = target
-        .preimage_clocks(&carries, &resets)
+        .preimage_clocks(&carries, &resets, &ctx)
         .expect("valid model clock updates");
     assert!(predecessors.includes(&before).expect("matching dimensions"));
 }
@@ -301,16 +344,24 @@ fn carried_clock_updates_are_simultaneous_and_have_an_exact_preimage() {
 #[trace("TC-685", "FR-230-AC-20")]
 #[test]
 fn a_carried_place_can_copy_one_pre_clock_to_two_post_places() {
-    let mut before = Zone::zero(3);
+    let root = Root::new();
+    let ctx = root.ctx();
+    let mut before = Zone::zero(3, &ctx).unwrap();
     before
-        .reset(1, &Integer::from(4_i64))
+        .reset(1, &Integer::from(4_i64), &ctx)
         .expect("x is a clock");
     let mut after = before;
     after
-        .assign_clocks(&[(2, 1)], &[])
+        .assign_clocks(&[(2, 1)], &[], &ctx)
         .expect("valid model clock update");
-    assert_eq!(after.bound(1, 2), Ok(Some((Integer::from(0_i64), false))));
-    assert_eq!(after.bound(2, 1), Ok(Some((Integer::from(0_i64), false))));
+    assert_eq!(
+        after.bound(1, 2, &ctx),
+        Ok(Some((Integer::from(0_i64), false)))
+    );
+    assert_eq!(
+        after.bound(2, 1, &ctx),
+        Ok(Some((Integer::from(0_i64), false)))
+    );
 }
 
 /// Operations naming a clock outside the zone, the reference clock as a
@@ -318,21 +369,27 @@ fn a_carried_place_can_copy_one_pre_clock_to_two_post_places() {
 #[trace("TC-700", "FR-245-AC-4")]
 #[test]
 fn tc_700_checker_zone_refuses_out_of_shape_operations() {
-    let mut zone = Zone::zero(2);
+    let root = Root::new();
+    let ctx = root.ctx();
+    let mut zone = Zone::zero(2, &ctx).unwrap();
     assert_eq!(
-        zone.constrain(2, 0, &Integer::one(), false),
+        zone.constrain(2, 0, &Integer::one(), false, &ctx),
         Err(ZoneError::ClockOutOfRange { clock: 2, dim: 2 })
     );
     assert_eq!(
-        zone.reset(0, &Integer::one()),
+        zone.reset(0, &Integer::one(), &ctx),
         Err(ZoneError::ResetReferenceClock)
     );
     assert_eq!(
-        zone.includes(&Zone::zero(3)),
+        zone.includes(&Zone::zero(3, &ctx).unwrap()),
         Err(ZoneError::DimensionMismatch { left: 2, right: 3 })
     );
     assert_eq!(
-        zone.alu_covered_by(&Zone::zero(2), &reference::lu_of::<Integer>(&[], &[])),
+        zone.alu_covered_by(
+            &Zone::zero(2, &ctx).unwrap(),
+            &reference::lu_of::<Integer>(&[], &[]),
+            &ctx,
+        ),
         Err(ZoneError::LuLength {
             lower: 0,
             upper: 0,
@@ -351,10 +408,12 @@ fn tc_700_checker_zone_refuses_out_of_shape_operations() {
 #[trace("TC-692")]
 #[test]
 fn extrapolation_bounds_the_zones_of_a_growing_clock() {
+    let root = Root::new();
+    let ctx = root.ctx();
     let point = |values: &[i64]| {
-        let mut zone = Zone::<Integer>::zero(values.len() + 1);
+        let mut zone = Zone::<Integer>::zero(values.len() + 1, &ctx).unwrap();
         for (clock, value) in values.iter().enumerate() {
-            zone.reset(clock + 1, &Integer::from(*value))
+            zone.reset(clock + 1, &Integer::from(*value), &ctx)
                 .expect("a clock");
         }
         zone
@@ -362,28 +421,49 @@ fn extrapolation_bounds_the_zones_of_a_growing_clock() {
     let mut seen: Vec<Zone> = Vec::new();
     for value in 0..10 {
         let mut zone = point(&[value]);
-        zone.extrapolate(&[Some(Integer::from(2_i64))])
+        zone.extrapolate(&[Some(Integer::from(2_i64))], &ctx)
             .expect("one constant per clock");
-        if !seen.contains(&zone) {
+        if !seen.iter().any(|old| {
+            (0..zone.dim())
+                .all(|i| (0..zone.dim()).all(|j| old.bound(i, j, &ctx) == zone.bound(i, j, &ctx)))
+        }) {
             seen.push(zone);
         }
     }
     assert_eq!(seen.len(), 4);
     let above = seen.last().expect("a zone");
-    assert_eq!(above.bound(1, 0), Ok(None));
-    assert_eq!(above.bound(0, 1), Ok(Some((Integer::from(-2_i64), true))));
+    assert_eq!(above.bound(1, 0, &ctx), Ok(None));
+    assert_eq!(
+        above.bound(0, 1, &ctx),
+        Ok(Some((Integer::from(-2_i64), true)))
+    );
 
     let mut two = point(&[5, 1]);
-    two.extrapolate(&[Some(Integer::from(2_i64)), Some(Integer::from(2_i64))])
-        .expect("one constant per clock");
-    assert_eq!(two.bound(0, 1), Ok(Some((Integer::from(-3_i64), true))));
-    assert_eq!(two.bound(2, 1), Ok(Some((Integer::from(-2_i64), true))));
-    assert_eq!(two.bound(1, 0), Ok(None));
-    assert_eq!(two.bound(1, 2), Ok(None));
-    assert_eq!(two.bound(2, 0), Ok(Some((Integer::from(1_i64), false))));
-    assert_eq!(two.bound(0, 2), Ok(Some((Integer::from(-1_i64), false))));
+    two.extrapolate(
+        &[Some(Integer::from(2_i64)), Some(Integer::from(2_i64))],
+        &ctx,
+    )
+    .expect("one constant per clock");
     assert_eq!(
-        two.extrapolate(&[None]),
+        two.bound(0, 1, &ctx),
+        Ok(Some((Integer::from(-3_i64), true)))
+    );
+    assert_eq!(
+        two.bound(2, 1, &ctx),
+        Ok(Some((Integer::from(-2_i64), true)))
+    );
+    assert_eq!(two.bound(1, 0, &ctx), Ok(None));
+    assert_eq!(two.bound(1, 2, &ctx), Ok(None));
+    assert_eq!(
+        two.bound(2, 0, &ctx),
+        Ok(Some((Integer::from(1_i64), false)))
+    );
+    assert_eq!(
+        two.bound(0, 2, &ctx),
+        Ok(Some((Integer::from(-1_i64), false)))
+    );
+    assert_eq!(
+        two.extrapolate(&[None], &ctx),
         Err(ZoneError::ExtrapolationLength { max: 1, clocks: 2 })
     );
 }
@@ -397,13 +477,15 @@ fn extrapolation_bounds_the_zones_of_a_growing_clock() {
 #[test]
 fn extrapolation_agrees_with_the_reference_on_a_grid() {
     const S: i64 = 3;
+    let root = Root::new();
+    let ctx = root.ctx();
     let mut rng = Seeded(0x5eed_0692);
     for _ in 0..600 {
         let dim = usize::try_from(rng.below(3) + 1).expect("a small dimension");
         let points = grid(dim, 10 * S);
         let raw = rng.raw(dim, 4);
         let mut zone: Zone = raw.to_zone();
-        zone.close();
+        zone.close(&ctx).unwrap();
         let before: Vec<bool> = points
             .iter()
             .map(|p| reference::zone_contains(&zone, p, S))
@@ -412,9 +494,12 @@ fn extrapolation_agrees_with_the_reference_on_a_grid() {
             .map(|_| (rng.below(3) > 0).then(|| rng.constant(4).abs()))
             .collect();
         let expected = reference::extrapolate(&reference::raw_of(&zone), &max);
-        let mut extrapolated = zone.clone();
+        let mut extrapolated = zone.copy(&ctx).unwrap();
         extrapolated
-            .extrapolate(&max.iter().map(|m| m.map(Integer::from)).collect::<Vec<_>>())
+            .extrapolate(
+                &max.iter().map(|m| m.map(Integer::from)).collect::<Vec<_>>(),
+                &ctx,
+            )
             .expect("one constant per clock");
         for (p, inside) in points.iter().zip(&before) {
             let found = reference::zone_contains(&extrapolated, p, S);
@@ -425,9 +510,12 @@ fn extrapolation_agrees_with_the_reference_on_a_grid() {
             );
             assert!(!inside || found, "{raw:?} loses {p:?} under {max:?}");
         }
-        let mut closed = extrapolated.clone();
-        closed.close();
-        assert_eq!(closed, extrapolated, "canonical after {max:?}");
+        let mut closed = extrapolated.copy(&ctx).unwrap();
+        closed.close(&ctx).unwrap();
+        assert!(
+            same_zone(&closed, &extrapolated, &ctx),
+            "canonical after {max:?}"
+        );
     }
 }
 
@@ -438,16 +526,18 @@ fn extrapolation_agrees_with_the_reference_on_a_grid() {
 #[test]
 fn free_agrees_with_the_reference_on_a_grid() {
     const S: i64 = 3;
+    let root = Root::new();
+    let ctx = root.ctx();
     let mut rng = Seeded(0x5eed_f7ee);
     for _ in 0..300 {
         let dim = usize::try_from(rng.below(2) + 2).expect("a small dimension");
         let points = grid(dim, 6 * S);
         let raw = rng.raw(dim, 4);
         let mut zone: Zone = raw.to_zone();
-        zone.close();
+        zone.close(&ctx).unwrap();
         let x = 1 + rng.below(dim as u64 - 1) as usize;
-        let mut freed = zone.clone();
-        freed.free(x).expect("a clock");
+        let mut freed = zone.copy(&ctx).unwrap();
+        freed.free(x, &ctx).expect("a clock");
         let expected = raw.free_constraints(x);
         for p in &points {
             assert_eq!(
@@ -456,9 +546,9 @@ fn free_agrees_with_the_reference_on_a_grid() {
                 "free x{x} of {raw:?} at {p:?}"
             );
         }
-        let mut closed = freed.clone();
-        closed.close();
-        assert_eq!(closed, freed);
+        let mut closed = freed.copy(&ctx).unwrap();
+        closed.close(&ctx).unwrap();
+        assert!(same_zone(&closed, &freed, &ctx));
     }
 }
 
@@ -473,15 +563,17 @@ fn free_agrees_with_the_reference_on_a_grid() {
 #[test]
 fn down_and_minus_agree_with_point_membership() {
     const S: i64 = 3;
+    let root = Root::new();
+    let ctx = root.ctx();
     let mut rng = Seeded(0x5eed_0245);
     for _ in 0..300 {
         let dim = usize::try_from(rng.below(3) + 1).expect("a small dimension");
         let points = grid(dim, 6 * S);
         let raw = rng.raw(dim, 4);
         let mut zone: Zone = raw.to_zone();
-        zone.close();
-        let mut down = zone.clone();
-        down.down();
+        zone.close(&ctx).unwrap();
+        let mut down = zone.copy(&ctx).unwrap();
+        down.down(&ctx).unwrap();
         for p in &points {
             let doubled: Vec<i64> = p.iter().map(|c| 2 * c).collect();
             let reachable = (0..=24 * S).any(|d| {
@@ -501,8 +593,8 @@ fn down_and_minus_agree_with_point_membership() {
 
         let other_raw = rng.raw(dim, 4);
         let mut other: Zone = other_raw.to_zone();
-        other.close();
-        let pieces = zone.minus(&other).expect("equal dimensions");
+        other.close(&ctx).unwrap();
+        let pieces = zone.minus(&other, &ctx).expect("equal dimensions");
         for p in &points {
             let count = pieces
                 .iter()
@@ -521,23 +613,26 @@ fn down_and_minus_agree_with_point_membership() {
             dim,
             (0..dim).flat_map(|i| {
                 let zone = &zone;
-                (0..dim).map(move |j| zone.bound(i, j).expect("in range"))
+                (0..dim).map(move |j| zone.bound(i, j, &ctx).expect("in range"))
             }),
+            &ctx,
         )
         .expect("a square matrix");
-        assert_eq!(read, zone);
+        assert!(same_zone(&read, &zone, &ctx));
     }
     assert_eq!(
-        Zone::<Integer>::from_matrix(2, [None]),
+        Zone::<Integer>::from_matrix(2, [None], &ctx),
         Err(ZoneError::MatrixShape { cells: 1, dim: 2 })
     );
 }
 
 fn stopped_by(error: &fsl_eval::simulation::model::ModelKeyError, cause: StopCause) -> bool {
-    matches!(
-        error,
-        fsl_eval::simulation::model::ModelKeyError::Stopped(record) if record.cause == cause
-    )
+    matches!(error, fsl_eval::simulation::model::ModelKeyError::Stopped(stop)
+    if matches!((cause, stop),
+        (StopCause::StorageLimit, filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }))
+            | (StopCause::Deadline, filament_exact::Stop::Cancelled { cause: CancelCause::Deadline })
+            | (StopCause::ValueLimit, filament_exact::Stop::ValueLimit { .. })
+    ))
 }
 
 /// A large stored bound copies exactly; a byte bound or a deadline stops the
@@ -545,22 +640,28 @@ fn stopped_by(error: &fsl_eval::simulation::model::ModelKeyError, cause: StopCau
 #[trace("FR-204-AC-45")]
 #[test]
 fn checker_zone_copy_stops_on_a_byte_bound_and_a_deadline() {
-    let mut zone = Zone::universe(2);
-    let large: Integer = "1361129467683753853853498429727072845824".parse().unwrap();
+    let root = Root::new();
+    let ctx = root.ctx();
+    let mut zone = universe(2);
+    let large = large_power_of_two(&ctx, 130);
     zone.cells[2] = Some(large);
-    let original = zone.clone();
+    let original = zone.copy(&ctx).unwrap();
     let starved = Root::new().with_retained_bytes(1);
-    let starved = starved.exec();
+    let starved = starved.ctx();
     let error = zone.clone_with_budget(&starved).unwrap_err();
     assert!(stopped_by(&error, StopCause::StorageLimit), "{error:?}");
-    assert_eq!(
-        zone, original,
+    assert!(
+        same_zone(&zone, &original, &ctx),
         "a denied copy never mutates the original matrix"
     );
     let cancel = Cancel::new();
     let root = Root::with_cancel(&cancel);
-    let exec = root.exec();
-    assert_eq!(zone.clone_with_budget(&exec).unwrap(), original);
+    let exec = root.ctx();
+    assert!(same_zone(
+        &zone.clone_with_budget(&exec).unwrap(),
+        &original,
+        &ctx
+    ));
     cancel.cancel(CancelCause::Deadline);
     let error = zone.clone_with_budget(&exec).unwrap_err();
     assert!(stopped_by(&error, StopCause::Deadline), "{error:?}");
@@ -572,13 +673,13 @@ fn checker_zone_copy_stops_on_a_byte_bound_and_a_deadline() {
 #[test]
 fn checker_zone_closed_hull_matches_independent_matrix_closure() {
     let root = Root::new();
-    let exec = root.exec();
+    let exec = root.ctx();
     let mut rng = Seeded(0x0007_25c1_05ed);
     let mut nonempty = 0;
     for _ in 0..400 {
         let dim = usize::try_from(rng.below(3) + 1).unwrap();
         let mut zone: Zone = rng.raw(dim, 4).to_zone();
-        zone.close();
+        zone.close(&exec).unwrap();
         let actual = zone.nonempty_closed_hull(&exec).unwrap();
         if zone.is_empty() {
             assert_eq!(actual, None);
@@ -588,26 +689,28 @@ fn checker_zone_closed_hull_matches_independent_matrix_closure() {
         let bounds = (0..dim).flat_map(|left| {
             let zone = &zone;
             (0..dim).map(move |right| {
-                zone.bound(left, right)
+                zone.bound(left, right, &exec)
                     .unwrap()
                     .map(|(value, _)| (value, false))
             })
         });
-        let expected = Zone::from_matrix(dim, bounds).unwrap();
+        let expected = Zone::from_matrix(dim, bounds, &exec).unwrap();
         let actual = actual.unwrap();
-        assert_eq!(
-            actual, expected,
+        assert!(
+            same_zone(&actual, &expected, &exec),
             "forgetting strictness preserves canonical triangle bounds"
         );
-        let mut closed_again = actual.clone();
-        closed_again.close();
-        assert_eq!(actual, closed_again);
+        let mut closed_again = actual.copy(&exec).unwrap();
+        closed_again.close(&exec).unwrap();
+        assert!(same_zone(&actual, &closed_again, &exec));
     }
     assert!(nonempty > 0);
-    let mut strict = Zone::universe(2);
-    strict.constrain(1, 0, &Integer::from(2_i64), true).unwrap();
+    let mut strict = universe(2);
     strict
-        .constrain(0, 1, &Integer::from(-1_i64), true)
+        .constrain(1, 0, &Integer::from(2_i64), true, &exec)
+        .unwrap();
+    strict
+        .constrain(0, 1, &Integer::from(-1_i64), true, &exec)
         .unwrap();
     let hull = strict.nonempty_closed_hull(&exec).unwrap().unwrap();
     for boundary in [1, 2] {
@@ -620,31 +723,38 @@ fn checker_zone_closed_hull_matches_independent_matrix_closure() {
 #[test]
 fn checker_zone_universe_and_reindex_stop_on_a_byte_bound_and_a_deadline() {
     let root = Root::new();
-    let exec = root.exec();
-    assert_eq!(
-        Zone::universe_with_budget(2, &exec).unwrap(),
-        Zone::universe(2)
-    );
+    let exec = root.ctx();
+    assert!(same_zone(
+        &Zone::universe_with_budget(2, &exec).unwrap(),
+        &universe(2),
+        &exec
+    ));
     let starved = Root::new().with_retained_bytes(1);
-    let starved = starved.exec();
+    let starved = starved.ctx();
     let error = Zone::universe_with_budget(2, &starved).unwrap_err();
     assert!(stopped_by(&error, StopCause::StorageLimit), "{error:?}");
 
-    let large = Integer::from_big(num_bigint::BigInt::from(1_u64) << 200_usize);
-    let mut zone = Zone::universe(2);
-    zone.constrain(0, 1, &large.neg(), true).unwrap();
+    let large = large_power_of_two(&exec, 200);
+    let mut zone = universe(2);
+    let negative = crate::certificate::exact_ops::integer(
+        filament_exact::IntegerArithmetic::Negate(&large),
+        &exec,
+    )
+    .unwrap();
+    zone.constrain(0, 1, &negative, true, &exec).unwrap();
     let clocks = [0, 1, 1];
-    let expected = zone.reindex(&clocks).unwrap();
-    assert_eq!(
-        zone.reindex_with_budget(&clocks, &exec).unwrap().unwrap(),
-        expected
-    );
+    let expected = zone.reindex(&clocks, &exec).unwrap();
+    assert!(same_zone(
+        &zone.reindex_with_budget(&clocks, &exec).unwrap().unwrap(),
+        &expected,
+        &exec
+    ));
     let error = zone.reindex_with_budget(&clocks, &starved).unwrap_err();
     assert!(stopped_by(&error, StopCause::StorageLimit), "{error:?}");
 
     let cancel = Cancel::new();
     let root = Root::with_cancel(&cancel);
-    let exec = root.exec();
+    let exec = root.ctx();
     cancel.cancel(CancelCause::Deadline);
     let error = zone.reindex_with_budget(&clocks, &exec).unwrap_err();
     assert!(stopped_by(&error, StopCause::Deadline), "{error:?}");
@@ -658,7 +768,7 @@ fn checker_zone_universe_stops_on_an_integer_value_limit() {
         ..crate::exec_fixture::LIMITS
     };
     let root = Root::with_limits(limits, &Cancel::new());
-    let exec = root.exec();
+    let exec = root.ctx();
     let error = Zone::universe_with_budget(2, &exec).unwrap_err();
     assert!(stopped_by(&error, StopCause::ValueLimit), "{error:?}");
 }
@@ -668,24 +778,36 @@ fn checker_zone_universe_stops_on_an_integer_value_limit() {
 #[trace("FR-204-AC-45", "FSpec-FR-725-AC-16")]
 #[test]
 fn checker_zone_closed_hull_stops_on_a_byte_bound_and_a_deadline() {
-    let large = Integer::from_big(num_bigint::BigInt::from(1_u64) << 200_usize);
-    let mut zone = Zone::universe(2);
-    zone.constrain(0, 1, &large.neg(), true).unwrap();
-    let original = zone.clone();
+    let root = Root::new();
+    let ctx = root.ctx();
+    let large = large_power_of_two(&ctx, 200);
+    let mut zone = universe(2);
+    let negative = crate::certificate::exact_ops::integer(
+        filament_exact::IntegerArithmetic::Negate(&large),
+        &ctx,
+    )
+    .unwrap();
+    zone.constrain(0, 1, &negative, true, &ctx).unwrap();
+    let original = zone.copy(&ctx).unwrap();
     let starved = Root::new().with_retained_bytes(1);
-    let starved = starved.exec();
+    let starved = starved.ctx();
     let error = zone.nonempty_closed_hull(&starved).unwrap_err();
     assert!(stopped_by(&error, StopCause::StorageLimit), "{error:?}");
-    assert_eq!(zone, original);
+    assert!(same_zone(&zone, &original, &ctx));
     let cancel = Cancel::new();
     let root = Root::with_cancel(&cancel);
-    let exec = root.exec();
+    let exec = root.ctx();
     let hull = zone.nonempty_closed_hull(&exec).unwrap().unwrap();
-    assert_eq!(hull.bound(0, 1).unwrap(), Some((large.neg(), false)));
+    let negative = crate::certificate::exact_ops::integer(
+        filament_exact::IntegerArithmetic::Negate(&large),
+        &exec,
+    )
+    .unwrap();
+    assert_eq!(hull.bound(0, 1, &exec).unwrap(), Some((negative, false)));
     cancel.cancel(CancelCause::Deadline);
     let error = zone.nonempty_closed_hull(&exec).unwrap_err();
     assert!(stopped_by(&error, StopCause::Deadline), "{error:?}");
-    assert_eq!(zone, original);
+    assert!(same_zone(&zone, &original, &exec));
 }
 
 /// The matrix of `x1 in [0, 2]` and `x2 - x1 <= 3` over the reference clock
@@ -713,21 +835,27 @@ fn closed_three_clock_matrix() -> Vec<Option<(Integer, bool)>> {
 #[trace("FR-245-AC-14")]
 #[test]
 fn a_stored_zone_is_canonical_only_when_it_is_its_own_closure() {
-    let honest = Zone::<Integer>::from_matrix(3, closed_three_clock_matrix()).expect("3 x 3");
-    assert!(honest.is_canonical());
+    let root = Root::new();
+    let ctx = root.ctx();
+    let honest = Zone::<Integer>::from_matrix(3, closed_three_clock_matrix(), &ctx).expect("3 x 3");
+    assert!(honest.is_canonical(&ctx).unwrap());
     let stored = |cell: Option<Integer>| {
-        let mut zone = honest.clone();
+        let mut zone = honest.copy(&ctx).unwrap();
         zone.cells[6] = cell;
         zone
     };
     // `x2 - x0 <= 5` is the cell `(2, 0)`, stored as `2 * 5 + 1`.
     assert_eq!(honest.cells[6], Some(Integer::from(11_i64)));
-    assert!(stored(Some(Integer::from(11_i64))).is_canonical());
-    assert!(!stored(None).is_canonical());
-    assert!(!stored(Some(Integer::from(19_i64))).is_canonical());
+    assert!(stored(Some(Integer::from(11_i64)))
+        .is_canonical(&ctx)
+        .unwrap());
+    assert!(!stored(None).is_canonical(&ctx).unwrap());
+    assert!(!stored(Some(Integer::from(19_i64)))
+        .is_canonical(&ctx)
+        .unwrap());
     let mut short = honest;
     short.cells.pop();
-    assert!(!short.is_canonical());
+    assert!(!short.is_canonical(&ctx).unwrap());
 }
 
 /// The scale and extent of the points the assertion functions below are
@@ -739,15 +867,17 @@ const ASSERTION_TOP: i64 = 6 * ASSERTION_SCALE;
 /// and rejects a preimage one tighter, one looser, or refused.
 #[test]
 fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
-    let mut zone = Zone::universe(3);
-    zone.constrain(1, 0, &Integer::from(4_i64), false)
+    let root = Root::new();
+    let ctx = root.ctx();
+    let mut zone = universe(3);
+    zone.constrain(1, 0, &Integer::from(4_i64), false, &ctx)
         .expect("x is a clock");
-    zone.constrain(2, 0, &Integer::from(2_i64), false)
+    zone.constrain(2, 0, &Integer::from(2_i64), false, &ctx)
         .expect("y is a clock");
     let updates = [Update::Carry(2), Update::Reset(1)];
     let carries = [(1, 2)];
     let resets = [(2, Integer::from(1_i64))];
-    let exact = zone.preimage_clocks(&carries, &resets);
+    let exact = zone.preimage_clocks(&carries, &resets, &ctx);
     let points = grid(3, ASSERTION_TOP);
     let agrees = |result: &Result<Zone, ZoneError>, p: &[i64]| {
         reference::preimage_agrees(&zone, &updates, result, p, ASSERTION_SCALE)
@@ -755,9 +885,9 @@ fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
     assert!(points.iter().all(|p| agrees(&exact, p)));
 
     let shifted = |limit: i64| {
-        let mut moved = exact.clone().expect("a valid assignment");
+        let mut moved = exact.as_ref().unwrap().copy(&ctx).unwrap();
         moved
-            .constrain(2, 0, &Integer::from(limit), false)
+            .constrain(2, 0, &Integer::from(limit), false, &ctx)
             .expect("y is a clock");
         Ok(moved)
     };
@@ -765,12 +895,13 @@ fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
         points.iter().any(|p| !agrees(&shifted(3), p)),
         "a preimage that is tighter by one must fail the assertion"
     );
-    let mut looser = Zone::universe(3);
+    let mut looser = universe(3);
     looser
-        .constrain(2, 0, &Integer::from(5_i64), false)
+        .constrain(2, 0, &Integer::from(5_i64), false, &ctx)
         .expect("y is a clock");
+    let looser = looser.copy(&ctx);
     assert!(
-        points.iter().any(|p| !agrees(&Ok(looser.clone()), p)),
+        points.iter().any(|p| !agrees(&looser, p)),
         "a preimage that is looser by one must fail the assertion"
     );
     let refused = Err(ZoneError::ReassignReferenceClock);
@@ -782,6 +913,8 @@ fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
 /// acceptance of a matrix with a missing cell.
 #[test]
 fn the_from_matrix_assertion_rejects_an_off_by_one_zone() {
+    let root = Root::new();
+    let ctx = root.ctx();
     let matrix = |upper: i64| -> Vec<Option<(i64, bool)>> {
         vec![
             Some((0, false)),
@@ -796,6 +929,7 @@ fn the_from_matrix_assertion_rejects_an_off_by_one_zone() {
             cells
                 .iter()
                 .map(|bound| bound.map(|(c, strict)| (Integer::from(c), strict))),
+            &ctx,
         )
     };
     let points = grid(2, ASSERTION_TOP);
@@ -834,15 +968,17 @@ fn the_from_matrix_assertion_rejects_an_off_by_one_zone() {
 /// refusal naming the wrong clock.
 #[test]
 fn the_bound_assertion_rejects_an_off_by_one_decoding() {
-    let mut zone = Zone::universe(2);
-    zone.constrain(1, 0, &Integer::from(4_i64), true)
+    let root = Root::new();
+    let ctx = root.ctx();
+    let mut zone = universe(2);
+    zone.constrain(1, 0, &Integer::from(4_i64), true, &ctx)
         .expect("x is a clock");
     let agrees = |i: usize, j: usize, result: &Result<Option<(Integer, bool)>, ZoneError>| {
         reference::bound_agrees(&zone, i, j, result)
     };
     for i in 0..4 {
         for j in 0..4 {
-            assert!(agrees(i, j, &zone.bound(i, j)), "({i}, {j})");
+            assert!(agrees(i, j, &zone.bound(i, j, &ctx)), "({i}, {j})");
         }
     }
     let four = |constant: i64, strict: bool| Ok(Some((Integer::from(constant), strict)));

@@ -393,7 +393,9 @@ impl Joint {
                         Exp::Capture(i) => {
                             done.push(
                                 match env.captures.get(*i).ok_or(ExactGap::IllKindedTerm)? {
-                                    Constant::Number(q) => number(Polynomial::constant(meter.copy(q)?)),
+                                    Constant::Number(q) => {
+                                        number(Polynomial::constant(meter.copy(q)?))
+                                    }
                                     Constant::Boolean(b) => Decision::boolean(*b),
                                 },
                             );
@@ -538,6 +540,12 @@ mod tests {
         crate::hybrid_replay::check::q(value)
     }
 
+    fn copy_exp(exp: &Exp) -> Exp {
+        let bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        exp.copy(&HybridCheck::replay(&bounds))
+            .expect("a fixture expression fits its bounds")
+    }
+
     fn num(value: i64) -> Exp {
         Exp::Number(n(value))
     }
@@ -585,7 +593,7 @@ mod tests {
         };
         let mut decisions = Vec::new();
         let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-        let meter = HybridCheck::replay(&meter_bounds);
+        let mut meter = HybridCheck::replay(&meter_bounds);
         let found = joint
             .has_witness(&env, at, &mut decisions, &mut meter)
             .expect("an unmetered linear elimination");
@@ -611,7 +619,7 @@ mod tests {
     #[test]
     fn a_zero_coefficient_leaves_its_constant_condition_to_decide() {
         let condition = compare(CompareOp::Ge, times(time(), Exp::Variable(0)), num(1));
-        let (at_zero, read) = joint_at(vec![condition.clone()], &ExactReal::Rational(n(0)));
+        let (at_zero, read) = joint_at(vec![copy_exp(&condition)], &ExactReal::Rational(n(0)));
         assert!(!at_zero);
         assert!(read.contains(&Poly::new(vec![n(0), n(-1)])), "{read:?}");
         assert!(read.contains(&Poly::constant(n(1))), "{read:?}");
@@ -686,6 +694,14 @@ mod nonlinear_tests {
     fn n(i: i64) -> Rational {
         crate::hybrid_replay::check::q(i)
     }
+    fn copy_exp(exp: &Exp) -> Exp {
+        let bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
+        exp.copy(&HybridCheck::replay(&bounds))
+            .expect("a fixture expression fits its bounds")
+    }
+    fn copy_parts(parts: &[Exp]) -> Vec<Exp> {
+        parts.iter().map(copy_exp).collect()
+    }
     fn q(i: i64) -> Exp {
         Exp::Number(n(i))
     }
@@ -710,7 +726,7 @@ mod nonlinear_tests {
         at: &ExactReal,
         bound: u64,
     ) -> (Result<bool>, Vec<Poly>) {
-        let mut variables = vec![Poly::zero(); dimensions];
+        let mut variables = (0..dimensions).map(|_| Poly::zero()).collect::<Vec<_>>();
         variables.push(Poly::new(vec![n(0), n(1)]));
         let env = Env {
             variables: &variables,
@@ -746,7 +762,9 @@ mod nonlinear_tests {
     fn cad_product_boundary_in_two_and_three_dimensions() {
         for dimensions in [2, 3] {
             let mut coefficients = vec![n(-1)];
-            coefficients.resize(dimensions, n(0));
+            while coefficients.len() < dimensions {
+                coefficients.push(n(0));
+            }
             coefficients.push(n(2));
             let polynomial = Poly::new(coefficients);
             let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
@@ -804,17 +822,23 @@ mod nonlinear_tests {
             op(ArithmeticOp::Sub, v(0), v(1)),
         );
         let hole = cmp(CompareOp::Eq, v(0), v(1));
-        let quotient_one = cmp(CompareOp::Eq, quotient.clone(), q(1));
+        let quotient_one = cmp(CompareOp::Eq, copy_exp(&quotient), q(1));
         let at = ExactReal::Rational(n(0));
         assert_eq!(
-            run(vec![hole.clone(), quotient_one.clone()], 2, &at, u64::MAX).0,
+            run(
+                vec![copy_exp(&hole), copy_exp(&quotient_one)],
+                2,
+                &at,
+                u64::MAX
+            )
+            .0,
             Ok(false)
         );
         assert_eq!(
             run(
                 vec![
-                    hole.clone(),
-                    logic(LogicOp::Or, Exp::Boolean(true), quotient_one.clone())
+                    copy_exp(&hole),
+                    logic(LogicOp::Or, Exp::Boolean(true), copy_exp(&quotient_one))
                 ],
                 2,
                 &at,
@@ -826,8 +850,8 @@ mod nonlinear_tests {
         assert_eq!(
             run(
                 vec![
-                    hole.clone(),
-                    logic(LogicOp::Or, quotient_one.clone(), Exp::Boolean(true))
+                    copy_exp(&hole),
+                    logic(LogicOp::Or, copy_exp(&quotient_one), Exp::Boolean(true))
                 ],
                 2,
                 &at,
@@ -851,11 +875,11 @@ mod nonlinear_tests {
     fn cad_step_bound_repeats_and_stops_one_visit_short() {
         let parts = product_parts(2, CompareOp::Le);
         let at = ExactReal::Rational(n(0));
-        let first = run(parts.clone(), 2, &at, u64::MAX);
-        assert_eq!(first, run(parts.clone(), 2, &at, u64::MAX));
+        let first = run(copy_parts(&parts), 2, &at, u64::MAX);
+        assert_eq!(first, run(copy_parts(&parts), 2, &at, u64::MAX));
         assert_eq!(first.0, Ok(true));
         let fit = (1..)
-            .find(|&steps| run(parts.clone(), 2, &at, steps).0.is_ok())
+            .find(|&steps| run(copy_parts(&parts), 2, &at, steps).0.is_ok())
             .expect("some bound fits");
         assert!(matches!(
             run(parts, 2, &at, fit - 1).0,
@@ -881,7 +905,7 @@ mod nonlinear_tests {
             ),
         );
         let parts = vec![branch, cmp(CompareOp::Eq, mul(v(0), v(1)), q(0))];
-        let early = run(parts.clone(), 2, &ExactReal::Rational(n(-1)), u64::MAX);
+        let early = run(copy_parts(&parts), 2, &ExactReal::Rational(n(-1)), u64::MAX);
         assert_eq!(early.0, Ok(true));
         let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
         let meter = HybridCheck::replay(&meter_bounds);
@@ -891,11 +915,11 @@ mod nonlinear_tests {
             "the early negative witness must not hide the other branch's t=1 boundary"
         );
         assert_eq!(
-            run(parts.clone(), 2, &ExactReal::Rational(n(0)), u64::MAX).0,
+            run(copy_parts(&parts), 2, &ExactReal::Rational(n(0)), u64::MAX).0,
             Ok(false)
         );
         assert_eq!(
-            run(parts.clone(), 2, &ExactReal::Rational(n(1)), u64::MAX).0,
+            run(copy_parts(&parts), 2, &ExactReal::Rational(n(1)), u64::MAX).0,
             Ok(false)
         );
         assert_eq!(
@@ -912,20 +936,20 @@ mod nonlinear_tests {
         let division = op(ArithmeticOp::Div, v(1), op(ArithmeticOp::Sub, v(0), v(1)));
         let at = ExactReal::Rational(n(0));
         let conditional = Exp::Conditional(
-            Box::new(hole.clone()),
+            Box::new(copy_exp(&hole)),
             Box::new(q(1)),
-            Box::new(division.clone()),
+            Box::new(copy_exp(&division)),
             TermLocus::default(),
         );
         let nested = Exp::Conditional(
             Box::new(Exp::Boolean(true)),
             Box::new(conditional),
-            Box::new(division.clone()),
+            Box::new(copy_exp(&division)),
             TermLocus::default(),
         );
         assert_eq!(
             run(
-                vec![hole.clone(), cmp(CompareOp::Eq, nested, q(1))],
+                vec![copy_exp(&hole), cmp(CompareOp::Eq, nested, q(1))],
                 2,
                 &at,
                 u64::MAX
@@ -936,13 +960,13 @@ mod nonlinear_tests {
         let negative = vec![
             cmp(CompareOp::Eq, v(0), q(0)),
             cmp(CompareOp::Eq, v(1), q(1)),
-            cmp(CompareOp::Lt, division.clone(), q(0)),
+            cmp(CompareOp::Lt, copy_exp(&division), q(0)),
         ];
         assert_eq!(run(negative, 2, &at, u64::MAX).0, Ok(true));
         let undefined = cmp(CompareOp::Eq, division, q(1));
         assert_eq!(
             run(
-                vec![hole.clone(), Exp::Not(Box::new(undefined.clone()))],
+                vec![copy_exp(&hole), Exp::Not(Box::new(copy_exp(&undefined)))],
                 2,
                 &at,
                 u64::MAX
@@ -1000,7 +1024,7 @@ mod deep_tests {
     fn deep_terms_and_decision_trees_finish_on_a_small_stack() {
         on_small_stack(|| {
             let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-            let meter = HybridCheck::replay(&meter_bounds);
+            let mut meter = HybridCheck::replay(&meter_bounds);
             let joint = Joint {
                 variables: vec![0],
                 conjuncts: Vec::new(),

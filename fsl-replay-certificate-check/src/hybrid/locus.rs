@@ -81,7 +81,9 @@ pub fn hybrid_locus_site(
     w: &fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<Option<ExpressionLocus>, filament_exact::Stop> {
     let Some((target, ordinal)) =
-        fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate(wire, locus, w)?
+        fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate(
+            wire, locus, w,
+        )?
     else {
         return Ok(None);
     };

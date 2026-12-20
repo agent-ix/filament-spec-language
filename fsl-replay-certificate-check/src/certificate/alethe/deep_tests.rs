@@ -29,8 +29,16 @@ fn symbol(name: &str) -> Rc<Term> {
 }
 
 fn one() -> Rc<Term> {
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
     Rc::new(Term::Number {
-        value: Rational::from_integer(Integer::one()),
+        value: Rational::from_parts(
+            &Integer::one(),
+            &Integer::one(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("one is bounded"),
         real: false,
     })
 }
@@ -50,8 +58,14 @@ fn sums(depth: usize) -> Rc<Term> {
 }
 
 fn query() -> Query {
-    read_query(b"(set-logic QF_LIA)\n(declare-const x Int)\n(assert (> x 0))\n(check-sat)\n")
-        .expect("the query reads")
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
+    read_query(
+        b"(set-logic QF_LIA)\n(declare-const x Int)\n(assert (> x 0))\n(check-sat)\n",
+        &ctx,
+    )
+    .expect("query parsing completes")
+    .expect("the query reads")
 }
 
 fn hash_of(term: &Term) -> u64 {
@@ -88,6 +102,8 @@ fn term_traits_and_drop_are_iterative() {
 fn term_walks_run_on_a_small_stack() {
     on_small_stack(SMALL_STACK, || {
         let query = query();
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let deep = nots(DEPTH, symbol("x"));
         let mut free = HashSet::new();
         free_symbols(&deep, &mut Vec::new(), &mut free);
@@ -103,14 +119,24 @@ fn term_walks_run_on_a_small_stack() {
 
         let total = Integer::from(i64::try_from(DEPTH).unwrap() + 1);
         let sum = sums(DEPTH);
-        assert_eq!(evaluate_integer(&sum), Some(total.clone()));
+        assert_eq!(evaluate_integer(&sum, &ctx).unwrap(), Some(total));
         assert_eq!(sort_of(&sum, &query, &mut Vec::new()), Ok(Sort::Int));
-        let normal = polynomial(&sum, &query, &mut |_| true)
-            .expect("within the work limit")
+        let normal = polynomial(&sum, &query, &ctx)
+            .unwrap()
             .expect("an integer polynomial");
-        assert_eq!(normal.get(&Vec::new()), Some(&total));
-        let combination = linear(&sum).expect("linear");
-        assert_eq!(combination.constant, Rational::from_integer(total));
+        assert_eq!(
+            normal.get(&Vec::new()),
+            Some(&Integer::from(i64::try_from(DEPTH).unwrap() + 1))
+        );
+        let combination = linear(&sum, &ctx).unwrap().expect("linear");
+        let expected = Rational::from_parts(
+            &Integer::from(i64::try_from(DEPTH).unwrap() + 1),
+            &Integer::one(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .unwrap();
+        assert_eq!(combination.constant, expected);
     });
 }
 
@@ -121,11 +147,13 @@ fn term_walks_run_on_a_small_stack() {
 fn deep_text_reads_on_a_small_stack() {
     on_small_stack(SMALL_STACK, || {
         let text = format!("{}x{}", "(not ".repeat(DEPTH), ")".repeat(DEPTH));
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let read = read_sexprs(&text).expect("balanced text reads");
         let [deep] = read.as_slice() else {
             panic!("one expression");
         };
-        let term = Names::default().term(deep).expect("the term reads");
+        let term = Names::new(&ctx).term(deep).expect("the term reads");
         assert_eq!(term_nodes(&term), u64::try_from(DEPTH).unwrap() + 1);
         assert_eq!(render(deep), text);
         let annotated = format!("(let ((y x)) {})", text);
@@ -133,12 +161,12 @@ fn deep_text_reads_on_a_small_stack() {
         let [let_deep] = read.as_slice() else {
             panic!("one expression");
         };
-        assert!(Names::default().term(let_deep).is_some());
+        assert!(Names::new(&ctx).term(let_deep).is_some());
         let query = format!(
             "(set-logic QF_LIA)\n(declare-const x Int)\n(assert {})\n(check-sat)\n",
             text.replace('x', "true"),
         );
-        assert!(read_query(query.as_bytes()).is_some());
+        assert!(read_query(query.as_bytes(), &ctx).unwrap().is_some());
     });
 }
 

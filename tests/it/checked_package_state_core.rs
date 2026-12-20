@@ -5,20 +5,6 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
 use ix_trace_rs::trace;
 
-const LIMITS: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: 1_000_000,
-    decimal_digits: 1_000_000,
-    scale_expansion: 1_000_000,
-    text_input_bytes: 1_000_000,
-    text_scalars: 1_000_000,
-    normalized_scalars: 1_000_000,
-    unit_edges: 1_000_000,
-    value_occurrences: 1_000_000,
-    work_units: 1_000_000,
-    result_units: 1_000_000,
-    projection_bytes: 1_000_000,
-};
-
 #[test]
 #[trace("FR-495-AC-4", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
 fn state_core_refuses_each_division_as_one_function_declaration() {
@@ -65,15 +51,15 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
         .expect("the value profile admits the same function body");
         use fsl_eval::value::CheckedPackageEvaluation;
         use fsl_foundation::QualifiedName;
-        let evaluated = checked
-            .package()
-            .call(
+        let evaluated = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            checked.package().call(
                 &QualifiedName::unqualified("f").unwrap(),
                 vec![filament_exact::Value::Integer(8_i64.into())],
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                &mut filament_exact::Meter::new(LIMITS),
+                ctx,
             )
-            .expect("the checked counterpart runs");
+        })
+        .expect("the checked counterpart runs");
         let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
             filament_exact::Value::Integer(value),
         )) = evaluated.outcome
@@ -209,15 +195,15 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
                 pending.extend(node.children());
             }
             assert_eq!(operators, 1, "{law}, {body}: one division operator");
-            let evaluation = checked
-                .package()
-                .call(
+            let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                checked.package().call(
                     &QualifiedName::unqualified("f").unwrap(),
                     Vec::new(),
                     &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                    &mut filament_exact::Meter::new(LIMITS),
+                    ctx,
                 )
-                .expect("the complete-value function runs");
+            })
+            .expect("the complete-value function runs");
             let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
                 filament_exact::Value::Integer(value),
             )) = evaluation.outcome

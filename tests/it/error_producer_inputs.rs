@@ -933,22 +933,12 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
     ) else {
         panic!("well-formed closed members admit independently of a later query bound")
     };
-    let mut scalar = filament_exact::Meter::new(filament_exact::ScalarLimits {
-        integer_bits: 256,
-        decimal_digits: 256,
-        scale_expansion: 256,
-        text_input_bytes: 4096,
-        text_scalars: 1024,
-        normalized_scalars: 1024,
-        unit_edges: 256,
-        value_occurrences: 1024,
-        work_units: 10_000,
-        result_units: 4096,
-        projection_bytes: 4096,
-    });
-    let AllInstancesOutcome::Refused(refusal) =
-        all_instances(&binding, &population_fixture::key("Counter"), &mut scalar)
-    else {
+    let AllInstancesOutcome::Refused(refusal) = all_instances(
+        &binding,
+        &population_fixture::key("Counter"),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ) else {
         panic!("two selected members exceed the declared maximum of one")
     };
     assert_eq!(
@@ -1421,7 +1411,7 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
     let mut call = fsl_replay::spine::Call::new(
         "parcel_cost".into(),
         Vec::new(),
-        fsl_replay::spine::default_accounting(),
+        fsl_replay_base::limits::default_value_limits(),
         Default::default(),
     );
     call.backend = filament_eval::ExecutionBackendChoice::Jit;
@@ -1910,7 +1900,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     // does not read the envelope's obligation member; the stale clause and
     // occurrence come from the other real checked declaration above.
     let obligation = fsl_package::ObligationIdentity::new(current_node.clone(), None, 0);
-    let accounting = fsl_replay::spine::default_accounting();
+    let value_limits = fsl_replay_base::limits::default_value_limits();
     let wire = fsl_replay::ReplayRequestWire {
         certificate: None,
         package: fsl_replay::ReplayPackage::read(
@@ -1929,7 +1919,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         obligation_identity: obligation.clone(),
         backend: "original:canonical-input".into(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-        accounting_limits: accounting,
+        value_limits,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -1968,7 +1958,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             replay_target: fsl_replay::ReplayTargetMembers::try_from(target)
                 .expect("state-clause target has an external FR-323 representation"),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(accounting),
+            run_limits: Some(value_limits),
             declared_domains: Some(Vec::new()),
             backend: Some("original:canonical-input".into()),
             trace_position: Some(None),
