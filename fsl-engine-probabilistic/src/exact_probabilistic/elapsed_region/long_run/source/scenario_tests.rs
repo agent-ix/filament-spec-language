@@ -2,50 +2,144 @@
 //! Private producer assertions supplied with genuine upper-owned native operations.
 
 use super::*;
-use crate::exact_probabilistic::item::{fixture, ItemExec};
+use crate::exact_probabilistic::item::{fixture, ItemBounds, ItemExec, Rewards};
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
+use filament_exact::{Needed, StorageLease};
+use fsl_foundation::stop_record::{StopCause, StopUnit};
 use ix_trace_rs::trace;
 
 type Admission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
 type CapacityKey<A> =
     fn(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
 
+thread_local! {
+    /// The item the shared constants below are built under.
+    static CONSTANTS: &'static ItemExec<'static> = fixture::shared(Cancel::new());
+}
+
+/// Exact zero, held by the shared test item.
+pub(super) fn zero() -> Q {
+    CONSTANTS.with(|item| item.zero().expect("zero fits the test item"))
+}
+
+/// Exact one, held by the shared test item.
+pub(super) fn one() -> Q {
+    CONSTANTS.with(|item| item.one().expect("one fits the test item"))
+}
+
+/// The exact `numerator / denominator`, held by the shared test item.
+pub(super) fn fraction(numerator: i64, denominator: i64) -> Q {
+    CONSTANTS.with(|item| {
+        item.small(numerator, denominator)
+            .expect("the fraction fits the test item")
+    })
+}
+
+/// The retained constants every builder of an item carries.
+pub(super) fn constants(item: &ItemExec<'_>) -> (Q, Q, Rewards) {
+    (
+        item.one().expect("one fits the item"),
+        item.zero().expect("zero fits the item"),
+        item.boxed(Vec::new()).expect("an empty reward row fits the item"),
+    )
+}
+
+/// An item whose storage owner is bounded at `bound` bytes and already holds
+/// `prefix` bytes. A view opened over it leases from that owner, so the
+/// prefix plays the part the old cumulative counter played: a denial is at
+/// `bound`, and the live bytes measure what the view spent.
+pub(super) struct Funded {
+    pub(super) item: &'static ItemExec<'static>,
+    _prefix: StorageLease,
+}
+
+impl Funded {
+    /// Bytes currently leased from the item's storage owner.
+    pub(super) fn live(&self) -> u64 {
+        self.item.storage().live()
+    }
+}
+
+/// A [`Funded`] item over `limits` with its own storage `bound`, the `cancel`
+/// handle and no visit bound.
+pub(super) fn funded(
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    cancel: Cancel,
+    bound: u64,
+    prefix: u64,
+) -> Funded {
+    let mut limits = *limits;
+    limits.document.storage_bytes = bound;
+    limits.max_state_edge_visits = u64::MAX;
+    limits.max_rational_bits = limits.max_rational_bits.max(1 << 20);
+    let bounds: &'static ItemBounds = Box::leak(Box::new(ItemBounds::new(&limits, &cancel)));
+    let item: &'static ItemExec<'static> = Box::leak(Box::new(bounds.exec()));
+    let lease = item
+        .storage()
+        .reserve(prefix)
+        .expect("the prefix fits its own bound");
+    Funded {
+        item,
+        _prefix: lease,
+    }
+}
+
+/// Whether `error` is the storage-owner stop at `bound` that needed `actual`
+/// bytes in all.
+pub(super) fn storage_stop(error: &Error, bound: u64, actual: u64) -> bool {
+    matches!(error, Error::Document(ProbabilityDocumentError::Stopped(record))
+        if record.cause == StopCause::StorageLimit
+            && record.bound == Some(bound)
+            && record.needed.is_some_and(|needed| {
+                needed.unit == StopUnit::Bytes && needed.amount == Needed::Exact(actual)
+            }))
+}
+
+/// Whether `error` is the storage-owner stop at `bound`, whatever it needed.
+pub(super) fn storage_stop_at(error: &Error, bound: u64) -> bool {
+    matches!(error, Error::Document(ProbabilityDocumentError::Stopped(record))
+        if record.cause == StopCause::StorageLimit && record.bound == Some(bound))
+}
+
+/// Whether `error` is the stop of a tripped cancel handle with `cause`.
+pub(super) fn interrupted(error: &Error, cause: StopCause) -> bool {
+    matches!(error, Error::Document(ProbabilityDocumentError::Stopped(record))
+        if record.cause == cause)
+}
+
 fn exercise_known_intern<'model, S: Scenario<'model>>(
     scenario: &mut S,
     state_cap: usize,
     cancel_first: bool,
-) -> (u64, Vec<u8>, ModelInstance, ItemExec<'static>) {
+) -> (u64, Vec<u8>, ModelInstance, Funded) {
     use filament_exact::CancelCause;
     let (request, claim, reference) = scenario.fixture(0);
     let reference = reference.expect("the original source binding is supplied");
-    let item = fixture::item();
+    let mut limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
+    limits.states = state_cap;
+    let funded = funded(
+        &scenario.exact_limits(),
+        Cancel::new(),
+        limits.storage_bytes,
+        23,
+    );
+    let item = funded.item;
     let cancel = item.cancel();
-    let system = ModelSystem::new_probability_worker(request, item.exec()).unwrap();
+    let system = ModelSystem::new_probability_worker(request, &mut item.ctx_mut()).unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay fraction");
     };
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let instance = system
-        .claim_bindings(claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
         .unwrap()
         .into_instances()
         .pop()
         .unwrap();
-    let mut limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
-    limits.states = state_cap;
-    let mut storage = 23;
-    let mut admission = scenario
-        .operations()
-        .admission(&item, &mut storage, limits.storage_bytes);
-    let grid = super::super::grid::derive(
-        &timed,
-        claim,
-        &scenario.exact_limits(),
-        &cancel,
-        &mut admission,
-    )
-    .unwrap();
+    let mut admission = scenario.operations().admission(item);
+    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
+        .unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),
@@ -53,11 +147,10 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
         Some(&reference),
         IdentityLimits::default(),
         &mut admission,
-        &cancel,
     )
     .unwrap();
     let initial = timed
-        .initial()
+        .initial(&item.ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     let places = vec![
@@ -99,14 +192,16 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
         physical_locks: Vec::new(),
         continuation: None,
     };
+    // PORT-JUDGEMENT: a view's leases are released when it drops, so the
+    // builder below opens its own view over the same item; "nothing more was
+    // spent" is measured from the live bytes when that view opened.
     drop(admission);
-    let prefix = storage;
     if cancel_first {
         cancel.cancel(CancelCause::Deadline);
     }
-    let admission = scenario
-        .operations()
-        .admission(&item, &mut storage, limits.storage_bytes);
+    let admission = scenario.operations().admission(item);
+    let opened = funded.live();
+    let (one, zero, no_rewards) = constants(item);
     let mut builder = Builder {
         system: &system,
         timed: &timed,
@@ -118,11 +213,14 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
         caps: &grid.caps,
         scale: grid.scale,
         limits,
-        cancel: &cancel,
+        cancel,
         admission,
         key: |position: &Position, budget: &mut Admission<'_, S::Operations>| {
-            keys.key(&timed, position, budget, &cancel)
+            keys.key(&timed, position, budget, cancel)
         },
+        one,
+        zero,
+        no_rewards,
         source,
         known: SourceMap::new(true),
         pending: VecDeque::new(),
@@ -141,9 +239,7 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
     if cancel_first {
         assert!(matches!(
             result,
-            Err(Error::Document(ProbabilityDocumentError::Cancelled(
-                CancelCause::Deadline
-            )))
+            Err(ref error) if interrupted(error, StopCause::Deadline)
         ));
         assert!(builder.known.is_empty());
     } else if state_cap == 0 {
@@ -179,11 +275,12 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
         .map(|state| state.model)
         .unwrap_or_default();
     let instance = builder.instance.take().unwrap();
+    let spent = funded.live();
     drop(builder);
     if cancel_first {
-        assert_eq!(storage, prefix);
+        assert_eq!(spent, opened);
     }
-    (storage, bytes, instance, item)
+    (spent, bytes, instance, funded)
 }
 
 #[trace("FR-196-AC-28", "FR-204-AC-45")]
@@ -203,7 +300,7 @@ fn general_owned_instance_copy_keeps_exact_fields_spent_prefix_and_first_stops<
     scenario: &mut S,
 ) {
     use filament_exact::CancelCause;
-    let (mut storage, _, instance, item) = exercise_known_intern(scenario, 16, false);
+    let (_, _, instance, _) = exercise_known_intern(scenario, 16, false);
     let fields = [
         &instance.population.package,
         &instance.population.node,
@@ -214,16 +311,22 @@ fn general_owned_instance_copy_keeps_exact_fields_spent_prefix_and_first_stops<
         .iter()
         .map(|text| u64::try_from(text.len()).unwrap())
         .sum::<u64>();
-    let prefix = storage;
+    let limits = scenario.exact_limits();
+    // PORT-JUDGEMENT: the old prefix was one counter shared by every view. A
+    // view now leases from its own item's storage owner, so each step opens a
+    // fresh item whose bound is the old step's allowance (`bytes`, `bytes - 1`)
+    // and whose live bytes, read while the view is open, are what the old
+    // counter advanced by.
     let copied = {
-        let mut admission = scenario
-            .operations()
-            .admission(&item, &mut storage, prefix + bytes);
-        Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_owned_instance(
+        let exact = funded(&limits, Cancel::new(), bytes, 0);
+        let mut admission = scenario.operations().admission(exact.item);
+        let copied = Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_owned_instance(
                 &instance,
                 &mut admission,
             )
-            .unwrap()
+            .unwrap();
+        assert_eq!(exact.live(), bytes);
+        copied
     };
     assert_eq!(copied, instance);
     for (original, copied) in fields.iter().zip([
@@ -233,46 +336,39 @@ fn general_owned_instance_copy_keeps_exact_fields_spent_prefix_and_first_stops<
     ]) {
         assert_ne!(original.as_ptr(), copied.as_ptr());
     }
-    assert_eq!(storage, prefix + bytes);
-    let spent = storage;
-    let error = {
-        let mut admission = scenario
-            .operations()
-            .admission(&item, &mut storage, spent + bytes - 1);
-        Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_owned_instance(
+    {
+        let short = funded(&limits, Cancel::new(), bytes - 1, 0);
+        let mut admission = scenario.operations().admission(short.item);
+        let error = Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_owned_instance(
                 &instance,
                 &mut admission,
             )
-            .unwrap_err()
-    };
-    assert!(
-        matches!(error, Error::Document(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
-        }) if bound == spent + bytes - 1 && actual == spent + bytes)
-    );
-    assert_eq!(
-        storage,
-        spent
-            + u64::try_from(instance.population.package.len() + instance.population.node.len(),)
+            .unwrap_err();
+        assert!(
+            storage_stop(&error, bytes - 1, bytes),
+            "the last field's copy is the one denied: {error:?}"
+        );
+        assert_eq!(
+            short.live(),
+            u64::try_from(instance.population.package.len() + instance.population.node.len(),)
                 .unwrap(),
-        "earlier native strings stay spent when the last field is denied"
-    );
-    let spent = storage;
-    {
-        let mut admission = scenario.operations().admission(&item, &mut storage, spent);
-        item.cancel().cancel(CancelCause::Deadline);
-        item.cancel().cancel(CancelCause::Requested);
-        assert!(matches!(
-                    Builder::<
-                        Admission<'_, S::Operations>,
-                        CapacityKey<Admission<'_, S::Operations>>,
-                    >::copy_owned_instance(&instance, &mut admission),
-                    Err(Error::Document(ProbabilityDocumentError::Cancelled(
-                        CancelCause::Deadline
-                    )))
-                ));
+            "earlier native strings stay spent when the last field is denied"
+        );
     }
-    assert_eq!(storage, spent);
+    {
+        let tripped = funded(&limits, Cancel::new(), bytes, 0);
+        let mut admission = scenario.operations().admission(tripped.item);
+        tripped.item.cancel().cancel(CancelCause::Deadline);
+        tripped.item.cancel().cancel(CancelCause::Requested);
+        assert!(matches!(
+            Builder::<
+                Admission<'_, S::Operations>,
+                CapacityKey<Admission<'_, S::Operations>>,
+            >::copy_owned_instance(&instance, &mut admission),
+            Err(ref error) if interrupted(error, StopCause::Deadline)
+        ));
+        assert_eq!(tripped.live(), 0);
+    }
     assert_eq!(copied, instance);
 }
 
@@ -283,7 +379,8 @@ fn general_owned_post_key_moves_the_native_key_and_admits_box_after_field_copies
 >(
     scenario: &mut S,
 ) {
-    let (mut storage, bytes, instance, item) = exercise_known_intern(scenario, 16, false);
+    let (_, bytes, instance, _) = exercise_known_intern(scenario, 16, false);
+    let limits = scenario.exact_limits();
     let key_bytes = u64::try_from(bytes.len()).unwrap();
     let fields = u64::try_from(
         instance.population.package.len() + instance.population.node.len() + instance.key.len(),
@@ -293,20 +390,21 @@ fn general_owned_post_key_moves_the_native_key_and_admits_box_after_field_copies
     let layout = u64::try_from(std::mem::size_of::<ProbKey>()).unwrap();
     let key = ProbabilityProductKey::from_canonical_bytes(bytes);
     let input_pointer = key.as_bytes().as_ptr();
-    let prefix = storage;
+    // PORT-JUDGEMENT: each step opens a fresh item bounded at the old step's
+    // allowance; its live bytes while the view is open are what the old
+    // counter advanced by (see the instance-copy scenario).
     let copied = {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&item, &mut storage, prefix + fields + layout);
-        Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_post_key(
+        let exact = funded(&limits, Cancel::new(), fields + layout, 0);
+        let mut admission = scenario.operations().admission(exact.item);
+        let copied = Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_post_key(
                 Some(&instance),
                 key,
                 &mut admission,
             )
-            .unwrap()
+            .unwrap();
+        assert_eq!(exact.live(), fields + layout);
+        copied
     };
-    assert_eq!(storage, prefix + fields + layout);
     let certificate = copied.certificate_state.as_ref().unwrap();
     assert_eq!(
         certificate.as_bytes().as_ptr(),
@@ -323,12 +421,9 @@ fn general_owned_post_key_moves_the_native_key_and_admits_box_after_field_copies
             && copied.activation_binding.is_none()
     );
 
-    let prefix = storage;
     let next = {
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&item, &mut storage, prefix + key_bytes);
+        let exact = funded(&limits, Cancel::new(), key_bytes, 0);
+        let mut admission = scenario.operations().admission(exact.item);
         ProbabilityProductKey::from_canonical_bytes(
                 Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_key_bytes(
                     &mut admission,
@@ -337,30 +432,26 @@ fn general_owned_post_key_moves_the_native_key_and_admits_box_after_field_copies
                 .unwrap(),
             )
     };
-    let spent = storage;
-    let bound = spent + fields;
     let error = {
-        let mut admission = scenario.operations().admission(&item, &mut storage, bound);
-        Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_post_key(
+        let short = funded(&limits, Cancel::new(), fields, 0);
+        let mut admission = scenario.operations().admission(short.item);
+        let error = Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_post_key(
                 Some(&instance),
                 next,
                 &mut admission,
             )
-            .unwrap_err()
+            .unwrap_err();
+        assert_eq!(
+            short.live(),
+            fields,
+            "binding and model copies precede the Box layout refusal"
+        );
+        error
     };
-    assert!(
-        matches!(error, Error::Document(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes, bound: actual_bound, actual,
-        }) if actual_bound == bound && actual == bound + layout)
-    );
-    assert_eq!(
-        storage, bound,
-        "binding and model copies precede the Box layout refusal"
-    );
+    assert!(storage_stop(&error, fields, fields + layout));
     assert_eq!(copied.binding.as_ref(), Some(&instance));
     assert_eq!(copied.model, certificate.as_bytes());
 }
-
 #[trace("FR-204-AC-45")]
 fn general_known_key_copy_preserves_input_octets_and_original_first_stops<
     'model,
@@ -371,12 +462,11 @@ fn general_known_key_copy_preserves_input_octets_and_original_first_stops<
     use filament_exact::CancelCause;
     let (_, bytes, _, _) = exercise_known_intern(scenario, 16, false);
     assert!(!bytes.is_empty());
-    let item = fixture::item();
-    let mut storage = 23;
+    let limits = scenario.exact_limits();
+    let spent = 23 + u64::try_from(bytes.len()).unwrap();
     {
-        let mut admission = scenario
-            .operations()
-            .admission(&item, &mut storage, 1 << 24);
+        let exact = funded(&limits, Cancel::new(), 1 << 24, 23);
+        let mut admission = scenario.operations().admission(exact.item);
         assert_eq!(
                 Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::copy_key_bytes(
                     &mut admission,
@@ -385,16 +475,9 @@ fn general_known_key_copy_preserves_input_octets_and_original_first_stops<
                 .unwrap(),
                 bytes
             );
+        assert_eq!(exact.live(), spent);
     }
-    let spent = storage;
-    assert_eq!(spent, 23 + u64::try_from(bytes.len()).unwrap());
     for case in [0, 1, 3] {
-        let item = fixture::item();
-        if case == 3 {
-            item.cancel().cancel(CancelCause::Deadline);
-            item.cancel().cancel(CancelCause::Requested);
-        }
-        let mut storage = 23;
         let bound = if case == 0 {
             spent
         } else if case == 1 {
@@ -402,34 +485,31 @@ fn general_known_key_copy_preserves_input_octets_and_original_first_stops<
         } else {
             23
         };
-        let mut admission = scenario.operations().admission(&item, &mut storage, bound);
+        let exact = funded(&limits, Cancel::new(), bound, 23);
+        if case == 3 {
+            exact.item.cancel().cancel(CancelCause::Deadline);
+            exact.item.cancel().cancel(CancelCause::Requested);
+        }
+        let mut admission = scenario.operations().admission(exact.item);
         let result = Builder::<
             Admission<'_, S::Operations>,
             CapacityKey<Admission<'_, S::Operations>>,
         >::copy_key_bytes(&mut admission, &bytes);
         match (case, result) {
             (0, Ok(copied)) => assert_eq!(copied, bytes),
-            (
-                1,
-                Err(Error::Document(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes,
-                    bound: actual_bound,
-                    actual,
-                })),
-            ) => {
-                assert_eq!(actual_bound, bound);
-                assert_eq!(actual, spent);
-            }
-            (
-                3,
-                Err(Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))),
-            ) => (),
+            (1, Err(error)) => assert!(storage_stop(&error, bound, spent)),
+            (3, Err(error)) => assert!(interrupted(&error, StopCause::Deadline)),
             (_, result) => panic!("the original copy denial survives: {result:?}"),
         }
+        // PORT-JUDGEMENT: the bytes a view spent were read after the view
+        // dropped; its leases are released then, so they are read while it
+        // is open.
+        assert_eq!(exact.live(), if case == 0 { spent } else { 23 });
         drop(admission);
-        assert_eq!(storage, if case == 0 { spent } else { 23 });
+        assert_eq!(exact.live(), 23);
     }
 }
+
 
 #[trace("FR-204-AC-45")]
 fn general_known_map_admits_record_growth_before_insertion_and_retains_stops<
@@ -439,17 +519,18 @@ fn general_known_map_admits_record_growth_before_insertion_and_retains_stops<
     scenario: &mut S,
 ) {
     use filament_exact::CancelCause;
+    let limits = scenario.exact_limits();
     for case in [0, 1, 3] {
-        let item = fixture::item();
-        if case == 3 {
-            item.cancel().cancel(CancelCause::Deadline);
-        }
-        let mut storage = 23;
-        let mut admission = scenario.operations().admission(
-            &item,
-            &mut storage,
+        let exact = funded(
+            &limits,
+            Cancel::new(),
             if case == 0 { 1 << 20 } else { 23 },
+            23,
         );
+        if case == 3 {
+            exact.item.cancel().cancel(CancelCause::Deadline);
+        }
+        let mut admission = scenario.operations().admission(exact.item);
         let mut known = SourceMap::new(true);
         let result =
                 known.insert_by_with(
@@ -472,23 +553,11 @@ fn general_known_map_admits_record_growth_before_insertion_and_retains_stops<
                         Ok(left.cmp(right))
                     },
                 );
+        let record = u64::try_from(std::mem::size_of::<(usize, usize)>()).unwrap();
         match (case, result) {
             (0, Ok(None)) => assert_eq!(known.get(&7), Some(&11)),
-            (
-                1,
-                Err(Error::Document(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes,
-                    bound: 23,
-                    actual,
-                })),
-            ) => assert_eq!(
-                actual,
-                23 + u64::try_from(std::mem::size_of::<(usize, usize)>()).unwrap()
-            ),
-            (
-                3,
-                Err(Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))),
-            ) => (),
+            (1, Err(error)) => assert!(storage_stop(&error, 23, 23 + record)),
+            (3, Err(error)) => assert!(interrupted(&error, StopCause::Deadline)),
             (_, result) => panic!("the original record-owner denial survives: {result:?}"),
         }
         if case != 0 {
@@ -498,15 +567,11 @@ fn general_known_map_admits_record_growth_before_insertion_and_retains_stops<
             };
             assert_eq!(records.capacity(), 0);
         }
+        // PORT-JUDGEMENT: the spent bytes are read while the view is open;
+        // its leases are released when it drops.
+        assert_eq!(exact.live(), if case == 0 { 23 + record } else { 23 });
         drop(admission);
-        assert_eq!(
-            storage,
-            if case == 0 {
-                23 + u64::try_from(std::mem::size_of::<(usize, usize)>()).unwrap()
-            } else {
-                23
-            }
-        );
+        assert_eq!(exact.live(), 23);
     }
 }
 
@@ -530,32 +595,24 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         }
     });
     token.set(cancel.clone()).unwrap();
-    let item = fixture::item_with(cancel, u64::MAX);
+    let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
+    let setup = funded(&scenario.exact_limits(), cancel, limits.storage_bytes, 23);
+    let item = setup.item;
     let cancel = item.cancel();
-    let system = ModelSystem::new_probability_worker(request, item.exec()).unwrap();
+    let system = ModelSystem::new_probability_worker(request, &mut item.ctx_mut()).unwrap();
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay fraction");
     };
-    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let instance = system
-        .claim_bindings(claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
         .unwrap()
         .into_instances()
         .pop()
         .unwrap();
-    let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
-    let mut storage = 23;
-    let mut admission = scenario
-        .operations()
-        .admission(&item, &mut storage, limits.storage_bytes);
-    let grid = super::super::grid::derive(
-        &timed,
-        claim,
-        &scenario.exact_limits(),
-        &cancel,
-        &mut admission,
-    )
-    .unwrap();
+    let mut admission = scenario.operations().admission(item);
+    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
+        .unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),
@@ -563,11 +620,10 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         Some(&reference),
         IdentityLimits::default(),
         &mut admission,
-        &cancel,
     )
     .unwrap();
     let initial = timed
-        .initial()
+        .initial(&item.ctx())
         .expect("the fixture initial domain constructs")
         .remove(0);
     assert!(initial.clocks().values().iter().all(Rational::is_zero));
@@ -592,7 +648,7 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         pending: None,
     };
     let root = keys
-        .key(&timed, &position, &mut admission, &cancel)
+        .key(&timed, &position, &mut admission, cancel)
         .unwrap();
     let source = Source {
         product: ProbProduct {
@@ -628,24 +684,32 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         corner: Vec::new(),
     };
     positive.corner = positive.region.corners().into_iter().next().unwrap();
-    drop(admission);
-    let prefix = storage;
+    let prefix = setup.live();
     assert!(
         prefix > 23,
         "real original key and grid setup consumed storage"
     );
-    let bound = if case == 2 {
-        prefix
-    } else {
-        limits.storage_bytes
-    };
+    drop(admission);
+    // PORT-JUDGEMENT: a view's leases are released when it drops. The setup's
+    // spend is read while its view is open, and the case-2 view is opened over
+    // an item already holding `prefix` bytes and bounded at them, so its first
+    // growth is the denial the old per-view bound at `prefix` produced.
+    let tight = funded(
+        &scenario.exact_limits(),
+        Cancel::new(),
+        prefix,
+        prefix,
+    );
+    let view = if case == 2 { tight.item } else { item };
     if case == 4 {
         cancel.cancel(CancelCause::Deadline);
     }
     if case == 5 {
         armed.store(true, Ordering::SeqCst);
     }
-    let admission = scenario.operations().admission(&item, &mut storage, bound);
+    let admission = scenario.operations().admission(view);
+    let opened = if case == 2 { tight.live() } else { setup.live() };
+    let (one, zero, no_rewards) = constants(item);
     let mut builder = Builder {
         system: &system,
         timed: &timed,
@@ -657,11 +721,14 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         caps: &grid.caps,
         scale: grid.scale,
         limits,
-        cancel: &cancel,
+        cancel,
         admission,
         key: |position: &Position, budget: &mut Admission<'_, S::Operations>| {
-            keys.key(&timed, position, budget, &cancel)
+            keys.key(&timed, position, budget, cancel)
         },
+        one,
+        zero,
+        no_rewards,
         source,
         known: SourceMap::Admitted(vec![(root.as_bytes().to_vec(), 0)]),
         pending: VecDeque::new(),
@@ -679,27 +746,18 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
                 .expect("the original law admission must fail"),
         ] {
             match (case, error) {
-                (
-                    2,
-                    Error::Document(ProbabilityDocumentError::Limit {
-                        limit: ProbabilityDocumentLimit::StorageBytes,
-                        bound,
-                        ..
-                    }),
-                ) => assert_eq!(bound, prefix),
-                (
-                    4 | 5,
-                    Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline)),
-                ) => (),
+                (2, error) => assert!(storage_stop_at(&error, prefix), "{error:?}"),
+                (4 | 5, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
                 (_, error) => panic!("the original law-owner refusal survives: {error:?}"),
             }
         }
         assert!(builder.source.product.edges.is_empty());
         assert!(builder.windows[0].is_none());
+        let live = if case == 2 { tight.live() } else { setup.live() };
         drop(builder);
-        assert!(storage >= prefix);
+        assert!(live >= opened);
         if case == 2 || case == 4 {
-            assert_eq!(storage, prefix);
+            assert_eq!(live, opened);
         }
         if case == 5 {
             assert!(polls.load(Ordering::SeqCst) > 8);
@@ -717,8 +775,7 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         2,
         "no positive draw is discarded during discovery"
     );
-    assert!(law.draws.iter().all(|draw| draw.probability
-        == Rational::new(Integer::from(1_u64), Integer::from(2_u64)).unwrap()));
+    assert!(law.draws.iter().all(|draw| draw.probability == fraction(1, 2)));
     let blocked = law.draws.iter().find(|draw| draw.posts.is_empty()).unwrap();
     assert!(matches!(blocked.random.as_slice(), [Value::Boolean(false)]));
     assert!(law
@@ -806,15 +863,17 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
     for case in [0, 1, 3] {
         let (request, claim, reference) = scenario.fixture(case);
         let reference = reference.expect("the original source binding is supplied");
-        let item = fixture::item();
-        let cancel = item.cancel();
-        let system = ModelSystem::new_probability_worker(request, item.exec()).unwrap();
-        let timed = TimedSystem::new(&system, "M").unwrap();
+        let setup = fixture::shared(Cancel::new());
+        let system = ModelSystem::new_probability_worker(request, &mut setup.ctx_mut()).unwrap();
+        let timed = TimedSystem::new(&system, "M", &setup.ctx()).unwrap();
         let initial = timed
-            .initial()
+            .initial(&setup.ctx())
             .expect("the fixture initial domain constructs")
             .remove(0);
-        let step = timed.guarded_steps(initial.discrete()).unwrap().remove(0);
+        let step = timed
+            .guarded_steps(initial.discrete(), &mut setup.ctx_mut())
+            .unwrap()
+            .remove(0);
         let selected = ModelTransition::new(
             step.transition().operation().to_owned(),
             step.transition().receiver().map(str::to_owned),
@@ -880,14 +939,18 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
             states: 4096,
             edges: 65_536,
             scalar_bits: 4096,
+            state_edge_visits: u64::MAX,
         };
+        // PORT-JUDGEMENT: the system above is built under a generous item; the
+        // view under test runs over its own item bounded at the old
+        // per-view allowance with the old prefix of 23 bytes already held.
+        let exact = funded(&scenario.exact_limits(), Cancel::new(), limits.storage_bytes, 23);
+        let cancel = exact.item.cancel();
         if case == 3 {
             cancel.cancel(CancelCause::Deadline);
         }
-        let mut storage = 23;
-        let admission = scenario
-            .operations()
-            .admission(&item, &mut storage, limits.storage_bytes);
+        let admission = scenario.operations().admission(exact.item);
+        let (one, zero, no_rewards) = constants(exact.item);
         let mut builder =
             Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>> {
                 system: &system,
@@ -900,9 +963,12 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
                 caps: &[3],
                 scale: 1,
                 limits,
-                cancel: &cancel,
+                cancel,
                 admission,
                 key: |_, _| Err(ProbabilityDocumentError::MalformedMember("unused-test-key")),
+                one,
+                zero,
+                no_rewards,
                 source,
                 known: SourceMap::new(true),
                 pending: VecDeque::new(),
@@ -920,18 +986,8 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
                 builder.selected(1).unwrap_err(),
             ] {
                 match (case, error) {
-                    (
-                        1,
-                        Error::Document(ProbabilityDocumentError::Limit {
-                            limit: ProbabilityDocumentLimit::StorageBytes,
-                            bound: 23,
-                            ..
-                        }),
-                    ) => (),
-                    (
-                        3,
-                        Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline)),
-                    ) => (),
+                    (1, error) => assert!(storage_stop_at(&error, 23), "{error:?}"),
+                    (3, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
                     (_, error) => panic!("the original transition refusal survives: {error:?}"),
                 }
             }
@@ -945,12 +1001,12 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
             assert_eq!(position.selected.as_ref(), Some(&selected));
         }
         assert_eq!(laws[0].selected, selected);
-        drop(builder);
         if case == 0 {
-            assert!(storage > 23);
+            assert!(exact.live() > 23);
         } else {
-            assert_eq!(storage, 23);
+            assert_eq!(exact.live(), 23);
         }
+        drop(builder);
     }
 }
 
@@ -961,11 +1017,8 @@ fn general_builder_capacity_owner_preserves_vector_and_queue_order_and_first_err
 >(
     scenario: &mut S,
 ) {
-    let item = fixture::item();
-    let mut storage = 23;
-    let mut admission = scenario
-        .operations()
-        .admission(&item, &mut storage, 1 << 20);
+    let exact = funded(&scenario.exact_limits(), Cancel::new(), 1 << 20, 23);
+    let mut admission = scenario.operations().admission(exact.item);
     let mut rows = Vec::new();
     let mut pending = VecDeque::new();
     let mut labels = Vec::new();
@@ -995,8 +1048,11 @@ fn general_builder_capacity_owner_preserves_vector_and_queue_order_and_first_err
     assert_eq!(rows, (0..17_u64).collect::<Vec<_>>());
     assert_eq!(pending.iter().copied().collect::<Vec<_>>(), rows);
     assert_eq!(labels.iter().filter(|held| **held).count(), 9);
+    // PORT-JUDGEMENT: the spent bytes are read while the view is open; its
+    // leases are released when it drops.
+    assert!(exact.live() > 23);
     drop(admission);
-    assert!(storage > 23);
+    assert_eq!(exact.live(), 23);
 
     let mut untouched = VecDeque::<usize>::new();
     let mut requests = 0;
@@ -1034,13 +1090,12 @@ fn general_builder_capacity_denies_spent_storage_work_and_cancellation_before_gr
 ) {
     use filament_exact::CancelCause;
     for case in [0, 2] {
-        let item = fixture::item();
-        if case == 2 {
-            item.cancel().cancel(CancelCause::Deadline);
-        }
-        let mut storage = 23;
         let bound = if case == 0 { 23 } else { 1 << 20 };
-        let mut admission = scenario.operations().admission(&item, &mut storage, bound);
+        let exact = funded(&scenario.exact_limits(), Cancel::new(), bound, 23);
+        if case == 2 {
+            exact.item.cancel().cancel(CancelCause::Deadline);
+        }
+        let mut admission = scenario.operations().admission(exact.item);
         let mut rows = Vec::<u64>::new();
         let mut pending = VecDeque::<usize>::new();
         for error in
@@ -1058,25 +1113,16 @@ fn general_builder_capacity_denies_spent_storage_work_and_cancellation_before_gr
                 ]
             {
                 match (case, error) {
-                    (
-                        0,
-                        Error::Document(ProbabilityDocumentError::Limit {
-                            limit: ProbabilityDocumentLimit::StorageBytes,
-                            bound: 23,
-                            ..
-                        }),
-                    ) => (),
-                    (
-                        2,
-                        Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline)),
-                    ) => (),
+                    (0, error) => assert!(storage_stop_at(&error, 23), "{error:?}"),
+                    (2, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
                     (_, error) => panic!("the original capacity refusal survives: {error:?}"),
                 }
             }
         assert_eq!((rows.len(), rows.capacity()), (0, 0));
         assert_eq!((pending.len(), pending.capacity()), (0, 0));
+        assert_eq!(exact.live(), 23);
         drop(admission);
-        assert_eq!(storage, 23);
+        assert_eq!(exact.live(), 23);
     }
 }
 
@@ -1087,14 +1133,15 @@ fn general_builder_capacity_growth_reserves_the_new_full_request_without_refund<
 >(
     scenario: &mut S,
 ) {
-    let item = fixture::item();
-    let mut storage = 23;
+    let limits = scenario.exact_limits();
     let mut rows = Vec::<u64>::new();
     let mut pending = VecDeque::<u64>::new();
-    {
-        let mut admission = scenario
-            .operations()
-            .admission(&item, &mut storage, 1 << 20);
+    // PORT-JUDGEMENT: the first view's spend is read while it is open and
+    // becomes the prefix an item holds for the second view, standing in for
+    // the old counter that carried it from one view to the next.
+    let before = {
+        let first = funded(&limits, Cancel::new(), 1 << 20, 23);
+        let mut admission = scenario.operations().admission(first.item);
         Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::reserve_capacity(
                 &mut admission,
                 &mut rows,
@@ -1107,17 +1154,18 @@ fn general_builder_capacity_growth_reserves_the_new_full_request_without_refund<
                 1,
             )
             .unwrap();
-    }
+        first.live()
+    };
     rows.resize(rows.capacity(), 7);
     pending.resize(pending.capacity(), 9);
     assert!(!rows.is_empty() && !pending.is_empty());
-    let before = storage;
     let old_rows = rows.capacity();
     let old_pending = pending.capacity();
     // One further entry fits this allowance; a complete new requested
     // backing buffer does not. Earlier allocations remain consumed.
     let bound = before + u64::try_from(std::mem::size_of::<u64>()).unwrap();
-    let mut admission = scenario.operations().admission(&item, &mut storage, bound);
+    let second = funded(&limits, Cancel::new(), bound, before);
+    let mut admission = scenario.operations().admission(second.item);
     for error in [
             Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>>::reserve_capacity(
                 &mut admission,
@@ -1132,21 +1180,15 @@ fn general_builder_capacity_growth_reserves_the_new_full_request_without_refund<
             )
             .unwrap_err(),
         ] {
-            assert!(matches!(
-                error,
-                Error::Document(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::StorageBytes,
-                    bound: actual_bound,
-                    ..
-                }) if actual_bound == bound
-            ));
+            assert!(storage_stop_at(&error, bound), "{error:?}");
         }
     assert_eq!(rows.capacity(), old_rows);
     assert_eq!(pending.capacity(), old_pending);
     assert!(rows.iter().all(|value| *value == 7));
     assert!(pending.iter().all(|value| *value == 9));
+    assert_eq!(second.live(), before);
     drop(admission);
-    assert_eq!(storage, before);
+    assert_eq!(second.live(), before);
 }
 
 /// Both source states and metadata use their original native owners;
@@ -1160,44 +1202,40 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
 ) {
     let (request, claim, reference) = scenario.fixture(0);
     let reference = reference.expect("the original source binding is supplied");
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::new(&system, "M").expect("original source admits");
+    let item = fixture::shared(Cancel::new());
+    let cancel = item.cancel();
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::new(&system, "M", &item.ctx()).expect("original source admits");
     let instance = system
-        .claim_bindings(claim.over().expect("the original over binding").1)
+        .claim_bindings(
+            claim.over().expect("the original over binding").1,
+            item.bounds(),
+            item.storage(),
+        )
         .expect("the original population admits")
         .into_instances()
         .pop()
         .expect("one original bound object");
     let initial = timed
-        .initial()
+        .initial(&item.ctx())
         .expect("the fixture native initial domain constructs")
         .pop()
         .expect("one initial state");
     let original_raw = system
-        .state_key(initial.discrete(), IdentityLimits::default())
+        .state_key(initial.discrete(), IdentityLimits::default(), &item.ctx())
         .unwrap()
         .0;
-    let item = fixture::item();
-    let cancel = item.cancel();
     let limits = ProbabilityDocumentLimits {
         bytes: 1 << 24,
         storage_bytes: 1 << 30,
         states: 4096,
         edges: 65_536,
         scalar_bits: 4096,
+        state_edge_visits: u64::MAX,
     };
-    let mut storage = 0;
-    let mut admission = scenario
-        .operations()
-        .admission(&item, &mut storage, limits.storage_bytes);
-    let grid = super::super::grid::derive(
-        &timed,
-        claim,
-        &scenario.exact_limits(),
-        &cancel,
-        &mut admission,
-    )
-    .expect("all original model and P constraints determine the grid");
+    let mut admission = scenario.operations().admission(item);
+    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
+        .expect("all original model and P constraints determine the grid");
     assert_eq!(grid.scale, 1);
     assert_eq!(grid.caps, vec![3]);
     let source = every_free_native(
@@ -1210,14 +1248,14 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
             grid: &grid,
         },
         limits,
-        &cancel,
+        cancel,
         admission,
     )
     .expect("the complete original source relation through native metadata owners");
     for position in &source.positions {
         assert_eq!(
             system
-                .state_key(&position.model, IdentityLimits::default())
+                .state_key(&position.model, IdentityLimits::default(), &item.ctx())
                 .unwrap()
                 .0,
             original_raw,
@@ -1253,7 +1291,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
         .edges
         .iter()
         .enumerate()
-        .filter(|(_, edge)| edge.elapsed > zero())
+        .filter(|(_, edge)| item.gt(&edge.elapsed, &zero()).unwrap())
     {
         assert!(!source.observations.contains(&at));
         assert_eq!(
@@ -1277,7 +1315,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
         }
     }
     let accepting = source
-        .accepting_components(&item)
+        .accepting_components(item)
         .expect("complete physical-region observation covers");
     assert!(!accepting.is_empty());
     assert!(
@@ -1298,8 +1336,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
         &accepting,
         crate::exact_probabilistic::unbounded::UnboundedObjective::Max,
         &scenario.exact_limits(),
-        &cancel,
-        &item,
+        item,
     )
     .expect("original observation acceptance removes the nonobserving true gain");
     for (_, _, initial) in &source.product.initial {
@@ -1316,35 +1353,27 @@ fn planner_source_result<'model, S: Scenario<'model>>(
 ) -> Result<Source, Error> {
     let (request, claim, reference) = scenario.fixture(index);
     let reference = reference.expect("the original source binding is supplied");
-    let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::new(&system, "M").expect("native timed source");
+    let item = fixture::shared(Cancel::new());
+    let cancel = item.cancel();
+    let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+    let timed = TimedSystem::new(&system, "M", &item.ctx()).expect("native timed source");
     let instance = system
-        .claim_bindings(claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1, item.bounds(), item.storage())
         .unwrap()
         .into_instances()
         .pop()
         .unwrap();
-    let item = fixture::item();
-    let cancel = item.cancel();
     let limits = ProbabilityDocumentLimits {
         bytes: 1 << 24,
         storage_bytes: 1 << 30,
         states: 4096,
         edges: 65_536,
         scalar_bits: 4096,
+        state_edge_visits: u64::MAX,
     };
-    let mut storage = 0;
-    let mut admission = scenario
-        .operations()
-        .admission(&item, &mut storage, limits.storage_bytes);
-    let grid = super::super::grid::derive(
-        &timed,
-        claim,
-        &scenario.exact_limits(),
-        &cancel,
-        &mut admission,
-    )
-    .expect("native source grid");
+    let mut admission = scenario.operations().admission(item);
+    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
+        .expect("native source grid");
     every_free_native(
         Subject {
             timed: &timed,
@@ -1355,7 +1384,7 @@ fn planner_source_result<'model, S: Scenario<'model>>(
             grid: &grid,
         },
         limits,
-        &cancel,
+        cancel,
         admission,
     )
 }
