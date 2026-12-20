@@ -58,7 +58,7 @@ use std::sync::Arc;
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
-use filament_exact::Value;
+use filament_exact::{Bounds, StorageBox, StorageBudget, Stop, Value};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
 use ix_trace_rs::implements;
@@ -119,7 +119,7 @@ impl Default for Ra {
 #[derive(Clone, Debug)]
 struct Message {
     id: Id,
-    value: Option<Value>,
+    value: Option<StorageBox<Value>>,
     enc: Enc,
     view: View,
     /// An RMW wrote it directly after its predecessor.
@@ -848,7 +848,7 @@ impl RaComponent {
                 shared
                     .messages
                     .iter()
-                    .map(|message| message.value.as_ref())
+                    .map(|message| message.value.as_deref())
                     .collect()
             })
             .unwrap_or_default()
@@ -1038,7 +1038,7 @@ impl RaComponent {
                     .insert(cell.location.clone(), RaceSummary::default());
             }
             let id = self.fresh();
-            let value = state.cell(cell.cell).cloned();
+            let value = state.retained_cell(cell.cell).cloned();
             self.shared.insert(
                 cell.location.clone(),
                 Arc::new(Shared {
@@ -1046,7 +1046,7 @@ impl RaComponent {
                     cell: cell.cell.clone(),
                     messages: vec![Message {
                         id,
-                        enc: Enc::shared(value.as_ref().map_or(Enc::Null, untyped_value_enc)),
+                        enc: Enc::shared(value.as_ref().map_or(Enc::Null, |value| untyped_value_enc(value))),
                         value,
                         view: View::default(),
                         attached: false,
@@ -1127,7 +1127,7 @@ impl RaComponent {
     ) -> ModelSimState {
         for shared in self.shared.values() {
             if Some(&shared.cell) != except {
-                post.set_cell(&shared.cell, pre.cell(&shared.cell).cloned());
+                post.set_cell(&shared.cell, pre.retained_cell(&shared.cell).cloned());
             }
         }
         post
@@ -1158,7 +1158,7 @@ impl RaComponent {
         &mut self,
         location: &Location,
         slot: usize,
-        value: Option<Value>,
+        value: Option<StorageBox<Value>>,
         attached: bool,
     ) -> Id {
         let id = self.fresh();
@@ -1167,7 +1167,7 @@ impl RaComponent {
                 slot,
                 Message {
                     id,
-                    enc: Enc::shared(value.as_ref().map_or(Enc::Null, untyped_value_enc)),
+                    enc: Enc::shared(value.as_ref().map_or(Enc::Null, |value| untyped_value_enc(value))),
                     value,
                     view: View::default(),
                     attached,
@@ -1936,7 +1936,7 @@ impl Ra {
             .get(location)
             .and_then(|id| component.position(location, *id))
             .map_or(0, |at| at + 1);
-        let value = post.cell(shared.cell).cloned();
+        let value = post.retained_cell(shared.cell).cloned();
         let access = delta.access(false, true);
         let race = component.race_of(&access, None);
         let mut chosen = Vec::new();
@@ -2038,7 +2038,7 @@ impl Ra {
             .unwrap_or_default();
         next.read_from(thread, location, id, acquires(*ordering));
         let slot = at + 1;
-        let written = next.insert(location, slot, post.cell(shared.cell).cloned(), true);
+        let written = next.insert(location, slot, post.retained_cell(shared.cell).cloned(), true);
         if *ordering == Some(AccessOrdering::SeqCst)
             && !next.sc_event(
                 thread,
@@ -2111,6 +2111,23 @@ fn retained_thread_path_bytes(path: &ThreadPath) -> usize {
     )
 }
 
+/// The bytes a retained memory value holds, measured under `bounds` and
+/// `storage`; a value shared with the model state is counted again, which
+/// keeps the estimate conservative.
+///
+/// # Errors
+/// The stop of measuring the value.
+pub(super) fn retained_value_bytes(
+    value: Option<&StorageBox<Value>>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<usize, Stop> {
+    value.map_or(Ok(0), |value| {
+        Ok(std::mem::size_of::<StorageBox<Value>>()
+            .saturating_add(value.checked_retained_bytes(bounds, storage)?))
+    })
+}
+
 fn retained_view_bytes(view: &View) -> usize {
     std::mem::size_of::<View>()
         .saturating_add(tree_map_bytes::<Location, Id>(view.at.len()))
@@ -2149,7 +2166,12 @@ impl MemoryModel for Ra {
     }
 
     #[implements("FR-255-AC-42")]
-    fn retained_component_bytes(&self, component: &RaComponent) -> usize {
+    fn retained_component_bytes(
+        &self,
+        component: &RaComponent,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<usize, Stop> {
         let encoded = filament_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
             .map_or(0, |bytes| bytes.len());
         let mut bytes = std::mem::size_of::<RaComponent>().saturating_add(encoded);
@@ -2169,7 +2191,7 @@ impl MemoryModel for Ra {
             for message in &shared.messages {
                 bytes = bytes
                     .saturating_add(std::mem::size_of::<Message>())
-                    .saturating_add(message.value.as_ref().map_or(0, Value::retained_bytes))
+                    .saturating_add(retained_value_bytes(message.value.as_ref(), bounds, storage)?)
                     .saturating_add(retained_view_bytes(&message.view));
             }
         }
@@ -2219,7 +2241,7 @@ impl MemoryModel for Ra {
         for events in component.fronts.values() {
             bytes = bytes.saturating_add(tree_set_bytes::<Id>(events.len()));
         }
-        bytes
+        Ok(bytes)
     }
 
     /// The component's typed canonical form, written straight to bytes.

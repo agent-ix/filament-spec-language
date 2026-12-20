@@ -1325,11 +1325,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     continue;
                 }
                 for read in reads {
-                    let value = read
-                        .observed
-                        .cell(cell)
-                        .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
-                        .transpose()?;
+                    let value = read.observed.retained_cell(cell).cloned();
                     let access = Access {
                         class: AccessClass::Load,
                         ordering: Some(AccessOrdering::Relaxed),
@@ -1347,11 +1343,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             continue;
                         };
                         let mut observed = (*committed).clone();
-                        let copied = value
-                            .as_ref()
-                            .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
-                            .transpose()?;
-                        observed.set_cell(cell, copied);
+                        observed.set_cell(cell, value.clone());
                         let mut choices = choices.clone();
                         choices.push((location.clone(), read.choice));
                         let mut records = records.clone();
@@ -1996,7 +1988,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let cell = accesses
                     .cell(location)
                     .ok_or_else(|| ProtocolRefusal::fault("a-pending-location-has-a-cell"))?;
-                probe_state.set_cell(cell, super::frame_value(read.value.as_ref(), ctx)?);
+                probe_state.set_cell(cell, read.value.clone());
             }
         }
         let probe = self
@@ -2551,12 +2543,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let Some(latest) = latest else {
                 return Ok(());
             };
-            let latest = latest
-                .observed
-                .cell(cell)
-                .map(|value| value.checked_copy(ctx.bounds(), ctx.builder()))
-                .transpose()?;
-            observation.set_cell(cell, latest);
+            observation.set_cell(cell, latest.observed.retained_cell(cell).cloned());
         }
         let observed = self
             .model

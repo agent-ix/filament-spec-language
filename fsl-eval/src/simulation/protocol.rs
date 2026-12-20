@@ -1386,7 +1386,7 @@ impl<M: MemoryModel> ProtocolState<M> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<usize, Stop> {
         let mut bytes = std::mem::size_of::<Self>()
-            .saturating_add(memory_model.retained_component_bytes(&self.memory))
+            .saturating_add(memory_model.retained_component_bytes(&self.memory, bounds, storage)?)
             .saturating_add(tree_map_retained_bytes::<u64, Instance>(
                 self.instances.len(),
             ));
