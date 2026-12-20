@@ -9,13 +9,15 @@ use filament_contract_model::{
     CheckedOccurrenceRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion,
     CheckedTerm, LiteralKind,
 };
-use filament_exact::{Bounds, EffectiveId, StorageBudget};
+use filament_exact::EffectiveId;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::view_declarations::DeclarationRef;
 use ix_trace_rs::implements;
 
-use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter, GRAPH_V2};
+use super::{
+    node_id, push_scalar_type, source_artifact, Admission, EmitRefusal, OutputMeter, GRAPH_V2,
+};
 
 /// Append one model-correspondence node per `model_root` that has an admitted
 /// effective view, in `model_roots` order. Aliases that select one package
@@ -38,8 +40,7 @@ pub(super) fn append<'a>(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     meter: &mut OutputMeter,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    admission: Admission<'_>,
 ) -> Result<
     Vec<(
         filament_exact::NodeKey,
@@ -47,6 +48,7 @@ pub(super) fn append<'a>(
     )>,
     EmitRefusal,
 > {
+    let Admission { bounds, storage } = admission;
     // The source model is selected under the empty alias.
     let views: Vec<_> = graph
         .selected_model_views()

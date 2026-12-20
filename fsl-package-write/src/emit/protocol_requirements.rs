@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The authored protocol requirement bindings kept by the checker.
 
-use super::use_locations::{heap_order, reserve_slot, UseProducerBudget};
+use super::use_locations::{heap_order, reserve_slot};
 use super::{checked_occurrence, EmitRefusal, SourceCheckedGraph, UseEmissionBudget};
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, ProtocolRequirementOccurrenceRow,

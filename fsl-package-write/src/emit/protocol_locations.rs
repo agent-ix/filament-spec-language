@@ -349,6 +349,9 @@ fn always_application(node: CheckedNode<'_>) -> bool {
     )
 }
 
+/// Application occurrences grouped by their location.
+pub(super) type ApplicationsAt<'g> = HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>>;
+
 /// Each `expression` occurrence of an application node located under one of
 /// `origins`, by location, ascending by node and then ordinal.
 pub(super) fn applications_at<'g>(
@@ -356,8 +359,8 @@ pub(super) fn applications_at<'g>(
     origins: &HashSet<&Origin>,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>>, Stop> {
-    let mut at: HashMap<&'g Location, Vec<(NodeKey, filament_exact::Origin)>> = HashMap::new();
+) -> Result<ApplicationsAt<'g>, Stop> {
+    let mut at: ApplicationsAt<'g> = HashMap::new();
     for (key, origin, location) in graph.occurrences(bounds, storage)? {
         if !occurrence_has_role(
             &origin,
