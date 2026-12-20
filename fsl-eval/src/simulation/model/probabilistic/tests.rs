@@ -1375,7 +1375,11 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
         use filament_semantic_value::identity_limits::IdentityLimits;
         let exact = u64::try_from(bytes.len()).expect("complete key length");
         let shared = system
-            .canonical_state_key_ref_with_identity(state, IdentityLimits { input_bytes: exact })
+            .canonical_state_key_ref_with_identity(
+                state,
+                IdentityLimits { input_bytes: exact },
+                &live_context(),
+            )
             .expect("exact allowance");
         let pointer = shared.as_bytes().as_ptr();
         let warm_count = system.canonical_encode_count();
@@ -1386,6 +1390,7 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
                     IdentityLimits {
                         input_bytes: allowance,
                     },
+                    &live_context(),
                 )
                 .expect("fitting cached key");
             assert_eq!(key.as_bytes(), bytes);
@@ -1403,17 +1408,21 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
             };
             let before_refusal = system.canonical_encode_count();
             let warm_refusal = system
-                .state_key(state, limit)
+                .state_key(state, limit, &live_context())
                 .expect_err("warm allowance enforced");
             let cold_refusal = system
-                .state_key(&cold, limit)
+                .state_key(&cold, limit, &live_context())
                 .expect_err("cold allowance enforced");
             assert_eq!(warm_refusal, cold_refusal, "the same first denied write");
             assert_eq!(system.canonical_encode_count(), before_refusal + 2);
         }
         assert_eq!(
             system
-                .state_key(&cold, IdentityLimits { input_bytes: exact })
+                .state_key(
+                    &cold,
+                    IdentityLimits { input_bytes: exact },
+                    &live_context(),
+                )
                 .expect("denials never poison the memo")
                 .0,
             bytes
@@ -1504,7 +1513,7 @@ fn service_checks_and_emits_its_records_and_rebuilds_its_random_parameters() {
             );
             assert_eq!(found.position(), expected.position());
             assert_eq!(found.value_type(), expected.value_type());
-            assert_eq!(found.support(), expected.support());
+            assert_same_support(found.support(), expected.support());
         }
     });
 }
@@ -1979,7 +1988,7 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
         assert_eq!(found.operation().name(), expected.operation().name());
         assert_eq!(found.position(), expected.position());
         assert_eq!(found.value_type(), expected.value_type());
-        assert_eq!(found.support(), expected.support());
+        assert_same_support(found.support(), expected.support());
     }
     let steady = rebuilt.workload("Steady").expect("the workload is rebuilt");
     let expected = evaluator_model
@@ -2613,3 +2622,16 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
 }
 
 include!("transition_identity_memo_tests.rs");
+
+/// The checked supports agree value by value, weight and probability.
+fn assert_same_support(
+    found: &[filament_checked::model::probabilistic::SupportValue],
+    expected: &[filament_checked::model::probabilistic::SupportValue],
+) {
+    assert_eq!(found.len(), expected.len());
+    for (found, expected) in found.iter().zip(expected) {
+        assert_eq!(found.value().0, expected.value().0);
+        assert_eq!(found.weight(), expected.weight());
+        assert_eq!(found.probability(), expected.probability());
+    }
+}

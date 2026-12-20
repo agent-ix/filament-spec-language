@@ -744,7 +744,16 @@ mod tests {
             .position(|step| step.random.len() == 2)
             .expect("the sample takes an attempt step");
         let mut outside = behaviour.steps.clone();
-        outside[attempt].random[0] = Value::Integer(Integer::from(2_i64));
+        let mut random: Vec<Value> = outside[attempt]
+            .random
+            .iter()
+            .map(crate::test_support::copy)
+            .collect();
+        random[0] = Value::Integer(Integer::from(2_i64));
+        outside[attempt].random = {
+            let (bounds, storage) = crate::test_support::context();
+            filament_exact::StorageBox::admitted(random, &bounds, &storage).expect("a small box")
+        };
         let refusal = replay(&world, 7, &outside, &path).expect_err("2 ms is outside the support");
         assert!(matches!(
             &refusal,

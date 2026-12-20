@@ -240,7 +240,7 @@ mod tests {
         let set = |state: &ModelSimState| -> Vec<bool> {
             state.state().populations[&population]
                 .values()
-                .map(|object| matches!(object.fields[&flag], Value::Boolean(true)))
+                .map(|object| matches!(*object.fields[&flag], Value::Boolean(true)))
                 .collect()
         };
         let at = |bits: &[usize]| -> Vec<bool> { (0..40).map(|i| bits.contains(&i)).collect() };

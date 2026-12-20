@@ -141,10 +141,9 @@ fn mixed_public_source_tables_keep_ordinary_owned_policy_without_false_graph_aut
             .reference_model()
             .retained_type_environment_owner()
             .is_none());
-        assert!(super::key_purpose_tests::with_context(|ctx| mixed
-            .generated_initial()
-            .pull(ctx)
-            .expect("no stop")
-            .is_some()));
+        assert!(super::key_purpose_tests::with_context(|ctx| matches!(
+            mixed.generated_initial().pull(ctx),
+            Some(Ok(_))
+        )));
     });
 }

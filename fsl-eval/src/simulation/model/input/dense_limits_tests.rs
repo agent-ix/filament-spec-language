@@ -725,7 +725,7 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
         for original in source.types.composites() {
             let restored = admitted
                 .types
-                .composite(original.key(), &kernel().0, &kernel().1)
+                .composite(&original.key(), &kernel().0, &kernel().1)
                 .unwrap()
                 .unwrap();
             assert_eq!(original.supertypes(), restored.supertypes());

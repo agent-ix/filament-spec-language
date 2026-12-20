@@ -136,7 +136,7 @@ mod tests {
         use crate::value::{CheckedPackageEvaluation, HoldsAtom};
         use crate::context::{EvalContext, StorageSettings};
         use filament_eval::{StopAtStep, StorageLimits};
-        use filament_exact::{Bounds, Cancel, CancelCause, Origin, Role, Value, ValueLimits};
+        use filament_exact::{Bounds, Cancel, CancelCause, Value, ValueLimits};
         use filament_semantic_value::provenance::OccurrenceKey;
         let extra = "record Sample { ok: Boolean; }\n\
             temporal First using ep over (s: Sample) clock \"events\" on origin { holds(1 + 1 = 2) and holds(1 + 1 = 2) }\n\
@@ -622,9 +622,10 @@ mod tests {
             .iter()
             .find(|owner| owner.view().model_selection() == &source_package.model_selection)
             .unwrap();
+        let (bounds, storage) = crate::test_support::context();
         let scoped = fsl_semantics::model::state::StateModel::from_prepared_models(
             &[] as &[filament_checked::model::domain_package::DomainPackageRef],
-            input.types,
+            input.types.checked_copy(&bounds, &storage).unwrap(),
             owners,
         )
         .unwrap();

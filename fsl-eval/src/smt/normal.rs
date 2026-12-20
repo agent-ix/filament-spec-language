@@ -507,7 +507,6 @@ mod tests {
     #[test]
     fn linear_integer_normal_form_collects_terms() {
         let x = c("x");
-        let y = c("y");
         let left = || {
             Term::Scale(
                 Integer::one(),

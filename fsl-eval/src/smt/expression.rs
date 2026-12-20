@@ -1368,8 +1368,8 @@ mod tests {
             )),
             _ => binary(
                 BinaryOperator::Less,
-                Expression::decimal(rng.below(9), 1),
-                Expression::decimal(rng.below(9), 1),
+                Expression::decimal(rng.below(9).into(), 1),
+                Expression::decimal(rng.below(9).into(), 1),
             ),
         }
     }
