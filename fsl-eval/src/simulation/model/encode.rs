@@ -1414,7 +1414,9 @@ mod tests {
     fn uuid_and_timestamp_encode_in_their_typed_forms() {
         let uuid = Uuid::from_canonical_text("00112233-4455-6677-8899-aabbccddeeff")
             .expect("canonical UUID");
-        let timestamp = Timestamp::from_canonical_text("-1").expect("canonical timestamp");
+        let (bounds, storage) = context();
+        let timestamp =
+            Timestamp::from_canonical_text("-1", &bounds, &storage).expect("canonical timestamp");
         let typing = Typing::none();
 
         assert_eq!(
@@ -1437,8 +1439,12 @@ mod tests {
     #[test]
     fn uuid_and_timestamp_sets_encode_in_canonical_byte_order() {
         let uuid = |value| Value::Uuid(Uuid::from_canonical_text(value).expect("canonical UUID"));
+        let (bounds, storage) = context();
         let timestamp = |value| {
-            Value::Timestamp(Timestamp::from_canonical_text(value).expect("canonical timestamp"))
+            Value::Timestamp(
+                Timestamp::from_canonical_text(value, &bounds, &storage)
+                    .expect("canonical timestamp"),
+            )
         };
         let ids = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, ValueType::Uuid, None),
