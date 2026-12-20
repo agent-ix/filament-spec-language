@@ -2750,7 +2750,8 @@ mod identity_tests {
         assert!(
             matches!(scope.closed(&value, &["type"]), Err(ReferenceCodecError::Key { source: ModelKeyError::Unsupported(_) | ModelKeyError::Stopped(_), pointer }) if pointer == "/argument")
         );
-        assert_eq!(budget.work_left.get(), 1);
+        // The one-member count is charged; the 1024-byte comparison is refused unspent.
+        assert_eq!(budget.work_left.get(), 0);
         assert_eq!(budget.storage_used(), 0);
     }
 }

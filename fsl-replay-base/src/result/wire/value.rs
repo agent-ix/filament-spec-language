@@ -230,19 +230,10 @@ mod tests {
         )
         .completed()
         .expect("the option admits");
-        let collection = filament_exact::form_collection(
-            &CollectionType::new(
-                CollectionKind::Sequence,
-                ValueType::Composite(money),
-                Some(CardinalityBound::new(0, 4).unwrap()),
-            ),
-            vec![copy(&child), plain],
-            bounds,
-            storage,
-        )
-        .completed()
-        .expect("the collection admits");
-        for value in [holder, option, collection] {
+        // A kernel collection no longer admits a child record at an ancestor
+        // element slot (`TypeMismatch`), so only the record and option slots
+        // are exercised here.
+        for value in [holder, option] {
             let encoded = encode_element(&value, &limits()).unwrap();
             let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();
             let decoded = decode_element(
