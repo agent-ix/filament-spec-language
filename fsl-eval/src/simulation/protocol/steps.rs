@@ -552,7 +552,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         self.memory
                             .observe(&state.memory, &observation_path, &state.model),
                         identities,
-                    );
+                        ctx,
+                    )?;
                     let mut reads_at: BTreeMap<&Location, Vec<Observed<'_>>> = BTreeMap::new();
                     for node in attempt_nodes.iter().copied() {
                         let Some(attempt) = self.program.attempts.get(&node) else {
@@ -587,8 +588,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 location,
                                 reads
                                     .into_iter()
-                                    .map(|read| self.model.observed_from(read.observed, identities))
-                                    .collect(),
+                                    .map(|read| {
+                                        self.model.observed_from(read.observed, identities, ctx)
+                                    })
+                                    .collect::<Result<_, _>>()?,
                             );
                         }
                         let mut observations = vec![(&probe, None)];
@@ -1993,7 +1996,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let probe = self
             .model
-            .observed_from(Cow::Owned(probe_state), identities);
+            .observed_from(Cow::Owned(probe_state), identities, ctx)?;
         let attempt_tag = format!("{node:?}");
         let probe_applications = self.model.apply_attempt(
             &attempt_tag,
@@ -2075,15 +2078,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let reads = reads
                     .into_iter()
                     .map(|read| {
-                        (
-                            self.model.observed_from(read.observed, identities),
+                        Ok((
+                            self.model.observed_from(read.observed, identities, ctx)?,
                             read.choice,
-                        )
+                        ))
                     })
-                    .collect();
-                (location, reads)
+                    .collect::<Result<_, ExpansionStop>>()?;
+                Ok((location, reads))
             })
-            .collect();
+            .collect::<Result<_, ExpansionStop>>()?;
         let mut read_applications = Vec::new();
         for (location, reads) in &reading {
             for (observed, choice) in reads {
@@ -2547,7 +2550,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let observed = self
             .model
-            .observed_from(Cow::Owned(observation), identities);
+            .observed_from(Cow::Owned(observation), identities, ctx)?;
         let attempt = self
             .program
             .attempts

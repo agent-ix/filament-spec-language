@@ -838,24 +838,70 @@ pub(crate) struct Observed<'s> {
 }
 
 /// A field value as a departure from a base state names it. An integer or a
-/// string is not named: copying it needs the route's bounds, which the memo
-/// does not hold, so a state departing in one is observed afresh.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+/// string is held as a copy made under the route's bounds, so the memo owns
+/// it and its storage.
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Held {
     Absent,
     Boolean(bool),
+    Scalar(Scalar),
     Reference(ObjectReference),
 }
 
+/// An integer or string field value the memo owns, compared by value.
+#[derive(Debug)]
+struct Scalar(Value);
+
+impl PartialEq for Scalar {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Scalar {}
+
+impl PartialOrd for Scalar {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Scalar {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Held::of builds a Scalar of an integer or a string only; integers
+        // order before strings.
+        match (&self.0, &other.0) {
+            (Value::Integer(left), Value::Integer(right)) => left.cmp(right),
+            (Value::String(left), Value::String(right)) => left.as_str().cmp(right.as_str()),
+            (Value::Integer(_), _) => std::cmp::Ordering::Less,
+            (_, Value::Integer(_)) => std::cmp::Ordering::Greater,
+            _ => std::cmp::Ordering::Equal,
+        }
+    }
+}
+
 impl Held {
-    /// `value` as a departure names it; `None` for a value of another form.
-    fn of(value: Option<&Value>) -> Option<Self> {
-        Some(match value {
+    /// `value` as a departure names it; `Ok(None)` for a value of another
+    /// form.
+    ///
+    /// # Errors
+    ///
+    /// The stop of copying an integer or string under `bounds` and
+    /// `storage`.
+    fn of(
+        value: Option<&Value>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Self>, filament_exact::Stop> {
+        Ok(Some(match value {
             None => Self::Absent,
             Some(Value::Boolean(held)) => Self::Boolean(*held),
+            Some(held @ (Value::Integer(_) | Value::String(_))) => {
+                Self::Scalar(Scalar(held.checked_copy(bounds, storage)?))
+            }
             Some(Value::Reference(held)) => Self::Reference(held.clone()),
-            Some(_) => return None,
-        })
+            Some(_) => return Ok(None),
+        }))
     }
 }
 
@@ -885,18 +931,28 @@ type Departure = Vec<(DeclarationKey, String, DeclarationKey, Held)>;
 /// The departure of `state` from `base`; `None` when they differ in their
 /// populations, objects, object types or extents, or in a field value
 /// [`Held`] cannot name.
-fn departure(base: &ModelState, state: &ModelState) -> Option<Departure> {
+///
+/// # Errors
+///
+/// The stop of copying a departed integer or string under `bounds` and
+/// `storage`.
+fn departure(
+    base: &ModelState,
+    state: &ModelState,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<Departure>, filament_exact::Stop> {
     if base.populations.len() != state.populations.len() || base.extents != state.extents {
-        return None;
+        return Ok(None);
     }
     let mut departed = Vec::new();
     for ((population, before), (other, after)) in base.populations.iter().zip(&state.populations) {
         if population != other || before.len() != after.len() {
-            return None;
+            return Ok(None);
         }
         for ((key, before), (other, after)) in before.iter().zip(after.iter()) {
             if key != other || before.type_identity != after.type_identity {
-                return None;
+                return Ok(None);
             }
             let fields: BTreeSet<&DeclarationKey> =
                 before.fields.keys().chain(after.fields.keys()).collect();
@@ -904,17 +960,18 @@ fn departure(base: &ModelState, state: &ModelState) -> Option<Departure> {
                 let held = after.fields.get(field);
                 match (before.fields.get(field), held) {
                     (Some(left), Some(right)) if identical(left, right) => {}
-                    _ => departed.push((
-                        population.clone(),
-                        key.to_string(),
-                        field.clone(),
-                        Held::of(held.map(|held| &**held))?,
-                    )),
+                    _ => {
+                        let Some(held) = Held::of(held.map(|held| &**held), bounds, storage)?
+                        else {
+                            return Ok(None);
+                        };
+                        departed.push((population.clone(), key.to_string(), field.clone(), held));
+                    }
                 }
             }
         }
     }
-    Some(departed)
+    Ok(Some(departed))
 }
 
 /// The memo identities of the observations one expansion makes of the
@@ -1117,28 +1174,36 @@ impl<'a> ModelSystem<'a> {
 
     /// [`Self::observed`], reusing the identity of a state `identities`
     /// already holds.
+    ///
+    /// # Errors
+    ///
+    /// The stop of copying a departed integer or string into the memo key
+    /// under `ctx`.
     pub(crate) fn observed_from<'s>(
         &self,
         state: Cow<'s, ModelSimState>,
         identities: &ObservedIdentities<'_>,
-    ) -> Observed<'s> {
-        let Some(departure) = departure(identities.base, state.state()) else {
-            return self.observed(state);
+        ctx: &EvalContext<'_>,
+    ) -> Result<Observed<'s>, ExpansionStop> {
+        let Some(departure) =
+            departure(identities.base, state.state(), ctx.bounds(), ctx.builder())?
+        else {
+            return Ok(self.observed(state));
         };
         let key = (format!("{:?}", state.anchor()), departure);
         if let Some(identity) = identities.known.borrow().get(&key) {
-            return Observed {
+            return Ok(Observed {
                 state,
                 identity: identity.clone(),
                 observation: OnceCell::new(),
-            };
+            });
         }
         let observed = self.observed(state);
         identities
             .known
             .borrow_mut()
             .insert(key, observed.identity.clone());
-        observed
+        Ok(observed)
     }
 
     /// [`Self::observation_of`] `observed`, built once per observation.
