@@ -843,7 +843,7 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     poll: impl FnMut() -> bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
-    check_requires_bound(domains, types, position_limit)?;
+    check_requires_bound(domains, types, position_limit, ctx.bounds(), ctx.builder())?;
     explore(system, limits, identity, max_depth, poll, ctx)
 }
 

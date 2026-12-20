@@ -74,6 +74,7 @@ pub(super) fn visit<'owner>(
             construct_value: &construct_value,
         },
         &on_value,
+        &mut super::admission::diagnostic_context(native.owner),
     );
     if let Some(original) = failed.into_inner() {
         return Err(original);

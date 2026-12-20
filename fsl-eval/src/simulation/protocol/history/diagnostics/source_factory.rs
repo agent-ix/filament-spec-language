@@ -580,6 +580,7 @@ pub(super) fn run_stored_over(
         &construct_origins,
         &construct_value,
         &visitor,
+        &mut super::super::admission::diagnostic_context(native.owner),
     );
     let mut stop = first.into_inner().or_else(|| {
         result

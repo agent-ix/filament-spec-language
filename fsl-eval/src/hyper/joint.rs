@@ -4,7 +4,7 @@
 //! letters, the seams to the clause evaluator, the joint steps in canonical
 //! order and the record of why an exploration stopped.
 
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -145,6 +145,11 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
             cause: STOPPED,
             limit: None,
         }
+    }
+
+    /// The context the product was built with, borrowed for one call.
+    pub(super) fn ctx(&self) -> RefMut<'_, &'r mut EvalContext<'b>> {
+        self.ctx.borrow_mut()
     }
 
     pub(super) fn poll(&self) -> Result<(), ExpansionStop> {
@@ -302,9 +307,11 @@ impl<'r, 's, 'b> Joint<'r, 's, 'b> {
                 "a-component-has-a-system",
             )))
         })?;
-        let expansion = system.successors(model).inspect_err(|&stop| {
-            self.record(HyperProductHalt::Expansion { component, stop });
-        })?;
+        let expansion = system
+            .successors(model, &mut **self.ctx.borrow_mut())
+            .inspect_err(|&stop| {
+                self.record(HyperProductHalt::Expansion { component, stop });
+            })?;
         let contracts = expansion
             .findings
             .into_iter()

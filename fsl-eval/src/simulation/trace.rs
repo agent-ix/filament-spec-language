@@ -203,7 +203,7 @@ where
     S: TransitionSystem,
 {
     let initial = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(|refusal| NotSimulated::initial(refusal.into()))?;
     // An initial key with no RFC 8785 encoding is replay's own key refusal
     // (FR-101-AC-11), not a failure of initial construction.

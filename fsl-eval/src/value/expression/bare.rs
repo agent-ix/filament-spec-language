@@ -326,7 +326,7 @@ pub fn evaluate_bare_source_operation_clause(
                 BareSourceOperationEvaluationFailure::Call(refusal(package, failure))
             }
             fsl_package_read::BareSourceOperationFailure::NativeJoin(failure) => {
-                BareSourceOperationEvaluationFailure::NativeJoin(failure)
+                BareSourceOperationEvaluationFailure::NativeJoin(*failure)
             }
         })?;
     let selected = projection
@@ -338,11 +338,8 @@ pub fn evaluate_bare_source_operation_clause(
             ))
         })
         .map_err(BareSourceOperationEvaluationFailure::Call)?;
-    let parameters = selected
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-        .collect::<Vec<_>>();
+    let parameters = selected_parameters(selected.parameters, ctx)
+        .map_err(BareSourceOperationEvaluationFailure::Call)?;
     let world = package
         .world_with_source_objects(ctx.bounds(), ctx.builder())
         .map_err(|failure| BareSourceOperationEvaluationFailure::Call(refusal(package, failure)))?;
@@ -379,6 +376,9 @@ pub enum BareValueInvariantFailure {
     Call(CallFailure),
     /// Ordering the original typed value paths stopped under the output owner.
     PathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
+    /// Walking or copying the reachable values stopped under the context's
+    /// bounds or storage, with the kernel's original stop.
+    Stopped(Stop),
 }
 
 /// FR-652, FR-940: the no-clause value-invariant selection over the admitted
@@ -429,6 +429,9 @@ pub fn evaluate_bare_value_invariant_selection(
         super::ValueInvariantEvaluationFailure::PathComparison(failure) => {
             BareValueInvariantFailure::PathComparison(failure)
         }
+        super::ValueInvariantEvaluationFailure::Stopped(stop) => {
+            BareValueInvariantFailure::Stopped(stop)
+        }
     })
 }
 
@@ -447,6 +450,11 @@ pub enum BareSourceOperationEvaluationFailure {
 /// `Package` locus, an unsupported projection at its `Node` locus, a missing
 /// node or member at theirs.
 pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
+    // A stopped read (cancellation, a value limit, storage) is the caller's
+    // stop, never a selection view or a fault.
+    if let Some(stop) = selection_stop(&failure) {
+        return package_stop(stop);
+    }
     match failure.into_view(package.package().name()) {
         Ok(view) => unsupported_projection(&view),
         Err(failure) => resolve::selection_failure(failure),
@@ -476,6 +484,7 @@ fn clock_declarations(
                     locus: CallAdmissionLocus::Package,
                 }),
             )),
+            AdmissionFailure::Stopped(stop) => package_stop(stop),
         })
 }
 
@@ -541,10 +550,15 @@ fn evaluate_package_step_predicate(
             .position(|quantifier| quantifier.variable() == trace)
             .and_then(|index| labels.get(index))
             .ok_or_else(|| fault("step-predicate-label-of-a-trace"))?;
-        values.push(
-            crate::hyper::slot_value(read, label)
-                .map_err(|_| fault("step-label-decodes-at-its-type"))?,
-        );
+        match crate::hyper::slot_value(read, label, ctx) {
+            Ok(value) => values.push(value),
+            Err(crate::hyper::SlotFailure::Stopped(stop)) => {
+                return Err(call_stop(values.len(), stop));
+            }
+            Err(crate::hyper::SlotFailure::Undecodable) => {
+                return Err(fault("step-label-decodes-at-its-type"));
+            }
+        }
     }
     let (condition, count) = predicate.condition();
     if count != values.len() {
@@ -562,6 +576,7 @@ fn evaluate_package_step_predicate(
                     refusal(package, failure)
                 }
                 fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+                fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
             })?;
     let world = package
         .world(ctx.bounds(), ctx.builder())
@@ -571,8 +586,19 @@ fn evaluate_package_step_predicate(
         Vec<(&str, filament_exact::FieldValue)>,
     )> = Vec::new();
     let objects = ObjectEnvironment::new(
-        filament_semantic_value::object_closure::ObjectClosure::new(world.types(), no_objects, &[], ctx.bounds(), ctx.builder())
-            .map_err(|_| fault("empty-object-closure-admits"))?,
+        filament_semantic_value::object_closure::ObjectClosure::new(
+            world.types(),
+            no_objects,
+            &[],
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|failure| match failure {
+            filament_semantic_value::object_closure::ObjectClosureError::Stopped(stop) => {
+                package_stop(stop)
+            }
+            _ => fault("empty-object-closure-admits"),
+        })?,
     );
     Machine::from_bare_package(&world, &objects, ctx)
         .run(
@@ -639,6 +665,7 @@ fn evaluate_hyper_holds_inner(
                     refusal(package, failure)
                 }
                 fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+                fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
             })?;
     let world = package
         .world(ctx.bounds(), ctx.builder())
@@ -1788,6 +1815,56 @@ pub(super) fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
     }
 }
 
+/// A selection failure as an evaluation: its stop ends the evaluation before
+/// any node runs, and anything else is `fault`.
+fn selection_evaluation(
+    failure: &BareSelectionFailure,
+    ctx: &EvalContext<'_>,
+    fault: InternalFault,
+) -> Result<Evaluation, InternalFault> {
+    let Some(stop) = selection_stop(failure) else {
+        return Err(fault);
+    };
+    Ok(Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+        location: None,
+        losses: Vec::new(),
+        stop: Some(Box::new(ctx.stop_record(None))),
+        peak_live_occurrences: 0,
+    })
+}
+
+/// A stop reading the package before any argument is admitted or any
+/// evaluation runs: [`call_stop`] at parameter 0, the first position the call
+/// would have admitted. The stop is carried unchanged, never a refusal.
+pub(super) fn package_stop(stop: Stop) -> CallFailure {
+    call_stop(0, stop)
+}
+
+/// The selected function's parameters as argument admission reads them, each
+/// type a bounded copy under `ctx`; a stop names the parameter it copied.
+pub(super) fn selected_parameters(
+    parameters: &[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<(String, filament_exact::ValueType)>, CallFailure> {
+    let mut copied = Vec::new();
+    copied.try_reserve_exact(parameters.len()).map_err(|_| {
+        package_stop(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: parameters
+                .len()
+                .saturating_mul(std::mem::size_of::<(String, filament_exact::ValueType)>()),
+        }))
+    })?;
+    for (index, parameter) in parameters.iter().enumerate() {
+        let value_type = parameter
+            .value_type
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .map_err(|stop| call_stop(index, stop))?;
+        copied.push((parameter.name.clone(), value_type));
+    }
+    Ok(copied)
+}
+
 /// The operation table a package-route model-check input carries (FR-940;
 /// the seam QSL-2404's input struct implements): the declared frame effect of
 /// an operation by its declaring object type's effective identity and its
@@ -1850,7 +1927,7 @@ pub fn evaluate_frame(
                 "checked-identity-not-resolved-by-package",
             ))
         })?;
-    evaluate_bound_frame(frame, effect, invocation)
+    evaluate_bound_frame(frame, effect, invocation, ctx)
 }
 
 /// Evaluate a frame already resolved through an admitted operation anchor.
@@ -1858,12 +1935,24 @@ pub(crate) fn evaluate_bound_frame(
     frame: &NodeKey,
     effect: &filament_checked::model::domain_package::OperationEffect,
     invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<FrameEvaluation, CallFailure> {
     if invocation.frame != *frame {
         return Err(InputRefusal::ObservationsMismatch.into());
     }
-    let (outcome, witness) = super::s6a::protocol_clause::frame_outcome(invocation, effect)
-        .map_err(CallFailure::Fault)?;
+    let (outcome, witness) = super::s6a::protocol_clause::frame_outcome(
+        invocation,
+        effect,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(CallFailure::Fault)?;
+    let outcome = match outcome {
+        filament_eval::EvalOutcome::Kernel(filament_exact::Outcome::Stopped(stop)) => {
+            return Err(package_stop(stop));
+        }
+        outcome => outcome,
+    };
     Ok(FrameEvaluation {
         evaluation: Evaluation {
             outcome: outcome.into(),
@@ -1998,7 +2087,12 @@ fn run_state_clause(
     let bounds = match population::projected(clause, observations).map_err(CallFailure::Fault)? {
         Preflight::Passed(bounds) => bounds,
         Preflight::Refused(refusal) => {
-            return Ok(population::clause_refusal(refusal, trail, receiver_path))
+            return Ok(population::clause_refusal(
+                ctx,
+                refusal,
+                trail,
+                receiver_path,
+            ))
         }
     };
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
@@ -2061,9 +2155,14 @@ pub(crate) fn evaluate_state_graph_predicate(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
-    let predicate = package
-        .project_state_graph_predicate(claim, role, ctx.bounds(), ctx.builder())
-        .map_err(|_| fault("state-graph-predicate-projects"))?;
+    let predicate =
+        match package.project_state_graph_predicate(claim, role, ctx.bounds(), ctx.builder()) {
+            Ok(predicate) => predicate,
+            Err(failure) => {
+                let fault = fault("state-graph-predicate-projects");
+                return selection_evaluation(&failure, ctx, fault);
+            }
+        };
     evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, ctx)
 }
 
@@ -2082,9 +2181,18 @@ pub(crate) fn evaluate_probability_predicate(
         further,
         ctx,
     } = input;
-    let predicate = package
-        .project_probability_predicate_node(claim, predicate, ctx.bounds(), ctx.builder())
-        .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
+    let predicate = match package.project_probability_predicate_node(
+        claim,
+        predicate,
+        ctx.bounds(),
+        ctx.builder(),
+    ) {
+        Ok(predicate) => predicate,
+        Err(failure) => {
+            let fault = InternalFault::new("FR-940", "probability-predicate-projects");
+            return selection_evaluation(&failure, ctx, fault);
+        }
+    };
     let over = over.map_or(StateGraphOver::None, StateGraphOver::Bound);
     evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, ctx)
 }
@@ -2099,9 +2207,12 @@ fn evaluate_projected_state_predicate(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
-    let world = package
-        .world(ctx.bounds(), ctx.builder())
-        .map_err(|_| fault("state-graph-predicate-world"))?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => {
+            return selection_evaluation(&failure, ctx, fault("state-graph-predicate-world"));
+        }
+    };
     if predicate
         .parameters()
         .iter()
@@ -2240,7 +2351,13 @@ impl ProjectedReward {
         let selected = projection.selected_function().ok_or_else(|| {
             fsl_package_read::SlotSelectionFailure::MalformedNode(reward.function().clone())
         })?;
-        let (slots, value_type) = (selected.slots, selected.result_type.clone());
+        let (slots, value_type) = (
+            selected.slots,
+            selected
+                .result_type
+                .checked_copy(bounds, storage)
+                .map_err(fsl_package_read::SlotSelectionFailure::Stopped)?,
+        );
         Ok(Self {
             projection,
             slots,
@@ -2392,11 +2509,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     "bare-call-has-selected-function",
                 ))
             })?;
-            let parameters = selected
-                .parameters
-                .iter()
-                .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-                .collect::<Vec<_>>();
+            let parameters = selected_parameters(selected.parameters, ctx)?;
             let body_location = selected
                 .body_location
                 .or_else(|| projection.location(selected.body));
@@ -3114,9 +3227,13 @@ pub(crate) fn evaluate_terminal_predicate(
     self_object: Option<filament_exact::ObjectReference>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    let world = package
-        .world(ctx.bounds(), ctx.builder())
-        .map_err(|_| InternalFault::new("FR-940", "terminal-predicate-world"))?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => {
+            let fault = InternalFault::new("FR-940", "terminal-predicate-world");
+            return selection_evaluation(&failure, ctx, fault);
+        }
+    };
     let bindings = if predicate.reads_self() {
         vec![Value::Reference(self_object.ok_or_else(|| {
             InternalFault::new("FR-124", "terminal-self-object")
@@ -3129,6 +3246,23 @@ pub(crate) fn evaluate_terminal_predicate(
         predicate.projection().frame_slots(),
         bindings,
     )
+}
+
+/// The caller's stop a selection failure carries when its read stopped, so
+/// the stop is reported as a stop and never as a fault.
+fn selection_stop(failure: &BareSelectionFailure) -> Option<Stop> {
+    match failure {
+        BareSelectionFailure::Slot(fsl_package_read::SlotSelectionFailure::Stopped(stop)) => {
+            Some(stop.clone())
+        }
+        BareSelectionFailure::NativeJoin(failure) => failure.stop().cloned(),
+        BareSelectionFailure::Slot(_)
+        | BareSelectionFailure::Identity(_)
+        | BareSelectionFailure::Equality(_)
+        | BareSelectionFailure::Unsupported(_)
+        | BareSelectionFailure::FunctionParameterType { .. }
+        | BareSelectionFailure::FunctionResultType { .. } => None,
+    }
 }
 
 /// FR-940: run an HP-1 body using only its admitted reader projection.
@@ -3175,9 +3309,15 @@ pub(crate) fn evaluate_model_relation_tuple(
         }
         Err(_) => return Err(fault()),
     };
-    let body = package
-        .project_model_relation(&form, ctx.bounds(), ctx.builder())
-        .map_err(|_| fault())?;
+    let body = match package.project_model_relation(&form, ctx.bounds(), ctx.builder()) {
+        Ok(body) => body,
+        Err(failure) => {
+            return match selection_stop(&failure) {
+                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                None => Err(fault()),
+            };
+        }
+    };
     if body.executions() != relation.executions()
         || body.parameters() != relation.parameters()
         || tuple.pre.len() != relation.executions().len()
@@ -3196,9 +3336,15 @@ pub(crate) fn evaluate_model_relation_tuple(
         Err(halt) => return halt.settle(),
     };
     let current = tuple.post.first().copied().ok_or_else(fault)?;
-    let world = package
-        .world(ctx.bounds(), ctx.builder())
-        .map_err(|_| fault())?;
+    let world = match package.world(ctx.bounds(), ctx.builder()) {
+        Ok(world) => world,
+        Err(failure) => {
+            return match selection_stop(&failure) {
+                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                None => Err(fault()),
+            };
+        }
+    };
     let observations = body
         .projection()
         .pre_read_locations()

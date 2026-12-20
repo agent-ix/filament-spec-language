@@ -17,7 +17,7 @@
 
 use crate::context::EvalContext;
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::Value;
+use filament_exact::{StorageBox, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
 use ix_trace_rs::implements;
@@ -102,7 +102,7 @@ struct IntervalSend<'a, 'p> {
     after: Cursor,
     channel: &'a Channel<'p>,
     text: &'a str,
-    payload: Value,
+    payload: StorageBox<Value>,
     key: QueueKey,
     count: u64,
     message: MessageOccurrence,
@@ -397,6 +397,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             )? {
                 continue;
             }
+            let payload = StorageBox::admitted(payload, ctx.bounds(), ctx.builder())?;
             let key = match self.queue_key(
                 message.channel,
                 &payload,

@@ -37,6 +37,13 @@ pub struct ExpansionStop {
     pub allocation_requested: Option<usize>,
 }
 
+impl From<Stop> for ExpansionStop {
+    /// See [`ExpansionStop::from_stop`].
+    fn from(stop: Stop) -> Self {
+        Self::from_stop(stop)
+    }
+}
+
 impl ExpansionStop {
     /// The original ordinary physical failure as the shared admission record.
     /// No configured limit, allowance or verdict counter is introduced.
@@ -96,7 +103,7 @@ impl ExpansionStop {
 
 /// A caller-raisable budget of one expansion (FR-120): what
 /// `resource_exhausted`/`insufficient-next-charge` ran out of.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExpansionLimit {
     /// A clause evaluation was refused by a value limit.
     ValueLimit(LimitKind),

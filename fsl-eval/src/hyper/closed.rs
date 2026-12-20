@@ -15,7 +15,7 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{
     CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
 };
-use filament_exact::{Cancel, Stop};
+use filament_exact::Stop;
 use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -33,6 +33,7 @@ use crate::temporal::{
 use crate::simulation::model::{guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem};
 use crate::simulation::{ExpansionStop, StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::stop_record::StopRecord;
 
 /// One step of a closed execution: the transition taken and its post-state's
 /// state key.
@@ -100,8 +101,9 @@ pub enum ClosedStop {
         /// The limit.
         limit: usize,
     },
-    /// The run was cancelled.
-    Cancelled,
+    /// The run was cancelled or reached its deadline; the stop is carried
+    /// unchanged.
+    Cancelled(Stop),
     /// A state's expansion evaluated a contract conjunction with no value
     /// (ADR-018 UE-6), never read as a disabled step: the execution that
     /// reaches the state, which ends there, and the conjunction.
@@ -215,18 +217,18 @@ pub fn horizon(formula: &CheckedFormula) -> Option<u64> {
 /// # Errors
 ///
 /// [`ClosedStop`] when a state cannot be expanded or encoded, the executions
-/// pass `limit` or `cancel` stops the run.
+/// pass `limit` or `ctx`'s cancellation stops the run.
 pub fn closed_executions(
     system: &ModelSystem<'_>,
     horizon: u64,
     limit: usize,
     skips: &BTreeSet<String>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<ClosedExecution>, ClosedStop> {
     let depth = usize::try_from(horizon).unwrap_or(usize::MAX);
     let mut complete = Vec::new();
     for (index, initial) in system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(ClosedStop::Expansion)?
         .into_iter()
         .enumerate()
@@ -237,9 +239,7 @@ pub fn closed_executions(
             steps: Vec::new(),
         }];
         while let Some(execution) = open.pop() {
-            if cancel.poll() {
-                return Err(ClosedStop::Cancelled);
-            }
+            ctx.bounds().poll().map_err(ClosedStop::Cancelled)?;
             let Some(last) = execution.states.last() else {
                 continue;
             };
@@ -249,13 +249,13 @@ pub fn closed_executions(
             let successors = if execution.visible_steps() >= depth {
                 Vec::new()
             } else {
-                let expansion = system.successors(last).map_err(ClosedStop::Expansion)?;
+                let expansion = system.successors(last, ctx).map_err(ClosedStop::Expansion)?;
                 match guard_stop(&expansion.findings) {
                     Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
                         // The shortest prefix with such a state is the first refuting
                         // evidence (ADR-018 UE-4), not the first the depth-first walk meets.
                         let (prefix, contract) = shortest_undefined_impl(
-                            system, depth, limit, skips, cancel, &execution,
+                            system, depth, limit, skips, ctx, &execution,
                         )?
                         .unwrap_or((execution, contract));
                         return Err(ClosedStop::Undefined {
@@ -334,7 +334,7 @@ fn shortest_undefined_impl(
     depth: usize,
     limit: usize,
     skips: &BTreeSet<String>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     found: &ClosedExecution,
 ) -> Result<Option<(ClosedExecution, crate::simulation::model::UndefinedContract)>, ClosedStop> {
     /// A state reached, and the step that reached it.
@@ -353,7 +353,7 @@ fn shortest_undefined_impl(
     // The nodes of each visible level, in the order they were reached.
     let mut levels: Vec<Vec<usize>> = vec![Vec::new()];
     for (initial, state) in system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(ClosedStop::Expansion)?
         .into_iter()
         .enumerate()
@@ -380,9 +380,7 @@ fn shortest_undefined_impl(
         let mut cursor = 0_usize;
         while let Some(&index) = levels.get(level).and_then(|reached| reached.get(cursor)) {
             cursor += 1;
-            if cancel.poll() {
-                return Err(ClosedStop::Cancelled);
-            }
+            ctx.bounds().poll().map_err(ClosedStop::Cancelled)?;
             let Some(node) = nodes.get(index) else {
                 return Ok(None);
             };
@@ -394,7 +392,7 @@ fn shortest_undefined_impl(
                 return Err(ClosedStop::Executions { limit });
             }
             let expansion = system
-                .successors(&node.state)
+                .successors(&node.state, ctx)
                 .map_err(ClosedStop::Expansion)?;
             match guard_stop(&expansion.findings) {
                 Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
@@ -476,10 +474,10 @@ pub fn shortest_undefined(
     depth: usize,
     limit: usize,
     skips: &BTreeSet<String>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     found: &ClosedExecution,
 ) -> Result<Option<(ClosedExecution, crate::simulation::model::UndefinedContract)>, ClosedStop> {
-    shortest_undefined_impl(system, depth, limit, skips, cancel, found)
+    shortest_undefined_impl(system, depth, limit, skips, ctx, found)
 }
 
 /// What reading a tuple of closed executions settles (FR-173 "Event-position
@@ -521,6 +519,10 @@ pub enum ClosedVerdict {
         /// The kernel stop.
         stop: Stop,
     },
+    /// The temporal evaluation of the body stopped on a bound or an
+    /// interruption; its record is carried unchanged and ranks first, as a
+    /// stop at joint position 0 does.
+    Incomplete(Box<StopRecord>),
     /// A semantic family result was incomplete independently of a kernel stop.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The same original incomplete family cause retained by its request owner.
@@ -835,7 +837,7 @@ fn judge_closed_body(
                 cause: found.cause,
             }))
         }
-        Ok(TemporalOutcome::Stopped(stop)) => ClosedVerdict::Stopped { position: 0, stop },
+        Ok(TemporalOutcome::Incomplete(record)) => ClosedVerdict::Incomplete(record),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => ClosedVerdict::FamilyIncomplete(cause),
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
             ClosedVerdict::FamilyIncompleteShared(cause)
@@ -921,8 +923,9 @@ pub enum PartnerSearch {
     },
     /// A reading stopped the search; it settles no partner.
     Stopped(ClosedVerdict),
-    /// The run was cancelled.
-    Cancelled,
+    /// The run was cancelled or reached its deadline; the stop is carried
+    /// unchanged.
+    Cancelled(Stop),
 }
 
 /// Search the product of `existentials`, one list of closed executions per
@@ -965,10 +968,10 @@ pub fn search_partner(
     // least joint position, the first in list order on a tie.
     let mut undecided: Option<ClosedVerdict> = None;
     for picked in Tuples::over(lens) {
-        if ctx.bounds().poll().is_err() {
+        if let Err(stop) = ctx.bounds().poll() {
             return match undecided {
                 Some(stopped @ ClosedVerdict::Stopped { .. }) => PartnerSearch::Stopped(stopped),
-                _ => PartnerSearch::Cancelled,
+                _ => PartnerSearch::Cancelled(stop),
             };
         }
         let mut tuple: Vec<&ClosedExecution> = universal.to_vec();
@@ -997,6 +1000,7 @@ pub fn search_partner(
             }
             stopped @ (ClosedVerdict::MatchUndetermined { .. }
             | ClosedVerdict::Stopped { .. }
+            | ClosedVerdict::Incomplete(_)
             | ClosedVerdict::FamilyIncomplete(_)
             | ClosedVerdict::FamilyIncompleteShared(_)) => {
                 let at = stop_position(&stopped);
@@ -1033,7 +1037,9 @@ fn stop_position(verdict: &ClosedVerdict) -> u64 {
         ClosedVerdict::MatchUndetermined { position } | ClosedVerdict::Stopped { position, .. } => {
             *position
         }
-        ClosedVerdict::FamilyIncomplete(_) | ClosedVerdict::FamilyIncompleteShared(_) => 0,
+        ClosedVerdict::Incomplete(_)
+        | ClosedVerdict::FamilyIncomplete(_)
+        | ClosedVerdict::FamilyIncompleteShared(_) => 0,
         _ => 0,
     }
 }

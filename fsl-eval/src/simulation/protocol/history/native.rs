@@ -350,26 +350,27 @@ impl Native<'_, '_, '_> {
         })
     }
 
-    pub(super) fn locations_equal(
-        &self,
-        left: &Location,
-        right: &Location,
-        producers: &mut Producers<'_>,
-    ) -> Result<bool, Stop> {
-        self.with_footprint_constructor(producers, |construct| {
-            self.model
-                .diagnostic_locations_equal(left, right, construct)
-        })
+    /// Whether `left` and `right` are the same native location. Locations
+    /// compare structurally; cancellation is observed before the comparison.
+    pub(super) fn locations_equal(&self, left: &Location, right: &Location) -> Result<bool, Stop> {
+        self.poll_owner()?;
+        Ok(left == right)
     }
+
+    /// Whether a write to `written` can change what a read of `read`
+    /// observes ([`Location::affects`]), after observing cancellation.
     pub(super) fn location_affects(
         &self,
         written: &Location,
         read: &Location,
-        producers: &mut Producers<'_>,
     ) -> Result<bool, Stop> {
-        self.with_footprint_constructor(producers, |construct| {
-            self.model
-                .diagnostic_location_affects(written, read, construct)
+        self.poll_owner()?;
+        Ok(written.affects(read))
+    }
+
+    fn poll_owner(&self) -> Result<(), Stop> {
+        self.owner.bounds().poll().map_err(|stop| {
+            ProjectionStop::Owned(fsl_foundation::budget::BudgetStop::from(stop)).into()
         })
     }
 

@@ -111,7 +111,7 @@ pub struct MatchIncomplete {
 }
 
 /// One atom slot's binding (FR-487 "Evaluating an atom").
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum HyperSlot {
     /// The parameter's object in the slot's component.
     Bound(filament_exact::Value),

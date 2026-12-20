@@ -195,7 +195,7 @@ impl<'owner> Comparison<'owner> {
                         false
                     } else {
                         self.poll()?;
-                        left == right
+                        left.as_slice() == right.as_slice()
                     }
                 }
                 (Value::JsonObject(left), Value::JsonObject(right)) => {

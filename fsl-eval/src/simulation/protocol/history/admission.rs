@@ -57,6 +57,13 @@ pub(super) enum ProjectionStop {
     Fault(filament_semantic_value::catalog::InternalFault),
 }
 
+impl From<filament_exact::Stop> for ProjectionStop {
+    /// A kernel stop under the diagnostic owner's bounds is the owner's own stop.
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Owned(BudgetStop::from(stop))
+    }
+}
+
 impl core::fmt::Debug for ProjectionStop {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {

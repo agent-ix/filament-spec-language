@@ -57,6 +57,12 @@ impl From<ExpansionStop> for SettleError {
     }
 }
 
+impl From<filament_exact::Stop> for SettleError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop.into())
+    }
+}
+
 impl From<SettleError> for ExpansionStop {
     fn from(error: SettleError) -> Self {
         match error {
@@ -97,7 +103,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .as_ref()
             .ok_or_else(|| ProtocolRefusal::fault("a-loop-proof-target-has-proof"))
             .map_err(ExpansionStop::from)?;
-        let frame = self.frame(instance, path, node);
+        let frame = self.frame(instance, path, node, ctx)?;
         let evaluation = match proof {
             super::program::LoopProof::Source(proof) => self.evaluate_loop_value(
                 match target.kind {
@@ -264,7 +270,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         let decision = if let Some(condition) = self.program.checks.get(&node) {
                             self.decide(instance, path, node, condition, model, ctx)?
                         } else {
-                            let frame = self.frame(instance, path, node);
+                            let frame = self.frame(instance, path, node, ctx)?;
                             match self
                                 .evaluate_package_control(node, frame, model, ctx)?
                                 .ok_or_else(|| ProtocolRefusal::fault("a-check-has-a-condition"))?
@@ -302,7 +308,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                     self.decide(instance, path, node, guard, model, ctx)?
                                 }
                                 super::program::ChoiceGuard::Package(slot) => {
-                                    let frame = self.frame(instance, path, node);
+                                    let frame = self.frame(instance, path, node, ctx)?;
                                     match self.evaluate_package_slot(slot, frame, model, ctx)? {
                                         ClauseEvaluationVerdict::True => Decision::Value(true),
                                         ClauseEvaluationVerdict::False => Decision::Value(false),
@@ -357,7 +363,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             self.decide(instance, path, node, guard, model, ctx)?
                         }
                         super::program::LoopGuard::Package => {
-                            let frame = self.frame(instance, path, node);
+                            let frame = self.frame(instance, path, node, ctx)?;
                             match self
                                 .evaluate_package_control(node, frame, model, ctx)?
                                 .ok_or_else(|| {
@@ -429,7 +435,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         model: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Decision, ExpansionStop> {
-        let frame = self.frame(instance, path, node);
+        let frame = self.frame(instance, path, node, ctx)?;
         Ok(match self.evaluate(body, frame, model, ctx)? {
             ClauseEvaluationVerdict::True => Decision::Value(true),
             ClauseEvaluationVerdict::False => Decision::Value(false),

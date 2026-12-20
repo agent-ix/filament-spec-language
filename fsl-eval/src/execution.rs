@@ -107,7 +107,7 @@ use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, PrepareLimitReached, PrepareSetting,
     SessionLimits, UnsupportedCause, UnsupportedEntry,
 };
-use filament_exact::{Cancel, CancelCause, NodeKey, Value};
+use filament_exact::{Cancel, CancelCause, NodeKey, Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_foundation::diagnostic::LimitExceeded;
@@ -376,6 +376,14 @@ pub enum PrepareFailure {
     Cancelled(CancelCause),
     /// A backend invariant broke.
     Fault(InternalFault),
+    /// A bounded read or copy during preparation stopped.
+    Stopped(Stop),
+}
+
+impl From<Stop> for PrepareFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// The limits one `call` runs under.
@@ -668,7 +676,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         let evaluation = crate::value::call_checked_package_with_session_limits(
             self.package,
             function,
-            arguments.to_vec(),
+            copy_arguments(arguments, ctx)?,
             environment,
             ctx,
             run,
@@ -714,7 +722,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
             .package
             .evaluate_execute_expression_with_session_limits(
                 expression,
-                arguments.to_vec(),
+                copy_arguments(arguments, ctx)?,
                 environment,
                 limits.session,
                 ctx,
@@ -726,8 +734,28 @@ impl PreparedEntries for InterpreterPrepared<'_> {
     }
 }
 
+/// A copy of each call argument under the context's bounds and storage; a
+/// stop names the argument it stopped on.
+fn copy_arguments(arguments: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, CallFailure> {
+    let mut copied = Vec::new();
+    copied.try_reserve_exact(arguments.len()).map_err(|_| CallFailure::Storage {
+        parameter: 0,
+        stop: Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: arguments.len().saturating_mul(std::mem::size_of::<Value>()),
+        }),
+    })?;
+    for (parameter, argument) in arguments.iter().enumerate() {
+        copied.push(
+            argument
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| CallFailure::Storage { parameter, stop })?,
+        );
+    }
+    Ok(copied)
+}
+
 /// What `execute` calls.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 #[allow(
     clippy::large_enum_variant,
     reason = "FR-279 states the clause input by value"
@@ -753,8 +781,7 @@ pub enum ExecuteSelection {
     },
     /// A checked expression and the values and objects it reads.
     Expression {
-        /// The checked expression, retained by reference-counted handle so
-        /// requests remain cloneable.
+        /// The checked expression, retained by a shared handle.
         expression: Arc<ExpressionRecord>,
         /// Parameter values in the order the expression declares them.
         arguments: Vec<Value>,
@@ -764,7 +791,7 @@ pub enum ExecuteSelection {
 }
 
 /// FR-279: the `execute` request.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ExecuteRequest {
     /// The entry to run.
     pub selection: ExecuteSelection,
@@ -911,5 +938,7 @@ fn call_failure(failure: PrepareFailure) -> CallFailure {
         }
         PrepareFailure::Cancelled(cause) => CallFailure::Cancelled(cause),
         PrepareFailure::Fault(fault) => CallFailure::Fault(fault),
+        // A preparation stop belongs to no parameter.
+        PrepareFailure::Stopped(stop) => CallFailure::Storage { parameter: 0, stop },
     }
 }

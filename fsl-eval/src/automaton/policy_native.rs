@@ -138,15 +138,13 @@ fn gcd(
     Ok(larger)
 }
 
-/// Run a native model operation over the context's bounds and builder storage.
-fn native<T>(
-    ctx: &EvalContext<'_>,
-    operation: impl FnOnce(
-        &filament_exact::Bounds,
-        &filament_exact::StorageBudget,
-    ) -> Result<T, ModelKeyError>,
-) -> Result<T, PolicyStateError> {
-    operation(ctx.bounds(), ctx.builder()).map_err(PolicyStateError::NativeKey)
+/// A native model operation's result as the policy result: its stop is the
+/// policy stop, any other refusal the native key error.
+fn native<T>(result: Result<T, ModelKeyError>) -> Result<T, PolicyStateError> {
+    result.map_err(|failure| match failure {
+        ModelKeyError::Stopped(stop) => PolicyStateError::from(stop),
+        failure => PolicyStateError::NativeKey(failure),
+    })
 }
 
 /// Grow policy or expression-frame storage under the context's builder owner.
@@ -303,9 +301,7 @@ pub fn policy_tick_duration(
     operation: &str,
     ctx: &EvalContext<'_>,
 ) -> Result<Rational, PolicyStateError> {
-    native(ctx, |bounds, storage| {
-        timed.tick_of_with_budget(operation, timed.system().identity_limits(), bounds, storage)
-    })
+    native(timed.tick_of_with_budget(operation, timed.system().identity_limits(), ctx))
 }
 
 /// Retain the original discrete history without copying shared populations.
@@ -322,9 +318,11 @@ pub fn copy_policy_trace(
     let mut copied = Vec::new();
     budget.growth(&mut copied, states.len())?;
     for state in states {
-        copied.push(native(ctx, |bounds, storage| {
-            system.clone_state_with_budget(state, system.identity_limits(), bounds, storage)
-        })?);
+        copied.push(native(system.clone_state_with_budget(
+            state,
+            system.identity_limits(),
+            ctx,
+        ))?);
     }
     Ok(copied)
 }
@@ -341,9 +339,7 @@ pub fn append_policy_state(
     ctx: &EvalContext<'_>,
 ) -> Result<(), PolicyStateError> {
     ledger(ctx).growth(states, 1)?;
-    let state = native(ctx, |bounds, storage| {
-        system.clone_state_with_budget(state, system.identity_limits(), bounds, storage)
-    })?;
+    let state = native(system.clone_state_with_budget(state, system.identity_limits(), ctx))?;
     states.push(state);
     Ok(())
 }
@@ -375,9 +371,11 @@ pub fn retain_policy_trace(
     let mut keys = Vec::new();
     budget.growth(&mut keys, prefix.len())?;
     for state in &prefix {
-        keys.push(native(ctx, |bounds, storage| {
-            system.state_key_bytes_with_budget(state, system.identity_limits(), bounds, storage)
-        })?);
+        keys.push(native(system.state_key_bytes_with_budget(
+            state,
+            system.identity_limits(),
+            ctx,
+        ))?);
     }
     let mut lower = 0;
     let mut upper = index.len();
@@ -524,11 +522,11 @@ pub fn policy_tick_trace(
     let result = match tail_period {
         Some(period) => {
             let start = u64::try_from(stamps.len().saturating_sub(1))?;
-            crate::temporal::TimedTrace::lasso(owned, start, period, ctx.bounds(), ctx.builder())
+            crate::temporal::TimedTrace::lasso(owned, start, period, ctx)
         }
-        None => crate::temporal::TimedTrace::new(owned, ctx.bounds(), ctx.builder()),
+        None => crate::temporal::TimedTrace::new(owned, ctx),
     };
-    Ok(result?)
+    Ok(result)
 }
 
 /// Read the original final state's idle admission under the plan's context.
@@ -538,11 +536,9 @@ pub fn policy_tick_trace(
 pub fn policy_plan_quiescence(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
     state: &ModelSimState,
-    ctx: &EvalContext<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<bool, crate::simulation::model::TimedStop>, PolicyStateError> {
-    native(ctx, |bounds, storage| {
-        timed.is_quiescent_with_budget(state, timed.system().identity_limits(), bounds, storage)
-    })
+    native(timed.is_quiescent_with_budget(state, timed.system().identity_limits(), ctx))
 }
 
 /// Compare complete native state identities under the plan's context.
@@ -557,12 +553,8 @@ pub fn policy_states_equal(
     right: &ModelSimState,
     ctx: &EvalContext<'_>,
 ) -> Result<bool, PolicyStateError> {
-    let left = native(ctx, |bounds, storage| {
-        system.state_key_bytes_with_budget(left, system.identity_limits(), bounds, storage)
-    })?;
-    let right = native(ctx, |bounds, storage| {
-        system.state_key_bytes_with_budget(right, system.identity_limits(), bounds, storage)
-    })?;
+    let left = native(system.state_key_bytes_with_budget(left, system.identity_limits(), ctx))?;
+    let right = native(system.state_key_bytes_with_budget(right, system.identity_limits(), ctx))?;
     ledger(ctx)
         .compare_bytes(&left, &right)
         .map(|order| order.is_eq())
@@ -580,14 +572,10 @@ pub fn policy_timed_initial(
     Result<Vec<crate::simulation::model::TimedState>, crate::simulation::ExpansionStop>,
     PolicyStateError,
 > {
-    match timed.initial_with_budget(
-        timed.system().identity_limits(),
-        ctx.bounds(),
-        ctx.builder(),
-    ) {
+    match timed.initial_with_budget(timed.system().identity_limits(), ctx) {
         Ok(states) => Ok(Ok(states)),
         Err(crate::simulation::model::ModelKeyExpansionError::Key(original)) => {
-            Err(PolicyStateError::NativeKey(original))
+            native(Err(original))
         }
         Err(crate::simulation::model::ModelKeyExpansionError::Expansion(original)) => {
             Ok(Err(original))
