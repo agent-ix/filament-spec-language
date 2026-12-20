@@ -4,24 +4,28 @@
 //! FR-142-AC-26).
 
 use filament_checked::model::semantic_graph::Operator;
-use filament_eval::{Evaluation, FamilyOutcome};
+use std::num::NonZeroU64;
+
+use filament_eval::{Evaluation, FamilyOutcome, StopAtStep};
 use filament_exact::{
-    ChargePoint, Integer, LimitKind, Meter, Outcome, Quantity as ExactQuantity, Rational, Value,
+    CancelCause, Integer, LimitKind, Outcome, Quantity as ExactQuantity, Rational, Stop, Value,
     ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_eval::context::EvalContext;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     BodyTerm, CheckCause, LeafTerm, LiteralValue, MemberTerm, Obligation, OperationMode,
-    PackageDeclarations,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::Member;
 use ix_trace_rs::trace;
 
-use super::quantity_literals::{package_with, truth, UNLIMITED};
+use super::quantity_literals::{package_with, truth};
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
 
 /// FR-091-AC-44's `Time` units, `Beat` units and the equivalence
 /// `equivalence` declares between them.
@@ -78,7 +82,7 @@ fn refusal_region_text(functions: &str) -> (CheckCause, String) {
     )
     .expect("S1 reads the refusal fixture");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the refusal fixture");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -104,9 +108,19 @@ fn refusal_region_text(functions: &str) -> (CheckCause, String) {
 }
 
 fn fraction(numerator: i64, denominator: i64) -> Rational {
-    Rational::from_integer(Integer::from(numerator))
-        .div(&Rational::from_integer(Integer::from(denominator)))
-        .expect("a nonzero denominator")
+    built(kernel::rational(
+        Integer::from(numerator),
+        Integer::from(denominator),
+    ))
+}
+
+/// `value` in a storage box under the roomy fixture limits.
+fn boxed(value: Rational) -> filament_exact::StorageBox<Rational> {
+    built(filament_exact::StorageBox::admitted(
+        value,
+        &bounds(),
+        &storage(),
+    ))
 }
 
 /// The Boolean function `name` over its one quantity parameter =
@@ -122,10 +136,10 @@ fn truth_at(package: &CheckedPackage, name: &str, magnitude: Rational) -> bool {
     };
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier"),
             vec![Value::Quantity(ExactQuantity::new(magnitude, unit.clone()))],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap_or_else(|error| panic!("the {name} call runs: {error:?}"));
     match evaluation.outcome {
@@ -153,15 +167,18 @@ fn truth_at_many(package: &CheckedPackage, name: &str, magnitudes: &[Rational]) 
             let ValueType::Quantity(unit) = value_type else {
                 panic!("{name} parameter is a quantity");
             };
-            Value::Quantity(ExactQuantity::new(magnitude.clone(), unit.clone()))
+            Value::Quantity(ExactQuantity::new(
+                built(magnitude.checked_copy(&bounds(), &storage())),
+                unit.clone(),
+            ))
         })
         .collect();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier"),
             arguments,
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap_or_else(|error| panic!("the {name} call runs: {error:?}"));
     match evaluation.outcome {
@@ -422,7 +439,7 @@ fn period_unit_mismatches_refuse_and_explicit_conversions_work() {
     else {
         panic!("the factor exponent is an integer literal");
     };
-    assert_eq!(power.to_string(), "2");
+    assert_eq!(kernel::integer_text(power), "2");
 }
 
 /// FR-093-AC-36: source divisions retain their shared literal and compound
@@ -540,10 +557,10 @@ fn division_by_quantity_literals_keeps_exact_units_and_values() {
         .expect("the shared literal is in the divisor list");
     assert_eq!(
         divisor_values[shared_index],
-        LiteralValue::Quantity(fraction(3, 1))
+        LiteralValue::Quantity(boxed(fraction(3, 1)))
     );
-    assert!(divisor_values.contains(&LiteralValue::Quantity(fraction(-3, 1))));
-    assert!(divisor_values.contains(&LiteralValue::Quantity(fraction(1, 2))));
+    assert!(divisor_values.contains(&LiteralValue::Quantity(boxed(fraction(-3, 1)))));
+    assert!(divisor_values.contains(&LiteralValue::Quantity(boxed(fraction(1, 2)))));
 
     let converted_divisions: Vec<_> = divisions
         .iter()
@@ -864,13 +881,17 @@ fn a_quotient_across_an_equivalence_class_takes_the_class_root() {
     assert!(truth_at(&package, "u4", fraction(6, 1)));
 }
 
-fn call(package: &impl CheckedPackageEvaluation, name: &str, meter: &mut Meter) -> Evaluation {
+fn call(
+    package: &(impl CheckedPackageEvaluation + ?Sized),
+    name: &str,
+    ctx: &mut EvalContext<'_>,
+) -> Evaluation {
     package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier"),
             vec![],
             &ObjectEnvironment::default(),
-            meter,
+            ctx,
         )
         .unwrap_or_else(|error| panic!("{name} runs: {error:?}"))
 }
@@ -882,83 +903,56 @@ fn quantity(evaluation: &Evaluation) -> &ExactQuantity {
     }
 }
 
-/// FR-093-AC-46: class conversion traverses the shared unit graph under
-/// the evaluation's meter, including the class identification edge.
+/// Bounds whose unit-edge limit is `unit_edges`, every other limit as the
+/// roomy fixture's.
+fn unit_edges(unit_edges: u64) -> filament_exact::Bounds {
+    route::bounds_of(filament_exact::ValueLimits {
+        unit_edges,
+        ..route::LIMITS
+    })
+}
+
+/// FR-093-AC-46: class conversion traverses the shared unit graph under the
+/// evaluation's bounds: with no unit edge allowed, the conversion stops at
+/// the unit-edge bound, located at the function's conversion root, with no
+/// converted value.
 #[trace("FR-093-AC-46")]
 #[test]
-fn a_class_conversion_obeys_the_callers_meter() {
+fn a_class_conversion_obeys_the_callers_bounds() {
     let program = format!(
         "{}function cross using v(): Quantity<s> pure {{ convert<Quantity<s>>(1 beat) }}\n",
         units(QUARTER)
     );
     let package = package_with(&program).expect("the conversion checks");
-    let mut measured = Meter::new(UNLIMITED);
-    let evaluation = call(&package, "cross", &mut measured);
+    let evaluation = call(&package, "cross", &mut route::root(&route::bounds()));
     assert_eq!(quantity(&evaluation).magnitude(), &fraction(1, 4));
-    let points: Vec<_> = measured
-        .admitted_charges()
-        .iter()
-        .map(|charge| charge.point)
-        .collect();
-    assert_eq!(
-        points
-            .iter()
-            .filter(|point| **point == ChargePoint::UnitEdge)
-            .count(),
-        1,
-        "one identification edge, even when the representative is Beat"
-    );
-    assert!(points.contains(&ChargePoint::UnitRationalArithmetic));
-    assert!(points.contains(&ChargePoint::UnitTargetDomain));
-    assert!(points.contains(&ChargePoint::UnitResultRetain));
 
-    for counter in [
-        LimitKind::WorkUnits,
-        LimitKind::UnitEdges,
-        LimitKind::IntegerBits,
-        LimitKind::ValueOccurrences,
-        LimitKind::ResultUnits,
-    ] {
-        let required = measured.consumed(counter);
-        assert!(required > 0, "the conversion measures {counter:?}");
-        let bound = required - 1;
-        let mut limits = UNLIMITED;
-        match counter {
-            LimitKind::WorkUnits => limits.work_units = bound,
-            LimitKind::UnitEdges => limits.unit_edges = bound,
-            LimitKind::IntegerBits => limits.integer_bits = bound,
-            LimitKind::ValueOccurrences => limits.value_occurrences = bound,
-            LimitKind::ResultUnits => limits.result_units = bound,
-            LimitKind::ProjectionBytes => limits.projection_bytes = bound,
-            _ => unreachable!("only the five selected counters"),
-        }
-        let mut meter = Meter::new(limits);
-        let evaluation = call(&package, "cross", &mut meter);
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = &evaluation.outcome else {
-            panic!("{counter:?}={bound} returns no converted value: {evaluation:?}");
-        };
-        assert_eq!(record.limit_kind, counter);
-        assert_eq!(record.limit, bound);
-        assert_eq!(record.consumed, meter.consumed(counter));
-        if counter == LimitKind::UnitEdges {
-            assert_eq!(record.charge_point, ChargePoint::UnitEdge);
-            assert_eq!(record.consumed, 0, "the denied edge is not charged");
-            let location = evaluation
-                .location
-                .as_ref()
-                .expect("the conversion is located");
-            assert_eq!(location.depth(), 0, "the function's conversion root");
-            let region = package
-                .checker_record()
-                .region(location)
-                .expect("the source span");
-            let expression = "convert<Quantity<s>>(1 beat)";
-            assert_eq!(
-                region.end() - region.start(),
-                u64::try_from(expression.len()).expect("a source length")
-            );
-        }
-    }
+    let evaluation = call(&package, "cross", &mut route::root(&unit_edges(0)));
+    assert!(
+        matches!(
+            evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::UnitEdges,
+                bound: 0,
+                ..
+            }))
+        ),
+        "no unit edge returns no converted value: {evaluation:?}"
+    );
+    let location = evaluation
+        .location
+        .as_ref()
+        .expect("the conversion is located");
+    assert_eq!(location.depth(), 0, "the function's conversion root");
+    let region = package
+        .checker_record()
+        .region(location)
+        .expect("the source span");
+    let expression = "convert<Quantity<s>>(1 beat)";
+    assert_eq!(
+        region.end() - region.start(),
+        u64::try_from(expression.len()).expect("a source length")
+    );
 }
 
 fn with_bare<T>(
@@ -973,7 +967,8 @@ fn with_bare<T>(
     )
     .expect("the checked unit emits");
     let no_models =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model inputs");
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds(), &storage())
+            .expect("no model inputs");
     let read = fsl_package::read_evaluation_emission(
         package,
         &emission,
@@ -1045,8 +1040,8 @@ fn package_class_conversions_and_compound_operations_match_source() {
             ("power_s_value", fraction(4, 1)),
             ("power_beat_value", fraction(1, 4)),
         ] {
-            let source = call(&package, name, &mut Meter::new(UNLIMITED));
-            let bytes = call(bare, name, &mut Meter::new(UNLIMITED));
+            let source = call(&package, name, &mut route::root(&route::bounds()));
+            let bytes = call(bare, name, &mut route::root(&route::bounds()));
             assert_eq!(quantity(&source).magnitude(), &expected, "{name}");
             assert_eq!(
                 quantity(&bytes),
@@ -1074,10 +1069,11 @@ fn package_class_conversions_and_compound_operations_match_source() {
             for route in [&package as &dyn CheckedPackageEvaluation, bare] {
                 let evaluation = route
                     .call(
-                        &QualifiedName::unqualified(name).expect("an identifier"),
+                        &QualifiedName::unqualified(name, &bounds(), &storage())
+                            .expect("an identifier"),
                         vec![],
                         &ObjectEnvironment::default(),
-                        &mut Meter::new(UNLIMITED),
+                        &mut route::root(&route::bounds()),
                     )
                     .expect("the function runs");
                 assert!(
@@ -1092,42 +1088,22 @@ fn package_class_conversions_and_compound_operations_match_source() {
     });
 }
 
-fn limited(counter: LimitKind, bound: u64) -> filament_exact::ScalarLimits {
-    let mut limits = UNLIMITED;
-    match counter {
-        LimitKind::WorkUnits => limits.work_units = bound,
-        LimitKind::UnitEdges => limits.unit_edges = bound,
-        LimitKind::IntegerBits => limits.integer_bits = bound,
-        LimitKind::ValueOccurrences => limits.value_occurrences = bound,
-        LimitKind::ResultUnits => limits.result_units = bound,
-        LimitKind::ProjectionBytes => limits.projection_bytes = bound,
-        _ => unreachable!("the selected quantity counters"),
-    }
-    limits
+/// One route's outcome, location and stop record, in their debug forms.
+fn record(evaluation: &Evaluation) -> (String, String, String) {
+    (
+        format!("{:?}", evaluation.outcome),
+        format!("{:?}", evaluation.location),
+        format!("{:?}", evaluation.stop),
+    )
 }
 
-fn kernel_charges(meter: &Meter) -> Vec<&filament_exact::AdmittedCharge> {
-    meter
-        .admitted_charges()
-        .iter()
-        .filter(|charge| {
-            matches!(
-                charge.point,
-                ChargePoint::UnitIdentityRead
-                    | ChargePoint::UnitEdge
-                    | ChargePoint::UnitRationalArithmetic
-                    | ChargePoint::UnitTargetDomain
-                    | ChargePoint::UnitResultRetain
-            )
-        })
-        .collect()
-}
-
-/// FR-533-AC-23: both routes enter the same shared kernel, pay identical
-/// charges and deny at the same exact boundary without a result quantity.
+/// FR-533-AC-23: both routes enter the same shared kernel: under a zero
+/// unit-edge bound and stopped before each dispatch until the call
+/// completes, they return the same stop, location and stop record, and no
+/// result quantity.
 #[trace("FR-533-AC-23", "TC-1333", "FR-093-AC-46")]
 #[test]
-fn package_class_operations_share_kernel_charges_and_denial_boundaries() {
+fn package_class_operations_share_kernel_stops_and_locations() {
     let package = package_with(&boundary_program()).expect("the unit checks");
     with_bare(&package, |bare| {
         for name in [
@@ -1145,69 +1121,37 @@ fn package_class_operations_share_kernel_charges_and_denial_boundaries() {
             "power_s_value",
             "power_beat_value",
         ] {
-            let mut source_meter = Meter::new(UNLIMITED);
-            let mut bare_meter = Meter::new(UNLIMITED);
-            call(&package, name, &mut source_meter);
-            call(bare, name, &mut bare_meter);
-            assert_eq!(
-                kernel_charges(&bare_meter),
-                kernel_charges(&source_meter),
-                "{name}: exact kernel charges"
-            );
-            for counter in [
-                LimitKind::WorkUnits,
-                LimitKind::UnitEdges,
-                LimitKind::IntegerBits,
-                LimitKind::ValueOccurrences,
-                LimitKind::ResultUnits,
-            ] {
-                let required = source_meter.consumed(counter);
-                assert_eq!(
-                    bare_meter.consumed(counter),
-                    required,
-                    "{name}: {counter:?}"
-                );
-                if required == 0 {
-                    continue;
-                }
-                let mut source_tight = Meter::new(limited(counter, required - 1));
-                let mut bare_tight = Meter::new(limited(counter, required - 1));
-                let source = call(&package, name, &mut source_tight);
-                let bytes = call(bare, name, &mut bare_tight);
-                let FamilyOutcome::Evaluated(Outcome::Incomplete(expected)) = &source.outcome
-                else {
-                    panic!("{name}/{counter:?}: source denies: {source:?}");
+            let no_edges = unit_edges(0);
+            let source = call(&package, name, &mut route::root(&no_edges));
+            let bytes = call(bare, name, &mut route::root(&no_edges));
+            assert_eq!(record(&bytes), record(&source), "{name}: no unit edge");
+
+            let mut step = NonZeroU64::MIN;
+            loop {
+                let stop_at = StopAtStep {
+                    step,
+                    cause: CancelCause::Requested,
                 };
-                let FamilyOutcome::Evaluated(Outcome::Incomplete(actual)) = &bytes.outcome else {
-                    panic!("{name}/{counter:?}: bare denies without a quantity: {bytes:?}");
-                };
-                assert_eq!(actual, expected, "{name}/{counter:?}: exact denial");
-                assert_eq!(
-                    bytes.location, source.location,
-                    "{name}/{counter:?}: retained location"
+                let source_bounds = route::bounds();
+                let bare_bounds = route::bounds();
+                let source = call(
+                    &package,
+                    name,
+                    &mut route::root(&source_bounds).stopping_at(stop_at),
                 );
-                assert_eq!(
-                    kernel_charges(&bare_tight),
-                    kernel_charges(&source_tight),
-                    "{name}/{counter:?}: denied charge is not paid"
+                let bytes = call(
+                    bare,
+                    name,
+                    &mut route::root(&bare_bounds).stopping_at(stop_at),
                 );
-                for route in [&package as &dyn CheckedPackageEvaluation, bare] {
-                    let evaluation = route
-                        .call(
-                            &QualifiedName::unqualified(name).expect("an identifier"),
-                            vec![],
-                            &ObjectEnvironment::default(),
-                            &mut Meter::new(limited(counter, required)),
-                        )
-                        .expect("the exact-bound call runs");
-                    assert!(
-                        matches!(
-                            evaluation.outcome,
-                            FamilyOutcome::Evaluated(Outcome::Completed(_))
-                        ),
-                        "{name}/{counter:?}: exact budget completes: {evaluation:?}"
-                    );
+                assert_eq!(record(&bytes), record(&source), "{name}: before {step}");
+                match &source.outcome {
+                    FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { .. })) => {}
+                    FamilyOutcome::Evaluated(Outcome::Completed(_)) => break,
+                    other => panic!("{name}: before {step}: {other:?}"),
                 }
+                assert!(step.get() < 4096, "{name} completes within 4096 dispatches");
+                step = step.saturating_add(1);
             }
         }
     });

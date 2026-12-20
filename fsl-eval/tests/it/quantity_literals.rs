@@ -25,10 +25,6 @@ use ix_trace_rs::trace;
 use crate::support::kernel::{self, bounds, built, storage};
 use crate::support::route;
 
-#[path = "../support/quantity_limits.rs"]
-mod limits;
-pub(super) use limits::UNLIMITED;
-
 /// The unqualified function name `name`.
 pub(super) fn qualified(name: &str) -> QualifiedName {
     QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier")

@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2241 / FSpec FR-478: checked text-to-number conversion at evaluation.
 
-use std::str::FromStr;
-
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
-    admit_text, ChargePoint, IeeeFlag, Integer, Meter, Outcome, Rational, Refusal, RoundingMode,
-    ScalarLimits, TextProfile, TextType, Undefined, Value,
+    admit_text, Bounds, IeeeFlag, Integer, LimitKind, Outcome, Rational, Refusal, RoundingMode,
+    SemanticStop, Stop, TextPayload, TextProfile, TextType, Undefined, Value, ValueLimits,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::loss::ValueLoss;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, PackageDimensionRecord, PackageUnitRecord,
@@ -24,19 +22,8 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-const LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
 
 const DECLARATIONS: &str = "\
     dimension Time;\n\
@@ -87,7 +74,7 @@ fn compile_with_models(
     .expect("S1 reads the test unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the test unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "qsl-2241-runtime-tests".to_owned(),
         unit,
@@ -114,45 +101,37 @@ fn package() -> CheckedPackage {
 
 fn text_value(text: &str, profile: TextProfile) -> Value {
     let text_type = TextType::new(0, 64, profile).expect("valid Text bounds");
+    let payload = built(TextPayload::construct(text, None, &bounds(), &storage()));
     Value::Text(
-        admit_text(
-            &filament_exact::TextPayload::from_utf8(text.as_bytes()).expect("valid UTF-8"),
-            &text_type,
-            &mut Meter::new(LIMITS),
-        )
-        .completed()
-        .expect("text is inside its bounds"),
+        admit_text(&payload, &text_type, &bounds(), &storage())
+            .completed()
+            .expect("text is inside its bounds"),
     )
 }
 
-fn call(package: &CheckedPackage, name: &str, value: Value) -> Evaluation {
-    call_with_meter(package, name, value, LIMITS).0
+fn string(text: &str) -> Value {
+    built(Value::string(text, &bounds(), &storage()))
 }
 
-fn call_with_meter(
+fn call(package: &CheckedPackage, name: &str, value: Value) -> Evaluation {
+    call_with_bounds(package, name, value, &route::bounds())
+}
+
+fn call_with_bounds(
     package: &CheckedPackage,
     name: &str,
     value: Value,
-    limits: ScalarLimits,
-) -> (Evaluation, Meter) {
-    let mut meter = Meter::new(limits);
-    let evaluation = package
+    call_bounds: &Bounds,
+) -> Evaluation {
+    package
         .call(
-            &QualifiedName::unqualified(name).expect("function name is an identifier"),
+            &QualifiedName::unqualified(name, &bounds(), &storage())
+                .expect("function name is an identifier"),
             vec![value],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut route::root(call_bounds),
         )
-        .expect("function evaluation runs");
-    (evaluation, meter)
-}
-
-fn charge_points(meter: &Meter) -> Vec<ChargePoint> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| charge.point)
-        .collect()
+        .expect("function evaluation runs")
 }
 
 fn completed(evaluation: &Evaluation) -> &Value {
@@ -182,7 +161,7 @@ fn assert_rational(evaluation: &Evaluation, expected: Rational) {
 fn undefined(evaluation: &Evaluation, reason: Undefined) {
     assert!(matches!(
         &evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Undefined(found)) if found == &reason
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(found)))) if found == &reason
     ));
 }
 
@@ -195,16 +174,6 @@ fn ieee_flags(evaluation: &Evaluation) -> Vec<IeeeFlag> {
             ValueLoss::Decimal(_) | ValueLoss::IeeeExact(_) => None,
         })
         .unwrap_or_default()
-}
-
-fn assert_incomplete_at(evaluation: &Evaluation, expected: ChargePoint) {
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = &evaluation.outcome else {
-        panic!(
-            "expected incomplete at {expected:?}, got {:?}",
-            evaluation.outcome
-        );
-    };
-    assert_eq!(record.charge_point, expected);
 }
 
 #[trace(
@@ -222,7 +191,7 @@ fn exact_numeric_targets_read_their_whole_ascii_grammar() {
         ("-7", Integer::from(-7_i64)),
         (
             "170141183460469231731687303715884105728",
-            Integer::from_str("170141183460469231731687303715884105728").unwrap(),
+            kernel::parse_integer("170141183460469231731687303715884105728"),
         ),
     ] {
         let evaluation = call(
@@ -240,7 +209,9 @@ fn exact_numeric_targets_read_their_whole_ascii_grammar() {
     );
     assert!(matches!(
         negative_bounded.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::IntegerOutOfDomain { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::IntegerOutOfDomain { .. }
+        ))))
     ));
 
     for (text, coefficient, scale) in [("1.50", 150_i64, 2), ("-0.5", -5_i64, 1), ("3", 3_i64, 0)] {
@@ -264,7 +235,7 @@ fn exact_numeric_targets_read_their_whole_ascii_grammar() {
     );
     assert_rational(
         &rational,
-        Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap(),
+        built(kernel::rational(Integer::from(1_i64), Integer::from(2_i64))),
     );
     let wide_rational = call(
         &package,
@@ -273,7 +244,7 @@ fn exact_numeric_targets_read_their_whole_ascii_grammar() {
     );
     assert_rational(
         &wide_rational,
-        Rational::new(Integer::from(3_i64), Integer::from(2_i64)).unwrap(),
+        built(kernel::rational(Integer::from(3_i64), Integer::from(2_i64))),
     );
 
     let decimal = call(
@@ -303,7 +274,7 @@ fn exact_numeric_targets_read_their_whole_ascii_grammar() {
     assert!(matches!(
         rounded.losses.as_slice(),
         [loss] if matches!(&loss.loss, ValueLoss::Decimal(decimal_loss)
-            if decimal_loss.exact() == Rational::new(Integer::from(311_i64), Integer::from(200_i64)).unwrap()
+            if built(decimal_loss.exact(&bounds(), &storage())) == built(kernel::rational(Integer::from(311_i64), Integer::from(200_i64)))
                 && decimal_loss.mode() == RoundingMode::NearestEven)
     ));
 
@@ -314,7 +285,9 @@ fn exact_numeric_targets_read_their_whole_ascii_grammar() {
     );
     assert!(matches!(
         &strict_inexact.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::InexactDecimal { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        ))))
     ));
     let strict_zeroes = call(
         &package,
@@ -341,7 +314,9 @@ fn exact_numeric_targets_read_their_whole_ascii_grammar() {
     );
     assert!(matches!(
         strict_outside.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::DecimalOutOfDomain { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        ))))
     ));
     let tie = call(
         &package,
@@ -363,207 +338,113 @@ fn exact_numeric_targets_read_their_whole_ascii_grammar() {
     "FSpec-FR-478-AC-11"
 )]
 #[test]
-fn conversion_charges_input_then_target_work_and_stops_on_denial() {
+fn conversion_reads_input_then_target_and_stops_at_a_value_bound() {
     let package = package();
-    let (integer, meter) = call_with_meter(
+    let integer = call(
         &package,
         "convert_integer",
         text_value("42", TextProfile::UnicodeScalars),
-        LIMITS,
     );
     assert_integer(&integer, Integer::from(42_i64));
-    assert_eq!(
-        charge_points(&meter),
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars
-        ]
-    );
 
-    let (malformed, meter) = call_with_meter(
+    let malformed = call(
         &package,
         "convert_integer",
         text_value("abc", TextProfile::UnicodeScalars),
-        LIMITS,
     );
     undefined(&malformed, Undefined::MalformedNumber);
-    assert_eq!(
-        charge_points(&meter),
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars
-        ],
-        "grammar failure follows input and decode charges"
-    );
 
-    let (outside, meter) = call_with_meter(
+    let outside = call(
         &package,
         "convert_bounded",
         text_value("100", TextProfile::UnicodeScalars),
-        LIMITS,
     );
     assert!(matches!(
         outside.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::IntegerOutOfDomain { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::IntegerOutOfDomain { .. }
+        ))))
     ));
-    assert_eq!(
-        charge_points(&meter),
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars
-        ],
-        "out-of-domain refusal follows input and decode charges"
-    );
 
-    let (rounded, meter) = call_with_meter(
+    let rounded = call(
         &package,
         "convert_decimal",
         text_value("1.555", TextProfile::UnicodeScalars),
-        LIMITS,
-    );
-    assert!(matches!(
-        meter.admitted_charges().last(),
-        Some(charge)
-            if charge.point == ChargePoint::DecimalRounding
-                && charge.integer_bits == Some(11)
-                && charge.decimal_digits == Some(4)
-    ));
-    assert_eq!(
-        charge_points(&meter),
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars,
-            ChargePoint::DecimalRounding
-        ]
     );
     assert!(matches!(completed(&rounded), Value::Decimal(_)));
 
-    let (strict, meter) = call_with_meter(
+    let strict = call(
         &package,
         "convert_decimal_exact",
         text_value("1.555", TextProfile::UnicodeScalars),
-        LIMITS,
     );
     assert!(matches!(
         strict.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::InexactDecimal { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        ))))
     ));
-    assert_eq!(
-        charge_points(&meter),
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars
-        ],
-        "strict exact refuses before the decimal.rounding charge"
-    );
 
-    let (rounded_float, meter) = call_with_meter(
+    let rounded_float = call(
         &package,
         "convert_float",
         text_value("0.1", TextProfile::UnicodeScalars),
-        LIMITS,
-    );
-    assert_eq!(
-        charge_points(&meter),
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars,
-            ChargePoint::IeeeRound
-        ]
-    );
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .last()
-            .and_then(|charge| charge.integer_bits),
-        Some(64)
     );
     assert!(matches!(completed(&rounded_float), Value::Float(_)));
-    let (infinity, meter) = call_with_meter(
+    let infinity = call(
         &package,
         "convert_float",
         text_value("inf", TextProfile::UnicodeScalars),
-        LIMITS,
     );
     assert!(matches!(completed(&infinity), Value::Float(_)));
-    assert_eq!(
-        charge_points(&meter),
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars
-        ],
-        "infinity does not charge ieee.round"
-    );
 
-    let (string_float, meter) = call_with_meter(
-        &package,
-        "convert_string_float",
-        Value::String("0.1".to_owned()),
-        LIMITS,
-    );
+    let string_float = call(&package, "convert_string_float", string("0.1"));
     assert!(matches!(completed(&string_float), Value::Float(_)));
-    assert_eq!(
-        charge_points(&meter),
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars,
-            ChargePoint::IeeeRound
-        ]
-    );
-    assert!(meter.admitted_charges().iter().all(|charge| !matches!(
-        charge.point,
-        ChargePoint::TextNormalizeInput | ChargePoint::TextNormalizeOutput
-    )));
 
-    for (name, value, limits, denied) in [
+    for (name, value, limits, limit, bound) in [
         (
             "convert_integer",
             text_value("42", TextProfile::UnicodeScalars),
-            ScalarLimits {
-                text_input_bytes: 0,
-                ..LIMITS
+            ValueLimits {
+                text_input_bytes: 1,
+                ..route::LIMITS
             },
-            ChargePoint::TextInputBytes,
+            LimitKind::TextInputBytes,
+            1,
         ),
         (
             "convert_decimal",
             text_value("1.555", TextProfile::UnicodeScalars),
-            ScalarLimits {
+            ValueLimits {
                 decimal_digits: 3,
-                ..LIMITS
+                ..route::LIMITS
             },
-            ChargePoint::DecimalRounding,
+            LimitKind::DecimalDigits,
+            3,
         ),
         (
             "convert_float",
             text_value("0.1", TextProfile::UnicodeScalars),
-            ScalarLimits {
+            ValueLimits {
                 integer_bits: 63,
-                ..LIMITS
+                ..route::LIMITS
             },
-            ChargePoint::IeeeRound,
+            LimitKind::IntegerBits,
+            63,
         ),
     ] {
-        let (evaluation, meter) = call_with_meter(&package, name, value, limits);
-        assert_incomplete_at(&evaluation, denied);
-        assert_eq!(
-            charge_points(&meter).last().copied(),
-            Some(match denied {
-                ChargePoint::TextInputBytes => ChargePoint::FunctionCall,
-                ChargePoint::DecimalRounding | ChargePoint::IeeeRound => {
-                    ChargePoint::TextDecodeScalars
-                }
-                _ => unreachable!("the expected denial point is explicit"),
-            }),
-            "a denied charge is not recorded as admitted"
+        let evaluation = call_with_bounds(&package, name, value, &route::bounds_of(limits));
+        assert!(
+            matches!(
+                &evaluation.outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                    limit: stopped,
+                    bound: at,
+                    ..
+                })) if *stopped == limit && *at == bound
+            ),
+            "{name}: {:?}",
+            evaluation.outcome
         );
     }
 }
@@ -600,34 +481,26 @@ fn malformed_numeric_text_is_undefined_and_profile_normalization_is_used() {
         Undefined::MalformedNumber,
     );
     undefined(
-        &call(
-            &package,
-            "convert_string_integer",
-            Value::String("５".to_owned()),
-        ),
+        &call(&package, "convert_string_integer", string("５")),
         Undefined::MalformedNumber,
     );
     assert_integer(
-        &call(
-            &package,
-            "convert_string_integer",
-            Value::String("42".to_owned()),
-        ),
+        &call(&package, "convert_string_integer", string("42")),
         Integer::from(42_i64),
     );
     assert!(matches!(
         completed(&call(
             &package,
             "convert_string_rational",
-            Value::String("2/4".to_owned()),
+            string("2/4"),
         )),
-        Value::Rational(value) if value == &Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap()
+        Value::Rational(value) if value == &built(kernel::rational(Integer::from(1_i64), Integer::from(2_i64)))
     ));
     assert!(matches!(
         completed(&call(
             &package,
             "convert_string_decimal",
-            Value::String("1.50".to_owned()),
+            string("1.50"),
         )),
         Value::Decimal(value)
             if value.representation().coefficient() == &Integer::from(150_i64)
@@ -637,7 +510,7 @@ fn malformed_numeric_text_is_undefined_and_profile_normalization_is_used() {
         completed(&call(
             &package,
             "convert_string_float",
-            Value::String("0.1".to_owned()),
+            string("0.1"),
         )),
         Value::Float(value) if value.bits() == 0x3fb9_9999_9999_999a
     ));
@@ -645,17 +518,13 @@ fn malformed_numeric_text_is_undefined_and_profile_normalization_is_used() {
         completed(&call(
             &package,
             "convert_string_quantity",
-            Value::String("3 ms".to_owned()),
+            string("3 ms"),
         )),
         Value::Quantity(value)
-            if value.magnitude() == &Rational::from_integer(Integer::from(3_i64))
+            if value.magnitude() == &kernel::whole(Integer::from(3_i64))
     ));
     undefined(
-        &call(
-            &package,
-            "convert_string_float",
-            Value::String("５".to_owned()),
-        ),
+        &call(&package, "convert_string_float", string("５")),
         Undefined::MalformedNumber,
     );
     for text in [".5", "5.", "-0.00", "1.2.3", "1,5", "1e3", "3/4"] {
@@ -698,7 +567,9 @@ fn range_and_quantity_unit_outcomes_are_typed() {
     );
     assert!(matches!(
         outside.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::IntegerOutOfDomain { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::IntegerOutOfDomain { .. }
+        ))))
     ));
     for text in ["1/10", "10"] {
         let outside = call(
@@ -708,7 +579,9 @@ fn range_and_quantity_unit_outcomes_are_typed() {
         );
         assert!(matches!(
             outside.outcome,
-            FamilyOutcome::Evaluated(Outcome::Refused(Refusal::RationalOutOfDomain { .. }))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::RationalOutOfDomain { .. }
+            ))))
         ));
     }
 
@@ -718,7 +591,7 @@ fn range_and_quantity_unit_outcomes_are_typed() {
         text_value("3 ms", TextProfile::UnicodeScalars),
     );
     assert!(
-        matches!(completed(&quantity), Value::Quantity(value) if value.magnitude() == &Rational::from_integer(Integer::from(3_i64)))
+        matches!(completed(&quantity), Value::Quantity(value) if value.magnitude() == &kernel::whole(Integer::from(3_i64)))
     );
     for text in ["0.5", "2/4 ms"] {
         let quantity = call(
@@ -727,7 +600,7 @@ fn range_and_quantity_unit_outcomes_are_typed() {
             text_value(text, TextProfile::UnicodeScalars),
         );
         assert!(
-            matches!(completed(&quantity), Value::Quantity(value) if value.magnitude() == &Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap())
+            matches!(completed(&quantity), Value::Quantity(value) if value.magnitude() == &built(kernel::rational(Integer::from(1_i64), Integer::from(2_i64))))
         );
     }
 
@@ -773,6 +646,8 @@ fn a_domain_package_quantity_uses_its_short_unit_name() {
         fsl_foundation::Span { start: 0, end: 1 },
         model,
         ModelNormalizationLimits::UNLIMITED,
+        &bounds(),
+        &storage(),
     )
     .expect("the domain package units admit");
     let package = compile_with_models(
@@ -789,7 +664,7 @@ fn a_domain_package_quantity_uses_its_short_unit_name() {
     assert!(matches!(
         completed(&short_name),
         Value::Quantity(value)
-            if value.magnitude() == &Rational::from_integer(Integer::from(3_i64))
+            if value.magnitude() == &kernel::whole(Integer::from(3_i64))
     ));
     undefined(
         &call(
@@ -937,10 +812,10 @@ fn finite_ieee_text_rounds_once_to_the_target_width() {
     );
     assert!(matches!(
         exact_inexact.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::IeeeNotExact {
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IeeeNotExact {
             would_be,
             ..
-        })) if would_be.iter().collect::<Vec<_>>() == [IeeeFlag::Inexact]
+        })))) if would_be.iter().collect::<Vec<_>>() == [IeeeFlag::Inexact]
     ));
     let exact_overflow = call(
         &package,
@@ -949,10 +824,10 @@ fn finite_ieee_text_rounds_once_to_the_target_width() {
     );
     assert!(matches!(
         exact_overflow.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::IeeeNotExact {
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IeeeNotExact {
             would_be,
             ..
-        })) if would_be.iter().collect::<Vec<_>>() == [IeeeFlag::Overflow, IeeeFlag::Inexact]
+        })))) if would_be.iter().collect::<Vec<_>>() == [IeeeFlag::Overflow, IeeeFlag::Inexact]
     ));
     for text in [
         "1E3", "1e+3", "1e03", "1e-0", ".5", "5.", "1e", "Infinity", "NaN", "-nan", "+inf", "0x1p3",
