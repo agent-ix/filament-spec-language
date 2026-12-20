@@ -29,16 +29,14 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::exact::ExactContext;
 use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId};
-use filament_exact::{Integer as ExactInteger, Rational};
+use filament_exact::{Bounds, Rational, Stop, StorageBudget};
 use filament_walk::drop_children;
 use fsl_eval::temporal::{operator_parts, temporal_leaves, TickBound, TickShape};
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use fsl_replay::{MonitorPlanRefusal, TimedMonitorPlan};
 use ix_trace_rs::implements;
-use num_bigint::BigInt;
-use num_integer::Integer as _;
-use num_traits::ToPrimitive;
 
 /// A Boolean expression over `holds` atoms and the temporal operators below
 /// an operator, as the operand of that operator (or the clause root).
@@ -397,6 +395,23 @@ pub enum EntryRefusal {
     },
 }
 
+/// A refusal or bounded stop while deriving a monitor entry specification.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum EntryError {
+    /// The plan contains a construct the entry generator cannot represent.
+    #[error(transparent)]
+    Refused(#[from] EntryRefusal),
+    /// A bounded exact operation stopped while deriving the specification.
+    #[error("bounded exact operation stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for EntryError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 impl From<EntryRefusal> for MonitorPlanRefusal {
     fn from(refusal: EntryRefusal) -> Self {
         match refusal {
@@ -411,20 +426,12 @@ impl From<EntryRefusal> for MonitorPlanRefusal {
 /// `(source spelling, wire spelling)`.
 pub const WIRE_FIELD_NAMES: [(&str, &str); 2] = [("origin_tick", "origin"), ("amount", "value")];
 
-fn floor_of(value: &Rational) -> Option<i128> {
-    let floor: BigInt = value
-        .numerator()
-        .as_big()
-        .div_floor(value.denominator().as_big());
-    floor.to_i128()
+fn floor_of(value: &Rational, exact: &ExactContext) -> Result<Option<i128>, Stop> {
+    exact.floor(value)
 }
 
-fn ceil_of(value: &Rational) -> Option<i128> {
-    let ceil: BigInt = value
-        .numerator()
-        .as_big()
-        .div_ceil(value.denominator().as_big());
-    ceil.to_i128()
+fn ceil_of(value: &Rational, exact: &ExactContext) -> Result<Option<i128>, Stop> {
+    exact.ceil(value)
 }
 
 impl Thresholds {
@@ -443,55 +450,100 @@ impl Thresholds {
 
     /// The thresholds of the tick interval `[lower, upper]` (with the given
     /// endpoint flags) under the cover width `1 + 2 * uncertainty`.
-    pub fn of(
+    pub(crate) fn of(
         lower: &Rational,
         lower_endpoint: EndpointClosure,
         upper: Option<&Rational>,
         upper_endpoint: EndpointClosure,
         uncertainty: &Rational,
         position: PositionAccuracy,
-    ) -> Option<Self> {
-        let int = |value: i64| Rational::from_integer(ExactInteger::from(value));
+        exact: &ExactContext,
+    ) -> Result<Option<Self>, Stop> {
+        let int = |value: i64| exact.integer(value);
         // A position reading is the exact instant (FR-251 "Exact position
         // readings"): the cover has no width, and closedness decides.
         let width = if position == PositionAccuracy::Exact {
-            int(0)
+            int(0)?
         } else {
-            int(1).add(&int(2).mul(uncertainty))
+            exact.add(&int(1)?, &exact.multiply(&int(2)?, uncertainty)?)?
         };
-        let zero = int(0);
-        let above = zero > *lower || (zero == *lower && lower_endpoint == EndpointClosure::Closed);
-        let below = upper.is_none_or(|upper| {
-            zero < *upper || (zero == *upper && upper_endpoint == EndpointClosure::Closed)
-        });
+        let zero = int(0)?;
+        let above = exact.compare(&zero, lower, filament_exact::OrderingOperator::Greater)?
+            || (exact.equal(&zero, lower)? && lower_endpoint == EndpointClosure::Closed);
+        let below = match upper {
+            None => true,
+            Some(upper) => {
+                exact.compare(&zero, upper, filament_exact::OrderingOperator::Less)?
+                    || (exact.equal(&zero, upper)? && upper_endpoint == EndpointClosure::Closed)
+            }
+        };
         // An interval with no upper bound is never passed: its upper
         // thresholds are beyond every tick the generated integers hold.
         let (all_hi, none_hi) = match upper {
             Some(upper) if position == PositionAccuracy::Exact => {
                 let last = if upper_endpoint == EndpointClosure::Closed {
-                    floor_of(upper)?
+                    let Some(value) = floor_of(upper, exact)? else {
+                        return Ok(None);
+                    };
+                    value
                 } else {
-                    ceil_of(upper)?.checked_sub(1)?
+                    let Some(value) = ceil_of(upper, exact)? else {
+                        return Ok(None);
+                    };
+                    let Some(value) = value.checked_sub(1) else {
+                        return Ok(None);
+                    };
+                    value
                 };
-                (last, last.checked_add(1)?)
+                let Some(next) = last.checked_add(1) else {
+                    return Ok(None);
+                };
+                (last, next)
             }
-            Some(upper) => (floor_of(&upper.sub(&width))?, ceil_of(&upper.add(&width))?),
+            Some(upper) => {
+                let low = exact.subtract(upper, &width)?;
+                let high = exact.add(upper, &width)?;
+                let (Some(low), Some(high)) = (floor_of(&low, exact)?, ceil_of(&high, exact)?)
+                else {
+                    return Ok(None);
+                };
+                (low, high)
+            }
             None => (NO_UPPER, NO_UPPER),
         };
         let (all_lo, none_lo, guard_lo, guard_none) = if position == PositionAccuracy::Exact {
             let first = if lower_endpoint == EndpointClosure::Closed {
-                ceil_of(lower)?
+                let Some(value) = ceil_of(lower, exact)? else {
+                    return Ok(None);
+                };
+                value
             } else {
-                floor_of(lower)?.checked_add(1)?
+                let Some(value) = floor_of(lower, exact)? else {
+                    return Ok(None);
+                };
+                let Some(value) = value.checked_add(1) else {
+                    return Ok(None);
+                };
+                value
             };
-            let guard_first = ceil_of(lower)?;
-            (first, first - 1, guard_first, guard_first - 1)
+            let Some(guard_first) = ceil_of(lower, exact)? else {
+                return Ok(None);
+            };
+            let (Some(none), Some(guard_none)) = (first.checked_sub(1), guard_first.checked_sub(1))
+            else {
+                return Ok(None);
+            };
+            (first, none, guard_first, guard_none)
         } else {
-            let all_lo = ceil_of(&lower.add(&width))?;
-            let none_lo = floor_of(&lower.sub(&width))?;
+            let all = exact.add(lower, &width)?;
+            let none = exact.subtract(lower, &width)?;
+            let (Some(all_lo), Some(none_lo)) = (ceil_of(&all, exact)?, floor_of(&none, exact)?)
+            else {
+                return Ok(None);
+            };
             (all_lo, none_lo, all_lo, none_lo)
         };
-        Some(Self {
+        Ok(Some(Self {
             all_lo,
             all_hi,
             none_lo,
@@ -499,8 +551,8 @@ impl Thresholds {
             zero_in: above && below,
             guard_lo,
             guard_none,
-            guarded: *lower > zero,
-        })
+            guarded: exact.compare(lower, &zero, filament_exact::OrderingOperator::Greater)?,
+        }))
     }
 }
 
@@ -550,33 +602,47 @@ impl Fold for Lowering<'_> {
 
 /// Derive the generator input from a produced plan, or name the construct
 /// the generator does not cover.
-pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal> {
+pub fn spec_from_plan(
+    plan: &TimedMonitorPlan,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<EntrySpec, EntryError> {
+    let exact = ExactContext::new(bounds, storage);
     let formula = plan.program().evaluator_formula();
     let arena = formula.nodes();
     let root = plan.program().root().index();
-    let bounds: BTreeMap<usize, TickBound> = plan
+    let tick_bounds: BTreeMap<usize, TickBound> = plan
         .intervals()
         .iter()
         .map(|(id, interval)| {
-            (
+            Ok((
                 id.index(),
                 TickBound {
-                    lower: interval.lower().clone(),
+                    lower: exact
+                        .boxed(exact.copy(interval.lower()).map_err(EntryError::Stopped)?)
+                        .map_err(EntryError::Stopped)?,
                     lower_closed: interval.lower_closed(),
-                    upper: interval.upper().cloned(),
+                    upper: interval
+                        .upper()
+                        .map(|upper| exact.copy(upper).and_then(|upper| exact.boxed(upper)))
+                        .transpose()
+                        .map_err(EntryError::Stopped)?,
                     upper_closed: interval.upper_closed(),
                 },
-            )
+            ))
         })
-        .collect();
-    let shape = TickShape::of(formula, &bounds, plan.uncertainty());
+        .collect::<Result<BTreeMap<_, _>, EntryError>>()?;
+    let shape = TickShape::of(formula, &tick_bounds, plan.uncertainty(), bounds, storage)
+        .map_err(EntryError::Stopped)?;
     let mut nodes = Vec::new();
     for (index, info) in shape.nodes() {
         // An unbounded past operator written with no interval is `[0, *]`.
         let bound = match (&info.bound, info.future) {
             (Some(bound), _) => Some(bound.clone()),
             (None, false) => Some(TickBound {
-                lower: Rational::from_integer(ExactInteger::from(0_i64)),
+                lower: exact
+                    .boxed(exact.integer(0).map_err(EntryError::Stopped)?)
+                    .map_err(EntryError::Stopped)?,
                 lower_closed: true,
                 upper: None,
                 upper_closed: false,
@@ -592,7 +658,7 @@ pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal
                     } else {
                         EndpointClosure::Open
                     },
-                    bound.upper.as_ref(),
+                    bound.upper.as_ref().map(|value| &**value),
                     if bound.upper_closed {
                         EndpointClosure::Closed
                     } else {
@@ -604,7 +670,9 @@ pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal
                     } else {
                         PositionAccuracy::Cover
                     },
+                    &exact,
                 )
+                .map_err(EntryError::Stopped)?
                 .ok_or(EntryRefusal::TickRange { node: *index })?,
             ),
             None => None,
@@ -620,12 +688,15 @@ pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal
                 Some(IntervalSpec {
                     thresholds,
                     capacity,
-                    retention: ceil_of(&info.retention)
+                    retention: ceil_of(&info.retention, &exact)
+                        .map_err(EntryError::Stopped)?
                         .ok_or(EntryRefusal::TickRange { node: *index })?,
                     lookahead: match &info.lookahead {
-                        Some(look) => {
-                            Some(ceil_of(look).ok_or(EntryRefusal::TickRange { node: *index })?)
-                        }
+                        Some(look) => Some(
+                            ceil_of(look, &exact)
+                                .map_err(EntryError::Stopped)?
+                                .ok_or(EntryRefusal::TickRange { node: *index })?,
+                        ),
                         None => None,
                     },
                 })
@@ -643,7 +714,7 @@ pub fn spec_from_plan(plan: &TimedMonitorPlan) -> Result<EntrySpec, EntryRefusal
                 .iter()
                 .any(|leaf| !shape.node(*leaf).is_some_and(|node| node.buffered))
             {
-                return Err(EntryRefusal::UnboundedOverUnbounded { node: *index });
+                return Err(EntryRefusal::UnboundedOverUnbounded { node: *index }.into());
             }
             leaves.first().copied()
         } else {
@@ -2301,7 +2372,24 @@ mod tests {
             let expr = expr_of(&nodes, 0);
             let copy = expr.clone();
             assert!(copy == expr);
-            let mut changed = nodes.clone();
+            let mut changed: Vec<FormulaNode> = nodes
+                .iter()
+                .map(|node| match node {
+                    FormulaNode::Not(child) => FormulaNode::Not(*child),
+                    FormulaNode::And(left, right) => FormulaNode::And(*left, *right),
+                    FormulaNode::Holds => FormulaNode::Holds,
+                    FormulaNode::Unary {
+                        operator,
+                        interval: None,
+                        operand,
+                    } => FormulaNode::Unary {
+                        operator: *operator,
+                        interval: None,
+                        operand: *operand,
+                    },
+                    _ => unreachable!("the deep fixture contains only these node kinds"),
+                })
+                .collect();
             changed[DEPTH] = FormulaNode::Constant(true);
             assert!(expr_of(&changed, 0) != expr);
 

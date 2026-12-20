@@ -2,6 +2,9 @@
 //! FR-251/FR-252 tick-monitor plan production.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_exact::{
+    Bounds, Cancel, OrderingOperator, Stop, StorageBudget, StorageClass,
+};
 use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -13,15 +16,15 @@ use crate::monitor_entries::spec_from_plan;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    plan_obligations, AtomId, ClockBindingKey, MonitorAtom, MonitorPlanRefusal, MonitorProgram,
-    MonitorSubject, MonitorTarget, PlanId, SubformulaId, TickInterval, TimedMonitorPlan,
-    TimingObligation, TimingObligationSettings,
+    AtomId, ClockBindingKey, MonitorAtom, MonitorPlanRefusal, MonitorProgram, MonitorSubject,
+    MonitorTarget, PlanId, SubformulaId, TickInterval, TimedMonitorPlan,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::node::NodeKind;
 
+use crate::exact::ExactContext;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedBody;
@@ -33,23 +36,49 @@ use ix_trace_rs::implements;
 
 /// The FR-251 default event rate, `one event / microsecond`, expressed per
 /// target unit whose exact duration is `unit_seconds`.
-fn default_event_rate(unit_seconds: &Rational) -> Rational {
-    unit_seconds.mul(&Rational::from_integer(ExactInteger::from(1_000_000_i64)))
+fn default_event_rate(unit_seconds: &Rational, exact: &ExactContext<'_>) -> Result<Rational, Stop> {
+    exact.multiply(unit_seconds, &exact.integer(1_000_000)?)
 }
 
 /// FR-251's per-window capacity: `ceil(rate * window) + 1`.
-fn buffer_capacity(rate: &Rational, window: &Rational) -> Result<u64, MonitorPlanRefusal> {
-    let zero = Rational::from_integer(ExactInteger::from(0_i64));
-    if rate <= &zero || window < &zero {
-        return Err(MonitorPlanRefusal::InvalidBufferInputs);
+fn buffer_capacity(
+    rate: &Rational,
+    window: &Rational,
+    exact: &ExactContext<'_>,
+) -> Result<u64, MonitorPlanError> {
+    let zero = exact.integer(0).map_err(MonitorPlanError::Stopped)?;
+    if !exact
+        .compare(rate, &zero, OrderingOperator::Greater)
+        .map_err(MonitorPlanError::Stopped)?
+        || exact
+            .compare(window, &zero, OrderingOperator::Less)
+            .map_err(MonitorPlanError::Stopped)?
+    {
+        return Err(MonitorPlanRefusal::InvalidBufferInputs.into());
     }
-    let product = rate.mul(window);
-    let numerator = product.numerator().as_big();
-    let denominator = product.denominator().as_big();
-    let capacity: BigInt = numerator.div_ceil(denominator) + BigInt::one();
+    let product = exact
+        .multiply(rate, window)
+        .map_err(MonitorPlanError::Stopped)?;
+    let numerator_text = product
+        .numerator()
+        .to_decimal_text(exact.bounds(), exact.storage())
+        .map_err(MonitorPlanError::Stopped)?;
+    let denominator_text = product
+        .denominator()
+        .to_decimal_text(exact.bounds(), exact.storage())
+        .map_err(MonitorPlanError::Stopped)?;
+    let numerator: BigInt = numerator_text
+        .as_str()
+        .parse()
+        .map_err(|_| MonitorPlanError::Refused(MonitorPlanRefusal::BufferCapacityOverflow))?;
+    let denominator: BigInt = denominator_text
+        .as_str()
+        .parse()
+        .map_err(|_| MonitorPlanError::Refused(MonitorPlanRefusal::BufferCapacityOverflow))?;
+    let capacity: BigInt = numerator.div_ceil(&denominator) + BigInt::one();
     capacity
         .to_u64()
-        .ok_or(MonitorPlanRefusal::BufferCapacityOverflow)
+        .ok_or(MonitorPlanRefusal::BufferCapacityOverflow.into())
 }
 
 /// Refuse a target whose maximum reading gap could span a full counter wrap.
@@ -67,8 +96,8 @@ fn validate_reading_gap(max_reading_gap: u64, width_bits: u32) -> Result<(), Mon
     Ok(())
 }
 
-fn one() -> Rational {
-    Rational::from_integer(ExactInteger::from(1_i64))
+fn one(exact: &ExactContext<'_>) -> Result<Rational, Stop> {
+    exact.integer(1)
 }
 
 /// What one tick of a clause's plan counts (FR-251 "Non-timed clauses").
@@ -97,17 +126,18 @@ impl<'a> Ticks<'a> {
             &fsl_semantics::source::TemporalClauseFacts,
         ),
         target: &MonitorTarget,
-    ) -> Result<Self, MonitorPlanRefusal> {
+        exact: &ExactContext<'_>,
+    ) -> Result<Self, MonitorPlanError> {
         if let Some(binding) = facts.time_binding() {
             let source_scale = package
                 .checker_record()
-                .time_unit_scale(binding.unit())
+                .time_unit_scale(binding.unit(), exact.bounds(), exact.storage())
                 .map_err(|_| MonitorPlanRefusal::InvalidTimeUnit {
                     unit: binding.unit().to_owned(),
                 })?;
             let target_scale = package
                 .checker_record()
-                .time_unit_scale(&target.unit)
+                .time_unit_scale(&target.unit, exact.bounds(), exact.storage())
                 .map_err(|_| MonitorPlanRefusal::InvalidTimeUnit {
                     unit: target.unit.clone(),
                 })?;
@@ -121,32 +151,43 @@ impl<'a> Ticks<'a> {
             return Err(MonitorPlanRefusal::PositionCounterUnit {
                 expected: expected.to_owned(),
                 unit: target.unit.clone(),
-            });
+            }
+            .into());
         }
-        let zero = Rational::from_integer(ExactInteger::from(0_i64));
-        let rate_is_one = target
-            .max_event_rate
-            .as_ref()
-            .is_none_or(|rate| *rate == one());
-        if target.uncertainty != zero || !rate_is_one || target.max_reading_gap != 1 {
-            return Err(MonitorPlanRefusal::PositionCounterPremise);
+        let zero = exact.integer(0).map_err(MonitorPlanError::Stopped)?;
+        let unit = one(exact).map_err(MonitorPlanError::Stopped)?;
+        let rate_is_one = match target.max_event_rate.as_ref() {
+            Some(rate) => exact
+                .equal(rate, &unit)
+                .map_err(MonitorPlanError::Stopped)?,
+            None => true,
+        };
+        let uncertainty_is_zero = exact
+            .equal(&target.uncertainty, &zero)
+            .map_err(MonitorPlanError::Stopped)?;
+        if !uncertainty_is_zero || !rate_is_one || target.max_reading_gap != 1 {
+            return Err(MonitorPlanRefusal::PositionCounterPremise.into());
         }
         Ok(Self::Positions)
     }
 
     /// The exact duration of one counter tick in seconds; a position
     /// counter's tick is one position, scaled 1.
-    fn unit_seconds(&self) -> Rational {
+    fn unit_seconds(&self, exact: &ExactContext<'_>) -> Result<Rational, Stop> {
         match self {
-            Self::Time { target_scale, .. } => (*target_scale).clone(),
-            Self::Positions => one(),
+            Self::Time { target_scale, .. } => exact.copy(target_scale),
+            Self::Positions => one(exact),
         }
     }
 
     /// The tick bound of `operator`'s interval, or `None` for an operator
     /// with no bounded interval (a connective, an unbounded operator, or
     /// an interval of the other kind of tick).
-    fn bound(&self, operator: &CheckedOperator) -> Result<Option<TickBound>, MonitorPlanRefusal> {
+    fn bound(
+        &self,
+        operator: &CheckedOperator,
+        exact: &ExactContext<'_>,
+    ) -> Result<Option<TickBound>, MonitorPlanError> {
         match (self, &operator.interval) {
             (
                 Self::Time {
@@ -155,26 +196,43 @@ impl<'a> Ticks<'a> {
                 },
                 Some(CheckedInterval::Timed(interval)),
             ) => {
-                let convert = |value: &Rational| {
-                    value
-                        .mul(source_scale)
-                        .div(target_scale)
-                        .ok_or(MonitorPlanRefusal::IntervalConversion)
+                let convert = |value: &Rational| -> Result<_, MonitorPlanError> {
+                    let product = exact
+                        .multiply(value, source_scale)
+                        .map_err(MonitorPlanError::Stopped)?;
+                    exact
+                        .divide(&product, target_scale)
+                        .map_err(MonitorPlanError::Stopped)
                 };
                 Ok(Some(TickBound {
-                    lower: convert(interval.lower())?,
+                    lower: exact
+                        .boxed(convert(interval.lower())?)
+                        .map_err(MonitorPlanError::Stopped)?,
                     lower_closed: interval.lower_closed(),
-                    upper: interval.upper().map(convert).transpose()?,
+                    upper: interval
+                        .upper()
+                        .map(|value| {
+                            convert(value).and_then(|value| {
+                                exact.boxed(value).map_err(MonitorPlanError::Stopped)
+                            })
+                        })
+                        .transpose()?,
                     upper_closed: interval.upper_closed(),
                 }))
             }
             (Self::Positions, Some(CheckedInterval::Steps(interval))) => {
-                let count = |value: u64| Rational::from_integer(ExactInteger::from(value));
+                let count = |value: u64| -> Result<_, MonitorPlanError> {
+                    let integer = ExactInteger::from(value);
+                    exact
+                        .from_integer(&integer)
+                        .map_err(MonitorPlanError::Stopped)
+                        .and_then(|r| exact.boxed(r).map_err(MonitorPlanError::Stopped))
+                };
                 match interval.upper() {
                     TemporalUpper::Finite(upper) => Ok(Some(TickBound {
-                        lower: count(interval.lower()),
+                        lower: count(interval.lower())?,
                         lower_closed: true,
-                        upper: Some(count(upper)),
+                        upper: Some(count(upper)?),
                         upper_closed: true,
                     })),
                     // `[0, *]` is the operator written with no interval.
@@ -182,7 +240,7 @@ impl<'a> Ticks<'a> {
                     // `[a, *]` with `a > 0` has a least distance and no upper
                     // end (FR-251 "Unbounded past operators", FR-943).
                     TemporalUpper::Open => Ok(Some(TickBound {
-                        lower: count(interval.lower()),
+                        lower: count(interval.lower())?,
                         lower_closed: true,
                         upper: None,
                         upper_closed: false,
@@ -211,20 +269,51 @@ fn position_unit(clause: &CheckedTemporalClause) -> Option<&'static str> {
     }
 }
 
-/// Derive FR-251's tick plan and FR-252's per-plan timing obligations from a
-/// clause in its checked package and a target premise.
+/// A refusal or bounded stop while deriving a monitor plan.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum MonitorPlanError {
+    /// A model premise refuses the requested plan.
+    #[error(transparent)]
+    Refused(#[from] MonitorPlanRefusal),
+    /// A bounded exact operation stopped while deriving the plan.
+    #[error("bounded exact operation stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<crate::monitor_entries::EntryError> for MonitorPlanError {
+    fn from(error: crate::monitor_entries::EntryError) -> Self {
+        match error {
+            crate::monitor_entries::EntryError::Refused(refusal) => Self::Refused(refusal.into()),
+            crate::monitor_entries::EntryError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+/// Derive FR-251's tick plan from a clause in its checked package and target premise.
 #[implements("FSpec-FR-828-AC-7")]
 pub fn produce(
     package: &CheckedPackage,
     library: LibraryName,
     clause: &CheckedTemporalClause,
     target: &MonitorTarget,
-    settings: &TimingObligationSettings,
-) -> Result<(TimedMonitorPlan, [TimingObligation; 2]), MonitorPlanRefusal> {
+    cancel: &Cancel,
+) -> Result<TimedMonitorPlan, MonitorPlanError> {
+    let bounds =
+        fsl_replay_spine::route::route_bounds(fsl_foundation::default_value_limits(), cancel);
+    let storage = StorageBudget::new(
+        StorageClass::Pending,
+        fsl_foundation::Setting::StorageSessionBytes
+            .default_bound()
+            .unwrap_or(0),
+    );
+    let exact = ExactContext::new(&bounds, &storage);
     validate_reading_gap(target.max_reading_gap, target.width_bits)?;
-    let zero = Rational::from_integer(ExactInteger::from(0_i64));
-    if target.uncertainty < zero {
-        return Err(MonitorPlanRefusal::InvalidBufferInputs);
+    let zero = exact.integer(0).map_err(MonitorPlanError::Stopped)?;
+    if exact
+        .compare(&target.uncertainty, &zero, OrderingOperator::Less)
+        .map_err(MonitorPlanError::Stopped)?
+    {
+        return Err(MonitorPlanRefusal::InvalidBufferInputs.into());
     }
 
     let (node, facts) = package
@@ -234,16 +323,19 @@ pub fn produce(
         .zip(package.checker_record().temporal_clause_facts())
         .find(|(node, _)| node.clause() == clause)
         .ok_or(MonitorPlanRefusal::ClauseNotInPackage)?;
-    let ticks = Ticks::of(package, (clause, facts), target)?;
+    let ticks = Ticks::of(package, (clause, facts), target, &exact)?;
     let rate_limit = match &ticks {
-        Ticks::Time { target_scale, .. } => target
-            .max_event_rate
-            .clone()
-            .unwrap_or_else(|| default_event_rate(target_scale)),
-        Ticks::Positions => one(),
+        Ticks::Time { target_scale, .. } => match target.max_event_rate.as_ref() {
+            Some(rate) => exact.copy(rate).map_err(MonitorPlanError::Stopped)?,
+            None => default_event_rate(target_scale, &exact).map_err(MonitorPlanError::Stopped)?,
+        },
+        Ticks::Positions => one(&exact).map_err(MonitorPlanError::Stopped)?,
     };
-    if rate_limit <= zero {
-        return Err(MonitorPlanRefusal::InvalidBufferInputs);
+    if !exact
+        .compare(&rate_limit, &zero, OrderingOperator::Greater)
+        .map_err(MonitorPlanError::Stopped)?
+    {
+        return Err(MonitorPlanRefusal::InvalidBufferInputs.into());
     }
 
     let clause_node = node.identity().clone();
@@ -256,7 +348,9 @@ pub fn produce(
     let clock_binding = ClockBindingKey::new(
         target.counter.clone(),
         target.unit.clone(),
-        ticks.unit_seconds(),
+        ticks
+            .unit_seconds(&exact)
+            .map_err(MonitorPlanError::Stopped)?,
         target.width_bits,
     );
 
@@ -264,36 +358,45 @@ pub fn produce(
     let mut buffers = Vec::new();
     let mut tick_bounds = std::collections::BTreeMap::new();
     for operator in facts.operators() {
-        let Some(bound) = ticks.bound(operator)? else {
+        let Some(bound) = ticks.bound(operator, &exact)? else {
             continue;
         };
         let id = SubformulaId::new(operator.node.index());
-        let tick_interval = match bound.upper.clone() {
+        let tick_interval = match bound.upper.as_ref() {
             Some(upper) => TickInterval::new(
-                bound.lower.clone(),
+                exact
+                    .copy(&bound.lower)
+                    .map_err(MonitorPlanError::Stopped)?,
                 bound.lower_closed,
-                upper,
+                exact.copy(upper).map_err(MonitorPlanError::Stopped)?,
                 bound.upper_closed,
             ),
-            None => TickInterval::unbounded(bound.lower.clone(), bound.lower_closed),
+            None => TickInterval::unbounded(
+                exact
+                    .copy(&bound.lower)
+                    .map_err(MonitorPlanError::Stopped)?,
+                bound.lower_closed,
+            ),
         };
         tick_bounds.insert(operator.node.index(), bound);
         intervals.push((id, tick_interval));
     }
-    let source_formula = clause.formula();
     let evaluator_clause = clause;
     let shape = TickShape::of(
         evaluator_clause.formula(),
         &tick_bounds,
         &target.uncertainty,
-    );
+        &bounds,
+        &storage,
+    )
+    .map_err(MonitorPlanError::Stopped)?;
     // Every interval operator with an upper bound and every past operator
     // keeps a buffer (FR-251 "Buffers", "Unbounded past operators").
     for (index, node) in shape.nodes() {
         if node.buffered {
             buffers.push((
                 SubformulaId::new(*index),
-                buffer_capacity(&rate_limit, &node.retention)?,
+                buffer_capacity(&rate_limit, &node.retention, &exact)?,
             ));
         }
     }
@@ -307,22 +410,41 @@ pub fn produce(
                 .conditions()
                 .get(&id.index())
                 .ok_or(MonitorPlanRefusal::MissingAtomBody { index })?;
-            atoms.push(MonitorAtom::new(AtomId::new(index), body.clone(), *slots));
+            atoms.push(MonitorAtom::new(
+                AtomId::new(index),
+                body.checked_copy(&bounds, &storage)
+                    .map_err(MonitorPlanError::Stopped)?,
+                *slots,
+            ));
         }
     }
-    let guard = node.guard().map(|(body, slots)| (body.clone(), slots));
+    let guard = node
+        .guard()
+        .map(|(body, slots)| {
+            body.checked_copy(&bounds, &storage)
+                .map(|body| (body, slots))
+                .map_err(MonitorPlanError::Stopped)
+        })
+        .transpose()?;
     let helpers = call_closure(
         package,
         atoms
             .iter()
             .map(MonitorAtom::body)
             .chain(guard.as_ref().map(|(body, _)| body)),
+        &bounds,
+        &storage,
     )?;
-    let program = MonitorProgram::new(
-        SubformulaId::new(formula.root().index()),
-        source_formula.clone(),
-        formula.clone(),
-        evaluator_clause.activation(),
+    let source_clause = node
+        .clause()
+        .checked_copy(&bounds, &storage)
+        .map_err(MonitorPlanError::Stopped)?;
+    let root = SubformulaId::new(source_clause.formula().root().index());
+    let activation = source_clause.activation();
+    let program = MonitorProgram::from_clause(
+        root,
+        source_clause,
+        activation,
         atoms,
         guard,
     )
@@ -331,7 +453,9 @@ pub fn produce(
     let plan = TimedMonitorPlan::new(
         subject,
         clock_binding,
-        target.uncertainty.clone(),
+        exact
+            .copy(&target.uncertainty)
+            .map_err(MonitorPlanError::Stopped)?,
         target.max_reading_gap,
         program,
         intervals,
@@ -354,9 +478,8 @@ pub fn produce(
         .map_err(MonitorPlanRefusal::Premise)?;
     // FR-251 "Fault boundary": a clause with no complete program derives no
     // plan, so the shape the entries are generated from is checked here.
-    spec_from_plan(&plan)?;
-    let obligations = plan_obligations(&plan, settings);
-    Ok((plan, obligations))
+    spec_from_plan(&plan, &bounds, &storage)?;
+    Ok(plan)
 }
 
 /// The checked body of every declared function `roots` call, directly or
@@ -370,11 +493,17 @@ pub fn produce(
 fn call_closure<'b>(
     package: &CheckedPackage,
     roots: impl Iterator<Item = &'b CheckedBody>,
-) -> Result<BTreeMap<NodeKey, CheckedBody>, MonitorPlanRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeMap<NodeKey, CheckedBody>, MonitorPlanError> {
     let mut helpers = BTreeMap::new();
     let mut pending: Vec<(&SourceCheckedGraph, CheckedBody)> = roots
-        .map(|body| (package.checker_record(), body.clone()))
-        .collect();
+        .map(|body| {
+            body.checked_copy(bounds, storage)
+                .map(|body| (package.checker_record(), body))
+        })
+        .collect::<Result<_, _>>()
+        .map_err(MonitorPlanError::Stopped)?;
     while let Some((graph, body)) = pending.pop() {
         // Only the nodes the root reaches are ever read (`CheckedBody`).
         let mut seen = BTreeSet::new();
@@ -429,9 +558,13 @@ fn call_closure<'b>(
                     .ok_or(missing)?
                     .body()
                     .body()
-                    .clone();
-                helpers.insert(identity, callee.clone());
-                pending.push((owner, callee));
+                    .checked_copy(bounds, storage)
+                    .map_err(MonitorPlanError::Stopped)?;
+                let pending_copy = callee
+                    .checked_copy(bounds, storage)
+                    .map_err(MonitorPlanError::Stopped)?;
+                helpers.insert(identity, callee);
+                pending.push((owner, pending_copy));
             }
         }
     }
@@ -443,7 +576,7 @@ fn call_closure<'b>(
 pub enum PlanAdmissionRefusal {
     /// The selected clause and target yield no plan.
     #[error("the selection derives no plan: {0}")]
-    Underivable(MonitorPlanRefusal),
+    Underivable(MonitorPlanError),
     /// The candidate is not the plan derived from the selected clause and
     /// target (an altered atom, operand, interval, buffer, activation or
     /// target premise).
@@ -456,23 +589,30 @@ pub enum PlanAdmissionRefusal {
 /// `candidate` only when it equals the derived plan in every field. Matching
 /// subformula numbers of another subject never alias, because the subject is
 /// part of the compared plan. Returns the admitted plan's identity.
-pub fn admit(
+pub fn admit<'p>(
     package: &CheckedPackage,
     library: LibraryName,
     clause: &CheckedTemporalClause,
     target: &MonitorTarget,
-    candidate: &TimedMonitorPlan,
-) -> Result<PlanId, PlanAdmissionRefusal> {
-    let (derived, _) = produce(
-        package,
-        library,
-        clause,
-        target,
-        &TimingObligationSettings::default(),
-    )
-    .map_err(PlanAdmissionRefusal::Underivable)?;
-    if &derived == candidate && derived.id() == candidate.id() {
-        Ok(derived.id())
+    candidate: &'p TimedMonitorPlan,
+    cancel: &Cancel,
+) -> Result<PlanId<'p>, PlanAdmissionRefusal> {
+    let derived = produce(package, library, clause, target, cancel)
+        .map_err(PlanAdmissionRefusal::Underivable)?;
+    let bounds =
+        fsl_replay_spine::route::route_bounds(fsl_foundation::default_value_limits(), cancel);
+    let storage = StorageBudget::new(
+        StorageClass::Pending,
+        fsl_foundation::Setting::StorageSessionBytes
+            .default_bound()
+            .unwrap_or(0),
+    );
+    if derived
+        .id()
+        .same(&candidate.id(), &bounds, &storage)
+        .map_err(|stop| PlanAdmissionRefusal::Underivable(MonitorPlanError::Stopped(stop)))?
+    {
+        Ok(candidate.id())
     } else {
         Err(PlanAdmissionRefusal::NotDerivedFromSelection)
     }
@@ -481,35 +621,58 @@ pub fn admit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{Integer, Rational};
+    use filament_exact::Rational;
+    use fsl_replay::TimingObligationSettings;
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage};
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator))
-            .expect("nonzero denominator")
+        fixture_rational(numerator, denominator)
     }
 
     #[test]
     fn default_event_rate_is_one_event_per_microsecond_in_target_units() {
         // A target unit is measured in seconds. One event per microsecond
         // therefore becomes 1,000 events per millisecond.
-        assert_eq!(default_event_rate(&ratio(1, 1_000)), ratio(1_000, 1));
-        assert_eq!(default_event_rate(&ratio(1, 1)), ratio(1_000_000, 1));
+        let exact = ExactContext::new(fixture_bounds(), fixture_storage());
+        assert!(exact
+            .equal(
+                &default_event_rate(&ratio(1, 1_000), &exact).unwrap(),
+                &ratio(1_000, 1)
+            )
+            .unwrap());
+        assert!(exact
+            .equal(
+                &default_event_rate(&ratio(1, 1), &exact).unwrap(),
+                &ratio(1_000_000, 1)
+            )
+            .unwrap());
     }
 
     #[test]
     fn event_buffer_capacity_rounds_up_then_adds_one() {
-        assert_eq!(buffer_capacity(&ratio(2, 1), &ratio(10, 1)), Ok(21));
+        let exact = ExactContext::new(fixture_bounds(), fixture_storage());
+        assert_eq!(
+            buffer_capacity(&ratio(2, 1), &ratio(10, 1), &exact).map_err(|_| ()),
+            Ok(21)
+        );
         // FR-251-AC-2 and AC-13: 1 MHz ticks, 2 events per ms.
         let window = ratio(10_001, 1);
-        assert_eq!(buffer_capacity(&ratio(2, 1000), &window), Ok(22));
-        assert_eq!(buffer_capacity(&ratio(1, 3), &ratio(10, 1)), Ok(5));
+        assert_eq!(
+            buffer_capacity(&ratio(2, 1000), &window, &exact).map_err(|_| ()),
+            Ok(22)
+        );
+        assert_eq!(
+            buffer_capacity(&ratio(1, 3), &ratio(10, 1), &exact).map_err(|_| ()),
+            Ok(5)
+        );
     }
 
     #[test]
     fn event_buffer_capacity_rejects_negative_values_and_overflow() {
-        assert!(buffer_capacity(&ratio(-1, 1), &ratio(10, 1)).is_err());
-        assert!(buffer_capacity(&ratio(1, 1), &ratio(-1, 1)).is_err());
-        assert!(buffer_capacity(&ratio(i64::MAX, 1), &ratio(i64::MAX, 1)).is_err());
+        let exact = ExactContext::new(fixture_bounds(), fixture_storage());
+        assert!(buffer_capacity(&ratio(-1, 1), &ratio(10, 1), &exact).is_err());
+        assert!(buffer_capacity(&ratio(1, 1), &ratio(-1, 1), &exact).is_err());
+        assert!(buffer_capacity(&ratio(i64::MAX, 1), &ratio(i64::MAX, 1), &exact).is_err());
     }
 
     #[test]
@@ -579,7 +742,12 @@ mod tests {
             panic!("the unit compiles: {:?}", spine::refusal_or_fault(failure))
         }
         let document = dispatch_document();
-        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [document.as_slice()],
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\
@@ -602,9 +770,15 @@ mod tests {
         )
         .unwrap_or_else(fail)
         .into_value();
-        let models = spine::select(&parsed, &packages, limits.model, &cancel)
-            .unwrap_or_else(fail)
-            .into_value();
+        let models = spine::select(
+            &parsed,
+            &packages,
+            limits.model,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(fail)
+        .into_value();
         let checked = spine::check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -612,7 +786,8 @@ mod tests {
                 &models,
                 &fsl_replay::DependencyInput::default(),
                 limits,
-                &cancel,
+                fixture_bounds(),
+                fixture_storage(),
             ),
         )
         .unwrap_or_else(fail)
@@ -620,7 +795,13 @@ mod tests {
         let package = checked.package();
         assert_eq!(package.checked().dispatch_tables().len(), 1);
         let root = package.checked().state_clause("c").expect("c").body();
-        call_closure(package, std::iter::once(root)).expect("the closure")
+        call_closure(
+            package,
+            std::iter::once(root),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the closure")
     }
 
     /// FR-251 "Build inputs and identity" and FR-251-AC-38 (TC-1081): a
@@ -631,7 +812,11 @@ mod tests {
     #[test]
     fn a_dispatched_call_reaches_every_candidate_body_and_precondition() {
         let base = dispatch_closure(1, 0);
-        assert_eq!(base, dispatch_closure(1, 0), "equal bodies, equal closure");
+        assert_eq!(
+            format!("{base:?}"),
+            format!("{:?}", dispatch_closure(1, 0)),
+            "equal bodies, equal closure"
+        );
         assert!(
             base.len() >= 2,
             "the body and precondition: {:?}",
@@ -642,10 +827,15 @@ mod tests {
             body.keys().collect::<Vec<_>>(),
             base.keys().collect::<Vec<_>>()
         );
-        assert_ne!(body, base, "a swapped candidate body changes the closure");
+        assert_ne!(
+            format!("{body:?}"),
+            format!("{base:?}"),
+            "a swapped candidate body changes the closure"
+        );
         let precondition = dispatch_closure(1, 3);
         assert_ne!(
-            precondition, base,
+            format!("{precondition:?}"),
+            format!("{base:?}"),
             "a swapped candidate precondition changes the closure"
         );
     }
