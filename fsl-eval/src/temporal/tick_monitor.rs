@@ -321,8 +321,12 @@ struct Elem {
     rep: Option<TickOutcome>,
 }
 
-/// `value` as a whole tick count; a value past the `i128` range saturates,
-/// since no tick distance of a run reaches it.
+/// `value` as a whole tick count; a value past the `i128` range saturates.
+/// Saturation never changes a comparison: an admitted tick grows by less than
+/// `2^width_bits` per reading (the wire format admits 1 to 64 bits) or is a `u64`
+/// watermark plus one, so every tick distance a threshold is compared with
+/// lies strictly inside the `i128` range by more than the one step the
+/// endpoint adjustments of [`Thresholds::of`] take.
 fn tick_of(value: &Integer, numbers: Numbers<'_>) -> Result<i128, Stop> {
     Ok(match numbers.to_i128(value)? {
         Some(tick) => tick,
