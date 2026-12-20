@@ -3,25 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::ScalarLimits;
 use fsl_replay::{
     call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, Identifier, QualifiedName,
     ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestClocks,
     RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
-};
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
 const OBSERVATION_IDENTITY: &str = "ix://test/observation/tc-921-replay-accounting-limit";
@@ -65,10 +50,10 @@ pub(crate) fn request_with_value(
             .expect("the checked package reads"),
         dependencies: vec![],
         replay_target: RequestTargetWire::function(name, site.site.declaration.clone()),
-        source: ReplaySource::Input(vec![CanonicalAssignment {
+        source: std::sync::Arc::new(ReplaySource::Input(vec![CanonicalAssignment {
             parameter: site.site.parameters[0].1.clone(),
             value,
-        }]),
+        }])),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -88,7 +73,7 @@ pub(crate) fn request_with_value(
         obligation_identity: site.site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: UNLIMITED,
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -113,10 +98,11 @@ pub(crate) fn settle_plugin_request(
             .expect("fixture model packages admit");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
+            work_units: u64::MAX,
             output_bytes: u64::MAX,
         },
     );
+    let cancel = fsl_replay::Cancel::new();
     fsl_replay::settle::plugin_counterexample_record(
         index,
         backend,
@@ -124,6 +110,7 @@ pub(crate) fn settle_plugin_request(
             fsl_replay::decode_replay_request(wire, limits),
             &packages,
             limits,
+            &cancel,
             &mut output_owner,
         ),
     )

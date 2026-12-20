@@ -20,7 +20,8 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, ScalarLimits, Value};
+use filament_exact::{Integer, Value};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -43,36 +44,6 @@ pub const THIRD: &str = "example/counter-third";
 
 const INTEGER: &str = "ix://filament/native/Integer";
 const BOOLEAN: &str = "ix://filament/native/Boolean";
-
-/// A budget no fixture evaluation exhausts.
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
-/// A budget that admits no charge.
-pub const ZERO: ScalarLimits = ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
-};
 
 fn ident(package: &str, suffix: &str) -> String {
     format!("ix://{package}/{suffix}")
@@ -997,13 +968,8 @@ impl World {
     }
 
     /// The request that builds the system over `model` with `initial`
-    /// states, evaluating each clause under `meter`.
-    pub fn request(
-        &self,
-        model: &str,
-        initial: Vec<DocumentRef>,
-        meter: ScalarLimits,
-    ) -> ModelSimulationRequest<'_> {
+    /// states.
+    pub fn request(&self, model: &str, initial: Vec<DocumentRef>) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
@@ -1019,15 +985,14 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter,
                 emit: fsl_package_base::EmitLimits::fixture(),
             },
         }
     }
 
     /// The concrete subject's request.
-    pub fn concrete_request(&self, meter: ScalarLimits) -> ModelSimulationRequest<'_> {
-        self.request(CAS, vec![self.cas_initial.clone()], meter)
+    pub fn concrete_request(&self) -> ModelSimulationRequest<'_> {
+        self.request(CAS, vec![self.cas_initial.clone()])
     }
 
     /// The unit's one refinement.
@@ -1041,18 +1006,23 @@ impl World {
         )
     }
 
-    /// The abstract subject's system, evaluating each clause under `meter`.
-    pub fn abstract_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
-        self.system(SPEC, &self.spec_initial, meter)
+    /// The abstract subject's system, admitted under `ctx`.
+    pub fn abstract_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        self.system(SPEC, &self.spec_initial, ctx)
     }
 
-    /// The concrete subject's system, evaluating each clause under `meter`.
-    pub fn concrete_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
-        self.system(CAS, &self.cas_initial, meter)
+    /// The concrete subject's system, admitted under `ctx`.
+    pub fn concrete_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        self.system(CAS, &self.cas_initial, ctx)
     }
 
-    fn system(&self, model: &str, initial: &DocumentRef, meter: ScalarLimits) -> ModelSystem<'_> {
-        self.try_system(model, initial, meter)
+    fn system(
+        &self,
+        model: &str,
+        initial: &DocumentRef,
+        ctx: &mut EvalContext<'_>,
+    ) -> ModelSystem<'_> {
+        self.try_system(model, initial, ctx)
             .expect("the model system admits")
     }
 
@@ -1061,19 +1031,23 @@ impl World {
         &self,
         model: &str,
         initial: &DocumentRef,
-        meter: ScalarLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelSystem<'_>, AdmissionFailure> {
-        ModelSystem::over_model(self.request(model, vec![initial.clone()], meter), model)
+        ModelSystem::over_model(self.request(model, vec![initial.clone()]), model, ctx)
     }
 
     /// The system over the unit's third model.
-    pub fn third_system(&self) -> ModelSystem<'_> {
-        self.system(THIRD, &self.third_initial, UNLIMITED)
+    pub fn third_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        self.system(THIRD, &self.third_initial, ctx)
     }
 
     /// A system over `model`, a model the unit does not select.
-    pub fn unselected_system(&self, model: &str) -> Result<ModelSystem<'_>, AdmissionFailure> {
-        self.try_system(model, &self.cas_initial, UNLIMITED)
+    pub fn unselected_system(
+        &self,
+        model: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ModelSystem<'_>, AdmissionFailure> {
+        self.try_system(model, &self.cas_initial, ctx)
     }
 }
 

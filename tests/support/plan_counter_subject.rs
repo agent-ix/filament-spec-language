@@ -8,7 +8,8 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Rational, ScalarLimits};
+use filament_exact::{Bounds, Rational};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -23,6 +24,10 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
 use serde_json::json;
+
+fn test_ctx(bounds: &Bounds) -> EvalContext<'_> {
+    fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
+}
 
 pub(crate) fn with_counter_subject(
     contract: &str,
@@ -136,34 +141,23 @@ pub(crate) fn with_counter_subject(
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: ScalarLimits {
-                integer_bits: 1 << 20,
-                decimal_digits: 1 << 20,
-                scale_expansion: 1 << 20,
-                text_input_bytes: 1 << 20,
-                text_scalars: 1 << 20,
-                normalized_scalars: 1 << 20,
-                unit_edges: 1 << 20,
-                value_occurrences: 1 << 20,
-                work_units: 1 << 30,
-                result_units: 1 << 30,
-                projection_bytes: 1 << 30,
-            },
             emit: fsl_package_base::EmitLimits::fixture(),
         },
     };
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let mut ctx = test_ctx(&bounds);
     let system = if second_model {
-        ModelSystem::over_model(request.clone(), "example/plan-counter")
+        ModelSystem::over_model(request.clone(), "example/plan-counter", &mut ctx)
     } else {
-        ModelSystem::new(request.clone())
+        ModelSystem::new(request.clone(), &mut ctx)
     }
     .expect("the model system admits")
     .with_identity_limits(identity);
     let initial = system
-        .try_initial()
+        .initial_states(&ctx)
         .expect("the initial states construct")
-        .into_iter()
-        .next()
+        .first()
+        .cloned()
         .expect("one initial state");
     test(&request, &system, initial);
 }
@@ -174,10 +168,13 @@ pub(crate) fn entry(
     depth: u64,
     parent: Option<(usize, CertificateStep)>,
 ) -> PlanCertificateEntry {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let ctx = test_ctx(&bounds);
     let key = system
         .state_key(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &ctx,
         )
         .expect("the state key constructs")
         .0;
@@ -225,8 +222,10 @@ pub(crate) fn one_steps(
 
     let operations = increment_operations(system);
     let mut found = Vec::new();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let mut ctx = test_ctx(&bounds);
     system
-        .visit_plan_candidates(initial, &operations, None, &mut |event| {
+        .visit_plan_candidates(initial, &operations, &mut |event| {
             if let Event::Completed {
                 transition,
                 receiver,
@@ -250,7 +249,7 @@ pub(crate) fn one_steps(
             } else {
                 Control::Continue
             }
-        })
+        }, &mut ctx)
         .expect("the counter transition expands");
     assert!(!found.is_empty(), "inc has an enabled transition");
     found
