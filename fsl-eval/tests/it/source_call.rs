@@ -27,20 +27,6 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function inc using v(x: Digit): Int[0, 10] pure { x + 1 }\n\
     function two using v(): Int[0, 10] pure { inc(1) }\n";
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 #[trace("FR-091-AC-12", "FR-091-AC-13", "TC-399")]
 #[test]
 fn a_function_compiled_from_source_is_called_by_name() {
@@ -117,28 +103,28 @@ fn fr403_value_call_vectors_never_return_unsupported() {
          function f(x: Digit): Boolean pure { true }",
     );
     let integer = |n: i64| Value::Integer(Integer::from(n));
-    let execute = |name, arguments, accounting, cancel: &Cancel| {
+    let execute = |name, arguments, cancel: &Cancel| {
         let mut run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
             .expect("supplied run initializes");
-        no_std_call(&package, name, arguments, accounting, &mut run, cancel)
+        no_std_call(&package, name, arguments, &mut run, cancel)
     };
 
     let cancel = Cancel::new();
     assert_no_unsupported(
-        execute("count", vec![integer(3)], UNLIMITED, &cancel),
+        execute("count", vec![integer(3)], &cancel),
         "count(3)",
     );
-    assert_no_unsupported(execute("d", vec![integer(0)], UNLIMITED, &cancel), "d(0)");
-    assert_no_unsupported(execute("f", vec![integer(10)], UNLIMITED, &cancel), "f(10)");
+    assert_no_unsupported(execute("d", vec![integer(0)], &cancel), "d(0)");
+    assert_no_unsupported(execute("f", vec![integer(10)], &cancel), "f(10)");
     assert_no_unsupported(
-        execute("f", vec![integer(3), integer(4)], UNLIMITED, &cancel),
+        execute("f", vec![integer(3), integer(4)], &cancel),
         "f(3, 4)",
     );
 
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
     assert_no_unsupported(
-        execute("f", vec![integer(3)], UNLIMITED, &cancelled),
+        execute("f", vec![integer(3)], &cancelled),
         "f(3) with a cancelled meter handle",
     );
 
@@ -151,53 +137,19 @@ fn fr403_value_call_vectors_never_return_unsupported() {
             &package,
             "f",
             vec![integer(3)],
-            UNLIMITED,
             &mut supplied,
             &cancel,
         ),
         "f(3) with a cancelled supplied-value run",
     );
 
-    let limited = ScalarLimits {
-        work_units: 3,
-        ..UNLIMITED
-    };
     assert_no_unsupported(
-        execute("count", vec![integer(3)], limited, &cancel),
-        "count(3) one work unit below its four calls",
-    );
-
-    assert_no_unsupported(
-        execute("plusOne", vec![integer(10)], UNLIMITED, &cancel),
+        execute("plusOne", vec![integer(10)], &cancel),
         "x + 1 with x = 10",
     );
     assert_no_unsupported(
-        execute("plusOne", vec![integer(3)], UNLIMITED, &cancel),
+        execute("plusOne", vec![integer(3)], &cancel),
         "x + 1 with x = 3",
-    );
-    assert_no_unsupported(
-        execute(
-            "c1",
-            Vec::new(),
-            ScalarLimits {
-                work_units: 3,
-                ..UNLIMITED
-            },
-            &cancel,
-        ),
-        "three-call chain with work_units = 3",
-    );
-    assert_no_unsupported(
-        execute(
-            "c1",
-            Vec::new(),
-            ScalarLimits {
-                work_units: 2,
-                ..UNLIMITED
-            },
-            &cancel,
-        ),
-        "three-call chain with work_units = 2",
     );
     assert_no_unsupported(
         super::protocol_reference::no_std_protocol_reference_call(),
@@ -332,7 +284,6 @@ fn no_std_call(
     package: &CheckedPackage,
     function: &str,
     arguments: Vec<Value>,
-    accounting: ScalarLimits,
     run: &mut SuppliedRun,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
@@ -344,7 +295,8 @@ fn no_std_call(
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
@@ -925,8 +877,8 @@ fn a_source_predicate_is_called_through_the_checked_package() {
 }
 
 /// The `mod` half: `-7 mod 2` through the reference
-/// evaluator returns the value, and ends with the admitted charges, that
-/// `filament_eval::modulo` returns when called directly on a fresh meter. The
+/// evaluator returns the value that `filament_exact::modulo` returns when
+/// called directly. The
 /// operation is defined once, in `filament-eval`, and `fsl_semantics::value`
 /// no longer holds it.
 #[test]
@@ -946,13 +898,12 @@ fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
         )
         .expect("the call runs");
 
-    let direct_bounds = route::bounds();
-    let mut direct = route::root(&direct_bounds);
-    let expected = filament_eval::modulo(
+    let expected = filament_exact::modulo(
         &Integer::from(-7_i64),
         &Integer::from(2_i64),
         &filament_exact::IntegerDomain::Mathematical,
-        &mut direct,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     );
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("expected a kernel outcome, got {:?}", evaluation.outcome);
@@ -963,13 +914,5 @@ fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
     assert_eq!(
         format!("{outcome:?}"),
         format!("{:?}", Outcome::Completed(Value::Integer(remainder)))
-    );
-    let points =
-        |meter: &Meter| -> Vec<_> { meter.admitted_charges().iter().map(|c| c.point).collect() };
-    let (through, direct) = (points(&meter), points(&direct));
-    assert!(!direct.is_empty());
-    assert!(
-        through.ends_with(&direct),
-        "{through:?} ends with {direct:?}"
     );
 }

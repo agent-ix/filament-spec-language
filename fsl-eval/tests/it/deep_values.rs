@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-262-AC-1 (TC-734): call depth is bounded by work fuel only, and
-//! 100,000-deep values and value types evaluate, compare, clone and drop on a
-//! 512 KiB stack.
+//! FR-262-AC-1 (TC-734): call depth is bounded by the run's storage and its
+//! cancellation only, and 100,000-deep values and value types evaluate,
+//! compare, clone and drop on a 512 KiB stack.
 //!
 //! Every case runs on a thread spawned with a 512 KiB stack, so a recursive
 //! walk anywhere in the path overflows the test instead of passing quietly.
@@ -30,22 +30,6 @@ fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -
         .expect("spawns")
         .join()
         .expect("no overflow or panic on a 512 KiB stack")
-}
-
-fn limits(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 256,
-        decimal_digits: 256,
-        scale_expansion: 1_024,
-        text_input_bytes: 1_048_576,
-        text_scalars: 1_048_576,
-        normalized_scalars: 1_048_576,
-        unit_edges: 1_024,
-        value_occurrences: 2_000_000,
-        work_units,
-        result_units: 2_000_000,
-        projection_bytes: 2_000_000,
-    }
 }
 
 fn package_of(declarations: &str) -> CheckedPackage {
@@ -87,14 +71,14 @@ fn call(
     package: &CheckedPackage,
     function: &str,
     argument: u64,
-    meter: &mut Meter,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> FamilyOutcome<Value> {
     package
         .call(
             &QualifiedName::unqualified(function).expect("an identifier"),
             vec![Value::Integer(Integer::from(argument))],
             &ObjectEnvironment::default(),
-            meter,
+            ctx,
         )
         .expect("the call is admitted")
         .outcome
@@ -113,49 +97,47 @@ fn assert_completed_with(outcome: &FamilyOutcome<Value>, expected: i64) {
 
 #[trace("TC-734", "FR-262-AC-1")]
 #[test]
-pub(super) fn a_100_000_deep_recursive_call_completes_and_fuel_is_exact_at_the_last_charge() {
+pub(super) fn a_100_000_deep_recursive_call_completes_and_stops_when_cancelled() {
     on_small_stack(|| {
         let package = package_of(TALLY);
-        let mut meter = Meter::new(limits(50_000_000));
-        let outcome = call(&package, "tally", DEPTH, &mut meter);
+        let bounds = route::bounds();
+        let outcome = call(&package, "tally", DEPTH, &mut route::root(&bounds));
         assert_completed_with(&outcome, 100_000);
-        let spent = meter.consumed(LimitKind::WorkUnits);
+
+        // A cancelled handle is a typed stop with its cause, not a crash.
+        let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+        let outcome = call(&package, "tally", DEPTH, &mut route::root(&cancelled));
         assert!(
-            spent > DEPTH,
-            "each recursive call must charge, spent {spent}"
+            matches!(
+                outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Deadline
+                }))
+            ),
+            "{outcome:?}"
         );
-
-        // One unit short is a typed incomplete at the denied charge.
-        let mut short = Meter::new(limits(spent - 1));
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) =
-            call(&package, "tally", DEPTH, &mut short)
-        else {
-            panic!("fuel exhaustion must be a typed incomplete");
-        };
-        assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(incomplete.limit, spent - 1);
-        assert!(incomplete.consumed < spent);
-
-        // Exactly the spend completes with the same value and spends it all.
-        let mut exact = Meter::new(limits(spent));
-        assert_completed_with(&call(&package, "tally", DEPTH, &mut exact), 100_000);
-        assert_eq!(exact.consumed(LimitKind::WorkUnits), spent);
     });
 }
 
 #[trace("TC-734", "FR-262-AC-1")]
 #[test]
-pub(super) fn a_call_that_exceeds_fuel_returns_the_typed_refusal_not_a_crash() {
+pub(super) fn a_call_that_exceeds_its_storage_returns_the_typed_stop_not_a_crash() {
     on_small_stack(|| {
         let package = package_of(TALLY);
-        let mut meter = Meter::new(limits(1_000));
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) =
-            call(&package, "tally", DEPTH, &mut meter)
-        else {
-            panic!("a 100,000-deep call on 1,000 work units must be incomplete");
-        };
-        assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(incomplete.limit, 1_000);
+        let bounds = route::bounds();
+        let outcome = call(
+            &package,
+            "tally",
+            DEPTH,
+            &mut route::root_with_storage(&bounds, 1_000),
+        );
+        assert!(
+            matches!(
+                outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Physical(_)))
+            ),
+            "a 100,000-deep call on 1,000 bytes must stop: {outcome:?}"
+        );
     });
 }
 
@@ -173,7 +155,8 @@ pub(super) fn no_std_recursive_count_on_small_stack() -> Result<Evaluation, Call
             },
             backend: ExecutionBackendChoice::Interpreter,
         };
-        let mut meter = Meter::new(limits(50_000_000)).with_cancel(cancel.clone());
+        let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
         let limits = ExecuteLimits {
             prepare: fsl_eval::execution::PrepareLimits::default(),
             session: SessionLimits::default(),
@@ -229,33 +212,28 @@ fn chain_length(value: &Value) -> u64 {
 pub(super) fn a_100_000_long_list_evaluates_compares_clones_and_drops() {
     on_small_stack(|| {
         let package = package_of(CHAIN);
-        let mut accounting = limits(50_000_000);
-        // Result retention charges each successively larger returned value.
-        accounting.result_units = 4 * DEPTH * (DEPTH + 1);
-        let mut meter = Meter::new(accounting);
+        let bounds = route::bounds();
+        let storage = route::builder(route::STORAGE_BYTES);
         let FamilyOutcome::Evaluated(Outcome::Completed(value)) =
-            call(&package, "chain", DEPTH, &mut meter)
+            call(&package, "chain", DEPTH, &mut route::root(&bounds))
         else {
             panic!("step 1: the list evaluates");
         };
         assert_eq!(chain_length(&value), DEPTH);
         let cloned = value.clone();
-        let mut comparison = Meter::new(limits(50_000_000));
         assert!(matches!(
-            filament_exact::planned_equality(&value, &cloned, &mut comparison),
+            filament_exact::planned_equality(&value, &cloned, &bounds, &storage),
             Outcome::Completed(true)
         ));
         // A list one link shorter is not equal: the comparison is not
         // trivially true.
-        let mut shorter_meter = Meter::new(accounting);
         let FamilyOutcome::Evaluated(Outcome::Completed(shorter)) =
-            call(&package, "chain", DEPTH - 1, &mut shorter_meter)
+            call(&package, "chain", DEPTH - 1, &mut route::root(&bounds))
         else {
             panic!("the shorter list evaluates");
         };
-        let mut unequal = Meter::new(limits(50_000_000));
         assert!(matches!(
-            filament_exact::planned_equality(&value, &shorter, &mut unequal),
+            filament_exact::planned_equality(&value, &shorter, &bounds, &storage),
             Outcome::Completed(false)
         ));
         drop(cloned);

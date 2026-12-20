@@ -471,7 +471,8 @@ fn begin_observes_the_meters_cancelled_handle() {
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel);
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let mut registry = Registry::new(Closure::new(&package));
     let refused = registry.begin_call(
         identity(&package, "keep"),
@@ -647,7 +648,8 @@ pub(super) fn cancelling_after_a_request_is_saved_ends_at_the_childs_call_charge
     let mut registry = Registry::new(Closure::new(&package));
     let transitions = register_request(&mut registry, host.clone(), f_key, vec![int(2)]);
     let cancel = Cancel::new();
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let session = registry
         .begin_call(
             host,
@@ -988,7 +990,8 @@ fn begin_observes_a_handle_that_trips_during_admission() {
 
     let mut registry = Registry::new(Closure::new(&package));
     let (cancel, polls) = tripping();
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel);
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let refused = registry.begin_call(
         key,
         vec![int(3), int(4)],
@@ -1004,7 +1007,8 @@ fn begin_observes_a_handle_that_trips_during_admission() {
     assert_no_consumption(&meter);
 
     let (cancel, polls) = tripping();
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel);
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let refused = registry.begin_expression(
         &expression,
         vec![int(3), int(4)],

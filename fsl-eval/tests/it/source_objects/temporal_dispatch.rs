@@ -319,7 +319,8 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
 
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel);
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let cancelled = evaluate_observed(
         &unit.package,
         source,

@@ -69,20 +69,6 @@ use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, DocumentRef, Observation,
 };
 
-const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 fn assert_state_model_ill_typed(
     refusal: &SemanticCheckRefusal,
     expected: IllTypedCause,
@@ -2444,12 +2430,11 @@ fn expression_spans(expression: &Expression) -> DeclarationSpans {
 }
 
 /// TC-196 D01's runtime half: the real linked diamond dispatches a `D`
-/// receiver through `B.size` and a `C` receiver through `A.size`. The
-/// evaluator charges the full family at selection, then runs the chosen body
-/// and the invariant comparison.
+/// receiver through `B.size` and a `C` receiver through `A.size`, and a
+/// cancelled handle stops the dispatched call with its cause.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-8")]
 #[test]
-fn d01_runtime_dispatches_d_and_c_receivers_and_observes_the_work_limit() {
+fn d01_runtime_dispatches_d_and_c_receivers_and_stops_when_cancelled() {
     let domain_package = DomainPackage::new(
         DomainPackageRef::fixture("bundle.dispatch-calls-d01"),
         vec![
@@ -2620,139 +2605,72 @@ invariant I using v on A at current { true }
             created: Vec::new(),
             deleted: Vec::new(),
         };
-    let evaluate_clause = |clause_name: &str, receiver_type, identity: &str, limits| {
+    let evaluate_clause = |clause_name: &str, receiver_type, identity: &str, bounds: &filament_exact::Bounds| {
         let observations =
             admit_fixture_observation(clause_name, receiver_reference(receiver_type, identity));
-        let mut meter = Meter::new(limits);
-        let evaluation = package
+        package
             .evaluate_clause(
                 &QualifiedName::unqualified(clause_name).unwrap(),
                 &observations,
-                &mut meter,
+                &mut route::root(bounds),
             )
-            .unwrap();
-        (evaluation.evaluation, meter)
+            .unwrap()
+            .evaluation
     };
 
-    let (selected_d, _) = evaluate_clause("D01SelectD", d_type.clone(), "d1", SCALAR_UNLIMITED);
+    let selected_d = evaluate_clause("D01SelectD", d_type.clone(), "d1", &route::bounds());
     assert!(matches!(
         evaluated(selected_d),
         Outcome::Completed(Value::Boolean(true))
     ));
-    let (d_candidate_on_c, _) =
-        evaluate_clause("D01SelectD", c_type.clone(), "c1", SCALAR_UNLIMITED);
+    let d_candidate_on_c =
+        evaluate_clause("D01SelectD", c_type.clone(), "c1", &route::bounds());
     assert!(matches!(
         evaluated(d_candidate_on_c),
         Outcome::Completed(Value::Boolean(false))
     ));
-    let (selected_c, _) = evaluate_clause("D01SelectA", c_type.clone(), "c1", SCALAR_UNLIMITED);
+    let selected_c = evaluate_clause("D01SelectA", c_type.clone(), "c1", &route::bounds());
     assert!(matches!(
         evaluated(selected_c),
         Outcome::Completed(Value::Boolean(true))
     ));
-    let (a_candidate_on_d, _) =
-        evaluate_clause("D01SelectA", d_type.clone(), "d1", SCALAR_UNLIMITED);
+    let a_candidate_on_d =
+        evaluate_clause("D01SelectA", d_type.clone(), "d1", &route::bounds());
     assert!(matches!(
         evaluated(a_candidate_on_d),
         Outcome::Completed(Value::Boolean(false))
     ));
 
-    let (evaluation_a, _) = evaluate_clause("D01Invariant", a_type, "a1", SCALAR_UNLIMITED);
+    let evaluation_a = evaluate_clause("D01Invariant", a_type, "a1", &route::bounds());
     assert!(matches!(
         evaluated(evaluation_a),
         Outcome::Completed(Value::Boolean(true))
     ));
 
-    let (evaluation_d, meter_d) = evaluate_clause(
-        "D01Invariant",
-        d_type.clone(),
-        "d1",
-        ScalarLimits {
-            work_units: 6,
-            ..SCALAR_UNLIMITED
-        },
-    );
-    assert!(matches!(
-        evaluation_d.outcome,
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
-    ));
-    let charges = [
-        filament_exact::ChargePoint::DispatchSelect,
-        filament_exact::ChargePoint::FunctionCall,
-        filament_exact::ChargePoint::OrderingOperands,
-        filament_exact::ChargePoint::OrderingArithmetic,
-        filament_exact::ChargePoint::OrderingResultRetain,
-    ];
-    assert_eq!(crate::support::admitted_charge_points(&meter_d), charges);
-    assert_eq!(meter_d.consumed(LimitKind::WorkUnits), 6);
-    assert_eq!(meter_d.consumed(LimitKind::ResultUnits), 1);
-    assert_eq!(meter_d.consumed(LimitKind::ValueOccurrences), 2);
+    for (receiver_type, identity) in [(d_type.clone(), "d1"), (c_type, "c1")] {
+        let evaluation = evaluate_clause("D01Invariant", receiver_type, identity, &route::bounds());
+        assert!(matches!(
+            evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+        ));
+    }
 
-    let (evaluation_c, meter_c) = evaluate_clause(
-        "D01Invariant",
-        c_type,
-        "c1",
-        ScalarLimits {
-            work_units: 6,
-            ..SCALAR_UNLIMITED
-        },
-    );
-    assert!(matches!(
-        evaluation_c.outcome,
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
-    ));
-    assert_eq!(meter_c.consumed(LimitKind::WorkUnits), 6);
-    assert_eq!(meter_c.consumed(LimitKind::ResultUnits), 1);
-    assert_eq!(meter_c.consumed(LimitKind::ValueOccurrences), 2);
-
-    let (evaluation_five, meter_five) = evaluate_clause(
-        "D01Invariant",
-        d_type.clone(),
-        "d1",
-        ScalarLimits {
-            work_units: 5,
-            ..SCALAR_UNLIMITED
-        },
-    );
-    assert!(matches!(
-        evaluation_five.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-            if record == (filament_exact::Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 5,
-                consumed: 5,
-                next_charge: 1_i64.into(),
-                charge_point: filament_exact::ChargePoint::OrderingResultRetain,
-            })
-    ));
-    assert_eq!(
-        crate::support::admitted_charge_points(&meter_five),
-        charges[..4]
-    );
-    assert_eq!(meter_five.consumed(LimitKind::WorkUnits), 5);
-    assert_eq!(meter_five.consumed(LimitKind::ValueOccurrences), 2);
-
-    let (evaluation_one, meter_one) = evaluate_clause(
+    let stopped = evaluate_clause(
         "D01Invariant",
         d_type,
         "d1",
-        ScalarLimits {
-            work_units: 1,
-            ..SCALAR_UNLIMITED
-        },
+        &route::cancelled(filament_exact::CancelCause::Requested),
     );
-    assert!(matches!(
-        evaluation_one.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-            if record == (filament_exact::Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 0,
-                next_charge: 2_i64.into(),
-                charge_point: filament_exact::ChargePoint::DispatchSelect,
-            })
-    ));
-    assert!(meter_one.admitted_charges().is_empty());
+    assert!(
+        matches!(
+            stopped.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            }))
+        ),
+        "a cancelled handle stops the dispatched call: {:?}",
+        stopped.outcome
+    );
 }
 
 /// `model.A` (declares `size`), `model.C` (`<- model.A`, no operation record

@@ -817,7 +817,8 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
     let limits = CallLimits {
         session: SessionLimits::default(),
     };
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let mut supplied_run = run();
     let called = prepared
         .call(PreparedCall {
@@ -910,7 +911,8 @@ fn relay_run(trip: Option<usize>, cause: CancelCause) -> Run {
     let cancel = observing(&polls, trip, cause);
     let mut registry = Registry::new(Closure::new(&package));
     let relay = register_relay(&mut registry, host.clone(), target, &polls);
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let session = registry
         .begin_call(
             host,
@@ -1023,7 +1025,8 @@ pub(crate) fn a_chargeless_transition_runs_after_a_cancellation_and_the_next_cha
         Admission::Accepted
     );
     let cancel = Cancel::new();
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let session = registry
         .begin_call(
             host,
@@ -1112,7 +1115,8 @@ fn a_denied_root_call_is_located_at_the_declaring_graphs_body_root() {
         // Cancelled after Begin, before the first call charge.
         let mut registry = Registry::new(Closure::new(&root));
         let cancel = Cancel::new();
-        let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+        let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
         let session = registry
             .begin_call(
                 callable.clone(),
@@ -1247,7 +1251,8 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
 
-    let mut meter = Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
+        let mut meter = route::root(&meter_bounds);
     let called = package
         .call(&name, vec![int(3)], &objects, &mut meter)
         .expect("a denied evaluation charge is returned as an incomplete evaluation");
