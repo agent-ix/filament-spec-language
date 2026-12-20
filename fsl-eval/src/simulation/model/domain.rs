@@ -6,8 +6,8 @@
 use super::{ModelKeyError, ModelKeyExpansionError};
 use crate::context::EvalContext;
 use filament_exact::{
-    ClockPlaceReference, CollectionKind, CollectionType, EnumMember, FieldValue, Integer, MapType,
-    NodeKey, ObjectReference, OptionValue, Presence, TextType, UnionMember, UnionValue, Value,
+    ClockPlaceReference, CollectionKind, CollectionType, FieldValue, Integer, MapType,
+    NodeKey, ObjectReference, Presence, TextType, UnionMember, Value,
     ValueType,
 };
 use filament_semantic_value::admission::PathStep;
@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 #[path = "domain/arrangements.rs"]
 mod arrangements_impl;
+#[cfg(any(test, kani))]
 use arrangements_impl::arrangements;
 #[cfg(kani)]
 use arrangements_impl::arrangements_multiply_step;
@@ -162,11 +163,6 @@ impl<'a> ReferenceDomains<'a> {
         sup: &filament_exact::EffectiveId,
     ) -> Option<bool> {
         self.values.borrow_mut().conforms(types, sub, sup)
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn room<T>(&self, values: &mut Vec<T>, additional: usize) -> Option<()> {
-        self.values.borrow_mut().room(values, additional)
     }
 
     /// The first stop the construction met, or the value when it met none.

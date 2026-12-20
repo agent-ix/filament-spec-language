@@ -1113,7 +1113,7 @@ pub(super) fn admit_native_frame_key_comparison(
 }
 
 #[implements("FR-226-AC-13")]
-pub(crate) fn native_frame_key_work(
+fn native_frame_key_work(
     key: &NodeKey,
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<usize, DiagnosticFrameError> {

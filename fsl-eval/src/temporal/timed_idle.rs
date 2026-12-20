@@ -57,7 +57,7 @@ fn fraction(
     let first = numbers.ratio(&Integer::from(held), &Integer::from(positions))?;
     // The value moves monotonically from `first` towards `limit` and never
     // reaches it, unless the two are equal.
-    let limit = numbers.from_count(u64::from(tail))?;
+    let limit = numbers.count(u64::from(tail))?;
     if first == limit {
         return Ok(Some(first));
     }
@@ -206,7 +206,7 @@ fn piece_stamps(
     if cuts.len().saturating_mul(2) > MAX_PIECES {
         return Ok(None);
     }
-    let two = numbers.from_count(2)?;
+    let two = numbers.count(2)?;
     let mut previous = from;
     let mut pieces = Vec::with_capacity(cuts.len() * 2);
     for cut in cuts {

@@ -6,7 +6,7 @@ use super::{
     REFERENCE,
 };
 use filament_checked::key::DeclarationKey;
-use filament_exact::{ObjectReference, Value, ValueType};
+use filament_exact::{ObjectReference, Value};
 use fsl_semantics::model::state::{
     visit_state_objects_storage, ModelState, StateObject, StateObjects, StateStorageSink,
 };
@@ -48,28 +48,6 @@ impl LogicalValueRetention<'_> {
     ) -> Result<(), ProjectionStop> {
         debug_assert!(self.mark.is_some());
         self.walk(Task::MarkState(state))
-    }
-
-    pub(in crate::simulation::protocol::history) fn adopt_constructed_type(
-        &mut self,
-        value: &ValueType,
-    ) -> Result<(), ProjectionStop> {
-        if !matches!(
-            value,
-            ValueType::Option(_)
-                | ValueType::Collection(_)
-                | ValueType::Map(_)
-                | ValueType::CarriedQuantity(_)
-                | ValueType::BoundedQuantity(_)
-        ) {
-            return Err(ProjectionStop::Fault(
-                filament_semantic_value::catalog::InternalFault::new(
-                    "diagnostic-type-construction",
-                    "the-original-factory-returned-its-new-descriptor-root",
-                ),
-            ));
-        }
-        self.walk_atomic(Task::ConstructedType(value))
     }
 
     pub(super) fn require_state_id(&self, id: StorageId) -> Result<(), ProjectionStop> {

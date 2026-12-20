@@ -189,51 +189,6 @@ impl ReferenceBindings {
             })
     }
 
-    /// The same original last-wins lookup, borrowing native data and
-    /// admitting every native identity/text comparison before it executes.
-    /// No temporary EffectiveId or literal byte key is cloned for a lookup.
-    pub(crate) fn get_with_work<E>(
-        &self,
-        object_type: &EffectiveId,
-        identity: &[u8],
-        work: &mut impl FnMut(u64) -> Result<(), E>,
-    ) -> Result<Option<&ReferenceBinding>, E> {
-        for (candidate, binding) in self
-            .additional
-            .iter()
-            .rev()
-            .map(|(key, binding)| (key, binding))
-            .chain(self.base.iter())
-        {
-            work(1)?;
-            for effective in [&candidate.object_type, object_type] {
-                work(1)?;
-                for part in effective.owner_chain() {
-                    work(1)?;
-                    for _ in 0..part.package().len() {
-                        work(1)?;
-                    }
-                    for _ in 0..part.node().len() {
-                        work(1)?;
-                    }
-                }
-            }
-            if candidate.object_type != *object_type {
-                continue;
-            }
-            for _ in 0..candidate.identity.len() {
-                work(1)?;
-            }
-            for _ in 0..identity.len() {
-                work(1)?;
-            }
-            if candidate.identity == identity {
-                return Ok(Some(binding));
-            }
-        }
-        Ok(None)
-    }
-
     /// Extend the model's decisions with the admitted literals of one package clause.
     #[implements("FR-487-AC-13", "FR-1000-AC-10")]
 

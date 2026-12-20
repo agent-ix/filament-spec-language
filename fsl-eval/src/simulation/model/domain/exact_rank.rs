@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 
 use super::values::{admit_text_value, Values};
 use super::{
-    choosing, chosen, text_domain_count_selected, text_unrank_selected, Domain, TextCache,
+    choosing, text_domain_count_selected, text_unrank_selected, Domain, TextCache,
 };
 use crate::context::EvalContext;
 use crate::simulation::model::ModelKeyExpansionError;

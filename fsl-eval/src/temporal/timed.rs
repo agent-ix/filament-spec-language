@@ -41,7 +41,7 @@ use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode,
     TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{Integer, OrderingOperator, Rational};
+use filament_exact::{OrderingOperator, Rational};
 use filament_semantic_value::bound::TimedInterval;
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
@@ -538,7 +538,7 @@ impl<'a> Evaluator<'a, '_> {
             self.charge()?;
             let base = self.stamp(copy)?;
             let stamp = self.number(|numbers| {
-                let count = numbers.from_count(repetition)?;
+                let count = numbers.count(repetition)?;
                 let amount = numbers.mul(tail.delay, &count)?;
                 numbers.add(base, &amount)
             })?;

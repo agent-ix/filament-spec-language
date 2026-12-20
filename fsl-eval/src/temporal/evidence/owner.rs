@@ -885,7 +885,7 @@ fn nanos_per_tick(
         ClockScale::Count => return numbers.one().map_err(arithmetic_stopped),
     };
     let nanos = numbers
-        .from_count(1_000_000_000)
+        .count(1_000_000_000)
         .map_err(arithmetic_stopped)?;
     numbers.mul(scale, &nanos).map_err(arithmetic_stopped)
 }
@@ -911,7 +911,7 @@ fn scaled_nanos(
     position: &EvidencePosition,
     numbers: &Numbers<'_>,
 ) -> Result<i128, CallFailure> {
-    let ticks = numbers.from_count(ticks).map_err(arithmetic_stopped)?;
+    let ticks = numbers.count(ticks).map_err(arithmetic_stopped)?;
     let value = numbers
         .mul(time_factor, &ticks)
         .map_err(arithmetic_stopped)?;
@@ -1457,7 +1457,7 @@ mod tests {
             let ms = scale_of(numbers, 1, 1000);
             let scaled =
                 nanos_per_tick(&ClockScale::PerSecond(ms), numbers).expect("a declared unit");
-            assert_eq!(scaled, numbers.from_count(1_000_000).expect("a million"));
+            assert_eq!(scaled, numbers.count(1_000_000).expect("a million"));
             // A declared unit this route cannot read is refused, never s = 1.
             let failure = nanos_per_tick(&ClockScale::Unreadable, numbers).expect_err("refused");
             assert!(format!("{failure:?}").contains("declared-time-unit-factor-is-readable"));

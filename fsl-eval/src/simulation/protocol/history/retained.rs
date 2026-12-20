@@ -167,7 +167,6 @@ enum Task<'value> {
     MarkState(&'value fsl_semantics::model::state::ModelState),
     KnownStateValue(&'value Value),
     KnownNode(&'value NodeKey),
-    ConstructedType(&'value ValueType),
     KnownType(&'value ValueType),
     StateFields(&'value Arc<Vec<fsl_semantics::model::state::StateField>>),
     Contracts(&'value Arc<BTreeSet<NodeKey>>),
@@ -178,7 +177,6 @@ enum Task<'value> {
     Type(&'value ValueType),
     Node(&'value NodeKey),
     BorrowedValue(&'value Value),
-    BorrowedType(&'value ValueType),
     BorrowedNode(&'value NodeKey),
     ConstructedValue(&'value Value),
     Unit(&'value UnitId),
@@ -205,13 +203,12 @@ enum InputStorage {
 enum TypeStorage {
     Retain,
     Known,
-    Constructed,
 }
 impl TypeStorage {
     fn child(self, value: &ValueType) -> Task<'_> {
         match self {
             Self::Retain => Task::Type(value),
-            Self::Known | Self::Constructed => Task::KnownType(value),
+            Self::Known => Task::KnownType(value),
         }
     }
 }
@@ -611,43 +608,12 @@ impl<'owner> LogicalValueRetention<'owner> {
         Ok(())
     }
 
-    /// Original chooser input, before its real shallow container copy. The
-    /// chooser owns that copy's outer reference; this ledger owns the first
-    /// retained shared payload and its own strong pins.
-    pub(super) fn borrowed_value(&mut self, value: &Value) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::BorrowedValue(value))
-    }
-
-    /// Admit the actual copied descriptor's logical fields and register shared
-    /// metadata before cloning. The caller separately admits physical copy
-    /// reservations and each outgoing reference before the native copy.
-    pub(super) fn borrowed_type(&mut self, value: &ValueType) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::BorrowedType(value))
-    }
-
     pub(super) fn borrowed_node(&mut self, node: &NodeKey) -> Result<(), ProjectionStop> {
         self.walk_atomic(Task::BorrowedNode(node))
     }
 
-    /// Only the private whole-nth constructor calls this after every borrowed
-    /// seed/type/key copy passed its input hook. Unknown Value container Arcs
-    /// are then actual newly constructed backings, not a variant-based guess.
-    /// No type or node allocation is adopted by this path.
-    /// The actual owned unit copy borrows the original unit descriptor.
-    /// Use the same input mode as a copied Quantity ValueType; outgoing
-    /// native-node references belong to the caller's real copy operation.
-    pub(super) fn admit_unit_copy(&mut self, unit: &UnitId) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::UnitInput(unit))
-    }
-
     pub(super) fn adopt_constructed_value(&mut self, value: &Value) -> Result<(), ProjectionStop> {
         self.walk_atomic(Task::ConstructedValue(value))
-    }
-
-    /// The synchronous original node factory has admitted and constructed
-    /// this actual root under this same owner before this adoption edge.
-    pub(super) fn adopt_constructed_node(&mut self, node: &NodeKey) -> Result<(), ProjectionStop> {
-        self.adopt_constructed_origin_node(node)
     }
 
     /// Share the arena's native-node ledger with retained origin metadata.
@@ -729,9 +695,6 @@ impl<'owner> LogicalValueRetention<'owner> {
                     self.borrowed_value_parts_using(value, &mut pending, InputStorage::Known)?
                 }
                 Task::KnownNode(node) => self.require_origin_node(node)?,
-                Task::ConstructedType(value) => {
-                    self.type_with_storage(value, &mut pending, false, TypeStorage::Constructed)?
-                }
                 Task::KnownType(value) => {
                     self.type_with_storage(value, &mut pending, false, TypeStorage::Known)?
                 }
@@ -747,7 +710,6 @@ impl<'owner> LogicalValueRetention<'owner> {
                 Task::Type(value) => self.value_type(value, &mut pending)?,
                 Task::Node(node) => self.node(node)?,
                 Task::BorrowedValue(value) => self.borrowed_value_parts(value, &mut pending)?,
-                Task::BorrowedType(value) => self.borrowed_type_parts(value, &mut pending)?,
                 Task::BorrowedNode(node) => self.node_with_reference(node, false)?,
                 Task::ConstructedValue(value) => self.constructed_value(value, &mut pending)?,
                 Task::Unit(unit) => self.unit_parts(unit, &mut pending, true, false)?,
@@ -1162,14 +1124,6 @@ impl<'owner> LogicalValueRetention<'owner> {
     // reservations. This original type walk separately admits the logical
     // owned descriptor fields; shared metadata remains payload-once. In
     // particular an inline Integer copy footprint is not its logical limbs.
-    fn borrowed_type_parts<'value>(
-        &mut self,
-        value: &'value ValueType,
-        pending: &mut Vec<Task<'value>>,
-    ) -> Result<(), ProjectionStop> {
-        self.type_with_reference(value, pending, false)
-    }
-
     fn unit_parts<'value>(
         &mut self,
         unit: &'value UnitId,

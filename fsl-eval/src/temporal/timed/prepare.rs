@@ -28,7 +28,7 @@ pub(super) fn kernel(ctx: &EvalContext<'_>, stop: KernelStop) -> Stop {
                 requested,
             }))
         }
-        Kernel::Refused(_) => Stop::Refused(TemporalRefusal::Fault(crate::temporal::plan::fault(
+        Kernel::Refused => Stop::Refused(TemporalRefusal::Fault(crate::temporal::plan::fault(
             "kernel-operation-refused-an-admitted-operand",
         ))),
     }

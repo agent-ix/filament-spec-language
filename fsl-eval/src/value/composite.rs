@@ -16,7 +16,7 @@ use filament_exact::{
     CompositeValue, FieldValue, NodeKey, OptionValue, Stop, Value, ValueArc, ValueType,
 };
 use filament_semantic_value::declaration::{
-    CompositeShape, ConstructionError, ConstructionRefusal, EnvironmentError, TypeEnvironment,
+    CompositeShape, ConstructionError, EnvironmentError, TypeEnvironment,
 };
 
 use crate::context::EvalContext;
@@ -64,8 +64,6 @@ enum CompositeFaultKind {
     Construction {
         /// Which construction.
         site: ConstructionSite,
-        /// Why it was refused.
-        refusal: Box<ConstructionRefusal>,
     },
     /// `record-declaration-unresolved`.
     RecordDeclarationUnresolved,
@@ -129,11 +127,8 @@ impl From<CompositeFault> for &'static str {
 /// construction site, its stop is the kernel's.
 fn construction_halt(site: ConstructionSite, error: ConstructionError) -> CompositeHalt {
     match error {
-        ConstructionError::Refused(refusal) => {
-            CompositeHalt::Fault(CompositeFault::new(CompositeFaultKind::Construction {
-                site,
-                refusal: Box::new(refusal),
-            }))
+        ConstructionError::Refused(_) => {
+            CompositeHalt::Fault(CompositeFault::new(CompositeFaultKind::Construction { site }))
         }
         ConstructionError::Stopped(stop) => CompositeHalt::Stop(stop),
     }

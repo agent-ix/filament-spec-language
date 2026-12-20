@@ -1497,9 +1497,6 @@ impl<'p> PackageModelInput<'p> {
         self.reference_budget.as_ref().filter(|_| self.original_binding_valid())
     }
 
-    pub(in crate::simulation::model) fn model_test_reference_budget(&self) -> Option<&ReferenceBudget> {
-        self.reference_budget.as_ref()
-    }
     /// Borrow the world constructed by this input's original admission.
     /// No declaration, type environment or budget is rebuilt for mapping rows.
     pub fn refinement_world(&self) -> &fsl_package_read::BareWorld {

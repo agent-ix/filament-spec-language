@@ -245,7 +245,7 @@ pub(crate) fn step_probability(
     drawn: &Rational,
     numbers: &Numbers<'_>,
 ) -> Result<Option<Rational>, Stop> {
-    let count = numbers.from_count(filament_exact::length_amount(identities))?;
+    let count = numbers.count(filament_exact::length_amount(identities))?;
     let Some(share) = numbers.div(weight, total)? else {
         return Ok(None);
     };

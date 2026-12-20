@@ -48,7 +48,7 @@ mod environment_owner_tests;
 mod origin_custody_tests;
 pub(crate) mod encode;
 mod footprints;
-pub(crate) use footprints::{universe::UniverseError, FootprintBuildError};
+pub(crate) use footprints::universe::UniverseError;
 mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
@@ -170,7 +170,7 @@ mod timed;
 mod walk;
 pub(crate) use walk::{
     DiagnosticOutcome, DiagnosticRecommendation, DiagnosticValueAdmission, DiagnosticValueBuild,
-    DiagnosticValueConstructor, StateOriginWritesBuilder, TypeArcBuilder,
+    DiagnosticValueConstructor,
 };
 
 use ix_trace_rs::implements;

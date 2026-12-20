@@ -78,7 +78,7 @@ impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
     pub fn encode<'k>(
         &mut self,
         state: &ModelSimState,
-        ctx: &impl KeyRoute<'k>,
+        ctx: &crate::context::EvalContext<'k>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         let scope = Scope::admitted(self.identity, ctx);
         let mut sink = Bounded::with_fragments(&scope, &self.fragments);

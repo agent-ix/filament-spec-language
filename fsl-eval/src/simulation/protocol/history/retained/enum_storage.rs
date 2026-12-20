@@ -12,14 +12,6 @@ use filament_semantic_value::enumeration::{EnumMemberIndex, EnumValue};
 
 impl LogicalValueRetention<'_> {
     #[implements("FR-226-AC-13")]
-    pub(in crate::simulation::protocol::history) fn retain_enum_members(
-        &mut self,
-        index: &EnumMemberIndex,
-    ) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::EnumMembers(index))
-    }
-
-    #[implements("FR-226-AC-13")]
     pub(in crate::simulation::protocol::history) fn mark_enum_members(
         &mut self,
         index: &EnumMemberIndex,

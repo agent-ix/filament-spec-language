@@ -8,7 +8,6 @@ use fsl_foundation::budget::DiagnosticBudget;
 use super::admission::ProjectionStop;
 use super::driver::{self, ParallelIndex, ThreadIndex};
 use super::native::{Effect, Kind, Native};
-use super::producer::Producers;
 use super::transfer::{SharingCases, Step};
 use super::witness::{self, Branch};
 use crate::simulation::footprint::Location;

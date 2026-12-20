@@ -2,7 +2,7 @@
 //! Exact native timing constraints over the timestamps of one plan prefix.
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Integer, ObjectReference, Rational, Value};
+use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 

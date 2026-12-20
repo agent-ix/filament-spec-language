@@ -7,7 +7,6 @@
 //! [`model`](super::model)'s; this module holds the vocabulary the engine
 //! shares with every system that offers partial-order reduction.
 
-use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;

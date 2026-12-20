@@ -182,18 +182,6 @@ impl OrdinaryBounds {
         &self.storage
     }
 
-    /// The kernel bounds these are.
-    pub(super) fn kernel(&self) -> KeyBounds<'_> {
-        KeyBounds {
-            bounds: &self.bounds,
-            storage: self.storage.clone(),
-        }
-    }
-
-    /// An admission over these bounds.
-    pub(super) fn admission(&self) -> KeyAdmission<'_> {
-        KeyAdmission::new(&self.kernel())
-    }
 }
 
 /// The builder bytes one model identity construction holds while it is live.
@@ -705,7 +693,7 @@ impl<'a> OwnershipScope<'a> {
 
 pub(crate) use copy::{
     own_clause_outcome, own_declaration, own_effect, own_effective, own_model_state, own_reference,
-    own_semantic_incomplete, own_stop, own_transition, own_value,
+    own_semantic_incomplete, own_transition, own_value,
 };
 
 /// Routes for tests: roomy value limits and a chosen builder bound.

@@ -531,13 +531,6 @@ impl Bound {
         })
     }
 
-    /// The binding of the retained value `value`, shared, encoded as `enc`.
-    fn shared(value: &StorageBox<Value>, enc: Enc) -> Self {
-        Self {
-            value: Some(value.clone()),
-            enc,
-        }
-    }
 }
 
 /// A FIFO key's value: its encoding, ordered by its JCS bytes.
