@@ -149,7 +149,12 @@ const CLAUSE: &str = "post Ticked using v on M::Gauge::tick { true }";
 fn package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -239,7 +244,12 @@ fn gauge(digits: [i64; 7]) -> Json {
 /// in-range pre state to the post state `post`.
 fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
     let bytes = serde_json::to_vec(&document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let model = json!({"identity": k2::PACKAGE});
     let snapshot = |label: &str, observation: &str, digits: [i64; 7]| {
         let identity = document_ref(label);

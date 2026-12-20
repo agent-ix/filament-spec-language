@@ -82,7 +82,12 @@ fn package() -> CheckedPackage {
 }
 
 fn name(function: &str) -> QualifiedName {
-    QualifiedName::unqualified(function, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier")
+    QualifiedName::unqualified(
+        function,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("an identifier")
 }
 
 /// A `Sequence<Boolean>` of `count` elements, typed as `function`'s
@@ -98,7 +103,12 @@ fn booleans(package: &CheckedPackage, function: &str, index: usize, count: usize
     };
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    match form(declared, vec![Value::Boolean(true); count], &route::bounds(), &route::builder(route::STORAGE_BYTES)) {
+    match form(
+        declared,
+        vec![Value::Boolean(true); count],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    ) {
         Outcome::Completed(value) => value,
         other => panic!("the sequence forms: {other:?}"),
     }
@@ -133,7 +143,12 @@ fn call(
 ) -> (Result<filament_eval::Evaluation, CallFailure>, SuppliedRun) {
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let mut run = SuppliedRun::new(limits, filament_exact::Bounds::new(route::LIMITS, cancel), route::builder(route::STORAGE_BYTES)).expect("the run");
+    let mut run = SuppliedRun::new(
+        limits,
+        filament_exact::Bounds::new(route::LIMITS, cancel),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the run");
     let result = package.call_supplied(
         &name(function),
         arguments,
@@ -434,10 +449,20 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     let call = |limits: SuppliedLimits, coefficient: i64| {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        let mut run = SuppliedRun::new(limits, route::bounds(), route::builder(route::STORAGE_BYTES)).expect("the run");
+        let mut run = SuppliedRun::new(
+            limits,
+            route::bounds(),
+            route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the run");
         let result = package.call_supplied(
             &name("money"),
-            vec![Value::Decimal(Decimal::construct(Integer::from(coefficient), 2, &route::bounds(), &route::builder(route::STORAGE_BYTES)))],
+            vec![Value::Decimal(Decimal::construct(
+                Integer::from(coefficient),
+                2,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            ))],
             &ObjectEnvironment::default(),
             &mut meter,
             &mut run,
@@ -501,7 +526,12 @@ fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     let call = |limits: SuppliedLimits| {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        let mut run = SuppliedRun::new(limits, route::bounds(), route::builder(route::STORAGE_BYTES)).expect("the run");
+        let mut run = SuppliedRun::new(
+            limits,
+            route::bounds(),
+            route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the run");
         package.call_supplied(
             &name("digits"),
             vec![argument.route_copy()],
@@ -566,7 +596,12 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
         };
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        match form(declared, Vec::new(), &route::bounds(), &route::builder(route::STORAGE_BYTES)) {
+        match form(
+            declared,
+            Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ) {
             Outcome::Completed(value) => value,
             other => panic!("the sequence forms: {other:?}"),
         }
@@ -648,8 +683,12 @@ fn seq_with_storage(
 ) -> Result<filament_eval::Evaluation, CallFailure> {
     let bounds = route::bounds();
     let mut ctx = route::root(&bounds);
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(bytes))
-        .expect("the run");
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(bytes),
+    )
+    .expect("the run");
     package.call_supplied(
         &name("seq"),
         vec![booleans(package, "seq", 0, 3)],

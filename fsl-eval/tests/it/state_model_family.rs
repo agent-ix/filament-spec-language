@@ -427,7 +427,12 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
     let package = CheckedPackage::link(graph);
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
-            name: QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
+            name: QualifiedName::unqualified(
+                "F",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             arguments: vec![
                 Value::Population(binding.population_id()),
                 Value::Reference(absent),
@@ -442,7 +447,11 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
     };
-    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(route::STORAGE_BYTES),
+    )
     .expect("supplied run initializes");
     let evaluation = fsl_eval::execution::execute(
         &package,
@@ -505,7 +514,9 @@ fn source_lookup_function_carries_model_refusal_and_present_control_completes() 
     let population = Value::Population(binding.population_id());
     let objects = objects.with_population(binding).unwrap();
     let package = CheckedPackage::link(graph);
-    let name = QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let name =
+        QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
     let evaluation = package
         .call(
             &name,
@@ -555,7 +566,12 @@ fn source_state_clause_retains_false_selected_precondition_as_model_undefined() 
         let package = CheckedPackage::link(graph);
         let report = package
             .evaluate_clause(
-                &QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+                &QualifiedName::unqualified(
+                    "F",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .unwrap(),
                 &observations,
                 &mut route::root(&route::bounds()),
             )
@@ -673,16 +689,21 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let e = admit(&checked, "E", false);
     let h = admit(&checked, "H", true);
     let package = CheckedPackage::link(checked);
-    let f_name = QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
-    let g_name = QualifiedName::unqualified("G", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
-    let h_name = QualifiedName::unqualified("H", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
-    let e_name = QualifiedName::unqualified("E", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let f_name =
+        QualifiedName::unqualified("F", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
+    let g_name =
+        QualifiedName::unqualified("G", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
+    let h_name =
+        QualifiedName::unqualified("H", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
+    let e_name =
+        QualifiedName::unqualified("E", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
 
     let single = package
-        .evaluate_clause_set(
-            &[(f_name.clone(), &f)],
-            &mut route::root(&route::bounds()),
-        )
+        .evaluate_clause_set(&[(f_name.clone(), &f)], &mut route::root(&route::bounds()))
         .expect("one admitted precondition evaluates");
     assert_eq!(single.outcome, ClauseSetOutcome::Undecided);
     assert_eq!(single.results.len(), 1);
@@ -867,7 +888,12 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
             .iter()
             .map(|name| {
                 (
-                    QualifiedName::unqualified(*name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("clause name is an identifier"),
+                    QualifiedName::unqualified(
+                        *name,
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
+                    .expect("clause name is an identifier"),
                     observations.get(name).expect("admitted observation"),
                 )
             })
@@ -1011,7 +1037,12 @@ fn observations_for(
         Provisions,
     };
     let model_bytes = model_document();
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let clause = graph
         .checked()
         .state_clause(name)

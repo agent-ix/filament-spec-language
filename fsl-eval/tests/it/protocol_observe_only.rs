@@ -28,7 +28,6 @@ use serde_json::{json, Value};
 #[allow(dead_code, clippy::duplicate_mod)]
 mod tc1070;
 
-
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
 profile P = "filament.protocol.finite-global/v1";
@@ -82,8 +81,12 @@ fn fixture_with_document(
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("unit forms built");
     let domain_bytes = serde_json::to_vec(&document).expect("domain serializes");
-    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
-        .expect("domain package admitted");
+    let packages = fsl_model_intake::package_input(
+        [domain_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
@@ -182,7 +185,8 @@ fn reachable_with_document(
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("model subject built");
     let checked = package
         .checked()
         .protocol("Watch")
@@ -404,8 +408,12 @@ fn an_observed_attempt_refuses_before_the_first_step() {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("unit forms built");
     let domain_bytes = serde_json::to_vec(&tc1070::document()).expect("domain serializes");
-    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
-        .expect("domain package admitted");
+    let packages = fsl_model_intake::package_input(
+        [domain_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,

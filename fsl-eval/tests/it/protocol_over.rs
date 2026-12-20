@@ -32,7 +32,6 @@ use serde_json::json;
 )]
 mod tc1070;
 
-
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";
 profile p = "filament.protocol.finite-global/v1";
 model M = "test/orders";
@@ -64,8 +63,12 @@ fn fixture() -> Fixture {
 
 fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Value) -> Fixture {
     let domain = serde_json::to_vec(document).expect("domain fixture serializes");
-    let packages =
-        fsl_model_intake::package_input([domain.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("domain package admitted");
+    let packages = fsl_model_intake::package_input(
+        [domain.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain package admitted");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("qsl-2220", "unit.native"),
@@ -170,7 +173,8 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
 
 fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
     let (request, over) = simulation(fixture);
-    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("model subject built");
     let protocol = fixture
         .package
         .checked()
@@ -190,7 +194,8 @@ fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(protocol, &[]).expect("SC memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds())).expect("protocol subject built")
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+        .expect("protocol subject built")
 }
 
 fn terminal_event_paths(reachable: &Reachable<Sc>) -> Vec<Vec<String>> {
@@ -268,7 +273,8 @@ fn the_newly_compiled_forms_are_explored() {
 fn a_protocol_over_binding_names_the_admitted_member_type() {
     let fixture = base_fixture(SOURCE);
     let (request, over) = simulation(&fixture);
-    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("the genuine protocol subject admits");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("the genuine protocol subject admits");
     let protocol = request
         .input
         .evaluator
@@ -281,7 +287,11 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
         .first()
         .expect("the over binder exists");
     let instances = model
-        .instances(binder.value_type(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .instances(
+            binder.value_type(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the original over domain reads");
     assert!(
         instances.contains(&over),
@@ -291,16 +301,29 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
         panic!("a reference over binder");
     };
     model
-        .written_reference(declared.clone(), &over, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .written_reference(
+            declared.clone(),
+            &over,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the original admitted subtype reference writes");
-    let reference = over_reference(request, "Flow", &over, &mut route::root(&route::bounds())).expect("the instance binds");
+    let reference = over_reference(request, "Flow", &over, &mut route::root(&route::bounds()))
+        .expect("the instance binds");
 
     assert_eq!(
         reference.object_type(),
         &EffectiveId::construct(
             None,
-            OriginalDeclarationKey::construct(tc1070::model::PACKAGE, tc1070::model::id("Node"), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
-         &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            OriginalDeclarationKey::construct(
+                tc1070::model::PACKAGE,
+                tc1070::model::id("Node"),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            ),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
     );
 }
 
@@ -366,8 +389,15 @@ fn a_replicated_role_object_is_the_over_binding() {
         .expect("finite exploration completes");
     let admitted = EffectiveId::construct(
         None,
-        OriginalDeclarationKey::construct(tc1070::model::PACKAGE, tc1070::model::id("Node"), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
-     &route::bounds(), &route::builder(route::STORAGE_BYTES));
+        OriginalDeclarationKey::construct(
+            tc1070::model::PACKAGE,
+            tc1070::model::id("Node"),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    );
     let (state, retire) = reachable
         .states
         .iter()

@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 use filament_checked::model::refinement::{CheckedRefinement, PopulationValue};
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Integer, IntegerInterval, ObjectId, ObjectReference, Outcome, Value, ValueType};
+use filament_exact::{
+    Integer, IntegerInterval, ObjectId, ObjectReference, Outcome, Value, ValueType,
+};
 use filament_semantic_value::catalog::UndefinedReason;
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_foundation::Code;
@@ -69,7 +71,13 @@ impl World {
         let [facts] = self.package.checker_record().refinement_facts() else {
             panic!("one refinement");
         };
-        fsl_semantics::source::admit_universes(self.refinement(), facts, universes, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        fsl_semantics::source::admit_universes(
+            self.refinement(),
+            facts,
+            universes,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
     }
 
     fn refinement(&self) -> &CheckedRefinement {
@@ -446,15 +454,37 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         panic!("the sum row records its summand interval");
     };
     for (size, upper) in [(0_u64, 0_i64), (1, 2), (2, 4), (3, 6)] {
-        let expected = IntegerInterval::construct(0_i64.into(), upper.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an interval");
+        let expected = IntegerInterval::construct(
+            0_i64.into(),
+            upper.into(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("an interval");
         assert_eq!(
-            fsl_semantics::source::admitted_population_type(used, size, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+            fsl_semantics::source::admitted_population_type(
+                used,
+                size,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            ),
             Some(ValueType::Int(expected))
         );
     }
-    let bound = IntegerInterval::construct(0_i64.into(), 4_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an interval");
+    let bound = IntegerInterval::construct(
+        0_i64.into(),
+        4_i64.into(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("an interval");
     assert_eq!(
-        fsl_semantics::source::admitted_population_type(used, 2, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        fsl_semantics::source::admitted_population_type(
+            used,
+            2,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        ),
         Some(ValueType::Int(bound.route_copy()))
     );
     let universe = BTreeMap::from([(key(RING, "slots"), 2)]);
@@ -473,10 +503,23 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     };
     assert_eq!(
         narrow_use.required(),
-        &ValueType::Int(IntegerInterval::construct(2_i64.into(), 4_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("the target"))
+        &ValueType::Int(
+            IntegerInterval::construct(
+                2_i64.into(),
+                4_i64.into(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            )
+            .expect("the target")
+        )
     );
     assert_eq!(
-        fsl_semantics::source::admitted_population_type(narrow_use, 2, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        fsl_semantics::source::admitted_population_type(
+            narrow_use,
+            2,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        ),
         Some(ValueType::Int(bound))
     );
     let refusals = narrow

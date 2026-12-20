@@ -9,9 +9,9 @@
 //! here from `crate::model::checked_dispatch`) linking a real model family
 //! and evaluating a dispatched call through it.
 
+use crate::cause_assertions;
 use crate::support::route;
 use crate::RouteCopy as _;
-use crate::cause_assertions;
 
 use std::collections::BTreeMap;
 
@@ -414,8 +414,15 @@ fn d07_own_shape_a_dispatch_call_inside_an_ordinary_function_body_is_refused() {
 #[test]
 fn dispatch_argument_never_admits_integer_to_int_coercion() {
     let receiver_type = object_type("ix://test/orders/dispatch-calls.Receiver");
-    let narrow =
-        ValueType::Int(IntegerInterval::construct(Integer::from(0_i64), Integer::from(10_i64), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap());
+    let narrow = ValueType::Int(
+        IntegerInterval::construct(
+            Integer::from(0_i64),
+            Integer::from(10_i64),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
+    );
     let mut package = one_candidate_package(receiver_type.clone(), None, ValueType::Integer);
     package.functions[0].parameters.push((
         "n".to_owned(),
@@ -943,7 +950,12 @@ fn checked_package_call_refuses_a_non_callable_by_name_function_found_by_lookup(
     let mut meter = route::root(&meter_bounds);
     let refusal = package
         .call(
-            &QualifiedName::unqualified("internal_guard", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+            &QualifiedName::unqualified(
+                "internal_guard",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             Vec::new(),
             &objects,
             &mut meter,
@@ -1273,7 +1285,13 @@ fn ab_bridge_declarations(
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -1917,7 +1935,13 @@ fn d06_bridge_ancestor_let_binder_colliding_with_descendant_parameter_does_not_c
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -2047,7 +2071,12 @@ fn bridge_bundle() -> DomainPackage {
 }
 
 fn bridge_view(domain_package: &DomainPackage) -> EffectiveView {
-    match normalize(domain_package, ModelNormalizationLimits::UNLIMITED, &route::bounds(), &route::builder(route::STORAGE_BYTES)) {
+    match normalize(
+        domain_package,
+        ModelNormalizationLimits::UNLIMITED,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    ) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected a completed effective view, got {other:?}"),
     }
@@ -2186,7 +2215,13 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -2281,7 +2316,13 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
     );
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &DispatchRoot {
             key: DeclarationKey::fixture("ix://test/orders/A/size"),
             closure: GeneralizationClosure::Closed,
@@ -2295,7 +2336,12 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
         &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
-    let conforms = declarations.types.conforms(&b_type.clone(), &a_type.clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES));
+    let conforms = declarations.types.conforms(
+        &b_type.clone(),
+        &a_type.clone(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    );
     let package = declarations
         .check(
             CheckMode::Linked,
@@ -2381,7 +2427,13 @@ fn bridge_links_an_object_type_specializing_a_process() {
     );
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &DispatchRoot {
             key: operation,
             closure: GeneralizationClosure::Closed,
@@ -2481,7 +2533,13 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_stops_when_cancelled() {
     );
     let mut declarations_a = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &DispatchRoot {
             key: DeclarationKey::fixture("ix://test/orders/A/size"),
             closure: GeneralizationClosure::Closed,
@@ -2626,26 +2684,31 @@ invariant I using v on A at current { true }
             created: Vec::new(),
             deleted: Vec::new(),
         };
-    let evaluate_clause = |clause_name: &str, receiver_type, identity: &str, bounds: &filament_exact::Bounds| {
-        let observations =
-            admit_fixture_observation(clause_name, receiver_reference(receiver_type, identity));
-        package
-            .evaluate_clause(
-                &QualifiedName::unqualified(clause_name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
-                &observations,
-                &mut route::root(bounds),
-            )
-            .unwrap()
-            .evaluation
-    };
+    let evaluate_clause =
+        |clause_name: &str, receiver_type, identity: &str, bounds: &filament_exact::Bounds| {
+            let observations =
+                admit_fixture_observation(clause_name, receiver_reference(receiver_type, identity));
+            package
+                .evaluate_clause(
+                    &QualifiedName::unqualified(
+                        clause_name,
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
+                    .unwrap(),
+                    &observations,
+                    &mut route::root(bounds),
+                )
+                .unwrap()
+                .evaluation
+        };
 
     let selected_d = evaluate_clause("D01SelectD", d_type.clone(), "d1", &route::bounds());
     assert!(matches!(
         evaluated(selected_d),
         Outcome::Completed(Value::Boolean(true))
     ));
-    let d_candidate_on_c =
-        evaluate_clause("D01SelectD", c_type.clone(), "c1", &route::bounds());
+    let d_candidate_on_c = evaluate_clause("D01SelectD", c_type.clone(), "c1", &route::bounds());
     assert!(matches!(
         evaluated(d_candidate_on_c),
         Outcome::Completed(Value::Boolean(false))
@@ -2655,8 +2718,7 @@ invariant I using v on A at current { true }
         evaluated(selected_c),
         Outcome::Completed(Value::Boolean(true))
     ));
-    let a_candidate_on_d =
-        evaluate_clause("D01SelectA", d_type.clone(), "d1", &route::bounds());
+    let a_candidate_on_d = evaluate_clause("D01SelectA", d_type.clone(), "d1", &route::bounds());
     assert!(matches!(
         evaluated(a_candidate_on_d),
         Outcome::Completed(Value::Boolean(false))
@@ -2751,7 +2813,13 @@ fn bridge_exposes_dispatch_through_an_inherited_static_type_that_never_redefines
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -2850,7 +2918,13 @@ fn not_a_query_refusal(domain_package: &DomainPackage) -> DispatchBridgeRefusal 
     };
     checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -3056,7 +3130,13 @@ fn checked_dispatch_operation_checks_root_key_first_not_record_order() {
     };
     let refusal = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
@@ -3272,7 +3352,14 @@ fn run_money_call(
         .unwrap();
     let receiver = receiver_reference(runtime_type, "r1");
     let objects = ObjectEnvironment::new(
-        ObjectClosure::new(&bridge.types, [(receiver.clone(), vec![])], &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        ObjectClosure::new(
+            &bridge.types,
+            [(receiver.clone(), vec![])],
+            &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
     );
     Ok(bridge
         .package

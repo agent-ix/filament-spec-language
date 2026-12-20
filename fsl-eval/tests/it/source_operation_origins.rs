@@ -56,8 +56,12 @@ fn checked() -> ring_queue::Checked {
     // This fixture consumes imported operation contracts, unlike the
     // refinement helper: keep the real intake parser edge that checks them.
     let bytes = serde_json::to_vec(&document).expect("native model bytes");
-    let packages =
-        package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("native Clock operation package intake");
+    let packages = package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("native Clock operation package intake");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -126,14 +130,25 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
     let checked = checked();
     let package = CheckedPackage::link(checked.graph);
     let graph = package.checked();
-    let named = |name: &str| Identifier::construct(name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("fixture identifier");
+    let named = |name: &str| {
+        Identifier::construct(
+            name,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("fixture identifier")
+    };
     let selection = package
         .checker_record()
         .resolve_operation(&named("C"), &named("Call"), &named("keep"))
         .expect("actual operation");
     let (context, frame) = package
         .checker_record()
-        .operation_frame(&selection, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .operation_frame(
+            &selection,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("actual declared empty frame");
     let facts = FrameFacts {
         context,

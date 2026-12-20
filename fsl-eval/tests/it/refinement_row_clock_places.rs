@@ -85,8 +85,7 @@ fn evaluate_row_outcome(
     )
     .expect("the universe derives")
     .expect("the type is declared");
-    let receiver =
-        crate::object_reference(universe, effective, crate::object_id(receiver));
+    let receiver = crate::object_reference(universe, effective, crate::object_id(receiver));
     let observed = StateModel::new(
         package.model_inputs(),
         graph.scope().types(),
@@ -366,10 +365,21 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
             identity.clone(),
             serde_json::to_vec(&document).expect("snapshot"),
         )]);
-        match model.admit_initial(&snapshots, &identity, ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES)) {
+        match model.admit_initial(
+            &snapshots,
+            &identity,
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ) {
             Ok((state, _)) => {
                 let environment = model
-                    .observation(&state, identity.clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+                    .observation(
+                        &state,
+                        identity.clone(),
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
                     .expect("admitted state observes")
                     .environment;
                 let owner = environment
@@ -437,7 +447,12 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
     )
     .expect("model");
     let owner = model
-        .object_reference(&key(CLOCKS, "Call"), "c1", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .object_reference(
+            &key(CLOCKS, "Call"),
+            "c1",
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("actual owner");
     let map_clock = graph
         .timed_models()
@@ -471,11 +486,22 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
         filament_canonical::Limits::new(4096),
     )
     .expect("well-formed v2 numeric forgery, not a legacy codec ID");
-    let forged =
-        clock_reference::encode_identity(&owner, &identity, filament_canonical::Limits::new(4096), &route::bounds(), &route::builder(route::STORAGE_BYTES))
-            .expect("hostile v2 value in the actual owner's universe");
+    let forged = clock_reference::encode_identity(
+        &owner,
+        &identity,
+        filament_canonical::Limits::new(4096),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("hostile v2 value in the actual owner's universe");
     assert!(
-        !declared.contains(&forged, &owner, graph.scope().types(), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        !declared.contains(
+            &forged,
+            &owner,
+            graph.scope().types(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        ),
         "a map template never authenticates a numeric place ID"
     );
 }

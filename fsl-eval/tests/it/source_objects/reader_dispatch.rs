@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The same call site dispatches on the concrete receiver in either arena.
 
-use crate::support::route;
 use super::*;
+use crate::support::route;
 use filament_eval::{Evaluation, FamilyResult};
 use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
 use fsl_semantics::library::LibraryName;
@@ -18,13 +18,23 @@ fn both(
     let mut ordinary = route::root(&ordinary_bounds);
     let result = bare
         .evaluate_clause(
-            &QualifiedName::unqualified(name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+            &QualifiedName::unqualified(
+                name,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             observations,
             &mut ordinary,
         )
         .unwrap();
     let clause = bare
-        .project_state_clause(&observations.clause, name, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .project_state_clause(
+            &observations.clause,
+            name,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .unwrap();
     inspect(&clause, result.evaluation);
     let paid_bounds = route::bounds();
@@ -124,9 +134,15 @@ fn a_foreign_model_guard_runs_with_its_body_locations() {
             }
         }
         assert!(run(&live, held).is_ok());
-        assert!(run(&live, held - 1).is_err(), "one byte short stops preparation");
+        assert!(
+            run(&live, held - 1).is_err(),
+            "one byte short stops preparation"
+        );
         let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
-        assert!(run(&cancelled, 1 << 30).is_err(), "a cancelled handle stops preparation");
+        assert!(
+            run(&cancelled, 1 << 30).is_err(),
+            "a cancelled handle stops preparation"
+        );
     });
 }
 
@@ -213,7 +229,14 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
             .state_clause("V5")
             .unwrap()
             .identity();
-        let clause = bare.project_state_clause(key, "V5", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+        let clause = bare
+            .project_state_clause(
+                key,
+                "V5",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
         let projection = clause.projection();
         let attribute = (0..projection.nodes.len())
             .find(|&i| {
@@ -257,7 +280,13 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
                     .unwrap()
                     .iter()
                     .filter(|row| {
-                        bare.node_key(&row.root.declaration, &route::bounds(), &route::builder(route::STORAGE_BYTES)).as_ref() == Some(&observations.clause)
+                        bare.node_key(
+                            &row.root.declaration,
+                            &route::bounds(),
+                            &route::builder(route::STORAGE_BYTES),
+                        )
+                        .as_ref()
+                            == Some(&observations.clause)
                             && data
                                 .dispatch_tables
                                 .iter()

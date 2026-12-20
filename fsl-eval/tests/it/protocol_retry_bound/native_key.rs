@@ -23,9 +23,18 @@ fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
         input_bytes: 1_000_003,
     };
     let selected = system(&fixture).with_identity_limits(identity);
-    let state = selected.try_initial(&mut route::root(&route::bounds())).unwrap().remove(0);
-    let transition = selected.successors(&state, &mut route::root(&route::bounds())).unwrap().successors.remove(0).0;
-    let key = SubjectSystem::canonical_state_key(&selected, &state, &route::root(&route::bounds())).unwrap();
+    let state = selected
+        .try_initial(&mut route::root(&route::bounds()))
+        .unwrap()
+        .remove(0);
+    let transition = selected
+        .successors(&state, &mut route::root(&route::bounds()))
+        .unwrap()
+        .successors
+        .remove(0)
+        .0;
+    let key = SubjectSystem::canonical_state_key(&selected, &state, &route::root(&route::bounds()))
+        .unwrap();
     assert_eq!(
         key.as_bytes(),
         selected
@@ -42,7 +51,8 @@ fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
 
     let restricted = selected.with_identity_limits(IdentityLimits { input_bytes: 0 });
     for error in [
-        SubjectSystem::canonical_state_key(&restricted, &state, &route::root(&route::bounds())).map(|key| key.as_bytes().to_vec()),
+        SubjectSystem::canonical_state_key(&restricted, &state, &route::root(&route::bounds()))
+            .map(|key| key.as_bytes().to_vec()),
         SubjectSystem::transition_key(&restricted, &transition),
     ] {
         match error {

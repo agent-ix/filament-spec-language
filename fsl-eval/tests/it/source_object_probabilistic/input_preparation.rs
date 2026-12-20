@@ -203,8 +203,7 @@ fn successful_large_source_unit_observes_cancellation_during_construction() {
             retained.set(cancel.clone()).unwrap();
             let mut original = V2ReadLimits::fixture().native_join_budget();
             prior_work(&mut original);
-            let result =
-                bare.source_model_inputs_with_native_budget(Some(&mut original), &cancel);
+            let result = bare.source_model_inputs_with_native_budget(Some(&mut original), &cancel);
             let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
                 cause, ..
             }) = original_stop(result.expect_err("observing cancellation stops construction"))

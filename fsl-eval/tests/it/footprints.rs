@@ -212,7 +212,12 @@ struct Subject {
 /// The fixture `document` checked with `clauses` as its unit.
 fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = fsl_model_intake::package_input([document.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
          profile t0 = \"filament.temporal.infinite-trace/v1\";\n\
@@ -367,27 +372,30 @@ impl Subject {
         initial: DocumentRef,
         universes: &[(&str, &[&str])],
     ) -> ModelSystem<'s> {
-        ModelSystem::new(ModelSimulationRequest {
-            input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
-            packages: &self.packages,
-            snapshots: &self.snapshots,
-            initial: vec![initial],
-            universes: universes
-                .iter()
-                .map(|(population, keys)| PopulationUniverse {
-                    population: key(population),
-                    keys: keys.iter().map(|key| (*key).to_owned()).collect(),
-                })
-                .collect(),
-            limits: fsl_eval::simulation::model::SubjectRunLimits {
-                normalization: ModelNormalizationLimits::default(),
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+        ModelSystem::new(
+            ModelSimulationRequest {
+                input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
+                packages: &self.packages,
+                snapshots: &self.snapshots,
+                initial: vec![initial],
+                universes: universes
+                    .iter()
+                    .map(|(population, keys)| PopulationUniverse {
+                        population: key(population),
+                        keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+                    })
+                    .collect(),
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                emit: fsl_package::EmitLimits::fixture(),
             },
-        }, &mut route::root(&route::bounds()))
+            &mut route::root(&route::bounds()),
+        )
         .expect("the system admits")
     }
 
@@ -414,10 +422,13 @@ impl Subject {
         let OperationLookup::Declared {
             declaring,
             operation,
-        } = graph
-            .scope()
-            .operations()
-            .resolve(graph.scope().types(), identity.clone(), operation, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        } = graph.scope().operations().resolve(
+            graph.scope().types(),
+            identity.clone(),
+            operation,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         else {
             panic!("{object_type} declares no operation {operation}");
         };
@@ -453,7 +464,6 @@ impl Subject {
         .expect("a footprint derives")
     }
 }
-
 
 // ---------------------------------------------------------------------------
 // Transitions and their canonical texts
@@ -648,7 +658,10 @@ fn footprint_of(
         .map(|argument| reference_text(argument))
         .collect();
     system
-        .footprint(&transition("Counter", operation, receiver, arguments), &route::root(&route::bounds()))
+        .footprint(
+            &transition("Counter", operation, receiver, arguments),
+            &route::root(&route::bounds()),
+        )
         .expect("a footprint instantiates")
 }
 
@@ -786,9 +799,15 @@ fn a_read_outside_the_footprint_stops_the_expansion_naming_it() {
     let a = subject.reference("Counter", "a");
     let bump_a = transition("Counter", "bump", &a, Vec::new());
 
-    let unenforced = system.successors(state, &mut route::root(&route::bounds())).expect("the state expands");
+    let unenforced = system
+        .successors(state, &mut route::root(&route::bounds()))
+        .expect("the state expands");
     let derived = system
-        .successors_within(state, &|_| BTreeSet::new(), &mut route::root(&route::bounds()))
+        .successors_within(
+            state,
+            &|_| BTreeSet::new(),
+            &mut route::root(&route::bounds()),
+        )
         .expect("the derived footprint admits every read");
     let transitions = |successors: &[(ModelTransition, ModelSimState)]| {
         successors
@@ -808,7 +827,9 @@ fn a_read_outside_the_footprint_stops_the_expansion_naming_it() {
             BTreeSet::new()
         }
     };
-    let Err(WithinStop::Violation(violation)) = system.successors_within(state, &narrowed, &mut route::root(&route::bounds())) else {
+    let Err(WithinStop::Violation(violation)) =
+        system.successors_within(state, &narrowed, &mut route::root(&route::bounds()))
+    else {
         panic!("the narrowed footprint must stop the expansion");
     };
     assert_eq!(violation.transition, bump_a);
@@ -844,7 +865,9 @@ fn a_post_state_read_outside_the_footprint_stops_the_expansion() {
             BTreeSet::new()
         }
     };
-    let Err(WithinStop::Violation(violation)) = system.successors_within(state, &narrowed, &mut route::root(&route::bounds())) else {
+    let Err(WithinStop::Violation(violation)) =
+        system.successors_within(state, &narrowed, &mut route::root(&route::bounds()))
+    else {
         panic!("the narrowed footprint must stop the expansion");
     };
     assert_eq!(violation.transition, copy_a);
@@ -897,7 +920,11 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
             continue;
         }
         let expansion = closed
-            .successors_within(&state, &|_| BTreeSet::new(), &mut route::root(&route::bounds()))
+            .successors_within(
+                &state,
+                &|_| BTreeSet::new(),
+                &mut route::root(&route::bounds()),
+            )
             .expect("every step is admitted");
         steps += expansion.successors.len();
         pending.extend(expansion.successors.into_iter().map(|(_, state)| state));
@@ -910,12 +937,13 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     let identity = model
         .type_identity(&key("Counter"))
         .expect("Counter is declared");
-    let OperationLookup::Declared { operation, .. } =
-        graph
-            .scope()
-            .operations()
-            .resolve(graph.scope().types(), identity, "bump", &route::bounds(), &route::builder(route::STORAGE_BYTES))
-    else {
+    let OperationLookup::Declared { operation, .. } = graph.scope().operations().resolve(
+        graph.scope().types(),
+        identity,
+        "bump",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    ) else {
         panic!("Counter declares bump");
     };
     let before = &initial[0].state().populations[&key("counters")];
@@ -1149,12 +1177,20 @@ fn a_reference_literal_in_a_clause_reads_related_population_membership() {
             .expect("the checked literal clause exists")
     };
     let created_reads = system
-        .atom_reads(&over, clause("LiteralIsCreated").body().root(), &route::root(&route::bounds()))
+        .atom_reads(
+            &over,
+            clause("LiteralIsCreated").body().root(),
+            &route::root(&route::bounds()),
+        )
         .expect("created literal has an atom footprint");
     assert!(created_reads.contains(&any_membership("cells")));
     assert!(created_reads.contains(&any_membership("spares")));
     let fixed_reads = system
-        .atom_reads(&over, clause("LiteralIsFixed").body().root(), &route::root(&route::bounds()))
+        .atom_reads(
+            &over,
+            clause("LiteralIsFixed").body().root(),
+            &route::root(&route::bounds()),
+        )
         .expect("fixed literal has an atom footprint");
     assert!(!fixed_reads.contains(&any_membership("cells")));
     assert!(!fixed_reads.contains(&any_membership("spares")));
@@ -1255,7 +1291,10 @@ fn footprint_on(
     receiver: &ObjectReference,
 ) -> Footprint {
     system
-        .footprint(&transition(object_type, operation, receiver, Vec::new()), &route::root(&route::bounds()))
+        .footprint(
+            &transition(object_type, operation, receiver, Vec::new()),
+            &route::root(&route::bounds()),
+        )
         .expect("a footprint instantiates")
 }
 
@@ -1603,10 +1642,14 @@ fn the_footprint_hook_takes_no_state_and_covers_absent_objects() {
         let transition = bump(receiver);
         assert_eq!(
             TransitionSystem::footprint(&system, &transition, &route::root(&route::bounds())),
-            Some(Ok(system.footprint(&transition, &route::root(&route::bounds())).expect("a footprint"))),
+            Some(Ok(system
+                .footprint(&transition, &route::root(&route::bounds()))
+                .expect("a footprint"))),
         );
     }
-    let Some(Ok(bump_d)) = TransitionSystem::footprint(&system, &bump(&d), &route::root(&route::bounds())) else {
+    let Some(Ok(bump_d)) =
+        TransitionSystem::footprint(&system, &bump(&d), &route::root(&route::bounds()))
+    else {
         panic!("bump(d) has a footprint");
     };
     assert_eq!(
@@ -1638,13 +1681,21 @@ fn a_miscounted_transition_has_no_footprint() {
         .expect("a transition")
     };
     assert!(system
-        .footprint(&with_receiver(canonical, Vec::new()), &route::root(&route::bounds()))
+        .footprint(
+            &with_receiver(canonical, Vec::new()),
+            &route::root(&route::bounds())
+        )
         .is_ok());
     assert_eq!(
-        system.footprint(&with_receiver(reference_text(&a), vec![reference_text(&a)]), &route::root(&route::bounds())),
+        system.footprint(
+            &with_receiver(reference_text(&a), vec![reference_text(&a)]),
+            &route::root(&route::bounds())
+        ),
         Err(fsl_eval::simulation::model::FootprintError::UnknownTransition)
     );
-    assert!(system.footprint(&operation, &route::root(&route::bounds())).is_ok());
+    assert!(system
+        .footprint(&operation, &route::root(&route::bounds()))
+        .is_ok());
 }
 
 /// A receiver whose type has two direct supertypes: `C` extends `A` and `B`,
@@ -1865,7 +1916,10 @@ fn footprints_follow_the_object_types_of_the_identitys_triples() {
             .map(|argument| reference_text(argument))
             .collect();
         system
-            .footprint(&transition(owner, operation, receiver, arguments), &route::root(&route::bounds()))
+            .footprint(
+                &transition(owner, operation, receiver, arguments),
+                &route::root(&route::bounds()),
+            )
             .expect("a footprint")
     };
     let (sub_s, base_s, c, k, x) = (

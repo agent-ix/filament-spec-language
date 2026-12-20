@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Strict intake coverage for selected functions of a distinct model package.
 
-use crate::support::route;
 use super::{holds, reader_dispatch::with_dispatch, Twin, Unit, MODEL, POPULATION};
+use crate::support::route;
 use filament_contract_model::{
     CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
     CheckedPackageV2ReadResult,
@@ -44,7 +44,12 @@ fn different_receivers_select_the_imported_base_and_override() {
         ] {
             let observations = unit.current(clause, &current, receiver).unwrap();
             let source = unit.evaluate(clause, &observations);
-            let name = QualifiedName::unqualified(clause, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+            let name = QualifiedName::unqualified(
+                clause,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
             let meter_bounds = route::bounds();
             let mut meter = route::root(&meter_bounds);
             let result = bare
@@ -176,7 +181,12 @@ fn selected_imported_body_rounding_keeps_the_original_location() {
     );
     let current = unit.snapshot("current", "current", &POPULATION);
     let observations = unit.current("Rounded", &current, "o2").unwrap();
-    let name = QualifiedName::unqualified("Rounded", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let name = QualifiedName::unqualified(
+        "Rounded",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = unit
         .package
         .evaluate_clause(&name, &observations, &mut route::root(&route::bounds()))

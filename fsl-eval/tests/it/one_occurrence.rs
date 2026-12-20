@@ -5,7 +5,10 @@
 
 use crate::support::route;
 use filament_eval::FamilyOutcome;
-use filament_exact::{admit_text, CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Integer, Outcome, TextPayload, TextProfile, TextType, Value, ValueType};
+use filament_exact::{
+    admit_text, CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Integer, Outcome,
+    TextPayload, TextProfile, TextType, Value, ValueType,
+};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -84,10 +87,15 @@ fn collection(
         element,
         Some(CardinalityBound::new(bound.0, bound.1).unwrap()),
     );
-    filament_exact::form_collection(&collection_type, items, &route::bounds(), &route::builder(route::STORAGE_BYTES))
-        .unwrap()
-        .completed()
-        .unwrap()
+    filament_exact::form_collection(
+        &collection_type,
+        items,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap()
+    .completed()
+    .unwrap()
 }
 
 fn integers(kind: CollectionKind, bound: (u64, u64), items: &[i64]) -> Value {
@@ -109,7 +117,12 @@ fn call(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Call
     let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(function, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier"),
+            &QualifiedName::unqualified(
+                function,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an identifier"),
             arguments,
             &ObjectEnvironment::default(),
             &mut meter,

@@ -4,8 +4,8 @@
 //! protocol's slots from the checked package and gives the value and the
 //! charge log fixture E gives.
 
-use crate::support::route;
 use super::*;
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 
 /// Fixture E-S, checked.
@@ -25,7 +25,12 @@ fn source_node_fixture() -> CheckedPackage {
     let unit = fsl_forms::build_unit(&parsed).unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        &fsl_model_intake::package_input(
+            [bytes.as_slice()],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
@@ -42,7 +47,11 @@ fn source_node_fixture() -> CheckedPackage {
     )
     .unwrap();
     let pending = declarations
-        .link_dispatch(Default::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .link_dispatch(
+            Default::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     CheckedPackage::link(
         declarations
@@ -178,7 +187,12 @@ fn an_unavailable_target_halts_the_slot_over_a_source_node_as_it_does_over_a_mod
                 &mut meter,
             )
             .expect("an unavailable binder is a slot outcome");
-        let ProtocolSlotEvaluation::Unavailable { binder: halted, cause, .. } = result else {
+        let ProtocolSlotEvaluation::Unavailable {
+            binder: halted,
+            cause,
+            ..
+        } = result
+        else {
             panic!("an unavailable target halts the slot: {result:?}");
         };
         (halted == binder(package, "Refunds", "target"), cause)

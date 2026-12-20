@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! State, terminal and claim entries over the same admitted counter states.
 
-use crate::support::route;
 use super::*;
+use crate::support::route;
 use filament_checked::model::terminal::TerminalDeclaration;
 use filament_eval::FamilyOutcome;
 use filament_exact::Outcome as ValueOutcome;
@@ -114,7 +114,12 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
         let clause = world
             .package
             .evaluate_clause(
-                &QualifiedName::unqualified("OneNow", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+                &QualifiedName::unqualified(
+                    "OneNow",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .unwrap(),
                 &observations,
                 &mut clause_meter,
             )
@@ -145,8 +150,7 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
             };
             assert_eq!(actual, value == 1, "current counter value {value}");
         }
-        for meter in [&terminal_meter, &claim_meter, &clause_meter] {
-        }
+        for meter in [&terminal_meter, &claim_meter, &clause_meter] {}
         // Route parity is distinct from independent-evaluator comparison.
     }
 }

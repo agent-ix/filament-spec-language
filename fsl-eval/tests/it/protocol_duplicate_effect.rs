@@ -26,7 +26,6 @@ use serde_json::json;
 #[allow(dead_code, clippy::duplicate_mod)]
 mod tc1070;
 
-
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
 profile P = "filament.protocol.finite-global/v1";
@@ -110,8 +109,12 @@ fn fixture(
             }),
         ));
     let domain_bytes = serde_json::to_vec(&domain).expect("domain serializes");
-    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
-        .expect("domain package admitted");
+    let packages = fsl_model_intake::package_input(
+        [domain_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
@@ -244,7 +247,8 @@ fn reachable_for_protocol(
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("model subject built");
     let checked = package
         .checked()
         .protocol(protocol_name)

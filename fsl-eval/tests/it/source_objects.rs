@@ -301,18 +301,34 @@ impl Unit {
         Self::with_model_document(twin, profiles, extra, package, &document())
     }
 
-    fn with_model_document(twin: Twin, profiles: &str, extra: &str, package: &str, model: &[u8]) -> Self {
+    fn with_model_document(
+        twin: Twin,
+        profiles: &str,
+        extra: &str,
+        package: &str,
+        model: &[u8],
+    ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let (packages, selection, objects, ty) = match twin {
             Twin::Source => (ModelPackageInput::new(), "", OBJECTS, ""),
             Twin::Mixed => (
-                fsl_model_intake::package_input([model], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("fixture D admits"),
+                fsl_model_intake::package_input(
+                    [model],
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("fixture D admits"),
                 "model M = \"test/orders\";\n",
                 OBJECTS,
                 "",
             ),
             Twin::Model => (
-                fsl_model_intake::package_input([model], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("fixture D admits"),
+                fsl_model_intake::package_input(
+                    [model],
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("fixture D admits"),
                 "model M = \"test/orders\";\n",
                 "",
                 "M::",
@@ -353,7 +369,11 @@ impl Unit {
         )
         .unwrap_or_else(|refusal| panic!("the unit assembles: {:?}", refusal.errors()));
         let pending = declarations
-            .link_dispatch(ModelNormalizationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .link_dispatch(
+                ModelNormalizationLimits::default(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect("dispatch links");
         let graph: SourceCheckedGraph = declarations
             .check(
@@ -564,10 +584,14 @@ impl Unit {
     fn evaluate(&self, name: &str, observations: &AdmittedObservations) -> FamilyOutcome<Value> {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        self
-            .package
+        self.package
             .evaluate_clause(
-                &QualifiedName::unqualified(name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("a name"),
+                &QualifiedName::unqualified(
+                    name,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("a name"),
                 observations,
                 &mut meter,
             )
@@ -722,14 +746,27 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
     use fsl_eval::value::FrameEvaluation;
     use fsl_semantics::model::observation::{admit_frame_invocation, FrameFacts};
 
-    let name = |text: &str| Identifier::construct(text, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier");
+    let name = |text: &str| {
+        Identifier::construct(
+            text,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("an identifier")
+    };
     let graph = unit.graph();
     let selection = match unit.twin {
         Twin::Source | Twin::Mixed => graph.resolve_source_operation(&name("Order"), &name("bump")),
         Twin::Model => graph.resolve_operation(&name("M"), &name("Order"), &name("bump")),
     }
     .expect("the operation resolves");
-    let (context, operation_frame) = graph.operation_frame(&selection, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("the frame node");
+    let (context, operation_frame) = graph
+        .operation_frame(
+            &selection,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the frame node");
     let frame = operation_frame.frame();
     let facts = FrameFacts {
         context,
@@ -1187,8 +1224,14 @@ fn a_model_owned_anchor_selects_no_source_operation_clause() {
         name: "Qs".to_owned(),
     };
     assert_eq!(
-        fsl_package::select_source_operation_clause(&unit.package, &anchor, &clause, &route::bounds(), &route::builder(route::STORAGE_BYTES))
-            .err(),
+        fsl_package::select_source_operation_clause(
+            &unit.package,
+            &anchor,
+            &clause,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .err(),
         Some(SlotSelectionFailure::MalformedNode(anchor))
     );
 }

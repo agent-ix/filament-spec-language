@@ -54,8 +54,12 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the checked package emits");
-    let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("empty model closure");
+    let no_domains = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("empty model closure");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,

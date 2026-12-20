@@ -288,7 +288,12 @@ impl Unit {
     fn evaluate(&self, name: &str, observations: &AdmittedObservations) -> FamilyOutcome<Value> {
         self.package
             .evaluate_clause(
-                &QualifiedName::unqualified(name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("a name"),
+                &QualifiedName::unqualified(
+                    name,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("a name"),
                 observations,
                 &mut route::root(&route::bounds()),
             )
@@ -453,15 +458,27 @@ fn footprint(
     let OperationLookup::Declared {
         declaring,
         operation,
-    } = graph
-        .scope()
-        .operations()
-        .resolve(graph.scope().types(), identity.clone(), operation, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+    } = graph.scope().operations().resolve(
+        graph.scope().types(),
+        identity.clone(),
+        operation,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
     else {
         panic!("{object_type} declares {operation}");
     };
-    derive_footprint(graph, &model, identity, declaring, operation, &[], &route::bounds(), &route::builder(route::STORAGE_BYTES))
-        .expect("a footprint derives")
+    derive_footprint(
+        graph,
+        &model,
+        identity,
+        declaring,
+        operation,
+        &[],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("a footprint derives")
 }
 
 /// TC-1076 row 8, the footprint half (FR-391-AC-6): `A` reads
@@ -1048,9 +1065,9 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
     for atom in [non_holds, beyond] {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        let result = unit
-            .package
-            .evaluate_holds(&atom, over.route_copy(), &[], &objects, &mut meter);
+        let result =
+            unit.package
+                .evaluate_holds(&atom, over.route_copy(), &[], &objects, &mut meter);
         let filament_eval::CallFailure::Fault(fault) =
             result.expect_err("invalid atom must not yield an Evaluation")
         else {

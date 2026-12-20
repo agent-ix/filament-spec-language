@@ -92,7 +92,12 @@ fn declarations(source: &str) -> PackageDeclarations {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([MODEL], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        &fsl_model_intake::package_input(
+            [MODEL],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
@@ -162,7 +167,12 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([FR400_AC8_MODEL], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        &fsl_model_intake::package_input(
+            [FR400_AC8_MODEL],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
@@ -222,8 +232,13 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
     );
     let bridge = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES))
-            .expect("the fixture model type environment"),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the fixture model type environment"),
         &DispatchRoot {
             key: operation,
             closure: GeneralizationClosure::Closed,
@@ -508,7 +523,11 @@ fn fr400_ac8_correspondence(package: &CheckedPackage) -> String {
         .semantic_graph()
         .nodes()
         .map(|node| node.key())
-        .chain(graph.occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES)).map(|(key, _, _)| key))
+        .chain(
+            graph
+                .occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .map(|(key, _, _)| key),
+        )
         .collect::<BTreeSet<_>>();
     let mut facts = String::new();
     use std::fmt::Write as _;
@@ -535,7 +554,9 @@ fn fr400_ac8_locations(package: &CheckedPackage) -> String {
     let mut facts = String::new();
     use std::fmt::Write as _;
 
-    for (node, origin, location) in graph.occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES)) {
+    for (node, origin, location) in
+        graph.occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+    {
         let region = graph.region(location);
         writeln!(
             facts,
@@ -634,7 +655,12 @@ fn evaluator_checked_ownership_preserves_package_facts_and_refusal() {
 
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("narrow", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
+            &QualifiedName::unqualified(
+                "narrow",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             vec![Value::Integer(10_i64.into())],
             &ObjectEnvironment::default(),
             &mut route::root(&route::bounds()),
@@ -688,7 +714,12 @@ fn compensation_package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let model = serde_json::to_vec(&compensation_model::document())
         .expect("the compensation model fixture serializes");
-    let package_input = fsl_model_intake::package_input([model.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let package_input = fsl_model_intake::package_input(
+        [model.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -1117,14 +1148,12 @@ fn an_unavailable_protocol_binder_is_not_observed_after_a_false_short_circuit() 
         .expect("the decisive false prefix completes without reading opened");
     assert!(matches!(
         result,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(false)
-                )),
-                ..
-            },
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                false
+            ))),
+            ..
+        },)
     ));
 }
 
@@ -1167,16 +1196,19 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         )
         .expect("the registration capture initializer evaluates")
     {
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)),
-                ..
-            },
-        ) => value,
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)),
+            ..
+        }) => value,
         other => panic!("the capture returns its frozen value: {other:?}"),
     };
     assert_eq!(
-        filament_exact::compare_keys(&saved, &money(&package, 5), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        filament_exact::compare_keys(
+            &saved,
+            &money(&package, 5),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        ),
         Ok(Some(std::cmp::Ordering::Equal))
     );
 
@@ -1205,14 +1237,12 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         .expect("the trigger guard evaluates over its exact sources");
     assert!(matches!(
         trigger,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        },)
     ));
 
     let activation = package
@@ -1234,14 +1264,12 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         .expect("the activation capture evaluates");
     assert!(matches!(
         activation,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        },)
     ));
 
     let retry = package
@@ -1277,14 +1305,12 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         .expect("the retry relation evaluates from supplied attempt and capture values");
     assert!(matches!(
         retry,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        },)
     ));
 
     let recovery = package
@@ -1313,14 +1339,12 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         .expect("the recovery predicate evaluates from its supplied capture");
     assert!(matches!(
         recovery,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        },)
     ));
 }
 
@@ -1362,14 +1386,12 @@ fn protocol_slot_calls_share_a_context_and_stop_when_cancelled() {
         .expect("the measured call completes");
     assert!(matches!(
         measured_result,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        },)
     ));
     let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
     let stopped = package
@@ -1398,9 +1420,9 @@ fn protocol_slot_calls_share_a_context_and_stop_when_cancelled() {
     assert!(matches!(
         retried,
         ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
-            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                Value::Boolean(true)
-            )),
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
             ..
         })
     ));
@@ -1584,21 +1606,26 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         }],
     });
     let model_bytes = crate::state_model_family::model_document();
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
-        .expect("the source model remains an FR-106 package input");
+    let packages = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the source model remains an FR-106 package input");
     let snapshots = [(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]
         .into_iter()
         .collect();
-    let observation = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
-        &package.checked().model_selections()[0],
-        &packages,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &snapshots,
-        &selected,
-        fsl_semantics::model::observation::ObservationLimits::default(),
-        &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
-    );
+    let observation = fsl_package::evaluation_view::evaluation_view(&package)
+        .admit_protocol_observation(
+            &package.checked().model_selections()[0],
+            &packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &snapshots,
+            &selected,
+            fsl_semantics::model::observation::ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        );
     let slot = ProtocolSlot {
         node: keys.clause().cloned().expect("protocol clause key"),
         member: "captures".to_owned(),
@@ -1626,7 +1653,9 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
                                     ),
                                 ],
                                 0,
-                             &route::bounds(), &route::builder(route::STORAGE_BYTES))
+                                &route::bounds(),
+                                &route::builder(route::STORAGE_BYTES),
+                            )
                             .unwrap(),
                         }],
                     },

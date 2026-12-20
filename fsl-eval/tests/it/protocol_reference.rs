@@ -48,7 +48,12 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages = fsl_model_intake::package_input([MODEL], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [MODEL],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &packages,
@@ -77,7 +82,12 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
     );
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
-            name: QualifiedName::unqualified("refers", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
+            name: QualifiedName::unqualified(
+                "refers",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             arguments: Vec::new(),
             environment: ObjectEnvironment::default(),
         },
@@ -89,8 +99,12 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
     };
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
-        .expect("supplied run initializes");
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("supplied run initializes");
     fsl_eval::execution::execute(
         &package,
         &request,
@@ -116,7 +130,12 @@ fn evaluating_a_protocol_reference_refuses_unsupported_feature() {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages = fsl_model_intake::package_input([MODEL], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [MODEL],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &packages,
@@ -147,7 +166,12 @@ fn evaluating_a_protocol_reference_refuses_unsupported_feature() {
     let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("refers", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("refers is an identifier"),
+            &QualifiedName::unqualified(
+                "refers",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("refers is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut meter,

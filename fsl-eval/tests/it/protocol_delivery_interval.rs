@@ -57,8 +57,12 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
             "generatorVersion": "1.0.0", "inputIdentities": [POPULATION]}}
     }]);
     let domain = serde_json::to_vec(&domain).expect("domain fixture serializes");
-    let packages =
-        fsl_model_intake::package_input([domain.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("domain package admitted");
+    let packages = fsl_model_intake::package_input(
+        [domain.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain package admitted");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -165,7 +169,8 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("model subject built");
     let protocol = fixture
         .package
         .checked()
@@ -197,7 +202,8 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(protocol, &[]).expect("default sc memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds())).expect("protocol subject built")
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+        .expect("protocol subject built")
 }
 
 fn send_transitions(
@@ -246,11 +252,15 @@ fn interval_send_records_count_entries_and_zero_delivery() {
          receive ReadC via Pay of Main::Sent as (readC: Boolean) { true }; }",
     );
     let exact_system = system(&exact);
-    let initial_states = exact_system.try_initial(&mut route::root(&route::bounds())).expect("initial states settle");
+    let initial_states = exact_system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("initial states settle");
     let [initial] = initial_states.as_slice() else {
         panic!("one initial state");
     };
-    let expansion = exact_system.successors(initial, &mut route::root(&route::bounds())).expect("send expands");
+    let expansion = exact_system
+        .successors(initial, &mut route::root(&route::bounds()))
+        .expect("send expands");
     let sends = send_transitions(&expansion);
     assert_eq!(sends.len(), 2, "one step for each Boolean payload");
     for send in sends {
@@ -377,7 +387,9 @@ fn interval_send_records_count_entries_and_zero_delivery() {
          send Second via Pay as (readB: Boolean) { readB }; }",
     );
     let full_system = system(&full);
-    let full_initial = full_system.try_initial(&mut route::root(&route::bounds())).expect("initial states settle");
+    let full_initial = full_system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("initial states settle");
     let first_expansion = full_system
         .successors(&full_initial[0], &mut route::root(&route::bounds()))
         .expect("first send expands");
@@ -417,7 +429,9 @@ fn interval_send_records_count_entries_and_zero_delivery() {
          } join all [l, r];",
     );
     let pending_system = system(&pending);
-    let pending_initial = pending_system.try_initial(&mut route::root(&route::bounds())).expect("initial states settle");
+    let pending_initial = pending_system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("initial states settle");
     let fork_expansion = pending_system
         .successors(&pending_initial[0], &mut route::root(&route::bounds()))
         .expect("parallel forks");
@@ -498,8 +512,12 @@ fn interval_send_record_places_displacement_on_the_attempted_entry() {
         "sequence Main { send Sent via Pay as (sent: Boolean) { true }; }",
     );
     let system = system(&source);
-    let initial = system.try_initial(&mut route::root(&route::bounds())).expect("initial states settle");
-    let expansion = system.successors(&initial[0], &mut route::root(&route::bounds())).expect("loss send expands");
+    let initial = system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("initial states settle");
+    let expansion = system
+        .successors(&initial[0], &mut route::root(&route::bounds()))
+        .expect("loss send expands");
     let sends = send_transitions(&expansion);
     assert_eq!(sends.len(), 2, "one send for each Boolean payload");
     for send in sends {
@@ -537,11 +555,15 @@ fn fifo_pending_states_keep_count_payload_and_distinct_keys() {
          } join all [l, r];",
     );
     let system = system(&pending);
-    let initial_states = system.try_initial(&mut route::root(&route::bounds())).expect("initial states settle");
+    let initial_states = system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("initial states settle");
     let [initial] = initial_states.as_slice() else {
         panic!("one initial state");
     };
-    let fork = system.successors(initial, &mut route::root(&route::bounds())).expect("parallel forks");
+    let fork = system
+        .successors(initial, &mut route::root(&route::bounds()))
+        .expect("parallel forks");
     let after_fork = fork
         .successors
         .iter()
@@ -549,7 +571,9 @@ fn fifo_pending_states_keep_count_payload_and_distinct_keys() {
         .expect("fork transition")
         .1
         .clone();
-    let send_expansion = system.successors(&after_fork, &mut route::root(&route::bounds())).expect("send expands");
+    let send_expansion = system
+        .successors(&after_fork, &mut route::root(&route::bounds()))
+        .expect("send expands");
     let mut pending_states = Vec::new();
     for (send, after_send) in &send_expansion.successors {
         let Some(record) = send.send_record() else {
@@ -558,7 +582,9 @@ fn fifo_pending_states_keep_count_payload_and_distinct_keys() {
         let Some(count @ (2 | 3)) = record.count() else {
             continue;
         };
-        let receives = system.successors(after_send, &mut route::root(&route::bounds())).expect("receive expands");
+        let receives = system
+            .successors(after_send, &mut route::root(&route::bounds()))
+            .expect("receive expands");
         for (receive, after_receive) in &receives.successors {
             if receive.kind() != StepKind::Receive {
                 continue;
@@ -615,7 +641,9 @@ fn fifo_pending_states_keep_count_payload_and_distinct_keys() {
         if *pending_count != 1 || *remaining != 1 {
             continue;
         }
-        let continuation = system.successors(state, &mut route::root(&route::bounds())).expect("one pending entry resumes");
+        let continuation = system
+            .successors(state, &mut route::root(&route::bounds()))
+            .expect("one pending entry resumes");
         let (_, continued_state) = continuation
             .successors
             .iter()
@@ -686,11 +714,15 @@ fn interval_send_work_limit_keeps_frontier_and_unlimited_counts() {
     let mut d0 = fixture("[0,0]", 2, "reject", run);
     d0.max_candidates = 3;
     let d0_system = system(&d0);
-    let d0_initial = d0_system.try_initial(&mut route::root(&route::bounds())).expect("initial states settle");
+    let d0_initial = d0_system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("initial states settle");
     let [state] = d0_initial.as_slice() else {
         panic!("one d=0 initial state");
     };
-    let d0_expansion = d0_system.successors(state, &mut route::root(&route::bounds())).expect("W0 + 1 admits d=0");
+    let d0_expansion = d0_system
+        .successors(state, &mut route::root(&route::bounds()))
+        .expect("W0 + 1 admits d=0");
     let d0_steps = send_transitions(&d0_expansion);
     assert_eq!(d0_steps.len(), 1);
     assert_eq!(d0_steps[0].send_record().unwrap().count(), Some(0));
@@ -698,7 +730,9 @@ fn interval_send_work_limit_keeps_frontier_and_unlimited_counts() {
     let mut d1 = fixture("[0,1]", 2, "reject", run);
     d1.max_candidates = 5;
     let d1_system = system(&d1);
-    let d1_initial = d1_system.try_initial(&mut route::root(&route::bounds())).expect("initial states settle");
+    let d1_initial = d1_system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("initial states settle");
     let [state] = d1_initial.as_slice() else {
         panic!("one d=1 initial state");
     };
@@ -717,11 +751,15 @@ fn interval_send_work_limit_keeps_frontier_and_unlimited_counts() {
     let mut limited = fixture("[0,1000]", 2, "reject", run);
     limited.max_candidates = 5; // W0 = 2 Boolean values; W0 + 3 charges d=0, d=1 and its entry.
     let limited_system = system(&limited);
-    let initial_states = limited_system.try_initial(&mut route::root(&route::bounds())).expect("initial states settle");
+    let initial_states = limited_system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("initial states settle");
     let [initial] = initial_states.as_slice() else {
         panic!("one initial state");
     };
-    let (send_key, _) = limited_system.state_key(initial, &route::root(&route::bounds())).expect("send state key");
+    let (send_key, _) = limited_system
+        .state_key(initial, &route::root(&route::bounds()))
+        .expect("send state key");
     let exploration = explore_protocol(
         &limited_system,
         1_000_000,

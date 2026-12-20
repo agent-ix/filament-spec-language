@@ -189,7 +189,8 @@ fn with_deep_state<R>(
     request.limits.observation = ObservationLimits::default()
         .with_document_bytes(1 << 30)
         .with_values_per_document(10_000_000);
-    let system = ModelSystem::new(request, &mut route::root(&route::bounds())).expect("the system admits the deep snapshot");
+    let system = ModelSystem::new(request, &mut route::root(&route::bounds()))
+        .expect("the system admits the deep snapshot");
     let initial = system
         .try_initial(&mut route::root(&route::bounds()))
         .expect("the fixture native initial domain constructs");

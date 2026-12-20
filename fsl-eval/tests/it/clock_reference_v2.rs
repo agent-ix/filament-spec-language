@@ -403,23 +403,24 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
     let population = key(CLOCKS, "calls");
     let bounds = route::bounds();
     let mut ctx = route::root(&bounds);
-    let system = ModelSystem::new(ModelSimulationRequest {
-        input: ModelCheckInput::source(&package),
-        packages: &checked.packages,
-        snapshots: &snapshots,
-        initial: vec![identity()],
-        universes: vec![PopulationUniverse {
-            population: population.clone(),
-            keys: vec!["c1".to_owned(), "c2".to_owned()],
-        }],
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: ModelNormalizationLimits::default(),
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000,
+    let system = ModelSystem::new(
+        ModelSimulationRequest {
+            input: ModelCheckInput::source(&package),
+            packages: &checked.packages,
+            snapshots: &snapshots,
+            initial: vec![identity()],
+            universes: vec![PopulationUniverse {
+                population: population.clone(),
+                keys: vec!["c1".to_owned(), "c2".to_owned()],
+            }],
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000,
+                },
+                emit: EmitLimits::fixture(),
             },
-            emit: EmitLimits::fixture(),
-        },
         },
         &mut ctx,
     )
@@ -648,7 +649,12 @@ fn capture(
 
 fn assert_value(actual: &Value, expected: &Value) {
     assert_eq!(
-        filament_exact::compare_keys(actual, expected, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        filament_exact::compare_keys(
+            actual,
+            expected,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        ),
         Ok(Some(std::cmp::Ordering::Equal)),
         "actual {actual:?}; expected {expected:?}"
     );
@@ -712,7 +718,12 @@ fn assert_producer_clause(
         );
         let evaluation = evaluator
             .evaluate_clause(
-                &QualifiedName::unqualified("Stored", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("name"),
+                &QualifiedName::unqualified(
+                    "Stored",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("name"),
                 &observations,
                 &mut route::root(&route::bounds()),
             )
@@ -763,7 +774,11 @@ fn assert_supplied_clock_data(
     .expect("canonical undeclared clock place");
     if complete {
         let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluator
-            .evaluate_protocol_slot(slot, &supply(reference.clone()), &mut route::root(&route::bounds()))
+            .evaluate_protocol_slot(
+                slot,
+                &supply(reference.clone()),
+                &mut route::root(&route::bounds()),
+            )
             .expect("Clock DATA supply")
         else {
             panic!("supplied Clock DATA is available");
@@ -848,7 +863,12 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("Bare")
-        .with_call_model(&checked.packages, ModelNormalizationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES));
+        .with_call_model(
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        );
     let keys = package
         .checked()
         .protocol_node_keys("Places")
@@ -886,7 +906,9 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
         );
         assert_supplied_clock_data(
             &package,
-            source_observation.as_ref().expect("the admission completes"),
+            source_observation
+                .as_ref()
+                .expect("the admission completes"),
             &slot,
             binder,
             &reference,
@@ -954,7 +976,12 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("Bare")
-        .with_call_model(&checked.packages, ModelNormalizationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES));
+        .with_call_model(
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        );
     let model = filament_checked::model::domain_package::DomainPackageRef {
         identity: CLOCKS.to_owned(),
     };
@@ -1046,10 +1073,21 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
     .expect("model");
     let seed = snapshot(&expected_place("c1", "x"), &expected_place("c2", "x"), true);
     let (state, _) = model
-        .admit_initial(&seed, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            &seed,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("declared v2 seed snapshot");
     model
-        .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .observation(
+            &state,
+            identity(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("admitted state observes");
     let places: Vec<_> = ["c1", "c2"]
         .into_iter()
@@ -1094,7 +1132,12 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("Bare supply")
-        .with_call_model(&checked.packages, ModelNormalizationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES));
+        .with_call_model(
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        );
     for present in [true, false] {
         let mut snapshots = snapshot(places[0].text(), places[1].text(), present);
         if !present {
@@ -1105,10 +1148,21 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
             snapshots.insert(identity(), serde_json::to_vec(&document).expect("snapshot"));
         }
         let (state, _) = model
-            .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .admit_initial(
+                &snapshots,
+                &identity(),
+                ObservationLimits::default(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect("actual references read back");
         let source = model
-            .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .observation(
+                &state,
+                identity(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect("readback observation");
         let (bytes, _) = bare
             .admit_call_snapshot(
@@ -1125,7 +1179,12 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
                 .chain(present.then_some("maybe_stored"))
             {
                 let function_name = function;
-                let function = QualifiedName::unqualified(function_name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function");
+                let function = QualifiedName::unqualified(
+                    function_name,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("function");
                 let source_value = completed(
                     package
                         .call(
@@ -1225,10 +1284,21 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
     .expect("original model");
     let seed = snapshot(&expected_place("c1", "x"), &expected_place("c2", "x"), true);
     let (state, _) = model
-        .admit_initial(&seed, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            &seed,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("original declared snapshot");
     model
-        .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .observation(
+            &state,
+            identity(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("original state");
     let Value::ClockReference(old_x) = capture(&package, &checked.packages, &seed, 0, "c1") else {
         panic!("actual old x reference")
@@ -1296,10 +1366,21 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
         .expect("Bare supply");
     let valid = snapshot(&expected_place("c1", "y"), &expected_place("c2", "y"), true);
     let (state, _) = model
-        .admit_initial(&valid, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            &valid,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("retained y admits");
     model
-        .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .observation(
+            &state,
+            identity(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("changed state");
     let Value::ClockReference(y) = capture(&next, &changed.packages, &valid, 0, "c1") else {
         panic!("actual y")
@@ -1331,7 +1412,13 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
         let snapshots =
             BTreeMap::from([(identity(), serde_json::to_vec(&document).expect("snapshot"))]);
         let source = model
-            .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .admit_initial(
+                &snapshots,
+                &identity(),
+                ObservationLimits::default(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect_err("old x must be undeclared");
         let bytes = bare
             .admit_call_snapshot(
@@ -1439,9 +1526,20 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("actual Bare supply")
-        .with_call_model(&checked.packages, ModelNormalizationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES));
+        .with_call_model(
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        );
     model
-        .admit_initial(&valid, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            &valid,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("unchanged reference admits on Source");
     bare.admit_call_snapshot(
         &checked.packages,
@@ -1486,7 +1584,13 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
             let snapshots =
                 BTreeMap::from([(identity(), serde_json::to_vec(&document).expect("snapshot"))]);
             let source = model
-                .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .admit_initial(
+                    &snapshots,
+                    &identity(),
+                    ObservationLimits::default(),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
                 .expect_err("scope disagreement cannot admit Source state");
             let bytes = bare
                 .admit_call_snapshot(
@@ -1758,13 +1862,24 @@ fn declared_table_collision_refuses_both_origins_and_aliases_admit_on_both_route
             )
             .expect("alias table enters the actual Model");
             let (state, _) = model
-                .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .admit_initial(
+                    &snapshots,
+                    &identity(),
+                    ObservationLimits::default(),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
                 .expect("otherwise valid snapshot admits with the single alias view");
             let stored =
                 &state.populations[&key(CLOCKS, "calls")]["c1"].fields[&key(CLOCKS, "Call/r")];
             assert_value(stored, &Value::ClockReference(actual.route_copy()));
             model
-                .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .observation(
+                    &state,
+                    identity(),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
                 .expect("no partial or counterfeit observation");
         } else {
             let (state, _) = bare
@@ -1816,7 +1931,12 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the actual Bare view")
-        .with_call_model(&checked.packages, ModelNormalizationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES));
+        .with_call_model(
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        );
     for target in [
         expected_place("c1", "x"),
         expected_place("c1", "removed"),
@@ -1961,12 +2081,28 @@ fn source_uses_place_text_clock_reference_equality() {
 
     let model = source_model(&checked.packages, &package);
     let (state, _) = model
-        .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            &snapshots,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the complete ordinary-owner population admits");
     let observation = model
-        .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .observation(
+            &state,
+            identity(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the admitted state observes");
-    let same_clock = QualifiedName::unqualified("same_clock", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name");
+    let same_clock = QualifiedName::unqualified(
+        "same_clock",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("function name");
     let universe = crate::support::ids::universe_id(b"clock-reference-test");
     let clock = |owner: &str, field: &str| {
         Value::ClockReference(
@@ -2022,8 +2158,7 @@ fn source_uses_place_text_clock_reference_equality() {
 
     // FR-829-AC-8: equality remains text-only when clock references are
     // nested inside options, sequences, and set keys.
-    let option =
-        |value| crate::admitted_option(ValueType::ClockReference, Some(value));
+    let option = |value| crate::admitted_option(ValueType::ClockReference, Some(value));
     let sequence = |value| {
         crate::admitted(
             filament_exact::CollectionType::new(
@@ -2050,7 +2185,12 @@ fn source_uses_place_text_clock_reference_equality() {
         other => panic!("clock-reference set completes: {other:?}"),
     };
     let compare_named = |name: &str, left, right| {
-        let function = QualifiedName::unqualified(name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name");
+        let function = QualifiedName::unqualified(
+            name,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("function name");
         completed(
             package
                 .call(
@@ -2116,7 +2256,12 @@ fn source_uses_place_text_clock_reference_equality() {
         1,
         "same-text foreign keys coalesce"
     );
-    let differ = QualifiedName::unqualified("differ", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name");
+    let differ = QualifiedName::unqualified(
+        "differ",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("function name");
     let compare_ne = |left: Value, right: Value| {
         completed(
             package
@@ -2209,10 +2354,21 @@ fn source_compares_clock_reference_map_keys_by_place_text() {
         BTreeMap::from([(identity(), serde_json::to_vec(&document).expect("snapshot"))]);
     let model = source_model(&checked.packages, &package);
     let (state, _) = model
-        .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            &snapshots,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the ordinary-owner population admits");
     let observation = model
-        .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .observation(
+            &state,
+            identity(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the admitted state observes");
 
     let universe = crate::support::ids::universe_id(b"clock-map-key-source");
@@ -2233,10 +2389,20 @@ fn source_compares_clock_reference_map_keys_by_place_text() {
         filament_exact::MapType::new(ValueType::ClockReference, ValueType::Boolean, None)
             .expect("Reference<Clock> is an admitted map key");
     let map = |key| {
-        filament_exact::from_admitted_map(map_type.route_copy(), vec![(key, Value::Boolean(true))], &route::bounds(), &route::builder(route::STORAGE_BYTES))
-            .expect("one admitted clock key")
+        filament_exact::from_admitted_map(
+            map_type.route_copy(),
+            vec![(key, Value::Boolean(true))],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("one admitted clock key")
     };
-    let function = QualifiedName::unqualified("same_map", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name");
+    let function = QualifiedName::unqualified(
+        "same_map",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("function name");
     let compare = |left, right| {
         completed(
             package
@@ -2276,24 +2442,27 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
     let snapshots = clock_set_snapshot();
     let initial = identity();
     let population = key(CLOCKS, "calls");
-    let system = ModelSystem::new(ModelSimulationRequest {
-        input: ModelCheckInput::source(&package),
-        packages: &checked.packages,
-        snapshots: &snapshots,
-        initial: vec![initial.clone()],
-        universes: vec![PopulationUniverse {
-            population: population.clone(),
-            keys: vec!["c1".to_owned(), "c2".to_owned()],
-        }],
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: ModelNormalizationLimits::default(),
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000,
+    let system = ModelSystem::new(
+        ModelSimulationRequest {
+            input: ModelCheckInput::source(&package),
+            packages: &checked.packages,
+            snapshots: &snapshots,
+            initial: vec![initial.clone()],
+            universes: vec![PopulationUniverse {
+                population: population.clone(),
+                keys: vec!["c1".to_owned(), "c2".to_owned()],
+            }],
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000,
+                },
+                emit: EmitLimits::fixture(),
             },
-            emit: EmitLimits::fixture(),
         },
-    }, &mut route::root(&route::bounds()))
+        &mut route::root(&route::bounds()),
+    )
     .expect("the Source ModelSystem admits ordinary owners");
     let initial_state = &system
         .initial_states(&route::root(&route::bounds()))
@@ -2329,11 +2498,7 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
     )
     .expect("Call universe resolves")
     .expect("Call is selected");
-    let receiver = crate::object_reference(
-        call_universe,
-        call_type,
-        crate::object_id("c1"),
-    );
+    let receiver = crate::object_reference(call_universe, call_type, crate::object_id("c1"));
     let [refinement] = package.checked().refinements() else {
         panic!("one refinement");
     };
@@ -2477,7 +2642,13 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
     )
     .expect("model");
     let (state, _) = model
-        .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            &snapshots,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("Source retains the out-of-range reference as data");
     let stored = &state.populations[&key(CLOCKS, "calls")]["c1"].fields[&key(CLOCKS, "Call/r")];
     let Value::ClockReference(stored) = stored else {
@@ -2485,9 +2656,19 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
     };
     assert_eq!(stored.text(), seed);
     let observation = model
-        .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .observation(
+            &state,
+            identity(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the admitted state observes");
-    let function = QualifiedName::unqualified("stored", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function");
+    let function = QualifiedName::unqualified(
+        "stored",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("function");
     let read = completed(
         package
             .call(
@@ -2529,7 +2710,12 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("Bare supply")
-        .with_call_model(&checked.packages, ModelNormalizationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES));
+        .with_call_model(
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        );
     let (bytes, _) = bare
         .admit_call_snapshot(
             &checked.packages,
@@ -2709,7 +2895,13 @@ fn refused_with(
     what: &str,
 ) -> AdmissionRecord {
     let failure = model
-        .admit_initial(snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            snapshots,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect_err(what);
     let AdmissionFailure::Refused(record) = failure else {
         panic!("{what}: a typed refusal")
@@ -2755,7 +2947,13 @@ fn invalid_clock_selectors_refuse_invalid_value_on_source() {
         let target = q_identity(&package, "c1", &[("1", index)]);
         let snapshots = snapshot_with(&base, "r", &target, true);
         let (state, _) = model
-            .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .admit_initial(
+                &snapshots,
+                &identity(),
+                ObservationLimits::default(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect("a valid selector admits");
         let stored = &state.populations[&key(CLOCKS, "calls")]["c1"].fields[&key(CLOCKS, "Call/r")];
         let Value::ClockReference(stored) = stored else {
@@ -2926,7 +3124,13 @@ fn a_removed_clock_place_is_dangling_at_the_nested_locus_on_source() {
     let model = source_model(&changed.packages, &next);
     let valid = snapshot(&expected_place("c1", "y"), &expected_place("c2", "y"), true);
     model
-        .admit_initial(&valid, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            &valid,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the retained y admits");
     let old_x = expected_place("c1", "x");
     for field in ["r", "maybe", "refs"] {

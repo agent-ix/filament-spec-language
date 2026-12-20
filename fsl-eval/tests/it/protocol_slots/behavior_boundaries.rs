@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Protocol expression calls retain Boolean meaning, frozen inputs and admission order.
 
-use crate::support::route;
 use super::*;
+use crate::support::route;
 use filament_exact::Outcome;
 
 fn boolean_package() -> CheckedPackage {
@@ -71,12 +71,10 @@ fn booleans(package: &CheckedPackage, values: [bool; 3]) -> ProtocolSupply<'stat
 }
 
 fn completed(output: ProtocolSlotEvaluation) -> Value {
-    let ProtocolSlotEvaluation::Evaluated(
-        filament_eval::Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
-            ..
-        },
-    ) = output
+    let ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
+        ..
+    }) = output
     else {
         panic!("expected a completed protocol expression: {output:?}");
     };
@@ -206,9 +204,11 @@ fn a_helper_call_completes_and_stops_when_cancelled() {
         matches!(
             output,
             ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested
-                })),
+                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(
+                    filament_exact::Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Requested
+                    }
+                )),
                 ..
             })
         ),

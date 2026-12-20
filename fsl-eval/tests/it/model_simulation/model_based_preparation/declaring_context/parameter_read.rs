@@ -10,7 +10,11 @@ fn read_parameters(
 ) -> Result<(), fsl_package_read::bare_slot::CallableReadFailure> {
     let (function, declaration) = callable(input);
     let world = input
-        .value_world_for(input.package(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .value_world_for(
+            input.package(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("world acquired before parameter read");
     let (original, _) = input
         .input()
@@ -80,17 +84,32 @@ fn native_zero_parameter_read_skips_large_unrelated_projection_owner() {
             .value_function("Noop")
             .expect("the source retains its zero-parameter callable");
         let key = input
-            .prepare_node_key(package, &function.node, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .prepare_node_key(
+                package,
+                &function.node,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect("the original caller funds the callable key");
         let declaration = OccurrenceKey::new(
             key,
             Origin::construct(
-                Role::construct(function.declaration.role.as_wire(), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+                Role::construct(
+                    function.declaration.role.as_wire(),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                ),
                 function.declaration.ordinal,
-             &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            ),
         );
         let owner = input
-            .value_world_for(package, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .value_world_for(
+                package,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect("the original owner retains its world");
         let cancel = Cancel::new();
         let mut budget = original.lock().unwrap();
@@ -168,7 +187,13 @@ fn a_parameter_read_after_world_acquisition_retains_the_original_deadline() {
     });
     let target = with_input(&world, u64::MAX, &observer, |input, _| {
         let (function, declaration) = callable(&input);
-        let owner = input.value_world_for(input.package(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+        let owner = input
+            .value_world_for(
+                input.package(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
         let (original, _) = input
             .input()
             .reference_budget()
@@ -204,7 +229,13 @@ fn a_parameter_read_after_world_acquisition_retains_the_original_deadline() {
     slot.set(cancel.clone()).unwrap();
     with_input(&world, u64::MAX, &cancel, |input, original| {
         let (function, declaration) = callable(&input);
-        let owner = input.value_world_for(input.package(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+        let owner = input
+            .value_world_for(
+                input.package(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
         polls.store(0, Ordering::SeqCst);
         let mut budget = original.lock().unwrap();
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(

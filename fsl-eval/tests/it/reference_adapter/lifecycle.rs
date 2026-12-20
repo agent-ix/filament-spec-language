@@ -8,9 +8,9 @@
 //! This module is a child of `reference_adapter` so it reuses that file's
 //! harness.
 
+use super::*;
 use crate::support::route;
 use crate::RouteCopy as _;
-use super::*;
 use filament_eval::{CheckedClosure, ExecutionBackendChoice, LiveContext, RequestRefusal};
 use filament_exact::IeeeFlag;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
@@ -356,7 +356,11 @@ pub(crate) fn argument_applications_complete_alike_stepped_and_stop_located_when
     let done = run_expression(&package, &expression, &bounds, false).unwrap();
     assert_eq!(completed_int(&done), Some(3));
     let stepped = run_expression(&package, &expression, &bounds, true).unwrap();
-    assert_eq!(format!("{stepped:?}"), format!("{done:?}"), "steps change nothing");
+    assert_eq!(
+        format!("{stepped:?}"),
+        format!("{done:?}"),
+        "steps change nothing"
+    );
 
     let cancelled = route::cancelled(CancelCause::Deadline);
     let stopped = run_expression(&package, &expression, &cancelled, false)
@@ -514,11 +518,7 @@ struct Relay {
     begun: Arc<AtomicUsize>,
 }
 
-fn register_relay(
-    registry: &mut Registry<Closure<'_>>,
-    host: NodeKey,
-    target: NodeKey,
-) -> Relay {
+fn register_relay(registry: &mut Registry<Closure<'_>>, host: NodeKey, target: NodeKey) -> Relay {
     let relay = Relay {
         resumed: Arc::new(AtomicUsize::new(0)),
         begun: Arc::new(AtomicUsize::new(0)),
@@ -655,7 +655,9 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 
     let package = loss_package();
-    let name = QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name");
+    let name =
+        QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .expect("function name");
     let cancel = Cancel::new();
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
@@ -669,8 +671,12 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         prepare: PrepareLimits::default(),
         session: SessionLimits::default(),
     };
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Bounds::new(route::LIMITS, cancel.clone()), route::builder(route::STORAGE_BYTES))
-        .expect("supplied run initializes");
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        filament_exact::Bounds::new(route::LIMITS, cancel.clone()),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("supplied run initializes");
     let actual = fsl_eval::execution::execute(
         &package,
         &request,
@@ -681,11 +687,20 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         &cancel,
     )
     .map(|executed| executed.evaluation)?;
-    let mut reference_run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
-        .expect("reference supplied run initializes");
+    let mut reference_run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("reference supplied run initializes");
     let expected = package
         .call_supplied(
-            &QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
+            &QualifiedName::unqualified(
+                "f",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut route::root(&route::bounds()),
@@ -711,10 +726,19 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 
     let package = loss_package();
-    let name = QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let name =
+        QualifiedName::unqualified("f", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
-    let run = || SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES)).unwrap();
+    let run = || {
+        SuppliedRun::new(
+            SuppliedLimits::default(),
+            route::bounds(),
+            route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap()
+    };
 
     let reference = package
         .call_supplied(
@@ -739,7 +763,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         session: SessionLimits::default(),
     };
     let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
-        let mut meter = route::root(&meter_bounds);
+    let mut meter = route::root(&meter_bounds);
     let mut supplied_run = run();
     let called = prepared
         .call(PreparedCall {
@@ -910,7 +934,7 @@ pub(crate) fn a_chargeless_transition_runs_after_a_cancellation_and_the_next_cha
     );
     let cancel = Cancel::new();
     let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
-        let mut meter = route::root(&meter_bounds);
+    let mut meter = route::root(&meter_bounds);
     let session = registry
         .begin_call(
             host,
@@ -1104,13 +1128,18 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
         ),
     );
     let package = package(vec![count]);
-    let name = QualifiedName::unqualified("count", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("the function name is valid");
+    let name = QualifiedName::unqualified(
+        "count",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the function name is valid");
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
 
     let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
-        let mut meter = route::root(&meter_bounds);
+    let mut meter = route::root(&meter_bounds);
     let called = package
         .call(&name, vec![int(3)], &objects, &mut meter)
         .expect("a stopped call is returned as an evaluation");
@@ -1138,7 +1167,11 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), filament_exact::Bounds::new(route::LIMITS, cancel.clone()), route::builder(route::STORAGE_BYTES))
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        filament_exact::Bounds::new(route::LIMITS, cancel.clone()),
+        route::builder(route::STORAGE_BYTES),
+    )
     .expect("the supplied run initializes");
     let executed = fsl_eval::execution::execute(
         &package,

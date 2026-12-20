@@ -60,7 +60,12 @@ fn declarations_over(
 ) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -126,11 +131,7 @@ fn an_indexed_reference_chain_evaluates_in_its_selected_component() {
         ledger_type.clone(),
         crate::object_id("n1"),
     );
-    let second = crate::object_reference(
-        universe,
-        ledger_type,
-        crate::object_id("n2"),
-    );
+    let second = crate::object_reference(universe, ledger_type, crate::object_id("n2"));
     let environment = |linked: bool, second_level: i64| {
         let next = if linked {
             FieldValue::Present(Value::Reference(second.clone()))
@@ -219,7 +220,12 @@ fn linked_ledger_clause(
         "hyper Linked using inf over behaviours (v: M::ConfigVersion) forall trace a of M forall trace b of M {{ always holds((let r = v.parent in present(r) and deref(value(r)).versionNumber = 1) @ {trace}) }}\n"
     );
     let bytes = serde_json::to_vec(&document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -343,7 +349,12 @@ fn run(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Outco
     let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(function, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier"),
+            &QualifiedName::unqualified(
+                function,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an identifier"),
             arguments,
             &ObjectEnvironment::default(),
             &mut meter,
@@ -380,7 +391,12 @@ fn integer(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> i
 /// Whether two values are one value: the same declarations and every field
 /// equal, by the kernel's canonical key order, not by their printed form.
 fn same_value(left: &Value, right: &Value) -> bool {
-    filament_exact::compare_keys(left, right, &route::bounds(), &route::builder(route::STORAGE_BYTES)) == Ok(Some(std::cmp::Ordering::Equal))
+    filament_exact::compare_keys(
+        left,
+        right,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    ) == Ok(Some(std::cmp::Ordering::Equal))
 }
 
 fn declaration_of(value: &Value) -> NodeKey {
@@ -397,7 +413,11 @@ fn field_of(package: &CheckedPackage, value: &Value, name: &str) -> Value {
     };
     let types = package.checked().scope().types();
     let declaration = types
-        .composite(&composite.declaration().clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .composite(
+            &composite.declaration().clone(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the record is declared");
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
     else {
@@ -524,8 +544,14 @@ fn a_child_is_read_through_a_record_field_an_option_and_a_sequence_element() {
             ("many", many),
         ],
     );
-    assert_eq!(integer(&package, "throughField", vec![holder.route_copy()]), 28);
-    assert_eq!(integer(&package, "throughOption", vec![holder.route_copy()]), 17);
+    assert_eq!(
+        integer(&package, "throughField", vec![holder.route_copy()]),
+        28
+    );
+    assert_eq!(
+        integer(&package, "throughOption", vec![holder.route_copy()]),
+        17
+    );
     assert_eq!(
         integer(&package, "throughSequence", vec![holder.route_copy()]),
         28 + 18 + 8
@@ -774,7 +800,12 @@ fn equality_reaches_a_child_inside_another_value_by_the_same_rule() {
     let types = package.checked().scope().types();
     let priced = |money: Value| {
         types
-            .tuple(declaration_named(&package, "Priced"), vec![money, int(5)], &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .tuple(
+                declaration_named(&package, "Priced"),
+                vec![money, int(5)],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
             .expect("a tuple of a Money and an Integer")
     };
     assert!(!boolean(
@@ -978,7 +1009,11 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                 panic!("a record");
             };
             let filament_semantic_value::declaration::CompositeShape::Record(fields) = types
-                .composite(&lines.declaration().clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .composite(
+                    &lines.declaration().clone(),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
                 .unwrap()
                 .shape()
             else {
@@ -1094,7 +1129,12 @@ fn admit_invocation(
     result: Option<serde_json::Value>,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let model = json!({
         "identity": fixture::PACKAGE,
     });
@@ -1181,7 +1221,12 @@ fn admit_invocation(
 fn holds(package: &CheckedPackage, clause: &str, observations: &AdmittedObservations) -> bool {
     let evaluated = package
         .evaluate_clause(
-            &QualifiedName::unqualified(clause, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+            &QualifiedName::unqualified(
+                clause,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             observations,
             &mut route::root(&route::bounds()),
         )

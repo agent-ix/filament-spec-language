@@ -32,10 +32,22 @@ fn read_literal_body(
     cancel: &Cancel,
 ) -> Result<(), fsl_package_read::CallableReadFailure> {
     let (function, declaration) = callable(input);
-    let world = input.value_world_for(input.package(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let world = input
+        .value_world_for(
+            input.package(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap();
     assert_eq!(
         input
-            .value_parameters_for(input.package(), &function, &declaration, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .value_parameters_for(
+                input.package(),
+                &function,
+                &declaration,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            )
             .unwrap()
             .unwrap()
             .len(),
@@ -65,7 +77,10 @@ fn read_literal_body(
         };
         match &literal.0 {
             filament_exact::Value::Text(value) => {
-                assert_eq!(value.text_type().profile(), filament_exact::TextProfile::Nfc);
+                assert_eq!(
+                    value.text_type().profile(),
+                    filament_exact::TextProfile::Nfc
+                );
                 texts.insert(value.retained());
             }
             filament_exact::Value::JsonObject(value) => {

@@ -4,9 +4,9 @@
 //! `CheckedPackageEvaluation::evaluate_protocol_slot` over TC-1070's
 //! `Refund` and `Partial` templates.
 
+use super::*;
 use crate::support::route;
 use crate::RouteCopy as _;
-use super::*;
 
 use ix_trace_rs::implements;
 
@@ -362,8 +362,10 @@ fn missing_or_unavailable_recovery_evidence_is_never_true() {
 #[trace("FR-520-AC-7", "FR-390-AC-9", "FR-390-AC-10", "TC-1315")]
 fn three_slot_calls_on_one_context_equal_three_on_fresh_contexts() {
     let package = fixture();
-    let calls: [fn(&CheckedPackage, &mut fsl_eval::context::EvalContext<'_>) -> ProtocolSlotEvaluation;
-        3] = [
+    let calls: [fn(
+        &CheckedPackage,
+        &mut fsl_eval::context::EvalContext<'_>,
+    ) -> ProtocolSlotEvaluation; 3] = [
         |package, ctx| {
             run(
                 package,

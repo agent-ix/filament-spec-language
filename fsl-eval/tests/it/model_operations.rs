@@ -34,8 +34,12 @@ pre NoteSame using v on R::Order::note { secondApprover = secondApprover }\n";
 fn package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let fixture_bytes = serde_json::to_vec(&fixture::document()).expect("fixture serializes");
-    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
-        .expect("fixture package is read");
+    let packages = fsl_model_intake::package_input(
+        [fixture_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("fixture package is read");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -106,8 +110,12 @@ fn admit_invocation(
     parameters: JsonValue,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let fixture_bytes = serde_json::to_vec(&fixture::document()).expect("fixture serializes");
-    let packages = fsl_model_intake::package_input([fixture_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES))
-        .expect("fixture package is read");
+    let packages = fsl_model_intake::package_input(
+        [fixture_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("fixture package is read");
     let model = json!({"identity": fixture::PACKAGE});
     let snapshot = |name: &str, observation: &str| {
         let identity = document_ref(name);
@@ -195,7 +203,12 @@ fn admit_invocation(
 fn holds_note_by(package: &CheckedPackage, observations: &AdmittedObservations) -> bool {
     let evaluated = package
         .evaluate_clause(
-            &QualifiedName::unqualified("NoteBy", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("clause name"),
+            &QualifiedName::unqualified(
+                "NoteBy",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("clause name"),
             observations,
             &mut route::root(&route::bounds()),
         )

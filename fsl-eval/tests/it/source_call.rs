@@ -5,7 +5,9 @@
 use crate::support::route;
 use filament_eval::FamilyOutcome;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
-use filament_exact::{Cancel, CancelCause, DivisionProfile, Integer, Outcome, Undefined, Value, ValueType};
+use filament_exact::{
+    Cancel, CancelCause, DivisionProfile, Integer, Outcome, Undefined, Value, ValueType,
+};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
@@ -51,8 +53,15 @@ fn a_function_compiled_from_source_is_called_by_name() {
         &route::builder(route::STORAGE_BYTES),
     )
     .expect("the assembler builds the package declarations");
-    let digit =
-        ValueType::Int(filament_exact::IntegerInterval::construct(0_i64.into(), 9_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap());
+    let digit = ValueType::Int(
+        filament_exact::IntegerInterval::construct(
+            0_i64.into(),
+            9_i64.into(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
+    );
     assert_eq!(declarations.aliases, [("Digit".to_owned(), digit)]);
     let names: Vec<&str> = declarations
         .functions
@@ -73,7 +82,12 @@ fn a_function_compiled_from_source_is_called_by_name() {
     let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("two", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("two is an identifier"),
+            &QualifiedName::unqualified(
+                "two",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("two is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut meter,
@@ -106,16 +120,17 @@ fn fr403_value_call_vectors_never_return_unsupported() {
     );
     let integer = |n: i64| Value::Integer(Integer::from(n));
     let execute = |name, arguments, cancel: &Cancel| {
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
-            .expect("supplied run initializes");
+        let mut run = SuppliedRun::new(
+            SuppliedLimits::default(),
+            route::bounds(),
+            route::builder(route::STORAGE_BYTES),
+        )
+        .expect("supplied run initializes");
         no_std_call(&package, name, arguments, &mut run, cancel)
     };
 
     let cancel = Cancel::new();
-    assert_no_unsupported(
-        execute("count", vec![integer(3)], &cancel),
-        "count(3)",
-    );
+    assert_no_unsupported(execute("count", vec![integer(3)], &cancel), "count(3)");
     assert_no_unsupported(execute("d", vec![integer(0)], &cancel), "d(0)");
     assert_no_unsupported(execute("f", vec![integer(10)], &cancel), "f(10)");
     assert_no_unsupported(
@@ -132,16 +147,14 @@ fn fr403_value_call_vectors_never_return_unsupported() {
 
     let supplied_cancel = Cancel::new();
     supplied_cancel.cancel(CancelCause::Requested);
-    let mut supplied = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Bounds::new(route::LIMITS, supplied_cancel), route::builder(route::STORAGE_BYTES))
-        .expect("supplied run initializes");
+    let mut supplied = SuppliedRun::new(
+        SuppliedLimits::default(),
+        filament_exact::Bounds::new(route::LIMITS, supplied_cancel),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("supplied run initializes");
     assert_no_unsupported(
-        no_std_call(
-            &package,
-            "f",
-            vec![integer(3)],
-            &mut supplied,
-            &cancel,
-        ),
+        no_std_call(&package, "f", vec![integer(3)], &mut supplied, &cancel),
         "f(3) with a cancelled supplied-value run",
     );
 
@@ -295,14 +308,19 @@ fn no_std_call(
 ) -> Result<Evaluation, CallFailure> {
     let request = ExecuteRequest {
         selection: ExecuteSelection::Function {
-            name: QualifiedName::unqualified(function, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
+            name: QualifiedName::unqualified(
+                function,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             arguments,
             environment: ObjectEnvironment::default(),
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
     let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
-        let mut meter = route::root(&meter_bounds);
+    let mut meter = route::root(&meter_bounds);
     let limits = ExecuteLimits {
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
@@ -333,7 +351,12 @@ fn sum_out_of_domain_same_cause_call_and_clause() {
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("total", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("total is an identifier"),
+            &QualifiedName::unqualified(
+                "total",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("total is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut route::root(&route::bounds()),
@@ -355,7 +378,12 @@ fn completes_true(package: &CheckedPackage, name: &str) -> bool {
     let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier"),
+            &QualifiedName::unqualified(
+                name,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut meter,
@@ -442,7 +470,12 @@ fn admitted_integer_division(
 fn call_integer(package: &CheckedPackage, a: i128, b: i128) -> Outcome<Value> {
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("op", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+            &QualifiedName::unqualified(
+                "op",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             vec![
                 Value::Integer(Integer::from(a)),
                 Value::Integer(Integer::from(b)),
@@ -651,7 +684,12 @@ fn complete_value_slash_promotes_integers_only_with_a_rational_context() {
     let package = CheckedPackage::link(checked);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("op", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("op is an identifier"),
+            &QualifiedName::unqualified(
+                "op",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("op is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
             &mut route::root(&route::bounds()),
@@ -737,11 +775,23 @@ fn state_only_and_complete_clause_slash_keep_the_rational_context_explicit() {
                 let children = graph.checked().state_clauses()[0].body().root().children();
                 assert_eq!(children.len(), 2, "{kind}: equality operands");
                 let expected_domain = filament_exact::RationalDomain::construct(
-                    filament_exact::IntegerInterval::construct(7_i64.into(), 7_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
-                        .expect("exact numerator"),
-                    filament_exact::IntegerInterval::construct(3_i64.into(), 3_i64.into(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
-                        .expect("exact denominator"),
-                 &route::bounds(), &route::builder(route::STORAGE_BYTES))
+                    filament_exact::IntegerInterval::construct(
+                        7_i64.into(),
+                        7_i64.into(),
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
+                    .expect("exact numerator"),
+                    filament_exact::IntegerInterval::construct(
+                        3_i64.into(),
+                        3_i64.into(),
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
+                    .expect("exact denominator"),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
                 .expect("exact 7/3 domain");
                 assert_eq!(
                     children[0].value_type(),
@@ -780,7 +830,12 @@ fn integer_modulo_equalities_with_different_ranges_evaluate_literally() {
         let package = CheckedPackage::link(checked);
         let evaluation = package
             .call(
-                &QualifiedName::unqualified("op", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("op is an identifier"),
+                &QualifiedName::unqualified(
+                    "op",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("op is an identifier"),
                 vec![Value::Integer(Integer::from(4_i64))],
                 &ObjectEnvironment::default(),
                 &mut route::root(&route::bounds()),
@@ -898,7 +953,12 @@ fn modulo_through_the_evaluator_matches_the_filament_eval_operation() {
     let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("op", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+            &QualifiedName::unqualified(
+                "op",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             vec![
                 Value::Integer(Integer::from(-7_i64)),
                 Value::Integer(Integer::from(2_i64)),

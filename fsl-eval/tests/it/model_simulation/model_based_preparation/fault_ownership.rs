@@ -21,11 +21,21 @@ fn a_genuinely_poisoned_preparation_cache_retains_its_fault_before_root_admissio
         );
     });
     with_input(&world, u64::MAX, &observer, |input, original| {
-        input.prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+        input
+            .prepare_model_based_target(
+                &request,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
         let paid = original.lock().unwrap().consumed();
         armed.store(true, Ordering::SeqCst);
         let unwind = catch_unwind(AssertUnwindSafe(|| {
-            input.prepare_model_based_target(&request, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            input.prepare_model_based_target(
+                &request,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
         }));
         assert!(
             unwind.is_err(),

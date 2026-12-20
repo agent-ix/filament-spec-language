@@ -24,8 +24,12 @@ fn hyper_fixture(
          forall trace a of M forall trace b of M {{ {body} }}"
     );
     let document = counters_document(operations.clone(), false);
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("the Counter package admits");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the Counter package admits");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -145,9 +149,13 @@ fn a_created_reference_literal_uses_its_indexed_hyper_component() {
         let evaluator_clause = clause;
         let start = world.start("reference-literal-created", &[Obj("a", 0, 0, None)]);
         let system = system(&world, vec![start], &["a", "b"]);
-        let letters =
-            CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system], &route::root(&route::bounds()))
-                .expect("a created reference with an index is admitted");
+        let letters = CheckedHyperLetters::new(
+            &world.package,
+            &evaluator_clause,
+            vec![&system, &system],
+            &route::root(&route::bounds()),
+        )
+        .expect("a created reference with an index is admitted");
         let initial = system
             .try_initial(&mut route::root(&route::bounds()))
             .expect("the fixture native initial domain constructs");

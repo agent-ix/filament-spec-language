@@ -18,7 +18,10 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{BoundViolation, CollectionKind, CollectionType, EffectiveId, LimitKind, ObjectId, ObjectReference, OptionValue, Outcome, Refusal, Value, ValueType};
+use filament_exact::{
+    BoundViolation, CollectionKind, CollectionType, EffectiveId, LimitKind, ObjectId,
+    ObjectReference, OptionValue, Outcome, Refusal, Value, ValueType,
+};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{
@@ -475,7 +478,6 @@ fn cardinality(evaluation: Evaluation) -> (BoundViolation, CollectionKind, (u64,
     }
 }
 
-
 fn composition_links(orders: &Orders, pumps: &[&str]) -> Vec<Link> {
     pumps
         .iter()
@@ -533,8 +535,7 @@ fn a_count_above_the_upper_bound_refuses_after_the_bound_charge_with_no_retain()
         )],
         vec![orders.q()],
     );
-    let evaluation =
-        orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
+    let evaluation = orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
     assert_eq!(
         cardinality(evaluation),
         (BoundViolation::AboveMaximum, CollectionKind::Set, (0, 3), 4)
@@ -556,8 +557,7 @@ fn a_dangling_target_refuses_before_the_count_bound_after_the_visits_before_it()
         )],
         vec![orders.q()],
     );
-    let evaluation =
-        orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
+    let evaluation = orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
     let (code, cause, fields) = refusal(evaluation);
     assert_eq!(
         (code.as_str(), cause.as_str()),
@@ -654,8 +654,7 @@ fn a_count_below_the_lower_bound_refuses_below_minimum_at_the_same_point() {
         vec![Orders::extent(housing(), true, vec![])],
         vec![orders.q()],
     );
-    let evaluation =
-        orders.navigate("home", &orders.at("Pump", "p3"), &objects, &route::bounds());
+    let evaluation = orders.navigate("home", &orders.at("Pump", "p3"), &objects, &route::bounds());
     assert_eq!(
         cardinality(evaluation),
         (BoundViolation::BelowMinimum, CollectionKind::Set, (1, 1), 0)
@@ -699,12 +698,10 @@ fn an_optional_end_is_none_for_no_instance_and_the_present_option_for_one() {
         )],
         vec![orders.q()],
     );
-    let evaluation =
-        orders.navigate("home", &orders.at("Pump", "p3"), &objects, &route::bounds());
+    let evaluation = orders.navigate("home", &orders.at("Pump", "p3"), &objects, &route::bounds());
     assert_eq!(completed(evaluation), orders.option_of_tank(None));
 
-    let evaluation =
-        orders.navigate("home", &orders.at("Pump", "p1"), &objects, &route::bounds());
+    let evaluation = orders.navigate("home", &orders.at("Pump", "p1"), &objects, &route::bounds());
     assert_eq!(completed(evaluation), orders.option_of_tank(Some("t1")));
 }
 
@@ -785,8 +782,7 @@ fn an_undecidable_target_is_incomplete_scope_before_the_count_bound() {
         )],
         vec![orders.q(), orders.row("Spare", &["Pump"], false)],
     );
-    let evaluation =
-        orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
+    let evaluation = orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
     let (code, cause, fields) = refusal(evaluation);
     assert_eq!(
         (code.as_str(), cause.as_str()),
@@ -822,8 +818,7 @@ fn a_non_unique_end_returns_the_bag_with_a_repeated_target_twice() {
         )],
         vec![orders.q()],
     );
-    let evaluation =
-        orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
+    let evaluation = orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
     assert_eq!(
         completed(evaluation),
         orders.set_of_pumps((0, 3), CollectionKind::Bag, &["p1", "p1"])
@@ -891,7 +886,14 @@ fn navigating_twice_gives_equal_results_and_leaves_the_observation_unchanged() {
             held.targets(&composition(), &s1)
                 .cloned()
                 .collect::<Vec<_>>(),
-            held.manifest(types, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("a manifest").rows().count(),
+            held.manifest(
+                types,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("a manifest")
+            .rows()
+            .count(),
         )
     };
     assert_eq!(extents(&objects), extents(&before));
@@ -913,8 +915,7 @@ fn a_dangling_target_through_a_single_valued_end_refuses_after_model_navigate_al
         )],
         vec![orders.q()],
     );
-    let evaluation =
-        orders.navigate("home", &orders.at("Pump", "p1"), &objects, &route::bounds());
+    let evaluation = orders.navigate("home", &orders.at("Pump", "p1"), &objects, &route::bounds());
     let (code, cause, fields) = refusal(evaluation);
     assert_eq!(
         (code.as_str(), cause.as_str()),

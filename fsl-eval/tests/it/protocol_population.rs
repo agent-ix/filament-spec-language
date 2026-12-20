@@ -30,7 +30,6 @@ use serde_json::{json, Value as Json};
 )]
 mod tc1070;
 
-
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
 profile P = "filament.protocol.finite-global/v1";
@@ -155,8 +154,12 @@ fn package(
             "origin": tc1070::model::origin("otherNodes")
         }));
     let domain_bytes = serde_json::to_vec(&domain).expect("domain serializes");
-    let packages =
-        fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("domain admits");
+    let packages = fsl_model_intake::package_input(
+        [domain_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain admits");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
@@ -257,7 +260,8 @@ fn run_protocol(
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds())).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("model subject built");
     let checked = package
         .checked()
         .protocol(protocol_name)
@@ -283,7 +287,8 @@ fn run_protocol(
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(checked, &[]).expect("sequential consistency selected"),
     };
-    let system = ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds())).expect("protocol subject built");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+        .expect("protocol subject built");
     // `ProtocolSystem` borrows package, request data and subject; return only
     // its reachable result so those inputs can remain local to this helper.
     let graph = system
@@ -429,7 +434,8 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request, &mut route::root(&route::bounds())).expect("model subject built");
+    let model =
+        ModelSystem::new(request, &mut route::root(&route::bounds())).expect("model subject built");
     let over = ModelInstance {
         population: filament_checked::key::DeclarationKey {
             package: tc1070::model::PACKAGE.to_owned(),
@@ -441,18 +447,28 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
         .bound_reference(
             EffectiveId::construct(
                 None,
-                OriginalDeclarationKey::construct(tc1070::model::PACKAGE, tc1070::model::id("Node"), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
-             &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+                OriginalDeclarationKey::construct(
+                    tc1070::model::PACKAGE,
+                    tc1070::model::id("Node"),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                ),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            ),
             &over,
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
         .expect("the selected model declares node-1");
     let observation = model
-        .observe(model
+        .observe(
+            model
                 .initial_states(&route::root(&route::bounds()))
                 .expect("the fixture native initial domain constructs")[0]
-                .state(), &route::root(&route::bounds()))
+                .state(),
+            &route::root(&route::bounds()),
+        )
         .expect("initial state is observable");
     let protocol = package
         .checked()
@@ -519,8 +535,12 @@ fn all_instances_in_a_check_guard_is_refused_at_checking() {
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
         let domain_bytes = serde_json::to_vec(&tc1070::document()).expect("domain serializes");
-        let packages =
-            fsl_model_intake::package_input([domain_bytes.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("domain admits");
+        let packages = fsl_model_intake::package_input(
+            [domain_bytes.as_slice()],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("domain admits");
         let models = admit_unit(
             &unit.selections().models,
             &packages,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A temporal holds atom can read a selected foreign guard and body.
 
-use crate::support::route;
 use super::*;
+use crate::support::route;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{
     evaluate_observed, evaluate_package_positions_decisive, PackagePositions, TemporalOutcome,
@@ -28,10 +28,18 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
     let key = source.identity();
     let claim = OccurrenceKey::new(key.clone(), source.claim().clone());
     reader_dispatch::with_dispatch(&unit, |bare| {
-        let form = bare.temporal_clause_form(&claim, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+        let form = bare
+            .temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
         let (clause, _) = fsl_semantics::source::package_clause(
             form,
-            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap().types(),
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .unwrap()
+                .types(),
             CheckingLimits::default().nodes(),
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
@@ -162,10 +170,18 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         );
     }
     reader_dispatch::with_dispatch(&unit, |bare| {
-        let form = bare.temporal_clause_form(&claim, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+        let form = bare
+            .temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap();
         let (clause, _) = fsl_semantics::source::package_clause(
             form,
-            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap().types(),
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .unwrap()
+                .types(),
             CheckingLimits::default().nodes(),
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
@@ -223,8 +239,15 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         let key = earlier.identity();
         let claim = OccurrenceKey::new(key.clone(), earlier.claim().clone());
         let (package_clause, _) = fsl_semantics::source::package_clause(
-            bare.temporal_clause_form(&claim, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
-            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap().types(),
+            bare.temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .unwrap()
+                .types(),
             CheckingLimits::default().nodes(),
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
@@ -320,7 +343,7 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
-        let mut meter = route::root(&meter_bounds);
+    let mut meter = route::root(&meter_bounds);
     let cancelled = evaluate_observed(
         &unit.package,
         source,
@@ -422,8 +445,15 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
     let claim = OccurrenceKey::new(key.clone(), source.claim().clone());
     reader_dispatch::with_dispatch(&unit, |bare| {
         let (clause, _) = fsl_semantics::source::package_clause(
-            bare.temporal_clause_form(&claim, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
-            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap().types(),
+            bare.temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .unwrap()
+                .types(),
             CheckingLimits::default().nodes(),
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),

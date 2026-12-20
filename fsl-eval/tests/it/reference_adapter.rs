@@ -15,7 +15,9 @@ use filament_eval::{
     Admission, Body, BodyFactory, BodyFailure, CallFailure, Evaluation, FamilyOutcome, Progress,
     Registry, Resume, SessionLimits, Signature, Transition,
 };
-use filament_exact::{Cancel, CancelCause, Integer, IntegerInterval, LimitKind, NodeKey, Outcome, Value, ValueType};
+use filament_exact::{
+    Cancel, CancelCause, Integer, IntegerInterval, LimitKind, NodeKey, Outcome, Value, ValueType,
+};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -45,7 +47,15 @@ fn int(n: i64) -> Value {
 }
 
 fn range(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(IntegerInterval::construct(Integer::from(lower), Integer::from(upper), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap())
+    ValueType::Int(
+        IntegerInterval::construct(
+            Integer::from(lower),
+            Integer::from(upper),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
+    )
 }
 
 fn declarations(functions: Vec<FunctionDeclaration>) -> PackageDeclarations {
@@ -358,7 +368,12 @@ fn a_session_over_the_adapter_charges_one_call_for_a_chargeless_body() {
     let mut called = route::root(&called_bounds);
     let by_call = package
         .call(
-            &QualifiedName::unqualified("keep", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+            &QualifiedName::unqualified(
+                "keep",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             vec![int(5)],
             &objects,
             &mut called,
@@ -450,7 +465,7 @@ fn begin_observes_the_contexts_cancelled_handle() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
     let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
-        let mut meter = route::root(&meter_bounds);
+    let mut meter = route::root(&meter_bounds);
     let mut registry = Registry::new(Closure::new(&package));
     let refused = registry.begin_call(
         identity(&package, "keep"),
@@ -582,8 +597,7 @@ pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_when_cance
     assert!(steps > 3);
     assert_eq!(resumed, (2, 2), "each caller resumed once per handoff");
 
-    let (stopped, _, resumed_stopped) =
-        chain(&route::cancelled(CancelCause::Requested));
+    let (stopped, _, resumed_stopped) = chain(&route::cancelled(CancelCause::Requested));
     let stopped = stopped.expect("a stop is an evaluation");
     assert!(
         matches!(
@@ -595,7 +609,10 @@ pub(super) fn a_mixed_chain_steps_to_the_synchronous_result_and_stops_when_cance
         "{stopped:?}"
     );
     assert!(stopped.location.is_some(), "the stop is located");
-    assert_eq!(resumed_stopped.1, 0, "no callee body was resumed with a child");
+    assert_eq!(
+        resumed_stopped.1, 0,
+        "no callee body was resumed with a child"
+    );
 }
 
 /// FR-262-AC-7 over the adapter: the context's handle cancelled after a child
@@ -611,7 +628,7 @@ pub(super) fn cancelling_after_a_request_is_saved_ends_at_the_childs_call_charge
     let transitions = register_request(&mut registry, host.clone(), f_key, vec![int(2)]);
     let cancel = Cancel::new();
     let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
-        let mut meter = route::root(&meter_bounds);
+    let mut meter = route::root(&meter_bounds);
     let session = registry
         .begin_call(
             host,
@@ -682,9 +699,16 @@ fn call_supplied_polls_the_callers_handle_and_the_contexts_at_the_first_call() {
 
     let package = package(vec![two_arguments()]);
     let objects = ObjectEnvironment::default();
-    let name = QualifiedName::unqualified("g", &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let name =
+        QualifiedName::unqualified("g", &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .unwrap();
     let run_over = |handle: Cancel, context_handle: Option<Cancel>| {
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Bounds::new(route::LIMITS, handle), route::builder(route::STORAGE_BYTES)).unwrap();
+        let mut run = SuppliedRun::new(
+            SuppliedLimits::default(),
+            filament_exact::Bounds::new(route::LIMITS, handle),
+            route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap();
         let bounds = bounds_over(context_handle);
         let mut ctx = route::root(&bounds);
         package.call_supplied(&name, vec![int(3), int(4)], &objects, &mut ctx, &mut run)

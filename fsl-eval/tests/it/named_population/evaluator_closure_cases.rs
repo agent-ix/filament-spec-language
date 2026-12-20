@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Temporal holds executes the checked body with its actual population.
 
-use crate::support::route;
 use super::*;
+use crate::support::route;
 
 #[test]
 fn holds_atoms_read_actual_population_members_and_meter_each_visit() {
@@ -53,7 +53,12 @@ fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() 
     let observations = unit
         .current("Below", &snapshot, "a")
         .expect("the snapshot admits");
-    let clause = QualifiedName::unqualified("Below", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("a declared name");
+    let clause = QualifiedName::unqualified(
+        "Below",
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("a declared name");
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
     let evaluation = unit

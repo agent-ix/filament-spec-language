@@ -155,10 +155,21 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
     )
     .expect("model");
     let (state, _) = model
-        .admit_initial(&snapshots, &identity(), ObservationLimits::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .admit_initial(
+            &snapshots,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .unwrap_or_else(|failure| panic!("the source-owned raw clock data admits: {failure:?}"));
     let observation = model
-        .observation(&state, identity(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .observation(
+            &state,
+            identity(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the admitted state observes");
     let owner = observation
         .environment
@@ -173,7 +184,12 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
     let value = completed(
         package
             .call(
-                &QualifiedName::unqualified("stored", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function"),
+                &QualifiedName::unqualified(
+                    "stored",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("function"),
                 vec![Value::Reference(owner)],
                 &observation.environment,
                 &mut route::root(&route::bounds()),

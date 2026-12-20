@@ -77,7 +77,11 @@ fn checked_units(package: &str, units: &[(&str, &str)]) -> CheckedPackage {
     )
     .expect("the package assembles");
     let _pending = declarations
-        .link_dispatch(Default::default(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .link_dispatch(
+            Default::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     declarations
         .check(
@@ -95,7 +99,12 @@ fn checked(body: &str) -> CheckedPackage {
 }
 
 fn packages() -> ModelPackageInput {
-    fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an empty package input")
+    fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("an empty package input")
 }
 
 /// Runs `check` over `package`'s bytes read back with no source package given.
@@ -127,8 +136,15 @@ fn through_doctored_rows<T>(
     let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
     let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
-    let text = String::from_utf8(rows.to_bytes(admitted, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("the rows write"))
-        .expect("the rows are text");
+    let text = String::from_utf8(
+        rows.to_bytes(
+            admitted,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the rows write"),
+    )
+    .expect("the rows are text");
     let mut reread_budget = V2ReadLimits::fixture().native_join_budget();
     let rows =
         fsl_package::ReadIdentityRows::read(doctor(text).as_bytes(), admitted, &mut reread_budget)
@@ -305,7 +321,8 @@ fn the_package_route_rebuilds_a_workload_over_text_and_decimal_parameters() {
 /// refused at that row, even when the object also has a supported operation.
 #[test]
 fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
-    let unread = "object O { n: Integer; operation odd(r: Option<Float64[nearest-even]>) modifies self.n; \
+    let unread =
+        "object O { n: Integer; operation odd(r: Option<Float64[nearest-even]>) modifies self.n; \
                   operation plain(k: Int[1, 3]) modifies self.n; }\n";
     let kept = checked(&format!("{unread}random O::plain(k) ~ {{ 1: 1, 3: 3 }};\n"));
     let model = rebuilt("source-object-probabilistic", &kept)

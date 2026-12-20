@@ -96,8 +96,13 @@ pub(crate) fn view_over(wobble: bool) -> EffectiveView {
     let selection = DomainPackageRef {
         identity: "test/orders".to_owned(),
     };
-    let mut records = fsl_semantics::model::intake::read_records(&selection.identity, &document, &route::bounds(), &route::builder(route::STORAGE_BYTES))
-        .expect("the actual model document is admitted");
+    let mut records = fsl_semantics::model::intake::read_records(
+        &selection.identity,
+        &document,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the actual model document is admitted");
     // Main's published bridge consumes a supplied source body. Intake
     // intentionally does not parse operation bodies; this fixture attaches
     // the source Body declaration below, without automatic AR1 linking.
@@ -187,7 +192,13 @@ pub(crate) fn declarations_over(
     );
     let bridge = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &DispatchRoot {
             key: key(READY),
             closure: GeneralizationClosure::Closed,
@@ -264,7 +275,12 @@ pub(crate) fn simulation_package_over(
     let document = model_document_over(wobble);
     (
         fsl_package::CheckedPackage::link(graph),
-        fsl_model_intake::package_input([document.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
+        fsl_model_intake::package_input(
+            [document.as_slice()],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
     )
 }
 
@@ -278,11 +294,7 @@ pub(crate) fn objects(
         .unwrap()
         .identity(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the universe has an identity");
-    let present = crate::object_reference(
-        universe.clone(),
-        a.clone(),
-        crate::object_id("present"),
-    );
+    let present = crate::object_reference(universe.clone(), a.clone(), crate::object_id("present"));
     let absent = crate::object_reference(universe, a, crate::object_id("absent"));
     let world = [present.clone(), absent.clone()]
         .into_iter()
@@ -295,7 +307,15 @@ pub(crate) fn objects(
                 ],
             )
         });
-    let objects =
-        ObjectEnvironment::new(ObjectClosure::new(graph.scope().types(), world, &[], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap());
+    let objects = ObjectEnvironment::new(
+        ObjectClosure::new(
+            graph.scope().types(),
+            world,
+            &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
+    );
     (objects, present, absent)
 }

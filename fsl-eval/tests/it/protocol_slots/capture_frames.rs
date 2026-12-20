@@ -3,8 +3,8 @@
 //! binds before it, so a query, `let` or aggregate binder of the initializer
 //! never takes the frame position of a binder that is not in scope.
 
-use crate::support::route;
 use super::*;
+use crate::support::route;
 use filament_exact::Outcome;
 
 /// The protocol of this fixture binds, before any capture, the `over` input
@@ -57,7 +57,12 @@ fn package_of(source: &str) -> Result<CheckedPackage, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let model = serde_json::to_vec(&compensation_model::document())
         .expect("the compensation model fixture serializes");
-    let package_input = fsl_model_intake::package_input([model.as_slice()], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+    let package_input = fsl_model_intake::package_input(
+        [model.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("protocol-slots", "unit.native"),
@@ -107,22 +112,20 @@ fn frame_len(
     index: usize,
 ) -> usize {
     fsl_package::evaluation_view::evaluation_view(package)
-        .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
-            node.clone(),
-            member,
-            Some(index),
-        ), &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .select_protocol_slot(
+            &fsl_package::ProtocolSlotDescriptor::new(node.clone(), member, Some(index)),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .unwrap_or_else(|_| panic!("{member}[{index}] selects"))
         .frame_len()
 }
 
 fn completed(output: ProtocolSlotEvaluation) -> Value {
-    let ProtocolSlotEvaluation::Evaluated(
-        filament_eval::Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
-            ..
-        },
-    ) = output
+    let ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
+        ..
+    }) = output
     else {
         panic!("expected a completed capture: {output:?}");
     };

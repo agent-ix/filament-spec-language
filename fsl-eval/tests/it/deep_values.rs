@@ -79,7 +79,12 @@ fn call(
 ) -> FamilyOutcome<Value> {
     package
         .call(
-            &QualifiedName::unqualified(function, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("an identifier"),
+            &QualifiedName::unqualified(
+                function,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an identifier"),
             vec![Value::Integer(Integer::from(argument))],
             &ObjectEnvironment::default(),
             ctx,
@@ -153,7 +158,12 @@ pub(super) fn no_std_recursive_count_on_small_stack() -> Result<Evaluation, Call
         let cancel = filament_exact::Cancel::new();
         let request = ExecuteRequest {
             selection: ExecuteSelection::Function {
-                name: QualifiedName::unqualified("tally", &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("function name"),
+                name: QualifiedName::unqualified(
+                    "tally",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("function name"),
                 arguments: vec![Value::Integer(Integer::from(DEPTH))],
                 environment: ObjectEnvironment::default(),
             },
@@ -165,7 +175,11 @@ pub(super) fn no_std_recursive_count_on_small_stack() -> Result<Evaluation, Call
             prepare: fsl_eval::execution::PrepareLimits::default(),
             session: SessionLimits::default(),
         };
-        let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), filament_exact::Bounds::new(route::LIMITS, cancel.clone()), route::builder(route::STORAGE_BYTES))
+        let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+            filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+            filament_exact::Bounds::new(route::LIMITS, cancel.clone()),
+            route::builder(route::STORAGE_BYTES),
+        )
         .expect("supplied run initializes");
         let evaluation = fsl_eval::execution::execute(
             &package,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Concrete refinement outcomes and population traversal charges.
 
-use crate::support::route;
 use super::*;
+use crate::support::route;
 
 #[test]
 fn refinement_population_rows_use_current_values_and_charge_each_visit() {
@@ -63,7 +63,12 @@ fn history_updates_select_their_own_pre_and_post_observations() {
                     evaluation.outcome
                 );
             };
-            assert_eq!(actual, Integer::from(expected), "history {}", history.field());
+            assert_eq!(
+                actual,
+                Integer::from(expected),
+                "history {}",
+                history.field()
+            );
         }
     }
 }

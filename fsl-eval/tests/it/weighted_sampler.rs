@@ -13,7 +13,13 @@ use sha2::{Digest, Sha256};
 const SEED: u64 = 424_242;
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::construct(Integer::from(numerator), Integer::from(denominator), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("nonzero")
+    Rational::construct(
+        Integer::from(numerator),
+        Integer::from(denominator),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("nonzero")
 }
 
 fn rationals(values: &[(i64, i64)]) -> Vec<Rational> {
@@ -21,12 +27,23 @@ fn rationals(values: &[(i64, i64)]) -> Vec<Rational> {
 }
 
 fn weights(values: &[(i64, i64)]) -> Weights {
-    Weights::new(&rationals(values), &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("positive weights")
+    Weights::new(
+        &rationals(values),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("positive weights")
 }
 
 /// The index `weights` selects at `point`.
 fn select(point: ChoicePoint, weights: &[Rational]) -> usize {
-    weighted_choice(point, weights, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("positive weights in the draw range")
+    weighted_choice(
+        point,
+        weights,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("positive weights in the draw range")
 }
 
 fn integers(values: &[u64]) -> Vec<Integer> {
@@ -89,11 +106,17 @@ fn reference(point: ChoicePoint, scaled: &[u64]) -> usize {
 #[test]
 fn tc_210_uniform_vector_reproduces_as_unit_weights_at_choice_zero() {
     let unit = weights(&[(1, 1); 5]);
-    assert_eq!(unit.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES)), integers(&[1, 1, 1, 1, 1]));
+    assert_eq!(
+        unit.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        integers(&[1, 1, 1, 1, 1])
+    );
     let ones = rationals(&[(1, 1); 5]);
     let selected: Vec<usize> = (0..5).map(|step| select(at(0, step, 0), &ones)).collect();
     assert_eq!(selected, [1, 3, 3, 4, 4]);
-    assert_eq!(Weights::uniform(5, &route::bounds(), &route::builder(route::STORAGE_BYTES)), Ok(unit));
+    assert_eq!(
+        Weights::uniform(5, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        Ok(unit)
+    );
 }
 
 /// FR-188-AC-1 (TC-623 step 1): FSpec TC-354 SM-02 -- choice index 1,
@@ -110,7 +133,10 @@ fn tc_354_weighted_vectors_reproduce() {
     assert_eq!(selected, [1, 0, 0, 1, 1]);
 
     let halves = weights(&[(1, 2), (3, 4)]);
-    assert_eq!(halves.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES)), integers(&[2, 3]));
+    assert_eq!(
+        halves.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        integers(&[2, 3])
+    );
     assert_eq!(halves.total(), &Integer::from(5u64));
 }
 
@@ -122,7 +148,10 @@ fn tc_354_weighted_vectors_reproduce() {
 #[test]
 fn rational_weights_scale_and_select_as_the_reference_computes() {
     let scaled = weights(&[(1, 3), (1, 6), (1, 2)]);
-    assert_eq!(scaled.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES)), integers(&[2, 1, 3]));
+    assert_eq!(
+        scaled.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        integers(&[2, 1, 3])
+    );
     assert_eq!(scaled.total(), &Integer::from(6u64));
     let thirds = rationals(&[(1, 3), (1, 6), (1, 2)]);
 
@@ -161,17 +190,33 @@ fn two_choices_of_one_step_draw_independently() {
 #[trace("TC-623")]
 #[test]
 fn weights_that_are_not_positive_admit_no_choice() {
-    assert_eq!(Weights::new(&[], &route::bounds(), &route::builder(route::STORAGE_BYTES)), Err(WeightsRefusal::Empty));
     assert_eq!(
-        weighted_choice(at(0, 0, 0), &[rational(1, 1), rational(0, 1)], &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        Weights::new(&[], &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        Err(WeightsRefusal::Empty)
+    );
+    assert_eq!(
+        weighted_choice(
+            at(0, 0, 0),
+            &[rational(1, 1), rational(0, 1)],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        ),
         Err(WeightsRefusal::NotPositive { index: 1 })
     );
     assert_eq!(
-        Weights::new(&[rational(1, 1), rational(0, 1)], &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        Weights::new(
+            &[rational(1, 1), rational(0, 1)],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        ),
         Err(WeightsRefusal::NotPositive { index: 1 })
     );
     assert_eq!(
-        Weights::new(&[rational(-1, 2)], &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        Weights::new(
+            &[rational(-1, 2)],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        ),
         Err(WeightsRefusal::NotPositive { index: 0 })
     );
 }

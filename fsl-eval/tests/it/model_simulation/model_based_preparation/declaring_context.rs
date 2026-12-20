@@ -2,12 +2,12 @@
 //! Declaring-world, signature and key caches belong to the original invocation.
 
 use super::*;
-#[path = "declaring_context/parameter_read.rs"]
-mod parameter_read;
 #[path = "declaring_context/body_read.rs"]
 mod body_read;
 #[path = "declaring_context/literal_read.rs"]
 mod literal_read;
+#[path = "declaring_context/parameter_read.rs"]
+mod parameter_read;
 use filament_contract_model::{NativeJoinCharge, NativeJoinDeniedCharge};
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -44,14 +44,25 @@ fn callable(input: &PackageModelInput<'_>) -> (fsl_package::ValueFunction, Occur
         .value_function("Target")
         .expect("the admitted package retains the authored callable");
     let key = input
-        .prepare_node_key(declaring, &function.node, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .prepare_node_key(
+            declaring,
+            &function.node,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the original invocation funds the actual declaration key");
     let declaration = OccurrenceKey::new(
         key,
         Origin::construct(
-            Role::construct(function.declaration.role.as_wire(), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+            Role::construct(
+                function.declaration.role.as_wire(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            ),
             function.declaration.ordinal,
-         &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ),
     );
     (function, declaration)
 }
@@ -64,7 +75,13 @@ fn the_signature_reader_refuses_another_admitted_world_before_any_charge() {
     with_input(&world, u64::MAX, &cancel, |owner, ledger| {
         let (function, occurrence) = callable(&owner);
         with_input(&world, u64::MAX, &cancel, |other, other_ledger| {
-            let foreign = other.value_world_for(other.package(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
+            let foreign = other
+                .value_world_for(
+                    other.package(),
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .unwrap();
             assert!(!foreign.belongs_to(owner.package()));
             let original_paid = ledger_state(&ledger);
             let other_paid = ledger_state(&other_ledger);
@@ -104,13 +121,23 @@ impl Boundary {
         let declaring = input.package();
         match self {
             Self::World => {
-                let world = input.value_world_for(declaring, &route::bounds(), &route::builder(route::STORAGE_BYTES))?;
+                let world = input.value_world_for(
+                    declaring,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )?;
                 assert!(world.belongs_to(declaring));
                 assert!(Arc::ptr_eq(&world, input.refinement_world_owner()));
             }
             Self::Signature => {
                 let parameters = input
-                    .value_parameters_for(declaring, function, declaration, &route::bounds(), &route::builder(route::STORAGE_BYTES))?
+                    .value_parameters_for(
+                        declaring,
+                        function,
+                        declaration,
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )?
                     .expect("the real selected callable has a complete signature");
                 assert_eq!(parameters.len(), 1);
                 assert_eq!(parameters[0].name, "x");
@@ -120,7 +147,12 @@ impl Boundary {
                 ));
             }
             Self::Key => {
-                let key = input.prepare_node_key(declaring, &function.node, &route::bounds(), &route::builder(route::STORAGE_BYTES))?;
+                let key = input.prepare_node_key(
+                    declaring,
+                    &function.node,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )?;
                 assert_eq!(&key, declaration.node());
             }
         }
